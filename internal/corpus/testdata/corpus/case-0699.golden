@@ -1,5 +1,7 @@
-stats files=2 parsed=2 symbols=0 relations=0 partial_failures=0 completeness=degraded
+stats files=2 parsed=2 symbols=1 relations=1 partial_failures=0 completeness=ok
 languages JSON=inventory-only
 file "contracts/events.json" JSON
 file "package.json" JSON
-records sha256 7c5c8f7259a0146c8c39bcc47d99a06854a6a356b66cacda6014bcf9b6c093ff
+symbol JSON:package.json:dependency:left-pad 1-1 "dependencies: left-pad 1.0.0"
+DEFINES file:package.json -> JSON:package.json:dependency:left-pad exact 1 file/symbol
+records sha256 5564a551e9789185839a2bdc1045dcc7d66fe2e4f0c9f87e66486c3707c2881f

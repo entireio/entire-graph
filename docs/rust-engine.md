@@ -95,6 +95,11 @@ uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
 Cargo also compiles the PowerShell parser and scanner from
 `tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
 [upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+It also compiles the ArkTS and Luau grammars from `tree-sitter-arkts` 0.3.0
+and `tree-sitter-luau` 1.2.0 (ABI 14), which only locate dialect syntax
+before it is rewritten for the TypeScript and Lua grammars. The release
+includes the Luau grammar's
+[upstream license](../rust/graph-core/licenses/tree-sitter-luau-1.2.0.LICENSE).
 `TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
 the Go fallback's exclusion of these files.
 

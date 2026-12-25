@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=18 relations=50 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=18 relations=52 partial_failures=0 completeness=ok
 languages C#=semantic
 file "d.cs" C#
 symbol C#:d.cs:interface:IRepo 2-2 "public interface IRepo"
@@ -65,8 +65,10 @@ PARAM_TYPE C#:d.cs:method:Svc.Run -> C#:d.cs:interface:ISolo import_resolved 0.8
 PARAM_TYPE C#:d.cs:method:Svc.Svc -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
 PARAM_TYPE C#:d.cs:method:Svc.Svc -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
 READS_FIELD C#:d.cs:method:Svc.Run -> C#:d.cs:field:IRepo.Count type_inferred 0.83 file/symbol
+USES_TYPE C#:d.cs:class:Svc -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
+USES_TYPE C#:d.cs:class:Svc -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
 USES_TYPE C#:d.cs:method:Svc.Run -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
 USES_TYPE C#:d.cs:method:Svc.Run -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
 USES_TYPE C#:d.cs:method:Svc.Svc -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
 USES_TYPE C#:d.cs:method:Svc.Svc -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
-records sha256 24630e5239ade5a505ae307a6a3de765d94507a5cee9233b88c4e3537b3412f3
+records sha256 7acde892355ae1376f6c07267ca102ba24388e939bb86d9d43beb5947e251271

@@ -1,4 +1,4 @@
-stats files=13 parsed=13 symbols=35 relations=72 partial_failures=0 completeness=ok
+stats files=13 parsed=13 symbols=37 relations=74 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/app/inner.rs" Rust
@@ -20,6 +20,8 @@ external external:config:toml/package config "toml/package"
 external external:config:toml/sqlx config "toml/sqlx"
 external external:config:toml/tokio config "toml/tokio"
 external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:dependency:sqlx 6-6 "dependencies: sqlx 0.7"
+symbol TOML:Cargo.toml:dependency:tokio 7-7 "dependencies: tokio 1"
 symbol TOML:Cargo.toml:section:package 1-1 "section package"
 symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
 symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
@@ -88,6 +90,8 @@ CONTAINS Rust:src/wrap.rs:struct:Wrapper -> Rust:src/wrap.rs:method:Wrapper.make
 CONTAINS Rust:tests/mock.rs:struct:Provider -> Rust:tests/mock.rs:method:Provider.checkout_owner exact 1 file/symbol
 DATA_FLOWS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:format_money import_resolved 0.7 module/symbol
 DATA_FLOWS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.7 module/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:dependency:sqlx exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:dependency:tokio exact 1 file/symbol
 DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:dependencies exact 1 file/symbol
 DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
 DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
@@ -127,4 +131,4 @@ IMPORTS file:src/provider/billing.rs -> file:src/lib.rs import_resolved 0.88 mod
 IMPORTS file:src/provider/billing.rs -> file:src/money.rs import_resolved 0.88 module/file
 IMPORTS file:src/provider/billing.rs -> file:src/provider/mod.rs import_resolved 0.88 module/file
 SIMILAR_TO Rust:src/provider/billing.rs:method:Provider.checkout_owner -> Rust:tests/mock.rs:method:Provider.checkout_owner pattern 1 workspace/symbol
-records sha256 884067d4731e5b39ec9bbd0b35d7c2db6db4e698e7e1f7b707d709ee48a39a60
+records sha256 9cc8a5413cfe83e70371db46cf7928d68d8ae1571664ceaaebae10cd5979ac77

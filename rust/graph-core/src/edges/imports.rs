@@ -993,7 +993,7 @@ pub(super) fn php_includes(content: &str) -> Vec<String> {
 // Blank every byte that is not PHP code: text outside <?php ... ?>, string
 // literals (which may span lines), comments, and heredoc or nowdoc bodies.
 // Quotes and newlines stay, so offsets and line starts are preserved.
-fn php_code(content: &str) -> String {
+pub(super) fn php_code(content: &str) -> String {
     let b = content.as_bytes();
     let mut out = b.to_vec();
     let mut blank = |from: usize, to: usize| {

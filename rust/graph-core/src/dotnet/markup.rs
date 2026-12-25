@@ -89,7 +89,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             }
             Event::Eof => break,
             Event::DocType(_) => return Err("DTD declarations are unsupported".into()),
-            Event::Text(t) if depth == 0 && !t.as_ref().trim_ascii().is_empty() => {
+            Event::Text(t) if depth == 0 && !t.trim_ascii().is_empty() => {
                 return Err("text outside document root".into())
             }
             _ => continue,

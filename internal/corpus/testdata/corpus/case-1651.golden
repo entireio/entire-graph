@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=17 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Svc.php" PHP
 file "Use.php" PHP
@@ -26,4 +26,5 @@ DEFINES file:Use.php -> PHP:Use.php:function:Outer.anon.go exact 1 file/symbol
 DEFINES file:Use.php -> PHP:Use.php:method:Outer.anon exact 1 file/symbol
 DEFINES file:Use.php -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
 SIMILAR_TO PHP:Use.php:function:Outer.anon.go -> PHP:Use.php:method:Outer.anon pattern 0.91 workspace/symbol
-records sha256 5af9dd487e94520b29bd8bf93a0e7db4c915b50e6a4aa6a746f40e03bbddee3a
+USES_TYPE PHP:Use.php:class:Outer -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+records sha256 d7deea0f11516caff5e6e49954ddfb071cbfed7b20220afb91b58a88901618ca

@@ -1054,10 +1054,14 @@ mod tests {
         assert!(languages::for_path("other.mod").is_none());
         let file = &inv.files[0];
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
-        assert_eq!(symbols.len(), 1);
+        // The module, then its one required dependency.
+        assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].kind, "module");
         assert_eq!(symbols[0].name, "example.org/~user/a.b");
         assert_eq!(symbols[0].start_line, 2);
+        assert_eq!(symbols[1].kind, "dependency");
+        assert_eq!(symbols[1].name, "example.org/dep");
+        assert_eq!(symbols[1].start_line, 3);
     }
 
     #[test]
@@ -1102,6 +1106,40 @@ mod tests {
         );
         crate::populate(&mut inv);
         inv
+    }
+
+    #[test]
+    fn nested_declarations_do_not_call_constructors() {
+        for (path, expected, source) in [
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  TYPE = Invoice\n  def render()\n  end\nend"),
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  def Invoice.render()\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n    def initialize(amount)\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.render", "module Billing\n  module Invoice\n    def render()\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n  end\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.py", "Invoice.__init__", "class Billing:\n    class Invoice:\n        def __init__(self):\n            pass\n"),
+            ("billing.cr", "billing", "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.ex", "Invoice.new", "defmodule Billing do\n  defmodule Invoice do\n    def new(), do: %{}\n  end\nend"),
+        ] {
+            let mut inv = fixture(path, source);
+            let file = &inv.files[0];
+            assert!(file.failures.is_empty(), "{path}: {:?}", file.failures);
+            // Crystal has inventory coverage only. Verify the document reaches
+            // resolution without claiming it has a parsed constructor.
+            let kind = if path == "billing.cr" {
+                assert_eq!(file.language, "Crystal");
+                "document"
+            } else {
+                "method"
+            };
+            assert!(file.symbols.iter().any(|s| s.kind == kind && s.qualified_name == expected), "{path}: {expected}");
+            for full in [false, true] {
+                inv.full = full;
+                crate::edges::resolve(&inv, &mut |row| {
+                    assert!(!matches!(row.kind.as_str(), "CALLS" | "CONSTRUCTS"), "{path} full={full}: {} {} -> {}\n{source}", row.kind, row.from_id, row.to_id);
+                });
+            }
+        }
     }
 
     #[test]
@@ -1228,7 +1266,12 @@ mod tests {
 
     #[test]
     fn dialect_recovery_keeps_symbols_and_reports_failure() {
+        // Valid Luau is read through its projection onto Lua.
         let inv = fixture("lib.luau", "function keep() end\nlocal x: number = 42\n");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        // Invalid source keeps its recovered symbols and its failure.
+        let inv = fixture("lib.luau", "function keep() end\nlocal x: = 42\n");
         assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
         assert!(inv
             .failures

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=20 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "t.ts" TypeScript
 symbol TypeScript:t.ts:class:RepoA 1-1 "class RepoA"
@@ -31,4 +31,6 @@ DEFINES file:t.ts -> TypeScript:t.ts:method:RepoA.save exact 1 file/symbol
 DEFINES file:t.ts -> TypeScript:t.ts:method:RepoB.save exact 1 file/symbol
 READS_FIELD TypeScript:t.ts:method:A.go -> TypeScript:t.ts:field:A.repo type_inferred 0.9 file/symbol
 READS_FIELD TypeScript:t.ts:method:B.go -> TypeScript:t.ts:field:B.other type_inferred 0.9 file/symbol
-records sha256 3b768f4e82de129bc85f10893975fa873256e1692502989e18fa80f64017daec
+USES_TYPE TypeScript:t.ts:class:A -> TypeScript:t.ts:class:RepoA exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:class:B -> TypeScript:t.ts:class:RepoB exact 0.85 file/symbol
+records sha256 c07dea9193045aab27629270705318012110794582e4b0a46477733b79c20188

@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=11 relations=27 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=11 relations=28 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Base.java" Java
 file "Child.java" Java
@@ -43,6 +43,7 @@ INHERITS Java:Gen.java:class:Gen -> Java:Base.java:class:Base name_only 0.85 mod
 INHERITS Java:Q.java:class:Q -> Java:Outer.java:class:Inner name_only 0.85 module/symbol
 PARAM_TYPE Java:Child.java:method:Child.compareTo -> Java:Item.java:class:Item name_only 0.75 module/symbol
 PARAM_TYPE Java:Child.java:method:Child.use -> Java:Child.java:class:Child exact 0.85 file/symbol
+USES_TYPE Java:Child.java:class:Child -> Java:Item.java:class:Item name_only 0.75 module/symbol
 USES_TYPE Java:Child.java:method:Child.compareTo -> Java:Item.java:class:Item name_only 0.75 module/symbol
 USES_TYPE Java:Child.java:method:Child.use -> Java:Child.java:class:Child exact 0.85 file/symbol
-records sha256 6cb65af3d9cd5e03b30741ce864a46e1f4a8f33a78a57b2061c4a635f07c9c44
+records sha256 b9ad8744836b70a4dc4fbd86b21660e8311ecf70c9fe048511a22f4ed041713b

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "a.php" PHP
 symbol PHP:a.php:interface:PaymentGateway 2-2 "interface PaymentGateway"
@@ -11,4 +11,6 @@ DEFINES file:a.php -> PHP:a.php:class:StripeGateway exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:interface:PaymentGateway exact 1 file/symbol
 DEFINES file:a.php -> PHP:a.php:method:AppServiceProvider.register exact 1 file/symbol
 IMPLEMENTS PHP:a.php:class:StripeGateway -> PHP:a.php:interface:PaymentGateway exact 0.9 file/symbol
-records sha256 d1daddff4fda82302463efba3b944e196f787d6cf6605eb5b26a7792e37a0404
+USES_TYPE PHP:a.php:method:AppServiceProvider.register -> PHP:a.php:class:StripeGateway import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:AppServiceProvider.register -> PHP:a.php:interface:PaymentGateway import_resolved 0.85 module/symbol
+records sha256 43fe8c404e617e99a390b3db4c493c28576286f45551ed6eeacb5ab9663cfea7

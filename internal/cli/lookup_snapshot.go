@@ -89,10 +89,10 @@ func symbolResolvesExactly(snapshot sem.ProviderSnapshot, symbol, file string, l
 
 // impactCallTypes and impactTouchTypes are the relation families impact
 // reads: the call family (impactCallRelation), and the type family
-// (impactTypeRelation) with DATA_FLOWS.
+// (impactTypeRelation) with DATA_FLOWS and the READS_FIELD of its readers.
 var (
 	impactCallTypes  = []string{"CALLS", "CONSTRUCTS", "ASYNC_CALLS"}
-	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS"}
+	impactTouchTypes = []string{"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS", "READS_FIELD"}
 	// testScopeHop reads the outgoing TESTS edges of the symbols the previous
 	// hop reached, so a caller that is test code only by scope (a Rust
 	// #[cfg(test)] module) is classified as a test. See markTestScopedEndpoints.
@@ -124,7 +124,7 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 }
 
 // impactLookupFocus reads the call, type and data-flow edges touching the
-// focus, then one more hop of incoming calls per extra level of --depth, plus
+// focus and the imports of it, then one more hop of incoming calls per extra level of --depth, plus
 // the focus's container, siblings and members. The caller hops also start from
 // the methods the focus overrides and from its members. Only callers are walked further:
 // the callee and type hops are terminal, so a focus that calls a function with
@@ -141,6 +141,8 @@ func impactLookupFocus(flags impactFlags, repo string) lookupFocus {
 	hops := []sem.FocusHop{
 		{Types: impactTouchTypes, In: true, Out: true, Terminal: true},
 		{Types: impactCallTypes, Out: true, Terminal: true},
+		// What imports the focus: the importers of a dependency record.
+		{Types: []string{"IMPORTS"}, In: true, Terminal: true},
 	}
 	// Callers through an overridden method or a member count as callers of
 	// the focus (impact_through.go), so the caller hops start from those too.

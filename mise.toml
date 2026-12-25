@@ -81,6 +81,10 @@ description = "Build the Go CLI and its Rust companion"
 depends = ["build:rust"]
 run = "go build -o entire-graph ./cmd/entire-graph"
 
+[tasks."test:action"]
+description = "Test the risk-gate GitHub Action's comment script against a mock GitHub API"
+run = "python3 -I -m unittest discover -s action -p '*_test.py'"
+
 [tasks."test:prompt-context"]
 description = "Test the prompt-context hook with fake and real graph binaries"
 depends = ["build"]
@@ -98,7 +102,7 @@ run = "scripts/release.sh"
 # race test and the nojsonv2 cache step. The full race run is `test:race`.
 [tasks.check]
 description = "Run formatting, vet, the Go tests CI runs, Rust tests, and build"
-depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "test:statusline", "test:prompt-context", "build"]
+depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "test:statusline", "test:prompt-context", "test:action", "build"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"

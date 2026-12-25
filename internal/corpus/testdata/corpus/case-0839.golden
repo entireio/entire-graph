@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=11 relations=23 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=11 relations=25 partial_failures=0 completeness=ok
 languages Java=semantic
 file "Base.java" Java
 file "Child.java" Java
@@ -38,4 +38,6 @@ DEFINES file:Gateway.java -> Java:Gateway.java:method:Gateway.charge exact 1 fil
 EXTENDS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
 INHERITS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
 SIMILAR_TO Java:Child.java:method:Child.pay -> Java:Ctl.java:method:Ctl.pay pattern 1 workspace/symbol
-records sha256 65c7f7fe340c5fba4457da4d21d2e105406d4d67eb26643946c34850e1beda77
+USES_TYPE Java:Base.java:class:Base -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+USES_TYPE Java:Ctl.java:class:Ctl -> Java:Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+records sha256 c5a872668b719505e8bea5b4c978590b7767148d92df67b590415526ea1e7da1
