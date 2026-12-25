@@ -479,8 +479,13 @@ not decode for parsing.
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
-a Go Module symbol. It does not extract dependencies from the manifest.
-The Go engine uses these files only to resolve imports.
+a Go Module symbol, and each `require` as a `dependency` symbol. The Go
+engine uses these files only to resolve imports.
+
+`package.json`, `Cargo.toml`, `pyproject.toml` and `pom.xml` stay
+inventory-only, but the Rust engine records each declared dependency in them
+as a `dependency` symbol. It links imports to those records, as described in
+[Package dependencies](commands.md#package-dependencies).
 
 The Rust engine also reads `Jenkinsfile` (and `*.jenkinsfile`) as Groovy,
 Google Apps Script `.gs` as JavaScript, `.phtml` as PHP, extensionless files

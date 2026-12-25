@@ -151,6 +151,7 @@ type impactResponse struct {
 	DataFlows       impactSection          `json:"data_flows"`
 	CoChanges       impactSection          `json:"co_changes"`
 	Siblings        impactSection          `json:"siblings"`
+	Importers       *impactSection         `json:"importers,omitempty"`
 	Traversal       *impactPathReport      `json:"traversal,omitempty"`
 	Warnings        []sem.ProviderWarning  `json:"warnings,omitempty"`
 	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
@@ -588,7 +589,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// adjacency (needed for the depth-2 caller walk) and the focus-touching
 	// edges for every other section on the fly.
 	callsIn := make(map[string][]sem.RelationRecord)
-	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries []impactEntry
+	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries []impactEntry
 	seenCallee := map[string]bool{}
 	seenTouching := map[string]bool{}
 	seenCochange := map[string]bool{}
@@ -639,6 +640,8 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 			appendTouching(&flowEntries, relation)
 		case relation.Type == "READS_FIELD" && relation.ToID == focus.ID:
 			appendTouching(&readerEntries, relation)
+		case relation.Type == "IMPORTS" && relation.ToID == focus.ID:
+			appendTouching(&importEntries, relation)
 		case relation.Type == "FILE_CHANGES_WITH" && focusFileID != "":
 			otherID := ""
 			if relation.FromID == focusFileID {
@@ -790,6 +793,12 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	}
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
 	response.Siblings = impactSectionOf(siblings, limit)
+	// What imports the focus, such as the files that import the package a
+	// manifest's dependency record declares. Absent when nothing does.
+	if len(importEntries) > 0 {
+		importers := impactSectionOf(importEntries, limit)
+		response.Importers = &importers
+	}
 	return response, nil
 }
 
@@ -1059,9 +1068,9 @@ func writeImpactSection(out io.Writer, header string, section impactSection, arr
 		if entry.CallSite != nil && entry.CallSite.AdditionalSites > 0 {
 			annotations = append(annotations, additionalSitesLabel(entry.CallSite))
 		}
-		// CALLS is the section default and DATA_FLOWS is its whole section's
-		// relation, so annotating either would be noise.
-		if entry.Relation != "" && entry.Relation != "CALLS" && entry.Relation != "DATA_FLOWS" {
+		// CALLS is the section default, and DATA_FLOWS and IMPORTS are their
+		// whole section's relation, so annotating any of them would be noise.
+		if entry.Relation != "" && entry.Relation != "CALLS" && entry.Relation != "DATA_FLOWS" && entry.Relation != "IMPORTS" {
 			annotations = append(annotations, entry.Relation)
 		}
 		if entry.Via != "" {
@@ -1146,7 +1155,7 @@ func impactBundlePath(filePath string) bool {
 // about what its change breaks.
 func impactDegenerateReason(response impactResponse) string {
 	if r := response.Traversal; r != nil {
-		if len(r.Results)+len(r.CoveringTests) == 0 {
+		if len(r.Results)+len(r.CoveringTests) == 0 && response.Importers == nil {
 			return "no dependency paths found within traversal limits"
 		}
 		return ""
@@ -1174,15 +1183,20 @@ func impactDegenerateReason(response impactResponse) string {
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
 	structural := response.Callers.Total + response.Callees.Total +
 		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
+	if response.Importers != nil {
+		structural += response.Importers.Total
+	}
 	if structural == 0 {
 		return impactDegenerateNoRelations
 	}
 	// Every hit in built output, and there has to BE at least one hit — an all-empty section set is the
 	// case above, not this one.
 	seen := false
-	for _, section := range []impactSection{
-		response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows,
-	} {
+	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows}
+	if response.Importers != nil {
+		sections = append(sections, *response.Importers)
+	}
+	for _, section := range sections {
 		for _, entry := range section.Entries {
 			if entry.Endpoint.FilePath == "" {
 				continue
@@ -1254,6 +1268,9 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response.Readers != nil {
 		sections = append(sections, response.Readers)
 	}
+	if response.Importers != nil {
+		sections = append(sections, response.Importers)
+	}
 	for _, section := range sections {
 		for i := range section.Entries {
 			entry := &section.Entries[i]
@@ -1268,6 +1285,9 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	)
 	if response.Readers != nil {
 		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
+	}
+	if response.Importers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Importers.EvidenceState)
 	}
 	if r := response.Traversal; r != nil {
 		worst = sem.WorstEvidenceState(worst, r.EvidenceState)
@@ -1284,8 +1304,7 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 			name = display
 		}
 		var flaggedAt []string
-		for _, section := range []impactSection{response.Callers, response.Callees, response.TypeConsumers,
-			response.readers(), response.DataFlows, response.CoChanges, response.Siblings} {
+		for _, section := range sections {
 			for _, entry := range section.Entries {
 				if entry.EvidenceState == sem.EvidenceRequiresVerification {
 					flaggedAt = append(flaggedAt, endpointLocation(entry.Endpoint, entry.CallSite))
