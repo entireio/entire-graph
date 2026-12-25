@@ -17,7 +17,9 @@ import (
 // Customer constant; the plain read beside them does, and so does a read
 // through a field of Customer's own type. A Java field typed `q.Customer`
 // holds no `p.Customer`. A `let` declared after a `const` on the same line
-// is no constant, so nothing reads it as one.
+// is no constant, so nothing reads it as one. Every C# pattern, out and
+// deconstruction form hides a bare constant and a receiver alike, and a
+// comment or attribute string in a Rust payload holds no type.
 func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -75,6 +77,26 @@ func TestImpactReadsFieldTypesAndReceiversFromTheTree(t *testing.T) {
 		{
 			fixture: "ts-constants", args: []string{"--symbol", "LIMIT"},
 			readers: []string{"readLimit"},
+		},
+		{
+			fixture: "csharp-patterns", args: []string{"--symbol", "Limit"},
+			readers: []string{"Box.Plain", "Box.OtherArm"},
+			nobody: []string{"Box.IsType", "Box.IsVar", "Box.Recursive", "Box.Positional", "Box.OutVar",
+				"Box.OutTyped", "Box.Deconstruct", "Box.TupleExpression", "Box.Arm"},
+		},
+		{
+			fixture: "csharp-patterns", args: []string{"--symbol", "Max", "--line", "7"},
+			readers: []string{"Receivers.Plain"},
+			nobody:  []string{"Receivers.OutVar", "Receivers.Recursive", "Receivers.Deconstruct", "Receivers.Arm"},
+		},
+		{
+			fixture: "rust-payload", args: []string{"--symbol", "Customer"},
+			holders: []string{"Event"},
+			others:  []string{"Order", "Tagged"},
+		},
+		{
+			fixture: "rust-payload", args: []string{"--symbol", "Invoice"},
+			holders: []string{"Order", "Event"},
 		},
 		{
 			fixture: "ts-constants", args: []string{"--symbol", "mutable"},

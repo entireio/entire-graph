@@ -272,11 +272,18 @@ impl<'p, 'a> Pass<'p, 'a> {
     // in Go, JavaScript, TypeScript, Vue, Java and C#. Empty when the parse
     // ran out of time or no declaration of that name lies in the symbol.
     fn declared_types(&mut self, s: &Symbol) -> Vec<&'a str> {
+        self.declared_type_spans(s)
+            .into_iter()
+            .map(|(_, t)| t)
+            .collect()
+    }
+
+    // As `declared_types`, with the offset of each type name.
+    fn declared_type_spans(&mut self, s: &Symbol) -> Vec<(usize, &'a str)> {
         let f: &'a File = self.f;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(f.content.get(r.clone())?).ok();
         if self.fields.is_none() {
-            let micros = self.budget.map(|(micros, _)| *micros);
-            let fields = crate::syntax::field_types::declarations(f, micros);
+            let fields = crate::syntax::field_types::declarations(f, self.budget);
             match &fields {
                 Some(declarations) => {
                     for (i, d) in declarations.iter().enumerate() {
@@ -300,7 +307,13 @@ impl<'p, 'a> Pass<'p, 'a> {
         found
             .iter()
             .find(|(at, _)| range.contains(at))
-            .map(|&(_, i)| fields[i].types.iter().filter_map(text).collect())
+            .map(|&(_, i)| {
+                fields[i]
+                    .types
+                    .iter()
+                    .filter_map(|r| Some((r.start, text(r)?)))
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -721,68 +734,25 @@ impl<'p, 'a> Pass<'p, 'a> {
                     }
                 }
             }
+            // Tuple struct elements and enum variant payloads come from the
+            // parse tree, so comments and attribute strings in them name no
+            // type.
             "Rust" => {
-                let Some(name) = after_name(masked, &s.name) else {
-                    return;
-                };
-                let body = &masked[name..];
-                let body = match s.kind.as_str() {
-                    "struct" => {
-                        // A tuple struct lists its element types in parentheses.
-                        let skip = if body.trim_start().starts_with('<') {
-                            body.find('<')
-                                .and_then(|o| balanced(body, o, b'<', b'>'))
-                                .map_or(0, |e| e + 1)
-                        } else {
-                            0
-                        };
-                        let p = body[skip..].find(|c: char| !c.is_whitespace()).unwrap_or(0);
-                        if !body[skip + p..].starts_with('(') {
-                            return;
+                if matches!(s.kind.as_str(), "struct" | "enum") {
+                    let scope = Symbol {
+                        id: String::new(),
+                        ..s.clone()
+                    };
+                    let mut seen = HashSet::new();
+                    for (at, t) in self.declared_type_spans(s) {
+                        for name in type_names(t) {
+                            if seen.insert(name) {
+                                self.hold(s, &scope, name, at, emit);
+                            }
                         }
-                        let open = name + skip + p;
-                        if let Some(close) = balanced(masked, open, b'(', b')') {
-                            found.push((start + open + 1, start + close));
-                        }
-                        ""
                     }
-                    "enum" => body,
-                    _ => return,
-                };
-                let Some(close) = body
-                    .find('{')
-                    .map(|open| name + open)
-                    .and_then(|open| Some((open, balanced(masked, open, b'{', b'}')?)))
-                else {
-                    return self.payloads(s, found, emit);
-                };
-                let (open, close) = close;
-                // Each variant payload, outside attributes.
-                let bytes = masked.as_bytes();
-                let mut i = open + 1;
-                while i < close {
-                    match bytes[i] {
-                        b'#' if bytes.get(i + 1) == Some(&b'[') => {
-                            i = balanced(masked, i + 1, b'[', b']').unwrap_or(close);
-                        }
-                        b'(' | b'{' => {
-                            let (o, c) = if bytes[i] == b'(' {
-                                (b'(', b')')
-                            } else {
-                                (b'{', b'}')
-                            };
-                            let end = balanced(masked, i, o, c).unwrap_or(close);
-                            found.push((start + i + 1, start + end));
-                            i = end;
-                        }
-                        b'=' => {
-                            // An explicit discriminant is a value.
-                            i = masked[i..close].find(',').map_or(close, |o| i + o);
-                        }
-                        _ => {}
-                    }
-                    i += 1;
                 }
+                return;
             }
             "Swift" if s.kind == "enum" => {
                 let Some(open) = masked.find('{') else {

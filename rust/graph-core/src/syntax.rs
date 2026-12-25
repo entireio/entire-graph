@@ -23,6 +23,7 @@ pub(crate) mod verilog;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
+pub(crate) mod csharp_patterns;
 pub(crate) mod field_types;
 pub(crate) mod java_scopes;
 pub(crate) mod js_scopes;

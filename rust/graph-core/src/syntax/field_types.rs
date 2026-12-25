@@ -21,17 +21,27 @@ pub(crate) struct Declaration {
 }
 
 /// The field and property declarations of a Go, JavaScript, TypeScript,
-/// Vue, Java or C# file. None for another language or when the file does
-/// not parse within `timeout_us`, the relation phase's scope budget.
-pub(crate) fn declarations(file: &File, timeout_us: Option<u64>) -> Option<Vec<Declaration>> {
+/// Vue, Java or C# file, and the payloads of Rust tuple structs and enum
+/// variants, each declared by the struct or enum it belongs to. None for
+/// another language or when the file does not parse within the budget.
+pub(crate) fn declarations(
+    file: &File,
+    budget: Option<&(u64, String)>,
+) -> Option<Vec<Declaration>> {
     let lang = match file.language.as_str() {
         "Go" => Lang::Go,
         "JavaScript" | "TypeScript" | "Vue" => Lang::Js,
         "Java" => Lang::Java,
         "C#" => Lang::CSharp,
+        "Rust" => Lang::Rust,
         _ => return None,
     };
-    let tree = local_bindings::tree(file, timeout_us)?;
+    let tree = if matches!(lang, Lang::Rust) {
+        let source = std::str::from_utf8(&file.content).ok()?;
+        receiver_tree(file, source, budget).ok()?
+    } else {
+        local_bindings::tree(file, budget.map(|(micros, _)| *micros))?
+    };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut out = Vec::new();
     let mut stack = vec![root];
@@ -44,6 +54,17 @@ pub(crate) fn declarations(file: &File, timeout_us: Option<u64>) -> Option<Vec<D
                     types: lang.types(ty, &file.content),
                 });
             }
+        }
+        if let Some((name, payloads)) = lang.payloads(n) {
+            let mut types = Vec::new();
+            for p in payloads {
+                types.extend(lang.types(p, &file.content));
+            }
+            types.sort_by_key(|r| r.start);
+            out.push(Declaration {
+                names: vec![name.start()..name.end()],
+                types,
+            });
         }
         stack.extend(n.children());
     }
@@ -218,6 +239,7 @@ enum Lang {
     Js,
     Java,
     CSharp,
+    Rust,
 }
 
 impl Lang {
@@ -271,6 +293,33 @@ impl Lang {
         }
     }
 
+    // A Rust tuple struct's element list, or an enum's variant payloads,
+    // with the struct or enum name that holds them. A discriminant is a
+    // value, not a payload.
+    fn payloads(self, n: Node) -> Option<(Node, Vec<Node>)> {
+        if !matches!(self, Self::Rust) {
+            return None;
+        }
+        let name = n.field(b"name")?;
+        match n.ty() {
+            b"struct_item" => {
+                let body = n.field(b"body")?;
+                (body.ty() == b"ordered_field_declaration_list").then(|| (name, vec![body]))
+            }
+            b"enum_item" => {
+                let variants = n.field(b"body")?;
+                let payloads = variants
+                    .children()
+                    .into_iter()
+                    .filter(|v| v.ty() == b"enum_variant")
+                    .filter_map(|v| v.field(b"body"))
+                    .collect();
+                Some((name, payloads))
+            }
+            _ => None,
+        }
+    }
+
     // The ranges of the type names in a type node.
     fn types(self, ty: Node, src: &[u8]) -> Vec<Range<usize>> {
         let mut out = Vec::new();
@@ -310,6 +359,10 @@ impl Lang {
                     matches!(kind, b"qualified_name" | b"alias_qualified_name"),
                     kind == b"identifier",
                 ),
+                Self::Rust => (
+                    kind == b"scoped_type_identifier",
+                    kind == b"type_identifier",
+                ),
             };
             if whole || name {
                 out.push(n.start()..n.end());
@@ -318,7 +371,8 @@ impl Lang {
             match (self, kind) {
                 // An annotation or attribute on a type is no type it holds.
                 (Self::Java, b"marker_annotation" | b"annotation")
-                | (Self::CSharp, b"attribute_list") => {}
+                | (Self::CSharp, b"attribute_list")
+                | (Self::Rust, b"attribute_item" | b"field_identifier") => {}
                 // A C# tuple element's name is no type.
                 (Self::CSharp, b"tuple_element") => stack.extend(n.field(b"type")),
                 _ => stack.extend(n.children()),
@@ -332,6 +386,19 @@ impl Lang {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Comments, attribute strings and discriminants in a Rust payload name
+    // no type; the element types do.
+    #[test]
+    fn rust_payloads_read_only_their_types() {
+        let src = "struct Customer;\nstruct Order(/* Customer */ i32, #[serde(rename = \"Customer\")] Invoice, Vec<Line>);\nenum Event {\n    // Customer\n    Paid(Invoice),\n    Moved { to: Address, note: &'static str },\n    Code = 3,\n}\nstruct Plain { a: Customer }\n";
+        let mut want = vec![
+            row(&["Event"], &["Invoice", "Address"]),
+            row(&["Order"], &["Invoice", "Vec", "Line"]),
+        ];
+        want.sort();
+        assert_eq!(types_of("Rust", "a.rs", src), want);
+    }
 
     fn types_of(language: &str, path: &str, src: &str) -> Vec<(Vec<String>, Vec<String>)> {
         let file = File {

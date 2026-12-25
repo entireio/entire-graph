@@ -358,6 +358,7 @@ impl Lang {
                     | b"catch_clause"
                     | b"using_statement"
                     | b"switch_section"
+                    | b"switch_expression_arm"
             ),
             Self::Python => false,
         };
@@ -476,8 +477,14 @@ impl Lang {
                 {
                     csharp_declarators(n, bind)
                 }
-                b"declaration_expression" => {
-                    if let Some(name) = n.field(b"name") {
+                // Pattern, out and deconstruction variables, from the list
+                // both scope tables share. A `foreach` target binds from the
+                // loop body, below.
+                _ if !(n.ty() == b"tuple_pattern"
+                    && n.parent().is_some_and(|p| p.ty() == b"foreach_statement"))
+                    && !csharp_patterns::declares(n).is_empty() =>
+                {
+                    for name in csharp_patterns::declares(n) {
                         bind(name, Level::Block, name.start());
                     }
                 }
