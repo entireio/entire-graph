@@ -447,7 +447,13 @@ impl Calls<'_> {
                 self.targets(from, name, false)
             };
             if targets.is_empty() && !shadowed {
-                if let (Some(from), Some(binding)) = (from, self.bindings.get(name)) {
+                // A Java static import of a workspace class that gave no edge
+                // left the call to the name-only path: no external edge.
+                let workspace_java =
+                    |b: &&imports::Binding<'_>| lang == "Java" && !b.resolved.is_empty();
+                if let (Some(from), Some(binding)) =
+                    (from, self.bindings.get(name).filter(|b| !workspace_java(b)))
+                {
                     for module in &binding.raw {
                         external(from, module, name, name, emit)
                     }

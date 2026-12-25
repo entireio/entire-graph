@@ -89,3 +89,38 @@ func TestJavaStaticImportsReachOnlyStaticMethodsEndToEnd(t *testing.T) {
 		t.Errorf("Instance.go: an instance method is not statically imported, got %v", got)
 	}
 }
+
+// Java static imports outside the fail-safe boundary give no import edge:
+// the call keeps the name-only edge it has without the import (trail #3460).
+func TestJavaStaticImportsOutsideTheBoundaryKeepNameOnlyEndToEnd(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "src/a/Tools.java", "package a;\n\npublic class Tools {\n}\n")
+	writeFile(t, repo, "src/b/Base.java", "package b;\n\npublic class Base {\n    public static int f() {\n        return 1;\n    }\n}\n")
+	writeFile(t, repo, "src/b/Tools.java", "package b;\n\npublic class Tools extends Base {\n}\n")
+	writeFile(t, repo, "src/u/U.java", "package u;\n\nimport static a.Tools.*;\nimport static b.Tools.*;\n\npublic class U {\n    public int r() {\n        return f();\n    }\n}\n")
+	writeFile(t, repo, "src/p/K.kt", "package p\n\nclass K {\n    companion object Factory {\n        @JvmStatic fun create(): Int = 2\n    }\n}\n")
+	writeFile(t, repo, "src/app/App.java", "package app;\n\nimport static p.K.create;\n\npublic class App {\n    public int go() {\n        return create();\n    }\n}\n")
+
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edges := func(caller string) []string {
+		var out []string
+		for _, r := range snapshot.Relations {
+			if r.Type == "CALLS" && strings.HasSuffix(r.FromID, caller) {
+				out = append(out, r.ToID+" "+r.Resolution)
+			}
+		}
+		return out
+	}
+	for caller, want := range map[string]string{
+		"src/u/U.java:method:U.r":        "src/b/Base.java:method:Base.f name_only",
+		"src/app/App.java:method:App.go": "src/p/K.kt:method:K.Factory.create name_only",
+	} {
+		got := edges(caller)
+		if len(got) != 1 || !strings.HasSuffix(got[0], want) {
+			t.Errorf("%s: want only %q, got %v", caller, want, got)
+		}
+	}
+}

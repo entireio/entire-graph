@@ -3,7 +3,18 @@
 //! from an external package.
 use super::*;
 
+thread_local! {
+    // The files of the last `graph` call, for `name_only`.
+    static LAST: std::cell::RefCell<Vec<(String, String)>> = Default::default();
+}
+
 fn graph(files: &[(&str, &str)]) -> Vec<String> {
+    LAST.with(|last| {
+        *last.borrow_mut() = files
+            .iter()
+            .map(|(p, t)| (p.to_string(), t.to_string()))
+            .collect()
+    });
     let mut inv = Inventory {
         full: true,
         key: "local/unit".into(),
@@ -62,6 +73,45 @@ fn graph(files: &[(&str, &str)]) -> Vec<String> {
     rows.sort();
     rows.dedup();
     rows
+}
+
+// The calls of `from` in the last graph with every Java `import static`
+// removed: the name-only result a call falls back to, as on `main`.
+fn name_only(from: &str) -> Vec<String> {
+    let files: Vec<(String, String)> = LAST.with(|last| last.borrow().clone());
+    let stripped: Vec<(String, String)> = files
+        .iter()
+        .map(|(p, t)| {
+            let text = if p.ends_with(".java") {
+                t.lines()
+                    .map(|l| {
+                        if l.trim_start().starts_with("import static ") {
+                            ""
+                        } else {
+                            l
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                t.clone()
+            };
+            (p.clone(), text)
+        })
+        .collect();
+    let refs: Vec<(&str, &str)> = stripped
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let rows = graph(&refs);
+    LAST.with(|last| *last.borrow_mut() = files);
+    calls(&rows, from)
+}
+
+// The fail-safe expectation: the static import gives no import edge, and
+// the call has what the name-only path gives without the import.
+fn assert_name_only(rows: &[String], from: &str) {
+    assert_eq!(calls(rows, from), name_only(from), "{from}");
 }
 
 fn calls(rows: &[String], from: &str) -> Vec<String> {
@@ -592,82 +642,44 @@ fn java_static_import_binds_only_its_declaring_class() {
             "package app;\n\nimport iface.Runner;\nimport static iface.Moves.sprint;\n\npublic abstract class Athlete implements Runner {\n    public int go() {\n        return sprint();\n    }\n}\n",
         ),
     ]);
-    assert!(
-        !calls(&rows, "src/app/External.java:External.go")
-            .iter()
-            .any(|r| r.contains("Unrelated")),
-        "{rows:#?}"
-    );
-    assert_eq!(
-        calls(&rows, "src/pkg/Secondary.java:Secondary.go"),
-        ["CALLS src/pkg/Secondary.java:Secondary.go -> src/pkg/Helpers.java:Util.helper"]
-    );
-    assert!(
-        !calls(&rows, "src/app/QualifiedSuper.java:QualifiedSuper.go")
-            .iter()
-            .any(|r| !r.ends_with("-> external")),
-        "{rows:#?}"
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Generic.java:Generic.go"),
-        ["CALLS src/app/Generic.java:Generic.go -> src/gen/Base.java:Base.bar"]
-    );
-    assert_eq!(
-        calls(&rows, "src/pkg/Receiver.java:Receiver.go"),
-        ["CALLS src/pkg/Receiver.java:Receiver.go -> src/pkg/Helpers.java:Util.helper"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Wildcard.java:Wildcard.go"),
-        ["CALLS src/app/Wildcard.java:Wildcard.go -> src/wild/base/Root.java:Root.deep"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/FieldImport.java:FieldImport.go"),
-        ["CALLS src/app/FieldImport.java:FieldImport.go -> src/consts/Parent.java:Parent.value"]
-    );
-    assert!(
-        !calls(&rows, "src/app/FieldOnly.java:FieldOnly.go")
-            .iter()
-            .any(|r| r.contains("Unrelated")),
-        "{rows:#?}"
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Shadowed.java:Shadowed.go"),
-        ["CALLS src/app/Shadowed.java:Shadowed.go -> src/shadow/Parent.java:Parent.step"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Private.java:Private.go"),
-        ["CALLS src/app/Private.java:Private.go -> src/priv/Helper.java:Helper.calc"]
-    );
-    assert!(
-        !calls(&rows, "src/app/Overloads.java:Overloads.go")
-            .iter()
-            .any(|r| r.contains("Ops.mix")),
-        "{rows:#?}"
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Polite.java:Polite.go"),
-        ["CALLS src/app/Polite.java:Polite.go -> src/iface/Greeter.java:Greeter.hello"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Polite.java:Polite.leave"),
-        ["CALLS src/app/Polite.java:Polite.leave -> src/iface/Words.java:Words.bye"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Athlete.java:Athlete.go"),
-        ["CALLS src/app/Athlete.java:Athlete.go -> src/iface/Runner.java:Runner.sprint"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Inherits.java:Inherits.go"),
-        ["CALLS src/app/Inherits.java:Inherits.go -> src/inh/Base.java:Base.inherited"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/App.java:App.go"),
-        ["CALLS src/app/App.java:App.go -> src/pkg/Utils.java:Utils.foo"]
-    );
-    assert_eq!(
-        calls(&rows, "src/app/Commented.java:Commented.go"),
-        ["CALLS src/app/Commented.java:Commented.go -> src/local/Tools.java:Tools.run"]
-    );
+    // The method its class declares directly, static and not private.
+    for (from, to) in [
+        ("src/app/App.java:App.go", "src/pkg/Utils.java:Utils.foo"),
+        (
+            "src/app/Commented.java:Commented.go",
+            "src/local/Tools.java:Tools.run",
+        ),
+        (
+            "src/pkg/Receiver.java:Receiver.go",
+            "src/pkg/Helpers.java:Util.helper",
+        ),
+    ] {
+        assert_eq!(
+            calls(&rows, from),
+            [format!("CALLS {from} -> {to}")],
+            "{from}"
+        );
+    }
+    // Inherited members, shadowing supertypes and the rest: no import
+    // edge, name-only as on main.
+    for from in [
+        "src/app/Inherits.java:Inherits.go",
+        "src/app/External.java:External.go",
+        "src/pkg/Secondary.java:Secondary.go",
+        "src/app/QualifiedSuper.java:QualifiedSuper.go",
+        "src/app/Generic.java:Generic.go",
+        "src/app/Wildcard.java:Wildcard.go",
+        "src/app/FieldImport.java:FieldImport.go",
+        "src/app/FieldOnly.java:FieldOnly.go",
+        "src/app/Shadowed.java:Shadowed.go",
+        "src/app/Private.java:Private.go",
+        "src/app/Overloads.java:Overloads.go",
+        "src/app/Polite.java:Polite.go",
+        "src/app/Polite.java:Polite.leave",
+        "src/app/Athlete.java:Athlete.go",
+    ] {
+        assert_name_only(&rows, from);
+    }
 }
 
 #[test]
@@ -848,7 +860,6 @@ fn java_on_demand_static_imports_bind_through_their_classes() {
         ("Workspace", "src/acme/util/Strings.java:Strings.pad"),
         ("Two", "src/acme/util/Numbers.java:Numbers.twice"),
         ("Explicit", "src/acme/other/Pads.java:Pads.pad"),
-        ("Kid", "src/acme/base/Base.java:Base.pad"),
         ("Nested", "src/acme/util/Outer.java:Inner.deep"),
     ] {
         let from = app(class);
@@ -858,6 +869,8 @@ fn java_on_demand_static_imports_bind_through_their_classes() {
             "{class}"
         );
     }
+    // An inherited `pad` in the caller's supertype shadows the imports.
+    assert_name_only(&rows, &app("Kid"));
     // Control: a type keeps its constructor edge beside the on-demand import.
     let make = "src/acme/app/Workspace.java:Workspace.make";
     assert_eq!(
@@ -1024,20 +1037,14 @@ fn java_on_demand_static_import_reaches_only_its_class() {
             "package app;\n\nimport static p.Strings.*;\n\npublic class Second {\n    public int run() {\n        return trim();\n    }\n}\n",
         ),
     ]);
-    assert_eq!(
-        calls(&rows, "src/app/Nested.java:Nested.run"),
-        ["CALLS src/app/Nested.java:Nested.run -> src/p/Base.java:Base.deep"]
-    );
+    // A member Inner inherits, and members of other types in X's file: no
+    // import edge, name-only as on main.
     for from in [
+        "src/app/Nested.java:Nested.run",
         "src/app/Nested.java:Nested.other",
         "src/app/Second.java:Second.run",
     ] {
-        assert!(
-            calls(&rows, from)
-                .iter()
-                .all(|r| r.ends_with("-> external")),
-            "{from}: {rows:#?}"
-        );
+        assert_name_only(&rows, from);
     }
 }
 
@@ -1285,7 +1292,8 @@ fn rust_files_past_the_walk_bounds_or_shared_by_roots_never_reach_the_library() 
     let deep = edges_into(&rows, "deep/common.rs:setup");
     assert!(deep > 0 && deep < 40, "{deep}");
     let wide = edges_into(&rows, "wide/common.rs:setup");
-    assert!(wide > 0 && wide < 4100, "{wide}");
+    // Every sibling is read once, within the bounds.
+    assert_eq!(wide, 4100);
     assert_eq!(edges_into(&rows, "two/"), 0);
 }
 
@@ -1436,14 +1444,14 @@ fn java_package_private_methods_are_not_inherited_across_packages() {
             "package base;\n\nimport static tools.Tools.run;\n\npublic class Sibling extends Parent {\n    public int go() {\n        return run();\n    }\n}\n",
         ),
     ]);
-    assert_eq!(
-        calls(&rows, "src/app/Child.java:Child.go"),
-        ["CALLS src/app/Child.java:Child.go -> src/tools/Tools.java:Tools.run"]
-    );
-    assert_eq!(
-        calls(&rows, "src/base/Sibling.java:Sibling.go"),
-        ["CALLS src/base/Sibling.java:Sibling.go -> src/base/Parent.java:Parent.run"]
-    );
+    // A same-named method in a supertype shadows the import: no import
+    // edge, name-only as on main, whatever its access.
+    for from in [
+        "src/app/Child.java:Child.go",
+        "src/base/Sibling.java:Sibling.go",
+    ] {
+        assert_name_only(&rows, from);
+    }
 }
 
 #[test]
@@ -1470,16 +1478,10 @@ fn java_static_import_of_a_package_private_inherited_member() {
             "package base;\n\nimport static base.Kin.hidden;\n\npublic class Near {\n    public int go() {\n        return hidden();\n    }\n}\n",
         ),
     ]);
-    assert!(
-        !calls(&rows, "src/app/Far.java:Far.go")
-            .iter()
-            .any(|r| r.contains("Parent")),
-        "{rows:#?}"
-    );
-    assert_eq!(
-        calls(&rows, "src/base/Near.java:Near.go"),
-        ["CALLS src/base/Near.java:Near.go -> src/base/Parent.java:Parent.hidden"]
-    );
+    // Inherited members: no import edge, name-only as on main.
+    for from in ["src/app/Far.java:Far.go", "src/base/Near.java:Near.go"] {
+        assert_name_only(&rows, from);
+    }
 }
 
 #[test]
@@ -1634,10 +1636,6 @@ fn java_static_imports_reach_only_static_methods() {
     for (from, to) in [
         ("src/app/Stars.java:Stars.go", "src/p/Two.java:Two.run"),
         (
-            "src/app/Inherit.java:Inherit.go",
-            "src/p/Base.java:Base.helper",
-        ),
-        (
             "src/app/Iface.java:Iface.go",
             "src/p/Shapes.java:Shapes.create",
         ),
@@ -1649,16 +1647,13 @@ fn java_static_imports_reach_only_static_methods() {
             "{from}"
         );
     }
+    // An instance method, or a member a class inherits: no import edge.
     for from in [
         "src/app/Instance.java:Instance.go",
+        "src/app/Inherit.java:Inherit.go",
         "src/app/Inherit.java:Inherit.no",
     ] {
-        assert!(
-            calls(&rows, from)
-                .iter()
-                .all(|r| r.ends_with("-> external")),
-            "{from}: {rows:#?}"
-        );
+        assert_name_only(&rows, from);
     }
 }
 
@@ -1689,15 +1684,16 @@ fn java_static_imports_reach_only_accessible_methods() {
             "package p\n\nfun run(): Int = 4\n",
         ),
     ]);
+    // A private static is not imported; Two's public one is.
     assert_eq!(
         calls(&rows, "src/app/Stars.java:Stars.go"),
         ["CALLS src/app/Stars.java:Stars.go -> src/p/Two.java:Two.run"]
     );
-    assert!(
-        calls(&rows, "src/app/Stars.java:Stars.far")
-            .iter()
-            .all(|r| r.ends_with("-> external")),
-        "{rows:#?}"
+    // A static, non-private method its class declares: package access is
+    // not judged.
+    assert_eq!(
+        calls(&rows, "src/app/Stars.java:Stars.far"),
+        ["CALLS src/app/Stars.java:Stars.far -> src/p/One.java:One.near"]
     );
     assert_eq!(
         calls(&rows, "src/p/Same.java:Same.go"),
@@ -1742,25 +1738,15 @@ fn java_package_access_is_checked_at_every_inheritance_step() {
             "package p;\n\nimport static p.Square.area;\nimport static p.Square.side;\n\npublic class Geo {\n    public int a() {\n        return area();\n    }\n    public int s() {\n        return side();\n    }\n}\n",
         ),
     ]);
-    assert!(
-        !calls(&rows, "src/p/Chain.java:Chain.go")
-            .iter()
-            .any(|r| r.contains("Parent")),
-        "{rows:#?}"
-    );
-    // A protected static is inherited across packages, and Chain shares
-    // Parent's package, so it may import it.
-    assert_eq!(
-        calls(&rows, "src/p/Chain.java:Chain.other"),
-        ["CALLS src/p/Chain.java:Chain.other -> src/p/Parent.java:Parent.prot"]
-    );
-    for from in ["src/p/Geo.java:Geo.a", "src/p/Geo.java:Geo.s"] {
-        assert!(
-            calls(&rows, from)
-                .iter()
-                .all(|r| r.ends_with("-> external")),
-            "{from}: {rows:#?}"
-        );
+    // Members reached through a superclass or superinterface: no import
+    // edge, name-only as on main.
+    for from in [
+        "src/p/Chain.java:Chain.go",
+        "src/p/Chain.java:Chain.other",
+        "src/p/Geo.java:Geo.a",
+        "src/p/Geo.java:Geo.s",
+    ] {
+        assert_name_only(&rows, from);
     }
 }
 
@@ -1780,8 +1766,44 @@ fn java_static_import_of_a_kotlin_companion_member() {
             "package app;\n\nimport static p.K.foo;\n\npublic class App {\n    public int go() {\n        return foo();\n    }\n}\n",
         ),
     ]);
+    // A non-Java owner: no import edge, name-only as on main.
+    assert_name_only(&rows, "src/main/java/app/App.java:App.go");
+}
+
+#[test]
+fn java_static_imports_outside_the_boundary_fall_back_to_name_only() {
+    let rows = graph(&[
+        // Two star imports of classes both named Tools; b.Tools inherits f.
+        ("src/a/Tools.java", "package a;\n\npublic class Tools {\n}\n"),
+        (
+            "src/b/Base.java",
+            "package b;\n\npublic class Base {\n    public static int f() {\n        return 1;\n    }\n}\n",
+        ),
+        ("src/b/Tools.java", "package b;\n\npublic class Tools extends Base {\n}\n"),
+        (
+            "src/u/U.java",
+            "package u;\n\nimport static a.Tools.*;\nimport static b.Tools.*;\n\npublic class U {\n    public int r() {\n        return f();\n    }\n}\n",
+        ),
+        // A Java static import of a Kotlin class's named companion member.
+        (
+            "src/p/K.kt",
+            "package p\n\nclass K {\n    companion object Factory {\n        @JvmStatic fun create(): Int = 2\n    }\n}\n",
+        ),
+        (
+            "src/app/App.java",
+            "package app;\n\nimport static p.K.create;\n\npublic class App {\n    public int go() {\n        return create();\n    }\n}\n",
+        ),
+    ]);
+    // Both reach main's name-only targets, and neither gets an external edge.
     assert_eq!(
-        calls(&rows, "src/main/java/app/App.java:App.go"),
-        ["CALLS src/main/java/app/App.java:App.go -> src/main/kotlin/p/K.kt:K.Companion.foo"]
+        calls(&rows, "src/u/U.java:U.r"),
+        ["CALLS src/u/U.java:U.r -> src/b/Base.java:Base.f"]
     );
+    assert_eq!(
+        calls(&rows, "src/app/App.java:App.go"),
+        ["CALLS src/app/App.java:App.go -> src/p/K.kt:K.Factory.create"]
+    );
+    for from in ["src/u/U.java:U.r", "src/app/App.java:App.go"] {
+        assert_name_only(&rows, from);
+    }
 }

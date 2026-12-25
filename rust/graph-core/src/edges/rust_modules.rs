@@ -395,38 +395,48 @@ fn rust_masked(source: &str) -> String {
     String::from_utf8_lossy(&rust_tests::mask(source.as_bytes())).into_owned()
 }
 
-// The bounds of a declared root's module walk: a module nested deeper, or
-// a walk past this many files, is not followed.
+// The bounds of a declared root's module walk: a module nested deeper is
+// not followed, and the walk stops after reading this many declarations.
 const MODULE_DEPTH: usize = 32;
-const MODULE_FILES: usize = 4096;
+const MODULE_DECLS: usize = 65_536;
+
+// What a declared root's module walk read: modules found, files entered
+// and declarations read.
+pub(super) struct ModuleWalk {
+    pub modules: Vec<(String, usize)>,
+    pub files: usize,
+    pub declarations: usize,
+}
 
 // The modules a crate root at file `root` declares, and the modules they
-// declare, as (key, file), and the number of files read. Children of a root
-// or mod.rs sit beside it, those of name.rs in name/, and `#[path]` names
-// a file relative to the declaring file. A file already on the path from
-// the root is never entered again, so a `#[path]` cycle ends.
+// declare, as (key, file). Children of a root or mod.rs sit beside it,
+// those of name.rs in name/, and `#[path]` names a file relative to the
+// declaring file. Each file is entered at most once per root, and the walk
+// stops after MODULE_DECLS declarations, so its cost is linear in the
+// source; a file mounted under a second module path, or past a bound,
+// stays unresolved.
 fn declared_modules(
     inv: &Inventory,
     index: &HashMap<&str, usize>,
     root: usize,
     krate: &str,
-) -> (Vec<(String, usize)>, usize) {
-    let mut out = vec![];
-    let mut visited = 0;
+) -> ModuleWalk {
+    let mut walk = ModuleWalk {
+        modules: vec![],
+        files: 0,
+        declarations: 0,
+    };
+    let mut visited = HashSet::from([root]);
     let path = &inv.files[root].path;
-    let mut stack = vec![(
-        krate.to_owned(),
-        root,
-        directory(path).to_owned(),
-        vec![root],
-    )];
-    while let Some((key, file, base, ancestry)) = stack.pop() {
-        visited += 1;
-        if visited > MODULE_FILES {
-            break;
-        }
+    let mut stack = vec![(krate.to_owned(), root, directory(path).to_owned(), 0usize)];
+    'walk: while let Some((key, file, base, depth)) = stack.pop() {
+        walk.files += 1;
         let source = String::from_utf8_lossy(&inv.files[file].content);
         for decl in rust_mod_decls(&source).into_iter().filter(|d| !d.nested) {
+            if walk.declarations >= MODULE_DECLS {
+                break 'walk;
+            }
+            walk.declarations += 1;
             let child = match &decl.path {
                 Some(rel) => {
                     let path = clean(directory(&inv.files[file].path), rel);
@@ -440,22 +450,20 @@ fn declared_modules(
             let Some((j, child)) = child else {
                 continue;
             };
-            let child_key = join(&key, &decl.name);
-            out.push((child_key.clone(), j));
-            if ancestry.contains(&j) || ancestry.len() >= MODULE_DEPTH {
+            if depth + 1 > MODULE_DEPTH || !visited.insert(j) {
                 continue;
             }
+            let child_key = join(&key, &decl.name);
+            walk.modules.push((child_key.clone(), j));
             let next = match child.strip_suffix("/mod.rs") {
                 Some(dir) => dir.to_owned(),
                 None if decl.path.is_some() => directory(&child).to_owned(),
                 None => child.strip_suffix(".rs").unwrap_or(&child).to_owned(),
             };
-            let mut ancestry = ancestry.clone();
-            ancestry.push(j);
-            stack.push((child_key, j, next, ancestry));
+            stack.push((child_key, j, next, depth + 1));
         }
     }
-    (out, visited)
+    walk
 }
 
 fn normalize(spec: &str) -> &str {
@@ -665,8 +673,7 @@ impl Registry {
             }
             let krate = format!("{package}#{path}");
             this.modules.entry(krate.clone()).or_insert(i);
-            let (declared, _) = declared_modules(inv, &index, i, &krate);
-            for (key, file) in declared {
+            for (key, file) in declared_modules(inv, &index, i, &krate).modules {
                 this.modules.entry(key.clone()).or_insert(file);
                 let reached = inv.files[file].path.clone();
                 match this.reached.get(&reached) {
@@ -695,8 +702,8 @@ impl Registry {
                 }
                 let (current, _) = this.context(&file.path);
                 if this.crates.contains(&current) {
-                    let (declared, _) = declared_modules(inv, &index, i, &current);
-                    library.extend(declared.into_iter().map(|(_, j)| j));
+                    let walk = declared_modules(inv, &index, i, &current);
+                    library.extend(walk.modules.into_iter().map(|(_, j)| j));
                 }
             }
             for (path, owner) in this.reached.iter_mut() {
@@ -1297,30 +1304,55 @@ mod mod_decl_tests {
         (inv, index)
     }
 
-    fn walk(files: &[(&str, &str)]) -> (Vec<(String, usize)>, usize) {
+    fn walk(files: &[(&str, &str)]) -> ModuleWalk {
         let (inv, index) = inventory(files);
         let index: HashMap<&str, usize> = index.iter().map(|(k, &v)| (k.as_str(), v)).collect();
         declared_modules(&inv, &index, 0, "demo#root")
     }
 
+    fn counts(w: &ModuleWalk) -> (usize, usize, usize) {
+        (w.modules.len(), w.files, w.declarations)
+    }
+
     #[test]
-    fn a_path_cycle_is_entered_once_per_file() {
-        // A root that includes itself.
-        let (modules, visited) = walk(&[("tools/cli.rs", "#[path = \"cli.rs\"]\nmod a;\n")]);
-        assert_eq!((modules.len(), visited), (1, 1));
+    fn each_file_is_entered_once_per_root() {
+        // A root that includes itself: its own file is already entered.
+        let w = walk(&[("tools/cli.rs", "#[path = \"cli.rs\"]\nmod a;\n")]);
+        assert_eq!(counts(&w), (0, 1, 1));
         // Two files that include each other.
-        let (modules, visited) = walk(&[
+        let w = walk(&[
             ("tools/cli.rs", "#[path = \"b.rs\"]\nmod b;\n"),
             ("tools/b.rs", "#[path = \"cli.rs\"]\nmod a;\n"),
         ]);
-        assert_eq!((modules.len(), visited), (2, 2));
-        // A file reached by two modules is read once along each path, never
-        // inside its own path.
-        let (modules, visited) = walk(&[
+        assert_eq!(counts(&w), (1, 2, 2));
+        // A file mounted under a second module path stays unresolved there.
+        let w = walk(&[
             ("tools/cli.rs", "mod a;\n#[path = \"a.rs\"]\nmod b;\n"),
             ("tools/a.rs", "#[path = \"a.rs\"]\nmod again;\n"),
         ]);
-        assert_eq!((modules.len(), visited), (4, 3));
+        assert_eq!(counts(&w), (1, 2, 3));
+    }
+
+    #[test]
+    fn mutual_path_declarations_cost_linear_work() {
+        // Two files of N `#[path]` declarations naming each other: each file
+        // is entered once and each declaration read once.
+        for n in [1_500, 10_000] {
+            let decls = |target: &str| {
+                (0..n)
+                    .map(|k| format!("#[path = \"{target}\"]\nmod m{k};\n"))
+                    .collect::<String>()
+            };
+            let (a, b) = (decls("b.rs"), decls("a.rs"));
+            let w = walk(&[("tools/a.rs", a.as_str()), ("tools/b.rs", b.as_str())]);
+            assert_eq!(counts(&w), (1, 2, 2 * n), "{n}");
+        }
+        // Past the declaration bound the walk stops.
+        let many: String = (0..MODULE_DECLS + 10)
+            .map(|k| format!("mod m{k};\n"))
+            .collect();
+        let w = walk(&[("tools/a.rs", many.as_str())]);
+        assert_eq!((w.files, w.declarations), (1, MODULE_DECLS));
     }
 
     #[test]
@@ -1337,7 +1369,7 @@ mod mod_decl_tests {
             .iter()
             .map(|(p, c)| (p.as_str(), c.as_str()))
             .collect();
-        let (_, visited) = walk(&files);
-        assert_eq!(visited, MODULE_DEPTH);
+        // The root and MODULE_DEPTH levels below it.
+        assert_eq!(walk(&files).files, MODULE_DEPTH + 1);
     }
 }
