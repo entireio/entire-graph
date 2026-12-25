@@ -483,7 +483,9 @@ Debian 12 and Ubuntu 22.04 containers. Run either script locally on a
 downloaded archive. The container check needs Docker.
 
 The publish job attests build provenance for each archive with GitHub
-artifact attestations, and verifies the attestations before upload. Check a
+artifact attestations, and verifies the attestations before upload.
+Every action in the release workflow is pinned to a commit SHA, and
+`scripts/check-action-pins.sh` fails the workflow on a tag-pinned `uses:`. Check a
 download with the GitHub CLI:
 
 ```sh
