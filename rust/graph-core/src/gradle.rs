@@ -130,18 +130,37 @@ fn applied(ts: &[Token], mut i: usize) -> bool {
     }
     if at(ts, i) == "version" {
         i += 1;
-        if at(ts, i) == "(" {
+        // A version may be a catalog expression such as libs.versions.jvm.get().
+        // Stop before the next declaration, and decline unbounded expressions.
+        let mut depth = 0usize;
+        let start = i;
+        while i < ts.len() {
+            let token = at(ts, i);
+            if depth == 0
+                && (matches!(token, ";" | "}" | "apply")
+                    || (i > start
+                        && ts[i].line > ts[i - 1].line
+                        && token != "."
+                        && at(ts, i - 1) != "."))
+            {
+                break;
+            }
+            if i - start >= 128 {
+                return false;
+            }
+            match token {
+                "(" => depth += 1,
+                ")" if depth > 0 => depth -= 1,
+                "}" | ";" => return false,
+                _ => {}
+            }
             i += 1;
         }
-        i += 1;
-        if at(ts, i) == ")" {
-            i += 1;
-        }
-        if at(ts, i) == "." {
-            i += 1;
+        if depth != 0 || i == start {
+            return false;
         }
     }
-    at(ts, i) != "apply" || at(ts, i + 1 + usize::from(at(ts, i + 1) == "(")) != "false"
+    at(ts, i) != "apply" || at(ts, i + 1 + usize::from(at(ts, i + 1) == "(")) == "true"
 }
 
 fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
@@ -170,8 +189,14 @@ fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
             "tasks" if depth == 0 && next == "." && at(ts, i + 2) == "register" => {
                 let mut j = i + 3;
                 if at(ts, j) == "<" {
-                    while !matches!(at(ts, j), ">" | "" | "{" | "(") {
+                    // A second opening angle starts a new candidate. Never
+                    // rescan the remaining file for each unfinished header.
+                    j += 1;
+                    while !matches!(at(ts, j), "<" | ">" | "" | "{" | "(") {
                         j += 1;
+                    }
+                    if at(ts, j) != ">" {
+                        continue;
                     }
                     j += 1;
                 }
@@ -438,15 +463,22 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 None if project.is_empty() => name.to_owned(),
                 None => format!("{project}:{name}"),
             };
-            if !member(&path) || path.contains('/') || path.split(':').any(str::is_empty) {
+            let dir = if name == ":" {
+                root.to_owned()
+            } else {
+                if !member(&path) || path.contains('/') || path.split(':').any(str::is_empty) {
+                    continue;
+                }
+                let dir = path.replace(':', "/");
+                if root.is_empty() {
+                    dir
+                } else {
+                    format!("{root}/{dir}")
+                }
+            };
+            if dir == split(&f.path).0 {
                 continue;
             }
-            let dir = path.replace(':', "/");
-            let dir = if root.is_empty() {
-                dir
-            } else {
-                format!("{root}/{dir}")
-            };
             if let Some(Some(to)) = modules.get(dir.as_str()) {
                 edge(
                     &f.id,
@@ -537,6 +569,17 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
     }
 
     #[test]
+    fn unfinished_type_arguments_cannot_capture_the_next_registration() {
+        let mut src = "tasks.register<".repeat(10_000);
+        src.push_str(r#"tasks.register<Copy>("assets") {}"#);
+        let ts = tokens("build.gradle.kts", &src);
+        let parsed = script(&ts);
+        assert_eq!(parsed.tasks.len(), 1);
+        assert_eq!(parsed.tasks[0].name, "assets");
+        assert_eq!(ts[parsed.tasks[0].start].start, src.rfind("tasks").unwrap());
+    }
+
+    #[test]
     fn groovy_slashy_strings_are_opaque() {
         let mut inv = crate::inventory::fixture_files(&[(
             "build.gradle".into(),
@@ -611,9 +654,33 @@ tasks.register("real") { dependsOn "compileJava" }
             application.apply(false)
             id("disabled").version("2").apply(false)
             java
+            id("skipped") version libs.versions.kotlin.get() apply false
+            id("alsoSkipped").version(libs.versions.jvm.get()).apply(false)
+            id("catalog") version libs.versions.jvm.get()
         }"#,
         );
-        assert_eq!(script(&ts).plugins, [(2, "kept"), (6, "java")]);
+        assert_eq!(
+            script(&ts).plugins,
+            [(2, "kept"), (6, "java"), (9, "catalog")]
+        );
+    }
+
+    #[test]
+    fn project_colon_targets_the_build_root() {
+        for prefix in ["", "nested/"] {
+            let mut inv = crate::inventory::fixture_files(&[
+                (format!("{prefix}settings.gradle"), "include ':app'".into()),
+                (format!("{prefix}build.gradle"), "plugins {}".into()),
+                (
+                    format!("{prefix}app/build.gradle"),
+                    "dependencies { implementation project(':') }".into(),
+                ),
+            ]);
+            crate::populate(&mut inv);
+            let mut edges = vec![];
+            resolve(&inv, &mut |r| edges.push((r.from_id, r.to_id)));
+            assert_eq!(edges, [(inv.files[0].id.clone(), inv.files[1].id.clone())]);
+        }
     }
 
     #[test]
