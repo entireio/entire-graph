@@ -1314,6 +1314,8 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			"Groovy":      {"CONFIGURES", "RESOURCE_DEPENDS_ON"},
 			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			// Imports and cross-file references read from each file's syntax tree.
+			"Protocol Buffers": {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
 		} {
 			relations := append(support[language], extra...)
 			sort.Strings(relations)

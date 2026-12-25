@@ -353,6 +353,22 @@ adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
 `EMITS` for emitted events. Resolution uses source declarations and repository
 paths. External remappings, bytecode and ABI analysis are outside its scope.
 
+## Protocol Buffers imports and types
+
+With the default Rust engine, Protocol Buffers reads imports and type
+references from each file's syntax tree. An `import` reports its
+`external:import:` target and, when the path names exactly one workspace
+file, relative to the importing file or as an include path, `IMPORTS` to that
+file too. In the full profile, field types give `USES_TYPE`, and rpc request
+and response types `PARAM_TYPE` and `RETURNS_TYPE`, resolved through package
+and nested-message scopes in the file, its imports and their public imports.
+A reference becomes an edge only when exactly one declaration in exactly one
+file is reachable that way; a type that only an import outside the workspace
+could declare stays unresolved.
+
+Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
+cross-file reference resolution here; that is left to follow-up work.
+
 ## Script languages
 
 The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
