@@ -122,6 +122,8 @@ type impactCase struct {
 	nobody  []string
 	callers []string
 	strays  []string
+	// Files no reader may come from.
+	nofiles []string
 }
 
 func runImpactCases(t *testing.T, root string, cases []impactCase) {
@@ -154,6 +156,13 @@ func runImpactCases(t *testing.T, root string, cases []impactCase) {
 			for _, reader := range tc.readers {
 				if !impactSectionHas(readers, reader, "in") {
 					t.Errorf("no reader %s: %+v", reader, readers)
+				}
+			}
+			for _, path := range tc.nofiles {
+				for _, entry := range readers.Entries {
+					if entry.Endpoint.FilePath == path {
+						t.Errorf("a reader in %s: %+v", path, entry.Endpoint)
+					}
 				}
 			}
 			for _, caller := range tc.callers {

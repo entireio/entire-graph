@@ -32,6 +32,53 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			nobody: []string{"C.read", "D.read"},
 		},
 		{
+			fixture: "java-diamond", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"F.read"},
+			nobody:  []string{"D.read", "E.read"},
+		},
+		{
+			fixture: "csharp-diamond", args: []string{"--symbol", "Limit", "--line", "5"},
+			readers: []string{"D.Read", "E.Read"},
+			nobody:  []string{"F.Read"},
+		},
+		{
+			fixture: "php-diamond", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"D.read", "E.read"},
+		},
+		{
+			fixture: "tsx", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"Read", "Shorthand"},
+			nobody:  []string{"Attr", "Key", "Label", "Member", "Typed"},
+		},
+		{
+			fixture: "vue", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"cap"},
+			nofiles: []string{"Comp.vue"},
+		},
+		{
+			fixture: "java-expr", args: []string{"--symbol", "LIMIT", "--kind", "field"},
+			readers: []string{"K.plain"},
+			nobody:  []string{"K.label", "K.call"},
+		},
+		{
+			fixture: "csharp-expr", args: []string{"--symbol", "Limit", "--line", "10"},
+			readers: []string{"K.Plain"},
+			nobody:  []string{"K.Named", "K.Init", "K.Anon"},
+		},
+		{
+			fixture: "go-expr", args: []string{"--symbol", "Limit", "--file", "m/m.go", "--line", "3"},
+			readers: []string{"Plain"},
+			nobody:  []string{"Keyed", "Label"},
+		},
+		{
+			fixture: "dart", args: []string{"--symbol", "Bean"},
+			holders: []string{"Braced", "Callback"},
+		},
+		{
+			fixture: "dart", args: []string{"--symbol", "Other"},
+			others: []string{"Plain"},
+		},
+		{
 			fixture: "csharp", args: []string{"--symbol", "Limit", "--line", "10"},
 			readers: []string{"Free.Read"},
 			nobody:  []string{"Inner.Read", "Prop.Read", "Method.Read", "Derived.Read", "Nested.Read"},

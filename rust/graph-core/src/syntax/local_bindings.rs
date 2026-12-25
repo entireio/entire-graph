@@ -31,8 +31,32 @@ pub(crate) fn hidden(
     wanted: &dyn Fn(&str) -> bool,
     timeout_us: Option<u64>,
 ) -> Option<HashSet<usize>> {
+    scope(file, wanted, timeout_us).map(|s| s.hidden)
+}
+
+/// What the scope table reads from one file.
+pub(crate) struct Scope {
+    /// The uses a local binding hides, as `hidden` returns them.
+    pub(crate) hidden: HashSet<usize>,
+    /// The start offsets of identifiers in expression position, the only
+    /// places a constant can be read: not an attribute name, a property
+    /// key, a label, a type position, a member name after `.`, a call's
+    /// name, a named argument or an object initializer's member. None when
+    /// the language has no rules here.
+    pub(crate) reads: Option<HashSet<usize>>,
+}
+
+/// As `hidden`, with the identifiers in expression position.
+pub(crate) fn scope(
+    file: &File,
+    wanted: &dyn Fn(&str) -> bool,
+    timeout_us: Option<u64>,
+) -> Option<Scope> {
     let Some(lang) = Lang::of(file) else {
-        return Some(HashSet::new());
+        return Some(Scope {
+            hidden: HashSet::new(),
+            reads: None,
+        });
     };
     let src = &file.content;
     let tree = parse(file, lang, timeout_us)?;
@@ -121,6 +145,8 @@ pub(crate) fn hidden(
         }
     }
     // Pass 2: each use against the declaring scopes around it.
+    let mut reads = HashSet::new();
+    let declaring = sites.clone();
     let mut out = sites;
     // Each declaring scope, the count of function scopes around a use in
     // it, and whether it is a class body, which only its own body sees.
@@ -157,6 +183,9 @@ pub(crate) fn hidden(
         if lang.reference(ty) {
             if let Some(name) = name_of(n) {
                 let at = n.start();
+                if !declaring.contains(&at) && lang.expression(n) {
+                    reads.insert(at);
+                }
                 if around.iter().any(|&(d, level, class)| {
                     (!class || level == functions) && d.get(name).is_some_and(|&from| from <= at)
                 }) {
@@ -185,7 +214,8 @@ pub(crate) fn hidden(
             stack.push((c, 0));
         }
     }
-    Some(out)
+    let reads = (lang != Lang::Python).then_some(reads);
+    Some(Scope { hidden: out, reads })
 }
 
 // The names a C# variable declaration declares, each from its name.
@@ -363,6 +393,81 @@ impl Lang {
             Self::Python => false,
         };
         block.then_some(false)
+    }
+
+    // Whether an identifier stands in expression position, where a value is
+    // read, by the node and field that hold it.
+    fn expression(self, n: Node) -> bool {
+        let Some(parent) = n.parent() else {
+            return true;
+        };
+        let is = |field: &[u8]| parent.field(field).is_some_and(|c| c.id == n.id);
+        let first = || parent.children().first().is_some_and(|c| c.id == n.id);
+        match self {
+            // Labels, keys, members and attribute names are other node kinds;
+            // a pattern's shorthand name binds.
+            // `typeof X` in a type names a type, not a run-time read.
+            Self::Js => {
+                n.ty() != b"shorthand_property_identifier_pattern"
+                    && !matches!(
+                        parent.ty(),
+                        b"jsx_opening_element"
+                            | b"jsx_closing_element"
+                            | b"jsx_self_closing_element"
+                            | b"type_query"
+                    )
+            }
+            // A composite literal key may name a struct field.
+            Self::Go => {
+                !(parent.ty() == b"literal_element"
+                    && parent.parent().is_some_and(|k| {
+                        k.ty() == b"keyed_element"
+                            && k.children().first().is_some_and(|c| c.id == parent.id)
+                    }))
+            }
+            Self::Java => match parent.ty() {
+                b"field_access" => !is(b"field"),
+                b"method_invocation" => !is(b"name"),
+                b"labeled_statement" | b"break_statement" | b"continue_statement" => false,
+                b"marker_annotation" | b"annotation" => !is(b"name"),
+                b"method_reference" => first(),
+                _ => true,
+            },
+            Self::CSharp => {
+                if is(b"type") || is(b"returns") {
+                    return false;
+                }
+                match parent.ty() {
+                    b"member_access_expression" => !is(b"name"),
+                    b"invocation_expression" => !is(b"function"),
+                    // `F(Limit: 2)` names a parameter.
+                    b"argument" => !is(b"name"),
+                    b"qualified_name"
+                    | b"generic_name"
+                    | b"type_argument_list"
+                    | b"array_type"
+                    | b"nullable_type"
+                    | b"pointer_type"
+                    | b"ref_type"
+                    | b"base_list"
+                    | b"type_parameter_constraint"
+                    | b"attribute"
+                    | b"name_colon"
+                    | b"name_equals"
+                    | b"labeled_statement"
+                    | b"goto_statement"
+                    | b"tuple_element"
+                    | b"typeof_expression" => false,
+                    // `new T { Limit = 1 }` and `new { Limit = 1 }` name members.
+                    b"assignment_expression" if is(b"left") => !parent
+                        .parent()
+                        .is_some_and(|p| p.ty() == b"initializer_expression"),
+                    b"anonymous_object_creation_expression" => false,
+                    _ => true,
+                }
+            }
+            Self::Python => true,
+        }
     }
 
     // Whether a scope is a Python class body.

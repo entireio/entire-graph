@@ -34,11 +34,19 @@ pub(crate) fn declarations(
         "Java" => Lang::Java,
         "C#" => Lang::CSharp,
         "Rust" => Lang::Rust,
+        "Dart" => Lang::Dart,
         _ => return None,
     };
     let tree = if matches!(lang, Lang::Rust) {
         let source = std::str::from_utf8(&file.content).ok()?;
         receiver_tree(file, source, budget).ok()?
+    } else if matches!(lang, Lang::Dart) {
+        let mut parser = Parser::new(unsafe { tree_sitter_dart() });
+        if let Some((micros, _)) = budget {
+            // Tree-sitter reads zero as unlimited, even for an expired budget.
+            unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
+        }
+        parser.parse(&file.content)?
     } else {
         local_bindings::tree(file, budget.map(|(micros, _)| *micros))?
     };
@@ -233,15 +241,20 @@ pub(crate) fn constants(file: &File, budget: Option<&(u64, String)>) -> Option<V
     Some(out)
 }
 
-/// Each Java, C# or PHP type's name range and the ranges of the base types
-/// it names: superclass and interfaces, a C# base list, a PHP `extends` and
-/// `implements`. A generic base is named by its type, without arguments.
-/// None for another language or when the file does not parse within the
-/// budget.
-pub(crate) fn bases(
-    file: &File,
-    budget: Option<&(u64, String)>,
-) -> Option<Vec<(Range<usize>, Vec<Range<usize>>)>> {
+/// A Java, C# or PHP type as the inherited-member lookup reads it.
+pub(crate) struct Outline {
+    pub(crate) name: Range<usize>,
+    /// The base types it names: superclass and interfaces, a C# base list,
+    /// a PHP `extends` and `implements`; a generic base by its type alone.
+    pub(crate) bases: Vec<Range<usize>>,
+    /// The field names a Java type declares, interface constants included,
+    /// which are no symbols.
+    pub(crate) fields: Vec<Range<usize>>,
+}
+
+/// The outlines of a Java, C# or PHP file's types. None for another
+/// language or when the file does not parse within the budget.
+pub(crate) fn bases(file: &File, budget: Option<&(u64, String)>) -> Option<Vec<Outline>> {
     let tree = match file.language.as_str() {
         "Java" | "C#" => local_bindings::tree(file, budget.map(|(micros, _)| *micros))?,
         "PHP" => {
@@ -311,7 +324,32 @@ pub(crate) fn bases(
                     .map(|t| t.start()..t.end()),
             );
         }
-        out.push((name.start()..name.end(), found));
+        // Java field names, interface constants included.
+        let mut fields = Vec::new();
+        if file.language == "Java" {
+            if let Some(body) = n.field(b"body") {
+                for d in body
+                    .children()
+                    .into_iter()
+                    .filter(|c| matches!(c.ty(), b"field_declaration" | b"constant_declaration"))
+                {
+                    for v in d
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"variable_declarator")
+                    {
+                        if let Some(n) = v.field(b"name") {
+                            fields.push(n.start()..n.end());
+                        }
+                    }
+                }
+            }
+        }
+        out.push(Outline {
+            name: name.start()..name.end(),
+            bases: found,
+            fields,
+        });
     }
     Some(out)
 }
@@ -323,6 +361,7 @@ enum Lang {
     Java,
     CSharp,
     Rust,
+    Dart,
 }
 
 impl Lang {
@@ -380,6 +419,46 @@ impl Lang {
     // with the struct or enum name that holds them. A discriminant is a
     // value, not a payload.
     fn payloads(self, n: Node) -> Option<(Node, Vec<Node>)> {
+        // A Dart class or mixin holds the types of its fields: each field
+        // declaration's type nodes, before its names and initializers.
+        if matches!(self, Self::Dart) {
+            if !matches!(n.ty(), b"class_definition" | b"mixin_declaration") {
+                return None;
+            }
+            let name = n
+                .field(b"name")
+                .or_else(|| n.children().into_iter().find(|c| c.ty() == b"identifier"))?;
+            let body = n
+                .children()
+                .into_iter()
+                .find(|c| matches!(c.ty(), b"class_body" | b"mixin_body"))?;
+            let mut types = Vec::new();
+            for d in body
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"declaration")
+            {
+                let parts = d.children();
+                let field = parts.iter().any(|c| {
+                    matches!(
+                        c.ty(),
+                        b"initialized_identifier_list" | b"static_final_declaration_list"
+                    )
+                });
+                if field {
+                    types.extend(parts.into_iter().filter(|c| {
+                        !matches!(
+                            c.ty(),
+                            b"initialized_identifier_list"
+                                | b"static_final_declaration_list"
+                                | b"final_builtin"
+                                | b"const_builtin"
+                        )
+                    }));
+                }
+            }
+            return Some((name, types));
+        }
         if !matches!(self, Self::Rust) {
             return None;
         }
@@ -446,6 +525,7 @@ impl Lang {
                     kind == b"scoped_type_identifier",
                     kind == b"type_identifier",
                 ),
+                Self::Dart => (false, kind == b"type_identifier"),
             };
             if whole || name {
                 out.push(n.start()..n.end());
@@ -481,6 +561,22 @@ mod tests {
         ];
         want.sort();
         assert_eq!(types_of("Rust", "a.rs", src), want);
+    }
+
+    // A brace initializer or a function type is part of no regex's field
+    // shape; the tree reads both, and an initializer names no type.
+    #[test]
+    fn dart_fields_read_their_types_from_the_tree() {
+        let src = "class Bean {}\nclass Other {}\nclass Holder {\n  Map<String, Bean> byName = {};\n  void Function(Bean) cb;\n  int count = Other.zero;\n  void run(Other o) {}\n}\n";
+        let got = types_of("Dart", "a.dart", src);
+        assert_eq!(
+            got,
+            vec![
+                row(&["Bean"], &[]),
+                row(&["Holder"], &["Map", "String", "Bean", "Bean", "int"]),
+                row(&["Other"], &[]),
+            ]
+        );
     }
 
     fn types_of(language: &str, path: &str, src: &str) -> Vec<(Vec<String>, Vec<String>)> {
@@ -575,10 +671,10 @@ mod tests {
             let mut out: Vec<_> = bases(&file, None)
                 .unwrap()
                 .into_iter()
-                .map(|(n, b)| {
+                .map(|o| {
                     (
-                        src[n].to_string(),
-                        b.into_iter().map(|r| src[r].to_string()).collect(),
+                        src[o.name].to_string(),
+                        o.bases.into_iter().map(|r| src[r].to_string()).collect(),
                     )
                 })
                 .collect();

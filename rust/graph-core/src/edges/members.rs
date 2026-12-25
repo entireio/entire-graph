@@ -175,8 +175,8 @@ fn scope_timeout(path: &str, budget: Option<&(u64, String)>, skipped: &str) -> D
     d
 }
 
-// A type's name range and the ranges of the base types it names.
-type BaseList = (std::ops::Range<usize>, Vec<std::ops::Range<usize>>);
+// A type's name, the base types it names and, in Java, its field names.
+type BaseList = crate::syntax::field_types::Outline;
 
 // What a type declares under a name, its own or inherited.
 #[derive(Clone, Copy)]
@@ -203,7 +203,7 @@ struct Pass<'p, 'a> {
     by_id: HashMap<&'a str, &'a Symbol>,
     // The uses a local binding hides, read from the parse tree on first need;
     // None inside when that parse ran out of time, which hides every use.
-    hidden: Option<Option<HashSet<usize>>>,
+    hidden: Option<Option<crate::syntax::local_bindings::Scope>>,
     // Field and property declarations read from the parse tree, and the C#
     // lexical scopes; None inside when that parse ran out of time.
     fields: Option<Option<Vec<crate::syntax::field_types::Declaration>>>,
@@ -292,15 +292,29 @@ impl<'p, 'a> Pass<'p, 'a> {
             // Every name: decorators can be any function, and the walk
             // records only what a local binding hides.
             let micros = self.budget.map(|(micros, _)| *micros);
-            let hidden = crate::syntax::local_bindings::hidden(self.f, &|_| true, micros);
+            let hidden = crate::syntax::local_bindings::scope(self.f, &|_| true, micros);
             if hidden.is_none() {
                 self.timed_out("constant reads and decorator edges");
             }
             self.hidden = Some(hidden);
         }
         match &self.hidden {
-            Some(Some(hidden)) => hidden.contains(&at),
+            Some(Some(scope)) => scope.hidden.contains(&at),
             _ => true,
+        }
+    }
+
+    // Whether the identifier at `at` stands in expression position, where
+    // a constant can be read: not an attribute name, a property key, a
+    // label, a type position or a member name. A language without these
+    // rules reads every candidate; a parse out of time none.
+    fn reads_at(&mut self, at: usize) -> bool {
+        if self.hides(at) {
+            return false;
+        }
+        match &self.hidden {
+            Some(Some(scope)) => scope.reads.as_ref().is_none_or(|r| r.contains(&at)),
+            _ => false,
         }
     }
 
@@ -828,14 +842,21 @@ impl<'p, 'a> Pass<'p, 'a> {
                     }
                 }
             }
+            // Dart fields are read from the parse tree, like Rust payloads.
             "Dart" => {
-                let depth = depths(masked);
-                for c in re!(r"(?m)^[ \t]*(?:(?:static|final|late|const|covariant|external)\s+)*([A-Za-z_][\w.]*(?:<[\w\s<>,.?]*>)?\??)\s+[A-Za-z_]\w*\s*(?:=[^;{}]*)?;").captures_iter(masked) {
-                    let m = c.get(1).unwrap();
-                    if depth[m.start()] == 1 && !matches!(m.as_str(), "var" | "dynamic" | "return") {
-                        found.push((start + m.start(), start + m.end()));
+                let scope = Symbol {
+                    id: String::new(),
+                    ..s.clone()
+                };
+                let mut seen = HashSet::new();
+                for (at, t) in self.declared_type_spans(s) {
+                    for name in type_names(t) {
+                        if seen.insert(name) {
+                            self.hold(s, &scope, name, at, emit);
+                        }
                     }
                 }
+                return;
             }
             "Scala" => {
                 let depth = depths(masked);
@@ -1396,7 +1417,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                                 self.imported_constant(owner, name)
                             }
                         }
-                        None if self.hides(m.start()) => None,
+                        None if !self.reads_at(m.start()) => None,
                         None => self.module_constant(name),
                     };
                     let file = self.f;
@@ -1470,7 +1491,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 // A local binding in any scope around the use, read from the
                 // parse tree, hides the constant; the tree is only parsed
                 // for a file with a name that would otherwise resolve.
-                if target.is_some() && self.hides(m.start()) {
+                if target.is_some() && !self.reads_at(m.start()) {
                     continue;
                 }
                 target
@@ -1504,7 +1525,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         at: usize,
     ) -> Option<(&'a Symbol, &'static str)> {
         let (ty, res) = self.target(from, owner, at, Accept::Types)?;
-        match self.member_of(ty, name, 0, &mut HashSet::new()) {
+        match self.member_of(ty, name, 0, &mut HashSet::new()).0 {
             Member::Constant(c) => Some((c, res)),
             _ => None,
         }
@@ -1525,7 +1546,7 @@ impl<'p, 'a> Pass<'p, 'a> {
         };
         while let Some(owner) = self.by_id.get(id).copied() {
             if is_type(owner) {
-                match self.member_of(owner, name, 0, &mut HashSet::new()) {
+                match self.member_of(owner, name, 0, &mut HashSet::new()).0 {
                     Member::Constant(c) => {
                         let res = if c.file_path == self.f.path {
                             "exact"
@@ -1548,22 +1569,32 @@ impl<'p, 'a> Pass<'p, 'a> {
     // but a constructor; in PHP, `self::NAME` names a constant only, since a
     // property is spelled with `$`. A base that names several types, any of
     // which declares the name, ends the walk: the read is then unknown.
+    //
+    // `path` holds the types on the way to `ty`, so only a true cycle cuts
+    // the walk; an ancestor reached a second way, as in a diamond, is
+    // walked again or read from the cache. The second value says whether
+    // the answer is complete: one cut by a cycle or the depth limit is never
+    // cached.
     fn member_of(
         &mut self,
         ty: &'a Symbol,
         name: &str,
         depth: usize,
-        seen: &mut HashSet<&'a str>,
-    ) -> Member<'a> {
-        if depth > 8 || !seen.insert(ty.id.as_str()) {
-            return Member::Nothing;
+        path: &mut HashSet<&'a str>,
+    ) -> (Member<'a>, bool) {
+        if depth > 8 || path.contains(ty.id.as_str()) {
+            return (Member::Nothing, false);
         }
         if let Some(&known) = self.walked.get(&(ty.id.as_str(), name.to_owned())) {
-            return known;
+            return (known, true);
         }
-        let found = self.walk_members(ty, name, depth, seen);
-        self.walked.insert((ty.id.as_str(), name.to_owned()), found);
-        found
+        path.insert(ty.id.as_str());
+        let (found, complete) = self.walk_members(ty, name, depth, path);
+        path.remove(ty.id.as_str());
+        if complete {
+            self.walked.insert((ty.id.as_str(), name.to_owned()), found);
+        }
+        (found, complete)
     }
 
     fn walk_members(
@@ -1571,8 +1602,8 @@ impl<'p, 'a> Pass<'p, 'a> {
         ty: &'a Symbol,
         name: &str,
         depth: usize,
-        seen: &mut HashSet<&'a str>,
-    ) -> Member<'a> {
+        path: &mut HashSet<&'a str>,
+    ) -> (Member<'a>, bool) {
         let all = self.all;
         let direct: Vec<&'a Symbol> = self
             .declared
@@ -1586,7 +1617,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                 .is_some_and(|cs| cs.iter().any(|c| c.id == m.id))
         };
         if let Some(&c) = direct.iter().find(|m| constant(m)) {
-            return Member::Constant(c);
+            return (Member::Constant(c), true);
         }
         let counts = |m: &Symbol| match ty.language.as_str() {
             "Java" => matches!(
@@ -1597,13 +1628,19 @@ impl<'p, 'a> Pass<'p, 'a> {
             _ => false,
         };
         if direct.iter().any(|m| counts(m)) {
-            return Member::Other;
+            return (Member::Other, true);
         }
         // Without the base lists, an inherited member may hide the name.
-        let Some(bases) = self.bases_of(ty) else {
-            return Member::Other;
+        let Some((bases, fields)) = self.bases_of(ty) else {
+            return (Member::Other, true);
         };
+        // A Java interface constant is no symbol; the tree still shows the
+        // type declares the name.
+        if fields.contains(&name) {
+            return (Member::Other, true);
+        }
         let mut found = Member::Nothing;
+        let mut complete = true;
         for base in bases {
             let leaf = base.rsplit(['.', ':', '\\']).next().unwrap_or(base).trim();
             let candidates: Vec<&'a Symbol> = all
@@ -1615,31 +1652,40 @@ impl<'p, 'a> Pass<'p, 'a> {
                         .collect()
                 })
                 .unwrap_or_default();
-            let candidates = self.narrow(ty, base, candidates);
+            let mut candidates = self.narrow(ty, base, candidates);
+            // A C# class or struct does not inherit an interface's members
+            // as simple names.
+            if ty.language == "C#" && ty.kind != "interface" {
+                candidates.retain(|c| c.kind != "interface");
+            }
             let several = candidates.len() > 1;
             for candidate in candidates {
-                match self.member_of(candidate, name, depth + 1, seen) {
+                let (member, whole) = self.member_of(candidate, name, depth + 1, path);
+                complete &= whole;
+                match member {
                     Member::Nothing => {}
-                    _ if several => return Member::Other,
-                    Member::Other => return Member::Other,
+                    _ if several => return (Member::Other, complete),
+                    Member::Other => return (Member::Other, complete),
                     Member::Constant(c) => match found {
-                        Member::Constant(prev) if prev.id != c.id => return Member::Other,
+                        Member::Constant(prev) if prev.id != c.id => {
+                            return (Member::Other, complete)
+                        }
                         _ => found = Member::Constant(c),
                     },
                 }
             }
         }
-        found
+        (found, complete)
     }
 
     // The base types `ty` names, read from its file's parse tree; None when
     // that parse ran out of time, which is reported once per file.
-    fn bases_of(&mut self, ty: &'a Symbol) -> Option<Vec<&'a str>> {
+    fn bases_of(&mut self, ty: &'a Symbol) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
         let (Some(files), Some(lists)) = (self.files, self.base_lists) else {
-            return Some(Vec::new());
+            return Some(Default::default());
         };
         let Some(&file) = files.get(ty.file_path.as_str()) else {
-            return Some(Vec::new());
+            return Some(Default::default());
         };
         let budget = self.budget;
         let mut lists = lists.borrow_mut();
@@ -1659,12 +1705,19 @@ impl<'p, 'a> Pass<'p, 'a> {
         let range = ty.source_start_byte..ty.source_end_byte.max(ty.source_start_byte + 1);
         match entry {
             None if matches!(file.language.as_str(), "Java" | "C#" | "PHP") => None,
-            None => Some(Vec::new()),
+            None => Some(Default::default()),
             Some(lists) => Some(
                 lists
                     .iter()
-                    .find(|(n, _)| range.contains(&n.start) && text(n) == Some(ty.name.as_str()))
-                    .map(|(_, bases)| bases.iter().filter_map(text).collect())
+                    .find(|o| {
+                        range.contains(&o.name.start) && text(&o.name) == Some(ty.name.as_str())
+                    })
+                    .map(|o| {
+                        (
+                            o.bases.iter().filter_map(text).collect(),
+                            o.fields.iter().filter_map(text).collect(),
+                        )
+                    })
                     .unwrap_or_default(),
             ),
         }
