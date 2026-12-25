@@ -399,14 +399,19 @@ impl Calls<'_> {
                         |name| bound.contains(&name),
                     );
                     for name in bound {
-                        let sites =
-                            regex::Regex::new(&format!(r"\b{}\s*\(", regex::escape(name))).unwrap();
+                        // `Name(` or `Name<Args>(`.
+                        let sites = regex::Regex::new(&format!(
+                            r"\b{}\s*(?:<[^<>()\n]*(?:<[^<>()\n]*>[^<>()\n]*)*>\s*)?\(",
+                            regex::escape(name)
+                        ))
+                        .unwrap();
                         let shadowed = |at: usize| {
                             shadows
                                 .get(name)
                                 .is_some_and(|s| s.iter().any(|s| s.range.contains(&at)))
                         };
-                        if sites.find_iter(&masked).all(|m| shadowed(m.start())) {
+                        let mut found = sites.find_iter(&masked).peekable();
+                        if found.peek().is_some() && found.all(|m| shadowed(m.start())) {
                             names.remove(name);
                         }
                     }

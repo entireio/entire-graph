@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Members.kt" 1660
+file "Members.kt" 1745
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -34,6 +34,10 @@ class Box<Fallback : Other>(val item: Fallback) {
 fun objectTyped(x: Fallback) = x.icon()
 fun List<Fallback>.extension(x: Fallback) = x.icon()
 fun make(): Fallback = Fallback
+class Aliased {
+    val Fallback = ui.Fallback
+    fun aliased() = Fallback.icon()
+}
 fun <Fallback> factory() { val x = make(); x.icon() }
 class Holder(val item: Fallback) {
     fun <Fallback> method() = item.icon()

@@ -12,6 +12,28 @@ fn items(list: &str) -> impl Iterator<Item = &str> {
         .map(|(_, item)| item)
 }
 
+// Whether a line ends in an `if (...)` header with no branch after it: the
+// parenthesis an `if` opens closes exactly at the end of the line.
+fn bare_if(line: &str) -> bool {
+    let text = line.as_bytes();
+    re!(r"(?:^|[^\w])if\s*\(").find_iter(line).any(|m| {
+        let mut depth = 0usize;
+        for (i, &c) in text.iter().enumerate().skip(m.end() - 1) {
+            match c {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i + 1 == text.len();
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    })
+}
+
 // Where the statement declaring a local ends: the first `;` or line break
 // outside brackets, unless the expression carries on across it, or the end
 // of the enclosing block.
@@ -34,7 +56,8 @@ fn statement_end(block: &str, start: usize) -> usize {
                     || after.starts_with("||")
                     // A bare `if (...)` or `else` takes its branch from the
                     // next line, which may also open with `else`.
-                    || re!(r"(?:^|[^\w])(?:if\s*\(.*\)|else)$").is_match(before)
+                    || re!(r"(?:^|[^\w])else$").is_match(before)
+                    || bare_if(before)
                     || re!(r"^else\b").is_match(after);
                 if !carried {
                     return i;

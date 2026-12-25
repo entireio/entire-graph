@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Forms.kt" 1272
+file "Forms.kt" 1619
 package ui
 object Fallback { fun icon() = 2 }
 class Other { fun icon() = 3 }
@@ -22,6 +22,17 @@ fun ctorBefore() { Maker(); val Maker = 1 }
 fun ctorInit() { val Maker = Maker() }
 fun ctorOutside() { run { val Maker = 1 }; Maker() }
 fun ctorInvoked(Maker: () -> Int) = Maker()
+class Boxed<T> { fun make() = 1 }
+fun genericBefore() { Boxed<Int>(); val Boxed = 1 }
+fun oneLine(flag: Boolean): Int {
+    val Fallback = if (flag) Other() else Other()
+    return Fallback.icon()
+}
+fun nested(flag: Boolean): Int {
+    val Fallback = pick(if (flag) Other() else Other())
+    return Fallback.icon()
+}
+fun pick(x: Other): Other = x
 fun conditional(flag: Boolean): Int {
     val Fallback = if (flag)
         Fallback.icon()

@@ -177,9 +177,24 @@ impl<'a> Calls<'a> {
                                 .any(|c| c[1] == *field.name)
                         });
                 if kotlin && !hidden {
+                    // A property initialized with an object, as in
+                    // `val Fallback = ui.Fallback`, has that object's type.
+                    let alias = || {
+                        let file = self.modules.file(&field.file_path)?;
+                        let text = std::str::from_utf8(&file.content).ok()?;
+                        let line = text.lines().nth(field.start_line.saturating_sub(1))?;
+                        re!(r"=\s*(?:[a-z_]\w*\.)*([A-Z]\w*)\s*(?:;|//|$)")
+                            .captures(line)
+                            .map(|c| c[1].to_owned())
+                    };
                     vars.properties
                         .entry(field.name.clone())
-                        .or_insert_with(|| (ty.clone().unwrap_or_default(), Source::Property));
+                        .or_insert_with(|| {
+                            (
+                                ty.clone().or_else(alias).unwrap_or_default(),
+                                Source::Property,
+                            )
+                        });
                 }
                 if let Some(t) = ty.filter(|_| !hidden) {
                     vars.methods
