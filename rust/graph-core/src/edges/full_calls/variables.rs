@@ -153,12 +153,6 @@ impl Variables {
                 methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
             }
         }
-        if from.language == "Objective-C" {
-            for c in re!(r":\s*\(\s*([A-Z]\w*)\s*\*\s*\)\s*(\w+)").captures_iter(&from.signature) {
-                methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
-            }
-            shadows = objc_locals(block);
-        }
         if from.language == "Rust" {
             let mut annotations = Annotations::default();
             for c in re!(r"\b(?:let\s+(?:mut\s+)?)?([a-z_]\w*)\s*(?::[^=\n]+)?=\s*(?:(?:[A-Za-z_]\w*)::)*([A-Z]\w*)::[A-Za-z_]\w*(?:\s*::\s*<[^>\n]*>)?\s*\(").captures_iter(block){
@@ -265,57 +259,6 @@ impl Variables {
             properties: Types::new(),
         }
     }
-}
-
-// Objective-C message sends can use the same receiver spelling before,
-// inside and after a nested compound statement. Keep declarations in source
-// order so shadow_at finds the innermost binding visible at the message.
-fn objc_locals(block: &str) -> Shadows {
-    let mut shadows = Shadows::new();
-    let mut scopes = Vec::<Vec<(&str, usize)>>::new();
-    let declaration = re!(r"\b(?:([A-Z]\w*)\s*\*\s*|id\s+)([A-Za-z_]\w*)\b");
-    // A block parameter, loop variable or caught exception belongs
-    // to the following body. Consume its header with the opening brace.
-    let tokens = re!(r"(?x)
-        [{}]
-        | (?: \^ \s* (?: \w+ \s* \*? \s* )? | @catch | \bfor )
-          \s* \( [^{}()]* \) \s* \{
-        | \b (?: [A-Z]\w* \s* \* \s* | id \s+ ) [A-Za-z_]\w* \s* [,;=]
-    ");
-    for token in tokens.find_iter(block) {
-        if token.as_str() == "}" {
-            for (name, index) in scopes.pop().unwrap_or_default() {
-                shadows.get_mut(name).unwrap()[index].range.end = token.start();
-            }
-            continue;
-        }
-        let opens = token.as_str().ends_with('{');
-        if opens {
-            scopes.push(vec![]);
-            if token.as_str() == "{" {
-                continue;
-            }
-        }
-        let Some(scope) = scopes.last_mut() else {
-            continue;
-        };
-        for c in declaration.captures_iter(token.as_str()) {
-            let name = c.get(2).unwrap();
-            let entries = shadows.entry(name.as_str().to_owned()).or_default();
-            scope.push((name.as_str(), entries.len()));
-            let start = if opens {
-                token.end()
-            } else {
-                token.start() + name.end()
-            };
-            entries.push(Shadow {
-                range: start..block.len(),
-                ty: c.get(1).map_or("", |ty| ty.as_str()).to_owned(),
-                source: Source::Local,
-            });
-        }
-    }
-    shadows
 }
 
 // A dollar sign is part of a JS identifier, including in TypeScript

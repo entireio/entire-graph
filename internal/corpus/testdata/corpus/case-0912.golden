@@ -11,7 +11,7 @@ symbol Objective-C:LockingImpl.m:class:Locking 2-4 "@implementation Locking + (v
 symbol Objective-C:LockingImpl.m:method:Locking.lock 3-3 "+ (void)lock" qualified "Locking.lock" in Objective-C:LockingImpl.m:class:Locking
 symbol Objective-C:Worker.m:class:Worker 2-4 "@implementation Worker - (void)run { [Locking lock]; } @end"
 symbol Objective-C:Worker.m:method:Worker.run 3-3 "- (void)run" qualified "Worker.run" in Objective-C:Worker.m:class:Worker
-CALLS Objective-C:Worker.m:method:Worker.run -> Objective-C:LockingImpl.m:method:Locking.lock name_only 0.66 module/symbol
+CALLS Objective-C:Worker.m:method:Worker.run -> Objective-C:LockingImpl.m:method:Locking.lock type_inferred 0.82 module/symbol
 CONTAINS Objective-C:LockingImpl.m:class:Locking -> Objective-C:LockingImpl.m:method:Locking.lock exact 1 file/symbol
 CONTAINS Objective-C:Worker.m:class:Worker -> Objective-C:Worker.m:method:Worker.run exact 1 file/symbol
 DEFINES file:Locking.h -> Objective-C:Locking.h:interface:Locking exact 1 file/symbol
@@ -24,4 +24,4 @@ EXTENDS Objective-C:Locking.h:interface:Locking -> external:type:NSObject name_o
 EXTENDS Objective-C:LockingImpl.h:class:Locking -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Locking.h:interface:Locking -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:LockingImpl.h:class:Locking -> external:type:NSObject name_only 0.8 external/external
-records sha256 cad9adfdacb13e515a6191076e45d7009994727d29e14cc13c267305f66f8dd9
+records sha256 09a20ba4b46b8a38b70eb15a292a9458a923ece64ff6ccfeb14695a9eb9420a6
