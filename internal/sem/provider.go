@@ -54,6 +54,9 @@ const (
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
 	//
+	// Revision 56: Gradle task registrations use the declared task name and
+	// task kind instead of a synthetic register function.
+	//
 	// Revision 55: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
 	// decorator arguments, recovered declarations) show a redaction marker in
 	// place of credential values: literals under a credential-named binding,
@@ -253,7 +256,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "55"
+	IdentityRevision     = "56"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -1260,7 +1263,7 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
 		}
 	}
-	// Rust recognizes additional nominal bases and embedded Go types.
+	// Rust recognizes additional nominal bases, embedded Go types and Gradle relations.
 	// Advertise them only for the active engine. The shared support table
 	// also drives the Go resolver and must stay independent of this choice.
 	if RustEngineEnabled() {
@@ -1270,7 +1273,8 @@ func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string 
 			"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
 			"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
 			"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
-			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "CONFIGURES", "RESOURCE_DEPENDS_ON"},
+			"Groovy":      {"CONFIGURES", "RESOURCE_DEPENDS_ON"},
 			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
 		} {

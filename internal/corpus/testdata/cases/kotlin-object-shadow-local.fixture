@@ -1,0 +1,11 @@
+fixture-archive v1
+file "S.kt" 253
+package ui
+object Fallback { fun icon() = 2 }
+class Other { fun icon() = 3 }
+class Panel {
+    fun viaParam(Fallback: Other) = Fallback.icon()
+    fun viaLocal(): Int { val Fallback = Other(); return Fallback.icon() }
+    fun real() = Fallback.icon()
+}
+

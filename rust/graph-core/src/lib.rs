@@ -8,6 +8,7 @@ mod dotnet;
 mod edges;
 mod encoding;
 mod fallback;
+mod gradle;
 mod hcl;
 mod incremental;
 mod inventory;
@@ -55,6 +56,11 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
+        "Groovy" | "Kotlin" if gradle::build(p) => {
+            let mut parsed = syntax::parse_keeping(p, l, s, keep);
+            gradle::tasks(p, s, &mut parsed.entities);
+            parsed
+        }
         l if syntax::supports(l) => syntax::parse_keeping(p, l, s, keep),
         _ => fallback::parse(p, l, s),
     }
