@@ -268,10 +268,10 @@ func walkSource(t *testing.T, root, suffix string, visit func(path string, data 
 // rustNonTestSources returns the lines of every Rust file that is not test
 // code, keyed by slash path, with inline test modules blanked so line numbers
 // hold. A file is test code when a `#[cfg(test)]` module declaration (`mod x;`)
-// or one of its own module declarations leads to it. An inline
-// `#[cfg(test)] mod x {` is blanked through the line that closes it at the
-// margin, as rustfmt writes it. Codes in test code are fixtures, not codes the
-// engine emits.
+// or one of its own module declarations leads to it, through a `#[path]`
+// attribute when the declaration has one. An inline `#[cfg(test)] mod x {` is
+// blanked through the line that closes it at the margin, as rustfmt writes it.
+// Codes in test code are fixtures, not codes the engine emits.
 func rustNonTestSources(sources map[string]string) map[string][]string {
 	lines := map[string][]string{}
 	testFiles := map[string]bool{}
@@ -279,33 +279,27 @@ func rustNonTestSources(sources map[string]string) map[string][]string {
 	for path, source := range sources {
 		fileLines := strings.Split(source, "\n")
 		lines[path] = fileLines
-		for i := 0; i < len(fileLines); i++ {
-			if strings.TrimSpace(fileLines[i]) != "#[cfg(test)]" {
-				continue
-			}
-			j := i + 1
-			for j < len(fileLines) && (strings.TrimSpace(fileLines[j]) == "" || strings.HasPrefix(strings.TrimSpace(fileLines[j]), "#[")) {
-				j++
-			}
-			if j == len(fileLines) {
-				break
-			}
+		for j := 0; j < len(fileLines); j++ {
 			name, external, ok := rustModuleDeclaration(fileLines[j])
 			if !ok {
 				continue
 			}
+			first, test, pathAttr := rustModuleAttributes(fileLines, j)
+			if !test {
+				continue
+			}
 			if external {
-				pending = append(pending, rustModuleFiles(path, name)...)
+				pending = append(pending, rustModuleFiles(path, name, pathAttr)...)
 				continue
 			}
 			k := j
 			for k < len(fileLines) && fileLines[k] != "}" {
 				k++
 			}
-			for blank := i; blank <= k && blank < len(fileLines); blank++ {
+			for blank := first; blank <= k && blank < len(fileLines); blank++ {
 				fileLines[blank] = ""
 			}
-			i = k
+			j = k
 		}
 	}
 	for len(pending) > 0 {
@@ -315,9 +309,11 @@ func rustNonTestSources(sources map[string]string) map[string][]string {
 			continue
 		}
 		testFiles[path] = true
-		for _, line := range strings.Split(sources[path], "\n") {
+		fileLines := strings.Split(sources[path], "\n")
+		for j, line := range fileLines {
 			if name, external, ok := rustModuleDeclaration(line); ok && external {
-				pending = append(pending, rustModuleFiles(path, name)...)
+				_, _, pathAttr := rustModuleAttributes(fileLines, j)
+				pending = append(pending, rustModuleFiles(path, name, pathAttr)...)
 			}
 		}
 	}
@@ -332,6 +328,29 @@ func rustNonTestSources(sources map[string]string) map[string][]string {
 	return lines
 }
 
+var rustPathAttribute = regexp.MustCompile(`^#\[path\s*=\s*"([^"]+)"\s*\]$`)
+
+// rustModuleAttributes reads the attribute lines directly above the module
+// declaration on line declaration, in any order: the first of them, whether
+// one is `#[cfg(test)]`, and the value of a `#[path = "..."]`.
+func rustModuleAttributes(fileLines []string, declaration int) (first int, test bool, path string) {
+	first = declaration
+	for i := declaration - 1; i >= 0; i-- {
+		attribute := strings.TrimSpace(fileLines[i])
+		if !strings.HasPrefix(attribute, "#[") {
+			break
+		}
+		first = i
+		if attribute == "#[cfg(test)]" {
+			test = true
+		}
+		if match := rustPathAttribute.FindStringSubmatch(attribute); match != nil {
+			path = match[1]
+		}
+	}
+	return first, test, path
+}
+
 var rustModuleLine = regexp.MustCompile(`^\s*(?:pub(?:\([a-z]+\))?\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*([;{])`)
 
 // rustModuleDeclaration parses `mod x;` (external) and `mod x {` (inline).
@@ -343,11 +362,15 @@ func rustModuleDeclaration(line string) (name string, external, ok bool) {
 	return match[1], match[2] == ";", true
 }
 
-// rustModuleFiles lists the files `mod name;` in declaring may load: name.rs
-// or name/mod.rs, beside lib.rs, main.rs and mod.rs, else under a directory
-// named for the declaring file.
-func rustModuleFiles(declaring, name string) []string {
+// rustModuleFiles lists the files `mod name;` in declaring may load. A
+// `#[path = "p"]` attribute names one file, relative to the declaring file's
+// directory. Otherwise it is name.rs or name/mod.rs, beside lib.rs, main.rs and
+// mod.rs, else under a directory named for the declaring file.
+func rustModuleFiles(declaring, name, pathAttr string) []string {
 	dir := pathpkg.Dir(declaring)
+	if pathAttr != "" {
+		return []string{pathpkg.Join(dir, pathAttr)}
+	}
 	if base := pathpkg.Base(declaring); base != "lib.rs" && base != "main.rs" && base != "mod.rs" {
 		dir = pathpkg.Join(dir, strings.TrimSuffix(base, ".rs"))
 	}
@@ -428,6 +451,30 @@ func TestDiagnosticCodeScanSkipsRustTestModules(t *testing.T) {
 		"src/edges/import_forms.rs":        "mod nested;\nfn t() { issue(\"W_FORMS_FIXTURE\", \"\"); }",
 		"src/edges/import_forms/nested.rs": `fn t() { issue("W_NESTED_FIXTURE", "z"); }`,
 		"src/raw_change_tests.rs":          `fn t() { issue("W_SUFFIX_FIXTURE", "z"); }`,
+		// #[path] before #[cfg(test)], after it, and with another attribute
+		// between the two: each names the test file to skip.
+		"src/pathed.rs": strings.Join([]string{
+			`#[path = "fixtures/before.rs"]`,
+			`#[cfg(test)]`,
+			`mod before;`,
+			`#[cfg(test)]`,
+			`#[path = "fixtures/after.rs"]`,
+			`mod after;`,
+			`#[cfg(test)]`,
+			`#[allow(dead_code)]`,
+			`#[path = "fixtures/between.rs"]`,
+			`mod between;`,
+			`#[path = "engine_part.rs"]`,
+			`mod engine_part;`,
+			`fn p() { issue("W_PATHED", ""); }`,
+		}, "\n"),
+		"src/fixtures/before.rs":  `fn t() { issue("W_BEFORE_FIXTURE", "z"); }`,
+		"src/fixtures/after.rs":   `fn t() { issue("W_AFTER_FIXTURE", "z"); }`,
+		"src/fixtures/between.rs": `fn t() { issue("W_BETWEEN_FIXTURE", "z"); }`,
+		// Without the attribute the default file would be the one skipped.
+		"src/pathed/before.rs": `fn p() { issue("W_DEFAULT_LOCATION", ""); }`,
+		// A #[path] module without #[cfg(test)] is engine code.
+		"src/engine_part.rs": `fn p() { issue("W_ENGINE_PART", ""); }`,
 	}
 	var got []string
 	for _, fileLines := range rustNonTestSources(sources) {
@@ -438,7 +485,7 @@ func TestDiagnosticCodeScanSkipsRustTestModules(t *testing.T) {
 		}
 	}
 	slices.Sort(got)
-	if want := []string{"E_KEPT", "E_PARSE_ERROR", "W_EDGE"}; !slices.Equal(got, want) {
+	if want := []string{"E_KEPT", "E_PARSE_ERROR", "W_DEFAULT_LOCATION", "W_EDGE", "W_ENGINE_PART", "W_PATHED"}; !slices.Equal(got, want) {
 		t.Fatalf("codes = %v, want %v", got, want)
 	}
 	scopes, listed := documentedDiagnosticCodes("| Code | Scope | Meaning |\n| --- | --- | --- |\n| `E_PARSE_ERROR` | `file` | x |\n| prose | y | z |")
