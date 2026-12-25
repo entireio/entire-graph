@@ -1,0 +1,49 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "87935dddf4de",
+  "session_id": "01a2aae0-8834-77f2-9647-8597b2975c26",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-25T03:03:09.411382Z",
+  "branch": "codex/gradle-build-graph",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/gradle.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "e3601fd0806c",
+  "checkpoint_transcript_start": 1550,
+  "transcript_lines_at_start": 1550,
+  "compact_transcript_start": 255,
+  "token_usage": {
+    "input_tokens": 7735,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2229445,
+    "output_tokens": 1943,
+    "api_call_count": 13
+  },
+  "session_token_usage": {
+    "input_tokens": 182413,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 22181652,
+    "output_tokens": 36490,
+    "api_call_count": 215
+  },
+  "redaction": {
+    "replacements": 254,
+    "layers": {
+      "betterleaks": 50,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 247,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
