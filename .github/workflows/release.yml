@@ -9,6 +9,7 @@ on:
       - scripts/release-smoke.sh
       - scripts/release-distro-smoke.sh
       - scripts/release-glibc.sh
+      - scripts/release-glibc-test.sh
       - scripts/graph-core.py
       - rust/graph-core/Cargo.*
       - rust/graph-core/build.rs
@@ -42,15 +43,16 @@ jobs:
       matrix:
         include:
           # The runner's own glibc would set the archive's minimum. Build
-          # Linux in the oldest supported container instead.
+          # Linux in the oldest supported container instead, pinned by digest
+          # because its contents reach the shipped binaries.
           - runner: ubuntu-24.04
             goos: linux
             goarch: amd64
-            container: rockylinux:8
+            container: rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732
           - runner: ubuntu-24.04-arm
             goos: linux
             goarch: arm64
-            container: rockylinux:8
+            container: rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732
           - runner: macos-15-intel
             goos: darwin
             goarch: amd64
@@ -62,6 +64,9 @@ jobs:
             goarch: amd64
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
+    outputs:
+      # Every leg computes the same value from the ref.
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Install the Linux build toolchain
         if: matrix.goos == 'linux'
@@ -71,8 +76,22 @@ jobs:
           dnf install -y -q findutils gcc gcc-c++ git gzip make python3.11 tar xz
           ln -sf /usr/bin/python3.11 /usr/local/bin/python3
           ln -sf /usr/bin/python3.11 /usr/local/bin/python
-          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
-            sh -s -- -y --profile minimal --default-toolchain stable
+          # A fixed rustup-init, checked against a pinned digest, installs a
+          # fixed toolchain.
+          case "$(uname -m)" in
+            x86_64)
+              target=x86_64-unknown-linux-gnu
+              digest=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;;
+            aarch64)
+              target=aarch64-unknown-linux-gnu
+              digest=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;;
+            *) echo "unsupported build machine $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl --proto '=https' --tlsv1.2 -sSfo /tmp/rustup-init \
+            "https://static.rust-lang.org/rustup/archive/1.29.4/$target/rustup-init"
+          echo "$digest  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain 1.101.0
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v7.0.1
         with:
@@ -136,6 +155,7 @@ jobs:
           python scripts/graph-core.py verify-release "$verify_dir"
           test "$("$verify_dir/$binary" version)" = "$VERSION"
           if [[ "$GOOS" == linux ]]; then
+            scripts/release-glibc-test.sh
             scripts/release-glibc.sh "$RELEASE_MIN_GLIBC" \
               "$verify_dir/entire-graph" "$verify_dir/standalone-graph"
           fi
@@ -222,15 +242,12 @@ jobs:
       - name: Query through the unpacked archive
         shell: bash
         env:
+          VERSION: ${{ needs.build.outputs.version }}
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            version=$GITHUB_REF_NAME
-          else
-            version=v0.0.0-ci
-          fi
+          version=$VERSION
           extension=tar.gz
           if [[ "$GOOS" == windows ]]; then
             extension=zip
@@ -268,13 +285,10 @@ jobs:
         env:
           IMAGE: ${{ matrix.image }}
           GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            version=$GITHUB_REF_NAME
-          else
-            version=v0.0.0-ci
-          fi
+          version=$VERSION
           sh scripts/release-distro-smoke.sh "$IMAGE" \
             "dist/entire-graph_${version#v}_linux_${GOARCH}.tar.gz" "$version"
 

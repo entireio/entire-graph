@@ -107,6 +107,13 @@ if ENTIRE_GRAPH_RUST_BINARY="$broken" "$work/pair/$host" query --repo . \
 	--query "start calls stop" --profile full --format json --no-cache >/dev/null 2>"$work/stderr"; then
 	fail "a query succeeded although the companion could not load"
 fi
+# Any failure exits non-zero; only one that names the companion's path shows
+# that the host got as far as starting it, rather than failing on a flag or
+# the repository.
+if ! grep -q "broken$suffix" "$work/stderr"; then
+	cat "$work/stderr" >&2
+	fail "the query with an unloadable companion failed before starting it"
+fi
 printf 'release smoke: unloadable companion rejected: %s\n' "$(head -n 1 "$work/stderr")"
 
 printf 'release smoke: %s answered a query through its companion\n' "$version"

@@ -5,7 +5,8 @@
 #
 # Only strong symbol references count: the dynamic loader refuses to start a
 # binary with an unresolved strong version, while a weak one (such as Rust's
-# optional pidfd_spawnp) is resolved at run time when present.
+# optional pidfd_spawnp) is resolved at run time when present. OBJDUMP names
+# the objdump to run (scripts/release-glibc-test.sh feeds it sample output).
 set -eu
 
 minimum=${1:?usage: release-glibc.sh <minimum glibc> <binary>...}
@@ -14,7 +15,7 @@ test "$#" -gt 0 || { echo "usage: release-glibc.sh <minimum glibc> <binary>..." 
 
 status=0
 for binary in "$@"; do
-	symbols=$(objdump -T "$binary")
+	symbols=$("${OBJDUMP:-objdump}" -T "$binary")
 	# objdump -T prints the binding flag after the address; "w" marks weak.
 	# Newer binutils and LLVM wrap the version in parentheses, older binutils
 	# (such as the Rocky Linux 8 build container's) do not.
