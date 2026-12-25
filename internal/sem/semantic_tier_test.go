@@ -191,7 +191,7 @@ func TestSemanticTierProtobufScopes(t *testing.T) {
 
 // A union-case construction beside a type annotation of the same name
 // leaves the ordinary signature scan's type edges in place.
-func TestSemanticTierDecisionsKeepIndependentReferences(t *testing.T) {
+func TestSemanticTierUnionCaseBesideTypeAnnotation(t *testing.T) {
 	if !RustEngineEnabled() {
 		t.Skip("the semantic tier for these languages is provided by the Rust engine")
 	}

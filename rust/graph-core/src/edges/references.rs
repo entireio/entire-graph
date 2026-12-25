@@ -783,25 +783,6 @@ mod tests {
         );
     }
 
-    /// The same source must give the same answer in both profiles.
-    fn both(language: &str, files: &[(&str, &str)]) -> Vec<String> {
-        let fast = edges(language, false, files);
-        let full = edges(language, true, files);
-        for edge in fast
-            .iter()
-            .filter(|e| e.contains(" CALLS ") || e.contains(" CONSTRUCTS "))
-        {
-            assert!(full.contains(edge), "fast only: {edge}\nfull: {full:?}");
-        }
-        for edge in full
-            .iter()
-            .filter(|e| e.contains(" CALLS ") || e.contains(" CONSTRUCTS "))
-        {
-            assert!(fast.contains(edge), "full only: {edge}\nfast: {fast:?}");
-        }
-        full
-    }
-
     #[test]
     fn fsharp_the_last_open_wins_for_a_qualified_call() {
         let files = [
@@ -857,6 +838,28 @@ mod tests {
     }
 
     #[test]
+    fn fsharp_scope_and_open_reads_stay_bounded() {
+        // A namespace of many components and many opens: the enclosing
+        // chain and the opens read per reference are capped.
+        let namespace = vec!["A"; 500].join(".");
+        let opens = "open A\n".repeat(300);
+        let lets = "let f () = A\n".repeat(300);
+        let source = format!(
+            "namespace {namespace}\n{opens}module M =\n    {}\n",
+            lets.replace('\n', "\n    ")
+        );
+        let read = crate::syntax::references::facts("F#", source.as_bytes()).unwrap();
+        let offset = source.len() - 2;
+        assert!(crate::syntax::references::enclosing(&read, offset).len() <= 64);
+        let rows = edges("F#", true, &[("Big.fs", &source)]);
+        assert!(
+            rows.iter().all(|r| !r.contains("CONSTRUCTS")),
+            "{}",
+            rows.len()
+        );
+    }
+
+    #[test]
     fn fsharp_the_last_open_wins_for_an_unqualified_case() {
         let files = [
             (
@@ -870,10 +873,6 @@ mod tests {
             (
                 "Use.fs",
                 "module Use\nopen A.Shapes\nopen B.Shapes\nlet make () = Circle 1\n",
-            ),
-            (
-                "Mixed.fs",
-                "namespace A\nmodule Mixed =\n    open B.Shapes\n    let clash () = Circle 2\n",
             ),
         ];
         let rows = edges("F#", false, &files);

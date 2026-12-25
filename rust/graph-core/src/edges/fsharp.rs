@@ -17,7 +17,12 @@ pub(super) struct Project<'a> {
     module_members: HashMap<&'a str, Vec<(&'a str, &'a Symbol)>>,
     /// The files declaring each namespace and module, by full name.
     files: HashMap<String, Vec<&'a File>>,
+    /// Each file's resolved opens with their scope, keyed by its facts.
+    opens: std::cell::RefCell<HashMap<usize, Vec<(std::ops::Range<usize>, String)>>>,
 }
+
+/// The most `open` declarations read from one file.
+const OPEN_LIMIT: usize = 256;
 
 #[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 enum Scope {
@@ -171,13 +176,24 @@ impl<'a> Project<'a> {
             .find(|name| self.files.contains_key(name))
     }
 
-    /// The modules opened where `offset` is, the last opened first.
+    /// The modules opened where `offset` is, the last opened first. Each
+    /// file's opens are resolved once, and at most `OPEN_LIMIT` of them are
+    /// read, so the cost per reference stays bounded.
     fn opened_at(&self, facts: &Facts, offset: usize) -> Vec<String> {
-        let mut opened: Vec<_> = facts
-            .imports
+        let key = facts as *const Facts as usize;
+        let mut cache = self.opens.borrow_mut();
+        let resolved = cache.entry(key).or_insert_with(|| {
+            facts
+                .imports
+                .iter()
+                .take(OPEN_LIMIT)
+                .filter_map(|i| Some((i.scope.clone(), self.open_name(facts, i)?)))
+                .collect()
+        });
+        let mut opened: Vec<_> = resolved
             .iter()
-            .filter(|i| i.scope.contains(&offset))
-            .filter_map(|i| self.open_name(facts, i))
+            .filter(|(scope, _)| scope.contains(&offset))
+            .map(|(_, name)| name.clone())
             .collect();
         opened.reverse();
         opened

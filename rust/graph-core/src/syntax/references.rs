@@ -80,22 +80,30 @@ pub(crate) fn of(f: &File) -> Option<&Facts> {
         .as_deref()
 }
 
-/// The namespaces and modules enclosing `offset`, outermost first, with the
-/// dotted prefixes they also enclose (`module A.B` encloses `A`), innermost
-/// first.
+/// The most enclosing names `enclosing` reports, and the longest name it
+/// expands; a deeper or longer chain is cut, which can only withhold edges.
+const ENCLOSING_LIMIT: usize = 64;
+const ENCLOSING_NAME_LIMIT: usize = 1024;
+
+/// The namespaces and modules enclosing `offset`, with the dotted prefixes
+/// they also enclose (`module A.B` encloses `A`), innermost first.
 pub(crate) fn enclosing(facts: &Facts, offset: usize) -> Vec<String> {
     let mut scopes: Vec<_> = facts
         .scopes
         .iter()
-        .filter(|s| s.span.contains(&offset))
+        .filter(|s| s.span.contains(&offset) && s.name.len() <= ENCLOSING_NAME_LIMIT)
         .map(|s| s.name.as_str())
         .collect();
     scopes.sort_by_key(|s| std::cmp::Reverse(s.len()));
+    let mut seen = HashSet::new();
     let mut out: Vec<String> = Vec::new();
-    for scope in scopes {
+    'scopes: for scope in scopes {
         let mut name = scope;
         loop {
-            if !out.iter().any(|o| o == name) {
+            if out.len() >= ENCLOSING_LIMIT {
+                break 'scopes;
+            }
+            if seen.insert(name) {
                 out.push(name.to_owned());
             }
             match name.rsplit_once('.') {
