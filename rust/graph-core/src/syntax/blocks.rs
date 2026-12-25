@@ -94,6 +94,14 @@ fn ruby_block_call(n: Node, src: &[u8]) -> Option<(String, String, Node)> {
     Some((method, name, block))
 }
 
+// The block's calls run with the task or test; its arguments, such as the
+// prerequisites in `task build: deps() do`, run when the file loads. The
+// symbol's lines keep the whole call; its scanned bytes are the block's.
+fn body_only(mut e: Entity, block: Node) -> Entity {
+    e.source_start_byte = block.start();
+    e
+}
+
 fn ruby(root: Node, src: &[u8], out: &mut Vec<Entity>) {
     // Each node with the Rake namespaces around it.
     let mut stack = vec![(root, Vec::<String>::new(), 0)];
@@ -112,9 +120,9 @@ fn ruby(root: Node, src: &[u8], out: &mut Vec<Entity>) {
                         full.push(':');
                     }
                     full.push_str(&name);
-                    out.push(entity(n, src, "task", full, header));
+                    out.push(body_only(entity(n, src, "task", full, header), block));
                 }
-                "test" => out.push(entity(n, src, "test", name, header)),
+                "test" => out.push(body_only(entity(n, src, "test", name, header), block)),
                 _ => {}
             }
         }

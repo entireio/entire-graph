@@ -217,9 +217,13 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             | "define-method-combination"
             | "define-symbol-macro"
             | "declaim" => continue,
-            // Another definer, such as `(deftest name ...)` or `(define-route
-            // name ...)`: its lists may be options rather than calls.
-            h if (h.starts_with("def") || h.starts_with("define-")) && symbol(t[i + 2].text) => {
+            // Another definer, a name then a list as in `(deftest name (...))`
+            // or `(define-route name (...))`: its lists may be options rather
+            // than calls. `(default-config *env*)` is an ordinary call.
+            h if (h.starts_with("def") || h.starts_with("define-"))
+                && symbol(t[i + 2].text)
+                && t[i + 3].text == "(" =>
+            {
                 continue
             }
             _ => {

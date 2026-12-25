@@ -471,7 +471,7 @@ fn lisp_top_level_call_resolves_in_the_current_package() {
         ("other.lisp", "(in-package :other)\n(defun main () 2)\n"),
         (
             "run.lisp",
-            "(in-package :app)\n(defun default-config () 3)\n(main)\n(default-config)\n",
+            "(in-package :app)\n(defun default-config (&optional e) e)\n(defun deferred-init (a) a)\n(main)\n(default-config)\n(deferred-init *app*)\n",
         ),
     ]);
     let top: Vec<_> = rows
@@ -488,6 +488,11 @@ fn lisp_top_level_call_resolves_in_the_current_package() {
     // A name that merely starts with `def` is an ordinary call.
     assert!(
         top.iter().any(|t| t.ends_with("default-config")),
+        "{rows:#?}"
+    );
+    // So is one with a symbol argument: no list follows the name.
+    assert!(
+        top.iter().any(|t| t.ends_with("deferred-init")),
         "{rows:#?}"
     );
 }
@@ -530,4 +535,25 @@ fn lisp_binding_forms_and_unknown_definers_give_no_file_calls() {
     assert!(!rows
         .iter()
         .any(|r| r.from_id == "file:wrap.lisp" && r.to_id.ends_with("function:msg")));
+}
+
+#[test]
+fn rake_prerequisite_arguments_run_with_the_file() {
+    let (_, rows) = snapshot(&[(
+        "deps.rb",
+        "def deps\n  []\nend\ndef helper\n  1\nend\ntask build: deps() do\n  helper()\nend\n",
+    )]);
+    assert!(calls(&rows, "file:deps.rb", "function:deps"), "{rows:#?}");
+    assert!(
+        calls(
+            &rows,
+            "local/unit:Ruby:deps.rb:task:build",
+            "function:helper"
+        ),
+        "{rows:#?}"
+    );
+    assert!(
+        !calls(&rows, "local/unit:Ruby:deps.rb:task:build", "function:deps"),
+        "{rows:#?}"
+    );
 }
