@@ -3,7 +3,7 @@
   "checkpoint_id": "36ef7244f54e",
   "strategy": "manual-commit",
   "branch": "codex/incremental-resolution-3590",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "rust/graph-core/src/edges/imports.rs",
     "rust/graph-core/src/edges/modules.rs"
@@ -15,24 +15,31 @@
       "compact_transcript": "/36/ef7244f54e/0/transcript.jsonl",
       "content_hash": "/36/ef7244f54e/0/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/36/ef7244f54e/1/metadata.json",
+      "transcript": "/36/ef7244f54e/1/full.jsonl",
+      "compact_transcript": "/36/ef7244f54e/1/transcript.jsonl",
+      "content_hash": "/36/ef7244f54e/1/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 6367,
+    "input_tokens": 9457,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 2655922,
-    "output_tokens": 1909,
-    "api_call_count": 11
+    "cache_read_tokens": 3376623,
+    "output_tokens": 2467,
+    "api_call_count": 16
   },
   "redaction": {
-    "replacements": 1301,
+    "replacements": 1507,
     "layers": {
-      "betterleaks": 200,
+      "betterleaks": 250,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 4,
-      "credentialed_uri": 48,
-      "entropy": 1241,
+      "credential_value": 5,
+      "credentialed_uri": 60,
+      "entropy": 1440,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
