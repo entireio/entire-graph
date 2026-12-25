@@ -214,18 +214,49 @@ enum Mode {
 	}
 }
 
-// A Java `@interface` is a type, but it is a bodyless marker whose name is the noun the issue
-// prose repeats, so emitting it takes the head of the ranking from the handler that implements
-// it. Measured over 43 Java instances: rank 1 taken from the fix site on 6, gained on none.
-func TestJavaAnnotationTypeIsNotExtracted(t *testing.T) {
-	_, byQualified := javaMembersSnapshot(t, "src/NonNull.java", `package p;
-
-public @interface NonNull {
-  String value() default "";
-}
-`)
-	if _, ok := byQualified["NonNull"]; ok {
-		t.Fatalf("annotation type should not be a symbol: %v", javaSortedKeys(byQualified))
+// A Java `@interface` is a symbol of kind "annotation", so `@NonNull` relates to
+// it and def, neighbors and impact can see it. It is a bodyless marker whose
+// name is the noun issue prose repeats, and ranking it took rank 1 from the fix
+// site on 6 of 43 measured Java instances, so search reads the graph without it:
+// searchRankedView drops the symbol and every relation touching it.
+// TestQueryRanksAsIfAnnotationTypesWereAbsent (internal/cli) pins the query
+// output against the build that emitted no annotation type.
+func TestJavaAnnotationTypeIsASymbolSearchNeverRanks(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "src/p/NonNull.java", "package p;\n\npublic @interface NonNull {\n  String value() default \"\";\n}\n")
+	writeFile(t, repo, "src/p/Handler.java", "package p;\n\npublic class Handler {\n  @NonNull\n  private String field;\n}\n")
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var annotation, holder SymbolRecord
+	for _, s := range snapshot.Symbols {
+		switch s.QualifiedName {
+		case "NonNull":
+			annotation = s
+		case "Handler.field":
+			holder = s
+		}
+	}
+	if annotation.Kind != "annotation" || holder.ID == "" {
+		t.Fatalf("annotation type = %+v, field = %+v", annotation, holder)
+	}
+	if _, ok := relationWithEndpoints(snapshot.Relations, holder.ID, annotation.ID); !ok {
+		t.Fatalf("no edge from %s to its annotation %s", holder.ID, annotation.ID)
+	}
+	symbols, relations := searchRankedView(snapshot.Symbols, snapshot.Relations)
+	if len(symbols) != len(snapshot.Symbols)-1 {
+		t.Fatalf("search view keeps %d of %d symbols; only the annotation type should go", len(symbols), len(snapshot.Symbols))
+	}
+	for _, s := range symbols {
+		if s.ID == annotation.ID {
+			t.Fatal("search view keeps the annotation type")
+		}
+	}
+	for _, r := range relations {
+		if r.FromID == annotation.ID || r.ToID == annotation.ID {
+			t.Fatalf("search view keeps relation %s %s -> %s", r.Type, r.FromID, r.ToID)
+		}
 	}
 }
 

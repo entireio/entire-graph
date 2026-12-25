@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=23 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=9 relations=24 partial_failures=0 completeness=ok
 languages C#=semantic
 file "a.cs" C#
 symbol C#:a.cs:class:Validator 2-5 "public class Validator"
@@ -32,5 +32,6 @@ DEFINES file:a.cs -> C#:a.cs:method:User.Make exact 1 file/symbol
 DEFINES file:a.cs -> C#:a.cs:method:Validator.Check exact 1 file/symbol
 DEFINES file:a.cs -> C#:a.cs:method:Validator.Run exact 1 file/symbol
 PARAM_TYPE C#:a.cs:method:Service.Service -> C#:a.cs:class:Validator import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Service -> C#:a.cs:class:Validator import_resolved 0.85 module/symbol
 USES_TYPE C#:a.cs:method:Service.Service -> C#:a.cs:class:Validator import_resolved 0.85 module/symbol
-records sha256 34a02bb47fb39c16355a30afa301c2dbf04065244dbc89f9b93e35ea18c002fb
+records sha256 310439643318b709ce0f4837dfea4946393e078e11cb129c5380a24225b92299

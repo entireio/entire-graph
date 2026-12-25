@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=8 relations=14 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=8 relations=16 partial_failures=0 completeness=ok
 languages PHP=semantic
 file "Other.php" PHP
 file "Outer.php" PHP
@@ -25,4 +25,6 @@ DEFINES file:Svc.php -> PHP:Svc.php:class:A exact 1 file/symbol
 DEFINES file:Svc.php -> PHP:Svc.php:class:B exact 1 file/symbol
 DEFINES file:Svc.php -> PHP:Svc.php:method:A.run exact 1 file/symbol
 DEFINES file:Svc.php -> PHP:Svc.php:method:B.run exact 1 file/symbol
-records sha256 a7a1d596b9cd54f2b96cec93d144e254bd07c0d82c2805006c2fba7a747219ce
+USES_TYPE PHP:Other.php:class:Other -> PHP:Svc.php:class:B import_resolved 0.85 module/symbol
+USES_TYPE PHP:Outer.php:class:Outer -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+records sha256 4254f1b8c014cce775ca1b4d13acaafe533426e590ea3048a98d96cea7f0eda3

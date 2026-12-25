@@ -369,9 +369,17 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 			foldSymbolName(symbol.Name), foldSymbolName(symbol.QualifiedName), symbol.ContainerID,
 		}, nil
 	}
-	if err := writeStoreStream(ctx, putSymbol, cache.Snapshot.Symbols, cache.forEachIndexSymbol, symbolValues, nil); err != nil {
+	excludedIDs := []string{}
+	excluded := func(symbol *SymbolRecord) {
+		if searchExcludedKind(symbol.Kind) {
+			excludedIDs = append(excludedIDs, symbol.ID)
+		}
+	}
+	if err := writeStoreStream(ctx, putSymbol, cache.Snapshot.Symbols, cache.forEachIndexSymbol, symbolValues, excluded); err != nil {
 		return err
 	}
+	// Search reads these once per query instead of scanning symbols by kind.
+	metaValues[searchExcludedMetaKey] = excludedIDs
 	if err := putSymbol.finish(ctx); err != nil {
 		return err
 	}

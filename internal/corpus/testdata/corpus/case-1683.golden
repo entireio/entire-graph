@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=20 relations=60 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=20 relations=61 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Bar.kt" Kotlin
 file "FooService.kt" Kotlin
@@ -77,9 +77,10 @@ READS_FIELD Kotlin:Bar.kt:method:Bar.viaThis -> Kotlin:Bar.kt:field:Bar.fooServi
 RETURNS_TYPE Kotlin:Bar.kt:method:Bar.comp -> Kotlin:FooService.kt:class:Registry name_only 0.75 module/symbol
 RETURNS_TYPE Kotlin:Bar.kt:method:Bar.make -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
 RETURNS_TYPE Kotlin:FooService.kt:method:Registry.Companion.create -> Kotlin:FooService.kt:class:Registry exact 0.85 file/symbol
+USES_TYPE Kotlin:Bar.kt:class:Bar -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
 USES_TYPE Kotlin:Bar.kt:method:Bar.comp -> Kotlin:FooService.kt:class:Registry name_only 0.75 module/symbol
 USES_TYPE Kotlin:Bar.kt:method:Bar.constructor -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
 USES_TYPE Kotlin:Bar.kt:method:Bar.make -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
 USES_TYPE Kotlin:Bar.kt:method:Bar.run -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
 USES_TYPE Kotlin:FooService.kt:method:Registry.Companion.create -> Kotlin:FooService.kt:class:Registry exact 0.85 file/symbol
-records sha256 891264234b890d95cf429985551aa98fdba3c61840fc096f295ce4c2ee58451c
+records sha256 f1fbceb286daa50c7dfa1aa58d46db880087a1bbc61b833c2c3a0e9cb08a0c49

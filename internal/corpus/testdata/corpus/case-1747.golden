@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=12 relations=19 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=12 relations=24 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "a.py" Python
 file "deco.ts" TypeScript
@@ -16,6 +16,11 @@ symbol TypeScript:svc.ts:class:Ctl 3-8 "class Ctl"
 symbol TypeScript:svc.ts:method:Ctl.plain 5-5 "plain()" qualified "Ctl.plain" in TypeScript:svc.ts:class:Ctl
 symbol TypeScript:svc.ts:method:Ctl.guarded 7-7 "guarded()" qualified "Ctl.guarded" in TypeScript:svc.ts:class:Ctl
 CALLS Python:a.py:class:Svc -> Python:a.py:function:retry exact 0.92 file/symbol
+CALLS Python:a.py:function:top -> Python:a.py:function:log_call exact 0.85 file/symbol
+CALLS Python:a.py:method:Svc.plain -> Python:a.py:function:log_call exact 0.85 file/symbol
+CALLS TypeScript:svc.ts:class:Ctl -> TypeScript:deco.ts:function:Log import_resolved 0.85 module/symbol
+CALLS TypeScript:svc.ts:method:Ctl.guarded -> TypeScript:deco.ts:function:Auth import_resolved 0.85 module/symbol
+CALLS TypeScript:svc.ts:method:Ctl.plain -> TypeScript:deco.ts:function:Log import_resolved 0.85 module/symbol
 CONTAINS Python:a.py:class:Svc -> Python:a.py:method:Svc.flaky exact 1 file/symbol
 CONTAINS Python:a.py:class:Svc -> Python:a.py:method:Svc.plain exact 1 file/symbol
 CONTAINS Python:a.py:function:retry -> Python:a.py:function:deco exact 1 file/symbol
@@ -34,4 +39,4 @@ DEFINES file:svc.ts -> TypeScript:svc.ts:class:Ctl exact 1 file/symbol
 DEFINES file:svc.ts -> TypeScript:svc.ts:method:Ctl.guarded exact 1 file/symbol
 DEFINES file:svc.ts -> TypeScript:svc.ts:method:Ctl.plain exact 1 file/symbol
 IMPORTS file:svc.ts -> file:deco.ts import_resolved 0.95 module/file
-records sha256 0f2820c30b7136b546c434eed397a2bd79bec2760aec1e4cb722f724c77dcddf
+records sha256 f5e05dbfdd7ec1919e1ed973baadb8726c510e7ad4d3f33b38ace8fa6dc4cf92

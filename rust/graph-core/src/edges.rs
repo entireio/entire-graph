@@ -28,6 +28,7 @@ pub(crate) mod full_go;
 mod haskell;
 mod julia;
 mod markdown;
+mod members;
 mod ocaml;
 mod powershell;
 pub(crate) mod rust_tests;

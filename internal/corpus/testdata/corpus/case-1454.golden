@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=14 relations=40 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=14 relations=41 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "client.go" Go
 file "fake_test.go" Go
@@ -58,4 +58,5 @@ USES_TYPE Go:fake_test.go:method:Fake.Containers -> Go:fake_test.go:type:Fake ex
 USES_TYPE Go:fake_test.go:method:Fake.ImageContainers -> Go:fake_test.go:type:Fake exact 0.85 file/symbol
 USES_TYPE Go:worker.go:method:Worker.Inventory -> Go:worker.go:type:Worker exact 0.85 file/symbol
 USES_TYPE Go:worker.go:method:Worker.Recheck -> Go:worker.go:type:Worker exact 0.85 file/symbol
-records sha256 d0ebef464954ec0455616fcd31655835de2398bf255797b0f54479f25a5f2cd1
+USES_TYPE Go:worker.go:type:Worker -> Go:worker.go:type:API exact 0.85 file/symbol
+records sha256 9a0bbfaf300033cf9befb163e535b74d29c5c4376ebc8ffc6b4aaf35e50d913c

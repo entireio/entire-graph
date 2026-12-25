@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=86 relations=228 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=86 relations=231 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Factories.kt" Kotlin
 file "lib/Lib.kt" Kotlin
@@ -296,6 +296,9 @@ RETURNS_TYPE Kotlin:Factories.kt:method:Factory.create -> Kotlin:Factories.kt:cl
 RETURNS_TYPE Kotlin:Factories.kt:method:OtherFactory.create -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:lib/Lib.kt:function:makeLibOther -> Kotlin:lib/Lib.kt:class:Other exact 0.85 file/symbol
 SIMILAR_TO Kotlin:Factories.kt:method:Defaults.def -> Kotlin:Factories.kt:method:DefaultsThird.def pattern 1 workspace/symbol
+USES_TYPE Kotlin:Factories.kt:class:DefaultFallback -> Kotlin:Factories.kt:class:Fallback exact 0.85 file/symbol
+USES_TYPE Kotlin:Factories.kt:class:DefaultsThird -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:Factories.kt:class:Defaults -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:function:dottedValue -> Kotlin:Factories.kt:class:Wrapper exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:function:fromBoundShelf -> Kotlin:Factories.kt:class:BoundShelf exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:function:fromBoundShelf -> Kotlin:Factories.kt:class:Other exact 0.85 file/symbol
@@ -317,4 +320,4 @@ USES_TYPE Kotlin:Factories.kt:method:Factory.create -> Kotlin:Factories.kt:class
 USES_TYPE Kotlin:Factories.kt:method:InvokesParameter.constructor -> Kotlin:Factories.kt:class:Fallback exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:method:OtherFactory.create -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:lib/Lib.kt:function:makeLibOther -> Kotlin:lib/Lib.kt:class:Other exact 0.85 file/symbol
-records sha256 25cc3cc21a8eaa9a132a38094f262ae920656533382fe274280a9f4cac2dd25d
+records sha256 fe71cbd26993e695442ffa5bd19707dae0e5a93acdd1c19838e5b0c1024ac80f

@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=10 relations=27 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=11 relations=31 partial_failures=0 completeness=ok
 languages Java=semantic
 file "src/a/BaseShape.java" Java
 file "src/a/Named.java" Java
@@ -9,6 +9,7 @@ external external:import:java.util.List import "java.util.List"
 symbol Java:src/a/BaseShape.java:class:BaseShape 2-2 "public abstract class BaseShape"
 symbol Java:src/a/Named.java:interface:Named 2-2 "public interface Named extends Shape"
 symbol Java:src/a/Named.java:method:Named.name 2-2 "String name()" qualified "Named.name" in Java:src/a/Named.java:interface:Named
+symbol Java:src/a/Service.java:annotation:Service 2-2 "public @interface Service"
 symbol Java:src/a/Shape.java:interface:Shape 2-2 "public interface Shape"
 symbol Java:src/a/Shape.java:method:Shape.area 2-2 "double area()" qualified "Shape.area" in Java:src/a/Shape.java:interface:Shape
 symbol Java:src/b/Circle.java:class:Circle 6-12 "@Service public class Circle extends BaseShape implements Named"
@@ -25,6 +26,7 @@ CONTAINS Java:src/b/Circle.java:class:Circle -> Java:src/b/Circle.java:method:Ci
 DEFINES file:src/a/BaseShape.java -> Java:src/a/BaseShape.java:class:BaseShape exact 1 file/symbol
 DEFINES file:src/a/Named.java -> Java:src/a/Named.java:interface:Named exact 1 file/symbol
 DEFINES file:src/a/Named.java -> Java:src/a/Named.java:method:Named.name exact 1 file/symbol
+DEFINES file:src/a/Service.java -> Java:src/a/Service.java:annotation:Service exact 1 file/symbol
 DEFINES file:src/a/Shape.java -> Java:src/a/Shape.java:interface:Shape exact 1 file/symbol
 DEFINES file:src/a/Shape.java -> Java:src/a/Shape.java:method:Shape.area exact 1 file/symbol
 DEFINES file:src/b/Circle.java -> Java:src/b/Circle.java:class:Circle exact 1 file/symbol
@@ -43,4 +45,7 @@ INHERITS Java:src/a/Named.java:interface:Named -> Java:src/a/Shape.java:interfac
 INHERITS Java:src/b/Circle.java:class:Circle -> Java:src/a/BaseShape.java:class:BaseShape name_only 0.85 module/symbol
 OVERRIDES Java:src/b/Circle.java:method:Circle.area -> Java:src/a/Shape.java:method:Shape.area exact 0.8 module/symbol
 OVERRIDES Java:src/b/Circle.java:method:Circle.name -> Java:src/a/Named.java:method:Named.name exact 0.85 module/symbol
-records sha256 fa5d765153839a395b477bb2ab9eebd9b84fe59da03bd12552e6574007d613ad
+USES_TYPE Java:src/b/Circle.java:class:Circle -> Java:src/a/Named.java:interface:Named import_resolved 0.85 module/symbol
+USES_TYPE Java:src/b/Circle.java:class:Circle -> Java:src/a/Service.java:annotation:Service import_resolved 0.85 module/symbol
+USES_TYPE Java:src/b/Circle.java:class:Circle -> Java:src/a/Shape.java:interface:Shape import_resolved 0.85 module/symbol
+records sha256 d728064ff259f82ba15dadfb56dbf81a33847f972cce4538696b42ca487969c1

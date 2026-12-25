@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=7 relations=14 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=7 relations=15 partial_failures=0 completeness=ok
 languages Java=semantic
 file "a/Config.java" Java
 file "a/User.java" Java
@@ -23,4 +23,5 @@ DEFINES file:a/Config.java -> Java:a/Config.java:method:Config.helper exact 1 fi
 DEFINES file:a/User.java -> Java:a/User.java:class:User exact 1 file/symbol
 DEFINES file:a/User.java -> Java:a/User.java:method:User.ctl exact 1 file/symbol
 DEFINES file:a/User.java -> Java:a/User.java:method:User.run exact 1 file/symbol
-records sha256 fe3441edb6a34bd3f31897b3e3bd6e9348c7dacd98150ad7a62af75a013bc39d
+READS_FIELD Java:a/User.java:method:User.run -> Java:a/Config.java:field:Config.MAX_RETRIES import_resolved 0.85 module/symbol
+records sha256 bbf9e8ed2706c77dc87e1c681f0539781d39f48c8b1c539d86166bfb7d69dfe1

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=100 relations=246 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=100 relations=260 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Members.kt" Kotlin
 symbol Kotlin:Members.kt:class:Fallback 2-2 "object Fallback"
@@ -328,6 +328,20 @@ READS_FIELD Kotlin:Members.kt:method:P.self -> Kotlin:Members.kt:field:P.Fallbac
 RETURNS_TYPE Kotlin:Members.kt:function:extension -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
 RETURNS_TYPE Kotlin:Members.kt:function:make -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
 SIMILAR_TO Kotlin:Members.kt:method:OneA.constructor -> Kotlin:Members.kt:method:OneB.constructor pattern 1 workspace/symbol
+USES_TYPE Kotlin:Members.kt:class:Adapter -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:AnnotatedPrivate -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:Base -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:Holder -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:Mixed -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:OneA -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:OneB -> Kotlin:Members.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:P -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:PrivBase -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:Prot -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:Q -> Kotlin:Members.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:Secret -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:SplitPrivate -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:Members.kt:class:TypedGetter -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:function:annotated -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:function:bounded -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:function:extension -> Kotlin:Members.kt:class:Fallback exact 0.85 file/symbol
@@ -347,4 +361,4 @@ USES_TYPE Kotlin:Members.kt:method:PrivBase.constructor -> Kotlin:Members.kt:cla
 USES_TYPE Kotlin:Members.kt:method:Prot.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:method:Secret.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
 USES_TYPE Kotlin:Members.kt:method:SplitPrivate.constructor -> Kotlin:Members.kt:class:Other exact 0.85 file/symbol
-records sha256 ad002eed69523971a0ff94f9eb950f21c7dc053504ccd6ec0245352c9dd6e98c
+records sha256 04c31d190789403284b497c38b9566dfd8a79921191ffa7c781efaa745293a6b
