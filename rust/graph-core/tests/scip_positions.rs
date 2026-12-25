@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 #[path = "scip_positions/specialists.rs"]
 mod specialists;
 
-fn provider(files: &[(&str, &str, &str)], enabled: bool) -> Vec<Value> {
+fn wire(files: &[(&str, &str, &str)], enabled: bool, workers: usize) -> Vec<u8> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_standalone-graph"))
         .arg("--provider-v2")
         .stdin(Stdio::piped())
@@ -14,7 +14,7 @@ fn provider(files: &[(&str, &str, &str)], enabled: bool) -> Vec<Value> {
         .spawn()
         .unwrap();
     let mut input = child.stdin.take().unwrap();
-    let mut request = json!({"version":2,"key":"test","profile":"full","workers":1});
+    let mut request = json!({"version":2,"key":"test","profile":"full","workers":workers});
     if enabled {
         request["scip_sites"] = json!(true);
     }
@@ -28,7 +28,11 @@ fn provider(files: &[(&str, &str, &str)], enabled: bool) -> Vec<Value> {
     drop(input);
     let out = child.wait_with_output().unwrap();
     assert!(out.status.success());
-    serde_json::Deserializer::from_slice(&out.stdout)
+    out.stdout
+}
+
+fn provider(files: &[(&str, &str, &str)], enabled: bool) -> Vec<Value> {
+    serde_json::Deserializer::from_slice(&wire(files, enabled, 1))
         .into_iter()
         .map(Result::unwrap)
         .collect()
@@ -223,6 +227,51 @@ fn go_field_writes_reads_and_address_tokens_keep_their_roles() {
         &for_kind(&sites, "ACCESSES"),
         "State.Count",
         &[[6, 8, 6, 13]],
+    );
+}
+
+#[test]
+fn signature_sites_stay_next_to_their_relation_across_worker_counts() {
+    // More signatures than fit in one worker queue. Include a file with
+    // no type relations and one that reuses the same spelling elsewhere.
+    let mut many = String::from("package p\ntype Item struct{}\n");
+    for n in 0..70 {
+        many.push_str(&format!("func wrap{n}(x Item) Item {{ return x }}\n"));
+    }
+    let files = [
+        ("a/a.go", "Go", many.as_str()),
+        ("b/b.go", "Go", "package b\nfunc empty() {}\n"),
+        (
+            "c/c.go",
+            "Go",
+            "package c\ntype Item struct{}\nfunc use(x Item) Item { return x }\n",
+        ),
+    ];
+    let native = wire(&files, false, 1);
+    let measured = wire(&files, true, 1);
+    assert!(wire(&files, false, 3) == native, "native order changed");
+    assert!(wire(&files, true, 3) == measured, "measured order changed");
+
+    let mut rows = measured.split_inclusive(|&b| b == b'\n').skip(1).peekable();
+    let mut relations = Vec::new();
+    let mut signatures = 0;
+    while let Some(row) = rows.next() {
+        let frame: Value = serde_json::from_slice(row).unwrap();
+        if frame["record_type"] != "scip_site" {
+            relations.extend_from_slice(row);
+            continue;
+        }
+        let next: Value = serde_json::from_slice(rows.peek().unwrap()).unwrap();
+        for key in ["type", "from_id", "to_id"] {
+            assert_eq!(frame[key], next[key], "{frame}");
+        }
+        signatures += 1;
+    }
+    assert_eq!(signatures, 71 * 3);
+    let after_header = native.splitn(2, |&b| b == b'\n').nth(1).unwrap();
+    assert!(
+        after_header == relations,
+        "private rows changed native output"
     );
 }
 
