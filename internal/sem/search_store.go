@@ -1116,16 +1116,19 @@ const SearchStoreUnavailableCode = "W_SEARCH_STORE_UNAVAILABLE"
 // store this run could not write while the graph it built is complete;
 // CacheEntryRebuiltCode, an unreadable cache entry this run rebuilt; and
 // SnapshotNotCachedCode, a snapshot `index` did not store because a parse
-// timeout belongs to the run; and HeadWorktreeDiffersCode and
+// timeout belongs to the run; HeadWorktreeDiffersCode and
 // HeadDriftUncheckedCode, a file a `--head` answer quoted that differs in the
-// working tree, or a count of such files it could not compare. Renderers keep such a warning out of every coverage and
+// working tree, or a count of such files it could not compare; and
+// QuotedSourceRewrittenCode, a file whose quoted lines this run showed
+// rewritten. Renderers keep such a warning out of every coverage and
 // completeness count and print it after the answer instead: neighbors,
 // impact and query through writeRunWarningLines, def with its own lines,
 // and explain through its own text path. The prompt-context
 // hook's clean() (scripts/entire-graph-prompt-context.py) matches the same codes.
 func IsRunWarning(code string) bool {
 	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode ||
-		code == HeadWorktreeDiffersCode || code == HeadDriftUncheckedCode
+		code == HeadWorktreeDiffersCode || code == HeadDriftUncheckedCode ||
+		code == QuotedSourceRewrittenCode
 }
 
 // HeadWorktreeDiffersCode is the run warning a `--head` answer carries for each
@@ -1138,6 +1141,13 @@ const HeadWorktreeDiffersCode = "W_HEAD_WORKTREE_DIFFERS"
 // drift check (HeadWorktreeDiffersCode) could not compare some of the answer's
 // files: past its file or byte bound, or unreadable. Detail gives the count.
 const HeadDriftUncheckedCode = "W_HEAD_DRIFT_UNCHECKED"
+
+// QuotedSourceRewrittenCode is the run warning def, neighbors and impact add
+// when source they quote was rewritten before it was shown: credential values
+// masked, bidi controls or chat-template tokens neutralised. The quoted lines
+// are then not the file's own bytes, which matters to a reader that copies one
+// as an edit anchor.
+const QuotedSourceRewrittenCode = "W_QUOTED_SOURCE_REWRITTEN"
 
 // withSearchStoreUnavailable is how every sidecar write site reports its
 // failure: snapshot with a SearchStoreUnavailableCode header warning appended,

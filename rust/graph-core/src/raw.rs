@@ -17,6 +17,11 @@ struct Response<'a> {
     warnings: &'a [Diagnostic],
     // Comment- and whitespace-insensitive keys aligned with `entities`.
     change: Option<crate::syntax::change::Change>,
+    // Per entity, a digest of the signature as written when the shown one
+    // redacts values (empty otherwise), so a diff without change keys still
+    // sees password="a" become password="b" as a signature change. Only the
+    // digest crosses the protocol, never the value.
+    written: Vec<String>,
 }
 
 fn field(input: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
@@ -166,6 +171,16 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 failures: &parsed.failures,
                 warnings: &parsed.warnings,
                 change,
+                written: parsed
+                    .entities
+                    .iter()
+                    .map(|e| {
+                        e.id_signature
+                            .as_deref()
+                            .map(crate::model::hash)
+                            .unwrap_or_default()
+                    })
+                    .collect(),
             },
         )?;
         output.write_all(b"\n")?;
