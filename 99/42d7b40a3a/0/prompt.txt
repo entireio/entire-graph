@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>blx16v1ca</task-id>
+<tool-use-id>toolu_016uBN2cv91ruz6k3DvZaShm</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/1607956b-3171-4772-adb9-332687c0be17/tasks/blx16v1ca.output</output-file>
+<status>completed</status>
+<summary>Background command "Review golden diff and rerun corpus" completed (exit code 0)</summary>
+</task-notification>
