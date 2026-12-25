@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7474e2be50bf",
+  "strategy": "manual-commit",
+  "branch": "codex/3499-docs-in-step",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/commands.md",
+    "internal/cli/docs_sync_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/74/74e2be50bf/0/metadata.json",
+      "transcript": "/74/74e2be50bf/0/full.jsonl",
+      "compact_transcript": "/74/74e2be50bf/0/transcript.jsonl",
+      "content_hash": "/74/74e2be50bf/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 23093,
+    "cache_read_tokens": 3768394,
+    "output_tokens": 11694,
+    "api_call_count": 21
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "3a6e3d7fffb121b587f042f68bae89b3339b40d8"
+  ]
+}
