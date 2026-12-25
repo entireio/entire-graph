@@ -1427,6 +1427,11 @@ impl Calls<'_> {
                         .filter(eligible)
                         .filter(|s| bound.matches_call(&self.source.path, &s.file_path));
                     if let (Some(s), None) = (foreign.next(), foreign.next()) {
+                        // Every path match counts toward ambiguity; a unique
+                        // one binds only when the importer can load it.
+                        if !full_calls::importable(lang, &s.language) {
+                            continue;
+                        }
                         add(
                             s,
                             0.84,
@@ -1929,3 +1934,6 @@ mod non_calls;
 
 #[cfg(test)]
 mod import_forms;
+
+#[cfg(test)]
+mod import_languages;
