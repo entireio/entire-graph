@@ -104,15 +104,27 @@ fn literal(text: &str) -> Option<&str> {
     (!name.is_empty() && !name.contains(['$', '\\', '\n', '"', '\''])).then_some(name)
 }
 
-fn arguments<'a, 'b>(ts: &'b [Token<'a>], mut i: usize) -> impl Iterator<Item = &'a str> + 'b {
-    if at(ts, i) == "(" {
-        i += 1;
+// A leading string is not necessarily the entire argument. Parenthesized
+// calls require a delimiter, while Groovy command syntax may end at a line.
+fn complete_literal<'a>(ts: &[Token<'a>], i: usize, parens: bool) -> Option<&'a str> {
+    let value = literal(at(ts, i))?;
+    let next = at(ts, i + 1);
+    if matches!(next, ")" | ",")
+        || (!parens
+            && (matches!(next, "" | ";" | "}")
+                || (ts[i + 1].line > ts[i].line && !matches!(next, "." | "+" | "?" | "["))))
+    {
+        Some(value)
+    } else {
+        None
     }
+}
+
+fn arguments<'a, 'b>(ts: &'b [Token<'a>], mut i: usize) -> impl Iterator<Item = &'a str> + 'b {
+    let parens = at(ts, i) == "(";
+    i += usize::from(parens);
     std::iter::from_fn(move || {
-        let value = literal(at(ts, i))?;
-        if matches!(at(ts, i + 1), "+" | ".") {
-            return None;
-        }
+        let value = complete_literal(ts, i, parens)?;
         i = if at(ts, i + 1) == "," {
             i + 2
         } else {
@@ -271,7 +283,8 @@ fn script<'a>(path: &str, ts: &[Token<'a>]) -> Script<'a> {
                     .extend(arguments(ts, i + 1).map(|name| (t.line, task.name, name)));
             }
             "project"
-                if next == "("
+                if unqualified
+                    && next == "("
                     && ((depth == 1 && block == "dependencies")
                         || (depth == 0
                             && matches!(
@@ -309,19 +322,24 @@ fn script<'a>(path: &str, ts: &[Token<'a>]) -> Script<'a> {
                     out.plugins.push((t.line, name.trim_matches('`')));
                 }
             }
-            "id" if depth == 1 && block == "plugins" => {
+            "id" if unqualified && depth == 1 && block == "plugins" => {
                 let j = i + 1 + usize::from(next == "(");
-                let Some(name) = literal(at(ts, j)) else {
+                let name = if next != "(" && matches!(at(ts, j + 1), "version" | "apply") {
+                    literal(at(ts, j))
+                } else {
+                    complete_literal(ts, j, next == "(")
+                };
+                let Some(name) = name else {
                     continue;
                 };
                 if applied(ts, j + 1) {
                     out.plugins.push((t.line, name));
                 }
             }
-            "apply" if depth == 0 && matches!(next, "plugin" | "(") => {
+            "apply" if unqualified && depth == 0 && matches!(next, "plugin" | "(") => {
                 let j = i + 1 + usize::from(next == "(");
                 if at(ts, j) == "plugin" && matches!(at(ts, j + 1), ":" | "=") {
-                    if let Some(name) = literal(at(ts, j + 2)) {
+                    if let Some(name) = complete_literal(ts, j + 2, next == "(") {
                         out.plugins.push((t.line, name));
                     }
                 }
@@ -391,7 +409,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let ts = tokens(&f.path, src);
             let mut included = BTreeSet::new();
             for (i, t) in ts.iter().enumerate() {
-                if t.text == "include" {
+                if t.text == "include" && (i == 0 || ts[i - 1].text != ".") {
                     for name in arguments(&ts, i + 1) {
                         let path = name.trim_start_matches(':');
                         included.insert(path.to_owned());
@@ -617,6 +635,31 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
         assert_eq!(parsed.tasks.len(), 1);
         assert_eq!(parsed.tasks[0].name, "assets");
         assert_eq!(ts[parsed.tasks[0].start].start, src.rfind("tasks").unwrap());
+    }
+
+    #[test]
+    fn skip_partial_plugin_ids_and_foreign_project_receivers() {
+        for (path, src) in [
+            (
+                "build.gradle",
+                r#"plugins { id 'a' + '-suffix'; id 'kept' version '1' }
+apply plugin: 'java' + '-library'
+other.apply plugin: 'foreign'
+dependencies { implementation rootProject.project('rates'); implementation project(':local') }"#,
+            ),
+            (
+                "build.gradle.kts",
+                r#"plugins { id("a" + "-suffix"); id("kept") version "1" }
+apply(plugin = "java" + "-library")
+other.apply(plugin = "foreign")
+dependencies { implementation(rootProject.project("rates")); implementation(project(":local")) }"#,
+            ),
+        ] {
+            let ts = tokens(path, src);
+            let parsed = script(path, &ts);
+            assert_eq!(parsed.plugins, [(1, "kept")]);
+            assert_eq!(parsed.projects, [(4, ":local")]);
+        }
     }
 
     #[test]
