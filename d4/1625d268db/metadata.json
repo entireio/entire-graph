@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "d41625d268db",
+  "strategy": "manual-commit",
+  "branch": "codex/3495-security-ci",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/scorecard.yml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/d4/1625d268db/0/metadata.json",
+      "transcript": "/d4/1625d268db/0/full.jsonl",
+      "compact_transcript": "/d4/1625d268db/0/transcript.jsonl",
+      "content_hash": "/d4/1625d268db/0/content_hash.txt",
+      "prompt": "/d4/1625d268db/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 16,
+    "cache_creation_tokens": 11689,
+    "cache_read_tokens": 2509325,
+    "output_tokens": 4679,
+    "api_call_count": 8
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "7904ff5ba7cc1abafa758342f38fe65a74adbbf8"
+  ]
+}
