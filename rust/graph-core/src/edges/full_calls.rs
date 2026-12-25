@@ -171,7 +171,7 @@ impl Calls<'_> {
             if lang == "Python" {
                 self.python_calls(index, from, block, offset, emit);
             } else {
-                self.direct(Some(index), from, block, offset, emit);
+                self.direct(index, from, block, offset, emit);
             }
         };
         let Some(from) = from else {
@@ -408,7 +408,7 @@ impl Calls<'_> {
 
     fn direct(
         &self,
-        index: Option<&Index<'_>>,
+        index: &Index<'_>,
         from: Option<&Symbol>,
         block: &str,
         offset: usize,
@@ -452,22 +452,21 @@ impl Calls<'_> {
         );
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
+            // A receiver-less call in an extension on a bounded type
+            // parameter names a method of the bound: the receiver pass
+            // resolves it there, so it is not also read as a free call.
+            if let Some(class) = (lang == "Kotlin")
+                .then(|| self.kotlin_receiver_bound_class(index, from))
+                .flatten()
+            {
+                if let Some(methods) = index.methods.get(class.id.as_str()) {
+                    names.retain(|name, _| !methods.contains_key(name));
+                }
+            }
             // Inside the scope of a Kotlin parameter or local named like a
             // type, such as one of function type, `Name()` invokes that value
             // and constructs nothing. A name is dropped only when every call
             // site lies in such a scope.
-            // A receiver-less call in an extension on a bounded type
-            // parameter names a method of the bound: the receiver pass
-            // resolves it there, so it is not also read as a free call.
-            if let Some(class) = index
-                .filter(|_| lang == "Kotlin")
-                .and_then(|index| self.kotlin_receiver_bound_class(index, from))
-            {
-                if let Some(methods) = index.and_then(|index| index.methods.get(class.id.as_str()))
-                {
-                    names.retain(|name, _| !methods.contains_key(name));
-                }
-            }
             if lang == "Kotlin" && !names.is_empty() {
                 let params =
                     signature::kotlin_parameters(signature::parameter_list(&from.signature));

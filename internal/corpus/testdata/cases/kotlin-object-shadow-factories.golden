@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=84 relations=220 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=85 relations=223 partial_failures=0 completeness=ok
 languages Kotlin=semantic
 file "Factories.kt" Kotlin
 file "lib/Lib.kt" Kotlin
@@ -84,6 +84,7 @@ symbol Kotlin:Factories.kt:method:InvokesParameter.constructor 111-111 "(makeOth
 symbol Kotlin:Factories.kt:field:InvokesParameter.Fallback 112-112 "Fallback" qualified "InvokesParameter.Fallback" in Kotlin:Factories.kt:class:InvokesParameter
 symbol Kotlin:Factories.kt:method:InvokesParameter.invoked 113-113 "fun invoked()" qualified "InvokesParameter.invoked" in Kotlin:Factories.kt:class:InvokesParameter
 symbol Kotlin:Factories.kt:function:invokesLocal 115-118 "fun invokesLocal(makeOther: () -> Third): Int"
+symbol Kotlin:Factories.kt:function:laterLocal 119-124 "fun laterLocal(): Int"
 symbol Kotlin:lib/Lib.kt:class:Other 2-2 "class Other"
 symbol Kotlin:lib/Lib.kt:method:Other.icon 2-2 "fun icon()" qualified "Other.icon" in Kotlin:lib/Lib.kt:class:Other
 symbol Kotlin:lib/Lib.kt:function:makeLibOther 3-3 "fun makeLibOther(): Other"
@@ -106,6 +107,8 @@ CALLS Kotlin:Factories.kt:function:genericCaller -> Kotlin:Factories.kt:function
 CALLS Kotlin:Factories.kt:function:genericCaller -> Kotlin:Factories.kt:method:Fallback.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:Factories.kt:function:genericLocal -> Kotlin:Factories.kt:function:same exact 0.92 file/symbol
 CALLS Kotlin:Factories.kt:function:invokesLocal -> Kotlin:Factories.kt:function:makeOther exact 0.92 file/symbol
+CALLS Kotlin:Factories.kt:function:laterLocal -> Kotlin:Factories.kt:function:makeOther exact 0.92 file/symbol
+CALLS Kotlin:Factories.kt:function:laterLocal -> Kotlin:Factories.kt:method:Other.icon type_inferred 0.77 file/symbol
 CALLS Kotlin:Factories.kt:function:nestedRedeclared -> Kotlin:Factories.kt:function:makeOther exact 0.92 file/symbol
 CALLS Kotlin:Factories.kt:function:nestedRedeclared -> Kotlin:Factories.kt:function:makeThird exact 0.92 file/symbol
 CALLS Kotlin:Factories.kt:function:nestedRedeclared -> Kotlin:Factories.kt:method:Other.icon type_inferred 0.77 file/symbol
@@ -221,6 +224,7 @@ DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:fromShelf exact 1 file
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:genericCaller exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:genericLocal exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:invokesLocal exact 1 file/symbol
+DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:laterLocal exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:makeFallback exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:makeOther exact 1 file/symbol
 DEFINES file:Factories.kt -> Kotlin:Factories.kt:function:makeThird exact 1 file/symbol
@@ -307,4 +311,4 @@ USES_TYPE Kotlin:Factories.kt:method:Factory.create -> Kotlin:Factories.kt:class
 USES_TYPE Kotlin:Factories.kt:method:InvokesParameter.constructor -> Kotlin:Factories.kt:class:Fallback exact 0.85 file/symbol
 USES_TYPE Kotlin:Factories.kt:method:OtherFactory.create -> Kotlin:Factories.kt:class:Third exact 0.85 file/symbol
 USES_TYPE Kotlin:lib/Lib.kt:function:makeLibOther -> Kotlin:lib/Lib.kt:class:Other exact 0.85 file/symbol
-records sha256 e6f9829bea78be8c2499cc3fb6c66052c904d89262d23c76e7631b75bcb71313
+records sha256 16f0520e06f79c5bbac2fbee083939737da3d1d45b2a9f22ebfb4c6420ea26cd

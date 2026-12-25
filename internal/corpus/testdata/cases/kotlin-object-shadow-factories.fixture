@@ -1,5 +1,5 @@
 fixture-archive v1
-file "Factories.kt" 3480
+file "Factories.kt" 3612
 package ui
 import lib.makeLibOther
 object Fallback { fun icon() = 2 }
@@ -117,6 +117,12 @@ class InvokesParameter(makeOther: () -> Fallback) {
 fun invokesLocal(makeOther: () -> Third): Int {
     val Fallback = makeOther()
     return Fallback.icon()
+}
+fun laterLocal(): Int {
+    val Fallback = makeOther()
+    val r = Fallback.icon()
+    val makeOther = 0
+    return r + makeOther
 }
 
 file "lib/Lib.kt" 80

@@ -263,10 +263,17 @@ pub(in crate::edges::full_calls) fn shadows(
             }
             Some(Init::Call { receiver, name }) => match receiver {
                 // `make()` invoking a parameter or local named `make`.
+                // `make()` invoking a parameter, or a local in scope at this
+                // binding (from the end of its statement to the end of its
+                // block), named `make`.
                 None if params.iter().any(|p| p.1 == name)
-                    || re!(r"\b(?:val|var)\s+([A-Za-z_]\w*)")
-                        .captures_iter(block)
-                        .any(|c| c[1] == *name) =>
+                    || locals.iter().any(|c| {
+                        c.get(1).is_some_and(|n| n.as_str() == name) && {
+                            let whole = c.get(0).unwrap();
+                            statement_end(block, whole.end()) <= at
+                                && at < delimiters.block_end(whole.start())
+                        }
+                    }) =>
                 {
                     String::new()
                 }
