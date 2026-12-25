@@ -169,6 +169,14 @@ pub(super) fn scan(src: &str, out: &mut Scan) {
             "defstruct" => "struct",
             "defpackage" => "package",
             "defsystem" => "system",
+            // A global's initial value runs when the file is loaded.
+            "defvar" | "defparameter" | "defconstant" => {
+                calls(&t, i + 3, pos, FILE, out);
+                continue;
+            }
+            // Other definitions are data to the reader: slot, type and
+            // declaration lists are not calls.
+            h if h.starts_with("def") || h.starts_with("define-") || h == "declaim" => continue,
             _ => {
                 // Any other top-level form runs when the file is loaded.
                 calls(&t, i, pos, FILE, out);

@@ -391,3 +391,23 @@ fn javascript_top_level_keeps_its_scope_rules() {
         "{rows:#?}"
     );
 }
+
+#[test]
+fn lisp_definition_forms_are_not_top_level_calls() {
+    // Slot and type lists in a definition the scanner does not declare are
+    // data, not calls; a global's initial value is a call.
+    let (_, rows) = snapshot(&[(
+        "defs.lisp",
+        "(defun msg (c) c)\n(defun make () 1)\n(define-condition oops (error) ((msg :reader msg)))\n(deftype small () '(integer 0 9))\n(declaim (inline msg))\n(defparameter *made* (make))\n",
+    )]);
+    let top: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:defs.lisp")
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert_eq!(
+        top,
+        ["local/unit:Common Lisp:defs.lisp:function:make"],
+        "{rows:#?}"
+    );
+}
