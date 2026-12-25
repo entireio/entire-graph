@@ -2,7 +2,7 @@
   "cli_version": "0.14.2-nightly.202612240615.360fff117",
   "checkpoint_id": "923bd50e09b0",
   "strategy": "manual-commit",
-  "checkpoints_count": 2,
+  "checkpoints_count": 3,
   "files_touched": [
     "rust/graph-core/src/edges/full_calls.rs",
     "rust/graph-core/src/edges/full_calls/hierarchy.rs",
@@ -22,14 +22,20 @@
       "transcript": "/92/3bd50e09b0/1/full.jsonl",
       "content_hash": "/92/3bd50e09b0/1/content_hash.txt",
       "prompt": ""
+    },
+    {
+      "metadata": "/92/3bd50e09b0/2/metadata.json",
+      "transcript": "/92/3bd50e09b0/2/full.jsonl",
+      "content_hash": "/92/3bd50e09b0/2/content_hash.txt",
+      "prompt": ""
     }
   ],
   "token_usage": {
-    "input_tokens": 531586,
+    "input_tokens": 598892,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 12972864,
-    "output_tokens": 64562,
-    "api_call_count": 36
+    "cache_read_tokens": 13257991,
+    "output_tokens": 73489,
+    "api_call_count": 47
   },
   "redaction": {
     "replacements": 1,
