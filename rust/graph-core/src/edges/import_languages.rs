@@ -330,3 +330,27 @@ fn importable_languages_follow_the_importer() {
     let ruby = spec("models");
     assert!(ruby.matches("use.rb", "models.py"));
 }
+
+#[test]
+fn static_receivers_through_an_import_never_cross_languages() {
+    same_as_missing(
+        (
+            "use.py",
+            "from models import User\ndef use_run(u: User) -> User:\n    User.create()\n    return u\n",
+        ),
+        (
+            "models.ts",
+            "export class User { static create() { return new User(); } }\n",
+        ),
+    );
+    same_as_missing(
+        (
+            "use.ts",
+            "import { User } from './models';\nexport function run(u: User): User { User.create(); return u; }\n",
+        ),
+        (
+            "models.py",
+            "class User:\n    @staticmethod\n    def create():\n        return User()\n",
+        ),
+    );
+}
