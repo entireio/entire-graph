@@ -345,8 +345,10 @@ def release_problem(root, merge_base, head):
         return str(e)
     new = [(h, label) for (h, _), label in zip(head_log.versions, head_log.labels())
            if label not in base_labels]
-    if len(new) != 1:
-        return "it does not add exactly one version section"
+    if not new:
+        return "it adds no version section"
+    if len(new) > 1:
+        return f"it adds {len(new)} version sections; a release adds one"
     heading, version = new[0]
     date = heading.split(" - ", 1)[1].strip() if " - " in heading else ""
     head_paths = {f.path for f in revision_fragments(root, head)}
