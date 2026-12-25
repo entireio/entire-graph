@@ -14,9 +14,9 @@ use crate::syntax::objc::{Facts, Receiver};
 #[derive(Default)]
 pub(super) struct Methods<'a> {
     methods: HashMap<&'a str, Vec<&'a Symbol>>,
-    // Swift methods Objective-C can see, by `Class.name`. Swift spells a
-    // selector differently, so these answer by the selector's first part.
-    swift: HashMap<&'a str, Vec<&'a Symbol>>,
+    // `@objc` Swift methods by `Class.selector`, with the Objective-C
+    // selector and side their syntax tree gives.
+    swift: HashMap<String, Vec<(&'a Symbol, bool)>>,
     classes: HashSet<&'a str>,
     supers: HashMap<&'a str, Vec<&'a str>>,
 }
@@ -24,43 +24,40 @@ pub(super) struct Methods<'a> {
 /// Whether a method symbol is a class method. Its signature keeps the `+` or
 /// `-` the method was declared with.
 fn class_method(s: &Symbol) -> bool {
-    if s.language == "Swift" {
-        // `static func` and `class func` declare a Swift type method.
-        return s
-            .signature
-            .split_whitespace()
-            .take_while(|word| *word != "func")
-            .any(|word| matches!(word, "static" | "class"));
-    }
     s.signature.trim_start().starts_with('+')
-}
-
-/// Whether a Swift method is declared `throws`, which Objective-C sees as a
-/// trailing `error:` parameter.
-fn throws(s: &Symbol) -> bool {
-    s.signature.split_whitespace().any(|word| word == "throws")
 }
 
 impl<'a> Methods<'a> {
     pub(super) fn new(inv: &'a Inventory, parent: &HashMap<&'a str, &'a str>) -> Self {
         let mut out = Self::default();
         let mut names = HashMap::new();
-        for f in inv.files.iter().filter(|f| f.language == "Swift") {
-            for s in f
-                .symbols
-                .iter()
-                .filter(|s| crate::edges::swift_exposure::visible(s))
-            {
+        let objc = inv.files.iter().any(|f| f.language == "Objective-C");
+        for f in inv.files.iter().filter(|f| objc && f.language == "Swift") {
+            for s in &f.symbols {
                 match s.kind.as_str() {
-                    "class" => {
+                    "class" if crate::edges::swift_exposure::visible(s) => {
                         out.classes.insert(s.name.as_str());
                         names.insert(s.id.as_str(), s.name.as_str());
                     }
-                    "method" => out
-                        .swift
-                        .entry(s.qualified_name.as_str())
-                        .or_default()
-                        .push(s),
+                    // Only a declaration whose text carries `@objc` can have
+                    // an Objective-C selector; its syntax tree decides it.
+                    "method" if s.signature.contains("@objc") => {
+                        let Some((class, _)) = s.qualified_name.rsplit_once('.') else {
+                            continue;
+                        };
+                        let Some((selector, class_side)) = f
+                            .content
+                            .get(s.source_start_byte..s.source_end_byte)
+                            .filter(|decl| !decl.is_empty())
+                            .and_then(crate::syntax::objc::swift_selector)
+                        else {
+                            continue;
+                        };
+                        out.swift
+                            .entry(format!("{class}.{selector}"))
+                            .or_default()
+                            .push((s, class_side));
+                    }
                     _ => {}
                 }
             }
@@ -106,32 +103,25 @@ impl<'a> Methods<'a> {
         class_side: bool,
         file: &str,
     ) -> Option<(&'a Symbol, bool)> {
-        let first = selector.split(':').next().unwrap_or_default();
         let mut level = vec![class];
         let mut seen = HashSet::from([class]);
         for depth in 0..32 {
-            let on = |methods: &HashMap<&'a str, Vec<&'a Symbol>>, name: &str| {
-                level
+            let mut found: Vec<&'a Symbol> = level
+                .iter()
+                .filter_map(|c| self.methods.get(format!("{c}.{selector}").as_str()))
+                .flatten()
+                .copied()
+                .filter(|s| class_method(s) == class_side)
+                .collect();
+            if found.is_empty() {
+                // A Swift method answers only its own full selector.
+                found = level
                     .iter()
-                    .filter_map(|c| methods.get(format!("{c}.{name}").as_str()))
+                    .filter_map(|c| self.swift.get(&format!("{c}.{selector}")))
                     .flatten()
-                    .copied()
-                    .filter(|s| class_method(s) == class_side)
-                    .collect::<Vec<&'a Symbol>>()
-            };
-            let mut found = on(&self.methods, selector);
-            if found.is_empty() && !first.is_empty() {
-                // A Swift method answers a selector with one colon per
-                // parameter, so `reload()` never answers `reload:`. The
-                // parser records no parameter names for an empty list. A
-                // throwing method gains a trailing `error:` part.
-                let arity = selector.matches(':').count();
-                let error = selector.ends_with("error:") && arity > 0;
-                found = on(&self.swift, first);
-                found.retain(|s| {
-                    let params = s.parameter_names.as_ref().map_or(0, |p| p.len());
-                    params == arity || error && params + 1 == arity && throws(s)
-                });
+                    .filter(|(_, side)| *side == class_side)
+                    .map(|(s, _)| *s)
+                    .collect();
             }
             if !found.is_empty() {
                 found.sort_unstable_by(|a, b| a.id.cmp(&b.id));
@@ -315,6 +305,7 @@ mod tests {
             .flat_map(|f| &f.symbols)
             .map(|s| {
                 let side = match s.kind.as_str() {
+                    _ if s.language != "Objective-C" => "",
                     "method" if super::class_method(s) => "+",
                     "method" => "-",
                     _ => "",
@@ -539,47 +530,6 @@ void reused(Worker *item, id items) { for (item in items) { [item hit]; } }
     }
 
     #[test]
-    fn sends_to_an_exposed_swift_class_bind_by_side_and_first_part() {
-        let swift = "import Foundation
-@objc class Bridge: NSObject {
-    @objc static func refresh() {}
-    @objc func reload() {}
-    @objc func move(_ a: Int, to b: Int) {}
-}
-";
-        let user = "void classSend(void) { [Bridge refresh]; [Bridge reload]; }
-void instSend(Bridge *b) { [b reload]; [b move:1 to:2]; [b refresh]; }
-";
-        assert_eq!(
-            calls(&[("Bridge.swift", swift), ("Use.m", user)]),
-            pairs(&[
-                ("classSend", "+Bridge.refresh"),
-                ("instSend", "-Bridge.reload"),
-                ("instSend", "-Bridge.move"),
-            ])
-        );
-    }
-
-    #[test]
-    fn a_swift_method_answers_only_a_selector_with_its_parameter_count() {
-        let swift = "import Foundation
-@objc class Bridge: NSObject {
-    @objc func reload() {}
-    @objc func load(_ a: Int) {}
-}
-";
-        let user = "void extra(Bridge *b, int x) { [b reload:x]; }
-void missing(Bridge *b) { [b load]; }
-void unary(Bridge *b) { [b reload]; }
-void keyword(Bridge *b, int x) { [b load:x]; }
-";
-        assert_eq!(
-            calls(&[("Bridge.swift", swift), ("Use.m", user)]),
-            pairs(&[("unary", "-Bridge.reload"), ("keyword", "-Bridge.load")])
-        );
-    }
-
-    #[test]
     fn a_declaration_inside_a_preprocessor_conditional_outlives_it() {
         let src = "@implementation Worker
 - (void)hit { }
@@ -606,24 +556,6 @@ void otherwise(void) {
     }
 
     #[test]
-    fn a_throwing_swift_method_answers_its_trailing_error_part() {
-        let swift = "import Foundation
-@objc class Bridge: NSObject {
-    @objc func load(_ a: Int) throws {}
-    @objc func plain(_ a: Int) {}
-}
-";
-        let user = "void thrown(Bridge *b, NSError **e) { [b load:1 error:e]; }
-void direct(Bridge *b) { [b load:1]; }
-void notThrowing(Bridge *b, NSError **e) { [b plain:1 error:e]; }
-";
-        assert_eq!(
-            calls(&[("Bridge.swift", swift), ("Use.m", user)]),
-            pairs(&[("thrown", "-Bridge.load"), ("direct", "-Bridge.load")])
-        );
-    }
-
-    #[test]
     fn a_declaration_after_a_case_label_stays_visible_through_later_labels() {
         let src = "@implementation Worker
 - (void)hit { }
@@ -638,6 +570,107 @@ void after(Worker *item, int n) { switch (n) { case 0: { Wrong *item = nil; } } 
             calls(&[("C.m", src)]),
             pairs(&[("cases", "-Wrong.hit"), ("after", "-Worker.hit")])
         );
+    }
+
+    const BRIDGE: &str = "import Foundation
+@objc class Bridge: NSObject {
+    @objc func run(_ a: Int, other b: Int) {}
+    @objc func load(x: Int) {}
+    @objc(custom:name:) func f(_ a: Int, b: Int) {}
+    @objc func put(_ a: Int) {}
+    @objc init(x: Int) {}
+    @objc func move(_ a: Int, to b: Int) {}
+    @objc static func refresh() {}
+    @objc func reload() {}
+    @objc func t() throws {}
+    @objc(fetch:error:) func fetch(_ a: Int) throws {}
+    @objc func wait() async {}
+}
+class Hidden: NSObject {
+    func reload() {}
+    func plain(_ a: Int) {}
+}
+";
+
+    #[test]
+    fn a_send_to_swift_binds_only_by_the_full_selector_swift_derives() {
+        let user = "void sends(Bridge *s, Hidden *h, NSError **e) {
+    [s run:1 other:2];
+    [s loadWithX:3];
+    [s custom:1 name:2];
+    [s put:1];
+    [s initWithX:1];
+    [s move:1 to:2];
+    [Bridge refresh];
+    [s reload];
+    [s fetch:1 error:e];
+}
+void wrong(Bridge *s, Hidden *h, NSError **e) {
+    [s run:1 with:2];
+    [s load:3];
+    [s f:1 b:2];
+    [s init:1];
+    [s move:1];
+    [s refresh];
+    [Bridge reload];
+    [s t];
+    [s tAndReturnError:e];
+    [s wait];
+    [h reload];
+    [h plain:1];
+}
+";
+        assert_eq!(
+            calls(&[("Bridge.swift", BRIDGE), ("Use.m", user)]),
+            pairs(&[
+                ("sends", "Bridge.run"),
+                ("sends", "Bridge.load"),
+                ("sends", "Bridge.f"),
+                ("sends", "Bridge.put"),
+                ("sends", "Bridge.init"),
+                ("sends", "Bridge.move"),
+                ("sends", "Bridge.refresh"),
+                ("sends", "Bridge.reload"),
+                ("sends", "Bridge.fetch"),
+            ])
+        );
+    }
+
+    #[test]
+    fn swift_selectors_follow_the_naming_rule_or_the_explicit_name() {
+        use crate::syntax::objc::swift_selector;
+        let selector = |decl: &str| swift_selector(decl.as_bytes());
+        assert_eq!(
+            selector("@objc func run(_ a: Int, other b: Int) {}"),
+            Some(("run:other:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc func load(x: Int) {}"),
+            Some(("loadWithX:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc(custom:name:) func f(_ a: Int, b: Int) {}"),
+            Some(("custom:name:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc init(x: Int) {}"),
+            Some(("initWithX:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc init(_ x: Int) {}"),
+            Some(("init:".into(), false))
+        );
+        assert_eq!(
+            selector("@objc static func refresh() {}"),
+            Some(("refresh".into(), true))
+        );
+        assert_eq!(
+            selector("@objc class func make() {}"),
+            Some(("make".into(), true))
+        );
+        assert_eq!(selector("func plain(_ a: Int) {}"), None);
+        assert_eq!(selector("@objc func t() throws {}"), None);
+        assert_eq!(selector("@objc func wait() async {}"), None);
     }
 
     #[test]

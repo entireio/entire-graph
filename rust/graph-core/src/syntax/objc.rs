@@ -6,8 +6,8 @@
 //! relation phase can bind `[Cache refresh]` to the class method and
 //! `[cache refresh]` to the instance method.
 use super::{
-    receiver_tree, tree_sitter_objc, trim, ts_node_is_named, ts_tree_root_node, Diagnostic, File,
-    Node, Parser,
+    receiver_tree, tree_sitter_objc, tree_sitter_swift, trim, ts_node_is_named, ts_tree_root_node,
+    Diagnostic, File, Node, Parser,
 };
 use std::ops::Range;
 
@@ -67,6 +67,101 @@ pub(super) fn header_selector(header: &[u8]) -> Option<String> {
         pending.extend(n.children());
     }
     None
+}
+
+/// The Objective-C selector of one Swift method or initializer declaration,
+/// and whether it is a type method, read from its syntax tree. Only a
+/// declaration marked `@objc` has one. An explicit `@objc(name:parts:)`
+/// gives the selector; otherwise it follows Swift's naming rule: the base
+/// name, the first argument label folded in as `With<Label>` (nothing for
+/// `_`), and each later label as a part. `None` when the tree does not
+/// decide it: no `@objc`, a `throws` or `async` method without an explicit
+/// selector (both change it), or a declaration that does not parse.
+pub(crate) fn swift_selector(decl: &[u8]) -> Option<(String, bool)> {
+    let mut src = b"class S {\n".to_vec();
+    src.extend_from_slice(decl);
+    src.extend_from_slice(b"\n}\n");
+    let mut parser = Parser::new(unsafe { tree_sitter_swift() });
+    let tree = parser.parse(&src)?;
+    let mut pending = vec![unsafe { ts_tree_root_node(tree.0) }];
+    let n = loop {
+        let n = pending.pop()?;
+        if matches!(n.ty(), b"function_declaration" | b"init_declaration") {
+            break n;
+        }
+        pending.extend(n.children().into_iter().rev());
+    };
+    if n.has_error() {
+        return None;
+    }
+    let tokens = n.all_children();
+    let modifiers = tokens
+        .iter()
+        .find(|c| c.ty() == b"modifiers")
+        .map(|m| m.children())
+        .unwrap_or_default();
+    let class_side = modifiers
+        .iter()
+        .any(|m| m.ty() != b"attribute" && matches!(trim(m.text(&src)), b"static" | b"class"));
+    let objc = modifiers.iter().find(|m| {
+        m.ty() == b"attribute"
+            && m.children()
+                .first()
+                .is_some_and(|t| trim(t.text(&src)) == b"objc")
+    })?;
+    // `@objc(custom:name:)`: the identifiers and colons inside the parentheses.
+    let mut explicit = String::new();
+    let mut inside = false;
+    for t in objc.all_children() {
+        match t.ty() {
+            b"(" => inside = true,
+            b")" => inside = false,
+            b":" if inside => explicit.push(':'),
+            b"simple_identifier" if inside => {
+                explicit.push_str(&String::from_utf8_lossy(trim(t.text(&src))))
+            }
+            _ if inside => return None,
+            _ => {}
+        }
+    }
+    if !explicit.is_empty() {
+        return Some((explicit, class_side));
+    }
+    if tokens
+        .iter()
+        .any(|t| matches!(t.ty(), b"throws" | b"async"))
+    {
+        return None;
+    }
+    let base = if n.ty() == b"init_declaration" {
+        "init".to_owned()
+    } else {
+        let name = tokens.iter().find(|t| t.ty() == b"simple_identifier")?;
+        String::from_utf8_lossy(trim(name.text(&src))).into_owned()
+    };
+    let mut selector = base;
+    for (i, param) in tokens.iter().filter(|t| t.ty() == b"parameter").enumerate() {
+        let names: Vec<_> = param
+            .children()
+            .into_iter()
+            .filter(|c| c.ty() == b"simple_identifier")
+            .collect();
+        let label = String::from_utf8_lossy(trim(names.first()?.text(&src))).into_owned();
+        if label == "_" {
+            selector.push(':');
+        } else if i == 0 {
+            let mut chars = label.chars();
+            let head = chars.next()?;
+            selector.push_str("With");
+            selector.extend(head.to_uppercase());
+            selector.push_str(chars.as_str());
+            selector.push(':');
+        } else {
+            selector.push_str(&label);
+            selector.push(':');
+        }
+    }
+    Some((selector, class_side))
 }
 
 /// What a message is sent to.

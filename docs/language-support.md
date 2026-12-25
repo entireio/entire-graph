@@ -452,10 +452,12 @@ to a parameter or variable declared as a pointer to a class, as in
 send to `self` binds on the side of the enclosing method. Superclasses declared
 in the repository are searched when the class does not declare the selector.
 Parameters, locals, `@catch` parameters and fast-enumeration variables hide an
-outer name only where C scopes them. A Swift class that Objective-C can see
-answers by the selector's first part, on the side its `static` or `class`
-modifier gives, when its parameter count matches the selector's colons (one
-more for the trailing `error:` of a `throws` method).
+outer name only where C scopes them. A method of a Swift class that
+Objective-C can see answers only its full selector, read from the Swift syntax tree: an explicit `@objc(name:parts:)`, or
+Swift's rule for an `@objc` method (`load(x:)` is `loadWithX:`, `run(_:other:)`
+is `run:other:`, `init(x:)` is `initWithX:`), on the side its `static` or `class`
+modifier gives. A Swift method without `@objc`, or a `throws` or `async` one
+without an explicit selector, gets no edge.
 Any other receiver, such as `super`, an `id`, a nested message or a call, gets
 no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
