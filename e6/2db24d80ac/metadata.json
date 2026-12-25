@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "e62db24d80ac",
+  "strategy": "manual-commit",
+  "branch": "graph/3657-changelog-fragments",
+  "checkpoints_count": 2,
+  "files_touched": [
+    "scripts/changelog.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/e6/2db24d80ac/0/metadata.json",
+      "transcript": "/e6/2db24d80ac/0/full.jsonl",
+      "compact_transcript": "/e6/2db24d80ac/0/transcript.jsonl",
+      "content_hash": "/e6/2db24d80ac/0/content_hash.txt",
+      "prompt": "/e6/2db24d80ac/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 24,
+    "cache_creation_tokens": 8347,
+    "cache_read_tokens": 1456266,
+    "output_tokens": 5409,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 14,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 12,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
