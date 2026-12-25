@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "b7ea2399415a",
+  "strategy": "manual-commit",
+  "branch": "codex/3479-type-edges",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/cli/impact_rules_test.go",
+    "internal/cli/testdata/impact-rules/py-match/svc.py",
+    "internal/cli/testdata/impact-rules/rust-path/Cargo.toml",
+    "internal/cli/testdata/impact-rules/rust-path/src/lib.rs",
+    "internal/cli/testdata/impact-rules/rust-path/src/model.rs",
+    "internal/cli/testdata/impact-rules/ts-namespace/model.ts",
+    "rust/graph-core/src/edges/members.rs",
+    "rust/graph-core/src/syntax/local_bindings.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b7/ea2399415a/0/metadata.json",
+      "transcript": "/b7/ea2399415a/0/full.jsonl",
+      "compact_transcript": "/b7/ea2399415a/0/transcript.jsonl",
+      "content_hash": "/b7/ea2399415a/0/content_hash.txt",
+      "prompt": "/b7/ea2399415a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 28,
+    "cache_creation_tokens": 25378,
+    "cache_read_tokens": 10477912,
+    "output_tokens": 15741,
+    "api_call_count": 14
+  },
+  "redaction": {
+    "replacements": 70,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 68,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "a83e570e80223d728f962446a4d8e49e2cab3b9d"
+  ]
+}
