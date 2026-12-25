@@ -7,13 +7,17 @@ name: merge-conflict
 # when the pull request cannot be merged into its base branch cleanly.
 #
 # WHY `pull_request_target`: it is the pull request trigger that still runs
-# while the pull request conflicts. It runs this file as it is on the base
-# branch, with the base repository's token, also for pull requests from forks.
+# while the pull request conflicts. It always runs this file as it is on the
+# repository's default branch (whatever the pull request's base), with the
+# base repository's token, also for pull requests from forks. A change to this
+# file therefore takes effect for pull requests only once it is on the default
+# branch; the script-tests job below covers the script before that.
+#
 # That is safe here only because the job never checks out, builds or executes
 # code from the pull request:
 #
-#   * the checkout is the base branch (the default for this trigger), sparse,
-#     holding only the check script, with no credentials persisted;
+#   * the checkout is the default branch (the default for this trigger),
+#     sparse, holding only the check script, with no credentials persisted;
 #   * the pull request head is fetched as Git objects and merged in memory by
 #     `git merge-tree`, which writes no working tree, runs no hooks and uses
 #     only built-in merge drivers;
