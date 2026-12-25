@@ -1,0 +1,24 @@
+<task-notification>
+<task-id>b42eejn0m</task-id>
+<tool-use-id>toolu_01UDcd66xLvCR35k25jjpDYo</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/b42eejn0m.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3479 (head 0617c4be). Final verification: everything holds (both cost findings fixed, boundary applied, 56 fixtures against `main` with no false or lost edge, description, IDs, goldens) except ONE new false edge, filed as a medium finding (see `entire trail finding list 3479`): in a `.ts` file the name of a class expression does not hide a constant of the same name: `export const C = class LIMIT { m() { return LIMIT; } }` gives `READS_FIELD LIMIT.m -> LIMIT`; the same code in `.js` gives no edge, and `main` emits none. Fix: the class-expression binding in `local_bindings` must match the TypeScript and TSX grammars too. Fix it as the class: go through EVERY binding kind `local_bindings` knows and check each against all four grammars (JS, JSX, TS, TSX) with one table-driven end-to-end test that runs the same source under each extension and expects the same edges (class expressions, named function expressions, catch parameters, destructuring, enum and namespace names, type-only imports where they apply). Add the existing `js-class` fixture as `.ts`.
+Also: the reviewer could not confirm a counting test for every remaining traversal in this trail's new code; list each traversal you added and its counting test in the report, adding any missing.
+THERE IS NO PUSH LIMIT: stay until green (all checks passed, 0 open findings, three gating agents false, no conflict).
+Report (at most 6 lines): RESULT; head; binding kinds that differed between grammars; traversals and their tests; findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>brw5s0kyn</task-id>
+<tool-use-id>toolu_01QTjirqW67oBUXkC276bR9q</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/12b383a1-f44c-43d5-aca8-aa17fd9bd0f8/tasks/brw5s0kyn.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on 16a85692" completed (exit code 0)</summary>
+</task-notification>
