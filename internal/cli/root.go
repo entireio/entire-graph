@@ -733,7 +733,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		// is already validated, bounded and pinned to this snapshot's revision.
 		// Reading it here instead would run Git before the metadata preflight and
 		// touch the filesystem without the provider's guards.
-		options.ProjectVersion = scipEncoder.SetProjectVersion
+		scipEncoder.ConfigureSnapshot(&options)
 	}
 
 	// Targeted edge query: when --to/--from/--relation is set, emit only matching

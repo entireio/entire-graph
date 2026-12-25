@@ -103,7 +103,7 @@ pub(super) fn returns(from: &Symbol) -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
-fn subject(name: &str) -> Option<&str> {
+pub(crate) fn subject(name: &str) -> Option<&str> {
     name.strip_prefix("Test")
         .or_else(|| name.strip_prefix("test"))
         .filter(|rest| crate::unicode::capitalised(rest))
@@ -509,8 +509,17 @@ fn ordered_files<T: Send>(
     });
 }
 
-// Returns the files whose scope parse ran out of time.
+#[cfg(test)]
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
+    resolve_with_sites(inv, emit, None)
+}
+
+// Returns the files whose scope parse ran out of time.
+pub(crate) fn resolve_with_sites<'a>(
+    inv: &'a Inventory,
+    emit: &mut dyn FnMut(Relation),
+    site_sink: Option<&scip::Sink<'_>>,
+) -> Vec<Diagnostic> {
     let mut files: Vec<_> = inv
         .files
         .iter()
@@ -531,6 +540,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
+            if crate::incremental::reused(f) {
+                return Default::default();
+            }
             let text = String::from_utf8_lossy(&f.content);
             let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
             // Even one module-level import may be shadowed before a later
@@ -559,8 +571,16 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
     let no_bindings = imports::Bindings::default();
     let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        ordered_files(&mut scopes, inv.workers, emit, |i, scopes, emit| {
+        let resolve_file = |i: usize,
+                            scopes: &mut Generics<'a>,
+                            emit: &mut dyn FnMut(Relation),
+                            site_sink: Option<&scip::Sink<'_>>| {
             let f = files[i];
+            let mut pass_rows = crate::incremental::rows(f, pass + 1);
+            if crate::incremental::replay(f, &mut pass_rows, emit) {
+                return;
+            }
+            let emit = &mut |r| crate::incremental::capture(&mut pass_rows, emit, r);
             let (bindings, annotations) = &imports[i];
             // VB annotations require the .NET resolver's compiled namespaces.
             // Keep the independent TESTS convention pass.
@@ -693,6 +713,15 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
                     };
                     let mut r = resolved_call(s, to, confidence, reason, scope, res);
                     r.kind = kind.into();
+                    if let Some(sink) = site_sink {
+                        scip::declared_type(f, s, to, &r, sink, |alias| match alias {
+                            _ if f.language != "Go" => spelling == to.name && qualified.is_none(),
+                            Some(module) => bindings
+                                .get(module)
+                                .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
+                            None => directory(&f.path) == directory(&to.file_path),
+                        });
+                    }
                     r.evidence.push(Evidence::symbol(
                         if test { "test_name" } else { "signature" },
                         s,
@@ -762,7 +791,20 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
                     }
                 }
             }
-        });
+        };
+        // Stream measured types directly to the writer, adjacent to the
+        // matching relation. Queuing site vectors would multiply the 4096
+        // site limit by the queue depth and worker count. Native resolution
+        // and the TESTS pass still use the ordered parallel queues.
+        if let Some(sink) = site_sink.filter(|_| pass != 2) {
+            for (i, state) in scopes.iter_mut().enumerate() {
+                resolve_file(i, state, emit, Some(sink));
+            }
+        } else {
+            ordered_files(&mut scopes, inv.workers, emit, |i, state, emit| {
+                resolve_file(i, state, emit, None)
+            });
+        }
     }
     super::members::resolve(inv, &modules, &all, emit)
 }

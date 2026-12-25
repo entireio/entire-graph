@@ -1,7 +1,6 @@
 package agentsetup
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,17 +12,21 @@ import (
 // There is exactly one workflow body, in Path; generated files are not setup state.
 const legacyRedirect = "Read the repository-root .entire/agent-guide.md for the current agent workflow.\n"
 
+// migrateMarkers removes a legacy per-product managed block. Like the current block, a legacy
+// marker shown in a Markdown code sample is user text and is left in place.
 func migrateMarkers(content []byte) ([]byte, error) {
 	for _, product := range []string{"graph", "brain"} {
-		begin, end := []byte("<!-- entire-"+product+":begin -->"), []byte("<!-- entire-"+product+":end -->")
-		n, m := bytes.Count(content, begin), bytes.Count(content, end)
-		if n == 0 && m == 0 {
+		begin, end := "<!-- entire-"+product+":begin -->", "<!-- entire-"+product+":end -->"
+		lines := scanMarkdownCode(content)
+		begins, openBegin := liveTokens(content, lines, begin)
+		ends, openEnd := liveTokens(content, lines, end)
+		if len(begins) == 0 && len(ends) == 0 && openBegin == 0 && openEnd == 0 {
 			continue
 		}
-		a, b := bytes.Index(content, begin), bytes.Index(content, end)
-		if n != 1 || m != 1 || a >= b {
+		if len(begins) != 1 || len(ends) != 1 || openBegin != 0 || openEnd != 0 || begins[0] >= ends[0] {
 			return nil, fmt.Errorf("malformed Entire %s managed markers; repair before regenerating", product)
 		}
+		a, b := begins[0], ends[0]
 		content = append(append([]byte{}, content[:a]...), content[b+len(end):]...)
 	}
 	return content, nil

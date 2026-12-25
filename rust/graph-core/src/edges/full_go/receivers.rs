@@ -234,30 +234,49 @@ impl<'a> Index<'a> {
 
     pub(in crate::edges) fn receivers(
         &self,
-        _f: &File,
+        f: &File,
         from: &Symbol,
         block: &str,
-        _offset: usize,
+        offset: usize,
         bindings: &imports::Bindings,
         emit: &mut dyn FnMut(Relation),
+        sites: Option<&scip::Sites<'_>>,
     ) {
         if is_type(from) || !block.contains('.') {
             return;
         }
         let masked = resolver::masked(block);
         let mut seen = HashSet::new();
+        // The native scan coalesces pairs. For a qualified call keep each
+        // token only when the AST confirms an unshadowed qualifier in this
+        // owner. Typed receivers have distinct positions on the dispatch plan.
+        let mut qualified = sites.map(|_| HashMap::<_, Vec<usize>>::new());
         let calls: Vec<_> =
             re!(r"([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za-z_]\w*)\s*(?:<(?u:[^>\n;{}()]*)>)?\(")
                 .captures_iter(&masked)
                 .filter_map(|cap| {
                     let (_, [receiver, method]) = cap.extract();
                     let pair = (receiver.trim_start_matches('$'), method);
+                    if let Some(qualified) = &mut qualified {
+                        let at = offset + cap.get(2).unwrap().start();
+                        if (from.source_start_byte..from.source_end_byte).contains(&at)
+                            && f.call_exclusions
+                                .validation()
+                                .and_then(|facts| facts.go.as_ref())
+                                .is_some_and(|facts| {
+                                    facts.qualifiers.binary_search(&(at as u32)).is_ok()
+                                })
+                        {
+                            qualified.entry(pair).or_default().push(at);
+                        }
+                    }
                     seen.insert(pair).then_some(pair)
                 })
                 .collect();
         let vars = self.variables(from, &masked);
         let plan = self.dispatch.plans.get(&from.id);
-        let mut hits = self.dispatch_hits(from);
+        let mut positions = sites.map(|_| Vec::new());
+        let mut hits = self.dispatch_hits(from, positions.as_mut());
         let flat: Vec<_> = calls
             .iter()
             .copied()
@@ -299,14 +318,42 @@ impl<'a> Index<'a> {
         if plan.is_none() {
             self.chains(from, &masked, &mut hits);
         }
+        let record_qualified = |edge: &Relation, recv: &str, method: &str| {
+            if let (Some(sites), Some(offsets)) = (
+                sites,
+                qualified.as_ref().and_then(|q| q.get(&(recv, method))),
+            ) {
+                sites.record_offsets(edge, method, 0, offsets.iter().copied());
+            }
+        };
+        let record = |i: usize, hit: &Hit, edge: &Relation| {
+            let Some(positions) = &positions else { return };
+            if let Some(pos) = positions.get(i) {
+                if let (Some(sites), Some(pos)) = (sites, pos) {
+                    sites.token(edge, &hit.to.name, pos.get() as usize);
+                }
+            } else if let Some((recv, method)) = hit.detail.split_once('.') {
+                record_qualified(edge, recv, method);
+            }
+        };
         let mut targets = HashSet::new();
-        for hit in &hits {
+        for (i, hit) in hits.iter().enumerate() {
             targets.insert(&hit.to.id);
-            emit(hit.relation(from));
+            let edge = hit.relation(from);
+            record(i, hit, &edge);
+            emit(edge);
         }
-        for hit in hits.iter().filter(|h| signatures::requirement(h.to)) {
+        for (i, hit) in hits
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| signatures::requirement(h.to))
+        {
             for to in self.implementations(hit.to) {
-                if to.id != from.id && targets.insert(&to.id) {
+                if to.id != from.id {
+                    let first = targets.insert(&to.id);
+                    if !first && sites.is_none() {
+                        continue;
+                    }
                     let mut r = resolved_call(
                         from,
                         to,
@@ -315,9 +362,12 @@ impl<'a> Index<'a> {
                         scope(from, to),
                         "type_inferred",
                     );
-                    r.evidence
-                        .push(Evidence::symbol("call_site", from, &hit.detail));
-                    emit(r);
+                    record(i, hit, &r);
+                    if first {
+                        r.evidence
+                            .push(Evidence::symbol("call_site", from, &hit.detail));
+                        emit(r);
+                    }
                 }
             }
         }
@@ -333,7 +383,8 @@ impl<'a> Index<'a> {
                 })
             {
                 found = true;
-                if !imported.insert(to.id.clone()) {
+                let first = imported.insert(to.id.clone());
+                if !first && sites.is_none() {
                     continue;
                 }
                 let mut r = resolved_call(
@@ -344,6 +395,10 @@ impl<'a> Index<'a> {
                     "module",
                     "import_resolved",
                 );
+                record_qualified(&r, recv, method);
+                if !first {
+                    continue;
+                }
                 r.evidence.push(Evidence::symbol(
                     "call_site",
                     from,
@@ -361,14 +416,26 @@ impl<'a> Index<'a> {
                         module.trim_end_matches('/'),
                         method
                     );
-                    if !imported.insert(id.clone()) {
+                    let first = imported.insert(id.clone());
+                    if !first && sites.is_none() {
                         continue;
                     }
-                    emit(external_call(from, id, &format!("{recv}.{method}")));
+                    let edge = external_call(from, id, &format!("{recv}.{method}"));
+                    record_qualified(&edge, recv, method);
+                    if first {
+                        emit(edge);
+                    }
                 }
             }
         }
-        self.fields(from, &masked, &vars, emit);
+        self.fields(
+            from,
+            &masked,
+            &vars,
+            emit,
+            offset,
+            sites.zip(f.call_exclusions.validation().and_then(|c| c.go.as_deref())),
+        );
     }
 
     fn fields(
@@ -377,6 +444,8 @@ impl<'a> Index<'a> {
         masked: &str,
         vars: &Variables,
         emit: &mut dyn FnMut(Relation),
+        offset: usize,
+        positions: Option<(&scip::Sites<'_>, &crate::syntax::go_dispatch::sites::Facts)>,
     ) {
         if !matches!(from.kind.as_str(), "function" | "method") {
             return;
@@ -421,7 +490,8 @@ impl<'a> Index<'a> {
             } else {
                 "READS_FIELD"
             };
-            if field.id == from.id || !seen.insert((kind, &field.id)) {
+            let first = seen.insert((kind, &field.id));
+            if field.id == from.id || !first && positions.is_none() {
                 continue;
             }
             let mut r = resolved_call(
@@ -433,6 +503,22 @@ impl<'a> Index<'a> {
                 "type_inferred",
             );
             r.kind = kind.into();
+            if let Some((sites, facts)) = positions {
+                let at = offset + cap.get(3).unwrap().start();
+                if (from.source_start_byte..from.source_end_byte).contains(&at)
+                    && facts.fields.get(&(at as u32)).is_some_and(|(ty, role)| {
+                        *role == kind
+                            && self
+                                .lookup(&from.file_path, ty.trim_start_matches('*'), false)
+                                .is_some_and(|s| s.id == owner)
+                    })
+                {
+                    sites.token(&r, name, at);
+                }
+            }
+            if !first {
+                continue;
+            }
             r.evidence.push(Evidence::symbol(
                 "field_access",
                 from,

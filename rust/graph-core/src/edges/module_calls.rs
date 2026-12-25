@@ -129,6 +129,7 @@ impl Modules<'_> {
         global: &ByName,
         source: &'s str,
         emit: &mut dyn FnMut(Relation),
+        positions: Option<&scip::Sites<'_>>,
     ) -> Cow<'s, str> {
         let Some(sites) = &f.module_sites else {
             return Cow::Borrowed(source);
@@ -382,12 +383,41 @@ impl Modules<'_> {
                     edge.resolution = "exact".into();
                 }
                 edge.to_id = to.id.clone();
+                // These spans were consumed before the generic pass. Dart
+                // keeps comments between the selector and its arguments.
+                let token = positions.and_then(|output| {
+                    let start = if lang == "Bash" {
+                        let quoted = matches!(source.as_bytes().get(at), Some(b'\'' | b'"'));
+                        Some(at + usize::from(quoted))
+                    } else if rest.is_empty() {
+                        Some(at)
+                    } else {
+                        let span = &source[call.span.clone()];
+                        let masked;
+                        let code = if lang == "Dart" {
+                            masked = resolver::masked(span);
+                            &masked
+                        } else {
+                            span
+                        };
+                        code.trim_end()
+                            .strip_suffix(member)
+                            .map(|prefix| at + prefix.len())
+                    };
+                    start.map(|pos| (output, pos))
+                });
+                if let Some((output, pos)) = token {
+                    output.token(&edge, member, pos);
+                }
                 if self.full() && call.awaited && edge.kind == "CALLS" {
                     let mut awaited = edge.clone();
                     awaited.kind = "ASYNC_CALLS".into();
                     awaited.confidence = 0.85;
                     awaited.reason = "async call site resolved to symbol".into();
                     awaited.evidence[0].kind = "async_call_site".into();
+                    if let Some((output, pos)) = token {
+                        output.token(&awaited, member, pos);
+                    }
                     emit(awaited);
                 }
                 emit(edge);
@@ -1018,9 +1048,13 @@ function ok() tools.ping() end
         let modules = Modules::new(&inv);
         let client = &inv.files[0];
         let source = std::str::from_utf8(&client.content).unwrap();
-        let direct = modules.module_calls(client, &global, source, &mut |_| {
-            panic!("no unique module should win")
-        });
+        let direct = modules.module_calls(
+            client,
+            &global,
+            source,
+            &mut |_| panic!("no unique module should win"),
+            None,
+        );
         assert_eq!(direct, source);
     }
 

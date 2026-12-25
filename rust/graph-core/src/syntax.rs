@@ -585,9 +585,19 @@ pub(crate) fn parse_source(path: &str, language: &str, src: &[u8], inline_vue: b
     )
 }
 
+pub(crate) fn parse_for_sites(f: &File) -> Parsed {
+    parse_mode(
+        &f.path,
+        &f.language,
+        &f.content,
+        ParseMode::Scip { cached: f.cached },
+    )
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum ParseMode {
     Source,
+    Scip { cached: bool },
     InlineVue,
     Exclusions,
 }
@@ -833,7 +843,16 @@ fn parse_masked(
         if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
             continue;
         }
-        parsed.call_exclusions = call_sites::collect(root, src, lang);
+        if let ParseMode::Scip { cached } = mode {
+            parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
+            if cached {
+                parsed.module_sites = module_sites::collect(root, src, lang);
+                return parsed;
+            }
+        } else {
+            parsed.call_exclusions =
+                call_sites::Exclusions::Native(call_sites::collect(root, src, lang));
+        }
         if mode == ParseMode::Exclusions {
             return parsed;
         }

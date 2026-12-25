@@ -4,15 +4,17 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // providerFileResult is the ordered handoff between independent file workers
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
 type providerFileResult struct {
-	reused                bool
-	source                string // only held until transferred to the Rust worker
+	scipBounds            *scipSourceBounds // nil outside SCIP, grouped flags below keep the handoff size unchanged
+	source                string            // only held until transferred to the Rust worker
 	index                 int
 	path                  string
 	file                  *FileRecord
@@ -20,6 +22,7 @@ type providerFileResult struct {
 	symbols               []SymbolRecord
 	precomputedImports    []string
 	hasPrecomputedImports bool
+	reused                bool
 	parsed                bool
 	failures              []PartialFailure
 	// warnings are per-file diagnostics that are not coverage failures (a Go
@@ -299,6 +302,22 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	}
 	if forRust {
 		result.source = content
+	}
+	if spec.scipEOF {
+		// Rust measures UTF-8 positions in the decoded source. Native file
+		// records keep their on-disk byte and line counts.
+		result.scipBounds = &scipSourceBounds{
+			bytes: len(view), lines: file.Lines,
+			// Unchanged length alone does not prove UTF-8. decodeSourceText
+			// also passes through damaged text and undecodable input.
+			diskUTF8: !file.ByteOrderMarked && len(content) == len(view) && utf8.ValidString(content),
+		}
+		if file.ByteOrderMarked {
+			result.scipBounds.lines = sourceLineCount(view)
+		}
+		if len(view) > 0 && view[len(view)-1] != '\n' {
+			result.scipBounds.column = int32(len(view) - 1 - strings.LastIndexByte(view, '\n'))
+		}
 	}
 	if looksMinified(view) {
 		// The host checks shared script extensions. The companion checks .inc.

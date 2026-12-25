@@ -42,6 +42,45 @@ pub(super) struct Index<'a> {
     pkg_vars: HashMap<&'a str, HashMap<String, (String, String)>>,
 }
 
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PackageFacts {
+    imports: Imports,
+    aliases: Vec<(String, String)>,
+    variables: HashMap<String, (String, String)>,
+}
+
+// Only the scan is file-local. Merge in the current package and path order.
+fn package_facts(f: &File) -> PackageFacts {
+    let source = String::from_utf8_lossy(&f.content);
+    let mut facts = PackageFacts {
+        imports: aliases(&source),
+        ..Default::default()
+    };
+    // Package-level var blocks have parentheses, while braces nest
+    // functions and literals. Strip comments and strings before counting.
+    let mut depth = 0isize;
+    for line in resolver::masked(&source).lines() {
+        if depth == 0 {
+            if let Some(cap) = re!(r"^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line) {
+                facts
+                    .aliases
+                    .push((cap[1].to_owned(), cap[2].trim().to_owned()));
+            }
+            if let Some(cap) =
+                re!(r"^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{")
+                    .captures(line)
+            {
+                facts
+                    .variables
+                    .insert(cap[1].to_owned(), (cap[2].to_owned(), cap[3].to_owned()));
+            }
+        }
+        depth = (depth + line.matches('{').count() as isize - line.matches('}').count() as isize)
+            .max(0);
+    }
+    facts
+}
+
 fn aliases(source: &str) -> Imports {
     let mut imports = Imports::new();
     let mut group = false;
@@ -176,36 +215,23 @@ impl<'a> Index<'a> {
                     this.packages.insert(dir, package);
                 }
             }
-            let source = String::from_utf8_lossy(&f.content);
-            this.imports.insert(&f.path, aliases(&source));
-            // Package-level var blocks have parentheses, while braces nest
-            // functions and literals. Strip comments and strings before counting.
-            let mut depth = 0isize;
-            for line in resolver::masked(&source).lines() {
-                if depth == 0 {
-                    if let Some(cap) =
-                        re!(r"^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line)
-                    {
-                        let package = this.packages.get(dir).map_or(dir, String::as_str);
-                        let key = format!("{}.{}", package, &cap[1]);
-                        this.type_aliases
-                            .entry(key)
-                            .and_modify(|slot| *slot = None)
-                            .or_insert_with(|| Some((&f.path, cap[2].trim().to_owned())));
-                    }
-                    if let Some(cap) =
-                        re!(r"^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{")
-                            .captures(line)
-                    {
-                        this.pkg_vars
-                            .entry(dir)
-                            .or_default()
-                            .insert(cap[1].to_owned(), (cap[2].to_owned(), cap[3].to_owned()));
-                    }
-                }
-                depth = (depth + line.matches('{').count() as isize
-                    - line.matches('}').count() as isize)
-                    .max(0);
+            let facts = match &f.resolution {
+                Some(state) => state.package.get_or_init(|| package_facts(f)).clone(),
+                None => package_facts(f),
+            };
+            this.imports.insert(&f.path, facts.imports);
+            for (alias, target) in facts.aliases {
+                let package = this.packages.get(dir).map_or(dir, String::as_str);
+                this.type_aliases
+                    .entry(format!("{package}.{alias}"))
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some((&f.path, target)));
+            }
+            if !facts.variables.is_empty() {
+                this.pkg_vars
+                    .entry(dir)
+                    .or_default()
+                    .extend(facts.variables);
             }
             for s in &f.symbols {
                 if matches!(s.kind.as_str(), "function" | "method") || is_type(s) {
@@ -407,14 +433,17 @@ impl<'a> Index<'a> {
         f: &File,
         from: Option<&Symbol>,
         block: &str,
-        _offset: usize,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
+        sites: Option<&scip::Sites<'_>>,
     ) {
         if from.is_some_and(is_type) {
             return;
         }
         let masked = resolver::masked(block);
-        let mut names = resolver::scan_names(&masked, false, false, true);
+        let mut tokens = sites.map(|_| scip::Tokens::default());
+        let mut names =
+            resolver::scan_names_with_sites(&masked, false, false, true, None, tokens.as_mut());
         // The shared scanner skips names of Go builtins such as len. A
         // package may redefine one, which then shadows the builtin; direct
         // resolution only reaches names in scope, so a builtin itself never
@@ -424,7 +453,11 @@ impl<'a> Index<'a> {
         )
         .captures_iter(&masked)
         {
-            names.entry(cap.get(1).unwrap().as_str()).or_insert(false);
+            let name = cap.get(1).unwrap();
+            names.entry(name.as_str()).or_insert(false);
+            if let Some(tokens) = &mut tokens {
+                tokens.push(name.as_str(), name.start());
+            }
         }
         for name in names.keys().copied() {
             if from.is_some_and(|s| {
@@ -436,13 +469,23 @@ impl<'a> Index<'a> {
                 continue;
             }
             if let Some(r) = self.direct(f, from, name, false) {
+                if let (Some(sites), Some(tokens)) = (sites, &tokens) {
+                    sites.record(&r, name, offset, tokens);
+                }
                 emit(r);
             }
         }
         if let Some(s) = from {
+            let mut async_tokens = sites.map(|_| scip::Tokens::default());
             let names: BTreeSet<_> = re!(r"\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
                 .captures_iter(&masked)
-                .map(|cap| cap.get(1).unwrap().as_str())
+                .map(|cap| {
+                    let name = cap.get(1).unwrap();
+                    if let Some(tokens) = &mut async_tokens {
+                        tokens.push(name.as_str(), name.start());
+                    }
+                    name.as_str()
+                })
                 .collect();
             for name in names {
                 if s.name == name {
@@ -456,6 +499,9 @@ impl<'a> Index<'a> {
                     r.confidence = r.confidence.min(0.85);
                     r.reason = "async call site resolved to symbol".into();
                     r.evidence[0].kind = "async_call_site".into();
+                    if let (Some(sites), Some(tokens)) = (sites, &async_tokens) {
+                        sites.record(&r, name, offset, tokens);
+                    }
                     emit(r);
                 }
             }
