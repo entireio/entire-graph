@@ -859,34 +859,31 @@ impl<'p, 'a> Pass<'p, 'a> {
                     }
                 }
             }
+            // Python class-body annotations come from the parse tree: a
+            // path through an import resolves through it, any other by its
+            // last name.
             "Python" => {
-                let Some(header) = masked.find(':') else {
-                    return;
+                let scope = Symbol {
+                    id: String::new(),
+                    ..s.clone()
                 };
-                let mut indent = None;
-                let mut offset = 0;
-                for line in masked[header + 1..].split_inclusive('\n') {
-                    let at = start + header + 1 + offset;
-                    offset += line.len();
-                    let body = line.trim_start();
-                    if body.trim().is_empty() {
-                        continue;
-                    }
-                    let width = line.len() - body.len();
-                    let Some(level) = indent else {
-                        indent = Some(width);
-                        if width == 0 {
-                            break;
+                let mut seen = HashSet::new();
+                for (at, t) in self.declared_type_spans(s) {
+                    for path in type_paths(t) {
+                        let root = path.split('.').next().unwrap_or(path).trim();
+                        let leaf = path.rsplit('.').next().unwrap_or(path).trim();
+                        let name = if root != leaf && self.bindings().contains_key(root) {
+                            path
+                        } else {
+                            leaf
+                        };
+                        if seen.insert(name) {
+                            self.hold(s, &scope, name, at, emit);
                         }
-                        self.python_member(line, at, &mut found);
-                        continue;
-                    };
-                    if width == level {
-                        self.python_member(line, at, &mut found);
                     }
                 }
+                return;
             }
-            // Dart fields are read from the parse tree, like Rust payloads.
             "Dart" => {
                 let scope = Symbol {
                     id: String::new(),
@@ -1018,23 +1015,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             };
             // A PHP type keeps its namespace, leading backslash included,
             // which the PHP type resolver reads.
-            // A Python annotation keeps its module path, resolved through
-            // the module import.
-            let names: Vec<&str> = if self.f.language == "Python" {
-                // A path through an import resolves through it; any other,
-                // such as a nested class, by its last name.
-                let mut names = Vec::new();
-                for path in type_paths(text) {
-                    let root = path.split('.').next().unwrap_or(path).trim();
-                    let leaf = path.rsplit('.').next().unwrap_or(path).trim();
-                    names.push(if root != leaf && self.bindings().contains_key(root) {
-                        path
-                    } else {
-                        leaf
-                    });
-                }
-                names
-            } else if self.f.language == "PHP" {
+            let names: Vec<&str> = if self.f.language == "PHP" {
                 re!(r"\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*")
                     .find_iter(text)
                     .map(|m| m.as_str())
@@ -1046,50 +1027,6 @@ impl<'p, 'a> Pass<'p, 'a> {
             for name in names {
                 self.hold(s, &scope, name, from, emit);
             }
-        }
-    }
-
-    fn python_member(&self, line: &str, at: usize, found: &mut Vec<(usize, usize)>) {
-        let Some(c) = re!(r"^[ \t]*([A-Za-z_]\w*)[ \t]*:").captures(line) else {
-            return;
-        };
-        if matches!(
-            &c[1],
-            "else"
-                | "try"
-                | "finally"
-                | "except"
-                | "lambda"
-                | "match"
-                | "case"
-                | "if"
-                | "elif"
-                | "while"
-                | "for"
-                | "with"
-                | "def"
-                | "class"
-        ) {
-            return;
-        }
-        // The annotation runs to a default value or the end of the line. A
-        // string annotation is masked, so read it from the source, and stop
-        // at a comment, which is masked too.
-        let from = c.get(0).unwrap().end();
-        let end = line[from..]
-            .find(['=', '\r', '\n'])
-            .map_or(line.len(), |i| from + i);
-        let original = &self.text.as_bytes()[at + from..at + end];
-        let cut = (0..original.len())
-            .find(|&i| original[i] == b'#' && line.as_bytes()[from + i] == b' ')
-            .unwrap_or(original.len());
-        let Some(annotation) = self.text.get(at + from..at + from + cut) else {
-            return;
-        };
-        let trimmed = annotation.trim_end();
-        let lead = trimmed.len() - trimmed.trim_start().len();
-        if !trimmed.trim().is_empty() {
-            found.push((at + from + lead, at + from + trimmed.len()));
         }
     }
 

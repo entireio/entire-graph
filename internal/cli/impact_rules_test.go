@@ -197,6 +197,11 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			holders: []string{"Line"},
 		},
 		{
+			fixture: "py-literal", args: []string{"--symbol", "Customer"},
+			holders: []string{"Order"},
+			others:  []string{"Tagged"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},

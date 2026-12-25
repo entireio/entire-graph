@@ -48,13 +48,21 @@ pub(crate) fn declarations(
         "C#" => Lang::CSharp,
         "Rust" => Lang::Rust,
         "Dart" => Lang::Dart,
+        "Python" => Lang::Python,
         _ => return None,
     };
     let tree = if matches!(lang, Lang::Rust) {
         let source = std::str::from_utf8(&file.content).ok()?;
         receiver_tree(file, source, budget).ok()?
-    } else if matches!(lang, Lang::Dart) {
-        let mut parser = Parser::new(unsafe { tree_sitter_dart() });
+    } else if matches!(lang, Lang::Dart | Lang::Python) {
+        let grammar = unsafe {
+            if matches!(lang, Lang::Dart) {
+                tree_sitter_dart()
+            } else {
+                tree_sitter_python()
+            }
+        };
+        let mut parser = Parser::new(grammar);
         if let Some((micros, _)) = budget {
             // Tree-sitter reads zero as unlimited, even for an expired budget.
             unsafe { ts_parser_set_timeout_micros(parser.0, (*micros).max(1)) };
@@ -268,6 +276,7 @@ enum Lang {
     CSharp,
     Rust,
     Dart,
+    Python,
 }
 
 impl Lang {
@@ -365,6 +374,23 @@ impl Lang {
             }
             return Some((name, types));
         }
+        // A Python class holds the types of its annotated class-body names.
+        if matches!(self, Self::Python) {
+            if n.ty() != b"class_definition" {
+                return None;
+            }
+            let name = n.field(b"name")?;
+            let body = n.field(b"body")?;
+            let types = body
+                .children()
+                .into_iter()
+                .filter(|c| c.ty() == b"expression_statement")
+                .flat_map(|c| c.children())
+                .filter(|a| a.ty() == b"assignment")
+                .filter_map(|a| a.field(b"type"))
+                .collect();
+            return Some((name, types));
+        }
         if !matches!(self, Self::Rust) {
             return None;
         }
@@ -399,6 +425,67 @@ impl Lang {
             *budget -= 1;
             step();
             let kind = n.ty();
+            if matches!(self, Self::Python) {
+                match kind {
+                    b"identifier" | b"attribute" => out.push(n.start()..n.end()),
+                    // A string annotation is a forward reference to the type
+                    // it spells.
+                    b"string" => {
+                        out.extend(
+                            n.children()
+                                .into_iter()
+                                .filter(|c| c.ty() == b"string_content")
+                                .map(|c| c.start()..c.end()),
+                        );
+                    }
+                    // `Literal[...]` holds values; `Annotated[T, ...]` one type.
+                    b"subscript" => {
+                        let value = n.field(b"value");
+                        let head = value.map(|v| {
+                            let t = v.text(src);
+                            t.rsplit(|b| *b == b'.').next().unwrap_or(t).to_vec()
+                        });
+                        stack.extend(value);
+                        let args: Vec<Node> = n
+                            .children()
+                            .into_iter()
+                            .filter(|c| Some(c.id) != value.map(|v| v.id))
+                            .collect();
+                        match head.as_deref() {
+                            Some(b"Literal") => {}
+                            Some(b"Annotated") => stack.extend(args.into_iter().take(1)),
+                            _ => stack.extend(args),
+                        }
+                    }
+                    // The grammar's annotation form of the same: a head name and
+                    // its type parameters.
+                    b"generic_type" => {
+                        let parts = n.children();
+                        let head = parts.first().map(|h| h.text(src).to_vec());
+                        if let Some(h) = parts.first() {
+                            stack.push(*h);
+                        }
+                        let args: Vec<Node> = parts
+                            .iter()
+                            .skip(1)
+                            .flat_map(|p| {
+                                if p.ty() == b"type_parameter" {
+                                    p.children()
+                                } else {
+                                    vec![*p]
+                                }
+                            })
+                            .collect();
+                        match head.as_deref() {
+                            Some(b"Literal") => {}
+                            Some(b"Annotated") => stack.extend(args.into_iter().take(1)),
+                            _ => stack.extend(args),
+                        }
+                    }
+                    _ => stack.extend(n.children()),
+                }
+                continue;
+            }
             if matches!(self, Self::Go) && kind == b"parameter_declaration" {
                 let reserved = |c: &Node| matches!(c.text(src), b"chan" | b"map");
                 let names: Vec<_> = n
@@ -438,6 +525,7 @@ impl Lang {
                     kind == b"type_identifier",
                 ),
                 Self::Dart => (false, kind == b"type_identifier"),
+                Self::Python => (false, false),
             };
             if whole || name {
                 out.push(n.start()..n.end());
@@ -521,6 +609,28 @@ mod tests {
             steps <= 2 * src.len() + 4 * src.len() + 1024,
             "{steps} steps for {} bytes",
             src.len()
+        );
+    }
+
+    // Literal values name no type; a forward reference and the first
+    // argument of Annotated do.
+    #[test]
+    fn python_annotations_read_types_not_values() {
+        let src = "from typing import Literal, Annotated, Optional\nclass Order:\n    tag: Literal[\"Customer\"]\n    buyer: Optional[\"Customer\"]\n    meta: Annotated[Invoice, \"Customer\"]\n    other: models.Account = None\n    def m(self):\n        x: Line = 1\n";
+        let got = types_of("Python", "a.py", src);
+        assert_eq!(
+            got,
+            vec![row(
+                &["Order"],
+                &[
+                    "Literal",
+                    "Optional",
+                    "Customer",
+                    "Annotated",
+                    "Invoice",
+                    "models.Account"
+                ]
+            )]
         );
     }
 
