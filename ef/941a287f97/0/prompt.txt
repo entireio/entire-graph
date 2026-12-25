@@ -1,0 +1,320 @@
+Trail #3487 (pushed head 050e0125, local 2037fea2a). You were right to stop. The orchestrator assigns:
+- `IdentityRevision` **51** in place of 45 (`main` is 46; 47 to 50 are promised to trails that merge before you; never go backwards; note in the provider comment that development builds of this branch wrote caches under 45).
+- search store version **`search-store-sqlite-v9`** (`main` has v8; no other open trail has asked for a store version; if `main` shows v9 or later when you merge, stop and ask again).
+`origin/main` is now 4ebf90b9 or later and includes #3475, the fixture corpus (1,800+ fixtures replayed as a REQUIRED check on every platform). Merge `origin/main` (merge commit, rerere off; never rebase or force-push), set both numbers everywhere they live (Go provider and comment, the Rust stream header constant, the identity test, the store version and its tests, the description), regenerate every golden through its generator with ALL owning tests, then regenerate the corpus goldens on the Git path with `-update` and REVIEW that diff before committing: summarise the changes by cause with counts, confirm each is the intended improvement of this trail (non-ASCII names, mangled IDs replaced) and none is a regression, and remove every `.gap` note this trail fixes (`TestGapNotesStillHold` must pass honestly). Push your local fix with it, correct the description to NFD, and resolve the revision and store findings naming the commit.
+Stay until green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false, no conflict. If another trail merges and you conflict on the revision line again, merge again and keep 51.
+Report (at most 15 lines): RESULT: GREEN or NOT-GREEN (why); head; corpus golden changes by cause with counts; gap notes removed; findings; the three gating agent rows; `entire trail sessions 3487`.
+
+---
+
+<task-notification>
+<task-id>bt7pig5pm</task-id>
+<tool-use-id>toolu_01MDWELeRjgod3QS8MNadXaM</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bt7pig5pm.output</output-file>
+<status>completed</status>
+<summary>Background command "Regenerate stream and corpus goldens" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bm97n0275</task-id>
+<tool-use-id>toolu_01Fbqfp5HSD9vV1dMqkoQCwB</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bm97n0275.output</output-file>
+<status>failed</status>
+<summary>Background command "Regenerate corpus goldens per shard" failed with exit code 144</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bw5onxwpk</task-id>
+<tool-use-id>toolu_01RVAEyMMPT4rmPEH8SYZsLy</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bw5onxwpk.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun remaining corpus shards" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bn3qx4ocz</task-id>
+<tool-use-id>toolu_016F4ZtwxkdTkX9wUnmtBCLe</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bn3qx4ocz.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents on new head" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b41aq96uo</task-id>
+<tool-use-id>toolu_012dG3SawAnxrXo8QYG66Bhi</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b41aq96uo.output</output-file>
+<status>completed</status>
+<summary>Background command "Build, Rust tests, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>btxlovdgf</task-id>
+<tool-use-id>toolu_01UgiqABixb7saDSGKjGEq4z</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/btxlovdgf.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for replay results" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bp7rr0fcp</task-id>
+<tool-use-id>toolu_01VeyHt4fzbnTraG6KcAgdNH</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bp7rr0fcp.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bya8ba7eb</task-id>
+<tool-use-id>toolu_013fE7tqUQGpwMrHsf7avmQ8</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bya8ba7eb.output</output-file>
+<status>completed</status>
+<summary>Background command "Build, Rust tests, corpus and golden replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b96uxu9yl</task-id>
+<tool-use-id>toolu_014zovKXrerNr7xmEYk8qCdY</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b96uxu9yl.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bn2hmhf4f</task-id>
+<tool-use-id>toolu_0189bDMDFfGFWcL3TSEevmbb</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bn2hmhf4f.output</output-file>
+<status>completed</status>
+<summary>Background command "Rust task, build, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bke634fgz</task-id>
+<tool-use-id>toolu_01GgABGQVm4PUyzwycbTUbUq</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bke634fgz.output</output-file>
+<status>completed</status>
+<summary>Background command "Reply and wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b8x9sl02f</task-id>
+<tool-use-id>toolu_01FERCjVvcmAZEGe6VoKRNyc</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b8x9sl02f.output</output-file>
+<status>completed</status>
+<summary>Background command "Rust task, build, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bf22b3ri4</task-id>
+<tool-use-id>toolu_01GHygZ7mYjvqgJdkHWCbd5S</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bf22b3ri4.output</output-file>
+<status>killed</status>
+<summary>Background command "Wait for all corpus shards" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped.</note>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3b9w7i6w</task-id>
+<tool-use-id>toolu_01UeVHW22V5ERtSTiioHgeaa</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b3b9w7i6w.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bs1yualvl</task-id>
+<tool-use-id>toolu_014HPpixyZ71CLWodNuZBJUH</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bs1yualvl.output</output-file>
+<status>completed</status>
+<summary>Background command "Rust task, build, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bgggpwum1</task-id>
+<tool-use-id>toolu_013C8KcSTb2eutRTcbE3hzbe</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bgggpwum1.output</output-file>
+<status>completed</status>
+<summary>Background command "Rebuild, tests, goldens, corpus replay after merge" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bigx0azee</task-id>
+<tool-use-id>toolu_01LupE9RTMGQUgpKh1PeWZ4w</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bigx0azee.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfqmp4q7e</task-id>
+<tool-use-id>toolu_01KKcvfTcqNQDuGHBZ1tv5Et</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bfqmp4q7e.output</output-file>
+<status>completed</status>
+<summary>Background command "Rust task, build, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bakvrekvk</task-id>
+<tool-use-id>toolu_017bxKro3FCTSrCqAyPpLFsN</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bakvrekvk.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bv95ryw4w</task-id>
+<tool-use-id>toolu_01PS4trie5p8tYzpnuDvkTBU</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bv95ryw4w.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bvfkzab7n</task-id>
+<tool-use-id>toolu_013hBpmsyUGZkzfSsn9PqZHC</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bvfkzab7n.output</output-file>
+<status>completed</status>
+<summary>Background command "Rust task, build, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bh7jlazsx</task-id>
+<tool-use-id>toolu_01DwGgkbR4CRDJbF59XrRZM8</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bh7jlazsx.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b5wxj2pyk</task-id>
+<tool-use-id>toolu_01116vtoBc4fGAnkijipVZwC</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b5wxj2pyk.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for rerun" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3487 (head 38d3c4ef). The cold reviewer dismissed your four lows and left two findings; fix both and stay until green:
+- 01MAMZDVNN6M (medium): a TypeScript field read through a parameter typed with a CJK type loses its `READS_FIELD` edge when another file imports that type; the ASCII twin keeps it. Make the TypeScript `type_inferred` field read emit `READS_FIELD` for caseless-script type names, add the two-file twin to `non_ascii_tests.rs`, and check the same path (a rule that tells types from values by letter case) in every other language that uses one: JavaScript, Go exported names, Kotlin, Swift, Python class heuristics, Rust. A caseless script must behave like its ASCII twin everywhere; list what you checked.
+- 01MAMZDY3GEQ (low): the description says "main has 46"; it is 47.
+If corpus goldens move, re-record on the Git path and review by cause. Merge `origin/main` only on conflict (keep 51 and v9). Resolve each finding naming its commit; fix further real agent findings the same way. Green: all checks passed, 0 open findings, Code review / Security review / Trail Review (Graph) false, no conflict.
+Report (at most 10 lines): RESULT; head; the fix and which languages you checked for the same rule; findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>by2sqtct7</task-id>
+<tool-use-id>toolu_01RcMDBMmUS6JxnUWc5e9j4e</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/by2sqtct7.output</output-file>
+<status>completed</status>
+<summary>Background command "Rust task, sem tests, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bzwtvkl51</task-id>
+<tool-use-id>toolu_01GJvmr7XjP1G3gYcGNfQJR7</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bzwtvkl51.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>buj80az2r</task-id>
+<tool-use-id>toolu_01RL488nEdSAy6wvmJG2NWQ6</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/buj80az2r.output</output-file>
+<status>completed</status>
+<summary>Background command "Post-merge build, tests, goldens, corpus" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bs24vz8bk</task-id>
+<tool-use-id>toolu_01G3dBgq7DgimSBTTGmvENf9</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bs24vz8bk.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for post-merge checks" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b3umo77mu</task-id>
+<tool-use-id>toolu_01HVDesKjZ6QZiY86k2zCxBK</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/b3umo77mu.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+Trail #3487 (head 181e8c48). Right to stop. The orchestrator assigns `IdentityRevision` **54** in place of 51 (`main` is 52; 53 is promised to #3544, which merges before you). Store version stays `search-store-sqlite-v9` unless `main` shows v9 or later (then stop and ask). Set 54 in the Go provider and its comment (note that development builds of this branch wrote caches under 45 and 51; keep `main`'s notes), the Rust stream constant, the identity test, the description; regenerate goldens through their generator with all owning tests; corpus goldens only if they move, reviewed by cause. Resolve the four revision findings naming the commit. If #3544 merges while you work and the revision line conflicts, merge `origin/main` and keep 54. Stay until green (all checks passed, 0 open findings, three gating agents false, no conflict). Fix further real agent findings with a test.
+Report (at most 8 lines): RESULT; head; findings; the three gating agent rows.
+
+---
+
+<task-notification>
+<task-id>brmio75sh</task-id>
+<tool-use-id>toolu_013hTa1ZvhRQrKDqGdadZsXf</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/brmio75sh.output</output-file>
+<status>completed</status>
+<summary>Background command "Build, goldens, tests, corpus replay" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bhul844sj</task-id>
+<tool-use-id>toolu_01WuSAAk9b6FwWFmPR41CYy6</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/e89146ea-f86e-48da-b6a2-fd3f0fd421f2/tasks/bhul844sj.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CI and agents" completed (exit code 0)</summary>
+</task-notification>
