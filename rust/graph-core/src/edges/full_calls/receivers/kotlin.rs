@@ -231,18 +231,20 @@ pub(in crate::edges::full_calls) fn shadows(
         if let Some(ty) = annotation {
             return ty.to_owned();
         }
-        // A bare name: a parameter, property or local value of that name
-        // first, the object of that name otherwise.
+        // A local named `name` whose scope (from the end of its statement to
+        // the end of its block) contains this binding.
+        let in_scope = |c: &regex::Captures<'_>, name: &str| {
+            c.get(1).is_some_and(|n| n.as_str() == name) && {
+                let whole = c.get(0).unwrap();
+                statement_end(block, whole.end()) <= at && at < delimiters.block_end(whole.start())
+            }
+        };
+        // A bare name is the innermost binding first: the latest local visible
+        // here (its annotation or constructed type, else unknown), then a
+        // parameter, then a property, then a local the body declares once;
+        // with none of these it names the object of that name.
         let value = |name: &str| -> Option<String> {
-            // The innermost binding first: the latest local visible here (its
-            // annotation or constructed type, else unknown), then a parameter.
-            if let Some(c) = locals.iter().rev().find(|c| {
-                c.get(1).is_some_and(|n| n.as_str() == name) && {
-                    let whole = c.get(0).unwrap();
-                    statement_end(block, whole.end()) <= at
-                        && at < delimiters.block_end(whole.start())
-                }
-            }) {
+            if let Some(c) = locals.iter().rev().find(|c| in_scope(c, name)) {
                 let ty = c.get(3).map(|m| m.as_str().to_owned()).or_else(|| {
                     match tree(offset + c.get(0).unwrap().start()) {
                         Some(Init::Constructor(n)) => Some(n),
@@ -283,13 +285,7 @@ pub(in crate::edges::full_calls) fn shadows(
                 // binding (from the end of its statement to the end of its
                 // block), named `make`.
                 None if params.iter().any(|p| p.1 == name)
-                    || locals.iter().any(|c| {
-                        c.get(1).is_some_and(|n| n.as_str() == name) && {
-                            let whole = c.get(0).unwrap();
-                            statement_end(block, whole.end()) <= at
-                                && at < delimiters.block_end(whole.start())
-                        }
-                    }) =>
+                    || locals.iter().any(|c| in_scope(c, &name)) =>
                 {
                     String::new()
                 }

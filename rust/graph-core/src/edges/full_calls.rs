@@ -459,14 +459,13 @@ impl Calls<'_> {
                 .then(|| self.kotlin_receiver_bound_class(index, from))
                 .flatten()
             {
-                if let Some(methods) = index.methods.get(class.id.as_str()) {
-                    // A call that sees a local function of that name targets it.
-                    let local = receivers::local_function_calls(block);
-                    names.retain(|name, _| {
-                        !methods.contains_key(*name)
-                            || local.get(*name).is_some_and(|&(seen, _)| seen > 0)
-                    });
-                }
+                // Only an accessible method of the bound; a call that sees a
+                // local function of that name targets it.
+                let local = receivers::local_function_calls(block);
+                names.retain(|name, _| {
+                    self.kotlin_accessible_method(index, class, name).is_none()
+                        || local.get(*name).is_some_and(|&(seen, _)| seen > 0)
+                });
             }
             // Inside the scope of a Kotlin parameter or local named like a
             // type, such as one of function type, `Name()` invokes that value

@@ -1,5 +1,5 @@
 fixture-archive v1
-file "TypeParameters.kt" 2427
+file "TypeParameters.kt" 2745
 package ui
 import lib.Bound
 import java.io.Closeable
@@ -65,9 +65,19 @@ fun <Fallback : Bound> Fallback.nestedLocal(flag: Boolean): Int {
     }
     return 0
 }
+fun helperPriv() = 2
+fun <Fallback : Bound> Fallback.privateMember() = helperPriv()
+fun <Fallback : Bound> Fallback.withLiteral(k: Any = Bound::class): Int {
+    fun boundOnly() = 2
+    return boundOnly()
+}
+fun <Fallback : Bound> Fallback.wrapped(): Int {
+    fun boundOnly() = 2
+    return listOf(boundOnly()).size
+}
 fun control() = Fallback.icon()
 
-file "lib/Lib.kt" 53
+file "lib/Lib.kt" 83
 package lib
-open class Bound { fun boundOnly() = 1 }
+open class Bound { fun boundOnly() = 1; private fun helperPriv() = 1 }
 

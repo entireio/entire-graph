@@ -340,7 +340,7 @@ pub(crate) fn members(path: &str, src: &[u8]) -> Option<Vec<Member>> {
                 owner: owner.clone(),
                 name,
                 lines: (line(src, n.start()), line(src, n.end())),
-                private: false,
+                private: private(n, src),
                 property: false,
                 ty: None,
                 init: Init::None,
