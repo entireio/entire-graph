@@ -1,0 +1,38 @@
+<task-notification>
+<task-id>bemavra62</task-id>
+<tool-use-id>toolu_019Sv1A1ChvS2KiNE9cNBZj1</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/384fe2cc-edaa-4ed3-b9c4-a6f1cc1d1dee/tasks/bemavra62.output</output-file>
+<status>completed</status>
+<summary>Background command "Build Rust companion in worktree" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>blgqtp2w8</task-id>
+<tool-use-id>toolu_01QeVsfZQsxryaVuPdnP75VY</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/384fe2cc-edaa-4ed3-b9c4-a6f1cc1d1dee/tasks/blgqtp2w8.output</output-file>
+<status>completed</status>
+<summary>Background command "Format and run narrow test sets" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bp5qpnf9r</task-id>
+<tool-use-id>toolu_01KhzRPE4NXuouJr9p9ieddW</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/384fe2cc-edaa-4ed3-b9c4-a6f1cc1d1dee/tasks/bp5qpnf9r.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for CLI narrow tests to finish" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b7iss4h96</task-id>
+<tool-use-id>toolu_01GnFBtNw6cyLj36UST3Lg2N</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/384fe2cc-edaa-4ed3-b9c4-a6f1cc1d1dee/tasks/b7iss4h96.output</output-file>
+<status>killed</status>
+<summary>Background command "Wait for CI poll to end" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped.</note>
+</task-notification>
