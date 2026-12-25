@@ -330,8 +330,8 @@ pub(crate) fn facts(
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut out = Facts::default();
     // Each node carries the class whose implementation encloses it and the
-    // end of its parent, where a declaration in that parent stops being
-    // visible.
+    // end of the scope a declaration in it stays visible to: its parent, or
+    // the block around a case label.
     let mut pending = vec![(root, String::new(), root.end())];
     while let Some((n, class, parent_end)) = pending.pop() {
         let children = n.children();
@@ -422,7 +422,13 @@ pub(crate) fn facts(
             }
             _ => {}
         }
-        let end = n.end();
+        // A case label opens no scope: a declaration after it stays visible
+        // to the end of the enclosing block, through later labels.
+        let end = if n.ty() == b"case_statement" {
+            parent_end
+        } else {
+            n.end()
+        };
         pending.extend(children.into_iter().rev().map(|c| (c, inner.clone(), end)));
     }
     out.sends.sort_by_key(|s| s.first.start);

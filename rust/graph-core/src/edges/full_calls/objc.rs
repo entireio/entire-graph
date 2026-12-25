@@ -35,6 +35,12 @@ fn class_method(s: &Symbol) -> bool {
     s.signature.trim_start().starts_with('+')
 }
 
+/// Whether a Swift method is declared `throws`, which Objective-C sees as a
+/// trailing `error:` parameter.
+fn throws(s: &Symbol) -> bool {
+    s.signature.split_whitespace().any(|word| word == "throws")
+}
+
 impl<'a> Methods<'a> {
     pub(super) fn new(inv: &'a Inventory, parent: &HashMap<&'a str, &'a str>) -> Self {
         let mut out = Self::default();
@@ -117,10 +123,15 @@ impl<'a> Methods<'a> {
             if found.is_empty() && !first.is_empty() {
                 // A Swift method answers a selector with one colon per
                 // parameter, so `reload()` never answers `reload:`. The
-                // parser records no parameter names for an empty list.
+                // parser records no parameter names for an empty list. A
+                // throwing method gains a trailing `error:` part.
                 let arity = selector.matches(':').count();
+                let error = selector.ends_with("error:") && arity > 0;
                 found = on(&self.swift, first);
-                found.retain(|s| s.parameter_names.as_ref().map_or(0, |p| p.len()) == arity);
+                found.retain(|s| {
+                    let params = s.parameter_names.as_ref().map_or(0, |p| p.len());
+                    params == arity || error && params + 1 == arity && throws(s)
+                });
             }
             if !found.is_empty() {
                 found.sort_unstable_by(|a, b| a.id.cmp(&b.id));
@@ -565,6 +576,41 @@ void keyword(Bridge *b, int x) { [b load:x]; }
         assert_eq!(
             calls(&[("Bridge.swift", swift), ("Use.m", user)]),
             pairs(&[("unary", "-Bridge.reload"), ("keyword", "-Bridge.load")])
+        );
+    }
+
+    #[test]
+    fn a_throwing_swift_method_answers_its_trailing_error_part() {
+        let swift = "import Foundation
+@objc class Bridge: NSObject {
+    @objc func load(_ a: Int) throws {}
+    @objc func plain(_ a: Int) {}
+}
+";
+        let user = "void thrown(Bridge *b, NSError **e) { [b load:1 error:e]; }
+void direct(Bridge *b) { [b load:1]; }
+void notThrowing(Bridge *b, NSError **e) { [b plain:1 error:e]; }
+";
+        assert_eq!(
+            calls(&[("Bridge.swift", swift), ("Use.m", user)]),
+            pairs(&[("thrown", "-Bridge.load"), ("direct", "-Bridge.load")])
+        );
+    }
+
+    #[test]
+    fn a_declaration_after_a_case_label_stays_visible_through_later_labels() {
+        let src = "@implementation Worker
+- (void)hit { }
+@end
+@implementation Wrong
+- (void)hit { }
+@end
+void cases(Worker *item, int n) { switch (n) { case 0:; Wrong *item = nil; case 1: [item hit]; } }
+void after(Worker *item, int n) { switch (n) { case 0: { Wrong *item = nil; } } [item hit]; }
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[("cases", "-Wrong.hit"), ("after", "-Worker.hit")])
         );
     }
 

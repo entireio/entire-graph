@@ -443,7 +443,8 @@ in the repository are searched when the class does not declare the selector.
 Parameters, locals, `@catch` parameters and fast-enumeration variables hide an
 outer name only where C scopes them. A Swift class that Objective-C can see
 answers by the selector's first part, on the side its `static` or `class`
-modifier gives, when its parameter count matches the selector's colons.
+modifier gives, when its parameter count matches the selector's colons (one
+more for the trailing `error:` of a `throws` method).
 Any other receiver, such as `super`, an `id`, a nested message or a call, gets
 no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
