@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>b90wzfo0x</task-id>
+<tool-use-id>toolu_01AiihCS9WLr7u8gB7NtWzAV</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/944156ee-6a34-41b5-955a-77b9d84a78bf/tasks/b90wzfo0x.output</output-file>
+<status>completed</status>
+<summary>Background command "Poll CI and agents on head fe9138c1b" completed (exit code 0)</summary>
+</task-notification>
