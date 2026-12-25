@@ -455,7 +455,7 @@ func scan(text string, comments commentSyntax, steps *int) (string, bool, [][2]i
 		if secretKey(before) {
 			// The rest of this value's expression is still the value of the
 			// credential name: "a" if enabled else "b", c ? "a" : "b".
-			state.carry, state.carryDepth = true, len(state.stack)
+			state.startCarry(len(state.stack))
 		}
 		enclosed := !nameKey && (state.enclosingNamed() || state.carry || labelled)
 		if key && !nameKey {
@@ -789,14 +789,14 @@ func (state *scanState) track(from, to int) {
 			// process.env.DB_PASSWORD || ["…"], env["API_TOKEN"] ?? {…}.
 			if k > 0 && state.text[k-1] == state.text[k] {
 				if name, ok := readName(state.text[max(0, k-1-maxCarryName) : k-1]); ok && SecretName(name) {
-					state.carry, state.carryDepth = true, len(state.stack)
+					state.startCarry(len(state.stack))
 				}
 			}
 		case 'r':
 			// Python `or` after a credential read: os.environ.get(…) or […].
 			if k >= 2 && state.text[k-1] == 'o' && isSpace(state.text[k-2]) && (k+1 == len(state.text) || isSpace(state.text[k+1])) {
 				if name, ok := readName(state.text[max(0, k-2-maxCarryName) : k-2]); ok && SecretName(name) {
-					state.carry, state.carryDepth = true, len(state.stack)
+					state.startCarry(len(state.stack))
 				}
 			}
 		case '=', ':':
@@ -804,7 +804,7 @@ func (state *scanState) track(from, to int) {
 			// value of a credential name (a ternary, a fallback, a
 			// conditional). Comparison and compound operators are no binding.
 			if state.bindsCredential(k) {
-				state.carry, state.carryDepth = true, len(state.stack)
+				state.startCarry(len(state.stack))
 			}
 		}
 	}
@@ -885,6 +885,16 @@ func (state *scanState) blankBetween(from, to int) bool {
 		}
 	}
 	return true
+}
+
+// startCarry starts carrying a credential name's value at bracket depth
+// depth. An outer carry already running is kept: a nested binding
+// (password=helper(token="one") if on else "…") must not end it when its
+// own bracket closes.
+func (state *scanState) startCarry(depth int) {
+	if !state.carry || depth < state.carryDepth {
+		state.carry, state.carryDepth = true, depth
+	}
 }
 
 func (state *scanState) endCarry(depth int) {
