@@ -165,6 +165,11 @@ fn scans(language: &str) -> bool {
 // a replacement character can expand a single byte, shifting every later
 // block. Mask only malformed bytes and preserve the rest of the source.
 fn edge_source(file: &File) -> std::borrow::Cow<'_, str> {
+    if let Some(text) =
+        crate::syntax::dialect::relation_text(&file.language, &file.path, &file.content)
+    {
+        return String::from_utf8_lossy(&text).into_owned().into();
+    }
     if file.language != "PHP" {
         return String::from_utf8_lossy(&file.content);
     }

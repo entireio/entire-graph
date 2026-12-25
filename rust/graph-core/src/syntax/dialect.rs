@@ -129,6 +129,36 @@ pub(super) fn parse(
     parser.parse(text)
 }
 
+/// The text the relation scans read for a file written in a dialect: its
+/// projection, when the base grammar rejects the file and the dialect grammar
+/// accepts it, under the same rule as the declaration parse. None otherwise,
+/// and for every other file. Luau interpolated strings become tables of their
+/// expressions, so the calls inside the braces are scanned like any other
+/// while the literal text stays blank; an ArkTS `import lazy` reads as the
+/// import it is. A Lua file is only parsed here when it holds a backtick,
+/// the one Luau syntax whose calls the original text hides.
+pub(crate) fn relation_text(language: &str, path: &str, content: &[u8]) -> Option<Vec<u8>> {
+    let (dialect, grammar, base) = match language {
+        "Lua" if content.contains(&b'`') => (
+            Dialect::Luau,
+            unsafe { tree_sitter_lua() },
+            Cow::Borrowed(content),
+        ),
+        "TypeScript" if Dialect::of(Language::TypeScript, path) == Some(Dialect::ArkTs) => (
+            Dialect::ArkTs,
+            unsafe { tree_sitter_typescript() },
+            Cow::Owned(super::mask::typescript(content, false)),
+        ),
+        _ => return None,
+    };
+    let tree = Parser::new(grammar).parse(&base)?;
+    if !unsafe { ts_tree_root_node(tree.0) }.has_error() {
+        return None;
+    }
+    let mut out = content.to_vec();
+    (dialect.project(content, &mut out) == Some(true)).then_some(out)
+}
+
 fn blank(span: &mut [u8]) {
     for b in span {
         if !matches!(*b, b'\n' | b'\r') {

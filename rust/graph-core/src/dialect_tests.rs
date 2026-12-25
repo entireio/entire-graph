@@ -462,3 +462,166 @@ fn arkts_struct_type_parameters_are_scoped() {
         false
     )));
 }
+
+const INTERPOLATED: &str = "--!strict
+local Obj = {}
+function Obj:m(): number return 1 end
+local function sum(a: number, b: number): number return a + b end
+local function one(): number return 1 end
+local function two(): number return 2 end
+local function wrap(t: any): any return t end
+local function inner(x: number): number return x end
+
+local function plain(): string
+  return `x {sum(1, 2)}`
+end
+local function printed()
+  print(`a {sum(5, 6)} b`)
+end
+local function several(): string
+  return `{one()} and {two()}`
+end
+local function braces(): string
+  return `{wrap({ inner(1) })}`
+end
+local function spanning(): string
+  return `first line \\
+{two()} on the second`
+end
+local function escaped(): string
+  return `\\{one()} is literal, {two()} is not`
+end
+local function method(): string
+  return `{Obj:m()}`
+end
+local function nesting(): string
+  return `outer {wrap(`inner {inner(2)}`)}`
+end
+local function control(): string
+  return `one() and sum(1, 2) stay text`
+end
+return Obj
+";
+
+// Calls by enclosing function to symbols of this file, with the lines of
+// the call-site evidence.
+fn internal_calls(inv: &Inventory) -> std::collections::BTreeMap<String, Vec<(String, usize)>> {
+    let name = |id: &str| {
+        inv.files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .find(|s| s.id == id)
+            .map(|s| s.qualified_name.clone())
+    };
+    let mut got = std::collections::BTreeMap::<String, Vec<(String, usize)>>::new();
+    edges::resolve(inv, &mut |r| {
+        if r.kind != "CALLS" {
+            return;
+        }
+        if let (Some(from), Some(to)) = (name(&r.from_id), name(&r.to_id)) {
+            let line = r.evidence.first().map_or(0, |e| e.start_line);
+            got.entry(from).or_default().push((to, line));
+        }
+    });
+    for calls in got.values_mut() {
+        calls.sort();
+    }
+    got
+}
+
+// Every call inside the braces of a Luau interpolated string is a call of the
+// enclosing function; text outside the braces never is.
+#[test]
+fn calls_inside_interpolated_strings_get_edges() {
+    let inv = inventory(&[("Lua", "interp.luau", INTERPOLATED)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    let calls = internal_calls(&inv);
+    let callees = |from: &str| -> Vec<&str> {
+        calls
+            .get(from)
+            .map(|c| c.iter().map(|(to, _)| to.as_str()).collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(callees("plain"), ["sum"]);
+    assert_eq!(callees("printed"), ["sum"]);
+    assert_eq!(callees("several"), ["one", "two"]);
+    assert_eq!(callees("braces"), ["inner", "wrap"]);
+    assert_eq!(callees("spanning"), ["two"]);
+    assert_eq!(callees("escaped"), ["two"]);
+    assert_eq!(callees("method"), ["Obj.m"]);
+    assert_eq!(callees("nesting"), ["inner", "wrap"]);
+    assert!(callees("control").is_empty(), "{calls:?}");
+    // Each edge carries its enclosing function's own line span.
+    let symbol = |name: &str| {
+        inv.files[0]
+            .symbols
+            .iter()
+            .find(|s| s.qualified_name == name)
+            .unwrap()
+    };
+    for (from, edges) in &calls {
+        for (_, line) in edges {
+            let s = symbol(from);
+            assert!(
+                (s.start_line..=s.end_line).contains(line),
+                "{from} edge at line {line} outside {}-{}",
+                s.start_line,
+                s.end_line
+            );
+        }
+    }
+}
+
+// Control: in a plain Lua file, which the Lua grammar accepts, a backtick in a
+// string or comment changes nothing and reaches no dialect grammar.
+#[test]
+fn a_backtick_in_valid_lua_changes_no_call() {
+    let source = "-- `pretend {one()}` in a comment\nlocal function one() return 1 end\nlocal function run()\n  local s = \"`{one()}`\"\n  return s\nend\nreturn run\n";
+    let inv = inventory(&[("Lua", "plain-backtick.lua", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    assert!(internal_calls(&inv).get("run").is_none());
+    assert!(
+        syntax::dialect::relation_text("Lua", "plain-backtick.lua", source.as_bytes()).is_none()
+    );
+    assert!(!dialect_parsed(source));
+}
+
+// `import lazy` only defers loading; it binds names exactly as `import` does,
+// so a call through it resolves through the import, not by name alone.
+#[test]
+fn arkts_lazy_import_binds_like_an_import() {
+    let store =
+        "export class Store {\n  static load(): void {}\n}\nexport function make(): void {}\n";
+    // Same names in another file: a name-only match would be ambiguous.
+    let decoy =
+        "export class Store {\n  static load(): void {}\n}\nexport function make(): void {}\n";
+    let page = |import: &str| {
+        format!("{import} {{ Store, make }} from './store'\n@Component\nstruct Page {{\n  build() {{ Text('x') }}\n  run(): void {{\n    make()\n    Store.load()\n  }}\n}}\n")
+    };
+    let mut results = Vec::new();
+    for import in ["import", "import lazy"] {
+        let inv = inventory(&[
+            ("TypeScript", "pages/store.ets", store),
+            ("TypeScript", "pages/decoy.ets", decoy),
+            ("TypeScript", "pages/Page.ets", &page(import)),
+        ]);
+        assert!(inv.failures.is_empty(), "{import}: {:?}", failures(&inv));
+        let mut got = Vec::new();
+        edges::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.from_id.ends_with(":method:Page.run") {
+                got.push((
+                    r.to_id.rsplit_once(":TypeScript:").unwrap().1.to_owned(),
+                    r.resolution.clone(),
+                ));
+            }
+        });
+        got.sort();
+        assert!(
+            !got.is_empty() && got.iter().all(|(to, _)| to.starts_with("pages/store.ets:")),
+            "{import}: {got:?}"
+        );
+        results.push(got);
+    }
+    // The lazy import resolves exactly as the plain one.
+    assert_eq!(results[0], results[1]);
+}
