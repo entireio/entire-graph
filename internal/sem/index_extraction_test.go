@@ -350,6 +350,20 @@ func TestIndexResolutionAcrossCommits(t *testing.T) {
 			// Avoid an exact tree hit when switching back to the supported languages.
 			write(t, repo, "defs.rs", "fn last() {}\n")
 			step("unsupported removal", true)
+			write(t, repo, "types.go", "package app\ntype A struct{}\ntype B struct{}\nfunc (a *A) Run() {}\nfunc (b *B) Run() {}\n")
+			write(t, repo, "global.go", "package app\nvar client = Make()\n")
+			write(t, repo, "use.go", "package app\nfunc UseClient(){ client.Run() }\n")
+			write(t, repo, "factory.go", "package app\nfunc Make() *A {return &A{}}\n")
+			step("global receiver", false)
+			checkBinding("use.go", "A.Run", true)
+			write(t, repo, "factory.go", "package app\nfunc Make() *B {return &B{}}\n")
+			step("change factory result", false)
+			checkBinding("use.go", "B.Run", true)
+			checkBinding("use.go", "A.Run", false)
+			write(t, repo, "types.go", "package app\ntype A struct{}\n\ntype B struct{}\nfunc (a *A) Run() {}\nfunc (b *B) Run() {}\n")
+			if s := step("shift type and method positions", false); s.FilesResolved > 5 {
+				t.Fatalf("unrelated files invalidated: %+v", s)
+			}
 		})
 	}
 }
@@ -423,5 +437,44 @@ func TestIndexBatchedEncoding(t *testing.T) {
 	cache.encodeContext = ctx
 	if err := encodePersistedCacheValue(&batched, cache); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled encoding: %v", err)
+	}
+}
+
+func TestIndexReadersKeepOversizeMetadata(t *testing.T) {
+	repo := cacheTestRepo(t)
+	for i := range 510 {
+		write(t, repo, fmt.Sprintf("p%03d.go", i), "package app\n")
+	}
+	write(t, repo, "z.go", strings.Repeat("package app\n", 20))
+	ancestorTestCommit(t, repo, "two batches")
+	sc, err := openSource(t.Context(), repo, "HEAD", sourceOptions{indexReaders: 2, maxReadBytes: 128})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sc.close()
+	if len(sc.paths) != 512 || sc.paths[511] != "z.go" {
+		t.Fatalf("unexpected inventory: %d", len(sc.paths))
+	}
+	for _, p := range []string{"p000.go", "p001.go"} {
+		if got, ok := sc.read(p); !ok || got != "package app\n" {
+			t.Fatalf("read %s=%q", p, got)
+		}
+	}
+	if _, ok := sc.read("z.go"); ok {
+		t.Fatal("oversized body returned")
+	}
+	if meta, ok := sc.oversize("z.go"); !ok || meta.Bytes != 240 || meta.Lines != 20 || meta.Hash == "" {
+		t.Fatalf("missing oversize metadata: %+v", meta)
+	}
+}
+
+func TestIndexResolutionOverflowExcludesWholeFile(t *testing.T) {
+	for _, data := range []string{"null", "larger than remaining space"} {
+		c := indexExtraction{size: maxExtractionBytes - 1, next: map[string]declarationFrames{"a": {Input: "input", Rows: []byte("saved"), Facts: []byte("{}")}}}
+		c.addResolution("a", []byte(data))
+		got := c.next["a"]
+		if got.Input != "input" || got.Excluded == "" || got.Rows != nil || c.size != maxExtractionBytes-8 {
+			t.Fatalf("retained partial fragment: %+v size=%d", got, c.size)
+		}
 	}
 }

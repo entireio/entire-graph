@@ -219,11 +219,15 @@ func (c *indexExtraction) addResolution(path string, data []byte) {
 		return
 	}
 	c.size -= len(d.Resolution)
-	d.Resolution = nil
-	if len(data)+c.size <= maxExtractionBytes {
-		d.Resolution = data
-		c.size += len(data)
+	// Null means the companion exhausted its capture budget. Retaining
+	// just the declarations would trigger a full fallback on every run.
+	if bytes.Equal(data, []byte("null")) || len(data)+c.size > maxExtractionBytes {
+		c.size -= len(d.Rows) + len(d.Facts)
+		c.next[path] = declarationFrames{Input: d.Input, Excluded: "resolution cache size limit"}
+		return
 	}
+	d.Resolution = data
+	c.size += len(data)
 	d.Digest = d.checksum(d.Input)
 	c.next[path] = d
 }

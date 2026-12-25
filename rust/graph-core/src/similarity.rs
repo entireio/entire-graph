@@ -56,12 +56,12 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     emit_pairs(&ids, &signatures, emit);
 }
 
-pub(crate) fn sketches(f: &File) -> Vec<(String, Vec<u64>)> {
-    let mut result = Vec::new();
+pub(crate) fn capture_sketches(f: &File, state: &mut crate::incremental::Resolution) {
     sketch(&f.content, &f.symbols, |s, sig| {
-        result.push((s.id.clone(), sig.to_vec()))
+        if state.reserve(s.id.len() + size_of_val(&sig) + 2 * size_of::<(String, Vec<u64>)>()) {
+            state.sketches.push((s.id.clone(), sig.to_vec()));
+        }
     });
-    result
 }
 
 // A provider request can give up ownership after the other resolvers finish.
@@ -72,7 +72,7 @@ pub(crate) fn resolve_owned(mut files: Vec<File>, emit: &mut dyn FnMut(Relation)
     let mut ids = Vec::new();
     let mut signatures = Vec::new();
     for f in files {
-        if let Some(state) = &f.resolution {
+        if let Some(state) = f.resolution.as_ref().filter(|s| !s.overflowed()) {
             for (id, values) in &state.sketches {
                 ids.push(id.clone());
                 signatures.push(values.as_slice().try_into().expect("validated sketch"));

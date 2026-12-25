@@ -189,7 +189,7 @@ pub(crate) fn run() -> io::Result<()> {
             // Cached declarations were parsed from the same decoding, so
             // their byte offsets still match the decoded source.
             if req.capture_resolution
-                && (src.skip || !matches!(src.language.as_str(), "Go" | "Rust"))
+                && (src.skip || !crate::incremental::supports_language(&src.language))
             {
                 crate::incremental::raw_input(&mut raw, &src.path, &content);
             }
@@ -374,6 +374,9 @@ pub(crate) fn run() -> io::Result<()> {
     } else {
         crate::resolve_base_relations(&mut inv, &mut emit);
         if inv.full {
+            // Propagate a partial write before emitting any cache frames or
+            // installing the similarity sink.
+            status?;
             if req.capture_facts {
                 for f in &mut inv.files {
                     if let Some(facts) = f.facts.take() {
@@ -395,7 +398,7 @@ pub(crate) fn run() -> io::Result<()> {
                 struct Frame<'a> {
                     record_type: &'static str,
                     path: &'a str,
-                    resolution_data: &'a crate::incremental::Resolution,
+                    resolution_data: Option<&'a crate::incremental::Resolution>,
                 }
                 for f in &inv.files {
                     if let Some(state) = f.resolution.as_ref().filter(|s| !s.reused) {
@@ -404,7 +407,7 @@ pub(crate) fn run() -> io::Result<()> {
                             Frame {
                                 record_type: "resolution",
                                 path: &f.path,
-                                resolution_data: state,
+                                resolution_data: (!state.overflowed()).then_some(state),
                             },
                         )?;
                     }

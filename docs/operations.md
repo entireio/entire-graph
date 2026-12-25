@@ -213,7 +213,11 @@ matches each path, language and SHA-256 of the source bytes within the same
 repository, engine and index settings. It also retains type parameter scopes and Go
 value references before target lookup. Files with diagnostics, registration aliases
 or unsupported private metadata may need a fresh parse. Spooling builds skip
-this optimization. The private pack has a 192 MiB payload budget.
+this optimization. Each repository and engine/settings variant keeps one
+uncompressed pack with up to 192 MiB of payload plus framing. Allow room
+for a second copy during atomic replacement. The previous 64 MiB pack
+used gzip, so disk usage can grow by more than three times. Cache pruning
+removes old variants.
 
 For a full native index, the pack also stores outgoing relations in file and
 pass order. Go and Rust edits can reuse unchanged files when their declaration

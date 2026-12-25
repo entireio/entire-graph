@@ -5,7 +5,10 @@ use crate::model::{File, Inventory, Relation};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeSet, HashMap};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{
+    atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+    Arc, Mutex, MutexGuard,
+};
 
 type Fingerprint = [u8; 32];
 #[derive(Debug, Serialize, Deserialize)]
@@ -27,6 +30,10 @@ pub(crate) struct Resolution {
     passes: [Mutex<Vec<Relation>>; 4],
     #[serde(skip)]
     pub reused: bool,
+    #[serde(skip)]
+    remaining: Arc<AtomicUsize>,
+    #[serde(skip)]
+    overflow: AtomicBool,
 }
 
 pub(crate) fn decode(bytes: &[u8], len: usize) -> Option<Box<Resolution>> {
@@ -46,18 +53,42 @@ pub(crate) fn reused(f: &File) -> bool {
     f.resolution.as_ref().is_some_and(|s| s.reused)
 }
 
-type Rows<'a> = Option<MutexGuard<'a, Vec<Relation>>>;
+// Bound new retained row and sketch payloads across all workers. The
+// host separately enforces its pack limit on the actual serialized bytes.
+// Crossing either limit drops the entire file fragment, never a suffix.
+impl Resolution {
+    pub(crate) fn overflowed(&self) -> bool {
+        self.overflow.load(Relaxed)
+    }
+
+    pub(crate) fn reserve(&self, bytes: usize) -> bool {
+        if self.overflowed() {
+            return false;
+        }
+        if self
+            .remaining
+            .fetch_update(Relaxed, Relaxed, |n| n.checked_sub(bytes))
+            .is_err()
+        {
+            self.overflow.store(true, Relaxed);
+            return false;
+        }
+        true
+    }
+}
+
+type Rows<'a> = Option<(&'a Resolution, MutexGuard<'a, Vec<Relation>>)>;
 pub(crate) fn rows(f: &File, pass: usize) -> Rows<'_> {
     f.resolution
         .as_ref()
-        .map(|s| s.passes[pass].lock().unwrap())
+        .map(|s| (s.as_ref(), s.passes[pass].lock().unwrap()))
 }
 
 pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation)) -> bool {
     if !reused(f) {
         return false;
     }
-    for mut r in rows.take().unwrap().drain(..) {
+    for mut r in rows.take().unwrap().1.drain(..) {
         r.record_type = "relation";
         emit(r);
     }
@@ -65,8 +96,27 @@ pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relatio
 }
 
 pub(crate) fn capture(rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation), r: Relation) {
-    if let Some(out) = rows {
-        out.push(r.clone());
+    if let Some((state, out)) = rows {
+        let bytes = 2 * size_of::<Relation>()
+            + r.from_id.len()
+            + r.to_id.len()
+            + r.kind.len()
+            + r.reason.len()
+            + r.relation_scope.len()
+            + r.resolution.len()
+            + r.target_kind.len()
+            + r.provenance.len()
+            + r.warning_codes
+                .iter()
+                .map(|w| size_of::<String>() + w.len())
+                .sum::<usize>()
+            + r.evidence
+                .iter()
+                .map(|e| size_of_val(e) + e.kind.len() + e.file_path.len() + e.detail.len())
+                .sum::<usize>();
+        if state.reserve(bytes) {
+            out.push(r.clone());
+        }
     }
     emit(r)
 }
@@ -85,7 +135,11 @@ fn replayable(f: &File) -> bool {
 }
 
 fn supported(f: &File) -> bool {
-    !f.skip && matches!(f.language.as_str(), "Go" | "Rust")
+    !f.skip && supports_language(&f.language)
+}
+
+pub(crate) fn supports_language(language: &str) -> bool {
+    matches!(language, "Go" | "Rust")
 }
 
 fn field(h: &mut Sha256, value: &[u8]) {
@@ -100,6 +154,9 @@ fn field(h: &mut Sha256, value: &[u8]) {
 #[derive(Default)]
 struct Environment {
     names: HashMap<String, Sha256>,
+    // client.Run() can resolve through a package variable initialized by
+    // Make(). The caller need not contain the spelling Make.
+    initializers: HashMap<String, BTreeSet<String>>,
     shared: Sha256,
     packages: BTreeSet<(String, String)>,
 }
@@ -132,22 +189,30 @@ impl Environment {
                 field(&mut h, text.as_bytes());
             }
 
-            h.update(s.start_line.to_le_bytes());
-            h.update(s.declaration_line.to_le_bytes());
             h.update([s.local as u8, s.bodyless as u8]);
             if !matches!(s.kind.as_str(), "function" | "method") {
                 if let Some(body) = f.content.get(s.source_start_byte..s.source_end_byte) {
                     field(&mut h, body);
+                    if f.language == "Go" && s.kind == "variable" {
+                        self.initializers
+                            .entry(s.name.clone())
+                            .or_default()
+                            .extend(lookup_names_for_source(body, &[]));
+                    }
                 }
             }
-            let digest = h.finalize();
-            declarations.update(digest);
-            self.names.entry(s.name.clone()).or_default().update(digest);
             if s.kind != "function" {
                 // A change to an embedded type, method set, field or type
                 // alias can affect dispatch via an inferred receiver.
-                self.shared.update(digest);
+                self.shared.update(h.clone().finalize());
             }
+            // Location can break ties in a named lookup. Moving a method
+            // down one line does not change every file's receiver universe.
+            h.update(s.start_line.to_le_bytes());
+            h.update(s.declaration_line.to_le_bytes());
+            let digest = h.finalize();
+            declarations.update(digest);
+            self.names.entry(s.name.clone()).or_default().update(digest);
             if s.source_start_byte >= end
                 && s.source_end_byte <= f.content.len()
                 && s.source_end_byte > s.source_start_byte
@@ -242,6 +307,20 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         .map(|(name, h)| (name, h.finalize()))
         .collect();
 
+    // Include negative initializer lookups. Hash each dependency set
+    // once, then attach it to every lookup of the variable.
+    let indirect: HashMap<_, _> = env
+        .initializers
+        .into_iter()
+        .map(|(name, refs)| {
+            let mut h = Sha256::new();
+            for word in refs {
+                field(&mut h, word.as_bytes());
+                field(&mut h, names.get(&word).map_or(&[][..], |d| &d[..]));
+            }
+            (name, h.finalize())
+        })
+        .collect();
     let mut inputs = Vec::with_capacity(declarations.len());
     for (f, declarations) in inv.files.iter().filter(|f| replayable(f)).zip(declarations) {
         // Over-approximate candidates with the scanner's identifier alphabet.
@@ -254,10 +333,9 @@ pub(crate) fn prepare(inv: &Inventory, mut context: Sha256) -> Plan {
         let mut h = env.shared.clone();
         for word in words.iter() {
             field(&mut h, word.as_bytes());
-            if let Some(bucket) = names.get(word) {
-                field(&mut h, bucket);
-            } else {
-                field(&mut h, &[]);
+            field(&mut h, names.get(word).map_or(&[][..], |d| &d[..]));
+            if f.language == "Go" {
+                field(&mut h, indirect.get(word).map_or(&[][..], |d| &d[..]));
             }
         }
         let lookups = h.finalize().into();
@@ -286,6 +364,7 @@ impl Plan {
             context,
             fallback,
         } = self;
+        let remaining = Arc::new(AtomicUsize::new(192 << 20));
         for (f, input) in inv.files.iter_mut().filter(|f| replayable(f)).zip(inputs) {
             let Some(Inputs {
                 words,
@@ -293,26 +372,32 @@ impl Plan {
                 lookups,
             }) = input
             else {
-                f.resolution
+                let old = f
+                    .resolution
                     .as_mut()
-                    .expect("replay requires a validated fragment")
-                    .reused = true;
+                    .expect("replay requires a validated fragment");
+                old.reused = true;
+                old.remaining = remaining.clone();
                 continue;
             };
-            f.resolution = Some(Box::new(Resolution {
+            let mut state = Box::new(Resolution {
                 words,
                 handled_routes: Default::default(),
                 exclusions: f.call_exclusions.clone(),
                 package: Default::default(),
                 dispatch: Default::default(),
                 routes: Default::default(),
-                sketches: crate::similarity::sketches(f),
+                sketches: Vec::new(),
+                remaining: remaining.clone(),
+                overflow: AtomicBool::new(false),
                 declarations,
                 lookups,
                 context,
                 passes: Default::default(),
                 reused: false,
-            }));
+            });
+            crate::similarity::capture_sketches(f, &mut state);
+            f.resolution = Some(state);
         }
         Summary {
             files_resolved: 0,
@@ -360,5 +445,116 @@ pub(crate) fn check_routes(inv: &mut Inventory, handled: &std::collections::Hash
                 state.handled_routes = digest;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Symbol;
+
+    fn fixture() -> Inventory {
+        let mut inv = Inventory::default();
+        inv.files.push(File {
+            path: "app.go".into(),
+            language: "Go".into(),
+            content: b"package app\n".to_vec(),
+            ..Default::default()
+        });
+        prepare(&inv, Sha256::new()).apply(&mut inv);
+        inv.files[0].cached = true;
+        inv
+    }
+
+    #[test]
+    fn changed_route_masks_discard_all_replay_passes() {
+        let mut inv = fixture();
+        let registration = std::collections::HashSet::from(["GET /items".to_owned()]);
+        check_routes(&mut inv, &registration);
+        for pass in 0..4 {
+            rows(&inv.files[0], pass)
+                .unwrap()
+                .1
+                .push(Relation::default());
+        }
+        prepare(&inv, Sha256::new()).apply(&mut inv);
+        check_routes(&mut inv, &registration);
+        assert!(reused(&inv.files[0]));
+        check_routes(&mut inv, &Default::default());
+        assert!(!reused(&inv.files[0]));
+        for pass in 0..4 {
+            assert!(rows(&inv.files[0], pass).unwrap().1.is_empty());
+        }
+    }
+
+    #[test]
+    fn shared_receiver_inputs_ignore_positions_but_include_embedding_and_methods() {
+        let digest = |source: &str, method: &str, line: usize| {
+            let file = File {
+                path: "types.go".into(),
+                language: "Go".into(),
+                content: source.as_bytes().to_vec(),
+                symbols: vec![
+                    Symbol {
+                        kind: "type".into(),
+                        name: "Client".into(),
+                        source_end_byte: source.len(),
+                        start_line: line,
+                        ..Default::default()
+                    },
+                    Symbol {
+                        kind: "method".into(),
+                        name: "Run".into(),
+                        signature: method.into(),
+                        start_line: line + 1,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            };
+            let mut env = Environment::default();
+            env.declare(&file);
+            env.shared.finalize()
+        };
+        let base = digest("type Client struct{ A }", "Run()", 1);
+        assert_eq!(base, digest("type Client struct{ A }", "Run()", 2));
+        assert_ne!(base, digest("type Client struct{ B }", "Run()", 1));
+        assert_ne!(base, digest("type Client struct{ A }", "Run(int)", 1));
+    }
+
+    #[test]
+    fn exhausted_capture_keeps_streaming_but_never_publishes_a_prefix() {
+        let inv = fixture();
+        let f = &inv.files[0];
+        let state = f.resolution.as_ref().unwrap();
+        let mut output = Vec::new();
+        let mut slot = rows(f, 0);
+        capture(&mut slot, &mut |r| output.push(r), Relation::default());
+        state.remaining.store(0, Relaxed);
+        capture(&mut slot, &mut |r| output.push(r), Relation::default());
+        assert_eq!(output.len(), 2);
+        assert_eq!(slot.unwrap().1.len(), 1);
+        assert!(state.overflowed());
+    }
+
+    #[test]
+    fn rejected_fragments_force_resolution() {
+        let mut inv = fixture();
+        let file = &mut inv.files[0];
+        let size = file.content.len();
+        let state = file.resolution.as_mut().unwrap();
+        let encode = |s: &Resolution| serde_json::to_vec(s).unwrap();
+        assert!(decode(&encode(state), size).is_some());
+        state.exclusions.push(0..size + 1);
+        assert!(decode(&encode(state), size).is_none());
+        state.exclusions.clear();
+        state.sketches.push(("id".into(), vec![0; 63]));
+        file.resolution = decode(&encode(state), size);
+        assert!(
+            prepare(&inv, Sha256::new())
+                .apply(&mut inv)
+                .resolution_fallback
+        );
+        assert!(!reused(&inv.files[0]));
     }
 }
