@@ -37,10 +37,12 @@ pub(in crate::edges::full_calls) fn visible(
 pub(in crate::edges::full_calls) fn shadows(
     from: &Symbol,
     block: &str,
-    // The file byte where `block` starts, and the syntax-tree bindings
-    // visible in it (see `visible`).
+    // The file byte where `block` starts, the syntax-tree bindings visible
+    // in it (see `visible`), and the start byte of the innermost class
+    // declaring the function, if any.
     offset: usize,
     bindings: &[&Binding],
+    class: Option<usize>,
     methods: &Types,
     properties: &Types,
     names_type: impl Fn(&str) -> bool,
@@ -75,20 +77,17 @@ pub(in crate::edges::full_calls) fn shadows(
             });
         }
     };
-    // A class property, own or inherited, covers the whole body; anything
-    // the body binds itself is recorded later and takes precedence.
-    for (name, (ty, _)) in properties {
-        add(name, ty, 0..len, Source::Property);
-    }
     // The function's parameters, as its signature spells them, cover the
     // whole body, with or without a tree.
     let params = signature::kotlin_parameters(signature::parameter_list(&from.signature));
-    for &(_, name, ty) in &params {
-        add(name, ty, 0..len, Source::Parameter);
-    }
+    // A binding declared outside the class around the function, captured
+    // by a local class, ranks below that class's members: Kotlin reads the
+    // function's own scopes, then the class, then the enclosing function.
+    let outside = |b: &Binding| class.is_some_and(|c| b.at < c);
     // The innermost binding of `name` visible at file byte `at`: the latest
-    // declared of those whose tree scope contains it.
-    let innermost = |name: &str, at: usize, functions: bool| {
+    // declared of those whose tree scope contains it, inside the class or
+    // (`captured`) outside it.
+    let innermost = |name: &str, at: usize, functions: bool, captured: bool| {
         bindings
             .iter()
             .filter(|b| {
@@ -96,26 +95,29 @@ pub(in crate::edges::full_calls) fn shadows(
                     && b.scope.0 <= at
                     && at < b.scope.1
                     && (functions || b.kind != Kind::LocalFunction)
+                    && outside(b) == captured
             })
             .max_by_key(|b| (b.scope.0, b.at))
     };
+    let typed = |b: &Binding| match (&b.ty, &b.init) {
+        (Some(ty), _) => scoped(ty, b.at),
+        (None, Init::Constructor(n)) => n.clone(),
+        _ => String::new(),
+    };
     // A bare name is the innermost value of that name visible here (its
     // annotation or the class it constructs, else unknown), then a
-    // parameter, then a class property; with none of these it names the
-    // object of that name.
+    // parameter, then a class property, then a value captured from outside
+    // the class; with none of these it names the object of that name.
     let value = |name: &str, at: usize| -> Option<String> {
-        if let Some(b) = innermost(name, at, false) {
-            return Some(match (&b.ty, &b.init) {
-                (Some(ty), _) => scoped(ty, b.at),
-                (None, Init::Constructor(n)) => n.clone(),
-                _ => String::new(),
-            });
+        if let Some(b) = innermost(name, at, false, false) {
+            return Some(typed(b));
         }
         params
             .iter()
             .find(|p| p.1 == name)
             .map(|p| p.2.to_owned())
             .or_else(|| properties.get(name).map(|(t, _)| t.clone()))
+            .or_else(|| innermost(name, at, false, true).map(|b| typed(b)))
     };
     // The type of a local under the fail-safe rule, read from its own
     // declaration in the syntax tree: its annotation; the class a
@@ -138,7 +140,9 @@ pub(in crate::edges::full_calls) fn shadows(
             Init::Call {
                 receiver: None,
                 name,
-            } => match innermost(name, b.at, true) {
+            } => match innermost(name, b.at, true, false)
+                .or_else(|| innermost(name, b.at, true, true))
+            {
                 // A local function: its declared return type, read where
                 // the function is declared, or unknown.
                 Some(f) if f.kind == Kind::LocalFunction => {
@@ -163,19 +167,19 @@ pub(in crate::edges::full_calls) fn shadows(
             Init::None | Init::Unknown => String::new(),
         }
     };
-    for b in bindings {
+    let shadow = |b: &Binding| -> Option<(String, std::ops::Range<usize>, Source)> {
         let range = b.scope.0.max(offset).saturating_sub(offset)
             ..b.scope.1.min(offset + len).saturating_sub(offset);
-        match b.kind {
-            Kind::Parameter => {
-                let ty =
-                    b.ty.as_deref()
-                        .map_or_else(String::new, |t| scoped(t, b.at));
-                add(&b.name, &ty, range, Source::Parameter)
-            }
+        let annotated = || {
+            b.ty.as_deref()
+                .map_or_else(String::new, |t| scoped(t, b.at))
+        };
+        Some(match b.kind {
+            Kind::Parameter => (annotated(), range, Source::Parameter),
             Kind::Local | Kind::Subject => {
                 let ty = local_type(b);
-                add(&b.name, &ty, range, provenance(&ty));
+                let source = provenance(&ty);
+                (ty, range, source)
             }
             // The callback a trailing lambda is passed to can type its
             // parameter.
@@ -183,17 +187,34 @@ pub(in crate::edges::full_calls) fn shadows(
                 let inferred = methods
                     .get(b.name.as_str())
                     .filter(|(_, s)| matches!(s, Source::Local))
-                    .map_or("", |(t, _)| t.as_str());
-                add(&b.name, inferred, range, Source::Local);
+                    .map_or_else(String::new, |(t, _)| t.clone());
+                (inferred, range, Source::Local)
             }
             Kind::Destructured | Kind::Lambda | Kind::Loop | Kind::Catch => {
-                let ty =
-                    b.ty.as_deref()
-                        .map_or_else(String::new, |t| scoped(t, b.at));
-                add(&b.name, &ty, range, Source::Local)
+                (annotated(), range, Source::Local)
             }
             // A local function is called, never a receiver.
-            Kind::LocalFunction => {}
+            Kind::LocalFunction => return None,
+        })
+    };
+    // Installed in Kotlin's order, the later taking precedence where both
+    // cover a byte: bindings captured from outside the class, the class's
+    // properties (own or inherited, over the whole body), the signature's
+    // parameters, then what the function itself binds.
+    for b in bindings.iter().filter(|b| outside(b)) {
+        if let Some((ty, range, source)) = shadow(b) {
+            add(&b.name, &ty, range, source);
+        }
+    }
+    for (name, (ty, _)) in properties {
+        add(name, ty, 0..len, Source::Property);
+    }
+    for &(_, name, ty) in &params {
+        add(name, ty, 0..len, Source::Parameter);
+    }
+    for b in bindings.iter().filter(|b| !outside(b)) {
+        if let Some((ty, range, source)) = shadow(b) {
+            add(&b.name, &ty, range, source);
         }
     }
     for entries in out.values_mut() {

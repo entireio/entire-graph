@@ -600,11 +600,16 @@ impl<'a> Calls<'a> {
                     None => ty.to_owned(),
                 }
             };
+            // The class around the function, found by the tree.
+            let class = self.kotlin_facts(idx, from).and_then(|(f, at)| {
+                crate::syntax::kotlin_members::enclosing_class(&f.members, at).map(|c| c.range.0)
+            });
             vars.shadows = kotlin::shadows(
                 from,
                 &stripped,
                 offset,
                 &bindings,
+                class,
                 &vars.methods,
                 &vars.properties,
                 names_type,

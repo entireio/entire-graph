@@ -483,6 +483,8 @@ impl Calls<'_> {
                         &masked,
                         offset,
                         &visible,
+                        // Only whether a site is shadowed matters here.
+                        None,
                         &Default::default(),
                         &Default::default(),
                         |name| bound.contains(&name),

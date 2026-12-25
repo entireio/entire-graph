@@ -280,6 +280,7 @@ fn an_unclosed_loop_header_before_a_multibyte_end_binds_nothing() {
         block,
         0,
         &visible,
+        None,
         &Default::default(),
         &Default::default(),
         |_| true,
@@ -1136,7 +1137,15 @@ fun <T : Third> local() {
 }
 fun lambdas(xs: List<Fallback>) {
     xs.forEach { Fallback: Fallback ->
-        fun <Fallback : Other> nested() = Fallback.icon()
+        fun <Fallback : Other> nestedInLambda() = Fallback.icon()
+    }
+}
+fun outerClass(Fallback: Other) {
+    class P(val Fallback: Third) {
+        fun p() = Fallback.icon()
+    }
+    class R {
+        fun r() = Fallback.icon()
     }
 }
 ";
@@ -1149,11 +1158,15 @@ fun lambdas(xs: List<Fallback>) {
     };
     // The captured parameter is of the object's type where it is declared;
     // the nested function's type parameter of that name does not rebind it.
-    let nested = from(&all, "nested")
-        .into_iter()
-        .filter(|r| r.starts_with("CALLS ") && r.contains(".icon"))
-        .collect::<Vec<_>>();
-    assert_eq!(nested, ["CALLS nested -> Fallback.icon"]);
+    assert_eq!(icons("nested"), ["CALLS nested -> Fallback.icon"]);
+    assert_eq!(
+        icons("nestedInLambda"),
+        ["CALLS nestedInLambda -> Fallback.icon"]
+    );
+    // In a local class, the class's own property outranks the enclosing
+    // function's parameter; without one, the captured parameter decides.
+    assert_eq!(icons("P.p"), ["CALLS P.p -> Third.icon"]);
+    assert_eq!(icons("R.r"), ["CALLS R.r -> Other.icon"]);
     // A captured local typed by the outer type parameter keeps its bound.
     assert_eq!(icons("inner"), ["CALLS inner -> Third.icon"]);
 }

@@ -845,6 +845,15 @@ pub(crate) fn declaration<'m>(
     })
 }
 
+/// The innermost class or object declaration whose syntax node contains
+/// byte `at`.
+pub(crate) fn enclosing_class(members: &[Member], at: usize) -> Option<&Member> {
+    members
+        .iter()
+        .filter(|m| m.class_decl && m.range.0 <= at && at < m.range.1)
+        .max_by_key(|m| m.range.0)
+}
+
 /// The type parameters visible at byte `at`, by name with their bound
 /// (empty when unbounded), the innermost declaration first: read from the
 /// declarations whose syntax nodes contain `at`, from the innermost out. A
