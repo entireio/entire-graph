@@ -1201,6 +1201,12 @@ func readName(text string) (string, bool) {
 		if open < 0 {
 			return "", false
 		}
+		// A grouping parenthesis, (process.env.DB_PASSWORD), holds the read:
+		// nothing that could be a callee precedes it.
+		if head := strings.TrimRight(text[:open], " \t\r\n"); head == "" ||
+			!(isAlnum(head[len(head)-1]) || strings.IndexByte("_$)]", head[len(head)-1]) >= 0 || head[len(head)-1] >= utf8.RuneSelf) {
+			return readName(text[open+1 : len(text)-1])
+		}
 		if reads, _ := readerCall(text[:open+1]); !reads {
 			return "", false
 		}
@@ -1326,10 +1332,11 @@ func readAhead(text string, next int) (string, bool) {
 		for k < len(window) && (isAlnum(window[k]) || strings.IndexByte("_$.", window[k]) >= 0 || window[k] >= utf8.RuneSelf) {
 			k++
 		}
-		if k == 0 {
+		if k == 0 && window[0] != '(' {
 			return "", false
 		}
 		operand := window[:k]
+		// A call or subscript after the name, or a grouping parenthesis.
 		if k < len(window) && (window[k] == '(' || window[k] == '[') {
 			closeAt, depth := -1, 0
 			for at := k; at < len(window) && closeAt < 0; at++ {
