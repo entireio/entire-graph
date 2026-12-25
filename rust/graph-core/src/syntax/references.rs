@@ -475,6 +475,24 @@ struct CljScope {
     depth: usize,
 }
 
+/// A scope inside `parent`. The chain stops growing at `CLJ_SCOPE_DEPTH`:
+/// past it every name reads as local, so the chain, and the recursion that
+/// frees it, stay bounded however long a binding vector or deep a nesting.
+fn clj_push(
+    parent: Option<std::rc::Rc<CljScope>>,
+    names: Vec<String>,
+) -> Option<std::rc::Rc<CljScope>> {
+    let depth = parent.as_ref().map_or(0, |s| s.depth + 1);
+    if depth > CLJ_SCOPE_DEPTH {
+        return parent;
+    }
+    Some(std::rc::Rc::new(CljScope {
+        names,
+        parent,
+        depth,
+    }))
+}
+
 fn clj_in_scope(mut scope: Option<&CljScope>, name: &str) -> bool {
     while let Some(s) = scope {
         if s.depth >= CLJ_SCOPE_DEPTH || s.names.iter().any(|n| n == name) {
@@ -540,6 +558,7 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
         // A binding vector walked pair by pair, each part with its own scope.
         let mut sequential: Vec<(Node, Option<Rc<CljScope>>)> = Vec::new();
         let mut skip = None;
+        let mut body = None;
         if n.ty() == b"list_lit" {
             let values = clj_values(n);
             let head = values
@@ -596,15 +615,11 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
                             clj_pattern(pair[0], src, &mut bound);
                             sequential.push((pair[0], earlier.clone()));
                             if !bound.is_empty() {
-                                let depth = earlier.as_ref().map_or(0, |s| s.depth + 1);
-                                earlier = Some(Rc::new(CljScope {
-                                    names: bound.clone(),
-                                    parent: earlier,
-                                    depth,
-                                }));
+                                earlier = clj_push(earlier, bound);
                             }
-                            names.extend(bound);
                         }
+                        // The body sees every binding, through the same chain.
+                        body = Some(earlier);
                         skip = Some(bindings.id);
                     }
                 }
@@ -631,15 +646,12 @@ pub(super) fn clj_local_heads(root: Node, src: &[u8]) -> Vec<std::ops::Range<usi
                 None => {}
             }
         }
-        let inner = if names.is_empty() {
+        let inner = if let Some(body) = body {
+            body
+        } else if names.is_empty() {
             scope
         } else {
-            let depth = scope.as_ref().map_or(0, |s| s.depth + 1);
-            Some(Rc::new(CljScope {
-                names,
-                parent: scope,
-                depth,
-            }))
+            clj_push(scope, names)
         };
         for child in n.children().into_iter().rev() {
             if Some(child.id) == skip {
@@ -1111,21 +1123,29 @@ fn r_shadowed(
                 .any(|p| p.text(src) == name)
         });
         let assigned = locals.entry(n.start()).or_insert_with(|| {
+            // Assignments in the body, not in a nested function, which has
+            // its own locals; a nested `<<-` still assigns out here.
             let mut names = HashSet::new();
             if let Some(body) = n.field(b"body") {
-                preorder(body, |x| {
+                let mut stack = vec![(body, false)];
+                while let Some((x, nested)) = stack.pop() {
                     if x.ty() == b"binary_operator" {
                         let target = match x.field(b"operator").map(|o| o.text(src)) {
-                            Some(b"<-" | b"=" | b"<<-") => x.field(b"lhs"),
-                            Some(b"->" | b"->>") => x.field(b"rhs"),
+                            Some(b"<-" | b"=") if !nested => x.field(b"lhs"),
+                            Some(b"->") if !nested => x.field(b"rhs"),
+                            Some(b"<<-") => x.field(b"lhs"),
+                            Some(b"->>") => x.field(b"rhs"),
                             _ => None,
                         };
                         if let Some(t) = target.filter(|t| t.ty() == b"identifier") {
                             names.insert(t.text(src).to_vec());
                         }
                     }
-                    true
-                });
+                    let nested = nested || x.ty() == b"function_definition";
+                    if stack.len() < LIMIT as usize {
+                        stack.extend(x.children().into_iter().map(|c| (c, nested)));
+                    }
+                }
             }
             names
         });

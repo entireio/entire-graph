@@ -332,10 +332,26 @@ impl<'a> Project<'a> {
                 names(q).as_deref() == Some(module)
             };
             if admitted {
-                candidates.push(s);
+                let scoped = q.is_empty() || constructing && q == union;
+                candidates.push((s, module, scoped));
             }
         }
-        let target = super::references::unique(candidates.into_iter())?;
+        // A name in scope through several opens is the last one opened's. A
+        // name both an open and an enclosing module declare, or two
+        // enclosing modules, decides nothing.
+        let rank = |module: &str| opened.iter().position(|o| o == module);
+        let scoped: Vec<_> = candidates.iter().filter(|c| c.2).collect();
+        let target = if scoped.len() > 1 && scoped.iter().all(|c| rank(c.1).is_some()) {
+            let first = scoped.iter().filter_map(|c| rank(c.1)).min()?;
+            super::references::unique(
+                scoped
+                    .iter()
+                    .filter(|c| rank(c.1) == Some(first))
+                    .map(|c| c.0),
+            )?
+        } else {
+            super::references::unique(candidates.iter().map(|c| c.0))?
+        };
         let from = if constructing {
             super::references::caller(file, r.offset)?
         } else {

@@ -1149,6 +1149,55 @@ mod tests {
     }
 
     #[test]
+    fn clojure_long_binding_vectors_keep_a_bounded_scope_chain() {
+        // 200k pairs: the chain stops at the depth limit, and beyond it a
+        // name reads as local, so no call resolves and nothing overflows.
+        let pairs = "a 1\n".repeat(200_000);
+        let source =
+            format!("(ns x)\n(defn helper [] 1)\n(defn run [] (let [{pairs}] (helper)))\n");
+        let rows = both("Clojure", &[("src/x.clj", &source)]);
+        assert!(!has(&rows, "run CALLS helper"), "{rows:?}");
+    }
+
+    #[test]
+    fn r_nested_function_locals_do_not_hide_the_outer_new() {
+        let files = [
+            ("R/classes.R", "setClass(\"Circle\", representation(r = \"numeric\"))\n"),
+            ("R/run.R", "source(\"R/classes.R\")\nmake <- function() {\n  nested <- function() { new <- function(...) NULL }\n  new(\"Circle\")\n}\nsuper_assigned <- function() {\n  inner <- function() { new <<- function(...) NULL }\n  new(\"Circle\")\n}\n"),
+        ];
+        let rows = detailed("R", &files, "CONSTRUCTS");
+        assert_eq!(
+            rows,
+            ["make@R/run.R -> Circle@R/classes.R import_resolved 0.88 module"]
+        );
+    }
+
+    #[test]
+    fn fsharp_the_last_open_wins_for_an_unqualified_case() {
+        let files = [
+            (
+                "A.fs",
+                "namespace A\nmodule Shapes =\n    type K =\n        | Circle of int\n",
+            ),
+            (
+                "B.fs",
+                "namespace B\nmodule Shapes =\n    type T =\n        | Circle of int\n",
+            ),
+            (
+                "Use.fs",
+                "module Use\nopen A.Shapes\nopen B.Shapes\nlet make () = Circle 1\n",
+            ),
+            (
+                "Mixed.fs",
+                "namespace A\nmodule Mixed =\n    open B.Shapes\n    let clash () = Circle 2\n",
+            ),
+        ];
+        let rows = edges("F#", false, &files);
+        assert!(has(&rows, "make CONSTRUCTS T.Circle"), "{rows:?}");
+        assert!(!has(&rows, "make CONSTRUCTS K.Circle"), "{rows:?}");
+    }
+
+    #[test]
     fn clojure_long_and_wide_prefix_lists_stay_linear() {
         // A prefix longer than any namespace name, followed by many short
         // siblings, reads nothing; many short siblings stop at the cap.
