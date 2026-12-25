@@ -74,8 +74,15 @@ jobs:
         shell: bash
         run: |
           python3 -I action/testdata/mock_github.py --state "$RUNNER_TEMP/mock-state.json" --url-file "$RUNNER_TEMP/mock-url" --token fixture-token &
-          for _ in $(seq 50); do [[ -s "$RUNNER_TEMP/mock-url" ]] && break; sleep 0.1; done
-          echo "url=$(cat "$RUNNER_TEMP/mock-url")" >> "$GITHUB_OUTPUT"
+          # A cold Python start on a macOS runner can take several seconds.
+          for _ in $(seq 600); do [[ -s "$RUNNER_TEMP/mock-url" ]] && break; sleep 0.1; done
+          if [[ ! -s "$RUNNER_TEMP/mock-url" ]]; then
+            echo "::error::the mock GitHub API did not start within 60 seconds"
+            exit 1
+          fi
+          url=$(cat "$RUNNER_TEMP/mock-url")
+          curl -fsS -o /dev/null -H "Authorization: Bearer fixture-token" "$url/repos/o/r/issues/7/comments"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
 
       - name: "Push 1: above the threshold"
         id: push1

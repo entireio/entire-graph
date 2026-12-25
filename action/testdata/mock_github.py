@@ -11,6 +11,7 @@ writes its URL to --url-file.
 
 import argparse
 import json
+import os
 import re
 import threading
 import urllib.parse
@@ -110,8 +111,11 @@ def main():
     state = State(args.token, args.state)
     state.save()
     server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
-    with open(args.url_file, "w", encoding="utf-8") as handle:
+    # Write then rename, so a reader never sees a partial URL.
+    partial = args.url_file + ".partial"
+    with open(partial, "w", encoding="utf-8") as handle:
         handle.write(f"http://127.0.0.1:{server.server_address[1]}")
+    os.replace(partial, args.url_file)
     server.serve_forever()
 
 
