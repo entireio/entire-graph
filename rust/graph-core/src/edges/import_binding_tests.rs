@@ -1583,3 +1583,80 @@ fn java_explicit_static_import_reaches_only_its_class() {
         ["CALLS src/app/App.java:App.go -> src/p/Tools.java:Tools.run"]
     );
 }
+
+#[test]
+fn java_static_imports_reach_only_static_methods() {
+    let rows = graph(&[
+        (
+            "src/p/One.java",
+            "package p;\n\npublic class One {\n    public int run() {\n        return 1;\n    }\n}\n",
+        ),
+        (
+            "src/p/Two.java",
+            "package p;\n\npublic class Two {\n    public static int run() {\n        return 2;\n    }\n}\n",
+        ),
+        (
+            "src/p/Base.java",
+            "package p;\n\npublic class Base {\n    public static int helper() {\n        return 3;\n    }\n    public int inst() {\n        return 4;\n    }\n}\n",
+        ),
+        ("src/p/Kid.java", "package p;\n\npublic class Kid extends Base {\n}\n"),
+        (
+            "src/p/Shapes.java",
+            "package p;\n\npublic interface Shapes {\n    static int create() {\n        return 5;\n    }\n}\n",
+        ),
+        // Two star imports: only Two.run is static.
+        (
+            "src/app/Stars.java",
+            "package app;\n\nimport static p.One.*;\nimport static p.Two.*;\n\npublic class Stars {\n    public int go() {\n        return run();\n    }\n}\n",
+        ),
+        // A static inherited from a base, but not an instance method.
+        (
+            "src/app/Inherit.java",
+            "package app;\n\nimport static p.Kid.helper;\nimport static p.Kid.inst;\n\npublic class Inherit {\n    public int go() {\n        return helper();\n    }\n    public int no() {\n        return inst();\n    }\n}\n",
+        ),
+        // An interface's static method.
+        (
+            "src/app/Iface.java",
+            "package app;\n\nimport static p.Shapes.create;\n\npublic class Iface {\n    public int go() {\n        return create();\n    }\n}\n",
+        ),
+        // An explicit import naming an instance method links nothing.
+        (
+            "src/app/Instance.java",
+            "package app;\n\nimport static p.One.run;\n\npublic class Instance {\n    public int go() {\n        return run();\n    }\n}\n",
+        ),
+        // Control: an explicit import of a static method.
+        (
+            "src/app/Control.java",
+            "package app;\n\nimport static p.Two.run;\n\npublic class Control {\n    public int go() {\n        return run();\n    }\n}\n",
+        ),
+    ]);
+    for (from, to) in [
+        ("src/app/Stars.java:Stars.go", "src/p/Two.java:Two.run"),
+        (
+            "src/app/Inherit.java:Inherit.go",
+            "src/p/Base.java:Base.helper",
+        ),
+        (
+            "src/app/Iface.java:Iface.go",
+            "src/p/Shapes.java:Shapes.create",
+        ),
+        ("src/app/Control.java:Control.go", "src/p/Two.java:Two.run"),
+    ] {
+        assert_eq!(
+            calls(&rows, from),
+            [format!("CALLS {from} -> {to}")],
+            "{from}"
+        );
+    }
+    for from in [
+        "src/app/Instance.java:Instance.go",
+        "src/app/Inherit.java:Inherit.no",
+    ] {
+        assert!(
+            calls(&rows, from)
+                .iter()
+                .all(|r| r.ends_with("-> external")),
+            "{from}: {rows:#?}"
+        );
+    }
+}

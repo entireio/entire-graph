@@ -59,3 +59,33 @@ pub fn top() {
 		}
 	}
 }
+
+// A Java static import, explicit or on demand, reaches only methods whose
+// modifiers declare them static (trail #3460).
+func TestJavaStaticImportsReachOnlyStaticMethodsEndToEnd(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "src/p/One.java", "package p;\n\npublic class One {\n    public int run() {\n        return 1;\n    }\n}\n")
+	writeFile(t, repo, "src/p/Two.java", "package p;\n\npublic class Two {\n    public static int run() {\n        return 2;\n    }\n}\n")
+	writeFile(t, repo, "src/app/Stars.java", "package app;\n\nimport static p.One.*;\nimport static p.Two.*;\n\npublic class Stars {\n    public int go() {\n        return run();\n    }\n}\n")
+	writeFile(t, repo, "src/app/Instance.java", "package app;\n\nimport static p.One.run;\n\npublic class Instance {\n    public int go() {\n        return run();\n    }\n}\n")
+
+	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets := func(caller string) []string {
+		var out []string
+		for _, r := range snapshot.Relations {
+			if r.Type == "CALLS" && strings.HasSuffix(r.FromID, caller) && !strings.HasPrefix(r.ToID, "external:") {
+				out = append(out, r.ToID)
+			}
+		}
+		return out
+	}
+	if got := targets("src/app/Stars.java:method:Stars.go"); len(got) != 1 || !strings.HasSuffix(got[0], "src/p/Two.java:method:Two.run") {
+		t.Errorf("Stars.go: want only Two.run, got %v", got)
+	}
+	if got := targets("src/app/Instance.java:method:Instance.go"); len(got) != 0 {
+		t.Errorf("Instance.go: an instance method is not statically imported, got %v", got)
+	}
+}

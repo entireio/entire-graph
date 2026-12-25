@@ -341,6 +341,12 @@ impl Calls<'_> {
             }
         })
     }
+    // Whether a Java method is declared `static`, read from its modifiers
+    // in the syntax tree; false when the file cannot be parsed.
+    fn java_static(&self, member: &Symbol) -> bool {
+        self.lexical(&member.file_path)
+            .is_some_and(|scopes| scopes.java_static(member.source_start_byte))
+    }
     pub(super) fn bound_targets(
         &self,
         from: Option<&Symbol>,
@@ -539,18 +545,20 @@ impl Calls<'_> {
                     }
                 }
             }
-            // A Java static import, explicit or `X.*`, reaches only members
-            // of its class X, not of another type declared in the same file.
+            // A Java static import, explicit or `X.*`, reaches only static
+            // members of its class X, not instance methods or members of
+            // another type declared in the same file.
             let owned = |s: &Symbol| {
                 !(bound.java_on_demand || lang == "Java")
                     || is_type(s)
-                    || s.qualified_name.rsplit_once('.').is_some_and(|(owner, _)| {
-                        let owner = owner.rsplit('.').next().unwrap_or(owner);
-                        bound
-                            .raw
-                            .iter()
-                            .any(|class| class.rsplit('.').next() == Some(owner))
-                    })
+                    || self.java_static(s)
+                        && s.qualified_name.rsplit_once('.').is_some_and(|(owner, _)| {
+                            let owner = owner.rsplit('.').next().unwrap_or(owner);
+                            bound
+                                .raw
+                                .iter()
+                                .any(|class| class.rsplit('.').next() == Some(owner))
+                        })
             };
             let mut selected: Vec<_> = candidates
                 .clone()
@@ -643,7 +651,7 @@ impl Calls<'_> {
                 origins.dedup();
                 let mut inherited = candidates
                     .clone()
-                    .filter(|s| self.java_member_of(s, &supers, &origins));
+                    .filter(|s| self.java_static(s) && self.java_member_of(s, &supers, &origins));
                 if let (Some(to), None) = (inherited.next(), inherited.next()) {
                     return vec![build(
                         to,

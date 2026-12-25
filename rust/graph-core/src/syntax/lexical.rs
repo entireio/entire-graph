@@ -33,6 +33,9 @@ pub(crate) struct Scopes {
     containers: Vec<Container>,
     /// Rust: the modules the file itself declares, inline or out of line.
     top_modules: Vec<String>,
+    /// Java: each method declaration's span, and whether its modifiers
+    /// include `static`.
+    methods: Vec<(Range<usize>, bool)>,
 }
 
 impl Scopes {
@@ -60,6 +63,15 @@ impl Scopes {
             .collect();
         found.sort_by_key(|c| std::cmp::Reverse(c.span.start));
         found.into_iter()
+    }
+
+    /// Whether the innermost Java method declaration around `at` is static.
+    pub(crate) fn java_static(&self, at: usize) -> bool {
+        self.methods
+            .iter()
+            .filter(|(span, _)| span.contains(&at))
+            .min_by_key(|(span, _)| span.len())
+            .is_some_and(|(_, is_static)| *is_static)
     }
 
     /// Whether a Rust file declares module `name` at its top level.
@@ -97,6 +109,7 @@ pub(crate) fn scopes(
     };
     let mut pending = vec![(root, root.start()..root.end())];
     let csharp = file.language == "C#";
+    let java = file.language == "Java";
     while let Some((n, block)) = pending.pop() {
         let span = n.start()..n.end();
         // The span a declaration made directly in `n` is visible in. Rust
@@ -130,6 +143,9 @@ pub(crate) fn scopes(
             } else {
                 block
             }
+        } else if java {
+            java_node(n, &mut out, source);
+            block
         } else {
             rust_node(n, &mut out, &text);
             block
@@ -248,6 +264,31 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
     if ty == b"foreach_statement" {
         declare(span, n.field(b"left"));
     }
+}
+
+// A Java method declaration and whether its modifiers include `static`.
+// The modifier keywords are the `modifiers` node's unnamed tokens: its text
+// outside the named children (annotations and comments).
+fn java_node(n: Node, out: &mut Scopes, source: &str) {
+    if n.ty() != b"method_declaration" {
+        return;
+    }
+    let is_static = n
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() == b"modifiers")
+        .any(|m| {
+            let mut at = m.start();
+            let mut keywords = String::new();
+            for named in m.children() {
+                keywords.push_str(source.get(at..named.start()).unwrap_or_default());
+                keywords.push(' ');
+                at = named.end();
+            }
+            keywords.push_str(source.get(at..m.end()).unwrap_or_default());
+            keywords.split_whitespace().any(|k| k == "static")
+        });
+    out.methods.push((n.start()..n.end(), is_static));
 }
 
 // A Rust name as written, without the `r#` of a raw identifier.
@@ -369,6 +410,23 @@ mod tests {
             names[1],
             ("Outer".into(), vec!["Base".into(), "IThing".into()])
         );
+    }
+
+    #[test]
+    fn java_static_methods_come_from_their_modifiers() {
+        let src = "class A {\n    public static int s() { return 1; }\n    int i() { return 2; }\n    @Deprecated static synchronized int t() { Runnable r = new Runnable() { public void run() {} }; return 3; }\n    String doc = \"static\";\n}\ninterface I { static int u() { return 4; } default int v() { return 5; } int w(); }\n";
+        let s = scopes_of("Java", "A.java", src);
+        for (name, want) in [
+            ("s()", true),
+            ("i()", false),
+            ("t()", true),
+            ("run()", false),
+            ("u()", true),
+            ("v()", false),
+            ("w()", false),
+        ] {
+            assert_eq!(s.java_static(src.find(name).unwrap()), want, "{name}");
+        }
     }
 
     #[test]
