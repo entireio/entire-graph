@@ -34,11 +34,13 @@ pub(crate) struct Declaration {
 /// The field and property declarations of a Go, JavaScript, TypeScript,
 /// Vue, Java or C# file, and the payloads of Rust tuple structs and enum
 /// variants, each declared by the struct or enum it belongs to. None for
-/// another language or when the file does not parse within the budget.
+/// another language or when the file does not parse within the budget. The
+/// flag says the type walks ran out of their step budget, so some types
+/// were not read.
 pub(crate) fn declarations(
     file: &File,
     budget: Option<&(u64, String)>,
-) -> Option<Vec<Declaration>> {
+) -> Option<(Vec<Declaration>, bool)> {
     let lang = match file.language.as_str() {
         "Go" => Lang::Go,
         "JavaScript" | "TypeScript" | "Vue" => Lang::Js,
@@ -92,7 +94,7 @@ pub(crate) fn declarations(
         }
         stack.extend(n.children());
     }
-    Some(out)
+    Some((out, budget == 0))
 }
 
 /// The name ranges of the constants a file declares, read from the parse
@@ -507,8 +509,10 @@ mod tests {
             ..Default::default()
         };
         STEPS.with(|s| s.set(0));
-        let declared = declarations(&file, None).unwrap();
+        let (declared, exhausted) = declarations(&file, None).unwrap();
         assert!(!declared.is_empty());
+        // The nesting outruns the budget, which the caller reports.
+        assert!(exhausted);
         let _ = constants(&file, None).unwrap();
         let steps = STEPS.with(|s| s.get());
         // The declaration and constant walks visit each node once; the type
@@ -530,6 +534,7 @@ mod tests {
         let text = |r: &Range<usize>| src[r.clone()].to_string();
         let mut out: Vec<_> = declarations(&file, None)
             .unwrap()
+            .0
             .iter()
             .map(|d| {
                 (

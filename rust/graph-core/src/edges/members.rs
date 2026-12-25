@@ -328,7 +328,21 @@ impl<'p, 'a> Pass<'p, 'a> {
         let f: &'a File = self.f;
         let text = |r: &std::ops::Range<usize>| std::str::from_utf8(f.content.get(r.clone())?).ok();
         if self.fields.is_none() {
-            let fields = crate::syntax::field_types::declarations(f, self.budget);
+            let fields = crate::syntax::field_types::declarations(f, self.budget).map(
+                |(declared, exhausted)| {
+                    if exhausted {
+                        let mut d = crate::syntax::diagnostic(
+                            &f.path,
+                            "E_PARSE_DEPTH_EXCEEDED",
+                            "field type walk exceeded its budget".into(),
+                        );
+                        d.effect_on_semantic_completeness =
+                            "field types past the walk budget skipped for this file".into();
+                        self.failures.push(d);
+                    }
+                    declared
+                },
+            );
             match &fields {
                 Some(declarations) => {
                     for (i, d) in declarations.iter().enumerate() {
@@ -959,7 +973,18 @@ impl<'p, 'a> Pass<'p, 'a> {
                 id: String::new(),
                 ..s.clone()
             };
-            for name in type_names(text) {
+            // A PHP type keeps its namespace, leading backslash included,
+            // which the PHP type resolver reads.
+            let names: Vec<&str> = if self.f.language == "PHP" {
+                re!(r"\\?[A-Za-z_]\w*(?:\\[A-Za-z_]\w*)*")
+                    .find_iter(text)
+                    .map(|m| m.as_str())
+                    .filter(|n| likely_type(n.rsplit('\\').next().unwrap_or(n)))
+                    .collect()
+            } else {
+                type_names(text)
+            };
+            for name in names {
                 self.hold(s, &scope, name, from, emit);
             }
         }
@@ -1451,6 +1476,11 @@ impl<'p, 'a> Pass<'p, 'a> {
                     .rsplit(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '\\'))
                     .next()
                     .unwrap();
+                // `$owner::NAME` reads through a variable whose type is not
+                // known here: no edge.
+                if q[..q.len() - owner.len()].ends_with('$') {
+                    continue;
+                }
                 if matches!(owner, "self" | "static") {
                     self.enclosing_constant(from, name)
                 } else {

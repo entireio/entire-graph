@@ -110,6 +110,21 @@ func TestImpactFollowsLookupRules(t *testing.T) {
 			strays:  []string{"Local.m"},
 		},
 		{
+			fixture: "php-var", args: []string{"--symbol", "LIMIT"},
+			readers: []string{"R.viaClass"},
+			nobody:  []string{"R.viaVariable"},
+		},
+		{
+			fixture: "php-ns", args: []string{"--symbol", "Customer", "--file", "B/Customer.php"},
+			holders: []string{"Order"},
+			others:  []string{"Local"},
+		},
+		{
+			fixture: "php-ns", args: []string{"--symbol", "Customer", "--file", "A/Customer.php"},
+			holders: []string{"Local"},
+			others:  []string{"Order"},
+		},
+		{
 			fixture: "dart", args: []string{"--symbol", "Bean"},
 			holders: []string{"Braced", "Callback"},
 		},
