@@ -99,8 +99,14 @@ profile never silently drops a relation family.
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
   `HANDLES_ROUTE`, `HANDLES_TOOL`, and
   `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
-  (type/field/similarity/HTTP/channel/test/uses-type/override) are skipped and
-  their content scans avoided. **Speed/throughput claims belong to `fast`.**
+  (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
+  their content scans avoided. `TESTS` is limited to the Rust test-scope
+  markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
+  with only the first evidence item, of kind `test_scope` or `test_support`
+  (see [Rust tests](language-support.md#rust-tests)), so consumers can tell it
+  from production code. The header still lists `TESTS` among the skipped
+  families, since the family itself is not computed.
+  **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
   resolution and no per-file content re-read.
