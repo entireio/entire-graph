@@ -422,9 +422,15 @@ pub(crate) fn facts(
             }
             _ => {}
         }
-        // A case label opens no scope: a declaration after it stays visible
-        // to the end of the enclosing block, through later labels.
-        let end = if n.ty() == b"case_statement" {
+        // A case or statement label, an attribute or a preprocessor
+        // conditional opens no scope: a declaration under one stays visible
+        // to the end of the enclosing block, through later labels and past
+        // `#endif`.
+        let end = if matches!(
+            n.ty(),
+            b"case_statement" | b"labeled_statement" | b"attributed_statement"
+        ) || n.ty().starts_with(b"preproc_")
+        {
             parent_end
         } else {
             n.end()

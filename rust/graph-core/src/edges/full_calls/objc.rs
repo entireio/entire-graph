@@ -580,6 +580,32 @@ void keyword(Bridge *b, int x) { [b load:x]; }
     }
 
     #[test]
+    fn a_declaration_inside_a_preprocessor_conditional_outlives_it() {
+        let src = "@implementation Worker
+- (void)hit { }
+@end
+void conditional(void) {
+#if 1
+    Worker *item = nil;
+#endif
+    [item hit];
+}
+void otherwise(void) {
+#ifdef FAST
+    Worker *item = nil;
+#else
+    Worker *item = nil;
+#endif
+    [item hit];
+}
+";
+        assert_eq!(
+            calls(&[("C.m", src)]),
+            pairs(&[("conditional", "-Worker.hit"), ("otherwise", "-Worker.hit")])
+        );
+    }
+
+    #[test]
     fn a_throwing_swift_method_answers_its_trailing_error_part() {
         let swift = "import Foundation
 @objc class Bridge: NSObject {
