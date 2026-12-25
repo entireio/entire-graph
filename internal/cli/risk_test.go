@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -282,5 +283,39 @@ func TestBuildRiskReportBreaksSeverityTiesByDependentCount(t *testing.T) {
 	}
 	if got := report.Entries[0].Name; got != "WidelyUsedHelper" {
 		t.Errorf("kept %q, want WidelyUsedHelper: the dependent count no longer orders within a severity band", got)
+	}
+}
+
+// A generated-file warning labels that file's entries and is not repeated in
+// the WARNINGS block; a decoration change ranks with body changes.
+func TestRiskLabelsGeneratedFilesAndRanksDecorationChanges(t *testing.T) {
+	t.Parallel()
+	diff := sem.Result{
+		Files: []sem.FileChange{
+			{Path: "gen.pb.go", Changes: []sem.EntityChange{{Name: "Decode", Kind: "function", Type: "body_changed"}}},
+			{Path: "lib.go", Changes: []sem.EntityChange{
+				{Name: "Added", Kind: "function", Type: "added"},
+				{Name: "Tagged", Kind: "function", Type: "decoration_changed"},
+			}},
+		},
+		Warnings: []sem.ProviderWarning{{Code: sem.GeneratedFileCode, Severity: "info", FilePath: "gen.pb.go", EffectOnCompleteness: "none"}},
+	}
+	report := buildRiskReport(diff, sem.ProviderSnapshot{}, riskFlags{MaxEntities: 2}, nil, true, "")
+	got := map[string]bool{}
+	for _, entry := range report.Entries {
+		got[entry.Name] = entry.Generated
+	}
+	if want := map[string]bool{"Decode": true, "Tagged": false}; !maps.Equal(got, want) {
+		t.Fatalf("entries (name -> generated) = %v, want %v: decoration_changed must outrank an addition", got, want)
+	}
+	var out bytes.Buffer
+	if err := writeRiskText(&out, report); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "(function, generated)") {
+		t.Fatalf("text output does not label the generated entry:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "WARNINGS") || strings.Contains(out.String(), sem.GeneratedFileCode) {
+		t.Fatalf("generated-file warning repeated in the WARNINGS block:\n%s", out.String())
 	}
 }

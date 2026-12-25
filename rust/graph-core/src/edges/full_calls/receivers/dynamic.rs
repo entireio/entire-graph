@@ -59,9 +59,9 @@ fn package_file(path: &str, package: &str) -> bool {
             .rsplit('/')
             .next()
             .unwrap_or("")
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_uppercase)
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_uppercase() || crate::unicode::caseless(c))
 }
 
 pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<String, String> {

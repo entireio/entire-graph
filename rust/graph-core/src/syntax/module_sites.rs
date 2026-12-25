@@ -72,7 +72,12 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
         return None;
     }
     let mut parser = Parser::new(grammar);
-    let Some(tree) = parser.parse(&masked(lang, &f.content)) else {
+    // Parse what a cold parse parses: the identifier mask as well.
+    let mut text = masked(lang, &f.content);
+    if let Some(names) = mask::names_for(lang).filter(|_| !text.is_ascii()) {
+        mask::identifiers(text.to_mut(), names);
+    }
+    let Some(tree) = parser.parse(&text) else {
         f.failures.push(diagnostic(
             &f.path,
             "E_PARSE_TIMEOUT",

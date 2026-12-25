@@ -13,7 +13,20 @@ import (
 
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
+	"golang.org/x/text/unicode/norm"
 )
+
+// sameSpelling reports whether a name or path the caller typed spells the one
+// the snapshot records: equal under strings.EqualFold once both are in
+// Unicode Normalization Form D (canonical decomposition). `café` typed with a
+// combining accent is the same name as `café` written precomposed, and case
+// folding applies to the base letters, so `J` plus a combining caron matches
+// the precomposed lowercase `ǰ`, which has no precomposed capital. The focused
+// store keys names by the same rule (foldSymbolName in internal/sem).
+func sameSpelling(typed, recorded string) bool {
+	return typed == recorded ||
+		strings.EqualFold(norm.NFD.String(typed), norm.NFD.String(recorded))
+}
 
 // Addressing one definition
 // =========================
@@ -153,13 +166,14 @@ func matchSnapshotFilePath(candidate string, filePaths []string) (string, bool) 
 		return "", false
 	}
 	for _, path := range filePaths {
-		if strings.EqualFold(path, candidate) {
+		if sameSpelling(candidate, path) {
 			return path, true
 		}
 	}
 	matched := ""
+	suffix := strings.ToLower(norm.NFD.String("/" + candidate))
 	for _, path := range filePaths {
-		if !strings.HasSuffix(strings.ToLower(path), strings.ToLower("/"+candidate)) {
+		if !strings.HasSuffix(strings.ToLower(norm.NFD.String(path)), suffix) {
 			continue
 		}
 		if matched != "" && matched != path {
@@ -203,11 +217,11 @@ func resolveFocusSymbols(symbols []sem.SymbolRecord, ref symbolRef) []sem.Symbol
 	matches := make([]sem.SymbolRecord, 0)
 	for _, symbol := range symbols {
 		if ref.Name != "" &&
-			!strings.EqualFold(symbol.Name, ref.Name) &&
-			!strings.EqualFold(symbol.QualifiedName, ref.Name) {
+			!sameSpelling(ref.Name, symbol.Name) &&
+			!sameSpelling(ref.Name, symbol.QualifiedName) {
 			continue
 		}
-		if ref.File != "" && !strings.EqualFold(symbol.FilePath, ref.File) {
+		if ref.File != "" && !sameSpelling(ref.File, symbol.FilePath) {
 			continue
 		}
 		if ref.Kind != "" && !strings.EqualFold(symbol.Kind, ref.Kind) {
@@ -555,7 +569,9 @@ func (tier symbolMatchTier) label() string {
 // Separator style is a spelling convention, not an identity.
 func compactSymbolIdentifier(value string) string {
 	var out strings.Builder
-	for _, r := range value {
+	// Compose first: a combining accent is not a letter, and dropping it
+	// would equate `café` with `cafe`.
+	for _, r := range norm.NFC.String(value) {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			out.WriteRune(unicode.ToLower(r))
 		}
@@ -574,7 +590,7 @@ func symbolIdentifierTokens(value string) map[string]bool {
 			current.Reset()
 		}
 	}
-	runes := []rune(value)
+	runes := []rune(norm.NFC.String(value))
 	for index, r := range runes {
 		switch {
 		case unicode.IsUpper(r):
@@ -623,7 +639,7 @@ func resolveFocusSymbolsOrFuzzy(
 	}
 	var pool []scored
 	for _, symbol := range symbols {
-		if ref.File != "" && !strings.EqualFold(symbol.FilePath, ref.File) {
+		if ref.File != "" && !sameSpelling(ref.File, symbol.FilePath) {
 			continue
 		}
 		if ref.Kind != "" && !strings.EqualFold(symbol.Kind, ref.Kind) {
@@ -680,7 +696,7 @@ func resolveFocusSymbolsOrFuzzy(
 func symbolNameMatchTier(
 	candidate, want, wantCompact string, wantTokens map[string]bool,
 ) (symbolMatchTier, bool) {
-	if strings.EqualFold(candidate, want) {
+	if sameSpelling(want, candidate) {
 		return symbolMatchCaseInsensitive, true
 	}
 	candidateCompact := compactSymbolIdentifier(candidate)
