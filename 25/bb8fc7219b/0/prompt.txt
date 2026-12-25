@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bcucrjmkz</task-id>
+<tool-use-id>toolu_01ThiVFxqyGZLy7GZvnqo7G1</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-thomi-Projects-entire-graph/7a0b2df9-d067-47c1-8898-fe091a359ac7/tasks/bcucrjmkz.output</output-file>
+<status>failed</status>
+<summary>Background command "Poll CI checks for PR 546" failed with exit code 144</summary>
+</task-notification>

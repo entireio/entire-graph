@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "25bb8fc7219b",
+  "strategy": "manual-commit",
+  "branch": "codex/3582-fenced-markers",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/agentsetup/files.go",
+    "internal/agentsetup/markdown_code.go",
+    "internal/agentsetup/markdown_code_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/25/bb8fc7219b/0/metadata.json",
+      "transcript": "/25/bb8fc7219b/0/full.jsonl",
+      "compact_transcript": "/25/bb8fc7219b/0/transcript.jsonl",
+      "content_hash": "/25/bb8fc7219b/0/content_hash.txt",
+      "prompt": "/25/bb8fc7219b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 36,
+    "cache_creation_tokens": 25293,
+    "cache_read_tokens": 2704043,
+    "output_tokens": 9563,
+    "api_call_count": 18
+  },
+  "redaction": {
+    "replacements": 28,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 26,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "967f7cdef8034c64b145fb4cb5f4bb5f303b70a4"
+  ]
+}
