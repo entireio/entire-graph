@@ -786,10 +786,11 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     .and_modify(|target| *target = None)
                     .or_insert(Some(symbol));
                 // A selector value holding a template expression is unknown
-                // until rendered, so the selector matches nothing.
-                if let Some(sel) =
-                    controllers::Selector::parse(&kind, src).filter(|s| !s.templated())
-                {
+                // until rendered, so the whole selector matches nothing: its
+                // literal matchLabels alone would match too much.
+                let expression = controllers::Selector::parse(&kind, src);
+                if expression.as_ref().is_some_and(|s| s.templated()) {
+                } else if let Some(sel) = expression {
                     expressions.push((
                         symbol,
                         Namespaces::for_selector(&kind, namespace, src),

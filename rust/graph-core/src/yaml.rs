@@ -1166,6 +1166,31 @@ spec:
     }
 
     #[test]
+    fn templated_match_expression_rejects_the_whole_selector() {
+        let budget = "kind: PodDisruptionBudget\nmetadata: {name: pdb}\nspec:\n  selector:\n    matchLabels: {tier: web}\n    matchExpressions:\n      - key: app\n        operator: In\n        values: [\"{{ .Release.Name }}\"]\n";
+        let pod = "kind: Pod\nmetadata:\n  name: client\n  labels: {tier: web, app: other}\n";
+        assert!(local_dependencies(vec![
+            fixture("chart/templates/pdb.yaml", budget),
+            fixture("k8s/pod.yml", pod),
+        ])
+        .is_empty());
+        // Control: with a literal value both conditions are enforced and match.
+        assert_eq!(
+            local_dependencies(vec![
+                fixture(
+                    "k8s/pdb.yml",
+                    &budget.replace("\"{{ .Release.Name }}\"", "other")
+                ),
+                fixture("k8s/pod.yml", pod),
+            ]),
+            [(
+                "PodDisruptionBudget.pdb".to_owned(),
+                "Pod.client".to_owned()
+            )]
+        );
+    }
+
+    #[test]
     fn workflow_expressions_keep_workflow_symbols() {
         let src = "name: CI\non: push\njobs:\n  build:\n    runs-on: ${{ matrix.os }}\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./.github/actions/${{ matrix.action }}\n      - run: echo ${{ github.sha }}\n";
         let parsed = parse(".github/workflows/ci.yml", "YAML", src.as_bytes());
