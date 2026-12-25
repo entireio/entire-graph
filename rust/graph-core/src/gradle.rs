@@ -188,6 +188,8 @@ fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
     let mut task_body: Option<usize> = None;
     for (i, t) in ts.iter().enumerate() {
         let next = at(ts, i + 1);
+        // An explicit receiver may select a different project or task.
+        let unqualified = i == 0 || ts[i - 1].text != ".";
         match t.text {
             "{" => {
                 if depth == 0 {
@@ -204,7 +206,7 @@ fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
                 }
                 depth = depth.saturating_sub(1);
             }
-            "tasks" if depth == 0 && next == "." && at(ts, i + 2) == "register" => {
+            "tasks" if unqualified && depth == 0 && next == "." && at(ts, i + 2) == "register" => {
                 let mut j = i + 3;
                 if at(ts, j) == "<" {
                     // A second opening angle starts a new candidate. Never
@@ -243,7 +245,7 @@ fn script<'a>(ts: &[Token<'a>]) -> Script<'a> {
                     end: j,
                 });
             }
-            "dependsOn" if depth == 1 && task_body.is_some() => {
+            "dependsOn" if unqualified && depth == 1 && task_body.is_some() => {
                 let task = out.tasks.last().unwrap();
                 out.dependencies
                     .extend(arguments(ts, i + 1).map(|name| (t.line, task.name, name)));
@@ -595,6 +597,23 @@ tasks.register<Copy>("allReports") { dependsOn("invoice.report") }
         assert_eq!(parsed.tasks.len(), 1);
         assert_eq!(parsed.tasks[0].name, "assets");
         assert_eq!(ts[parsed.tasks[0].start].start, src.rfind("tasks").unwrap());
+    }
+
+    #[test]
+    fn explicit_receivers_do_not_belong_to_the_enclosing_task() {
+        let ts = tokens(
+            "build.gradle.kts",
+            r#"tasks.register("prepare")
+tasks.register("report") {
+    tasks.named("prepare").get().dependsOn("compileJava")
+    other?.dependsOn("foreign")
+    dependsOn("prepare")
+}
+other.tasks.register("foreign") {}"#,
+        );
+        let parsed = script(&ts);
+        assert_eq!(parsed.tasks.len(), 2);
+        assert_eq!(parsed.dependencies, [(5, "report", "prepare")]);
     }
 
     #[test]
