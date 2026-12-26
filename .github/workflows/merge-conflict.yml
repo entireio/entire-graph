@@ -21,18 +21,30 @@ name: merge-conflict
 #     read-only token. `synchronize` is left out: the push run already checks
 #     every new commit.
 #
+# Pull requests from forks are not covered. A push to a fork runs no workflow
+# in this repository, and the one trigger that could check every fork head
+# (`pull_request_target`) is blocked by the Actions event policy, which stays
+# at its default. So the job does not start for a pull request whose head is
+# in another repository: GitHub lists it as skipped, and no result is left on
+# a fork head that a later push would make stale.
+#
 # WHAT it checks: scripts/merge-conflict-check.py looks up, when the run
 # starts, the open pull requests whose head is this branch and checks the head
 # commit against the current base branch of each, or against the default
 # branch when there is none (the base a new pull request gets). Both triggers
-# run this one job with the same inputs, so they report one check name and, at
-# the same moment, the same answer. Runs for the same head commit are queued
-# one after another (the concurrency group below), so the newest run, the one
-# whose result GitHub uses for that check, is also the one that finished last
-# and saw the newest bases. Apart from a branch deletion, which leaves no head
-# to check, no event runs a skipped copy of the job, which would put a neutral
-# result beside a failure; the script's own tests live in
-# merge-conflict-script.yml for that reason.
+# run this one job with the same inputs. Runs for the same head commit are
+# queued one after another (the concurrency group below), so the run that
+# starts last also sees the newest bases.
+#
+# The push run and a `pull_request` run for the same head commit are separate
+# check runs in separate check suites: the pull request lists both, under the
+# same job name, as `(push)` and `(pull_request)`, and each keeps its own
+# result. A newer run does not replace an older one, so the two can disagree:
+# a push run that failed before the pull request was opened or retargeted
+# stays red beside a passing `pull_request` run until it is re-run or the next
+# push replaces both. Apart from a branch deletion and a pull request from a
+# fork, no event runs a skipped copy of the job; the script's own tests live
+# in merge-conflict-script.yml so that this workflow lists only this check.
 #
 # Limits:
 #
@@ -42,9 +54,7 @@ name: merge-conflict
 #     bases up again. The same holds when the base branch moves without a push
 #     to this branch;
 #   * a branch that does not contain this file gets no check until it merges
-#     the default branch;
-#   * a pull request from a fork gets no push run here; it is checked only on
-#     opening, reopening and edits while it still merges.
+#     the default branch.
 #
 # The job never builds or executes code from the branch beyond the check script
 # itself, which comes from the same commit as this file:
@@ -80,7 +90,12 @@ concurrency:
 jobs:
   merge-conflict:
     name: Merges cleanly into the base branch
-    if: ${{ !github.event.deleted }}
+    # Skip a branch deletion, which leaves no head to check, and a pull
+    # request from a fork (see the header).
+    if: >-
+      ${{ !github.event.deleted &&
+      (github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -100,7 +115,7 @@ jobs:
           # On `pull_request` the head is the pull request's head, not the
           # merge commit the run is checked out at.
           BRANCH: ${{ github.head_ref || github.ref_name }}
-          HEAD_OWNER: ${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}
+          HEAD_OWNER: ${{ github.repository_owner }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
