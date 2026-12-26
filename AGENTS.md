@@ -294,16 +294,28 @@ mise run test:focus -- ./internal/sem TestRev2FinderLanguages   # one package an
 mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run check   # fmt + vet + the Go tests CI runs + Rust tests and lints + build
 mise run compare:merge-base   # corpus records of the working tree vs its merge base with origin/main
 ```
 
-`check` runs the Go tests CI runs and no more: the plain suite (`test`), the
-one race test CI runs (`test:race:guard`, the sidecar/full-load equivalence
-guard) and the cache-encoder step without the jsonv2 experiment
-(`test:nojsonv2`). The whole suite under the race detector is the opt-in
-`mise run test:race`; it takes over 30 minutes on an 8-core machine. Run it
-when you change Go code that shares state across goroutines.
+The `check` task runs formatting, vet, builds, Rust tests and lints, script
+tests and the local Go tier. That tier covers language behavior, goldens,
+the engine boundary, the CLI command surface, corpus replay and small
+packages. The `check:full` task replaces the local selection with the full
+Go suite (`test`) and CI's two additional steps, the equivalence race guard
+(`test:race:guard`) and the cache encoder without jsonv2 (`test:nojsonv2`).
+The whole race suite (`test:race`) stays opt-in outside both gates.
+
+For changes in the CI tier, select the affected area with `mise run` and
+one of `test:search` (including exact-name sweeps), `test:repo` (repository
+access and Git), `test:cache` (including records and stores), `test:diff-risk`
+(diff, risk and comparison tooling) or `test:robustness` (resource limits,
+failure handling and the benchmark command). Use named tests for a narrower
+check. CI continues to run both tiers.
+
+When adding, renaming or removing a Go test file, update the path in
+[`scripts/go-test-tiers.txt`](scripts/go-test-tiers.txt). Every test file
+gets one row, including platform-specific files and test helpers. Run
+`mise run test:tiers` to check the assignments without running either tier.
 
 For local iteration, pass one package and one or more literal Go test names to
 `test:focus`. It compiles once, checks the roots, shows available historical CI
