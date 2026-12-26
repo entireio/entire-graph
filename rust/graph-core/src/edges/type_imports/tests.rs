@@ -3655,7 +3655,7 @@ fn zig_nested_types_resolve_from_the_innermost_scope() {
     let source = r#"const Inner = struct { // file
     fn init() Inner { return .{}; } // file.init
 };
-const A = struct {
+const A = struct { // struct A
     const Inner = struct { // A
         fn init() Inner { return .{}; } // A.init
     };
@@ -3680,6 +3680,21 @@ const E = struct {
         fn init() Inner { return .{}; } // E.init
     };
     fn other() A.Inner { return A.Inner.init(); } // E.other
+    fn mixed(x: Inner) A.Inner { _ = x; return A.Inner.init(); } // E.mixed
+};
+const F = struct {
+    test "in F" {
+        const Hidden = struct {
+            fn init() void {} // F.Hidden.init
+        };
+        Hidden.init();
+    }
+    fn use() void { Hidden.init(); } // F.use
+};
+const G = struct {
+    const Hidden = struct {
+        fn init() void {} // G.Hidden.init
+    };
 };
 fn local() void { // local
     const Box = struct { // local.Box
@@ -3796,17 +3811,27 @@ fn outside() void { // outside
     for (init, ty) in [("file.init", "file"), ("A.init", "A"), ("B.init", "B")] {
         assert_eq!(of(init), sorted(typed(ty).to_vec()));
     }
-    // `A.Inner` names A's member: the Inner in scope inside E is not it.
-    // (A path through a container is resolved as before.)
-    let other = of("E.other");
-    assert!(
-        other
-            .iter()
-            .all(|&(_, _, to)| to != line("E") && to != line("E.init")),
-        "{other:?} E={} E.init={}",
-        line("E"),
-        line("E.init")
-    );
+    // `A.Inner` names A's member, as a call receiver and as a signature
+    // type: the Inner in scope inside E is not it.
+    // The root `A` is a type use too.
+    let mut other = vec![call("exact", "A.init")];
+    other.extend(typed("A"));
+    other.extend(typed("struct A"));
+    assert_eq!(of("E.other"), sorted(other));
+    // A bare `Inner` beside `A.Inner` in one signature still binds by scope.
+    let mut mixed = vec![
+        call("exact", "A.init"),
+        ("PARAM_TYPE", "exact", line("E")),
+        ("RETURNS_TYPE", "exact", line("A")),
+        ("USES_TYPE", "exact", line("E")),
+        ("USES_TYPE", "exact", line("A")),
+    ];
+    mixed.extend(typed("struct A"));
+    let mixed = sorted(mixed);
+    assert_eq!(of("E.mixed"), mixed);
+    // A type declared in a container's test belongs to that test: a sibling
+    // method does not see it, though another container declares the name.
+    assert_eq!(of("F.use"), []);
     // A type declared in a function or test body belongs to that body.
     assert_eq!(of("local"), [call("type_inferred", "local.Box.init")]);
     assert_eq!(of("other"), [call("type_inferred", "other.Box.init")]);
@@ -3830,4 +3855,230 @@ fn outside() void { // outside
     );
     // D.Hidden is not visible at file level.
     assert_eq!(of("outside"), []);
+}
+
+// A Zig call through a path binds only to what the path names: a member of a
+// container declared in the file, or of a file `@import` brings in. A path
+// rooted in an import of a package outside the repository names nothing
+// here, so it never falls back to a same-file namesake of its last name. A
+// bare call, and a call through a value, keep the general rules.
+#[test]
+fn zig_qualified_calls_bind_only_to_what_their_path_names() {
+    let main = r#"const std = @import("std");
+const mem = std.mem;
+const util = @import("util.zig");
+const sub = @import("lib/sub.zig");
+const Self = @This();
+
+fn eql(a: u8, b: u8) bool { // eql
+    return a == b;
+}
+fn init() u8 { // init
+    return 0;
+}
+fn helper() u8 { // helper
+    return 1;
+}
+const Allocator = struct { x: u8 }; // Allocator
+const ArenaAllocator = struct {
+    fn init() ArenaAllocator { return .{}; } // ArenaAllocator.init
+};
+const A = struct {
+    const Inner = struct { // A.Inner
+        fn init() Inner { return .{}; } // A.Inner.init
+    };
+    const Me = @This();
+    fn make() A.Inner { return A.Inner.init(); } // A.make
+    fn again() A.Inner { return Me.make(); } // A.again
+};
+const Alias = A.Inner;
+fn qualified() bool { // qualified
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    _ = arena;
+    _ = @import("std").debug.print("é→", .{});
+    _ = std.mem.eql(u8, "é", "b");
+    return mem.eql(u8, "a", "b");
+}
+fn bare() bool { // bare
+    return eql(1, 2);
+}
+fn imported() u8 { // imported
+    _ = util.eql(1, 2);
+    _ = util.Box.open();
+    _ = util.missing();
+    return sub.run();
+}
+fn local() u8 { // local
+    _ = Self.helper();
+    _ = Alias.init();
+    return Self.init();
+}
+fn library(a: std.mem.Allocator) void { // library
+    _ = a;
+}
+fn values(list: anytype) void { // values
+    list.helper();
+}
+"#;
+    let util = r#"pub const Box = @import("box.zig");
+pub fn eql(a: u8, b: u8) bool { // util.eql
+    return a != b;
+}
+"#;
+    let boxed = "pub fn open() u8 { // box.open\n    return 0;\n}\n";
+    let sub = "pub fn run() u8 { // sub.run\n    return 2;\n}\n";
+    let files = [
+        ("main.zig", main),
+        ("util.zig", util),
+        ("box.zig", boxed),
+        ("lib/sub.zig", sub),
+    ];
+    // The file and line holding the marker comment `// <mark>`.
+    let mark = |mark: &str| {
+        let tag = format!("// {mark}");
+        let found: Vec<_> = files
+            .iter()
+            .flat_map(|(path, source)| {
+                source
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, l)| l.ends_with(&tag))
+                    .map(move |(i, _)| (*path, i + 1))
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{mark}");
+        found[0]
+    };
+    for full in [true, false] {
+        let inv = inventory(full, &files.map(|(path, source)| (path, "Zig", source)));
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s))
+            .collect();
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        if full {
+            signature::resolve(&inv, &mut |r| edges.push(r));
+        }
+        // The relations leaving the symbol at the mark, as (relation,
+        // resolution, target mark position).
+        let of = |from: &str| {
+            let at = mark(from);
+            let mut found: Vec<_> = edges
+                .iter()
+                .filter(|r| {
+                    symbols
+                        .get(&r.from_id)
+                        .is_some_and(|s| (s.file_path.as_str(), s.relation_start()) == at)
+                })
+                .filter_map(|r| {
+                    let to = symbols.get(&r.to_id)?;
+                    Some((
+                        r.kind.as_str(),
+                        r.resolution.as_str(),
+                        (to.file_path.as_str(), to.relation_start()),
+                    ))
+                })
+                .collect();
+            found.sort_unstable();
+            found
+        };
+        let call = |resolution, to: &str| ("CALLS", resolution, mark(to));
+        // The three qualified calls give no edge to the local functions,
+        // nor a local type of the same name.
+        assert_eq!(of("qualified"), [], "full={full}");
+        // A bare call still binds to the local function.
+        assert_eq!(of("bare"), [call("exact", "eql")], "full={full}");
+        // A path into an imported file binds there, also through an alias
+        // the imported file declares; a member it lacks gives no edge.
+        let mut imported = vec![
+            call("import_resolved", "util.eql"),
+            call("import_resolved", "box.open"),
+            call("import_resolved", "sub.run"),
+        ];
+        imported.sort_unstable();
+        assert_eq!(of("imported"), imported, "full={full}");
+        // `@This()` at file level is the file, and an alias of a path is
+        // that path: Alias.init() is A.Inner's init, never the file's init.
+        let mut local = vec![
+            call("exact", "helper"),
+            call("exact", "init"),
+            call("exact", "A.Inner.init"),
+        ];
+        local.sort_unstable();
+        assert_eq!(of("local"), local, "full={full}");
+        // A call through a value keeps the general rules.
+        assert_eq!(of("values"), [call("exact", "helper")], "full={full}");
+        if !full {
+            continue;
+        }
+        // `@This()` in a container is that container.
+        let again = of("A.again");
+        assert!(again.contains(&call("exact", "A.make")), "{again:?}");
+        // `A.Inner` names A's Inner, as a receiver and as a return type.
+        let make = of("A.make");
+        assert!(make.contains(&call("exact", "A.Inner.init")), "{make:?}");
+        for kind in ["RETURNS_TYPE", "USES_TYPE"] {
+            assert!(make.contains(&(kind, "exact", mark("A.Inner"))), "{make:?}");
+        }
+        // A type in a package outside the repository is not the local one.
+        assert_eq!(of("library"), []);
+    }
+}
+
+// The receiver path of a Zig call comes from the syntax tree. Text that is
+// not ASCII just before a call, even where the tree has an error, neither
+// stops the run nor changes the receiver.
+#[test]
+fn zig_receivers_beside_text_that_is_not_ascii() {
+    let source = r#"const Inner = struct {
+    fn init() void {} // Inner.init
+};
+fn run() void { // run
+    _ = ×.Inner.init();
+    _ = "→"; _ = Inner.init();
+    const s =
+        \\é→
+    ; _ = Inner.init();
+    _ = s;
+}
+"#;
+    let mut inv = Inventory {
+        full: true,
+        ..Default::default()
+    };
+    inv.files.push(File {
+        id: "file:run.zig".into(),
+        path: "run.zig".into(),
+        language: "Zig".into(),
+        content: source.as_bytes().to_vec(),
+        ..Default::default()
+    });
+    crate::populate_with_options(&mut inv, 1, false);
+    let symbols: HashMap<_, _> = inv.files[0].symbols.iter().map(|s| (&s.id, s)).collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    let line = |mark: &str| {
+        source
+            .lines()
+            .position(|l| l.ends_with(&format!("// {mark}")))
+            .unwrap()
+            + 1
+    };
+    let calls: Vec<_> = edges
+        .iter()
+        .filter(|r| r.kind == "CALLS")
+        .filter_map(|r| {
+            Some((
+                symbols.get(&r.from_id)?.relation_start(),
+                symbols.get(&r.to_id)?.relation_start(),
+            ))
+        })
+        .collect();
+    assert!(
+        calls.contains(&(line("run"), line("Inner.init"))),
+        "{calls:?}"
+    );
 }

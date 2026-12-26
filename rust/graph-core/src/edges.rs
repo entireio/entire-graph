@@ -42,6 +42,7 @@ mod templates;
 mod type_imports;
 mod verilog;
 mod vue;
+mod zig_paths;
 
 pub(crate) fn resolved_call(
     from: &Symbol,
@@ -1261,7 +1262,13 @@ impl Calls<'_> {
         true
     }
 
-    fn scan(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
+    fn scan(
+        &self,
+        from: Option<&Symbol>,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
         let methods = matches!(
@@ -1300,12 +1307,29 @@ impl Calls<'_> {
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };
+        // A Zig call through a namespace path binds only to what the path
+        // names, never to a bare name of its last segment.
+        let mut zig = vec![];
         call_forms::extend(
             lang,
             julia_mask.as_deref().unwrap_or(block),
             &mut names,
             None,
+            &mut |at| match (lang == "Zig")
+                .then(|| self.zig_call(offset + at))
+                .flatten()
+            {
+                None | Some(zig_paths::Named::Value) => true,
+                Some(zig_paths::Named::To(to)) => {
+                    zig.push((to, at));
+                    false
+                }
+                Some(_) => false,
+            },
         );
+        for (to, _) in zig_paths::targets(from, zig) {
+            emit(self.zig_relation(from, to));
+        }
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
         }

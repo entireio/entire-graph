@@ -1,0 +1,91 @@
+fixture-archive v1
+file "box.zig" 35
+pub fn open() u8 {
+    return 0;
+}
+
+file "control.lua" 128
+local m = require("m")
+
+local function eql(a, b)
+    return a == b
+end
+
+function run()
+    return m.eql(1, 2) and eql(1, 2)
+end
+
+file "lib/sub.zig" 34
+pub fn run() u8 {
+    return 2;
+}
+
+file "main.zig" 956
+const std = @import("std");
+const mem = std.mem;
+const util = @import("util.zig");
+const sub = @import("lib/sub.zig");
+const Self = @This();
+
+fn eql(a: u8, b: u8) bool {
+    return a == b;
+}
+
+fn init() u8 {
+    return 0;
+}
+
+fn helper() u8 {
+    return 1;
+}
+
+const ArenaAllocator = struct {
+    fn init() ArenaAllocator {
+        return .{};
+    }
+};
+
+const A = struct {
+    const Inner = struct {
+        fn init() Inner {
+            return .{};
+        }
+    };
+
+    fn make() A.Inner {
+        return A.Inner.init();
+    }
+};
+
+const Alias = A.Inner;
+
+fn qualified() bool {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    _ = arena;
+    _ = std.mem.eql(u8, "a", "b");
+    return mem.eql(u8, "a", "b");
+}
+
+fn bare() bool {
+    return eql(1, 2);
+}
+
+fn imported() u8 {
+    _ = util.eql(1, 2);
+    _ = util.Box.open();
+    return sub.run();
+}
+
+fn local() u8 {
+    _ = Self.helper();
+    _ = Alias.init();
+    return Self.init();
+}
+
+file "util.zig" 90
+pub const Box = @import("box.zig");
+
+pub fn eql(a: u8, b: u8) bool {
+    return a != b;
+}
+

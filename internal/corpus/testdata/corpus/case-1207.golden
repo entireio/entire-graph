@@ -1,9 +1,8 @@
-stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
 languages Zig=semantic
 file "a.zig" Zig
 symbol Zig:a.zig:function:print 2-2 "fn print() void"
 symbol Zig:a.zig:function:run 3-3 "fn run() void"
-CALLS Zig:a.zig:function:run -> Zig:a.zig:function:print exact 0.92 file/symbol
 DEFINES file:a.zig -> Zig:a.zig:function:print exact 1 file/symbol
 DEFINES file:a.zig -> Zig:a.zig:function:run exact 1 file/symbol
-records sha256 1ce5a740872db8a4ff61f4a27d4d2bdcfab69a779198b8bfdc860ecac1727fae
+records sha256 cd724dbbf26aecdf8ee9394dcaa2bb71fd84ea0595645cfd2129d902ad92dbf0

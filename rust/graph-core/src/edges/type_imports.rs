@@ -11,6 +11,8 @@ pub(super) struct Index<'a> {
     python: HashMap<&'a str, PythonModule<'a>>,
     // Full paths of C# types, for nested types that hide a using alias.
     csharp_types: HashSet<String>,
+    // The name paths of each Zig file, read from its syntax tree.
+    zig: HashMap<&'a str, (&'a File, crate::syntax::zig_paths::Facts)>,
 }
 
 struct PythonModule<'a> {
@@ -954,30 +956,59 @@ impl<'a> Index<'a> {
     // A Zig declaration belongs to the innermost container (struct, enum,
     // union), function or test whose declaration span encloses it. Record
     // that span for each type; a type with no entry is declared at file level.
+    // Tests come from the syntax tree, which also has those in a container.
     fn zig_owners(&mut self, file: &'a File) {
+        let facts = crate::syntax::zig_paths::read(edge_source(file).as_bytes());
+        let tests = facts
+            .iter()
+            .flat_map(|f| &f.tests)
+            .map(|t| (t.clone(), None));
         let mut scopes: Vec<_> = file
             .symbols
             .iter()
             .filter(|s| is_type(s) || matches!(s.kind.as_str(), "function" | "method" | "test"))
+            .map(|s| (s.source_start_byte..s.source_end_byte, Some(s)))
+            .chain(tests)
             .collect();
-        scopes
-            .sort_unstable_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
-        let mut open: Vec<&Symbol> = vec![];
-        for s in scopes {
-            while open
-                .last()
-                .is_some_and(|owner| owner.source_end_byte <= s.source_start_byte)
-            {
+        scopes.sort_unstable_by_key(|(span, _)| (span.start, std::cmp::Reverse(span.end)));
+        let mut open: Vec<std::ops::Range<usize>> = vec![];
+        for (span, s) in scopes {
+            while open.last().is_some_and(|owner| owner.end <= span.start) {
                 open.pop();
             }
-            if let Some(owner) = open.last() {
-                if is_type(s) {
-                    self.owners
-                        .insert(&s.id, owner.source_start_byte..owner.source_end_byte);
-                }
+            if let (Some(owner), Some(s)) = (open.last(), s.filter(|s| is_type(s))) {
+                self.owners.insert(&s.id, owner.clone());
             }
-            open.push(s);
+            open.push(span);
         }
+        if let Some(facts) = facts {
+            self.zig.insert(&file.path, (file, facts));
+        }
+    }
+
+    // The name paths of a Zig file, read from its syntax tree.
+    pub(super) fn zig(&self, path: &str) -> Option<&crate::syntax::zig_paths::Facts> {
+        self.zig.get(path).map(|(_, facts)| facts)
+    }
+
+    // A Zig file of the workspace, with its name paths.
+    pub(super) fn zig_file(
+        &self,
+        path: &str,
+    ) -> Option<(&'a File, &crate::syntax::zig_paths::Facts)> {
+        self.zig.get(path).map(|(file, facts)| (*file, facts))
+    }
+
+    // Whether a Zig type is declared at file level.
+    pub(super) fn zig_top_level(&self, ty: &Symbol) -> bool {
+        !self.owners.contains_key(ty.id.as_str())
+    }
+
+    // Whether a Zig type is in scope at byte `at` of its file.
+    pub(super) fn zig_visible(&self, ty: &Symbol, at: usize) -> bool {
+        self.owners
+            .get(ty.id.as_str())
+            .is_none_or(|owner| owner.contains(&at))
     }
 
     // A bare Zig type name is looked up from the innermost scope enclosing

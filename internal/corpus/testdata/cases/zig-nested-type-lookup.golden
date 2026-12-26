@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=22 relations=77 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=26 relations=94 partial_failures=0 completeness=ok
 languages Swift=semantic Zig=semantic
 file "control.swift" Swift
 file "nested.zig" Zig
@@ -24,12 +24,17 @@ symbol Zig:nested.zig:struct:Deep 30-34 "const Deep = struct { fn make() Inner {
 symbol Zig:nested.zig:method:Deep.make 31-33 "fn make() Inner" qualified "Deep.make" in Zig:nested.zig:struct:Deep
 symbol Zig:nested.zig:struct:C 37-41 "const C = struct { fn make() Inner { return Inner.init(); } }"
 symbol Zig:nested.zig:method:C.make 38-40 "fn make() Inner" qualified "C.make" in Zig:nested.zig:struct:C
+symbol Zig:nested.zig:struct:E 43-53 "const E = struct { const Inner = struct { fn init() Inner { return .{}; } }; fn other() A.Inner { return A.Inner.init(); } }"
+symbol Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 44-48 "const Inner = struct { fn init() Inner { return .{}; } }" in Zig:nested.zig:struct:E
+symbol Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 45-47 "fn init() Inner" qualified "Inner.init" in Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4
+symbol Zig:nested.zig:method:E.other 50-52 "fn other() A.Inner" qualified "E.other" in Zig:nested.zig:struct:E
 CALLS Swift:control.swift:method:Left.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e type_inferred 0.82 file/symbol
 CALLS Swift:control.swift:method:Right.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:C.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c type_inferred 0.82 file/symbol
 CALLS Zig:nested.zig:method:Deep.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 type_inferred 0.82 file/symbol
+CALLS Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 exact 0.92 file/symbol
 CONSTRUCTS Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 import_resolved 0.86 module/symbol
 CONSTRUCTS Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.86 module/symbol
 CONTAINS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 exact 1 file/symbol
@@ -45,8 +50,11 @@ CONTAINS Zig:nested.zig:struct:B -> Zig:nested.zig:struct:Deep exact 1 file/symb
 CONTAINS Zig:nested.zig:struct:B -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 1 file/symbol
 CONTAINS Zig:nested.zig:struct:C -> Zig:nested.zig:method:C.make exact 1 file/symbol
 CONTAINS Zig:nested.zig:struct:Deep -> Zig:nested.zig:method:Deep.make exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:E -> Zig:nested.zig:method:E.other exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:E -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 exact 1 file/symbol
 CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 exact 1 file/symbol
 CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 exact 1 file/symbol
 CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c exact 1 file/symbol
 DATA_FLOWS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 import_resolved 0.75 module/symbol
 DATA_FLOWS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e import_resolved 0.75 module/symbol
@@ -62,22 +70,29 @@ DEFINES file:nested.zig -> Zig:nested.zig:method:A.make exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:B.make exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:C.make exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:Deep.make exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:E.other exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:struct:A exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:struct:B exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:struct:C exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:struct:Deep exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:E exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 1 file/symbol
 DEFINES file:nested.zig -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 exact 1 file/symbol
 RETURNS_TYPE Zig:nested.zig:method:A.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
 RETURNS_TYPE Zig:nested.zig:method:B.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
 RETURNS_TYPE Zig:nested.zig:method:C.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
 RETURNS_TYPE Zig:nested.zig:method:Deep.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:E.other -> Zig:nested.zig:struct:A exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:E.other -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
 RETURNS_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
 RETURNS_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 exact 0.85 file/symbol
 RETURNS_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
 SIMILAR_TO Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 pattern 1 workspace/symbol
 SIMILAR_TO Swift:control.swift:method:Left.make -> Swift:control.swift:method:Right.make pattern 1 workspace/symbol
@@ -88,8 +103,11 @@ SIMILAR_TO Zig:nested.zig:method:B.make -> Zig:nested.zig:method:C.make pattern 
 SIMILAR_TO Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Deep.make pattern 1 workspace/symbol
 SIMILAR_TO Zig:nested.zig:method:C.make -> Zig:nested.zig:method:Deep.make pattern 1 workspace/symbol
 SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 pattern 1 workspace/symbol
 SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 pattern 1 workspace/symbol
 SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 pattern 1 workspace/symbol
 USES_TYPE Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 import_resolved 0.85 module/symbol
 USES_TYPE Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.85 module/symbol
 USES_TYPE Swift:control.swift:method:Left.make -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.85 module/symbol
@@ -98,7 +116,10 @@ USES_TYPE Zig:nested.zig:method:A.make -> Zig:nested.zig:struct:Inner#sig:cc4e35
 USES_TYPE Zig:nested.zig:method:B.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
 USES_TYPE Zig:nested.zig:method:C.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
 USES_TYPE Zig:nested.zig:method:Deep.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:E.other -> Zig:nested.zig:struct:A exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:E.other -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
 USES_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
 USES_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 exact 0.85 file/symbol
 USES_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
-records sha256 f20c3ba1adb1d73265dfea15b56814e3e7de11d81ca2e362af213d2de1b467ad
+records sha256 adbaa821d3a4df0db80ca0846f7b3c41453de133b9a81c61be490b1351523ae8

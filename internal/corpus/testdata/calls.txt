@@ -40,7 +40,7 @@ cases/ts-static-block A TypeScript static block calls the imported boot function
 - TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
 + TypeScript:c.ts:field:C.x -> TypeScript:h.ts:function:mk
 
-cases/zig-nested-type-lookup A Zig nested type name binds from the innermost enclosing container outwards, and a Swift control keeps its nested types apart
+cases/zig-nested-type-lookup A Zig nested type name binds from the innermost enclosing container outwards, a path through a container binds to that container's member, and a Swift control keeps its nested types apart
 + Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2
 - Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
 + Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
@@ -48,7 +48,26 @@ cases/zig-nested-type-lookup A Zig nested type name binds from the innermost enc
 + Zig:nested.zig:method:Deep.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
 + Zig:nested.zig:method:C.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c
 + Swift:control.swift:method:Left.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e
++ Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2
+- Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4
+- Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c
 + Swift:control.swift:method:Right.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2
+
+cases/zig-qualified-calls A Zig call through a path binds only to what the path names, never to a same-file namesake of its last name, and a Lua control keeps its calls
+- Zig:main.zig:function:qualified -> Zig:main.zig:function:eql
+- Zig:main.zig:function:qualified -> Zig:main.zig:function:init
+- Zig:main.zig:function:qualified -> Zig:main.zig:method:ArenaAllocator.init
++ Zig:main.zig:function:bare -> Zig:main.zig:function:eql
++ Zig:main.zig:function:imported -> Zig:util.zig:function:eql
+- Zig:main.zig:function:imported -> Zig:main.zig:function:eql
++ Zig:main.zig:function:imported -> Zig:box.zig:function:open
++ Zig:main.zig:function:imported -> Zig:lib/sub.zig:function:run
++ Zig:main.zig:function:local -> Zig:main.zig:function:helper
++ Zig:main.zig:function:local -> Zig:main.zig:function:init
++ Zig:main.zig:function:local -> Zig:main.zig:method:Inner.init
++ Zig:main.zig:method:A.make -> Zig:main.zig:method:Inner.init
+- Zig:main.zig:method:A.make -> Zig:main.zig:function:init
++ Lua:control.lua:function:run -> Lua:control.lua:function:eql
 
 corpus/case-0038 Clojure resolves a qualified helper through its namespace alias
 + Clojure:src/app/core.clj:function:run -> Clojure:src/app/b.clj:function:helper

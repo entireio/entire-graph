@@ -705,9 +705,6 @@ impl<'a> Calls<'a> {
         // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
         // a qualified name or member, never the local binding it spells.
         let mut dotted = HashSet::new();
-        // Zig sites whose receiver follows a dot, as in A.Inner.init(), with
-        // the whole path: a member of A, never the Inner in the caller's scope.
-        let mut zig_paths = HashMap::new();
         // Of those, sites after `this.`, which name a property of the class.
         let mut this_dotted = HashSet::new();
         let this_prefix = |start: usize| {
@@ -836,19 +833,21 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            // A Zig call through a namespace path is the direct pass's: it
+            // binds only to what the path names.
+            if from.language == "Zig"
+                && c.get(2).is_some_and(|m| {
+                    matches!(
+                        self.zig_call(offset + m.start()),
+                        Some(zig_paths::Named::To(_) | zig_paths::Named::Nothing)
+                    )
+                })
+            {
+                continue;
+            }
             let receiver = self.qualified_receiver(&stripped, raw);
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
-            if from.language == "Zig" {
-                let before = stripped[..raw.start()].trim_end();
-                if let Some(owner) = before.strip_suffix('.') {
-                    let owner = owner.trim_end();
-                    let start = owner
-                        .rfind(|ch: char| !ch.is_alphanumeric() && !matches!(ch, '_' | '.'))
-                        .map_or(0, |at| at + 1);
-                    zig_paths.insert(open, format!("{}.{receiver}", &owner[start..]));
-                }
-            }
             if python && self.python_object_name(idx, receiver) {
                 // Never use the merged module fallback for a name that
                 // denotes an object in another scope. Module calls are
@@ -1058,11 +1057,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let spelling = call
-                .arg_open
-                .and_then(|pos| zig_paths.get(&pos))
-                .map_or(call.receiver, String::as_str);
-            let (choice, mut types) = self.receiver_types(self.source, from, spelling);
+            let (choice, mut types) = self.receiver_types(self.source, from, call.receiver);
             if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;
@@ -1219,14 +1214,7 @@ impl<'a> Calls<'a> {
                     Source::Local => (0.85, "method call resolved via inferred receiver type"),
                 };
                 (&owner.id, score, why)
-            } else if let Some(ty) = self.nearest(
-                idx,
-                from,
-                call.arg_open
-                    .and_then(|pos| zig_paths.get(&pos))
-                    .map_or(name, String::as_str),
-                Some(call.method),
-            ) {
+            } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
                 (
                     &ty.id,
                     0.82,

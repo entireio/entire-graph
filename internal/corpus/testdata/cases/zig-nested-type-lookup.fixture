@@ -20,7 +20,7 @@ struct Right {
     }
 }
 
-file "nested.zig" 607
+file "nested.zig" 787
 const Inner = struct {
     fn init() Inner {
         return .{};
@@ -60,6 +60,18 @@ const B = struct {
 const C = struct {
     fn make() Inner {
         return Inner.init();
+    }
+};
+
+const E = struct {
+    const Inner = struct {
+        fn init() Inner {
+            return .{};
+        }
+    };
+
+    fn other() A.Inner {
+        return A.Inner.init();
     }
 };
 

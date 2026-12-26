@@ -17749,7 +17749,9 @@ $$ LANGUAGE PLPGSQL;
 
 func TestZigBareAndReceiverCallsResolve(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "analysis.zig", `const analysis = struct {};
+	// `analysis` names the file itself, so `analysis.f()` calls the file's
+	// own f. A call through a container that declares no f gives no edge.
+	writeFile(t, repo, "analysis.zig", `const analysis = @This();
 
 const Type = struct {
     pub fn lookupSymbol(self: *Type) void {

@@ -522,19 +522,41 @@ no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
 keeps its own naming.
 
-## Zig nested types
+## Zig nested types and qualified calls
 
-A Zig container (`struct`, `enum`, `union`), a function body and a named test
-body are scopes. In the full profile a bare type name, as in `Inner.init()` or
-a parameter or return type `Inner`, binds to the declaration in the innermost
-scope that encloses the use and declares that name, then outwards to the file
-level. Two structs that each declare a nested `Inner` therefore keep their
-`Inner.init` calls and type relations apart. A same-file type declared only in
-a scope that does not enclose the use is out of scope there and gets no edge.
-Where scopes cannot tell candidates apart (the file declares the name once, or
-in equally deep scopes such as two sibling blocks of one function), and for a
-name the file does not declare or a path through a container such as
-`A.Inner`, the general lookup decides as before.
+A Zig container (`struct`, `enum`, `union`), a function body and a test body,
+also a test inside a container, are scopes. In the full profile a bare type
+name, as in `Inner.init()` or a parameter or return type `Inner`, binds to the
+declaration in the innermost scope that encloses the use and declares that
+name, then outwards to the file level. Two structs that each declare a nested
+`Inner` therefore keep their `Inner.init` calls and type relations apart. A
+same-file type declared only in a scope that does not enclose the use is out
+of scope there and gets no edge. Where scopes cannot tell candidates apart
+(the file declares the name once, or in equally deep scopes such as two
+sibling blocks of one function), and for a name the file does not declare,
+the general lookup decides as before.
+
+A call or a signature type through a path binds only to what the path names,
+read from the syntax tree, in every profile that resolves it:
+
+- a member of a container declared in the file: `A.Inner.init()` and a return
+  type `A.Inner` bind to the `Inner` of `A`, never to another `Inner` or to a
+  file-level `init`;
+- a member of a file `@import` brings in when the path leads there, also
+  through a `const` alias the imported file declares: `util.eql()` after
+  `const util = @import("util.zig");` binds to `util.zig`'s `eql`;
+- a path through a `const` alias of a path is that path: `mem.eql()` after
+  `const mem = std.mem;` is `std.mem.eql()`, and `@This()` is the container
+  that encloses it, or the file at file level.
+
+A path rooted in an import of a package outside the repository (`std`,
+`builtin`, a dependency) names nothing in the repository and gives no edge,
+so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never bind to a
+local `eql`, `init` or `ArenaAllocator`, and a parameter of type
+`std.mem.Allocator` never to a local `Allocator`. A member no container or
+file declares gives no edge either. A bare call such as `eql(...)` still binds
+to the local `eql`, and a call through a value (a variable, parameter or
+field, as in `list.append()` or `self.helper()`) is resolved as before.
 
 ## Source encodings
 

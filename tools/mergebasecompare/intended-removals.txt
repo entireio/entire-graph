@@ -6,20 +6,31 @@
 # job summary and followed by the reason:
 #
 #   <fixture> <profiles|*> <record> # <reason>
-cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:A.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:B.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation RETURNS_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation RETURNS_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:A.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:B.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation USES_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation USES_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:A.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:B.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
-cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
 #
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:A.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:B.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; the caller's enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation CALLS Zig:nested.zig:method:E.other -> "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c" # wrong: the file-level Inner.init; A.Inner.init() names the init of A's Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:A.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:B.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE Zig:nested.zig:method:E.other -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the return type A.Inner names A's Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation RETURNS_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:A.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:B.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:Deep.make -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE Zig:nested.zig:method:E.other -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the return type A.Inner names A's Inner
+cases/zig-nested-type-lookup full relation USES_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-nested-type-lookup full relation USES_TYPE "Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4" -> "Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0" # wrong: the file-level Inner; the enclosing container declares its own Inner
+cases/zig-qualified-calls fast,full relation CALLS Zig:main.zig:function:imported -> Zig:main.zig:function:eql # wrong: util.eql() names the eql of the imported util.zig
+cases/zig-qualified-calls fast,full relation CALLS Zig:main.zig:function:qualified -> Zig:main.zig:function:eql # wrong: a path into the standard library, outside the repository, never names a local function or type
+cases/zig-qualified-calls fast,full relation CALLS Zig:main.zig:function:qualified -> Zig:main.zig:function:init # wrong: a path into the standard library, outside the repository, never names a local function or type
+cases/zig-qualified-calls full relation CALLS Zig:main.zig:function:qualified -> Zig:main.zig:method:ArenaAllocator.init # wrong: a path into the standard library, outside the repository, never names a local function or type
+cases/zig-qualified-calls fast,full relation CALLS Zig:main.zig:method:A.make -> Zig:main.zig:function:init # wrong: A.Inner.init() names the init of A's Inner, not the file-level init
+corpus/case-1207 fast,full relation CALLS Zig:a.zig:function:run -> Zig:a.zig:function:print # wrong: std.debug.print() is the standard library's print, not the local print

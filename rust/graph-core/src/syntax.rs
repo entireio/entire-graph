@@ -52,6 +52,7 @@ mod secondary;
 pub(crate) mod solidity;
 mod sql;
 pub(crate) use sql::tables as sql_tables;
+pub(crate) mod zig_paths;
 
 const LIMIT: u32 = 5000;
 const TIMEOUT_MICROS: u64 = 5_000_000;
