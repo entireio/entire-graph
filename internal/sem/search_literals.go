@@ -26,10 +26,10 @@ import (
 // What makes it safe to include by default is that it refuses far more often than it fires:
 //
 //   - ONE literal, chosen mechanically. No model, no ranking heuristic beyond "shares a word with
-//     the query and is rare in this repository". Two literals would double the bytes to say the
+//     the query and is rare in this scope". Two literals would double the bytes to say the
 //     same thing about the same concept.
 //   - The literal must be DISTINCTIVE, and distinctiveness is measured, not assumed: the block is
-//     emitted only when the repository-wide occurrence count is small. `toString` is not a concept
+//     emitted only when the count across the search scope is small. `toString` is not a concept
 //     name, and the count is what proves it without a name list.
 //   - The total is exact or the block does not exist. Its whole value is "you have now seen every
 //     place this concept is named"; a sampled count silently destroys that.
@@ -165,10 +165,11 @@ type SearchLiteralCluster struct {
 	Literal string `json:"literal"`
 	// Hits are the listed occurrences, in path order.
 	Hits []SearchLiteralHit `json:"hits"`
-	// HitsTotal is how many occurrences exist in the repository, and FilesTotal in how many files —
+	// HitsTotal is how many occurrences exist in the search scope, and FilesTotal in how many files —
 	// not how many are listed. When they exceed the list the block was truncated and says so.
-	HitsTotal  int `json:"hits_total"`
-	FilesTotal int `json:"files_total"`
+	HitsTotal  int            `json:"hits_total"`
+	FilesTotal int            `json:"files_total"`
+	Directory  DirectoryScope `json:"directory,omitempty"`
 	// Unclassified counts FILES the graph holds no symbols for. They are reported as a number and
 	// nothing more: without a symbol there is no honest role to give them.
 	Unclassified int `json:"unclassified,omitempty"`
@@ -202,7 +203,7 @@ type SearchLiteralHit struct {
 // buildSearchLiteralCluster picks the literal and locates it, or returns nil.
 //
 // It returns nil far more often than not, and every one of those refusals is deliberate: no
-// distinctive literal in the top hit, no query word inside it, no exact repository-wide count
+// distinctive literal in the top hit, no query word inside it, no exact count over the scope
 // available, or a count that proves the literal is a magnet.
 // editBodies is --edit-site-bodies: attach source to the EDIT-role sites and price the block under
 // its own, larger cap.
@@ -242,6 +243,7 @@ func buildSearchLiteralCluster(
 		if cluster == nil {
 			continue
 		}
+		cluster.Directory = index.dir
 		if editBodies {
 			attachSearchLiteralEditBodies(cluster, symbolsByFile, index)
 		}
@@ -605,7 +607,7 @@ func searchLiteralShaped(value string) bool {
 // The query-overlap gate is what makes the block about the query rather than about whatever string
 // happened to be in the body. Containment is checked in one direction only — the query word must be
 // inside the literal — because that is the direction in which the query term's posting list is a
-// superset of the literal's occurrences, and the exact repository-wide total depends on it.
+// superset of the literal's occurrences, and the exact total depends on it.
 func rankSearchLiteralCandidates(candidates []string, q searchQuery) []string {
 	words := q.words
 	if words == nil {
@@ -730,7 +732,7 @@ func classifySearchLiteralHits(
 	if !searchLiteralClusterHasLiveEditSite(cluster, scan) {
 		return nil
 	}
-	// One listed site is enough once the repository-wide totals are in the header: the totals are the
+	// One listed site is enough once the scope's totals are in the header: the totals are the
 	// answer to "have I seen everywhere this concept is named", and a single site the payload did not
 	// already print is still a grep the agent does not have to run.
 	if len(cluster.Hits) == 0 {
@@ -869,7 +871,11 @@ func searchLiteralClusterHeader(cluster *SearchLiteralCluster) string {
 	if cluster.FilesTotal != 1 {
 		header += "s"
 	}
-	header += " repo-wide"
+	if cluster.Directory == "" || cluster.Directory == "." {
+		header += " repo-wide"
+	} else {
+		header += fmt.Sprintf(" under %q", cluster.Directory)
+	}
 	if cluster.Unclassified > 0 {
 		header += fmt.Sprintf(", %d unparsed", cluster.Unclassified)
 	}

@@ -330,7 +330,8 @@ Relation vocabulary:
 - `IMPORTS`
 - `CALLS` — includes JSX and TSX renders from the enclosing symbol to the
   component declaration. `render_site` evidence identifies the opening tag.
-- `CONSTRUCTS` — a call expression constructs a known local type.
+- `CONSTRUCTS` — a call expression or a [Go composite literal](language-support.md#go-composite-literals)
+  constructs a known type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
 - `INHERITS` — normalized inheritance edge emitted alongside language-specific
   `EXTENDS` or `IMPLEMENTS` facts where applicable. A Kotlin class supertype

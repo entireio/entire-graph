@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=6 relations=14 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "plain.go" Go
@@ -10,6 +10,7 @@ symbol Go:plain.go:method:Stack.grow 6-6 "func (s *Stack) grow()" qualified "Sta
 symbol Go:plain.go:function:use 8-13 "func use()"
 CALLS Go:plain.go:function:use -> Go:plain.go:method:Stack.Push type_inferred 0.85 file/symbol
 CALLS Go:plain.go:method:Stack.Push -> Go:plain.go:method:Stack.grow type_inferred 0.85 file/symbol
+CONSTRUCTS Go:plain.go:function:use -> Go:plain.go:type:Stack exact 0.92 file/symbol
 CONTAINS Go:plain.go:type:Stack -> Go:plain.go:field:Stack.items exact 1 file/symbol
 CONTAINS Go:plain.go:type:Stack -> Go:plain.go:method:Stack.Push exact 1 file/symbol
 CONTAINS Go:plain.go:type:Stack -> Go:plain.go:method:Stack.grow exact 1 file/symbol
@@ -21,4 +22,4 @@ DEFINES file:plain.go -> Go:plain.go:method:Stack.grow exact 1 file/symbol
 DEFINES file:plain.go -> Go:plain.go:type:Stack exact 1 file/symbol
 USES_TYPE Go:plain.go:method:Stack.Push -> Go:plain.go:type:Stack exact 0.85 file/symbol
 USES_TYPE Go:plain.go:method:Stack.grow -> Go:plain.go:type:Stack exact 0.85 file/symbol
-records sha256 8d674216142bcc33f9b2660012e3ff53dee3db2b7a7c8602ef2f612501697b5a
+records sha256 69b9fa97d9e5c60ff821fab5e102532349365d1ee14d8578845ed6b6f6af55c5

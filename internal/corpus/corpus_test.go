@@ -209,8 +209,8 @@ func TestCorpusInventory(t *testing.T) {
 			t.Errorf("alias %s names %s, which is not a stored fixture", alias, target)
 		}
 	}
-	if total := len(fixtures) + len(aliases); total != 1823 {
-		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1823", len(fixtures), len(aliases), total)
+	if total := len(fixtures) + len(aliases); total != 1829 {
+		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1829", len(fixtures), len(aliases), total)
 	}
 }
 

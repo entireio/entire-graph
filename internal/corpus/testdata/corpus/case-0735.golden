@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=14 relations=31 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=14 relations=33 partial_failures=0 completeness=ok
 languages Go=semantic Java=semantic JavaScript=semantic
 file "Svc.java" Java
 file "app.js" JavaScript
@@ -21,8 +21,10 @@ symbol JavaScript:svc.js:method:Service.run 2-2 "run()" qualified "Service.run" 
 CALLS Go:svc.go:function:handler -> Go:svc.go:method:Service.Run type_inferred 0.77 file/symbol
 CALLS Java:Svc.java:method:AppJ.handler -> Java:Svc.java:method:ServiceJ.run type_inferred 0.8 file/symbol
 CALLS file:svc.go -> Go:svc.go:function:NewService exact 0.8 file/symbol
+CONSTRUCTS Go:svc.go:function:NewService -> Go:svc.go:type:Service exact 0.92 file/symbol
 CONSTRUCTS Java:Svc.java:field:AppJ.SERVICE -> Java:Svc.java:class:ServiceJ exact 0.92 file/symbol
 CONSTRUCTS file:app.js -> JavaScript:svc.js:class:Service import_resolved 0.8 module/symbol
+CONSTRUCTS file:svc.go -> Go:svc.go:type:Service exact 0.92 file/symbol
 CONTAINS Go:svc.go:type:Service -> Go:svc.go:method:Service.Run exact 1 file/symbol
 CONTAINS Java:Svc.java:class:AppJ -> Java:Svc.java:field:AppJ.SERVICE exact 1 file/symbol
 CONTAINS Java:Svc.java:class:AppJ -> Java:Svc.java:method:AppJ.handler exact 1 file/symbol
@@ -49,4 +51,4 @@ USES_TYPE Go:svc.go:function:NewService -> Go:svc.go:type:Service exact 0.85 fil
 USES_TYPE Go:svc.go:method:Service.Run -> Go:svc.go:type:Service exact 0.85 file/symbol
 USES_TYPE Java:Svc.java:class:AppJ -> Java:Svc.java:class:ServiceJ exact 0.85 file/symbol
 USES_TYPE file:svc.go -> Go:svc.go:type:Service exact 0.9 file/symbol
-records sha256 e21d4d2811bfae5c8344f2b7ce8589cede2c3b634335f5543c060ec3a0dd6bdd
+records sha256 e934c9cfdd76ef4bc5710dbd76edba0e284c5bbbfabee1ad25f50b513884dac4

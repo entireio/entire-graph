@@ -42,6 +42,7 @@ mod templates;
 mod type_imports;
 mod verilog;
 mod vue;
+mod zig_paths;
 
 pub(crate) fn resolved_call(
     from: &Symbol,
@@ -257,7 +258,7 @@ pub(crate) fn resolve_masked_with_sites(
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
-    let go = inv.full.then(|| {
+    let go = inv.files.iter().any(|f| f.language == "Go").then(|| {
         let mut go = full_go::Index::new(inv);
         go.index_dispatch(inv, masks, emit, site_sink);
         go
@@ -479,6 +480,8 @@ pub(crate) fn resolve_masked_with_sites(
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
+    // The C# files' lexical scopes, parsed once per snapshot.
+    let csharp_trees = full_calls::CsharpTrees::new(inv);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
     let rust_facts = std::cell::RefCell::new(HashMap::new());
@@ -639,6 +642,8 @@ pub(crate) fn resolve_masked_with_sites(
             .as_ref()
             .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
         let go = go.as_ref().filter(|_| f.language == "Go");
+        let mut literals = go.map_or_else(Default::default, |go| go.composites(f, sites, inv.full));
+        let go = go.filter(|_| inv.full);
         if let Some(index) = go {
             index.values(f, &source, emit, sites);
         }
@@ -699,6 +704,9 @@ pub(crate) fn resolve_masked_with_sites(
             python_imports: &python_imports,
             source: f,
             lexical: Default::default(),
+            csharp_trees: &csharp_trees,
+            csharp_bases: Default::default(),
+            csharp_verbatim: Default::default(),
             objc: Default::default(),
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
@@ -737,6 +745,7 @@ pub(crate) fn resolve_masked_with_sites(
         let downstream = &mut *emit;
         let emit = &mut |mut relation| {
             renders.merge(&mut relation);
+            literals.merge(&mut relation);
             downstream(relation)
         };
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
@@ -1158,6 +1167,7 @@ pub(crate) fn resolve_masked_with_sites(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        literals.flush(downstream);
         if let Some((sites, sink)) = positions.zip(sink) {
             if module {
                 // Both script masks preserve original byte offsets. The paired
@@ -1243,9 +1253,17 @@ struct Calls<'a> {
     bindings: &'a imports::Bindings<'a>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
-    // Lexical scopes of C# and Rust files, parsed on first use.
+    // Lexical scopes of Rust and Java files, parsed on first use.
     lexical:
         std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
+    // Those of the C# files, and what they tell, shared by every source file.
+    csharp_trees: &'a full_calls::CsharpTrees<'a>,
+    // The direct bases of C# types by full path, resolved on first use,
+    // whether one of them could not be resolved, and whether resolving
+    // them met a name written verbatim.
+    csharp_bases: std::cell::RefCell<HashMap<String, std::rc::Rc<(Vec<String>, bool, bool)>>>,
+    // Whether the C# type-path lookup under way met a name written verbatim.
+    csharp_verbatim: std::cell::Cell<bool>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
     js_scripts:
         &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,
@@ -1292,7 +1310,13 @@ impl Calls<'_> {
         true
     }
 
-    fn scan(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
+    fn scan(
+        &self,
+        from: Option<&Symbol>,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
         let methods = matches!(
@@ -1324,6 +1348,10 @@ impl Calls<'_> {
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let ruby = (lang == "Ruby").then(|| ruby::mask(block));
         let block = ruby.as_deref().unwrap_or(block);
+        let zig_mask = (lang == "Zig")
+            .then(|| self.zig_mask(block, offset))
+            .flatten();
+        let block = zig_mask.as_deref().unwrap_or(block);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
@@ -1331,12 +1359,29 @@ impl Calls<'_> {
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };
+        // A Zig call through a namespace path binds only to what the path
+        // names, never to a bare name of its last segment.
+        let mut zig = vec![];
         call_forms::extend(
             lang,
             julia_mask.as_deref().unwrap_or(block),
             &mut names,
             None,
+            &mut |at| match (lang == "Zig")
+                .then(|| self.zig_call(offset + at))
+                .flatten()
+            {
+                None | Some(zig_paths::Named::Unknown) => true,
+                Some(zig_paths::Named::To(to)) => {
+                    zig.push((to, at));
+                    false
+                }
+                Some(_) => false,
+            },
         );
+        for (to, _) in zig_paths::targets(from, zig) {
+            emit(self.zig_relation(from, to));
+        }
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
         }

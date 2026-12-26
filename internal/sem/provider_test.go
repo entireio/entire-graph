@@ -17749,7 +17749,9 @@ $$ LANGUAGE PLPGSQL;
 
 func TestZigBareAndReceiverCallsResolve(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "analysis.zig", `const analysis = struct {};
+	// `analysis` names the file itself, so `analysis.f()` calls the file's
+	// own f. A call through a container that declares no f gives no edge.
+	writeFile(t, repo, "analysis.zig", `const analysis = @This();
 
 const Type = struct {
     pub fn lookupSymbol(self: *Type) void {
@@ -17767,6 +17769,12 @@ fn resolveVarDeclAlias(t: Type) void {
 fn definitionToken() void {
     analysis.resolveVarDeclAlias(Type{});
 }
+
+const empty = struct {};
+
+fn throughEmpty() void {
+    empty.resolveTypeOfNode();
+}
 `)
 
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true})
@@ -17781,6 +17789,12 @@ fn definitionToken() void {
 	}
 	if !hasRelationBySymbolName(snapshot, "CALLS", "resolveVarDeclAlias", "lookupSymbol") {
 		t.Errorf("missing Zig receiver CALLS resolveVarDeclAlias->lookupSymbol: %#v", relationsOfType(snapshot.Relations, "CALLS"))
+	}
+	if !slices.ContainsFunc(snapshot.Symbols, func(s SymbolRecord) bool { return s.Name == "throughEmpty" }) {
+		t.Fatalf("missing Zig symbol throughEmpty: %#v", snapshot.Symbols)
+	}
+	if hasRelationBySymbolName(snapshot, "CALLS", "throughEmpty", "resolveTypeOfNode") {
+		t.Errorf("unexpected Zig CALLS throughEmpty->resolveTypeOfNode through a container without it: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
 }
 

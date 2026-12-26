@@ -466,6 +466,10 @@ func TestSearchRepositoryPostAllocatorPassesHoldTheCeiling(t *testing.T) {
 			CalleeHop: true, FullUnitTop: 2, IncludeTypeCard: true, IncludeSignatureTypes: true,
 			DocumentResolution: true,
 		},
+		// The callers also construct AmberLedger, which can lift its declaration into
+		// the protected head. Let Settle, its three helpers and the type all compete
+		// so a redundant ledger.go locator can fund the signature types.
+		"signature-types": {IncludeSignatureTypes: true, MaxRegionsPerFile: 5},
 	}
 	for _, corpus := range []refitSweepCorpus{
 		{

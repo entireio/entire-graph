@@ -3,28 +3,15 @@ use super::*;
 use crate::syntax::go_dispatch::{Dispatch, Receiver};
 
 impl<'a> Index<'a> {
-    pub(in crate::edges) fn index_dispatch(
+    // Parse each file once for dispatch. Import names depend on package
+    // clauses in other files, so bind them only after merging all workers.
+    pub(super) fn collect(
         &mut self,
         inv: &'a Inventory,
+        files: &[&'a File],
         masks: &HashMap<String, Vec<(usize, usize)>>,
-        emit: &mut dyn FnMut(Relation),
-        site_sink: Option<&scip::Sink<'_>>,
-    ) {
-        let mut types = HashMap::new();
-        let mut ordered = vec![];
-        if !self
-            .names
-            .values()
-            .flatten()
-            .any(|m| matches!(m.kind.as_str(), "method" | "type"))
-        {
-            return;
-        }
-        let files: Vec<_> = inv
-            .files
-            .iter()
-            .filter(|f| f.language == "Go" && !f.skip)
-            .collect();
+    ) -> Dispatch {
+        let mut dispatch = Dispatch::default();
         // Use the same worker budget as the initial declaration pass. Only
         // owned facts cross the thread boundary, merged in input order.
         let chunk = files.len().div_ceil(inv.workers.max(1)).max(1);
@@ -42,12 +29,12 @@ impl<'a> Index<'a> {
                                     part.merge(saved);
                                 } else {
                                     let mut local = Dispatch::default();
-                                    local.scan(f, spans);
+                                    local.scan(f, spans, inv.full);
                                     *slot = Some(local.clone());
                                     part.merge(local);
                                 }
                             } else {
-                                part.scan(f, spans);
+                                part.scan(f, spans, inv.full);
                             }
                         }
                         part
@@ -55,9 +42,52 @@ impl<'a> Index<'a> {
                 })
                 .collect();
             for task in tasks {
-                self.dispatch.merge(task.join().unwrap())
+                dispatch.merge(task.join().unwrap())
             }
         });
+        let mut packages = HashMap::new();
+        for (file, name) in &dispatch.packages {
+            if file.ends_with("_test.go") && name.ends_with("_test") {
+                continue;
+            }
+            if let Some(path) = self.packages.get(directory(file)) {
+                let entry = packages.entry(path.as_str()).or_insert(Some(name.as_str()));
+                if *entry != Some(name.as_str()) {
+                    *entry = None;
+                }
+            }
+        }
+        for f in files {
+            if let Some(mut imports) = dispatch.imports.remove(&f.path) {
+                imports.bind_packages(&packages);
+                self.imports.insert(&f.path, imports);
+            }
+        }
+        self.aliases = std::mem::take(&mut dispatch.aliases);
+        dispatch
+    }
+
+    pub(in crate::edges) fn index_dispatch(
+        &mut self,
+        inv: &'a Inventory,
+        masks: &HashMap<String, Vec<(usize, usize)>>,
+        emit: &mut dyn FnMut(Relation),
+        site_sink: Option<&scip::Sink<'_>>,
+    ) {
+        if !inv.full && self.names.is_empty() {
+            return;
+        }
+        let files: Vec<_> = inv
+            .files
+            .iter()
+            .filter(|f| f.language == "Go" && !f.skip)
+            .collect();
+        self.dispatch = self.collect(inv, &files, masks);
+        if !inv.full {
+            return;
+        }
+        let mut types = HashMap::new();
+        let mut ordered = vec![];
         for f in files {
             for s in &f.symbols {
                 let Some(plan) = self.dispatch.plans.get_mut(&s.id) else {
@@ -247,10 +277,9 @@ impl<'a> Index<'a> {
                             .is_some_and(|path| match import {
                                 Some(expected) => expected == path,
                                 None => self
-                                    .dispatch
-                                    .dot_imports
+                                    .imports
                                     .get(file)
-                                    .is_some_and(|paths| paths.contains(path)),
+                                    .is_some_and(|imports| imports.dots.contains(path)),
                             })
                 }
         }))

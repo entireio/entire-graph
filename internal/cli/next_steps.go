@@ -12,7 +12,11 @@ func neighborNextSteps(response neighborResponse, flags neighborFlags) []nextSte
 	}
 	first := response.Matches[0].Symbol
 	if response.DisambiguationRequired || response.FuzzyMatch {
-		return []nextStep{suggest("narrow the answer to the first definition listed", "neighbors", first, view, "--relation", flags.Relation, "--direction", flags.Direction)}
+		args := []string{"--relation", flags.Relation, "--direction", flags.Direction}
+		if flags.In != "" {
+			args = append(args, "--in", string(flags.In))
+		}
+		return []nextStep{suggest("narrow the answer to the first definition listed", "neighbors", first, view, args...)}
 	}
 	return []nextStep{suggest("the full blast radius of changing this symbol", "impact", first, view)}
 }
