@@ -2320,6 +2320,47 @@ if tc: import original
 }
 
 #[test]
+fn breakable_script_defaults_see_parameters_but_not_body_declarations() {
+    let files = [
+        (
+            "load.js",
+            r#"function load(x = require("./dep")) {
+    require("./hidden");
+    var require;
+}
+function masked(require, x = require("./hidden")) {}
+function outer() {
+    function inner(x = require("./hidden")) {}
+    var require;
+}
+"#,
+        ),
+        (
+            "read.ts",
+            r#"const path = "./dep";
+const read = (x: unknown = require(path)) => {
+    var path = "./hidden";
+    function require() {}
+};
+const masked = (x = require("./hidden"), require = other) => x;
+"#,
+        ),
+        ("dep.js", "require('./load'); require('./read');"),
+        ("hidden.js", "export const hidden = true;"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, line) in [("load.js", 1), ("read.ts", 2)] {
+            resolved(&rows, "IMPORTS", from, "dep.js");
+            absent(&rows, "IMPORTS", from, "hidden.js");
+            if full {
+                import_marker(&rows, from, "dep.js", Some(("function", line)));
+            }
+        }
+    }
+}
+
+#[test]
 fn breakable_script_loaders_distinguish_runtime_bindings_and_ambient_types() {
     let files = [
         ("ambient.ts","declare const require: (path: string) => unknown;\nconst get = () => require('./part');"),

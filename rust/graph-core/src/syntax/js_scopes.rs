@@ -2359,11 +2359,16 @@ impl Scan {
                 }
                 _ => {}
             }
-            stack.extend(
-                node.children()
-                    .into_iter()
-                    .map(|c| (c, inner.clone(), own_function.clone(), own_block.clone())),
-            );
+            stack.extend(node.children().into_iter().map(|child| {
+                // Parameters cover the defaults and the body. Declarations
+                // hoisted from the body cannot shadow a default initializer.
+                let scope = if callable && child.ty() == b"statement_block" {
+                    child.start()..child.end()
+                } else {
+                    own_function.clone()
+                };
+                (child, inner.clone(), scope, own_block.clone())
+            }));
         }
         facts.module |= uses.iter().any(|(name, at)| {
             !bindings
