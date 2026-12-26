@@ -105,6 +105,71 @@ fn standalone_limits_parse_memory() {
     assert_eq!(standalone_workers(16, 1 << 30), 16);
 }
 
+#[test]
+fn standalone_memory_probe_parses_linux_files() {
+    use std::ffi::{c_char, c_int, CStr, CString};
+    extern "C" {
+        fn graph_meminfo_available(meminfo: *const c_char) -> u64;
+        fn graph_cgroup_headroom(limit: *const c_char, usage: *const c_char) -> u64;
+        fn graph_cgroup_path(
+            text: *const c_char,
+            v2: c_int,
+            out: *mut c_char,
+            size: usize,
+        ) -> c_int;
+    }
+    let text = |s: &str| CString::new(s).unwrap();
+    // SAFETY: each parser reads one NUL-terminated string and returns a scalar.
+    let meminfo = |s: &str| unsafe { graph_meminfo_available(text(s).as_ptr()) };
+    // SAFETY: as above, for two NUL-terminated strings.
+    let headroom =
+        |l: &str, u: &str| unsafe { graph_cgroup_headroom(text(l).as_ptr(), text(u).as_ptr()) };
+    let path = |s: &str, v2: bool, size: usize| {
+        let mut out = vec![0 as c_char; size];
+        // SAFETY: out holds size bytes and the parser writes at most that many.
+        let found =
+            unsafe { graph_cgroup_path(text(s).as_ptr(), v2 as c_int, out.as_mut_ptr(), size) };
+        // SAFETY: on success the parser NUL-terminated out.
+        (found != 0).then(|| {
+            unsafe { CStr::from_ptr(out.as_ptr()) }
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+    };
+
+    let full_cache = "MemTotal:       65843232 kB\nMemFree:          812344 kB\n\
+        MemAvailable:   41230020 kB\nBuffers:          402112 kB\n";
+    assert_eq!(meminfo(full_cache), 41230020 * 1024);
+    assert_eq!(meminfo("MemTotal: 1024 kB\nMemFree: 512 kB\n"), 0);
+    assert_eq!(meminfo("MemAvailable:\n"), 0);
+
+    assert_eq!(headroom("max\n", "123\n"), u64::MAX);
+    assert_eq!(headroom("1073741824\n", "268435456\n"), 805306368);
+    assert_eq!(headroom("100\n", "200\n"), 1);
+    assert_eq!(headroom("1000\n", ""), 1000);
+    // A cgroup v1 hierarchy without a limit reports a page-rounded maximum.
+    assert_eq!(
+        headroom("9223372036854771712\n", "0\n"),
+        9223372036854771712
+    );
+
+    assert_eq!(
+        path("0::/system.slice/app.service\n", true, 64).as_deref(),
+        Some("/system.slice/app.service")
+    );
+    let mixed = "12:cpu,cpuacct:/a\n5:memory_extra:/b\n4:blkio,memory:/docker/abc\n0::/\n";
+    assert_eq!(path(mixed, false, 64).as_deref(), Some("/docker/abc"));
+    assert_eq!(path(mixed, true, 64).as_deref(), Some("/"));
+    assert_eq!(path("3:hugetlb:/x\n", false, 64), None);
+    assert_eq!(path("3:hugetlb:/x\n", true, 64), None);
+    assert_eq!(path("0::/long/path", true, 8), None);
+
+    // A 128 MiB container limit on a host with 39 GiB available caps the pool.
+    let available = headroom("134217728\n", "0\n").min(meminfo(full_cache));
+    assert_eq!(standalone_workers(16, available), 8);
+}
+
 fn available_workers() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
