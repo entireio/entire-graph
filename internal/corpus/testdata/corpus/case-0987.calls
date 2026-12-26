@@ -1,0 +1,2 @@
+PHP treats a member invocation on an unknown receiver as distinct from a free function
+- PHP:a.php:method:CachedRepo.h -> PHP:a.php:function:helper

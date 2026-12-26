@@ -1,0 +1,2 @@
+Java preserves the exact local declaration inherited by the service
++ Java:Ctl.java:method:JUserService.save -> Java:Ctl.java:method:JBase.hello exact

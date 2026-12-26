@@ -216,7 +216,7 @@ func render(w io.Writer, m merged, o outcome) {
 
 	if len(o.Blocking) > 0 {
 		fmt.Fprintf(w, "### Removed and not listed as intended\n\n")
-		fmt.Fprintf(w, "Each line is `<fixture> <profiles> <record>`. If a removal is intended, add its line to `%s` in this change, followed by `# <reason>`.\n\n```\n", intendedFile)
+		fmt.Fprintf(w, "Each line is `<fixture> <profiles> <record>`. If a removal is intended, add its line, followed by `# <reason>`, to a new file `%s/<trail or pull request number>-<name>.txt` in this change.\n\n```\n", intendedDir)
 		for i, r := range o.Blocking {
 			if i == maxListed {
 				fmt.Fprintf(w, "... and %d more\n", len(o.Blocking)-maxListed)
@@ -240,7 +240,7 @@ func render(w io.Writer, m merged, o outcome) {
 	if len(o.Unused) > 0 {
 		fmt.Fprintf(w, "### Listed as intended but not removed\n\nThese entries of this change match no removed record; check the fixture, profiles and record spelling.\n\n")
 		for _, e := range o.Unused {
-			fmt.Fprintf(w, "- line %d: `%s`\n", e.Line, e.Text)
+			fmt.Fprintf(w, "- %s:%d: `%s`\n", e.File, e.Line, e.Text)
 		}
 		fmt.Fprintln(w)
 	}
@@ -292,8 +292,8 @@ type reportFlags struct {
 
 func addReportFlags(fs *flag.FlagSet) reportFlags {
 	return reportFlags{
-		intendedBase: fs.String("intended-base", "", "the merge base's "+intendedFile+" (entries it holds accept nothing)"),
-		intendedHead: fs.String("intended-head", "", "the head's "+intendedFile),
+		intendedBase: fs.String("intended-base", "", "the merge base's intended removals, a list or a directory of lists such as "+intendedDir+" (entries it holds accept nothing)"),
+		intendedHead: fs.String("intended-head", "", "the head's intended removals, a list or a directory of lists"),
 		summary:      fs.String("summary", "", "also append the Markdown summary to this file (for example $GITHUB_STEP_SUMMARY)"),
 	}
 }

@@ -13,7 +13,12 @@
       "argument": "./internal/corpus",
       "importPath": "github.com/entireio/entire-graph/internal/corpus",
       "binaryName": "corpus.test",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "offline_git_test.go",
+          "normalizedSourceSha256": "e8608faf40d213786b6677ab641a5b2249017eeed5d9f7dac75033949bb7087f"
+        }
+      ]
     },
     {
       "argument": "./internal/sem",
@@ -41,7 +46,12 @@
       "argument": "./internal/gitutil",
       "importPath": "github.com/entireio/entire-graph/internal/gitutil",
       "binaryName": "gitutil.test",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "offline_git_test.go",
+          "normalizedSourceSha256": "e8608faf40d213786b6677ab641a5b2249017eeed5d9f7dac75033949bb7087f"
+        }
+      ]
     }
   ]
 }

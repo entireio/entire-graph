@@ -146,7 +146,7 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&origin.file_path)?
         };
-        let (choice, candidates) = self.receiver_types(source, origin, ty);
+        let (choice, candidates) = self.receiver_types(false, source, origin, ty);
         let owner = choice.or_else(|| {
             let namespace = self
                 .type_imports

@@ -41,6 +41,21 @@ pub(in crate::edges) enum Source {
     Factory,
     Property,
 }
+impl Source {
+    /// The confidence and reason of a method call resolved through a
+    /// receiver whose type was found this way.
+    pub(in crate::edges) fn receiver_call(self) -> (f64, &'static str) {
+        match self {
+            Source::Parameter => (0.83, "method call resolved via typed parameter receiver"),
+            Source::Factory => (
+                0.77,
+                "method call resolved via assigned returned receiver type",
+            ),
+            Source::Property => (0.8, "method call resolved via typed property receiver"),
+            Source::Local => (0.85, "method call resolved via inferred receiver type"),
+        }
+    }
+}
 pub(in crate::edges) type Types = HashMap<String, (String, Source)>;
 
 pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {

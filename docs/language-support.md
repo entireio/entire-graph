@@ -182,6 +182,55 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## C# calls through nested types
+
+In the full profile, a static call through a nested type, such as
+`Foo.Inner.Ping()`, gets a `CALLS` edge to the method of that nested type,
+also for a namespace-qualified path (`App.Core.Outer.Nested.Ping()`), a
+`global::` path and a using alias of the outer or the nested type. The first
+segment is looked up as C# does: locals and parameters, then the members of
+each enclosing type and of its bases, nearest level first, then each
+namespace declaration, innermost out, with a namespace of that name in it,
+its own types, its using alias, and together the types its usings import and
+the static members and nested types its `using static` directives import.
+Each later segment must be a type nested in the one before.
+
+- `using static T` brings T's accessible static members and nested types,
+  never an instance member or an extension method.
+- A value named like the first segment hides the type: a local, parameter,
+  field, property, method, event, constant or enum member, also one inherited
+  from a base or brought in by `using static`, and the implicit `value` of a
+  `set`, `init`, `add` or `remove` accessor. So does any member declared
+  under `#if`, `#elif` or `#else`, which only some builds hold: no edge.
+- A base is the type its full written path names (`A.Base`, not every type
+  named `Base`). A library base is assumed to hide nothing; a repository base
+  the lookup cannot settle gives no edge. An interface a class or a struct
+  implements, and an explicit interface implementation, hide nothing in it.
+- A declaration the caller cannot access (a `private` member outside its
+  type, a `protected` one outside its type and the types deriving from it, a
+  nested type of an inaccessible type, a `file` type of another file) neither
+  binds, hides nor makes the lookup ambiguous.
+- Namespace declarations and `using` directives are read from the syntax
+  tree. A `using` target is rooted where its first segment is first found,
+  from its namespace outward; when the whole target is no declared namespace
+  or type there, such as a nested type inherited from a base, it is not
+  followed.
+
+No edge is given where the engine cannot be sure which declaration C# picks:
+a type and a value, or two types, at one level; a generic namesake; two
+`file` types of one path in different files; a first segment no step finds;
+the compilation unit once some file holds a `global using`, cannot be
+parsed, or holds a compilation-unit directive the engine cannot read (as under
+`#if`); a `using static` target named like a repository type but not
+resolved to one; a level holding a directive under `#if`, with a syntax
+error, with a target that is no plain path, or with an `extern alias`; a
+`using` target inside a namespace that an outer alias, import or `global
+using` may answer; a type declared in a file the engine cannot parse or
+reads two ways; and a name written verbatim (`@Foo`) in the call's path, in
+a `using` directive or namespace name of the calling file, in a `global
+using`, or in the declaration of a type, value or namespace the lookup
+considers. A file whose parse fails is reported as a partial failure.
+
 ## Go composite literals
 
 In the fast and full profiles, the Rust engine links a named composite
@@ -856,7 +905,69 @@ outside this parser's scope.
 
 GDScript (`.gd`) indexes script classes, functions and signals. It follows
 `extends` and literal script paths in `preload` and `load`, including
-repository-root `res://` paths. Godot scene files are outside this parser's scope.
+repository-root `res://` paths. A call on a receiver of known class binds to
+that class's method. A parameter, local, loop variable, constant or member of
+the calling class holds a class when it is declared with one (`e: Class`,
+also with `@onready` or any initializer): the annotation fixes the class for
+its whole scope, whatever is assigned. Anything else is inferred from an
+initializer, and holds only for a name written once, by its declaration: no
+other assignment, compound assignment, loop or pattern variable of that name
+anywhere in the scope where it is in effect, before or after the call, in a
+nested block or in a lambda. That covers the class of `var e = Class.new()`
+or `var e := Class.new()`, the script of `var S = preload("x.gd")` and the
+class built through it (`var e = S.new()`, which needs both `S` and `e`
+written once); a name written twice holds none of them. A built-in or unknown
+declared type gives no edge. The same rule holds for locals and members; a
+member is written once only when no method of its class writes it, bare or
+through `self`. A `const` is never written. A member of another script, such
+as a parent's, names no script through a `var`, since writes in other scripts
+are not read, while its `const` does. A constant that preloads a script names
+that script's class, also inside a function, and `Class.new().name()` binds
+as well. A receiver `e` is the innermost variable
+of that name, from its statement onward in its block, also after a `;` or in
+a one-line body; an untyped one, or an inferred one written twice, gives no
+edge rather than reaching an outer one. `self.e` is always the member; one
+that holds no class binds by its name as the bare member does, so a member
+that preloads a script names that script. A receiver in a node
+path (`$e`, `%e`, `$A/e`) or read from another value (`other.e`) binds to
+nothing by its name, while a division or remainder (`x / e.hurt()`) is no
+node path. `super.name()`
+starts at the parent script, and a method the class does not declare is
+looked up in its parents. Classes are found as inner classes of the same
+script, by `class_name` or by script path; a script without `class_name`
+cannot be named, and an untyped receiver gives no edge. A class written `A`
+or `A.B` names a class only where no parameter, local, loop, lambda or
+pattern variable, nor a member, named `A` is in effect where it is written;
+otherwise its constructor, static call or typed or inferred receiver gives no
+edge, since `A` may hold any value. Inline headers
+(`if a: if b: ...`) are read to any depth; past 64 lambdas nested on one
+line, the rest of that line gives no edge and the file reports an
+`E_PARSE_ERROR` partial failure, while its other lines keep their relations.
+A body written on the signature line is read like the same statements on the
+following lines, preloads into its variables included.
+
+The full profile records a connected signal as `LISTENS_ON` from the handler
+method to the signal declaration: `hit.connect(on_hit)`,
+`connect("hit", on_hit)`, the older `connect("hit", self, "on_hit")`, and
+`Callable(self, "on_hit")` as the handler, also in a one-line function body
+and with arguments spread over several lines. The signal is declared by the
+script or a parent, by the class of a typed receiver or member
+(`enemy.hit.connect`, `enemy.connect("hit", on_hit)`, with `self.enemy` always
+the member), or by an autoload singleton; the handler is a method of
+the connecting script or a parent. A local of the same name hides a bare
+signal or handler name but not `self.hit` or `self.on_hit`. A lambda, a bound
+or computed callable, or a signal or method name that is not a literal gives
+no edge.
+
+An autoload singleton resolves to its script: `GameState.save()` binds to
+`save` of the script that `[autoload]` in the nearest `project.godot` above the
+calling script declares as `GameState="*res://game_state.gd"`, with the path
+relative to that project file. Each project file applies to its own subtree.
+Only enabled entries (`*`) are global names. A scene entry, a missing
+script, a local, parameter or loop variable of the same name, a member the
+calling class declares or inherits from a parent script, or a class that code
+can name the same way gives no edge. Editing `project.godot` re-resolves the
+scripts. Godot scene files are outside this parser's scope.
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported

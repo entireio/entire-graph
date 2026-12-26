@@ -1,0 +1,4 @@
+Imported TypeScript tags resolve in ordinary and generic templates
++ TypeScript:q.ts:function:tagged -> TypeScript:sql.ts:function:sql
++ TypeScript:q.ts:function:generic -> TypeScript:sql.ts:function:sql
++ TypeScript:q.ts:function:ctl -> TypeScript:sql.ts:function:sql

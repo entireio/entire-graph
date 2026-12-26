@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -18,33 +17,57 @@ type callCase struct {
 	want     map[string]bool
 }
 
+// readCallCases reads NAME.calls beside each fixture that has one: the
+// behaviour on the first line, then one "+" or "-" expectation per line.
+// One file per fixture, so changes that add expectations for different
+// fixtures never edit the same file.
 func readCallCases(t *testing.T, fixtures []string) map[string]callCase {
 	t.Helper()
-	data, err := os.ReadFile("testdata/calls.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
 	cases := map[string]callCase{}
-	for _, block := range strings.Split(strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n")), "\n\n") {
-		header, lines, ok := strings.Cut(block, "\n")
-		name, behavior, _ := strings.Cut(header, " ")
-		_, found := slices.BinarySearch(fixtures, name)
-		if !ok || !found || behavior == "" || cases[name].want != nil {
-			t.Fatalf("testdata/calls.txt: invalid or duplicate fixture %q", header)
+	for _, name := range fixtures {
+		path := "testdata/" + name + ".calls"
+		data, err := os.ReadFile(filepath.FromSlash(path))
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		behavior, lines, ok := strings.Cut(strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n")), "\n")
+		if !ok || behavior == "" || strings.HasPrefix(behavior, "+ ") || strings.HasPrefix(behavior, "- ") {
+			t.Fatalf("%s: want the behaviour on the first line, then one expectation per line", path)
 		}
 		want := map[string]bool{}
 		for _, line := range strings.Split(lines, "\n") {
 			sign, edge, _ := strings.Cut(line, " ")
-			parts := strings.Fields(edge)
+			_, parts := relationOf(edge)
 			_, duplicate := want[edge]
-			if (sign != "+" && sign != "-") || (len(parts) != 3 && len(parts) != 4) || parts[1] != "->" || strings.Join(parts, " ") != edge || duplicate {
-				t.Fatalf("testdata/calls.txt: %s has malformed or duplicate expectation %q", name, line)
+			if (sign != "+" && sign != "-") || (len(parts) != 3 && len(parts) != 4) || parts[1] != "->" || strings.Join(strings.Fields(edge), " ") != edge || duplicate {
+				t.Fatalf("%s: malformed or duplicate expectation %q", path, line)
 			}
 			want[edge] = sign == "+"
 		}
 		cases[name] = callCase{behavior, want}
 	}
 	return cases
+}
+
+// An expectation names a CALLS relation unless its first word is another
+// relation type, as in `LISTENS_ON handler -> signal`.
+func relationOf(edge string) (string, []string) {
+	parts := strings.Fields(edge)
+	if len(parts) > 0 && parts[0] != "CALLS" && strings.Trim(parts[0], "ABCDEFGHIJKLMNOPQRSTUVWXYZ_") == "" {
+		return parts[0], parts[1:]
+	}
+	return "CALLS", parts
+}
+
+// label names an expectation with its relation type.
+func label(edge string) string {
+	if kind, _ := relationOf(edge); kind == "CALLS" {
+		return "CALLS " + edge
+	}
+	return edge
 }
 
 // Match whole IDs, including overload suffixes. The optional resolution
@@ -86,10 +109,10 @@ func (c callCase) check(t *testing.T, name string, snapshot sem.ProviderSnapshot
 		t.Fatalf("%s: %s: %v", name, c.behavior, err)
 	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" {
-			continue
-		}
 		edge := strings.TrimPrefix(r.FromID, prefix) + " -> " + strings.TrimPrefix(r.ToID, prefix)
+		if r.Type != "CALLS" {
+			edge = string(r.Type) + " " + edge
+		}
 		got[edge] = true
 		got[edge+" "+string(r.Resolution)] = true
 	}
@@ -102,13 +125,13 @@ func (c callCase) check(t *testing.T, name string, snapshot sem.ProviderSnapshot
 // or target. A forbidden external endpoint may disappear with the false call.
 func (c callCase) checkEndpoints(nodes, missing map[string]bool) error {
 	for edge, want := range c.want {
-		parts := strings.Fields(edge)
+		_, parts := relationOf(edge)
 		for _, id := range []string{parts[0], parts[2]} {
 			if !want && strings.HasPrefix(id, "external:") {
 				continue
 			}
 			if nodes[id] == missing[id] {
-				return fmt.Errorf("CALLS %s: endpoint %s present=%t, documented missing=%t", edge, id, nodes[id], missing[id])
+				return fmt.Errorf("%s: endpoint %s present=%t, documented missing=%t", label(edge), id, nodes[id], missing[id])
 			}
 		}
 	}
@@ -119,10 +142,10 @@ func (c callCase) compare(got, known map[string]bool) error {
 	for edge, want := range c.want {
 		expected, open := known[edge]
 		if open && (expected != want || got[edge] == want) {
-			return fmt.Errorf("review the stale .gap check for CALLS %s before recording a new golden", edge)
+			return fmt.Errorf("review the stale .gap check for %s before recording a new golden", label(edge))
 		}
 		if !open && got[edge] != want {
-			return fmt.Errorf("CALLS %s: present=%t, want %t", edge, got[edge], want)
+			return fmt.Errorf("%s: present=%t, want %t", label(edge), got[edge], want)
 		}
 	}
 	return nil
@@ -155,9 +178,20 @@ func TestCallExpectationsRequireEvidence(t *testing.T) {
 		{"documented defect", nil, map[string]bool{"a -> b": true}, true},
 		{"unrelated gap", nil, map[string]bool{"a -> c": false}, false},
 		{"retire fixed gap", map[string]bool{"a -> b": true}, map[string]bool{"a -> b": true}, false},
+		{"other relation is not a call", map[string]bool{"LISTENS_ON a -> b": true}, nil, false},
 	} {
 		if err := c.compare(tc.got, tc.known); (err == nil) != tc.ok {
 			t.Errorf("%s: %v", tc.label, err)
 		}
+	}
+	listens := callCase{want: map[string]bool{"LISTENS_ON a -> b": true, "LISTENS_ON a -> c": false}}
+	if err := listens.compare(map[string]bool{"LISTENS_ON a -> b": true}, nil); err != nil {
+		t.Error(err)
+	}
+	if listens.compare(map[string]bool{"a -> b": true}, nil) == nil {
+		t.Error("a call satisfied a LISTENS_ON expectation")
+	}
+	if err := listens.checkEndpoints(map[string]bool{"a": true, "b": true, "c": true}, nil); err != nil {
+		t.Error(err)
 	}
 }

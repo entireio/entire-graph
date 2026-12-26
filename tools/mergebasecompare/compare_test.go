@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -310,10 +311,40 @@ func TestCorpusUnionKeepsDeletedFixtures(t *testing.T) {
 	}
 }
 
-// The checked-in file of intended removals parses.
+// The checked-in files of intended removals parse.
 func TestIntendedFileParses(t *testing.T) {
-	if _, err := readEntries(filepath.Join("intended-removals.txt")); err != nil {
+	if _, err := readEntries("intended-removals"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A directory of lists reads every *.txt file in name order, each entry
+// knowing its file, and a malformed line is reported with its file.
+func TestIntendedDirectoryReadsEveryList(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, data string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("20-b.txt", "corpus/case-0002 * symbol Python:m.py:function:b # gone\n")
+	write("10-a.txt", "# a comment\ncorpus/case-0001 full symbol Python:m.py:function:a # gone\n")
+	write("README.md", "not a list\n")
+	entries, err := readEntries(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, fmt.Sprintf("%s:%d %s", e.File, e.Line, e.Fixture))
+	}
+	if want := []string{"10-a.txt:2 corpus/case-0001", "20-b.txt:1 corpus/case-0002"}; !slices.Equal(got, want) {
+		t.Errorf("entries %v, want %v", got, want)
+	}
+	write("30-c.txt", "corpus/case-0003 full symbol x\n")
+	if _, err := readEntries(dir); err == nil || !strings.Contains(err.Error(), "30-c.txt: line 1: no reason") {
+		t.Errorf("a list without a reason read with error %v, want one naming 30-c.txt", err)
 	}
 }
 

@@ -7,6 +7,9 @@ mod direct;
 mod hierarchy;
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
+#[cfg(test)]
+pub(in crate::edges) use scope_chain::parse_counter;
+pub(in crate::edges) use scope_chain::CsharpTrees;
 mod nominal;
 mod objc;
 mod python_calls;
@@ -16,7 +19,7 @@ mod self_class;
 mod sites_tests;
 pub(super) mod sql;
 pub(in crate::edges) use direct::{FromImports, PythonStars};
-pub(in crate::edges) use receivers::{php_mask, rank};
+pub(in crate::edges) use receivers::{php_mask, rank, ZigSites};
 pub(super) mod variables;
 
 #[derive(Default)]
@@ -515,7 +518,9 @@ impl Calls<'_> {
         };
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment. Its edge comes
-        // first: the first edge to a target is the one kept.
+        // first: the first edge to a target is the one kept. Nor is a method
+        // call on a value whose type the tree decides a bare name: the
+        // receiver pass binds it.
         let mut zig = vec![];
         call_forms::extend(
             lang,
@@ -526,6 +531,7 @@ impl Calls<'_> {
                 .then(|| self.zig_call(offset + at))
                 .flatten()
             {
+                Some(zig_paths::Named::Unknown) if self.zig_typed_site(from, offset + at) => false,
                 None | Some(zig_paths::Named::Unknown) => true,
                 Some(zig_paths::Named::To(to)) => {
                     zig.push((to, at));

@@ -46,6 +46,10 @@ Graph evidence is read from the checked-out commit, so `--head` must be the
 commit that is checked out. Otherwise the report omits callers and type
 consumers and says so.
 
+`--repo` must name the checkout root; subdirectories are rejected with exit 1
+before building a snapshot. When `--repo` is omitted inside a subdirectory, the
+CLI analyzes the whole checkout with root-relative paths.
+
 With a gate flag, JSON output carries a `gate` object: `fail_on`,
 `max_dependents`, `failed`, `reasons` and `notes`. Without one, the JSON is
 unchanged.
@@ -128,7 +132,7 @@ The action:
 | `base` | the pull request's base commit | Base revision |
 | `head` | `HEAD` | Head revision; must be the checked-out commit |
 | `merge-base` | `false` | Compare with the merge base of base and head |
-| `repo` | `.` | Repository path |
+| `repo` | `.` | Checkout root path (subdirectories are rejected with exit 1 before building a snapshot) |
 | `version` | the action's tag when it is a release tag; required otherwise | Release to download |
 | `binary` | empty | Use this `entire-graph` (with `standalone-graph` beside it) instead of downloading |
 | `comment` | `true` | Write the pull-request comment |

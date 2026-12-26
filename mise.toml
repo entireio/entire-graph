@@ -16,8 +16,46 @@ run = "gofmt -s -w ."
 [tasks.test]
 description = "Run the Go suite with the default Rust engine"
 depends = ["build:rust"]
-env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./..."
+
+# Keep all six selections on the same companion and Git settings. The
+# runner disables prompts before starting Go, including for direct runs.
+[tasks."test:tier"]
+hide = true
+depends = ["build:rust"]
+env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+run = "python3 -B scripts/go_test_tiers.py"
+
+[tasks."test:local"]
+description = "Run language, golden, engine, CLI, corpus and small-package Go tests"
+depends = ["test:tier local"]
+
+[tasks."test:search"]
+description = "Run Go search tests, including the exact-name sweeps"
+depends = ["test:tier search"]
+
+[tasks."test:repo"]
+description = "Run repository access and Git tests"
+depends = ["test:tier repo"]
+
+[tasks."test:cache"]
+description = "Run cache, record, store and index tests"
+depends = ["test:tier cache"]
+
+[tasks."test:diff-risk"]
+description = "Run diff, risk and merge-base comparison tool tests"
+alias = ["test:diff", "test:risk"]
+depends = ["test:tier diff-risk"]
+
+[tasks."test:robustness"]
+description = "Run robustness, resource limit and benchmark command tests"
+depends = ["test:tier robustness"]
+
+[tasks."test:tiers"]
+description = "Check Go test file assignments and tier selection"
+env = { GIT_TERMINAL_PROMPT = "0" }
+run = "python3 -B tools/ci-bench/windows-production/tests/test_go_test_tiers.py"
 
 # Builds the engine four times as a release from copies of the working tree,
 # each with one more identity revision raised, through scripts/release.sh and
@@ -29,21 +67,21 @@ run = "go test -timeout 30m ./..."
 # the builds.
 [tasks."test:release-scoping"]
 description = "Prove with real release builds that a revision bump discards only the caches it covers"
-env = { ENTIRE_GRAPH_RELEASE_SCOPING = "1" }
+env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_RELEASE_SCOPING = "1" }
 run = "go test -count=1 -v -timeout 120m ./tools/releasescoping"
 
 [tasks."test:focus"]
 description = "Check exact Go test names in one package and retain a local log"
 depends = ["build:rust"]
-env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "python3 -B tools/ci-bench/windows-production/run_focused.py"
 
-# The fixture corpus alone. check replays it once, inside the plain suite
-# (test); test:race skips it under -race.
+# The local and full gates each replay the corpus once, through test:local
+# and test respectively. The opt-in race suite skips it.
 [tasks."test:corpus"]
 description = "Replay the fixture corpus against its golden files"
 depends = ["build:rust"]
-env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./internal/corpus"
 
 # Replays the fixture corpus through a build of the merge base with origin/main
@@ -66,7 +104,7 @@ run = "python3 scripts/merge-base-compare.py"
 [tasks."update:streams"]
 description = "Regenerate the stream expectations the current engine produces"
 depends = ["build:rust"]
-env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -count=1 -timeout 30m ./internal/sem -update-streams"
 
 [tasks.vet]
@@ -82,21 +120,21 @@ description = "Run the Go suite with race detection (opt-in, not part of check)"
 depends = ["build:rust"]
 # The corpus shards skip under -race; the plain suite (test) replays them.
 # Under CI=true that skip must name the replay or the shards fail.
-env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_CORPUS_REPLAYED_BY = "mise test", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_CORPUS_REPLAYED_BY = "mise test", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -race -timeout 30m ./..."
 
 # The one race test CI runs (the equivalence-guard-race job): every lookup verb
 # concurrently in one process. Mise runs inline tasks through cmd on Windows,
 # where single quotes stay literal and ^ and | are special outside double
 # quotes, so the -run patterns here and below are double-quoted: both sh and cmd
-# pass them through unchanged. `check` runs it so the local gate matches CI.
-# wait_for keeps it from competing with the plain suite for cores under `check`
+# pass them through unchanged. Only the full gate includes this step.
+# wait_for keeps it from competing with the plain suite under check:full
 # without making a standalone run start the whole suite.
 [tasks."test:race:guard"]
 description = "Run the sidecar/full-load equivalence guard with race detection, as CI does"
 depends = ["build:rust"]
 wait_for = ["test"]
-env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = 'go test -race -count=1 -timeout 25m -run "^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$" ./internal/cli'
 
 # The lint job's cache-encoder fallback step: the buffering encoder that Go
@@ -105,11 +143,12 @@ run = 'go test -race -count=1 -timeout 25m -run "^TestLookupsAnswerIdenticallyFr
 description = "Run the cache encoder tests without the jsonv2 experiment, as CI's lint job does"
 depends = ["build:rust"]
 wait_for = ["test"]
-env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null", GOEXPERIMENT = "nojsonv2" }
+env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null", GOEXPERIMENT = "nojsonv2" }
 run = 'go test -count=1 -run "Cache|EncodeCacheValue" ./internal/sem'
 
 [tasks."test:statusline"]
 description = "Test the Claude Code status line compatibility shim"
+env = { GIT_TERMINAL_PROMPT = "0" }
 run = "sh scripts/entire-graph-statusline_test.sh"
 
 [tasks.build]
@@ -119,15 +158,18 @@ run = "go build -o entire-graph ./cmd/entire-graph"
 
 [tasks."test:action"]
 description = "Test the risk-gate GitHub Action's comment script against a mock GitHub API"
+env = { GIT_TERMINAL_PROMPT = "0" }
 run = "python3 -I -m unittest discover -s action -p '*_test.py'"
 
 [tasks."test:merge-conflict"]
 description = "Test the merge-conflict check script against throwaway Git repositories"
+env = { GIT_TERMINAL_PROMPT = "0" }
 run = "python3 -I scripts/merge-conflict-check-test.py"
 
 [tasks."test:prompt-context"]
 description = "Test the prompt-context hook with fake and real graph binaries"
 depends = ["build"]
+env = { GIT_TERMINAL_PROMPT = "0" }
 run = ["python3 scripts/entire-graph-prompt-context_test.py", "ENTIRE_GRAPH_TEST_BIN=./entire-graph python3 scripts/entire-graph-prompt-context_integration_test.py"]
 
 [tasks.install]
@@ -145,17 +187,26 @@ run = "python3 scripts/changelog.py release"
 
 [tasks."test:brain-seam"]
 description = "Test the Entire Brain seam script's pass/fail logic and summary on recorded results"
+env = { GIT_TERMINAL_PROMPT = "0" }
 run = "python3 -I scripts/brain-seam_test.py"
 
 [tasks."test:changelog"]
 description = "Test the changelog fragment tooling and validate the fragments"
+env = { GIT_TERMINAL_PROMPT = "0" }
 run = ["python3 -I scripts/changelog_test.py", "python3 -I scripts/changelog.py check"]
 
-# `check` runs the Go tests CI requires and no more: the plain suite, the one
-# race test and the nojsonv2 cache step. The full race run is `test:race`.
+# Share the non-Go-test steps without making check:full run local tests twice.
+[tasks."check:shared"]
+hide = true
+depends = ["fmt", "vet", "test:rust", "lint:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "test:brain-seam", "test:tiers", "build"]
+
 [tasks.check]
-description = "Run formatting, vet, the Go tests CI runs, Rust tests and lints, and build"
-depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "lint:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "test:brain-seam", "build"]
+description = "Run formatting, vet, builds, Rust checks, script tests and the local Go tier"
+depends = ["check:shared", "test:local"]
+
+[tasks."check:full"]
+description = "Run the same checks with the full Go suite and both supplemental CI steps"
+depends = ["check:shared", "test", "test:race:guard", "test:nojsonv2"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"
@@ -163,6 +214,7 @@ run = "python3 scripts/graph-core.py build"
 
 [tasks."test:rust"]
 description = "Check formatting and run Rust unit tests"
+env = { GIT_TERMINAL_PROMPT = "0" }
 run = "python3 scripts/graph-core.py test"
 
 [tasks."lint:rust"]
