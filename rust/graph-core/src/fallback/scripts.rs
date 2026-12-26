@@ -2526,6 +2526,111 @@ func on_changed():
     }
 
     #[test]
+    fn gdscript_match_patterns_bind_only_on_arm_lines() {
+        let project = "[autoload]\nGameState=\"*res://game_state.gd\"\n";
+        // `\t` stands for a tab: one function indents tabs and spaces mixed.
+        let main = &r#"extends Node
+func run(value):
+    var GameState: Variant; print("ready")
+    GameState = value
+    GameState.save()
+func typed():
+    var GameState: Saver; on_changed()
+    GameState.save()
+func built():
+    var GameState = Saver.new(); GameState.save()
+func arms(value):
+    match value:
+        [var GameState]:
+            GameState.save()
+        var GameState when GameState.save():
+            GameState.save()
+        {"k": var GameState}: GameState.save()
+        var GameState: GameState.save()
+        _:
+            GameState.save()
+func nested(value):
+    match value:
+        [var GameState]:
+            match GameState:
+                [var other]:
+                    GameState.save()
+                var GameState:
+                    GameState.save()
+            GameState.save()
+        _:
+            pass
+func body(value):
+    match value:
+        1:
+            var GameState: Saver; on_changed()
+            GameState.save()
+        2:
+            GameState.save()
+func named(value):
+    var match = Saver.new()
+    if value:
+        var GameState: Variant; match.save()
+        GameState.save()
+    GameState.save()
+func lambda():
+    var f = func(v): match v:
+        var GameState when GameState.save():
+            pass
+        var GameState: GameState.save()
+func continued(value):
+    match \
+        value:
+        var GameState: GameState.save()
+        var GameState when GameState.save():
+            pass
+func shallow(value):
+    match value:
+        1:
+            var s = "a" + \
+  "b"
+            var t = """a
+  """ + s
+        var GameState: GameState.save()
+func mixed(value):
+	match value:
+	    [var GameState]:
+	        pass
+	    var GameState when GameState.save():
+	        pass
+	    _:
+	        GameState.save()
+func on_changed():
+    pass
+"#
+        .replace(r"\t", "\t");
+        let sources = [
+            ("project.godot", project),
+            ("game_state.gd", "extends Node\nfunc save():\n    pass\n"),
+            ("saver.gd", "class_name Saver\nfunc save():\n    pass\n"),
+            ("main.gd", main.as_str()),
+        ];
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                ("main.typed".into(), "main.on_changed".into()),
+                ("main.typed".into(), "Saver.save".into()),
+                ("main.built".into(), "Saver.save".into()),
+                // Only the arm without a binding reaches the singleton.
+                ("main.arms".into(), "game_state.save".into()),
+                // A local of an arm's body ends with the arm.
+                ("main.body".into(), "main.on_changed".into()),
+                ("main.body".into(), "Saver.save".into()),
+                ("main.body".into(), "game_state.save".into()),
+                // A variable named `match` opens no match; the local of
+                // the `if` ends with it.
+                ("main.named".into(), "Saver.save".into()),
+                ("main.named".into(), "game_state.save".into()),
+            ]
+        );
+    }
+
+    #[test]
     fn dreammaker_variable_blocks_do_not_define_subtypes() {
         let source = "/obj\n    var\n        x\n        list/items\n    tmp\n        another\n    static\n        count\n    global\n        flag\n    child\n    proc/go()\n        return";
         let scan = scan("obj.dm", "DreamMaker", source);

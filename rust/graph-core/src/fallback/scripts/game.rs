@@ -347,9 +347,64 @@ struct Vars {
     // `Class.new()` value.
     assigned: Vec<(usize, String, Option<Built>)>,
     pending: Vec<Pending>,
+    // The function's open `match` headers, innermost last.
+    matches: Vec<Open>,
+    // Whether the last line read ends with a `\` that continues it.
+    continues: bool,
+}
+
+// A `match <expr>:` header whose arms are the lines under it.
+struct Open {
+    // How far the header's line is indented.
+    column: usize,
+    // The header line's leading whitespace; None where its arms cannot be
+    // told apart from the lines of their bodies.
+    margin: Option<String>,
+    // The leading whitespace of its arms, set by the first line under it.
+    arms: Option<String>,
+}
+
+// Whitespace of one kind of character only.
+fn uniform(margin: &str) -> bool {
+    margin.bytes().all(|c| Some(c) == margin.bytes().next())
 }
 
 impl Vars {
+    // Whether a function line indented by `margin` is an arm of the
+    // innermost open `match`: the first statement level under its header,
+    // one step deeper. None where that cannot be told.
+    fn arm(&mut self, margin: &str) -> Option<bool> {
+        while self
+            .matches
+            .last()
+            .is_some_and(|m| m.column >= margin.len())
+        {
+            self.matches.pop();
+        }
+        let Some(open) = self.matches.last_mut() else {
+            return Some(false);
+        };
+        let header = open.margin.as_deref()?;
+        if let Some(arms) = &open.arms {
+            return match margin.strip_prefix(arms.as_str()) {
+                Some("") => Some(true),
+                Some(_) if uniform(margin) => Some(false),
+                _ => None,
+            };
+        }
+        // Tabs and spaces mixed leave the step unknown.
+        match margin.strip_prefix(header) {
+            Some(step) if uniform(margin) && !step.is_empty() => {
+                open.arms = Some(margin.to_owned());
+                Some(true)
+            }
+            _ => {
+                open.margin = None;
+                None
+            }
+        }
+    }
+
     fn declare(&mut self, record: Record) {
         self.visible.push(self.records.len());
         self.records.push(record);
@@ -494,6 +549,8 @@ struct Body<'t> {
     depth: std::cell::Cell<usize>,
     // Set once lambdas nest past the limit: the rest of the line is skipped.
     spent: std::cell::Cell<bool>,
+    // Set once a lambda's body opens a `match`: its arms are not told apart.
+    matched: std::cell::Cell<bool>,
 }
 
 impl<'t> Body<'t> {
@@ -506,6 +563,7 @@ impl<'t> Body<'t> {
             imports,
             depth: Default::default(),
             spent: Default::default(),
+            matched: Default::default(),
         }
     }
 
@@ -738,11 +796,38 @@ impl<'t> Body<'t> {
     }
 }
 
+// Where a function line read as a suite starts.
+struct Start<'s> {
+    // Whether it is an arm of the innermost open `match`, where told.
+    arm: Option<bool>,
+    // Its leading whitespace, for a line read from its start.
+    margin: Option<&'s str>,
+    // How far it is indented, or the declaration it follows on its line.
+    column: usize,
+}
+
 // Reads a suite: statements split at `;`, where a header such as `if c:`
 // or `for x in list:` takes the rest of the line as its inner suite, read
-// by the same loop one level deeper.
-fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
+// by the same loop one level deeper. `start` is None for a line of a
+// lambda's body.
+fn suite(
+    b: &Body,
+    mut a: usize,
+    end: usize,
+    indent: usize,
+    start: Option<Start>,
+    vars: &mut Vars,
+    out: &mut Scan,
+) {
     let mut indent = indent;
+    // Only the first statement of a line can be an arm; after it, a `;` or
+    // a colon ends the statement.
+    let mut arm = match &start {
+        Some(start) => start.arm,
+        None if b.matched.get() => None,
+        None => Some(false),
+    };
+    let mut first = true;
     while a < end && !b.spent.get() {
         let header = b
             .word(a)
@@ -761,41 +846,49 @@ fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out
             } else {
                 expression(b, a + 1, colon, indent, vars, out);
             }
-            (a, indent) = (colon + 1, indent + 1);
+            // The lines under a `match <expr>:` that ends a line it starts
+            // are its arms; under any other `match` they are not told.
+            if keyword == "match" && colon < end {
+                match &start {
+                    Some(start) => vars.matches.push(Open {
+                        column: start.column,
+                        margin: start
+                            .margin
+                            .filter(|m| first && colon > a + 1 && colon + 1 == end && uniform(m))
+                            .map(str::to_owned),
+                        arms: None,
+                    }),
+                    None => b.matched.set(true),
+                }
+            }
+            (a, indent, arm, first) = (colon + 1, indent + 1, Some(false), false);
             continue;
         }
         // A match arm `pattern: body` has a colon before any assignment,
-        // outside a lambda. A binding pattern `var name` is an arm only
-        // where no declaration reads the same: with a `when` guard, with
-        // nothing after its colon, or with a call after it, which no type
-        // holds, and no assignment.
-        let first = b.find(a, end, |k| {
+        // outside a lambda. A binding pattern `var name` is one only on an
+        // arm's line; elsewhere `var` declares.
+        let pattern = match b.word(a) {
+            Some("var") => arm == Some(true),
+            Some("const") => false,
+            _ => true,
+        };
+        let colon = b.find(a, end, |k| {
             matches!(
                 k,
                 Kind::Colon | Kind::Assign | Kind::Update | Kind::Walrus | Kind::Semicolon
             )
         });
-        let pattern = |c: usize| match b.word(a) {
-            Some("var") => {
-                b.word(a + 2) == Some("when")
-                    || c == a + 2
-                        && (c + 1 == end
-                            || b.find(c + 1, end, |k| matches!(k, Kind::Assign | Kind::Walrus))
-                                .is_none()
-                                && (c + 1..end).any(|j| b.is(j, Kind::Open(b'('))))
-            }
-            Some("const") => false,
-            _ => true,
-        };
-        if let Some(colon) = first.filter(|&c| {
-            b.is(c, Kind::Colon) && pattern(c) && !(a..c).any(|j| b.word(j) == Some("func"))
+        if let Some(colon) = colon.filter(|&c| {
+            b.is(c, Kind::Colon) && pattern && !(a..c).any(|j| b.word(j) == Some("func"))
         }) {
-            // Each `var name` of the pattern binds a local of the arm's body,
-            // in effect in its guard too, as a loop variable is in its loop.
+            // Each `var name` of an arm's pattern binds a local of the arm's
+            // body, in effect in its guard too, as a loop variable is in its
+            // loop. Off an arm's line it is a local of the rest of the block.
+            let scope = indent + usize::from(arm == Some(true));
             for k in a..colon {
                 if let Some(name) = b.word(k + 1).filter(|_| b.word(k) == Some("var")) {
                     vars.declare(Record {
-                        indent: indent + 1,
+                        indent: scope,
                         name: name.to_owned(),
                         import: None,
                         class: None,
@@ -806,12 +899,14 @@ fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out
                 }
             }
             expression(b, a, colon, indent, vars, out);
-            (a, indent) = (colon + 1, indent + 1);
+            (a, indent, arm, first) = (colon + 1, indent + 1, Some(false), false);
             continue;
         }
         let stop = b.find(a, end, |k| k == Kind::Semicolon).unwrap_or(end);
-        statement(b, a, stop, indent, vars, out);
-        a = stop + 1;
+        // A `var` that may be an arm's pattern is declared before the rest
+        // of its line is read.
+        statement(b, a, stop, indent, arm.is_none(), vars, out);
+        (a, arm, first) = (stop + 1, Some(false), false);
     }
 }
 
@@ -871,11 +966,18 @@ fn declaration(
     Some((name, class, typed, value))
 }
 
-fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
+fn statement(
+    b: &Body,
+    a: usize,
+    end: usize,
+    indent: usize,
+    early: bool,
+    vars: &mut Vars,
+    out: &mut Scan,
+) {
     if matches!(b.word(a), Some("var" | "const")) {
-        expression(b, a + 2, end, indent, vars, out);
         let Some((name, class, typed, value)) = declaration(b, a, end) else {
-            return;
+            return expression(b, a + 2, end, indent, vars, out);
         };
         // The line's preload scan binds `var s = preload("x.gd")` to the
         // script whose path is this declaration's own literal.
@@ -886,7 +988,7 @@ fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out
             .and_then(|v| b.token(v + 2).filter(|t| t.kind == Kind::Text))
             .and_then(|t| b.imports.iter().find(|i| i.0 == t.start + 1))
             .map(|i| i.1);
-        vars.declare(Record {
+        let record = Record {
             indent,
             name,
             import,
@@ -894,8 +996,13 @@ fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out
             typed,
             held: true,
             also: Vec::new(),
-        });
-        return;
+        };
+        if early {
+            vars.declare(record);
+            return expression(b, a + 2, end, indent, vars, out);
+        }
+        expression(b, a + 2, end, indent, vars, out);
+        return vars.declare(record);
     }
     if let Some(op) = b.find(a, end, |k| matches!(k, Kind::Assign | Kind::Update)) {
         expression(b, a, op, indent, vars, out);
@@ -1021,7 +1128,7 @@ fn lambda_body(
             }
             None => indent + 1,
         };
-        suite(b, a, e, line, vars, out);
+        suite(b, a, e, line, None, vars, out);
         a = e;
     }
     vars.visible.truncate(scope);
@@ -1379,7 +1486,43 @@ fn read(
     let b = Body::new(&text, i + 1, (caller, class, &imports));
     let end = text.tokens.len();
     match indent {
-        Some(indent) => suite(&b, 0, end, indent, vars, out),
+        // A line of the body, unlike a body after `func ...:` on the
+        // declaration's line, may be a `match` arm.
+        Some(indent) => {
+            let start = match from {
+                0 => {
+                    let line = code[i].as_str();
+                    let margin = &line[..line.len() - line.trim_start().len()];
+                    // A line that continues the one before, after a `\` or
+                    // inside a string, starts no statement: it is no arm
+                    // and closes no `match`, however it is indented.
+                    let continued = std::mem::take(&mut vars.continues)
+                        || raws[i].len() - raws[i].trim_start().len() != margin.len();
+                    Start {
+                        arm: (!continued).then(|| vars.arm(margin)).flatten(),
+                        margin: Some(margin),
+                        column: margin.len(),
+                    }
+                }
+                _ => Start {
+                    arm: Some(false),
+                    margin: None,
+                    column: indent.saturating_sub(1),
+                },
+            };
+            let column = start.column;
+            suite(&b, 0, end, indent, Some(start), vars, out);
+            // A lambda on the line that opens a `match`, or a `\` that
+            // continues the line, leaves the lines under it untold.
+            vars.continues = text.masked.trim_end().ends_with('\\');
+            if b.matched.get() || vars.continues {
+                vars.matches.push(Open {
+                    column,
+                    margin: None,
+                    arms: None,
+                });
+            }
+        }
         None => class_line(&b, 0, end, vars, out),
     }
     i + text.starts.len()
@@ -1640,6 +1783,8 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         if function.is_some_and(|(col, _, _)| col >= indent) {
             function = None;
             vars.visible.clear();
+            vars.matches.clear();
+            vars.continues = false;
         }
         let continued = line <= joined;
         if !continued {
