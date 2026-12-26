@@ -427,9 +427,13 @@ For example, in a class implementing `Handler<String>`, `handle(String)`
 overrides `Handler<T>.handle(T)`. A separate `handle(Integer)` remains
 an overload.
 Types nested in the same top-level declaration can access each other's
-private overloads. The engine resolves type names in the file that
-declares them. A string literal has type `java.lang.String` even if a
-local class is named `String`.
+private overloads. Outside the declaring package, a subclass can call a
+protected instance method through `super` or a receiver typed as that
+subclass or one of its subtypes. For example, if `Child` extends `Base`
+in another package, a loop variable of type `Base` in `Child` can call
+public `send(Object)` even when `Base` also declares protected `send(String)`.
+The engine resolves type names in the file that declares them. A string
+literal has type `java.lang.String` even if a local class is named `String`.
 
 For overloads, the engine tries fixed arity with widening first, then
 boxing or unboxing, then expanded varargs. A `null` literal can match any

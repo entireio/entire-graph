@@ -11,4 +11,6 @@ can still leave one possible overload. When it could change the winner,
 the engine leaves the call unresolved.
 Pattern variables hide same-named fields on paths that
 require a match, including after a loop that exits only on a match.
-Java identity revision 8 refreshes cached calls for these targets.
+Across packages, the receiver type determines which protected instance
+methods a subclass can call.
+Java identity revision 9 refreshes cached calls for these targets.

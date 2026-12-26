@@ -22,6 +22,7 @@ type Bindings<'a> = HashMap<(&'a str, usize), Vec<String>>;
 pub(super) struct Candidates<'a> {
     pub(super) methods: Vec<&'a Symbol>,
     pub(super) bindings: Bindings<'a>,
+    pub(super) excluded_protected: bool,
 }
 
 // A null literal has a known conversion even though it has no named type.
@@ -37,7 +38,35 @@ impl<'a> Resolver<'_, 'a> {
             .namespace(&symbol.file_path, symbol.source_start_byte)
     }
 
-    fn visible(&self, method: &Symbol, receiver: &str, same_package: bool) -> bool {
+    // Outside the declaring package, access must come from an enclosing
+    // subclass. For an instance method the qualifier must have that same
+    // subclass type or a subtype. Static methods have no such restriction.
+    fn protected_access(&self, method: &Symbol, qualifier: Option<&str>) -> bool {
+        if self.declaring_package(method) == self.declaring_package(self.from) {
+            return true;
+        }
+        let mut scope = self.from.container_id.as_str();
+        for _ in 0..32 {
+            let Some(owner) = self.idx.declared.java.owners.get(scope) else {
+                break;
+            };
+            if self.idx.extends(scope, &method.container_id)
+                && qualifier.is_none_or(|ty| ty == scope || self.idx.extends(ty, scope))
+            {
+                return true;
+            }
+            scope = &owner.container_id;
+        }
+        false
+    }
+
+    fn visible(
+        &self,
+        method: &Symbol,
+        receiver: &str,
+        same_package: bool,
+        site: &Receiver,
+    ) -> bool {
         let Some(meta) = self.method(method) else {
             return false;
         };
@@ -54,10 +83,13 @@ impl<'a> Resolver<'_, 'a> {
                         .is_some_and(|caller| caller.nest == meta.nest)
             }
             Access::Protected => {
-                self.declaring_package(method) == self.declaring_package(self.from)
-                    || self
-                        .idx
-                        .extends(&self.from.container_id, &method.container_id)
+                // Lookup starts in the parent for super, but the instance is this.
+                let instance = if matches!(site, Receiver::Super) {
+                    self.from.container_id.as_str()
+                } else {
+                    receiver
+                };
+                self.protected_access(method, (!meta.is_static).then_some(instance))
             }
             Access::Package => {
                 same_package || self.idx.interfaces.contains(method.container_id.as_str())
@@ -138,10 +170,14 @@ impl<'a> Resolver<'_, 'a> {
 
     // An override hides just one inherited signature. A same-named method
     // of a different arity does not hide an interface default.
-    pub(super) fn candidates(&self, receiver: &str, name: &str) -> Candidates<'a> {
+    pub(super) fn candidates(&self, receiver: &str, name: &str, site: &Receiver) -> Candidates<'a> {
         let java = &self.idx.declared.java;
         let mut candidates = Candidates::default();
-        let Candidates { methods, bindings } = &mut candidates;
+        let Candidates {
+            methods,
+            bindings,
+            excluded_protected,
+        } = &mut candidates;
         let mut interfaces = Vec::new();
         let mut owner = receiver;
         let mut same_package = true;
@@ -155,11 +191,15 @@ impl<'a> Resolver<'_, 'a> {
                 .get(owner)
                 .is_some_and(|o| self.declaring_package(o) == self.declaring_package(self.from));
             for method in self.named_methods(owner, name) {
-                if self.visible(method, receiver, same_package)
-                    && !methods.iter().any(|prev| {
-                        prev.container_id != owner && self.same_signature(prev, method, bindings)
-                    })
-                {
+                if !self.visible(method, receiver, same_package, site) {
+                    *excluded_protected |= self
+                        .method(method)
+                        .is_some_and(|m| matches!(m.access, Access::Protected));
+                    continue;
+                }
+                if !methods.iter().any(|prev| {
+                    prev.container_id != owner && self.same_signature(prev, method, bindings)
+                }) {
                     methods.push(method);
                 }
             }
@@ -185,7 +225,7 @@ impl<'a> Resolver<'_, 'a> {
                 continue;
             }
             for method in self.named_methods(id, name) {
-                if self.visible(method, receiver, true)
+                if self.visible(method, receiver, true, site)
                     && (id == receiver || self.method(method).is_some_and(|m| !m.is_static))
                     && !methods
                         .iter()
@@ -234,7 +274,7 @@ impl<'a> Resolver<'_, 'a> {
             }
             Argument::Factory(name, arity) => {
                 let mut methods = self
-                    .candidates(&self.from.container_id, name)
+                    .candidates(&self.from.container_id, name, &Receiver::Implicit)
                     .methods
                     .into_iter()
                     .filter_map(|m| Some((m, self.method(m)?)))

@@ -185,7 +185,7 @@ impl<'a> Calls<'a> {
             };
             let target = |id: &str| {
                 resolver
-                    .select(call, &resolver.candidates(id, name))
+                    .select(call, &resolver.candidates(id, name, &call.receiver))
                     .map(|s| s.target)
             };
             let expected = target(owner)?;
@@ -302,7 +302,7 @@ impl<'a> Calls<'a> {
                 }
                 continue;
             };
-            let mut candidates = resolver.candidates(owner, name);
+            let mut candidates = resolver.candidates(owner, name, &call.receiver);
             // The direct scanner already resolves a unique same-file name
             // exactly. Only take over when it needs the hierarchy to choose.
             let inherited = matches!(call.receiver, Receiver::Implicit)
@@ -310,7 +310,10 @@ impl<'a> Calls<'a> {
                     if only.container_id != from.container_id
                     && (self.bindings.contains_key(name)
                         || !matches!(self.file.get(name).map(Vec::as_slice), Some([local]) if local.id == only.id)));
+            // Name-only lookup can otherwise restore a protected method
+            // even when no accessible overload remains.
             let claimed = special
+                || candidates.excluded_protected
                 || inherited
                 || candidates.methods.len() > 1
                 || resolver.named_methods(owner, name).nth(1).is_some();
@@ -422,7 +425,7 @@ impl<'a> Calls<'a> {
                     // A possible implementation cannot supply missing type
                     // arguments for the caller's interface receiver.
                     if let Some(method) = resolver
-                        .candidates(&implementation.container_id, name)
+                        .candidates(&implementation.container_id, name, &call.receiver)
                         .methods
                         .into_iter()
                         .find(|m| {

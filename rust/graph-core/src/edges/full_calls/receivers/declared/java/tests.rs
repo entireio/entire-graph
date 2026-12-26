@@ -1216,6 +1216,100 @@ class Names {
 }
 
 #[test]
+fn java_receivers_check_protected_access_on_the_qualifying_type() {
+    check(
+        &[
+            (
+                "p/Base.java",
+                r#"
+package p;
+public class Base {
+    public void send(Object x) {}
+    protected void send(String x) {}
+    public static void log(Object x) {}
+    protected static void log(String x) {}
+}
+class Peer {
+    void same(Base b) { b.send("x"); }
+}
+"#,
+            ),
+            (
+                "q/Child.java",
+                r#"
+package q;
+import p.Base;
+class Child extends Base {
+    Child b;
+    void loop(Base[] values) { for (Base b : values) b.send("x"); }
+    void field() { b.send("x"); }
+    void sibling(Sibling s) { s.send("x"); }
+    void derived(Leaf l) { l.send("x"); }
+    void parent() { super.send("x"); }
+    void self() { this.send("x"); }
+    void shared() { Base.log("x"); }
+    static class Nested {
+        void allowed(Child c) { c.send("x"); }
+        void restricted(Base b) { b.send("x"); }
+    }
+}
+class Sibling extends Base {}
+class Leaf extends Child {}
+"#,
+            ),
+        ],
+        &[
+            "Peer.same -> p/Base.java:Base.send | protected void send(String x)",
+            "Child.loop -> p/Base.java:Base.send | public void send(Object x)",
+            "Child.field -> p/Base.java:Base.send | protected void send(String x)",
+            "Child.sibling -> p/Base.java:Base.send | public void send(Object x)",
+            "Child.derived -> p/Base.java:Base.send | protected void send(String x)",
+            "Child.parent -> p/Base.java:Base.send | protected void send(String x)",
+            "Child.self -> p/Base.java:Base.send | protected void send(String x)",
+            "Child.shared -> p/Base.java:Base.log | protected static void log(String x)",
+            "Nested.allowed -> p/Base.java:Base.send | protected void send(String x)",
+            "Nested.restricted -> p/Base.java:Base.send | public void send(Object x)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_do_not_restore_inaccessible_inherited_methods() {
+    check(
+        &[
+            (
+                "p/Base.java",
+                r#"
+package p;
+public class Base {
+    protected void send(String x) {}
+    public void send(Object x) {}
+    protected void only(String x) {}
+}
+"#,
+            ),
+            (
+                "q/Child.java",
+                r#"
+package q;
+import p.Base;
+class Sibling extends Base {}
+class Child extends Base {
+    void inherited(Sibling s) { s.send("x"); }
+    void inaccessible(Sibling s) { s.only("x"); }
+    void allowed(Child c) { c.only("x"); }
+}
+"#,
+            ),
+        ],
+        &[
+            "Child.inherited -> p/Base.java:Base.send | public void send(Object x)",
+            "Child.allowed -> p/Base.java:Base.only | protected void only(String x)",
+        ],
+    );
+}
+
+#[test]
 fn java_receivers_allow_private_overloads_in_the_same_top_level_type() {
     check(
         &[(
