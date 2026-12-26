@@ -65,7 +65,7 @@ impl Calls<'_> {
         // parts and, through them, its bases: the innermost member wins.
         let mut level = self.type_imports.type_path(&from.container_id);
         while let Some(path) = level {
-            let name = path.rsplit('.').next().unwrap();
+            let name = path.rsplit_once('.').map_or(path, |(_, name)| name);
             let parts: Vec<_> = types(name).filter(|s| path_of(s) == Some(path)).collect();
             if parts.is_empty() {
                 // A namespace: no type encloses the call any further.
