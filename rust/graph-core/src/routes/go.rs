@@ -997,154 +997,161 @@ fn is_aux_scope(ty: &[u8]) -> bool {
     )
 }
 
+enum WalkStep<'a> {
+    Node(Node),
+    PopScope,
+    Bind(&'a str, Option<Node>, &'a str),
+    AssignTarget(&'a str),
+}
+
 fn walk_scoped<'a, V: ScopeVisitor<'a>>(
-    node: Node,
+    root: Node,
     src: &'a str,
     visitor: &mut V,
     budget: &mut usize,
-    depth: usize,
 ) -> bool {
-    if depth > MAX_WALK_DEPTH {
-        return true;
-    }
-    if !charge(budget, 1) {
-        return false;
-    }
     let text = |n: Node| &src[n.start()..n.end()];
-    if is_aux_scope(node.ty()) {
-        visitor.push_scope();
-        let mut ok = true;
-        for c in node.children() {
-            if !walk_scoped(c, src, visitor, budget, depth + 1) {
-                ok = false;
-                break;
+    let mut stack = vec![WalkStep::Node(root)];
+    while let Some(step) = stack.pop() {
+        let node = match step {
+            WalkStep::PopScope => {
+                visitor.pop_scope();
+                continue;
             }
+            WalkStep::Bind(name, rhs, ty) => {
+                visitor.bind(name, rhs, ty);
+                continue;
+            }
+            WalkStep::AssignTarget(name) => {
+                visitor.assign_target(name);
+                continue;
+            }
+            WalkStep::Node(n) => n,
+        };
+        if !charge(budget, 1) {
+            return false;
         }
-        visitor.pop_scope();
-        return ok;
-    }
-    match node.ty() {
-        b"type_switch_statement" => {
+        if is_aux_scope(node.ty()) {
             visitor.push_scope();
-            let init = node.field(b"initializer");
-            let value = node.field(b"value");
-            let alias = node.field(b"alias");
-            let mut ok = true;
-            for pre in [init, value].into_iter().flatten() {
-                if !walk_scoped(pre, src, visitor, budget, depth + 1) {
-                    ok = false;
-                    break;
-                }
-            }
-            if ok && has_short_define(node) {
-                if let Some(a) = alias {
-                    for item in list_items(a) {
-                        let item = unparen(item);
-                        if item.ty() == b"identifier" && text(item) != "_" {
-                            visitor.bind(text(item), None, "");
-                        }
-                    }
-                }
-            }
-            if ok {
-                for c in node.children() {
+            stack.push(WalkStep::PopScope);
+            stack.extend(node.children().into_iter().rev().map(WalkStep::Node));
+            continue;
+        }
+        match node.ty() {
+            b"type_switch_statement" => {
+                visitor.push_scope();
+                stack.push(WalkStep::PopScope);
+                let init = node.field(b"initializer");
+                let value = node.field(b"value");
+                let alias = node.field(b"alias");
+                let children = node.children();
+                for c in children.into_iter().rev() {
                     let is_hdr = [init, value, alias]
                         .into_iter()
                         .flatten()
                         .any(|h| h.start() == c.start() && h.end() == c.end());
-                    if !is_hdr && !walk_scoped(c, src, visitor, budget, depth + 1) {
-                        ok = false;
-                        break;
+                    if !is_hdr {
+                        stack.push(WalkStep::Node(c));
                     }
                 }
-            }
-            visitor.pop_scope();
-            return ok;
-        }
-        b"parameter_declaration" => {
-            let ty = node.field(b"type").map_or("", |t| bare_type_name(t, src));
-            for name in param_names(node, src) {
-                if name != "_" {
-                    visitor.bind(name, None, ty);
+                if has_short_define(node) {
+                    if let Some(a) = alias {
+                        for item in list_items(a).into_iter().rev() {
+                            let item = unparen(item);
+                            if item.ty() == b"identifier" && text(item) != "_" {
+                                stack.push(WalkStep::Bind(text(item), None, ""));
+                            }
+                        }
+                    }
                 }
-            }
-            return true;
-        }
-        b"short_var_declaration" | b"var_spec" | b"const_spec" => {
-            let is_init = matches!(node.ty(), b"short_var_declaration" | b"var_spec");
-            let rhs = node.field(if node.ty() == b"short_var_declaration" {
-                b"right"
-            } else {
-                b"value"
-            });
-            if let Some(r) = rhs {
-                if !walk_scoped(r, src, visitor, budget, depth + 1) {
-                    return false;
+                for pre in [value, init].into_iter().flatten() {
+                    stack.push(WalkStep::Node(pre));
                 }
+                continue;
             }
-            let rhs_items = rhs.map(list_items).unwrap_or_default();
-            let decl_ty = (node.ty() == b"var_spec")
-                .then(|| node.field(b"type"))
-                .flatten()
-                .map_or("", |t| bare_type_name(t, src));
-            let names: Vec<&'a str> = if node.ty() == b"short_var_declaration" {
-                node.field(b"left")
+            b"parameter_declaration" => {
+                let ty = node.field(b"type").map_or("", |t| bare_type_name(t, src));
+                for name in param_names(node, src) {
+                    if name != "_" {
+                        visitor.bind(name, None, ty);
+                    }
+                }
+                continue;
+            }
+            b"short_var_declaration" | b"var_spec" | b"const_spec" => {
+                let is_init = matches!(node.ty(), b"short_var_declaration" | b"var_spec");
+                let rhs = node.field(if node.ty() == b"short_var_declaration" {
+                    b"right"
+                } else {
+                    b"value"
+                });
+                let rhs_items = rhs.map(list_items).unwrap_or_default();
+                let decl_ty = (node.ty() == b"var_spec")
+                    .then(|| node.field(b"type"))
+                    .flatten()
+                    .map_or("", |t| bare_type_name(t, src));
+                let names: Vec<&'a str> = if node.ty() == b"short_var_declaration" {
+                    node.field(b"left")
+                        .map(list_items)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|i| {
+                            let i = unparen(i);
+                            (i.ty() == b"identifier").then(|| text(i))
+                        })
+                        .collect()
+                } else {
+                    spec_names(node, src)
+                };
+                for (i, name) in names.iter().enumerate().rev() {
+                    if *name == "_" {
+                        continue;
+                    }
+                    let rhs_i = (is_init && names.len() == rhs_items.len())
+                        .then(|| rhs_items.get(i).copied())
+                        .flatten()
+                        .map(unparen);
+                    let ty = if !decl_ty.is_empty() {
+                        decl_ty
+                    } else {
+                        rhs_i.map_or("", |r| expr_type_name(r, src))
+                    };
+                    stack.push(WalkStep::Bind(name, rhs_i, ty));
+                }
+                if let Some(r) = rhs {
+                    stack.push(WalkStep::Node(r));
+                }
+                continue;
+            }
+            b"range_clause" | b"receive_statement" => {
+                let is_def = has_short_define(node);
+                for item in node
+                    .field(b"left")
                     .map(list_items)
                     .unwrap_or_default()
                     .into_iter()
-                    .filter_map(|i| {
-                        let i = unparen(i);
-                        (i.ty() == b"identifier").then(|| text(i))
-                    })
-                    .collect()
-            } else {
-                spec_names(node, src)
-            };
-            for (i, name) in names.iter().enumerate() {
-                if *name == "_" {
-                    continue;
-                }
-                let rhs_i = (is_init && names.len() == rhs_items.len())
-                    .then(|| rhs_items.get(i).copied())
-                    .flatten()
-                    .map(unparen);
-                let ty = if !decl_ty.is_empty() {
-                    decl_ty
-                } else {
-                    rhs_i.map_or("", |r| expr_type_name(r, src))
-                };
-                visitor.bind(name, rhs_i, ty);
-            }
-            return true;
-        }
-        b"range_clause" | b"receive_statement" => {
-            if let Some(r) = node.field(b"right") {
-                if !walk_scoped(r, src, visitor, budget, depth + 1) {
-                    return false;
-                }
-            }
-            let is_def = has_short_define(node);
-            for item in node.field(b"left").map(list_items).unwrap_or_default() {
-                let item = unparen(item);
-                if item.ty() == b"identifier" && text(item) != "_" {
-                    if is_def {
-                        visitor.bind(text(item), None, "");
-                    } else {
-                        visitor.assign_target(text(item));
+                    .rev()
+                {
+                    let item = unparen(item);
+                    if item.ty() == b"identifier" && text(item) != "_" {
+                        if is_def {
+                            stack.push(WalkStep::Bind(text(item), None, ""));
+                        } else {
+                            stack.push(WalkStep::AssignTarget(text(item)));
+                        }
                     }
                 }
+                if let Some(r) = node.field(b"right") {
+                    stack.push(WalkStep::Node(r));
+                }
+                continue;
             }
-            return true;
+            _ => {}
         }
-        _ => {}
-    }
-    if !visitor.visit(node, budget) {
-        return false;
-    }
-    for c in node.children() {
-        if !walk_scoped(c, src, visitor, budget, depth + 1) {
+        if !visitor.visit(node, budget) {
             return false;
         }
+        stack.extend(node.children().into_iter().rev().map(WalkStep::Node));
     }
     true
 }
@@ -1224,7 +1231,7 @@ fn collect_written_pkg_vars<'a>(
         locals: vec![HashSet::new()],
         written,
     };
-    walk_scoped(node, src, &mut v, budget, 0)
+    walk_scoped(node, src, &mut v, budget)
 }
 
 // ---------------------------------------------------------------------------
@@ -1274,7 +1281,7 @@ fn mark_stripped_in<'a>(
         scopes: base_scopes.to_vec(),
         stripped,
     };
-    walk_scoped(node, src, &mut v, budget, 0)
+    walk_scoped(node, src, &mut v, budget)
 }
 
 struct StripParamWalk<'a, 'b> {
@@ -1389,7 +1396,7 @@ fn stripped_params<'a>(
         scopes: vec![top],
         stripped: vec![false; params.len()],
     };
-    walk_scoped(body, src, &mut v, budget, 0).then_some(v.stripped)
+    walk_scoped(body, src, &mut v, budget).then_some(v.stripped)
 }
 
 fn func_lit_strips<'a>(
@@ -1778,43 +1785,49 @@ impl<'a> Resolver<'a> {
         Some((b, None))
     }
 
-    fn resolve_receiver(&mut self, recv: Node) -> Option<(Binding<'a>, Option<BindingId>)> {
-        let recv = unparen(recv);
-        if let Some((_, oid)) = self.field_router(recv) {
+    fn resolve_receiver(&mut self, mut recv: Node) -> Option<(Binding<'a>, Option<BindingId>)> {
+        let mut segs = Vec::new();
+        loop {
+            recv = unparen(recv);
+            if let Some((grp_recv, grp_arg)) = group_call_parts(recv, self.src) {
+                if !charge(&mut self.budget, 1) || segs.len() >= MAX_WALK_DEPTH {
+                    return None;
+                }
+                segs.push(grp_arg);
+                recv = grp_recv;
+                continue;
+            }
+            break;
+        }
+        let (base, pbid) = if let Some((_, oid)) = self.field_router(recv) {
             let fw = self.origins[oid].framework;
-            return Some((
+            (
                 Binding::known(String::new(), Some(oid), fw, true, "", self.fn_depth),
                 None,
-            ));
+            )
+        } else if recv.ty() == b"identifier" {
+            let bid = self.lookup_id(self.text(recv))?;
+            (self.bindings[bid].clone(), Some(bid))
+        } else {
+            return None;
+        };
+        if segs.is_empty() {
+            return Some((base, pbid));
         }
-        if let Some((grp_recv, grp_arg)) = group_call_parts(recv, self.src) {
-            let (pb, pbid) = self.resolve_receiver(grp_recv)?;
-            if pb.kind != BindingKind::Known {
-                return None;
-            }
+        if base.kind != BindingKind::Known {
+            return None;
+        }
+        let mut prefix = base.prefix;
+        for grp_arg in segs.into_iter().rev() {
             let seg = self.eval_string(grp_arg)?;
-            if !seg.starts_with('/') || pb.prefix.len().saturating_add(seg.len()) > MAX_PREFIX_BYTES
-            {
+            if !seg.starts_with('/') || prefix.len().saturating_add(seg.len()) > MAX_PREFIX_BYTES {
                 return None;
             }
-            let mut b = Binding::known(
-                crate::edges::routes::join(&pb.prefix, &seg),
-                pb.origin,
-                pb.framework,
-                true,
-                "",
-                self.fn_depth,
-            );
-            b.source_binding = pbid;
-            return Some((b, pbid));
+            prefix = crate::edges::routes::join(&prefix, &seg);
         }
-        if recv.ty() == b"identifier" {
-            let name = self.text(recv);
-            if let Some(bid) = self.lookup_id(name) {
-                return Some((self.bindings[bid].clone(), Some(bid)));
-            }
-        }
-        None
+        let mut out = Binding::known(prefix, base.origin, base.framework, true, "", self.fn_depth);
+        out.source_binding = pbid;
+        Some((out, pbid))
     }
 
     fn mark_rewritten(&mut self, bid: BindingId) {
@@ -1824,32 +1837,28 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn mark_opaque_in(&mut self, node: Node, depth: usize) -> bool {
-        if depth > MAX_WALK_DEPTH {
-            return true;
-        }
-        if !charge(&mut self.budget, 1) {
-            return false;
-        }
-        if node.ty() == b"func_literal" {
-            return true;
-        }
-        if let Some((_, oid)) = self.field_router(node) {
-            self.origins[oid].opaque = true;
-            return true;
-        }
-        if node.ty() == b"identifier" {
-            if let Some(bid) = self.lookup_id(self.text(node)) {
-                if let Some(oid) = self.bindings[bid].origin {
-                    self.origins[oid].opaque = true;
-                }
-            }
-            return true;
-        }
-        for c in node.children() {
-            if !self.mark_opaque_in(c, depth + 1) {
+    fn mark_opaque_in(&mut self, root: Node) -> bool {
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if !charge(&mut self.budget, 1) {
                 return false;
             }
+            if node.ty() == b"func_literal" {
+                continue;
+            }
+            if let Some((_, oid)) = self.field_router(node) {
+                self.origins[oid].opaque = true;
+                continue;
+            }
+            if node.ty() == b"identifier" {
+                if let Some(bid) = self.lookup_id(self.text(node)) {
+                    if let Some(oid) = self.bindings[bid].origin {
+                        self.origins[oid].opaque = true;
+                    }
+                }
+                continue;
+            }
+            stack.extend(node.children().into_iter().rev());
         }
         true
     }
@@ -1914,7 +1923,7 @@ impl<'a> Resolver<'a> {
             inner_scopes: Vec::new(),
             outer_ids: Vec::new(),
         };
-        let ok = walk_scoped(lit, self.src, &mut v, &mut self.budget, 0);
+        let ok = walk_scoped(lit, self.src, &mut v, &mut self.budget);
         for bid in v.outer_ids {
             self.mw_use_observers
                 .entry(bid)
@@ -2078,10 +2087,7 @@ impl<'a> Resolver<'a> {
     }
 
     fn walk_stmt(&mut self, node: Node, depth: usize) -> bool {
-        if depth > MAX_WALK_DEPTH {
-            return true;
-        }
-        if !charge(&mut self.budget, 1) {
+        if depth > MAX_WALK_DEPTH || !charge(&mut self.budget, 1) {
             return false;
         }
         if is_aux_scope(node.ty()) && node.ty() != b"func_literal" {
@@ -2159,16 +2165,18 @@ impl<'a> Resolver<'a> {
                 let decl_ty = ty.map_or("", |t| bare_type_name(t, self.src));
                 let is_client_ty =
                     ty.is_some_and(|t| is_http_client_type(t, self.src, &self.imports));
-                // Evaluate initializers before binding LHS names.
+                // Evaluate all initializers before filtering names or binding LHS names.
+                for &r in &vals {
+                    if !self.walk_expr(r, depth + 1) {
+                        return false;
+                    }
+                }
                 let mut pending = Vec::new();
                 for (i, (name, decl_start)) in names.iter().enumerate() {
                     if *name == "_" {
                         continue;
                     }
                     if let Some(&r) = vals.get(i).filter(|_| names.len() == vals.len()) {
-                        if !self.walk_expr(r, depth + 1) {
-                            return false;
-                        }
                         let Some((mut b, src_id)) = self.eval_value(r) else {
                             return false;
                         };
@@ -2404,13 +2412,29 @@ impl<'a> Resolver<'a> {
     }
 
     fn walk_expr(&mut self, node: Node, depth: usize) -> bool {
-        if depth > MAX_WALK_DEPTH {
-            return true;
-        }
-        if !charge(&mut self.budget, 1) {
+        if depth > MAX_WALK_DEPTH || !charge(&mut self.budget, 1) {
             return false;
         }
         match node.ty() {
+            b"binary_expression" => {
+                let mut stack: Vec<Node> = node.children().into_iter().rev().collect();
+                while let Some(cur) = stack.pop() {
+                    if !charge(&mut self.budget, 1) {
+                        return false;
+                    }
+                    match cur.ty() {
+                        b"binary_expression" | b"parenthesized_expression" => {
+                            stack.extend(cur.children().into_iter().rev());
+                        }
+                        _ => {
+                            if !self.walk_expr(cur, depth + 1) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                return true;
+            }
             b"func_literal" => {
                 self.push_scope(true);
                 if let Some(params) = node.field(b"parameters") {
@@ -2557,7 +2581,7 @@ impl<'a> Resolver<'a> {
                 self.is_local_declared(n)
             })
         {
-            if !self.mark_opaque_in(handler_arg, depth + 1) {
+            if !self.mark_opaque_in(handler_arg) {
                 return false;
             }
         }
@@ -2578,7 +2602,7 @@ impl<'a> Resolver<'a> {
         };
         if let Some(mask) = strip_mask {
             for (i, strips) in mask.into_iter().enumerate() {
-                if strips && i < args.len() && !self.mark_opaque_in(args[i], depth + 1) {
+                if strips && i < args.len() && !self.mark_opaque_in(args[i]) {
                     return false;
                 }
             }
@@ -2632,7 +2656,7 @@ impl<'a> Resolver<'a> {
                     } else {
                         self.origins[toid].opaque = true;
                     }
-                } else if !self.mark_opaque_in(target, depth + 1) {
+                } else if !self.mark_opaque_in(target) {
                     return false;
                 }
             }
@@ -3875,5 +3899,59 @@ func setup() {
 "#,
         );
         assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn local_blank_var_initializer_runs_stripprefix() {
+        let ids = route_ids(
+            r#"package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+func setup() {
+	m := http.NewServeMux()
+	var _ = func() int {
+		http.Handle("/api/", http.StripPrefix("/api", m))
+		return 0
+	}()
+	m.HandleFunc("/x", h)
+}
+"#,
+        );
+        assert_eq!(ids, vec!["external:route:/api/"]);
+    }
+
+    #[test]
+    fn deep_group_chain_does_not_overflow_stack() {
+        let mut chain = String::from("r");
+        for _ in 0..500 {
+            chain.push_str(".Group(\"/a\")");
+        }
+        let src = format!(
+            "package p\nimport \"github.com/go-chi/chi/v5\"\nfunc h() {{}}\nfunc setup() {{\n\tr := chi.NewRouter()\n\t{chain}.Get(\"/x\", h)\n}}\n"
+        );
+        assert!(route_ids(&src).is_empty());
+    }
+
+    #[test]
+    fn deep_nested_stripprefix_and_pkg_write_are_suppressed() {
+        let opens = "{ ".repeat(140);
+        let closes = " }".repeat(140);
+        let write_src = format!(
+            "package p\nimport \"github.com/gin-gonic/gin\"\nvar p = \"/v1\"\nfunc h() {{}}\nfunc mut() {{ {opens}p = \"/mut\"{closes} }}\nfunc reg() {{ r := gin.New(); r.Group(p).GET(\"/stale\", h) }}\n"
+        );
+        let write_ids = route_ids(&write_src);
+        assert!(
+            !write_ids.contains(&"external:route:/v1/stale".to_owned()),
+            "got {write_ids:?}"
+        );
+
+        let strip_src = format!(
+            "package p\nimport \"net/http\"\nfunc h(w http.ResponseWriter, r *http.Request) {{}}\nfunc wrap(x http.Handler) http.Handler {{ {opens}return http.StripPrefix(\"/api\", x){closes} }}\nfunc reg() {{ m := http.NewServeMux(); m.HandleFunc(\"/unstripped\", h); http.ListenAndServe(\":80\", wrap(m)) }}\n"
+        );
+        let strip_ids = route_ids(&strip_src);
+        assert!(
+            !strip_ids.contains(&"external:route:/unstripped".to_owned()),
+            "got {strip_ids:?}"
+        );
     }
 }
