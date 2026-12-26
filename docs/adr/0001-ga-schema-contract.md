@@ -131,7 +131,18 @@ the core revision. Graph's own caches are keyed by the revisions of the
 languages a tree holds plus the core revision, so a bump of one language
 invalidates only the cached extractions of that language and the snapshots of
 trees that hold it, while the reported `identity_revision` changes for every
-repository. Before trail 3653 there was one global revision, last `"60"`.
+repository. A release keys these caches on the engine's name (the Rust engine
+or the frozen Go engine) rather than on the bytes of its companion binary, so
+this holds from one release to the next: a released engine's output for a
+language changes only together with that language's revision or the core
+revision. Upgrading keeps the cached extractions of every language whose
+revision did not move; the whole-repository snapshots also record the provider
+version, so they are rebuilt from those extractions once after an upgrade. A
+development build (unstamped, a CI build of a branch, or a version `git
+describe` gives away from a tag) and any companion named by
+`ENTIRE_GRAPH_RUST_BINARY` also key on the companion's bytes, so they never
+share an entry with a release or with another such build. Before trail 3653
+there was one global revision, last `"60"`.
 
 #### Upgrading to per-language revisions (trail 3653)
 
@@ -142,7 +153,9 @@ that keys stored data by the revision still sees a new value and refreshes.
 An Entire Brain user runs, in each repository, `entire brain refresh`, then
 `entire brain entities migrate` where entity history exists, as Brain's
 `docs/graph-identity-upgrades.md` describes; `entire brain entities history`
-keeps the original commits. Graph's own caches are rebuilt once on first use.
+keeps the original commits. Graph's own caches are rebuilt once on first use,
+because the core revision and the cache layout move with this release; later
+releases rebuild only what a moved revision covers.
 
 Revision `"5"` cuts Julia signatures to declaration headers. Same-name Julia
 overloads use a `#sig:<hash>` suffix derived from the signature, so their IDs

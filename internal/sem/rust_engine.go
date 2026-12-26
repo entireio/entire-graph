@@ -29,9 +29,12 @@ const UndecodedSourceCode = "W_UNDECODED_SOURCE"
 var releaseCompanion func() (string, error)
 var releaseDigest []byte
 
-// Release cache keys identify the exact bytes the host will run. Neither
-// status-line probes nor cache hits need to extract or read the executable.
-// An explicit override still uses its actual contents and file identity.
+// pinnedCompanionDigest is the digest of the companion a release host bundles,
+// when that companion is the one that runs. A release stamped with a release
+// version keys its caches on the engine's name instead (releaseEngine); a
+// development-stamped one keys on this digest. Neither status-line probes nor
+// cache hits need to extract or read the executable. An explicit override
+// still uses its actual contents and file identity.
 func pinnedCompanionDigest() []byte {
 	if releaseDigest != nil && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
 		switch os.Getenv("ENTIRE_GRAPH_ENGINE") {

@@ -363,6 +363,18 @@ that hold it; a core bump discards every cache. Record why in the commit and
 the changelog fragment; `internal/identity/history.md` keeps the notes from
 before the split.
 
+The rule that makes this hold between releases: **a released engine's output
+for a language may change only together with that language's revision or the
+core revision; development builds are isolated by their binary.** A release
+keys its caches on the engine's name (`rust` or `go`), not on the companion's
+bytes, so a Rust change that alters any language's output without a bump
+would be served stale caches by users who upgrade. A development build
+(version `dev`, `v0.0.0-ci`, or a `git describe` result away from a tag) and
+any `ENTIRE_GRAPH_RUST_BINARY` companion also key on the binary's SHA-256.
+The rule is stated in code at `writeCacheEngine` in
+`internal/sem/cache_key.go`; `mise run test:release-scoping` proves it with
+real release builds.
+
 For C++ member functions declared without a body, the ID includes a hash of
 the emitted `signature` even for a lone declaration. Inserting or reordering
 distinct overloads preserves existing IDs. Changing the emitted `signature`

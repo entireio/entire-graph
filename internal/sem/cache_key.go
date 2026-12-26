@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 )
 
 var companionDigestForTest func(string) []byte
@@ -34,9 +35,26 @@ func writeCacheKeyString(writer io.Writer, tag, value string) {
 	writeCacheKeyField(writer, tag, []byte(value))
 }
 
-// Keep the existing Go key byte-for-byte. During the Rust rollout, a hit
-// must exercise the selected producer's data, including derived snapshots,
-// SQLite sidecars and the status line's memoized paths to those entries.
+// The engine terms of every cache key (search snapshot and everything derived
+// from it, provider records, extraction pack, status-line head key) follow ONE
+// rule:
+//
+//	A released engine's output for a language may change only together with
+//	that language's identity revision or the core revision
+//	(internal/identity/revisions). Development builds are isolated by their
+//	binary.
+//
+// So every key names the engine that wrote the entry (a Rust key carries
+// "engine: rust"; the frozen Go engine's keys carry no engine term, as they
+// always have), and the two never share an entry. A release keys on that name alone:
+// the identity revisions in the keys separate its output from another
+// release's, and a bump of one language moves only what that language
+// produced. Any other Rust engine (a development or CI build of the host, or
+// an ENTIRE_GRAPH_RUST_BINARY override) also keys on the companion's bytes, so
+// iterating on the engine without bumping a revision is never served a stale
+// entry. A change to how the host stores what the engine wrote (an extraction
+// frame's layout, a snapshot's encoding) bumps that cache's layout version,
+// which names its directory. See releaseEngine for what counts as a release.
 func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 	if digest == nil {
 		digest = cacheEngineDigest
@@ -45,16 +63,95 @@ func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 	if err != nil {
 		return err
 	}
+	// The frozen Go engine's term is its absence, which keeps its keys byte
+	// for byte; every Rust key names its engine.
+	if selectedGraphEngine() == "rust" {
+		writeCacheKeyString(writer, "engine", "rust")
+	}
 	if value != nil {
 		writeCacheKeyField(writer, "rust-engine-sha256", value)
 	}
 	return nil
 }
 
-// Use the selected companion's bytes so replacing it in place invalidates
-// its caches even if its size and timestamps are unchanged.
+// buildVersion is the version stamped into this host (main.version), recorded
+// by SetBuildVersion. Only the entry point records it; tests and library use
+// leave it empty, which is a development build.
+var buildVersion string
+
+// SetBuildVersion records the version stamped into this executable. Call it
+// once, before any command runs.
+func SetBuildVersion(version string) { buildVersion = version }
+
+// releaseEngine reports whether the caches are keyed by the engine's name
+// alone (see writeCacheEngine). That holds for a release host running the
+// companion it bundles: the host's version is a release version, and the
+// companion is the bundled one whose digest the host carries
+// (pinnedCompanionDigest: Rust engine, no ENTIRE_GRAPH_RUST_BINARY override).
+func releaseEngine() bool {
+	return pinnedCompanionDigest() != nil && isReleaseVersion(buildVersion)
+}
+
+// isReleaseVersion reports whether version is one the release workflow stamps
+// from a tag: v<major>.<minor>.<patch>, optionally followed by a pre-release
+// of dot-separated alphanumeric identifiers (v0.6.1-nightly.202612250610.6b8702750).
+// Everything else is a development version: "dev" (unstamped), v0.0.0-ci (a
+// CI build of a branch), and what git describe gives off a tag
+// (<tag>-<n>-g<commit>, with -dirty for local edits), which the hyphens in it
+// rule out.
+func isReleaseVersion(version string) bool {
+	rest, ok := strings.CutPrefix(version, "v")
+	if !ok {
+		return false
+	}
+	core, pre, hasPre := strings.Cut(rest, "-")
+	numbers := strings.Split(core, ".")
+	if len(numbers) != 3 || core == "0.0.0" {
+		return false
+	}
+	for _, number := range numbers {
+		if !decimalIdentifier(number) {
+			return false
+		}
+	}
+	if !hasPre {
+		return true
+	}
+	if pre == "dirty" {
+		// git describe --dirty at a tag, with local edits.
+		return false
+	}
+	for _, identifier := range strings.Split(pre, ".") {
+		if identifier == "" || strings.IndexFunc(identifier, func(r rune) bool {
+			return !('0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z')
+		}) >= 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func decimalIdentifier(value string) bool {
+	if value == "" || len(value) > 1 && value[0] == '0' {
+		return false
+	}
+	for _, r := range value {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// cacheEngineDigest is the companion term of a development build's keys (nil
+// for a release and for the Go engine). Use the selected companion's bytes so
+// replacing it in place invalidates its caches even if its size and
+// timestamps are unchanged.
 func cacheEngineDigest() ([]byte, error) {
 	if digest := pinnedCompanionDigest(); digest != nil {
+		if releaseEngine() {
+			return nil, nil
+		}
 		return digest, nil
 	}
 	path, err := rustEnginePath()

@@ -244,11 +244,16 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 // writeHeadEngineKey keeps a status line hit independent of the companion's
 // size. Check the open file's identity to catch atomic upgrades even when size
 // and mtime are preserved. An in-place edit preserving both can leave the
-// displayed index state stale. Actual snapshot, store and record keys always
-// use the content digest, computed once per transaction on the full path.
+// displayed index state stale. Outside a release, the actual snapshot, store
+// and record keys use the content digest, computed once per transaction on the
+// full path. A release keys on the engine's name alone, as every cache key
+// does (see writeCacheEngine).
 func writeHeadEngineKey(hash io.Writer) bool {
 	if digest := pinnedCompanionDigest(); digest != nil {
-		writeCacheKeyField(hash, "rust-engine-sha256", digest)
+		writeCacheKeyString(hash, "engine", "rust")
+		if !releaseEngine() {
+			writeCacheKeyField(hash, "rust-engine-sha256", digest)
+		}
 		return true
 	}
 	path, err := rustEnginePath()

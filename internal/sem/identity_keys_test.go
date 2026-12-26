@@ -39,10 +39,16 @@ type identityIndexRun struct {
 
 func identityIndex(t *testing.T, repo, cacheDir string) identityIndexRun {
 	t.Helper()
+	return identityIndexAs(t, repo, cacheDir, "identity-test")
+}
+
+// identityIndexAs indexes as a host whose provider version is version.
+func identityIndexAs(t *testing.T, repo, cacheDir, version string) identityIndexRun {
+	t.Helper()
 	var reused int
 	var misses []IndexMiss
 	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused, IndexMisses: &misses}
-	header, hit, err := PreindexProviderSummary(t.Context(), repo, "identity-test", opts, cacheDir)
+	header, hit, err := PreindexProviderSummary(t.Context(), repo, version, opts, cacheDir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +143,11 @@ func TestLanguageRevisionBumpKeepsOtherLanguagesCaches(t *testing.T) {
 	restore = identity.SetForTest(bumped("Python"))
 	if key(goOnly) != goKey || key(mixed) == mixedKey {
 		t.Fatal("a Python bump must move the records key of the mixed repository only")
+	}
+	restore()
+	restore = identity.SetForTest(bumped("core"))
+	if key(goOnly) == goKey || key(mixed) == mixedKey {
+		t.Fatal("a core bump must move the records key of every repository")
 	}
 	restore()
 }

@@ -131,6 +131,8 @@ func (e *SignalError) Unwrap() error { return e.Err }
 // runUnderSignals, split out so it is testable without going through real
 // command dispatch.
 func Execute(version string, args []string) error {
+	// The stamped version decides whether the caches are keyed as a release's.
+	sem.SetBuildVersion(version)
 	return runUnderSignals(func(ctx context.Context) error {
 		return Run(ctx, Options{
 			Version:           version,

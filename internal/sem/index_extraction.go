@@ -20,9 +20,10 @@ type IndexMiss struct {
 // Pack the companion's input frames together to avoid an open and a rename
 // per source file. Each frame set is independently addressed by the exact
 // input bytes, including the path (symbol identities are path dependent).
-// The outer namespace includes the engine digest, all parser options and the
-// core identity revision, but deliberately no language revision: each file's
-// key carries its own. Concurrent publishers only affect hit rate.
+// The outer namespace includes the engine term (writeCacheEngine), all parser
+// options and the core identity revision, but deliberately no provider version
+// and no language revision: each file's key carries its own revision.
+// Concurrent publishers only affect hit rate.
 type indexExtraction struct {
 	resolution     *IndexResolutionStats
 	entry          cacheEntry
@@ -62,8 +63,11 @@ func extractionVersion() string { return "v3-" + identity.Core() }
 // The companion bounds capture memory and the host caps serialized payloads.
 const maxExtractionBytes = 192 << 20
 
-func newIndexExtraction(ctx context.Context, dir, repo, key, version string, opts ProviderSnapshotOptions) *indexExtraction {
-	namespace, err := searchSnapshotKey(repo, key, version, "", opts, ctx)
+func newIndexExtraction(ctx context.Context, dir, repo, key string, opts ProviderSnapshotOptions) *indexExtraction {
+	// No provider version either: the frames are the engine's output, which
+	// the engine term and the revisions identify (see writeCacheEngine), so a
+	// release upgrade keeps the frames of every language whose revision held.
+	namespace, err := searchSnapshotKey(repo, key, "", "", opts, ctx)
 	if err != nil {
 		return nil
 	}
