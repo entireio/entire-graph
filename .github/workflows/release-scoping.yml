@@ -1,0 +1,73 @@
+name: release scoping
+
+# Builds the engine as a release several times, through scripts/release.sh
+# and stamped with the versions the release and nightly workflows stamp, and
+# checks on one cache directory that an identity revision bump discards only
+# the caches it covers, that a release upgrade keeps every other language's
+# caches, and that a branch build shares nothing with a release
+# (tools/releasescoping). Every part of that chain fails safe, by keying on
+# the binary again, so nothing else notices a regression in it.
+#
+# mise is not installed here: run_task.py runs the task as mise.toml defines
+# it, which is what `mise run test:release-scoping` runs locally.
+on:
+  pull_request:
+    paths: &paths
+      - .github/workflows/release-scoping.yml
+      - .github/workflows/release.yml
+      - .github/workflows/nightly.yml
+      - cmd/entire-graph/**
+      - internal/cli/root.go
+      - internal/identity/**
+      - internal/sem/cache_key.go
+      - internal/sem/cache_policy.go
+      - internal/sem/head_indexed.go
+      - internal/sem/identity_keys.go
+      - internal/sem/index_extraction.go
+      - internal/sem/records_cache.go
+      - internal/sem/rust_engine*.go
+      - internal/sem/search_cache.go
+      - mise.toml
+      - rust/graph-core/build.rs
+      - rust/graph-core/Cargo.*
+      - scripts/create-nightly-tag.sh
+      - scripts/graph-core.py
+      - scripts/pack-companion.go
+      - scripts/release.sh
+      - tools/releasescoping/**
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-scoping-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  release-scoping:
+    name: release scoping
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The test reads the workflows as YAML with the runner's system Python,
+      # which ships PyYAML (Ubuntu's python3-yaml); fail here if it does not.
+      - name: Require PyYAML
+        run: /usr/bin/python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
+      - name: Release builds keep what a revision bump does not cover
+        env:
+          ENTIRE_GRAPH_RELEASE_SCOPING_PYTHON: /usr/bin/python3
+          ENTIRE_GRAPH_RELEASE_SCOPING_DIR: ${{ runner.temp }}/release-scoping
+        run: python3 -I -B tools/releasescoping/run_task.py test:release-scoping

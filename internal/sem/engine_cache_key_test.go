@@ -138,3 +138,36 @@ func TestReleaseKeysOnEngineNameAlone(t *testing.T) {
 		t.Fatal("a release Rust engine was served the Go engine's snapshot")
 	}
 }
+
+// TestReleaseHeadKeyNamesItsEngine: the status line's head key, like every
+// cache key, names the engine. A release's Rust key carries no companion
+// digest, so the engine term is all that separates it from the Go engine's
+// key, which writes none; a development build keys on its companion too.
+func TestReleaseHeadKeyNamesItsEngine(t *testing.T) {
+	digest := sha256.Sum256([]byte("release companion"))
+	setVersion, _ := releaseHostForTest(t, "v9.0.0", digest[:])
+	repo := identityTestRepo(t, map[string]string{"app.go": identityTestGo})
+	key := func(engine string) string {
+		t.Helper()
+		t.Setenv("ENTIRE_GRAPH_ENGINE", engine)
+		value, _, ok := HeadKeyWithoutGit(repo)
+		if !ok {
+			t.Fatalf("engine %s: no head key", engine)
+		}
+		return value
+	}
+	releaseRust, releaseGo := key("rust"), key("go")
+	if releaseRust == releaseGo {
+		t.Fatal("a release's Rust and Go engines share a status-line head key")
+	}
+	if key("") != releaseRust {
+		t.Fatal("the default engine's head key differs from the Rust engine's")
+	}
+	setVersion("dev")
+	if developmentRust := key("rust"); developmentRust == releaseRust || developmentRust == releaseGo {
+		t.Fatal("a development build's Rust head key equals a release's")
+	}
+	if key("go") != releaseGo {
+		t.Fatal("the Go engine's head key depends on the build version")
+	}
+}
