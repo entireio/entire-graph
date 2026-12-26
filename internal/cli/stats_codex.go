@@ -18,8 +18,8 @@ import (
 // Only the stats command probes Codex metadata. The Claude status line never
 // walks a Codex home or opens unrelated transcripts.
 // statsTranscripts also returns the Codex rollouts skipped only because their
-// mtime precedes the cutoff. Their headers are never read, but their memo
-// entries must survive a narrow window for a later wider one.
+// mtime precedes the cutoff and no session in the window shares them. Their
+// memo entries must survive a narrow window for a later wider one.
 func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time) ([]transcriptFile, []transcriptFile, *os.Root, error) {
 	var files, pruned []transcriptFile
 	explicit := flags.SessionsDir != "" || flags.Transcript != ""
@@ -95,6 +95,25 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 		}
 		return nil
 	})
+	// An older rollout of a session that is active in the window can hold
+	// its pre-window usage baseline or the original IDs of replayed calls.
+	// The session prune and the window exclude its records from the counts.
+	if len(files) > 0 && len(pruned) > 0 {
+		active := make(map[string]bool, len(files))
+		for _, file := range files {
+			active[file.session] = true
+		}
+		kept := pruned[:0]
+		for _, file := range pruned {
+			cwd, ok := identifyCodex(&file)
+			if ok && active[file.session] && (codexCheckout(repo, cwd) || (repo != canonical && codexCheckout(canonical, cwd))) {
+				files = append(files, file)
+			} else {
+				kept = append(kept, file)
+			}
+		}
+		pruned = kept
+	}
 	return files, pruned, root, nil
 }
 

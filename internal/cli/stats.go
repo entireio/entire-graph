@@ -2470,14 +2470,24 @@ func isShoutingWord(word string) bool {
 // command word alone cannot tell: `cat x.go` is a read and `cat > x.go` is a file being created,
 // and the difference is entirely in the redirection nobody was parsing.
 func isWritingShellStage(stage string) bool {
-	switch shellCommandWord(stage) {
+	switch word := shellCommandWord(stage); word {
+	case "tee", "cat", "sed":
+		return writingShellStage(word, stage, hasStdoutRedirect(stage), heredocDelimiter(stage) != "")
+	}
+	return false
+}
+
+// writingShellStage holds the write rules once for every transcript format.
+// The caller supplies the redirect and here-document facts of the stage.
+func writingShellStage(word, stage string, stdoutRedirected, heredoc bool) bool {
+	switch word {
 	case "tee":
 		// tee always names a file to write, with or without a redirect.
 		return true
 	case "cat":
-		return hasStdoutRedirect(stage) || heredocDelimiter(stage) != ""
+		return stdoutRedirected || heredoc
 	case "sed":
-		return hasInPlaceFlag(stage) || hasStdoutRedirect(stage)
+		return hasInPlaceFlag(stage) || stdoutRedirected
 	}
 	return false
 }

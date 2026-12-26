@@ -53,6 +53,14 @@ type ShellStage struct {
 	TopLevel bool
 	// PipelineHead leads a pipeline that is itself a statement of the script.
 	PipelineHead bool
+	// Fallible ends the script under errexit when the command fails, which
+	// also holds for a pipeline head under pipefail: no short-circuit list,
+	// negation or substitution guards it on the way up to the script.
+	Fallible bool
+	// Start is the stage's first byte. End is the last byte of the pipeline
+	// or statement it leads: a stage starting at or after it runs only when
+	// that statement did not stop the script.
+	Start, End uint32
 	// StdoutRedirected sends standard output to a file rather than to the
 	// agent, through this command's own redirect or an enclosing one.
 	StdoutRedirected bool
@@ -73,7 +81,7 @@ func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) 
 			case "pipeline":
 				return false
 			case "list":
-				visit(ShellStage{Source: n.Content(src), Conditional: true})
+				visit(ShellStage{Source: n.Content(src), Conditional: true, Start: n.StartByte(), End: n.EndByte()})
 				return false
 			}
 		}
@@ -104,20 +112,45 @@ func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) 
 			}
 			stage.Source, stage.Outer = statement.Content(src), maskCommandSubstitutions(ctx, statement, src)
 			stage.StdoutRedirected = stdoutRedirected(statement, src)
+			unit := statement
 			if up := statement.Parent(); up != nil {
 				stage.TopLevel = up.Type() == "program"
 				if up.Type() == "pipeline" {
 					if outer := up.Parent(); outer != nil && outer.Type() == "redirected_statement" {
 						up = outer
 					}
+					unit = up
 					stage.PipelineHead = up.Parent() != nil && up.Parent().Type() == "program"
 				}
 			}
+			stage.Start, stage.End = n.StartByte(), unit.EndByte()
+			stage.Fallible = unguarded(unit)
 			return visit(stage)
 		}
 		return false
 	})
 	return ambiguous
+}
+
+// unguarded reports whether a failing statement stops the script under
+// errexit: every enclosing node up to the script is a group, a subshell, a
+// redirect or the head of a pipeline. Lists, negations, substitutions and
+// assignments test or capture the status instead.
+func unguarded(n *sitter.Node) bool {
+	for up := n.Parent(); up != nil; n, up = up, up.Parent() {
+		switch up.Type() {
+		case "program":
+			return true
+		case "subshell", "compound_statement", "redirected_statement":
+		case "pipeline":
+			if up.NamedChild(0).StartByte() != n.StartByte() {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func hasChildType(n *sitter.Node, kind string) bool {

@@ -101,41 +101,38 @@ func (b *codexBatch) shellBatch(ctx context.Context, script string, depth int) {
 
 func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string) {
 	var stop, errexit, unconfirmed bool
+	// The end of the first statement that may have stopped the script.
+	var unconfirmedFrom uint32
 	ambiguous := sem.WalkShellStages(ctx, script, func(cmd sem.ShellStage) bool {
 		if stop {
 			return false
 		}
 		stage := cmd.Source
-		if cmd.Conditional || (cmd.TopLevel && unconfirmed) {
+		if cmd.Conditional || (unconfirmed && cmd.Start >= unconfirmedFrom) {
 			// Keep unsplit output visible without assuming that the shell
 			// took a short-circuit branch or continued after a fallible
-			// command under errexit. The output may hold the dropped
-			// stage's answer, so no kept command may claim all of it.
+			// command under errexit, at any depth. The output may hold the
+			// dropped stage's output, so no kept command may claim all of it.
 			if _, ok := graphVerbFromCommand(stage); ok || isExploringShellCommand(stage) {
-				b.conditional, b.ambiguous = true, true
+				b.conditional = true
+			}
+			if !silentShellCommand(shellCommandWord(stage)) {
+				b.ambiguous = true
 			}
 			return false
 		}
 		words := shellArgWords(stage)
 		// Under pipefail a failing pipeline head also stops the script, so
 		// treat it as fallible too rather than assume it succeeded.
-		if errexit && (cmd.TopLevel || cmd.PipelineHead) && len(words) != 0 {
+		if errexit && !unconfirmed && cmd.Fallible && len(words) != 0 {
 			switch words[0] {
 			case "set", "true", ":", "false", "exit", "return":
 			default:
-				unconfirmed = true
+				unconfirmed, unconfirmedFrom = true, cmd.End
 			}
 		}
-		var writing bool
-		switch shellCommandWord(cmd.Command) {
-		case "tee":
-			writing = true
-		case "cat":
-			writing = cmd.StdoutRedirected || cmd.Heredoc
-		case "sed":
-			writing = cmd.StdoutRedirected || hasInPlaceFlag(cmd.Command)
-		}
-		if writing {
+		word := shellCommandWord(cmd.Command)
+		if writingShellStage(word, cmd.Command, cmd.StdoutRedirected, cmd.Heredoc) {
 			// A heredoc is data, but cat can still print it alongside a
 			// subsequent lookup. It must not turn into a located path.
 			if !cmd.StdoutRedirected {
@@ -190,14 +187,19 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			b.commands = append(b.commands, dirPrefix+stage)
 		} else if bashExploreCommands[shellCommandWord(stage)] {
 			b.commands = append(b.commands, stage)
-		} else {
-			switch shellCommandWord(stage) {
-			case "cd", "set", "true", "false", ":":
-			default:
-				b.ambiguous = true
-			}
+		} else if !silentShellCommand(shellCommandWord(stage)) {
+			b.ambiguous = true
 		}
 		return true
 	})
 	b.ambiguous = b.ambiguous || ambiguous
+}
+
+// Builtins that print nothing on their own leave the batch output attributable.
+func silentShellCommand(word string) bool {
+	switch word {
+	case "cd", "set", "true", "false", ":", "exit", "return":
+		return true
+	}
+	return false
 }

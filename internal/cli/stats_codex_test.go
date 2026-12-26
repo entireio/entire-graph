@@ -136,6 +136,12 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"cd sub 2>/dev/null; entire graph query --repo .", []string{"cd sub; entire graph query --repo ."}},
 		{"(cd sub; entire graph query --repo .)", []string{"pushd; entire graph query --repo ."}},
 		{"! rg -n TODO x.go; entire graph query", []string{"rg -n TODO x.go", "entire graph query"}},
+		{"set -e; cd sub; entire graph query --repo . | head", nil},
+		{"set -e; rg x; (entire graph query)", []string{"rg x"}},
+		{"set -e; rg x; entire graph query | head", []string{"rg x"}},
+		{"set -e; (rg x; entire graph query); cat y", []string{"rg x"}},
+		{"set -e; { rg x | head; }; entire graph query", []string{"rg x"}},
+		{"set -e; ! rg x; rg y || true; entire graph query", []string{"rg x", "rg y", "entire graph query"}},
 	}
 	for _, tt := range cases {
 		var batch codexBatch
@@ -443,9 +449,13 @@ func TestStatsCodexDroppedLookupLeavesOutputUnattributed(t *testing.T) {
 	dir := t.TempDir()
 	writeTranscript(t, dir, "dropped.jsonl", codexHeader("s", "/repo"),
 		codexExec("a", "set -e; rg x; entire graph query"), codexOutput("a", "hit\nx.go:1"),
-		codexExec("b", "rg y && entire graph impact"), codexOutput("b", "y.go:2"))
+		codexExec("b", "rg y && entire graph impact"), codexOutput("b", "y.go:2"),
+		// The echo may run, so its line is not the lookup's result.
+		codexExec("c", "set -e; entire graph query --query Q; echo src/extra.go:9"), codexOutput("c", "q.go:1 Q\nsrc/extra.go:9"),
+		// The cd may fail, so the pipeline after it is unconfirmed.
+		codexExec("d", "set -e; cd sub; entire graph query --repo . --query Q | head"), codexOutput("d", "q.go:1 Q"))
 	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
-	if r.ExplorationCalls != 2 || r.GraphCalls != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 2 || r.UnattributedReturnedBytes != 16 || r.UnconfirmedBatches != 0 {
+	if r.ExplorationCalls != 2 || r.GraphCalls != 1 || r.GraphReturnedBytes != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 3 || r.UnattributedReturnedBytes != 47 || r.UnconfirmedBatches != 1 {
 		t.Fatalf("dropped lookup: %+v", r)
 	}
 }
@@ -571,6 +581,35 @@ func TestStatsCodexPruneBeforeDiscovery(t *testing.T) {
 	}
 	if got := deliverySummary(r); strings.Contains(got, "0 ambiguous") || strings.Contains(got, "0 partial") {
 		t.Fatalf("printed empty counters: %s", got)
+	}
+}
+
+func TestStatsCodexDiscoveryKeepsOlderRolloutOfActiveSession(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := filepath.Join(home, "sessions")
+	header := codexHeader("s", repo)
+	// Only the older rollout holds the usage baseline and the call that the
+	// excerpt's first delivery answers.
+	writeTranscript(t, dir, "old.jsonl", header,
+		codexStamp(-48*time.Hour, `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":10}}}}`),
+		codexStamp(-48*time.Hour, codexExec("old", "entire graph impact")))
+	writeTranscript(t, dir, "new.jsonl", header,
+		codexStamp(-time.Hour, codexOutput("old", "old.go:1")),
+		codexStamp(-time.Hour, `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":200,"cached_input_tokens":110,"output_tokens":30}}}}`),
+		codexStamp(0, codexExec("new", "entire graph query")), codexStamp(0, codexOutput("new", "new.go:1")))
+	writeTranscript(t, dir, "other.jsonl", codexHeader("other", repo), codexExec("o", "entire graph query"))
+	old := time.Now().Add(-48 * time.Hour)
+	for _, name := range []string{"old.jsonl", "other.jsonl"} {
+		if err := os.Chtimes(filepath.Join(dir, name), old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := runStatsJSON(t, "--repo", repo, "--since", "1d", "--format", "json", "--no-cache")
+	if r.Sessions != 1 || r.TranscriptsConsidered != 2 || r.OrphanResults != 0 || r.UnattributedReturnedBytes != 0 || r.GraphCalls != 1 || r.GraphReturnedBytes != 8 ||
+		r.SessionTokens != (statsTokens{Input: 50, CacheRead: 50, Output: 20, Total: 120}) {
+		t.Fatalf("older rollout of an active session: %+v", r)
 	}
 }
 

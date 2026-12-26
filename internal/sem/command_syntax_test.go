@@ -23,10 +23,10 @@ func TestWalkShellStages(t *testing.T) {
 		return true
 	})
 	want := []ShellStage{
-		{Source: "cd sub", Outer: "cd sub", Command: "cd sub"},
-		{Source: "rg x", Conditional: true},
-		{Source: "cat $(entire graph query)", Outer: "cat _", Command: "cat $(entire graph query)", PipelineHead: true},
-		{Source: "entire graph query", Outer: "entire graph query", Command: "entire graph query"},
+		{Source: "cd sub", Outer: "cd sub", Command: "cd sub", End: 6},
+		{Source: "rg x", Conditional: true, Start: 10, End: 14},
+		{Source: "cat $(entire graph query)", Outer: "cat _", Command: "cat $(entire graph query)", PipelineHead: true, Fallible: true, Start: 16, End: 48},
+		{Source: "entire graph query", Outer: "entire graph query", Command: "entire graph query", Start: 22, End: 40},
 	}
 	if !ambiguous || !reflect.DeepEqual(stages, want) {
 		t.Fatalf("ambiguous=%v, stages=%+v", ambiguous, stages)
@@ -36,22 +36,22 @@ func TestWalkShellStages(t *testing.T) {
 func TestWalkShellStagesRedirects(t *testing.T) {
 	t.Parallel()
 	type got struct {
-		command                       string
-		top, head, stdout, heredoc, _ bool
+		command                              string
+		top, head, stdout, heredoc, fallible bool
 	}
 	var stages []got
 	script := "cat <<'END'\nif n > 0 { x -> y }\nEND\nrg x 2>/dev/null >&2; rg y >> out | head\n{ cat a; } &> log\n! rg z\nrg w 1>f"
 	WalkShellStages(t.Context(), script, func(stage ShellStage) bool {
-		stages = append(stages, got{stage.Command, stage.TopLevel, stage.PipelineHead, stage.StdoutRedirected, stage.Heredoc, false})
+		stages = append(stages, got{stage.Command, stage.TopLevel, stage.PipelineHead, stage.StdoutRedirected, stage.Heredoc, stage.Fallible})
 		return true
 	})
 	want := []got{
-		{command: "cat", top: true, heredoc: true},
-		{command: "rg x", top: true},
-		{command: "rg y", head: true, stdout: true},
-		{command: "cat a", stdout: true},
+		{command: "cat", top: true, heredoc: true, fallible: true},
+		{command: "rg x", top: true, fallible: true},
+		{command: "rg y", head: true, stdout: true, fallible: true},
+		{command: "cat a", stdout: true, fallible: true},
 		{command: "rg z"},
-		{command: "rg w", top: true, stdout: true},
+		{command: "rg w", top: true, stdout: true, fallible: true},
 	}
 	if !reflect.DeepEqual(stages, want) {
 		t.Fatalf("stages %+v\nwant   %+v", stages, want)

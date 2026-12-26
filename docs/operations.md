@@ -415,8 +415,11 @@ files without a recognizable header or absolute working directory. Use
 checkouts, or `--transcript <path>` for a single rollout. Codex subagents have
 separate session IDs. A Claude transcript still includes its subagent files.
 
-Automatic Codex discovery opens headers only for files modified within
-the `--since` window. The shared reader needs a complete
+Automatic Codex discovery opens headers of files modified within the
+`--since` window. When one of them matches, it also opens the headers of older
+rollouts and reads those of a matching session, for the usage baseline and the
+original calls of a replay; records before the cutoff do not count. The shared
+reader needs a complete
 rollout in memory, so directory reports skip Codex files larger than 256 MiB
 and show their count in text and `oversized_codex_transcripts_skipped`.
 An explicit `--transcript` over this limit returns an error. This size limit
@@ -439,10 +442,14 @@ It counts separate unconditional commands in a batch and examines the leading
 stage of each pipeline. Writes, uncalled function bodies, loops, conditional
 branches and dynamically constructed commands can be absent from the counts.
 The scanner stops at simple top-level exits and an explicit `false` under
-`set -e`. After `set -e`, any later top-level command or pipeline other than
-`set`, `true`, `:`, `false`, `exit` or `return` might fail and end the script,
-so the lookups and reads after it are unconfirmed, as in a conditional batch:
-`set -euo pipefail; cd repo; entire graph query` counts no call. It cannot
+`set -e`. After `set -e`, any later command other than `set`, `true`, `:`,
+`false`, `exit` or `return` that no `&&`, `||` or `!` guards might fail and
+end the script, also inside a group, a subshell or at the head of a pipeline.
+Every command after it, at any depth, is unconfirmed, as in a conditional
+batch: `set -euo pipefail; cd repo; entire graph query | head` counts no call.
+If such a command could print, the delivered output is unattributed, so
+`set -e; entire graph query; echo note` prices nothing as the lookup's result.
+It cannot
 predict arbitrary exit statuses or JavaScript data flow. Redirects are read
 from the parsed command, so a here-document body is data. A command whose
 standard output goes to a file is counted, but the delivered output is
