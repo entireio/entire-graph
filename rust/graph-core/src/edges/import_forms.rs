@@ -2507,6 +2507,88 @@ path = unknown();
 }
 
 #[test]
+fn breakable_script_imports_follow_known_assignments() {
+    let files = [
+        ("start.js", "let target; target = './dep'; import(target);"),
+        ("dep.js", "import './start';"),
+        (
+            "use.ts",
+            r#"const base = './local';
+let target = './wrong';
+function load() {
+    let target: string;
+    target = base;
+    return import(target);
+}
+target = './dep';
+{ let target; target = './wrong'; }
+for (let target of paths) { target = './wrong'; }
+require(target);
+let shared;
+function setAndLoad() { shared = './inside'; return import(shared); }
+let once; once = './stable';
+const lazy = () => import(once);
+let prefix = './'; prefix = prefix + 'joined'; import(prefix);
+"#,
+        ),
+        ("local.ts", "import './use';"),
+        ("inside.ts", "import './use';"),
+        ("stable.ts", "import './use';"),
+        ("joined.ts", "import './use';"),
+        ("wrong.ts", "import './use';"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, to) in [
+            ("start.js", "dep.js"),
+            ("dep.js", "start.js"),
+            ("use.ts", "dep.js"),
+            ("use.ts", "joined.ts"),
+        ] {
+            resolved(&rows, "IMPORTS", from, to);
+            import_marker(&rows, from, to, None);
+        }
+        import_marker(&rows, "use.ts", "local.ts", Some(("function", 6)));
+        import_marker(&rows, "use.ts", "inside.ts", Some(("function", 13)));
+        import_marker(&rows, "use.ts", "stable.ts", Some(("function", 15)));
+        absent(&rows, "IMPORTS", "use.ts", "wrong.ts");
+    }
+}
+
+#[test]
+fn breakable_script_imports_reject_uncertain_writes() {
+    let files = [
+        (
+            "use.js",
+            r#"let a; if (flag) a = './wrong'; import(a);
+let b; b = './wrong'; b = choose(); import(b);
+let c; c = './wrong'; c += suffix; import(c);
+let d; d = './wrong'; if (flag) d = choose(); import(d);
+let e; e = './wrong'; function change() { e = choose(); } import(e);
+let f; f = './wrong'; const load = () => import(f); f = choose();
+let g; g = './wrong'; [g] = values; import(g);
+let h; h = './wrong'; h++; import(h);
+let i; import(i); i = './wrong';
+let j; flag && (j = './wrong'); import(j);
+let k; k = './wrong'; k = './right'; import(k); k = choose();
+let l; l = './wrong'; for (l of paths) {} import(l);
+let m; if (flag) { m = './wrong'; } import(m);
+let n; n = './wrong'; ({path: n} = data); import(n);
+let p; p = './wrong'; const nested = () => import(p); function update() { p = other; }
+function shadow() { let require; require = custom; require('./wrong'); }
+"#,
+        ),
+        ("wrong.js", "import './use';"),
+        ("right.js", "import './use';"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        absent(&rows, "IMPORTS", "use.js", "wrong.js");
+        import_marker(&rows, "use.js", "right.js", None);
+    }
+}
+
+#[test]
 fn breakable_script_loaders_use_parsed_arguments_and_visible_paths() {
     let rows = snapshot(
         &[

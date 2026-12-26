@@ -1,7 +1,7 @@
 //! Match existing resolved imports to parsed sites before deduplication.
 //! Import positions are byte offsets in the original source, including when
 //! a component masks surrounding markup or a second script.
-use super::{js_scopes::Scan, python_scopes, ts_node_start_point, Language, Node};
+use super::{js_scopes, python_scopes, ts_node_start_point, Language, Node};
 use crate::{edges::routes, model::File};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -117,6 +117,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     let mut sites = Sites::default();
     let js = matches!(lang, Language::JavaScript | Language::TypeScript);
     let mut script = Script::default();
+    let mut assigning_loops = HashSet::new();
     let mut calls = Vec::new();
     let bindings = std::cell::OnceCell::new();
     let python = || bindings.get_or_init(|| python_scopes::import_bindings(root, src));
@@ -178,18 +179,31 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 }
                 false
             }
-            (_, b"assignment_expression" | b"augmented_assignment_expression") if js => {
-                if let Some(name) = node.field(b"left").filter(|n| n.ty() == b"identifier") {
-                    script.writes.entry(name.text(src)).or_default().push(at);
-                }
-                false
-            }
             (_, b"call_expression") if js => {
                 if let Some(callee) = node.field(b"function") {
                     if callee.ty() == b"import"
                         || callee.ty() == b"identifier" && callee.text(src) == b"require"
                     {
                         calls.push((node, callee, scope));
+                    }
+                }
+                false
+            }
+            _ if js => {
+                if let Some(target) = js_scopes::write_target(node) {
+                    if node.ty() == b"for_in_statement" && node.field(b"kind").is_none() {
+                        assigning_loops.insert(at..node.end());
+                    }
+                    if target.ty() == b"identifier" {
+                        script
+                            .writes
+                            .entry(target.text(src))
+                            .or_default()
+                            .push(node);
+                    } else {
+                        for name in js_scopes::binding_names(src, Some(target)) {
+                            script.writes.entry(name.as_bytes()).or_default().push(node);
+                        }
                     }
                 }
                 false
@@ -232,7 +246,12 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     }
     // All lexical declarations, including those below the call, are now known.
     if !calls.is_empty() {
-        for (name, span) in Scan::module_facts_from_tree(root, src).bindings {
+        for (name, span) in js_scopes::Scan::module_facts_from_tree(root, src).bindings {
+            // `for (p of paths)` writes the outer p. Only a declaration
+            // such as `for (let p of paths)` introduces a loop binding.
+            if assigning_loops.contains(&span) {
+                continue;
+            }
             script.scopes.entry(name).or_default().push(span);
         }
         for (node, callee, scope) in calls {
@@ -275,7 +294,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
 struct Script<'a> {
     scopes: HashMap<String, Vec<Range<usize>>>,
     declarations: HashMap<&'a [u8], Vec<Node>>,
-    writes: HashMap<&'a [u8], Vec<usize>>,
+    writes: HashMap<&'a [u8], Vec<Node>>,
     factories: HashSet<&'a [u8]>,
     module_objects: HashSet<&'a [u8]>,
     imported_require: bool,
@@ -332,24 +351,27 @@ impl<'a> Script<'a> {
             .min_by_key(|r| r.len())
     }
 
-    // Only a function between this read and the binding's scope can
-    // defer it. A nested block alone still observes declaration order.
-    fn captured(mut read: Node, scope: &Range<usize>) -> bool {
-        while let Some(parent) = read.parent() {
+    // A nested block still observes statement order. A function between
+    // a use and its binding can defer it until a different invocation.
+    fn capturing_function(mut node: Node, scope: &Range<usize>) -> Option<usize> {
+        while let Some(parent) = node.parent() {
             if parent.start() <= scope.start && parent.end() >= scope.end {
                 break;
             }
             if function_body_start(parent)
-                .is_some_and(|start| start == read.start() || read.ty() == b"formal_parameters")
+                .is_some_and(|start| start == node.start() || node.ty() == b"formal_parameters")
             {
-                return true;
+                return Some(parent.start());
             }
-            read = parent;
+            node = parent;
         }
-        false
+        None
     }
 
-    fn declaration(&self, name: &[u8], read: Node) -> Option<Node> {
+    // Return the unique declaration and the last write to that binding.
+    // A captured read may run after a later write, and a nested function
+    // may write even when its definition is below the read.
+    fn binding(&self, name: &[u8], read: Node) -> Option<(Node, Option<Node>)> {
         let pos = read.start();
         let scope = self.scope(name, pos)?;
         let mut matching = self
@@ -358,20 +380,87 @@ impl<'a> Script<'a> {
             .iter()
             .filter(|d| self.scope(name, d.start()) == Some(scope));
         let declaration = *matching.next()?;
-        let captured = (declaration.end() > pos || self.writes.contains_key(name))
-            && Self::captured(read, scope);
+        if matching.next().is_some() {
+            return None;
+        }
+        if declaration.end() <= pos && !self.writes.contains_key(name) {
+            return Some((declaration, None));
+        }
+        let reader = Self::capturing_function(read, scope);
         let hoisted = name == b"require" && Self::ambient(declaration);
-        if matching.next().is_some()
-            || declaration.end() > pos && !captured && !hoisted
-            || self.writes.get(name).is_some_and(|writes| {
-                writes
-                    .iter()
-                    .any(|&p| (p < pos || captured) && self.scope(name, p) == Some(scope))
-            })
+        if declaration.end() > pos && reader.is_none() && !hoisted {
+            return None;
+        }
+        let mut last: Option<Node> = None;
+        for &write in self.writes.get(name).into_iter().flatten() {
+            if self.scope(name, write.start()) != Some(scope) {
+                continue;
+            }
+            let writer = Self::capturing_function(write, scope);
+            if writer.is_some() && writer != reader {
+                return None;
+            }
+            // The right side of p = p + suffix still reads the old p.
+            if writer == reader
+                && write.ty() == b"assignment_expression"
+                && write
+                    .field(b"right")
+                    .is_some_and(|rhs| rhs.start() <= pos && pos < rhs.end())
+            {
+                continue;
+            }
+            // Across functions only a single initialization is stable.
+            if reader.is_some()
+                && (write.end() > pos
+                    || last.is_some()
+                    || writer.is_none() && declaration.field(b"value").is_some())
+            {
+                return None;
+            }
+            if write.start() < pos && last.is_none_or(|prev| prev.start() < write.start()) {
+                last = Some(write);
+            }
+        }
+        Some((declaration, last))
+    }
+
+    // Only a completed, standalone assignment in the same statement list
+    // (or an enclosing one) is guaranteed to run before this read. A write
+    // in a branch, loop or short-circuit expression cannot supply its value
+    // outside that path, and must still invalidate an older value.
+    fn path_value(&self, name: &[u8], read: Node) -> Option<Node> {
+        let (decl, write) = self.binding(name, read)?;
+        let Some(write) = write else {
+            return decl.field(b"value");
+        };
+        if write.ty() != b"assignment_expression"
+            || js_scopes::write_target(write)?.ty() != b"identifier"
+            || write.start() < decl.end()
+            || write.end() > read.start()
+            || write.has_error()
+            || Self::ambient(decl)
+            || decl
+                .parent()?
+                .field(b"kind")
+                .is_some_and(|k| k.ty() == b"const")
         {
             return None;
         }
-        Some(declaration)
+        let mut statement = write.parent()?;
+        while statement.ty() == b"parenthesized_expression" {
+            statement = statement.parent()?;
+        }
+        if statement.ty() != b"expression_statement" {
+            return None;
+        }
+        let mut block = statement.parent()?;
+        while matches!(block.ty(), b"statement_block" | b"program") {
+            if block.end() >= read.end() {
+                return write.field(b"right");
+            }
+            block = block.parent()?;
+        }
+        None
     }
 
     fn ambient(decl: Node) -> bool {
@@ -387,7 +476,7 @@ impl<'a> Script<'a> {
         if self.scope(b"require", at).is_none() {
             return !self.imported_require;
         }
-        let Some(decl) = self.declaration(b"require", callee) else {
+        let Some((decl, None)) = self.binding(b"require", callee) else {
             return false;
         };
         // An ambient type declaration creates no runtime value.
@@ -436,13 +525,11 @@ impl<'a> Script<'a> {
         while let Some(n) = todo.pop() {
             if n.ty() == b"identifier" {
                 let name = n.text(src);
-                if let Some(decl) = self.declaration(name, n) {
-                    if let Some(value) = decl
-                        .field(b"value")
-                        .and_then(|v| self.value(src, v, budget))
-                    {
-                        values.insert(std::str::from_utf8(name).ok()?.to_owned(), value);
-                    }
+                if let Some(value) = self
+                    .path_value(name, n)
+                    .and_then(|v| self.value(src, v, budget))
+                {
+                    values.insert(std::str::from_utf8(name).ok()?.to_owned(), value);
                 }
             } else {
                 todo.extend(n.children());

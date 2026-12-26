@@ -996,7 +996,7 @@ fn jsx_imports<'a>(
     }
 }
 
-fn write_target(n: Node) -> Option<Node> {
+pub(super) fn write_target(n: Node) -> Option<Node> {
     let mut target = match n.ty() {
         b"assignment_expression" | b"augmented_assignment_expression" | b"for_in_statement" => {
             n.field(b"left")
