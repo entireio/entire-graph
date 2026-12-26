@@ -522,6 +522,20 @@ no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
 keeps its own naming.
 
+## Zig nested types
+
+A Zig container (`struct`, `enum`, `union`), a function body and a named test
+body are scopes. In the full profile a bare type name, as in `Inner.init()` or
+a parameter or return type `Inner`, binds to the declaration in the innermost
+scope that encloses the use and declares that name, then outwards to the file
+level. Two structs that each declare a nested `Inner` therefore keep their
+`Inner.init` calls and type relations apart. A same-file type declared only in
+a scope that does not enclose the use is out of scope there and gets no edge.
+Where scopes cannot tell candidates apart (the file declares the name once, or
+in equally deep scopes such as two sibling blocks of one function), and for a
+name the file does not declare or a path through a container such as
+`A.Inner`, the general lookup decides as before.
+
 ## Source encodings
 
 The default Rust engine parses UTF-8. Before parsing, it decodes two kinds of

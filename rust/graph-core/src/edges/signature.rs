@@ -385,6 +385,9 @@ pub(super) fn select<'a>(
         let spelling = qualified.map_or(name, |q| q[0]);
         let choice = if let Some(Annotation::Imported { module, member }) = annotation {
             type_imports.python_type(modules, file, s, module, member, candidates.clone())
+        } else if file.language == "Zig" && member(&s.signature, spelling, false) {
+            // `A.Inner` names A's member, not the Inner in scope at `s`.
+            type_imports::Choice::Unconstrained
         } else {
             type_imports.choose(
                 file,
@@ -395,6 +398,10 @@ pub(super) fn select<'a>(
             )
         };
         match choice {
+            // Zig binds a type by lexical scope within the file, never through an import.
+            type_imports::Choice::Bound(to) if file.language == "Zig" => {
+                return Some((to, "exact"))
+            }
             type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
             type_imports::Choice::Blocked => return None,
             type_imports::Choice::Unconstrained => {}

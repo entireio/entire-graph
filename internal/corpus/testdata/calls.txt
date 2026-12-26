@@ -40,6 +40,16 @@ cases/ts-static-block A TypeScript static block calls the imported boot function
 - TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
 + TypeScript:c.ts:field:C.x -> TypeScript:h.ts:function:mk
 
+cases/zig-nested-type-lookup A Zig nested type name binds from the innermost enclosing container outwards, and a Swift control keeps its nested types apart
++ Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2
+- Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
++ Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
+- Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2
++ Zig:nested.zig:method:Deep.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
++ Zig:nested.zig:method:C.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c
++ Swift:control.swift:method:Left.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e
++ Swift:control.swift:method:Right.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2
+
 corpus/case-0038 Clojure resolves a qualified helper through its namespace alias
 + Clojure:src/app/core.clj:function:run -> Clojure:src/app/b.clj:function:helper
 

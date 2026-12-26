@@ -1,0 +1,65 @@
+fixture-archive v1
+file "control.swift" 312
+struct Left {
+    struct Item {
+        static func build() -> Item { return Item() }
+    }
+
+    func make() -> Item {
+        return Item.build()
+    }
+}
+
+struct Right {
+    struct Item {
+        static func build() -> Item { return Item() }
+    }
+
+    func make() -> Item {
+        return Item.build()
+    }
+}
+
+file "nested.zig" 607
+const Inner = struct {
+    fn init() Inner {
+        return .{};
+    }
+};
+
+const A = struct {
+    const Inner = struct {
+        fn init() Inner {
+            return .{};
+        }
+    };
+
+    fn make() Inner {
+        return Inner.init();
+    }
+};
+
+const B = struct {
+    const Inner = struct {
+        fn init() Inner {
+            return .{};
+        }
+    };
+
+    fn make() Inner {
+        return Inner.init();
+    }
+
+    const Deep = struct {
+        fn make() Inner {
+            return Inner.init();
+        }
+    };
+};
+
+const C = struct {
+    fn make() Inner {
+        return Inner.init();
+    }
+};
+

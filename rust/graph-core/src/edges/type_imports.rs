@@ -778,6 +778,10 @@ impl<'a> Index<'a> {
                 }
                 continue;
             }
+            if file.language == "Zig" {
+                this.zig_owners(file);
+                continue;
+            }
             if !matches!(
                 file.language.as_str(),
                 "Java" | "Kotlin" | "Groovy" | "Scala" | "Clojure" | "C#" | "PHP" | "Swift"
@@ -947,6 +951,79 @@ impl<'a> Index<'a> {
         }
     }
 
+    // A Zig declaration belongs to the innermost container (struct, enum,
+    // union), function or test whose declaration span encloses it. Record
+    // that span for each type; a type with no entry is declared at file level.
+    fn zig_owners(&mut self, file: &'a File) {
+        let mut scopes: Vec<_> = file
+            .symbols
+            .iter()
+            .filter(|s| is_type(s) || matches!(s.kind.as_str(), "function" | "method" | "test"))
+            .collect();
+        scopes
+            .sort_unstable_by_key(|s| (s.source_start_byte, std::cmp::Reverse(s.source_end_byte)));
+        let mut open: Vec<&Symbol> = vec![];
+        for s in scopes {
+            while open
+                .last()
+                .is_some_and(|owner| owner.source_end_byte <= s.source_start_byte)
+            {
+                open.pop();
+            }
+            if let Some(owner) = open.last() {
+                if is_type(s) {
+                    self.owners
+                        .insert(&s.id, owner.source_start_byte..owner.source_end_byte);
+                }
+            }
+            open.push(s);
+        }
+    }
+
+    // A bare Zig type name is looked up from the innermost scope enclosing
+    // the use outwards to the file level. A same-file namesake declared in a
+    // scope that does not enclose the use is out of scope, so it can neither
+    // be chosen nor hand the name to another file. Where scopes cannot tell
+    // the candidates apart (one same-file declaration, or several in equally
+    // deep scopes such as sibling blocks), the general lookup decides.
+    fn zig_type<'s>(
+        &self,
+        file: &File,
+        from: Option<&Symbol>,
+        spelling: &str,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Choice<'s> {
+        if spelling.contains('.') {
+            return Choice::Unconstrained;
+        }
+        let mut count = 0;
+        let mut best: Option<(usize, &'s Symbol)> = None;
+        let mut tied = false;
+        for s in candidates.filter(|s| s.file_path == file.path) {
+            count += 1;
+            // Code outside every declaration sees only file-level types.
+            let span = match (self.owners.get(s.id.as_str()), from) {
+                (None, _) => usize::MAX,
+                (Some(owner), Some(from)) if owner.contains(&from.source_start_byte) => owner.len(),
+                (Some(_), _) => continue,
+            };
+            match best {
+                Some((inner, _)) if inner < span => {}
+                Some((inner, _)) if inner == span => tied = true,
+                _ => {
+                    best = Some((span, s));
+                    tied = false;
+                }
+            }
+        }
+        match best {
+            Some((_, ty)) if !tied && count > 1 => Choice::Bound(ty),
+            Some(_) => Choice::Unconstrained,
+            None if count > 0 => Choice::Blocked,
+            None => Choice::Unconstrained,
+        }
+    }
+
     pub(super) fn choose<'s>(
         &self,
         file: &File,
@@ -957,6 +1034,9 @@ impl<'a> Index<'a> {
     ) -> Choice<'s> {
         use Choice::*;
         let lang = file.language.as_str();
+        if lang == "Zig" {
+            return self.zig_type(file, from, spelling, candidates);
+        }
         if !matches!(
             lang,
             "Java" | "C#" | "PHP" | "Swift" | "TypeScript" | "Python"
@@ -1210,8 +1290,9 @@ impl<'a> Calls<'a> {
         binding: Option<&imports::Binding<'_>>,
         eligible: impl Fn(&&Symbol) -> bool + Clone,
     ) -> Choice<'a> {
-        // PHP's explicit new expressions are resolved separately.
-        if self.source.language == "PHP" {
+        // PHP's explicit new expressions are resolved separately. A Zig
+        // type name in a call is a receiver, which the receiver pass binds.
+        if matches!(self.source.language.as_str(), "PHP" | "Zig") {
             return Choice::Unconstrained;
         }
         // An alias names a type, but a callable of the alias's own spelling

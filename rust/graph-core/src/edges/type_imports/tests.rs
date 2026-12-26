@@ -3646,3 +3646,188 @@ class User {{
         });
     }
 }
+
+// A Zig type name is looked up from the innermost scope (container,
+// function or test) enclosing the use outwards to the file level. A namesake
+// declared in a scope that does not enclose the use is out of scope.
+#[test]
+fn zig_nested_types_resolve_from_the_innermost_scope() {
+    let source = r#"const Inner = struct { // file
+    fn init() Inner { return .{}; } // file.init
+};
+const A = struct {
+    const Inner = struct { // A
+        fn init() Inner { return .{}; } // A.init
+    };
+    fn make() Inner { return Inner.init(); } // A.make
+    const Deep = struct {
+        fn make() Inner { return Inner.init(); } // A.Deep.make
+    };
+};
+const B = enum {
+    one,
+    const Inner = union { // B
+        x: u8,
+        fn init() Inner { return .{ .x = 0 }; } // B.init
+    };
+    fn make() Inner { return Inner.init(); } // B.make
+};
+const C = struct {
+    fn make() Inner { return Inner.init(); } // C.make
+};
+const E = struct {
+    const Inner = struct { // E
+        fn init() Inner { return .{}; } // E.init
+    };
+    fn other() A.Inner { return A.Inner.init(); } // E.other
+};
+fn local() void { // local
+    const Box = struct { // local.Box
+        fn init() Box { return .{}; } // local.Box.init
+    };
+    _ = Box.init();
+}
+fn other() void { // other
+    const Box = struct { // other.Box
+        fn init() Box { return .{}; } // other.Box.init
+    };
+    _ = Box.init();
+}
+test "first" { // first
+    const S = struct {
+        fn a() void {} // first.S.a
+    };
+    S.a();
+}
+test "second" { // second
+    const S = struct {
+        fn b() void {} // second.S.b
+    };
+    S.b();
+}
+fn blocks(x: bool) void { // blocks
+    if (x) {
+        const T = struct {
+            fn p() void {} // blocks.T.p
+        };
+        T.p();
+    } else {
+        const T = struct {
+            fn q() void {} // blocks.T.q
+        };
+        T.q();
+    }
+}
+const Solo = struct {
+    fn init() Solo { return .{}; } // Solo.init
+};
+fn solo() void { // solo
+    _ = Solo.init();
+}
+const D = struct {
+    const Hidden = struct {
+        fn init() void {} // D.Hidden.init
+    };
+};
+fn outside() void { // outside
+    _ = Hidden.init();
+}
+"#;
+    // The line holding the marker comment `// <mark>`.
+    let line = |mark: &str| {
+        let tag = format!("// {mark}");
+        let found: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.ends_with(&tag))
+            .map(|(i, _)| i + 1)
+            .collect();
+        assert_eq!(found.len(), 1, "{mark}");
+        found[0]
+    };
+    let inv = inventory(true, &[("nested.zig", "Zig", source)]);
+    let symbols: HashMap<_, _> = inv.files[0].symbols.iter().map(|s| (&s.id, s)).collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    signature::resolve(&inv, &mut |r| edges.push(r));
+    // The relations leaving the symbol on the marked line, as (relation,
+    // resolution, target line).
+    let of = |mark: &str| {
+        let at = line(mark);
+        let mut found: Vec<_> = edges
+            .iter()
+            .filter(|r| {
+                symbols
+                    .get(&r.from_id)
+                    .is_some_and(|s| s.relation_start() == at)
+            })
+            .filter_map(|r| {
+                let to = symbols.get(&r.to_id)?;
+                Some((r.kind.as_str(), r.resolution.as_str(), to.relation_start()))
+            })
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    let call = |resolution, init: &str| ("CALLS", resolution, line(init));
+    let typed = |ty: &str| {
+        [
+            ("RETURNS_TYPE", "exact", line(ty)),
+            ("USES_TYPE", "exact", line(ty)),
+        ]
+    };
+    let sorted = |mut v: Vec<(&'static str, &'static str, usize)>| {
+        v.sort_unstable();
+        v
+    };
+    let make = |init: &str, ty: &str| {
+        let mut v = vec![call("type_inferred", init)];
+        v.extend(typed(ty));
+        sorted(v)
+    };
+    // A's and B's own nested Inner, the nearest enclosing one for A.Deep,
+    // and the file-level Inner where no container declares one. B is an
+    // enum and its Inner a union.
+    assert_eq!(of("A.make"), make("A.init", "A"));
+    assert_eq!(of("B.make"), make("B.init", "B"));
+    assert_eq!(of("A.Deep.make"), make("A.init", "A"));
+    assert_eq!(of("C.make"), make("file.init", "file"));
+    // Each nested init returns its own container's Inner.
+    for (init, ty) in [("file.init", "file"), ("A.init", "A"), ("B.init", "B")] {
+        assert_eq!(of(init), sorted(typed(ty).to_vec()));
+    }
+    // `A.Inner` names A's member: the Inner in scope inside E is not it.
+    // (A path through a container is resolved as before.)
+    let other = of("E.other");
+    assert!(
+        other
+            .iter()
+            .all(|&(_, _, to)| to != line("E") && to != line("E.init")),
+        "{other:?} E={} E.init={}",
+        line("E"),
+        line("E.init")
+    );
+    // A type declared in a function or test body belongs to that body.
+    assert_eq!(of("local"), [call("type_inferred", "local.Box.init")]);
+    assert_eq!(of("other"), [call("type_inferred", "other.Box.init")]);
+    assert_eq!(of("local.Box.init"), sorted(typed("local.Box").to_vec()));
+    assert_eq!(of("other.Box.init"), sorted(typed("other.Box").to_vec()));
+    assert_eq!(of("first"), [call("type_inferred", "first.S.a")]);
+    assert_eq!(of("second"), [call("type_inferred", "second.S.b")]);
+    // Sibling blocks are equally deep: the general lookup decides, and each
+    // call still reaches its own block's method.
+    let mut blocks: Vec<_> = of("blocks").into_iter().map(|(_, _, to)| to).collect();
+    blocks.sort_unstable();
+    blocks.dedup();
+    assert_eq!(blocks, [line("blocks.T.p"), line("blocks.T.q")]);
+    // The only same-file declaration keeps the general lookup, with its
+    // same-file qualified method edge.
+    let solo = of("solo");
+    assert!(solo.contains(&call("exact", "Solo.init")), "{solo:?}");
+    assert!(
+        solo.iter().all(|&(_, _, to)| to == line("Solo.init")),
+        "{solo:?}"
+    );
+    // D.Hidden is not visible at file level.
+    assert_eq!(of("outside"), []);
+}
