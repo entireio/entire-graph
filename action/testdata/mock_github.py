@@ -5,7 +5,7 @@ and the action end to end without touching a real pull request.
 It serves GET (paginated) and POST on /repos/<owner>/<name>/issues/<n>/comments
 and PATCH and DELETE on /repos/<owner>/<name>/issues/comments/<id>, answers 401 without
 the expected token, and writes its state (comments and the request log) to a
-JSON file after every request. Run as a script it listens on 127.0.0.1 and
+JSON file before sending each response. Run as a script it listens on 127.0.0.1 and
 writes its URL to --url-file.
 """
 
@@ -32,8 +32,10 @@ class State:
 
     def save(self):
         if self.path:
-            with open(self.path, "w", encoding="utf-8") as handle:
+            partial = f"{self.path}.partial"
+            with open(partial, "w", encoding="utf-8") as handle:
                 json.dump({"comments": self.comments, "requests": self.requests}, handle, indent=2)
+            os.replace(partial, self.path)
 
 
 def make_handler(state):
@@ -42,9 +44,10 @@ def make_handler(state):
             pass
 
         def reply(self, status, payload):
-            data = json.dumps(payload).encode("utf-8")
+            data = b"" if status == 204 else json.dumps(payload).encode("utf-8")
             self.send_response(status)
-            self.send_header("Content-Type", "application/json")
+            if data:
+                self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -57,40 +60,42 @@ def make_handler(state):
             url = urllib.parse.urlsplit(self.path)
             with state.lock:
                 state.requests.append({"method": method, "path": url.path})
-                try:
+
+                def route():
                     if self.headers.get("Authorization") != f"Bearer {state.token}":
-                        return self.reply(401, {"message": "Bad credentials"})
+                        return 401, {"message": "Bad credentials"}
                     match = LIST.fullmatch(url.path)
                     if match and method == "GET":
                         query = urllib.parse.parse_qs(url.query)
                         per_page = int(query.get("per_page", ["30"])[0])
                         page = int(query.get("page", ["1"])[0])
                         mine = [c for c in state.comments if c["issue"] == int(match.group(2))]
-                        return self.reply(200, mine[(page - 1) * per_page:page * per_page])
+                        return 200, mine[(page - 1) * per_page:page * per_page]
                     if match and method == "POST":
                         comment = {"id": state.next_id, "issue": int(match.group(2)), "user": {"login": "github-actions[bot]"}, "body": self.body()["body"]}
                         state.next_id += 1
                         state.comments.append(comment)
-                        return self.reply(201, comment)
+                        return 201, comment
                     match = ONE.fullmatch(url.path)
                     if match and method == "DELETE":
                         kept = [c for c in state.comments if c["id"] != int(match.group(2))]
                         if len(kept) == len(state.comments):
-                            return self.reply(404, {"message": "Not Found"})
+                            return 404, {"message": "Not Found"}
                         state.comments = kept
-                        self.send_response(204)
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return None
+                        return 204, None
                     if match and method == "PATCH":
                         for comment in state.comments:
                             if comment["id"] == int(match.group(2)):
                                 comment["body"] = self.body()["body"]
-                                return self.reply(200, comment)
-                        return self.reply(404, {"message": "Not Found"})
-                    return self.reply(404, {"message": "Not Found"})
+                                return 200, comment
+                    return 404, {"message": "Not Found"}
+
+                try:
+                    status, payload = route()
                 finally:
+                    # The workflow can read the file as soon as the client returns.
                     state.save()
+                self.reply(status, payload)
 
         def do_GET(self):
             self.handle_any("GET")
