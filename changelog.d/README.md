@@ -36,20 +36,29 @@ next release will write it.
 
 ## The pull request check
 
-The `changelog` workflow fails a pull request that:
+The `changelog` workflow fails a pull request for each of these that holds:
 
-- edits `CHANGELOG.md` other than by a release. A pull request labeled
-  `changelog-edit` may correct an entry that was already released.
-- changes shipped code (`cmd/`, `internal/`, `rust/`, `action/`, `hooks/`,
-  `skills/`, `.claude-plugin/`, `action.yml`, `entire-plugin.yml`, `go.mod`,
-  any file the plugin's `hooks/hooks.json` or `.claude-plugin/plugin.json`
-  runs through `${CLAUDE_PLUGIN_ROOT}`, and the legacy status line script
-  `scripts/entire-graph-statusline.sh`, except tests and test data) without
-  adding a new fragment. Editing or moving an existing fragment does not
-  count. When users see no difference, put a line `Changelog: none` in the
-  pull request description, or label the pull request `no-changelog`.
-- adds a malformed fragment, or deletes one outside a release. Moving or
-  renaming a fragment, to fix its section for example, is allowed.
+1. It edits `CHANGELOG.md`, the edit is not a release, and the pull request
+   is not labeled `changelog-edit` (which allows correcting an entry that was
+   already released).
+2. It deletes a fragment and is not a release. No label or marker allows
+   this. Moving or renaming a fragment, to fix its section for example, is not
+   a deletion.
+3. It is a release, and a fragment it releases reappears under another path.
+4. It changes shipped code (`cmd/`, `internal/`, `rust/`, `action/`, `hooks/`,
+   `skills/`, `.claude-plugin/`, `action.yml`, `entire-plugin.yml`, `go.mod`,
+   any file the plugin's `hooks/hooks.json` or `.claude-plugin/plugin.json`
+   runs through `${CLAUDE_PLUGIN_ROOT}`, and the legacy status line script
+   `scripts/entire-graph-statusline.sh`, except tests and test data), adds no
+   new fragment, is not a release and does not opt out. Editing or moving an
+   existing fragment does not count as new. To opt out when users see no
+   difference, put a line `Changelog: none` in the pull request description,
+   or label the pull request `no-changelog`.
+
+It also fails on any malformed fragment. A release is a `CHANGELOG.md` change
+that is exactly what `release` writes from the fragments the pull request
+deletes, whatever its labels. `DecisionTableTest` in
+`scripts/changelog_test.py` lists the verdict for every combination.
 
 ## Releasing
 

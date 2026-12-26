@@ -14,8 +14,7 @@ every change adds a different file, two branches never touch the same lines.
         Move the fragments into CHANGELOG.md as a new version section and
         delete them. `mise run changelog:release <version>` runs this.
     scripts/changelog.py check-pr --base <rev> --head <rev> [--event <path>]
-        The pull request check: fail when CHANGELOG.md is edited other than by
-        `release`, and when shipped code changes without a fragment.
+        The pull request check; check_pr lists its four rules.
 
 Standard library only, so CI runs it with the runner's python3.
 """
@@ -417,8 +416,11 @@ def is_user_visible(path, shipped=()):
 
 def release_problem(root, merge_base, head):
     """None when head's CHANGELOG.md is exactly a release of merge_base's fragments."""
-    base_text = git_file(root, merge_base, CHANGELOG)
-    head_text = git_file(root, head, CHANGELOG)
+    try:
+        base_text = git_file(root, merge_base, CHANGELOG)
+        head_text = git_file(root, head, CHANGELOG)
+    except subprocess.CalledProcessError:
+        return f"{CHANGELOG} is missing on one side"
     try:
         head_log = Changelog(head_text)
         base_labels = Changelog(base_text).labels()
@@ -454,7 +456,24 @@ def pull_request_context(event_path):
 
 
 def check_pr(root, base, head, labels, body):
-    """Problems with a pull request from base to head; empty when it passes."""
+    """Problems with a pull request from base to head; empty when it passes.
+
+    Four independent rules, each adding at most one problem (the table in
+    changelog_test.py's DecisionTableTest lists every combination):
+
+    1. CHANGELOG.md is edited, the edit is not a release, and the pull request
+       is not labeled changelog-edit.
+    2. A fragment is deleted and the pull request is not a release. Neither
+       label nor the marker exempts this: only a release removes entries.
+    3. A release deletes a fragment that reappears under another path, so the
+       entry would be released twice.
+    4. Shipped code changes, no new fragment is added, the pull request is not
+       a release and it does not opt out.
+
+    A release is a CHANGELOG.md change that is exactly what `release` writes
+    from the fragments the pull request deletes, whatever its labels. Every
+    fragment at head must also be well formed.
+    """
     merge_base = git(root, "merge-base", base, head).strip()
     # Rename detection pairs a moved or renamed fragment (a misfiled section,
     # say) into one R record, so a move is neither a deletion nor a new entry.
@@ -471,31 +490,39 @@ def check_pr(root, base, head, labels, body):
             changed.append((status, fields[i + 1], fields[i + 1]))
             i += 2
     paths = {p for _, old, new in changed for p in (old, new)}
-    problems = [p for p in validate(revision_fragments(root, head))]
+    problems = list(validate(revision_fragments(root, head)))
     # Only a fragment that did not exist before is a new entry: editing or
     # moving an existing one documents some earlier change, not this one.
     added = [new for s, old, new in changed if is_fragment_path(new) and
              (s in "AC" or (s == "R" and not is_fragment_path(old)))]
     deleted = [old for s, old, new in changed if is_fragment_path(old) and
                (s == "D" or (s == "R" and not is_fragment_path(new)))]
+    moved = [(old, new) for s, old, new in changed
+             if s == "R" and is_fragment_path(old) and is_fragment_path(new)]
     edits_changelog = CHANGELOG in paths
-    is_release = False
-    if edits_changelog and CHANGELOG_EDIT_LABEL not in labels:
-        why = release_problem(root, merge_base, head)
-        if why is None:
-            is_release = True
-        else:
-            problems.append(
-                f"{CHANGELOG} changes only at a release, and this change is not one: {why}. "
-                f"Add the entry as a file under {FRAGMENT_DIR}/<section>/ instead "
-                f"(see {FRAGMENT_README}), or label the pull request "
-                f"'{CHANGELOG_EDIT_LABEL}' to correct a released entry.")
-    elif deleted and not edits_changelog:
-        problems.append(f"fragments are removed only by a release: {', '.join(deleted)}")
-    shipped = plugin_run_files(root, merge_base) | plugin_run_files(root, head)
-    visible = sorted(p for p in paths if is_user_visible(p, shipped))
+    why_not_release = release_problem(root, merge_base, head) if edits_changelog else None
+    is_release = edits_changelog and why_not_release is None
     opted_out = (NO_CHANGELOG_LABEL in labels or
                  any(line.strip() == NO_CHANGELOG_MARKER for line in body.splitlines()))
+
+    if edits_changelog and not is_release and CHANGELOG_EDIT_LABEL not in labels:
+        problems.append(
+            f"{CHANGELOG} changes only at a release, and this change is not one: "
+            f"{why_not_release}. Add the entry as a file under {FRAGMENT_DIR}/<section>/ "
+            f"instead (see {FRAGMENT_README}), or label the pull request "
+            f"'{CHANGELOG_EDIT_LABEL}' to correct a released entry.")
+    if deleted and not is_release:
+        problems.append(
+            f"fragments are removed only by a release, and no label or marker changes "
+            f"that: {', '.join(deleted)}")
+    if moved and is_release:
+        problems.append(
+            "a release deletes every fragment it releases, but this one reappears under "
+            "another path and would be released again: "
+            + ", ".join(f"{old} -> {new}" for old, new in moved)
+            + ". Move fragments in a separate pull request.")
+    shipped = plugin_run_files(root, merge_base) | plugin_run_files(root, head)
+    visible = sorted(p for p in paths if is_user_visible(p, shipped))
     if visible and not added and not is_release and not opted_out:
         shown = ", ".join(visible[:5]) + (" ..." if len(visible) > 5 else "")
         problems.append(

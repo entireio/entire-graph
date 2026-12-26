@@ -228,8 +228,8 @@ class FragmentTest(unittest.TestCase):
             self.assertIn(f'"{Path(path).name}"', setup, path)
 
 
-class GitTest(unittest.TestCase):
-    """Branches, merges, releases and the PR check in a scratch repository."""
+class ScratchRepo(unittest.TestCase):
+    """A scratch repository with CHANGELOG.md, changelog.d/ and shipped code."""
 
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
@@ -267,6 +267,10 @@ class GitTest(unittest.TestCase):
         return subprocess.run([sys.executable, str(HERE / "changelog.py"), "--repo",
                                str(self.dir), *args], env=GIT_ENV, capture_output=True,
                               text=True)
+
+
+class GitTest(ScratchRepo):
+    """Branches, merges, releases and the PR check in a scratch repository."""
 
     def test_two_fragment_branches_merge_without_conflict(self):
         for name in ("one", "two"):
@@ -430,6 +434,130 @@ class GitTest(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stderr)
         finally:
             event.unlink()
+
+
+# The decision of `check-pr`, one row per group of cases. Columns:
+#   CHANGELOG.md   unchanged | release | edit (corrects a released entry)
+#   changelog-edit label on the pull request
+#   opt-out        the no-changelog label or the 'Changelog: none' marker
+#   fragments      what the pull request does to fragments: none | added (a
+#                  new file) | modified | moved | deleted (an existing file)
+#   shipped        whether it also changes shipped code
+# and the expected problems, by the rule that reports each:
+#   A  CHANGELOG.md changes only at a release   (rule 1 of check_pr)
+#   B  fragments are removed only by a release  (rule 2)
+#   C  a release's fragment reappears           (rule 3)
+#   D  shipped code without a new fragment      (rule 4)
+# ANY matches every value of its column. Every combination must match exactly
+# one row: a combination no row covers, or two rows cover, fails the test.
+ANY = None
+KEEP = ("none", "modified", "moved")
+DECISION_TABLE = [
+    # CHANGELOG.md  label  opt-out  fragments                  shipped  problems
+    ("release",     ANY,   ANY,     ("none", "added", "modified", "deleted"), ANY, ""),
+    ("release",     ANY,   ANY,     ("moved",),                ANY,     "C"),
+    ("unchanged",   ANY,   ANY,     ("added",),                ANY,     ""),
+    ("unchanged",   ANY,   ANY,     KEEP,                      False,   ""),
+    ("unchanged",   ANY,   True,    KEEP,                      True,    ""),
+    ("unchanged",   ANY,   False,   KEEP,                      True,    "D"),
+    ("unchanged",   ANY,   True,    ("deleted",),              ANY,     "B"),
+    ("unchanged",   ANY,   False,   ("deleted",),              False,   "B"),
+    ("unchanged",   ANY,   False,   ("deleted",),              True,    "BD"),
+    ("edit",        True,  ANY,     ("added",),                ANY,     ""),
+    ("edit",        True,  ANY,     KEEP,                      False,   ""),
+    ("edit",        True,  True,    KEEP,                      True,    ""),
+    ("edit",        True,  False,   KEEP,                      True,    "D"),
+    ("edit",        True,  True,    ("deleted",),              ANY,     "B"),
+    ("edit",        True,  False,   ("deleted",),              False,   "B"),
+    ("edit",        True,  False,   ("deleted",),              True,    "BD"),
+    ("edit",        False, ANY,     ("added",),                ANY,     "A"),
+    ("edit",        False, ANY,     KEEP,                      False,   "A"),
+    ("edit",        False, True,    KEEP,                      True,    "A"),
+    ("edit",        False, False,   KEEP,                      True,    "AD"),
+    ("edit",        False, True,    ("deleted",),              ANY,     "AB"),
+    ("edit",        False, False,   ("deleted",),              False,   "AB"),
+    ("edit",        False, False,   ("deleted",),              True,    "ABD"),
+]
+PROBLEM_TEXT = {
+    "A": "changes only at a release",
+    "B": "removed only by a release",
+    "C": "would be released again",
+    "D": "adds no changelog fragment",
+}
+
+
+def table_rows(case):
+    """The DECISION_TABLE rows that cover case."""
+    def covers(want, value):
+        return want is ANY or (value in want if isinstance(want, tuple) else want == value)
+    return [row for row in DECISION_TABLE if all(covers(w, v) for w, v in zip(row, case))]
+
+
+class DecisionTableTest(ScratchRepo):
+    """Every combination of DECISION_TABLE's columns, run through check_pr."""
+
+    TARGET = "changelog.d/added/1-old.md"   # the fragment a case touches
+    OTHER = "changelog.d/fixed/2-other.md"  # released by every release case
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.TARGET, "Old entry.\n")
+        self.write(self.OTHER, "Other entry.\n")
+        self.commit("fragments on main")
+        self.base = {path: (self.dir / path).read_text(encoding="utf-8")
+                     for path in (self.TARGET, self.OTHER)}
+
+    def build(self, changelog_state, fragments, shipped):
+        self.git("checkout", "-q", "-f", "-B", "case", "main")
+        self.git("clean", "-q", "-f", "-d")
+        if fragments == "added":
+            self.write("changelog.d/changed/3-new.md", "New entry.\n")
+        elif fragments == "modified":
+            self.write(self.TARGET, "Old entry, reworded.\n")
+        elif fragments == "moved":
+            self.git("mv", self.TARGET, self.OTHER.replace("2-other", "1-old"))
+        elif fragments == "deleted":
+            (self.dir / self.TARGET).unlink()
+        self.write("internal/a.go" if shipped else "docs/x.md", "changed\n")
+        if changelog_state == "release":
+            # What `release` writes from the fragments whose paths are gone.
+            (self.dir / self.OTHER).unlink()
+            gone = [p for p in self.base if not (self.dir / p).exists()]
+            released = [changelog.Fragment(p, self.base[p]) for p in gone]
+            self.write("CHANGELOG.md", changelog.assemble(REAL, released, "9.9.9",
+                                                          "2027-01-01"))
+        elif changelog_state == "edit":
+            log = changelog.Changelog(REAL)
+            body = log.versions[1][1]
+            n = next(i for i, line in enumerate(body) if line.startswith("- "))
+            body[n] += " (corrected)"
+            self.write("CHANGELOG.md", log.render())
+        self.commit("case")
+
+    def test_decision_table(self):
+        columns = (("unchanged", "release", "edit"), (False, True), (False, True),
+                   ("none", "added", "modified", "moved", "deleted"), (False, True))
+        cases = [()]
+        for values in columns:
+            cases = [c + (v,) for c in cases for v in values]
+        for case in cases:
+            changelog_state, label, opt_out, fragments, shipped = case
+            with self.subTest(case=case):
+                rows = table_rows(case)
+                self.assertEqual(len(rows), 1, f"rows covering {case}: {rows}")
+                self.build(changelog_state, fragments, shipped)
+                labels = {"changelog-edit"} if label else set()
+                problems = self.check(labels=labels,
+                                      body="Changelog: none\n" if opt_out else "")
+                got = "".join(code for code, text in PROBLEM_TEXT.items()
+                              if any(text in p for p in problems))
+                self.assertEqual(got, rows[0][5], problems)
+                self.assertEqual(len(problems), len(got), problems)
+        # The opt-out label behaves as the marker does.
+        self.build("unchanged", "none", True)
+        self.assertEqual(self.check(labels={"no-changelog"}), [])
+        self.build("unchanged", "deleted", False)
+        self.assertEqual(len(self.check(labels={"no-changelog", "changelog-edit"})), 1)
 
 
 if __name__ == "__main__":
