@@ -11,6 +11,9 @@ pub(super) struct Index<'a> {
     python: HashMap<&'a str, PythonModule<'a>>,
     // Full paths of C# types, for nested types that hide a using alias.
     csharp_types: HashSet<String>,
+    // Every namespace an F# file declares, with its parents, which a C#
+    // type path may name.
+    fsharp_namespaces: HashSet<String>,
     // The name paths of each Zig file, read from its syntax tree.
     zig: HashMap<&'a str, (&'a File, crate::syntax::zig_paths::Facts)>,
     // Whether the workspace holds a Zig file in a directory named `std`,
@@ -794,6 +797,10 @@ impl<'a> Index<'a> {
                 if types.clone().next().is_some() {
                     fsharp::visit_scopes(file, types, |ty, namespace, mut path, _| {
                         register_namespace(namespace);
+                        let mut level = namespace;
+                        while !level.is_empty() && this.fsharp_namespaces.insert(level.to_owned()) {
+                            level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+                        }
                         if !path.is_empty() {
                             path.push('.');
                         }
@@ -891,6 +898,28 @@ impl<'a> Index<'a> {
             }
         }
         this
+    }
+
+    /// The namespaces of the F# files, with their parents.
+    pub(super) fn fsharp_namespaces(&self) -> &HashSet<String> {
+        &self.fsharp_namespaces
+    }
+
+    /// C#: the namespaces the directive scanner read in the file at `path`,
+    /// which prefix the type paths of its types.
+    pub(super) fn csharp_path_namespaces(&self, path: &str) -> HashSet<&str> {
+        self.scopes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .map(|s| s.namespace.as_str())
+            .filter(|n| !n.is_empty())
+            .collect()
+    }
+
+    /// C#: whether `path` is the full path of a type, as written.
+    pub(super) fn csharp_type(&self, path: &str) -> bool {
+        self.csharp_types.contains(path)
     }
 
     pub(super) fn partial_class<'s>(
@@ -1292,7 +1321,10 @@ impl<'a> Index<'a> {
             let csharp = lang == "C#";
             if !scope.opened.is_empty()
                 || !scope.namespace.is_empty()
-                || csharp && (spelling.contains('.') || candidates.clone().nth(1).is_some())
+                || csharp
+                    && (spelling.contains('.')
+                        || candidates.clone().nth(1).is_some()
+                        || self.csharp_static_types(&file.path, at).next().is_some())
             {
                 let mut active = scopes
                     .iter()
@@ -1310,9 +1342,13 @@ impl<'a> Index<'a> {
                     // its declarations. A.B includes an implicit A scope,
                     // which has no directives unless lexically present.
                     if let Some(level) = active.next_if(|s| s.namespace == namespace) {
-                        let imported = candidates
-                            .clone()
-                            .filter(|s| in_ns(s).is_some_and(|n| level.opened.contains(n)));
+                        // `using static T;` also brings T's nested types.
+                        let imported = candidates.clone().filter(|s| {
+                            in_ns(s).is_some_and(|n| {
+                                level.opened.contains(n)
+                                    || level.csharp_static.iter().any(|(t, _)| t == n)
+                            })
+                        });
                         if let Some(first) = imported.clone().next() {
                             if imported.clone().any(|s| in_ns(s) != in_ns(first)) {
                                 return Blocked;
