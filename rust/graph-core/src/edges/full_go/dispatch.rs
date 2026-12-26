@@ -42,12 +42,12 @@ impl<'a> Index<'a> {
                                     part.merge(saved);
                                 } else {
                                     let mut local = Dispatch::default();
-                                    local.scan(f, spans);
+                                    local.scan(f, spans, inv.full);
                                     *slot = Some(local.clone());
                                     part.merge(local);
                                 }
                             } else {
-                                part.scan(f, spans);
+                                part.scan(f, spans, inv.full);
                             }
                         }
                         part
@@ -58,6 +58,9 @@ impl<'a> Index<'a> {
                 self.dispatch.merge(task.join().unwrap())
             }
         });
+        if !inv.full {
+            return;
+        }
         for f in files {
             for s in &f.symbols {
                 let Some(plan) = self.dispatch.plans.get_mut(&s.id) else {

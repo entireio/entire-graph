@@ -1,0 +1,426 @@
+use super::*;
+use std::cell::RefCell;
+
+fn resolve_literals(full: bool, files: &[(&str, &str)]) -> (Vec<Relation>, Vec<[usize; 4]>) {
+    resolve_go(full, files, &["CONSTRUCTS"])
+}
+
+fn resolve_go(
+    full: bool,
+    files: &[(&str, &str)],
+    kinds: &[&str],
+) -> (Vec<Relation>, Vec<[usize; 4]>) {
+    let mut inv = Inventory {
+        full,
+        key: "local/unit".into(),
+        files: files
+            .iter()
+            .map(|&(path, src)| File {
+                path: path.into(),
+                id: format!("file:{path}"),
+                language: "Go".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    inv.manifests
+        .insert("go.mod".into(), b"module parcels\n".to_vec());
+    crate::populate_for_provider(&mut inv, 2, false, full);
+    let sites = RefCell::new(Vec::new());
+    let sink = |frame: scip::Frame<'_>| {
+        if kinds.contains(&frame.kind) {
+            sites.borrow_mut().extend(frame.sites);
+        }
+    };
+    let mut edges = vec![];
+    crate::resolve_with_sites(
+        &mut inv,
+        |r| {
+            if kinds.contains(&r.kind.as_str()) {
+                edges.push(r);
+            }
+        },
+        full.then_some(&sink),
+    );
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    (edges, sites.into_inner())
+}
+
+#[test]
+fn named_literals_keep_only_their_type_tokens() {
+    let src = r#"package packing
+type Data[T any] struct{ Value T }
+type Label struct{}
+func wrap() any {
+    return &Data /* gap */ [Label]{Value: Label{}}
+}
+func empty() {
+    _ = []Label{}
+    _ = map[Label]Label{}
+    _ = struct{ Label Label }{}
+    _ = "Label{}"
+    // Data[Label]{}
+}
+"#;
+    for full in [false, true] {
+        let (edges, mut sites) = resolve_literals(full, &[("wrap.go", src)]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, name) in edges.iter().zip(["Data", "Label"]) {
+            assert!(edge.from_id.ends_with(":function:wrap"));
+            assert!(edge.to_id.ends_with(&format!(":type:{name}")));
+            assert_eq!(edge.resolution, "exact");
+            if full {
+                assert_eq!(edge.evidence[0].start_line, 5);
+                assert_eq!(edge.evidence[0].detail, name);
+            }
+        }
+        if full {
+            sites.sort();
+            assert_eq!(sites, [[4, 12, 4, 16], [4, 42, 4, 47]]);
+        }
+    }
+}
+
+#[test]
+fn literal_names_obey_lexical_scope() {
+    let src = r#"package packing
+func makeOne() {
+    _ = Label{}
+    {
+        type Label [2]int
+        _ = Label{1, 2}
+    }
+    _ = func() Label { return Label{} }
+}
+func generic[Label ~struct{}]() { _ = Label{} }
+type Box[T any] struct{}
+func (Box[Label]) empty() { _ = Label{} }
+"#;
+    for full in [false, true] {
+        let (edges, _) = resolve_literals(
+            full,
+            &[
+                ("pack.go", src),
+                ("types.go", "package packing\ntype Label struct{}\n"),
+            ],
+        );
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (file, lines) in [("pack.go", &[6][..]), ("types.go", &[3, 8][..])] {
+            let target = format!("{file}:type:Label");
+            let edge = edges
+                .iter()
+                .find(|e| e.to_id.ends_with(&target))
+                .expect("visible type");
+            assert!(edge.from_id.ends_with(":function:makeOne"));
+            if full {
+                assert_eq!(
+                    edge.evidence
+                        .iter()
+                        .map(|e| e.start_line)
+                        .collect::<Vec<_>>(),
+                    lines
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn array_lengths_use_the_enclosing_declaration_before_value_parameters_bind() {
+    let src = r#"package packing
+type Flags [3]int
+type Slots [len(Flags{})]byte
+type View = [len(Flags{})]byte
+type Reader interface { Read([len(Flags{})]int) }
+func pack(Flags [len(Flags{})]byte) [len(Flags{})]byte { return Flags }
+var Inspect = func(p [len(Flags{})]byte) int { return len(p) }
+func generic[Flags ~[3]int](_ [len(Flags{})]byte) {}
+"#;
+    for full in [false, true] {
+        let (edges, _) = resolve_literals(full, &[("flags.go", src)]);
+        assert_eq!(edges.len(), 4, "{edges:?}");
+        for (owner, count) in [
+            (":type:Slots", 1),
+            (":method:Reader.Read", 1),
+            (":function:pack", 2),
+            ("file:flags.go", 2),
+        ] {
+            assert!(
+                edges.iter().any(|edge| edge.from_id.ends_with(owner)
+                    && edge.to_id.ends_with(":type:Flags")
+                    && (!full || edge.evidence.len() == count)),
+                "{owner} missing from {edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn conversions_and_repeated_literals_share_one_bounded_edge() {
+    let src = r#"package packing
+type Buffer []byte
+func write(raw []byte) {
+    _ = Buffer(raw)
+    _ = Buffer{}
+    _ = []Buffer{
+        Buffer{}, Buffer{}, Buffer{}, Buffer{},
+        Buffer{}, Buffer{}, Buffer{}, Buffer{},
+    }
+}
+"#;
+    for full in [false, true] {
+        let (edges, sites) = resolve_literals(full, &[("buffer.go", src)]);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        let edge = &edges[0];
+        assert!(edge.from_id.ends_with(":function:write"));
+        assert!(edge.to_id.ends_with(":type:Buffer"));
+        if full {
+            assert_eq!(edge.evidence.len(), 8);
+            assert_eq!(edge.evidence[0].kind, "call_site");
+            assert_eq!(edge.evidence[1].start_line, 5);
+            assert!(edge.evidence[1..]
+                .iter()
+                .all(|e| e.kind == "composite_literal"));
+            assert_eq!(edge.evidence_dropped, 2);
+            assert_eq!(edge.warning_codes, ["EVIDENCE_TRUNCATED"]);
+            assert_eq!(sites.len(), 10, "{sites:?}");
+        }
+    }
+}
+
+#[test]
+fn literal_imports_require_one_visible_type() {
+    let src = r#"package packing
+import (
+    "parcels/version"
+    g /* declared alias */ "parcels/green"
+    . "parcels/one"
+    . "parcels/two"
+    _ "parcels/hidden"
+    missing "elsewhere/green"
+)
+var A, B = red.Label{}, g.Label{}
+func pack() {
+    _ = Singleton{}
+    _ = Collision{}
+    _ = hidden.Label{}
+    _ = missing.Label{}
+    _ = g.private{}
+    _ = Label{}
+    _ = g.TestOnly{}
+    _ = version.Label{}
+}
+func shadow(g int) { _ = g.Label{} }
+"#;
+    for full in [false, true] {
+        let (edges, _) = resolve_literals(
+            full,
+            &[
+                ("pack.go", src),
+                (
+                    "other_test.go",
+                    "package packing_test\ntype Label struct{}\n",
+                ),
+                ("version/label.go", "package red\ntype Label struct{}\n"),
+                (
+                    "green/label.go",
+                    "package green\ntype Label struct{}\ntype private struct{}\n",
+                ),
+                (
+                    "green/label_test.go",
+                    "package green\ntype TestOnly struct{}\n",
+                ),
+                (
+                    "one/name.go",
+                    "package one\ntype Singleton struct{}\ntype Collision struct{}\n",
+                ),
+                ("two/name.go", "package two\ntype Collision struct{}\n"),
+                ("hidden/label.go", "package hidden\ntype Label struct{}\n"),
+            ],
+        );
+        assert_eq!(edges.len(), 3, "{edges:?}");
+        for (owner, target) in [
+            (":function:pack", "one/name.go:type:Singleton"),
+            ("file:pack.go", "green/label.go:type:Label"),
+            ("file:pack.go", "version/label.go:type:Label"),
+        ] {
+            assert!(
+                edges.iter().any(|edge| edge.from_id.ends_with(owner)
+                    && edge.to_id.ends_with(target)
+                    && edge.resolution == "import_resolved"),
+                "{owner} -> {target} missing from {edges:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn switch_guard_and_deep_block_keep_their_literal_sites() {
+    let src = format!(
+        "package packing\ntype Label struct{{}}\ntype Inner struct{{}}\n\
+         func check() {{\n switch Label := any(Label{{}}).(type) {{ case int: _ = Label }}\n\
+         {} _ = Inner{{}} {}\n _ = Label{{}}\n}}\n",
+        "{".repeat(80),
+        "}".repeat(80),
+    );
+    for full in [false, true] {
+        let (edges, mut sites) = resolve_literals(full, &[("nested.go", &src)]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert!(edges
+            .iter()
+            .all(|edge| edge.from_id.ends_with(":function:check")));
+        if full {
+            sites.sort();
+            assert_eq!(sites.iter().map(|s| s[0]).collect::<Vec<_>>(), [4, 5, 6]);
+        }
+    }
+}
+
+#[test]
+fn aliases_follow_declaration_scope_and_preserve_written_names() {
+    let src = r#"package packing
+import g "parcels/gr\x65en"
+type Label struct{}
+type Alias = Label
+type Container = g.Wrapped
+type A = B
+type B = A
+func pack() {
+    _ = Alias{}
+    _ = Container{}
+    _ = g.Empty{}
+    _ = A{}
+}
+func local() {
+    type Alias = g.Label
+    type Label = Alias
+    _ = Label{}
+    _ = Alias{}
+}
+"#;
+    let model = r#"package green
+type Label struct{}
+type Holder[T any] struct { Value T }
+type Bundle = Holder[Label]
+type Wrapped = Bundle
+type hidden struct{}
+type Empty = hidden
+"#;
+    for full in [false, true] {
+        let (edges, sites) = resolve_literals(full, &[("pack.go", src), ("green/items.go", model)]);
+        assert_eq!(edges.len(), 4, "{edges:?}");
+        for (owner, target, tokens) in [
+            ("pack", "pack.go:type:Label", &["Alias"][..]),
+            ("pack", "green/items.go:type:Holder", &["Container"][..]),
+            ("pack", "green/items.go:type:hidden", &["Empty"][..]),
+            (
+                "local",
+                "green/items.go:type:Label",
+                &["Label", "Alias"][..],
+            ),
+        ] {
+            let edge = edges.iter().find(|r| {
+                r.from_id.ends_with(&format!(":function:{owner}")) && r.to_id.ends_with(target)
+            });
+            let Some(edge) = edge else {
+                panic!("missing {owner} -> {target} in {edges:?}")
+            };
+            if full {
+                assert_eq!(
+                    edge.evidence
+                        .iter()
+                        .map(|e| e.detail.as_str())
+                        .collect::<Vec<_>>(),
+                    tokens
+                );
+            }
+        }
+        if full {
+            assert_eq!(sites.len(), 5, "{sites:?}");
+        }
+    }
+}
+
+#[test]
+fn external_tests_see_test_exports_only_in_the_tested_directory() {
+    let external =
+        "package green_test\nimport g \"parcels/green\"\nfunc check() { _ = g.Helper{} }\n";
+    for full in [false, true] {
+        let (edges, _) = resolve_literals(
+            full,
+            &[
+                (
+                    "green/items.go",
+                    "package green\nfunc prod() { _ = Helper{} }\n",
+                ),
+                (
+                    "green/export_test.go",
+                    "package green\ntype Helper struct{}\n",
+                ),
+                ("green/user_test.go", external),
+                ("other/user_test.go", external),
+            ],
+        );
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert!(edges[0]
+            .from_id
+            .ends_with("green/user_test.go:function:check"));
+        assert!(edges[0].to_id.ends_with("green/export_test.go:type:Helper"));
+    }
+}
+
+#[test]
+fn conversions_keep_their_kind_and_the_strongest_construction_resolution() {
+    let model = "package stock\ntype Notes []byte\n";
+    let dot = r#"package packing
+import . "parcels/stock"
+func copyNotes(raw []byte) {
+    _ = Notes(raw)
+    _ = Notes{}
+}
+"#;
+    let qualified = r#"package packing
+import "parcels/stock"
+func copyNotes(raw []byte) {
+    _ = stock.Notes(raw)
+    _ = stock.Notes{}
+}
+"#;
+    for full in [false, true] {
+        let (edges, sites) = resolve_literals(full, &[("pack.go", dot), ("stock/items.go", model)]);
+        assert_eq!(edges.len(), 1, "{edges:?}");
+        assert_eq!(edges[0].resolution, "import_resolved");
+        assert_eq!(edges[0].confidence, 0.84);
+        if full {
+            assert_eq!(
+                edges[0]
+                    .evidence
+                    .iter()
+                    .map(|e| e.kind.as_str())
+                    .collect::<Vec<_>>(),
+                ["call_site", "composite_literal"]
+            );
+            assert_eq!(sites.len(), 2, "{sites:?}");
+        }
+
+        let (edges, mut sites) = resolve_go(
+            full,
+            &[("pack.go", qualified), ("stock/items.go", model)],
+            &["CALLS", "CONSTRUCTS"],
+        );
+        assert!(
+            edges
+                .iter()
+                .all(|e| e.to_id.ends_with("stock/items.go:type:Notes")),
+            "{edges:?}"
+        );
+        assert_eq!(edges.iter().filter(|e| e.kind == "CONSTRUCTS").count(), 1);
+        if full {
+            assert_eq!(edges.iter().filter(|e| e.kind == "CALLS").count(), 1);
+            sites.sort();
+            assert_eq!(sites, [[3, 14, 3, 19], [4, 14, 4, 19]]);
+        }
+    }
+}

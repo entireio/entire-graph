@@ -1,5 +1,5 @@
-//! Full-profile Go calls and field accesses. Keep each tier's insertion order:
-//! repeated edges are merged by the common emitter, including their evidence.
+//! Go composite literals and full-profile calls and field accesses.
+//! Keep each tier's insertion order. The stream keeps the first edge per key.
 use super::*;
 use std::collections::BTreeSet;
 
@@ -17,6 +17,7 @@ macro_rules! re {
 }
 
 mod chains;
+mod composites;
 mod dispatch;
 mod receivers;
 mod signatures;
@@ -214,6 +215,12 @@ impl<'a> Index<'a> {
                 if let Some(package) = modules::go_package(&roots, dir) {
                     this.packages.insert(dir, package);
                 }
+            }
+            if !inv.full {
+                for s in f.symbols.iter().filter(|s| s.kind == "type") {
+                    this.names.entry(&s.name).or_default().push(s);
+                }
+                continue;
             }
             let facts = match &f.resolution {
                 Some(state) => state.package.get_or_init(|| package_facts(f)).clone(),

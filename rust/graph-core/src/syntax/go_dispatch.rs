@@ -1,11 +1,15 @@
 //! Go declaration and receiver facts. Only compact paths leave the syntax tree.
 use super::*;
+pub(crate) mod literals;
 pub(crate) mod sites;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Dispatch {
     pub dot_imports: HashMap<String, HashSet<String>>,
+    pub literal_imports: HashMap<String, literals::Imports>,
+    pub literal_aliases: HashMap<String, Vec<literals::Alias>>,
+    pub literals: HashMap<String, Vec<literals::Site>>,
     pub package_types: HashSet<String>,
     #[serde(with = "globals")]
     pub globals: HashMap<(String, String, String), Option<(String, Receiver)>>,
@@ -24,7 +28,6 @@ pub(crate) struct Dispatch {
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Plan {
-    incomplete: bool,
     pub flat: HashSet<String>,
     pub sites: Vec<(Receiver, String, String, Selector)>,
 }
@@ -124,6 +127,14 @@ impl Dispatch {
     pub(crate) fn merge(&mut self, part: Self) {
         self.packages.extend(part.packages);
         self.dot_imports.extend(part.dot_imports);
+        self.literal_imports.extend(part.literal_imports);
+        for (name, aliases) in part.literal_aliases {
+            self.literal_aliases
+                .entry(name)
+                .or_default()
+                .extend(aliases);
+        }
+        self.literals.extend(part.literals);
         self.package_types.extend(part.package_types);
         self.pointers.extend(part.pointers);
         self.fields.extend(part.fields);
@@ -141,7 +152,7 @@ impl Dispatch {
         }
     }
 
-    pub(crate) fn scan(&mut self, f: &File, masks: &[(usize, usize)]) {
+    pub(crate) fn scan(&mut self, f: &File, masks: &[(usize, usize)], full: bool) {
         let Ok(src) = std::str::from_utf8(&f.content) else {
             return;
         };
@@ -186,18 +197,39 @@ impl Dispatch {
                             specs.extend(spec.children());
                             continue;
                         }
-                        if spec.ty() == b"import_spec"
-                            && spec.field(b"name").is_some_and(|n| text(n) == ".")
-                        {
-                            if let Some(path) = spec.field(b"path") {
-                                self.dot_imports.entry(f.path.clone()).or_default().insert(
-                                    text(path).trim_matches(['"', char::from(96)]).to_owned(),
-                                );
+                        if spec.ty() != b"import_spec" {
+                            continue;
+                        }
+                        let Some(path) = spec.field(b"path") else {
+                            continue;
+                        };
+                        let Some(path) = literals::unquote(text(path)) else {
+                            continue;
+                        };
+                        match spec.field(b"name").map(text) {
+                            Some(".") => {
+                                self.dot_imports
+                                    .entry(f.path.clone())
+                                    .or_default()
+                                    .insert(path);
                             }
+                            Some("_") => {}
+                            alias => self
+                                .literal_imports
+                                .entry(f.path.clone())
+                                .or_default()
+                                .add(alias, &path),
                         }
                     }
                 }
-                b"var_declaration" => {
+                b"var_declaration" | b"const_declaration" => {
+                    let (_, sites) = plan(decl, decl, src, masks, false, false);
+                    if !sites.is_empty() {
+                        self.literals.entry(f.id.clone()).or_default().extend(sites);
+                    }
+                    if !full || decl.ty() != b"var_declaration" {
+                        continue;
+                    }
                     let Some(pkg) = self.packages.get(&f.path) else {
                         continue;
                     };
@@ -228,11 +260,15 @@ impl Dispatch {
                         if !matches!(spec.ty(), b"type_spec" | b"type_alias") {
                             continue;
                         }
-                        if let Some(id) = by_offset.get(&spec.start()) {
-                            self.package_types.insert((*id).clone());
+                        if let Some(&id) = by_offset.get(&spec.start()) {
+                            self.package_types.insert(id.clone());
+                            self.header_literals(spec, id, src, &by_offset);
+                        } else if spec.ty() == b"type_alias" {
+                            self.literal_alias(spec, &f.path, src);
+                            self.header_literals(spec, &f.id, src, &by_offset);
                         }
                         let generic = spec.field(b"type_parameters").is_some();
-                        if spec.ty() != b"type_spec" {
+                        if !full || spec.ty() != b"type_spec" {
                             continue;
                         }
                         let (Some(&id), Some(ty)) =
@@ -324,6 +360,27 @@ impl Dispatch {
                     let Some(&id) = by_offset.get(&decl.start()) else {
                         continue;
                     };
+                    self.header_literals(decl, id, src, &by_offset);
+                    if let Some(body) = decl.field(b"body") {
+                        let selectors = full && text(body).contains('.');
+                        let (p, sites) = plan(
+                            decl,
+                            body,
+                            src,
+                            masks,
+                            selectors,
+                            f.call_exclusions.validation().is_some(),
+                        );
+                        if !sites.is_empty() {
+                            self.literals.entry(id.clone()).or_default().extend(sites);
+                        }
+                        if let Some(p) = p {
+                            self.plans.insert(id.clone(), p);
+                        }
+                    }
+                    if !full {
+                        continue;
+                    }
                     if decl
                         .field(b"receiver")
                         .and_then(|r| r.children().into_iter().find_map(|p| p.field(b"type")))
@@ -334,18 +391,6 @@ impl Dispatch {
                     if let Some(t) = single_result(decl) {
                         self.results.insert(id.clone(), dispatch_type(t, src));
                     }
-                    if let Some(body) = decl.field(b"body").filter(|n| text(*n).contains('.')) {
-                        let p = plan(
-                            decl,
-                            body,
-                            src,
-                            masks,
-                            f.call_exclusions.validation().is_some(),
-                        );
-                        if !p.incomplete {
-                            self.plans.insert(id.clone(), p);
-                        }
-                    }
                 }
                 _ => {}
             }
@@ -354,28 +399,96 @@ impl Dispatch {
 }
 
 #[derive(Default)]
-struct Scope<'a> {
-    parent: Option<&'a Scope<'a>>,
+struct Frame {
     values: HashMap<String, Receiver>,
-    shadow: HashSet<String>,
+    // A local type or alias binds here. Opaque names still hide outer types.
+    shadow: HashMap<String, Option<literals::Name>>,
 }
 
-impl Scope<'_> {
+#[derive(Default)]
+struct Scope {
+    local: Frame,
+    outer: Vec<Frame>,
+    max_depth: usize,
+}
+
+impl Scope {
+    fn enter(&mut self) {
+        self.outer.push(std::mem::take(&mut self.local));
+        self.max_depth = self.max_depth.max(self.outer.len());
+    }
+    fn frames(&self) -> impl Iterator<Item = &Frame> {
+        std::iter::once(&self.local).chain(self.outer.iter().rev())
+    }
+
+    fn bind_type_parameters(&mut self, decl: Node, src: &str) {
+        if let Some(recv) = decl.field(b"receiver") {
+            let mut stack = vec![recv];
+            while let Some(n) = stack.pop() {
+                if n.ty() == b"type_arguments" {
+                    for arg in children(n) {
+                        self.local
+                            .shadow
+                            .insert(src[arg.start()..arg.end()].into(), None);
+                    }
+                } else {
+                    stack.extend(n.children());
+                }
+            }
+        }
+        if let Some(params) = decl.field(b"type_parameters") {
+            for p in params.children().into_iter().flat_map(Node::children) {
+                if p.ty() == b"identifier" {
+                    self.local
+                        .shadow
+                        .insert(src[p.start()..p.end()].into(), None);
+                }
+            }
+        }
+    }
+
+    fn bind_parameters(&mut self, decl: Node, src: &str) {
+        self.bind_type_parameters(decl, src);
+        for list in [
+            decl.field(b"parameters"),
+            decl.field(b"receiver"),
+            decl.field(b"result"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for p in list.children() {
+                for n in p.children().into_iter().filter(|c| c.ty() == b"identifier") {
+                    let root = p
+                        .field(b"type")
+                        .map(|t| dispatch_type(t, src))
+                        .unwrap_or_default();
+                    self.bind(
+                        &src[n.start()..n.end()],
+                        Receiver {
+                            root,
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+        }
+    }
     fn get(&self, name: &str) -> Option<&Receiver> {
-        self.values.get(name).or_else(|| self.parent?.get(name))
+        self.frames().find_map(|frame| frame.values.get(name))
     }
     fn shadows(&self, name: &str) -> bool {
-        self.shadow.contains(name) || self.parent.is_some_and(|scope| scope.shadows(name))
+        self.frames().any(|frame| frame.shadow.contains_key(name))
     }
     fn bind(&mut self, name: &str, mut p: Receiver) {
-        if self.values.contains_key(name)
+        if self.local.values.contains_key(name)
             || p.steps.len() >= 16
             || (p.stored_at == 0 && self.shadows(p.root.trim_start_matches("*")))
         {
             p = Receiver::default()
         }
         p.stored_at |= 1 << p.steps.len();
-        self.values.insert(name.into(), p);
+        self.local.values.insert(name.into(), p);
     }
 }
 
@@ -419,24 +532,28 @@ fn variables(n: Node, src: &str, bindings: &Scope) -> Vec<(Node, Receiver)> {
         .collect()
 }
 
-fn plan(decl: Node, body: Node, src: &str, masks: &[(usize, usize)], measured: bool) -> Plan {
+fn plan(
+    decl: Node,
+    body: Node,
+    src: &str,
+    masks: &[(usize, usize)],
+    selectors: bool,
+    measured: bool,
+) -> (Option<Plan>, Vec<literals::Site>) {
     let mut plan = Plan::default();
-    let mut incomplete = false;
-    scan_scope::<false>(
-        decl,
-        body,
-        src,
-        None,
-        &mut |callee, bindings, call| {
-            if call && callee.ty() == b"selector_expression" {
-                record_selector(callee, src, masks, bindings, &mut plan, measured);
+    let mut literals = Vec::new();
+    let depth = scan_scope::<false>(decl, body, src, &mut |callee, bindings, call| {
+        if !call {
+            if let Some(site) = literals::site(callee, src, bindings) {
+                literals.push(site);
             }
-        },
-        &mut incomplete,
-        0,
-    );
-    plan.incomplete = incomplete;
-    plan
+        } else if selectors && callee.ty() == b"selector_expression" {
+            record_selector(callee, src, masks, bindings, &mut plan, measured);
+        }
+    });
+    // Keep the existing receiver fallback at 64 nested scopes. Literal
+    // targets and source positions do not depend on the receiver plan.
+    ((selectors && depth < 64).then_some(plan), literals)
 }
 
 // Keep only facts needed to verify tokens selected by the resolver.
@@ -463,108 +580,62 @@ pub(super) fn validate_calls(root: Node, src: &[u8], facts: &mut super::call_sit
             b"var_declaration" => decl,
             _ => continue,
         };
-        let mut incomplete = false;
-        scan_scope::<true>(
-            decl,
-            body,
-            src,
-            None,
-            &mut |callee, bindings, call| {
-                if !call {
-                    go.field(callee, bindings, src);
-                } else if callee.ty() == b"selector_expression" {
-                    if let (Some(base), Some(member)) =
-                        (callee.field(b"operand"), callee.field(b"field"))
+        scan_scope::<true>(decl, body, src, &mut |callee, bindings, call| {
+            if !call {
+                go.field(callee, bindings, src);
+            } else if callee.ty() == b"selector_expression" {
+                if let (Some(base), Some(member)) =
+                    (callee.field(b"operand"), callee.field(b"field"))
+                {
+                    let name = &src[base.start()..base.end()];
+                    if base.ty() == b"identifier"
+                        && bindings.get(name).is_none()
+                        && !bindings.shadows(name)
                     {
-                        let name = &src[base.start()..base.end()];
-                        if base.ty() == b"identifier"
-                            && bindings.get(name).is_none()
-                            && !bindings.shadows(name)
-                        {
-                            go.qualifiers.push(member.start() as u32);
-                        }
-                    }
-                } else if callee.ty() == b"identifier" {
-                    let name = &src[callee.start()..callee.end()];
-                    if bindings.get(name).is_some() || bindings.shadows(name) {
-                        facts.bindings.insert(callee.start(), None);
+                        go.qualifiers.push(member.start() as u32);
                     }
                 }
-            },
-            &mut incomplete,
-            0,
-        );
-        if incomplete {
-            ranges.push(body.start()..body.end());
-        }
+            } else if callee.ty() == b"identifier" {
+                let name = &src[callee.start()..callee.end()];
+                if bindings.get(name).is_some() || bindings.shadows(name) {
+                    facts.bindings.insert(callee.start(), None);
+                }
+            }
+        });
     }
     // The receiver pass uses binary search for unshadowed package names.
     go.qualifiers.sort_unstable();
 }
 
+// The parser already bounds tree depth. Keep the binding stack on the heap
+// so nested blocks cannot silently drop literals or exclude the whole body
+// from source positions at a smaller call-stack limit.
 fn scan_scope<const FIELDS: bool>(
     decl: Node,
     body: Node,
     src: &str,
-    parent: Option<&Scope>,
-    visit_call: &mut impl FnMut(Node, &Scope, bool),
-    incomplete: &mut bool,
-    depth: usize,
-) {
-    if depth >= 64 {
-        *incomplete = true;
-        return;
+    visit: &mut impl FnMut(Node, &Scope, bool),
+) -> usize {
+    enum Step {
+        Visit(Node),
+        Bind(Node),
+        Leave,
     }
     let text = |n: Node| &src[n.start()..n.end()];
-    let mut bindings = Scope {
-        parent,
-        ..Default::default()
-    };
-    if let Some(recv) = decl.field(b"receiver") {
-        let mut stack = vec![recv];
-        while let Some(n) = stack.pop() {
-            if n.ty() == b"type_arguments" {
-                bindings
-                    .shadow
-                    .extend(children(n).into_iter().map(|arg| text(arg).to_string()));
-            } else {
-                stack.extend(n.children());
-            }
-        }
-    }
-    for list in [
-        decl.field(b"type_parameters"),
-        decl.field(b"parameters"),
-        decl.field(b"receiver"),
-        decl.field(b"result"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        for p in list.children() {
-            for n in p.children().into_iter().filter(|c| c.ty() == b"identifier") {
-                if list.ty() == b"type_parameter_list" {
-                    bindings.shadow.insert(text(n).into());
-                    continue;
-                }
-                let root = p
-                    .field(b"type")
-                    .map(|t| dispatch_type(t, src))
-                    .unwrap_or_default();
-                bindings.bind(
-                    text(n),
-                    Receiver {
-                        root,
-                        ..Default::default()
-                    },
-                );
-            }
-        }
-    }
+    let mut bindings = Scope::default();
+    bindings.bind_parameters(decl, src);
     // Process initializers in the enclosing environment and install
     // their names on exit. Nested blocks inherit only visible bindings.
-    let mut todo = vec![(body, false)];
-    while let Some((n, exiting)) = todo.pop() {
+    let mut todo = vec![Step::Visit(body)];
+    while let Some(step) = todo.pop() {
+        let (n, exiting) = match step {
+            Step::Visit(n) => (n, false),
+            Step::Bind(n) => (n, true),
+            Step::Leave => {
+                bindings.local = bindings.outer.pop().unwrap_or_default();
+                continue;
+            }
+        };
         if !exiting
             && matches!(
                 n.ty(),
@@ -575,57 +646,77 @@ fn scan_scope<const FIELDS: bool>(
                     | b"receive_statement"
             )
         {
-            todo.push((n, true));
-            todo.extend(n.children().into_iter().rev().map(|c| (c, false)));
+            todo.push(Step::Bind(n));
+            todo.extend(n.children().into_iter().rev().map(Step::Visit));
             continue;
         }
+        if !exiting
+            && matches!(
+                n.ty(),
+                b"block"
+                    | b"if_statement"
+                    | b"for_statement"
+                    | b"expression_switch_statement"
+                    | b"type_switch_statement"
+                    | b"expression_case"
+                    | b"type_case"
+                    | b"default_case"
+                    | b"communication_case"
+            )
+            && (n.start() != body.start() || n.end() != body.end())
+        {
+            bindings.enter();
+            todo.push(Step::Leave);
+        }
         match n.ty() {
-            b"block"
-            | b"if_statement"
-            | b"for_statement"
-            | b"expression_switch_statement"
-            | b"type_switch_statement"
-            | b"expression_case"
-            | b"type_case"
-            | b"default_case"
-            | b"communication_case"
-                if n.start() != body.start() || n.end() != body.end() =>
-            {
-                scan_scope::<FIELDS>(
-                    n,
-                    n,
-                    src,
-                    Some(&bindings),
-                    visit_call,
-                    incomplete,
-                    depth + 1,
-                );
-                continue;
-            }
             b"func_literal" => {
+                // A function literal's parameter names only bind in its body.
+                if !FIELDS {
+                    for (node, _) in literals::header(n) {
+                        visit(node, &bindings, false);
+                    }
+                }
                 if let Some(body) = n.field(b"body") {
-                    scan_scope::<FIELDS>(
-                        n,
-                        body,
-                        src,
-                        Some(&bindings),
-                        visit_call,
-                        incomplete,
-                        depth + 1,
-                    );
+                    bindings.enter();
+                    bindings.bind_parameters(n, src);
+                    todo.push(Step::Leave);
+                    todo.extend(body.children().into_iter().rev().map(Step::Visit));
                 }
                 continue;
             }
             b"type_spec" | b"type_alias" => {
                 if let Some(name) = n.field(b"name") {
-                    bindings.shadow.insert(text(name).into());
+                    let name = text(name);
+                    let target = if FIELDS {
+                        None
+                    } else if n.ty() == b"type_spec" {
+                        Some(literals::Name::local(name, n.start()))
+                    } else {
+                        bindings.local.shadow.insert(name.into(), None);
+                        literals::alias_target(n, src, &bindings)
+                    };
+                    bindings.local.shadow.insert(name.into(), target);
                 }
+            }
+            b"type_switch_statement" if !exiting => {
+                // Visit the initializer and guard before the switch variable
+                // comes into scope in the clauses.
+                let children = n.children();
+                let first_case = children
+                    .iter()
+                    .position(|c| matches!(c.ty(), b"type_case" | b"default_case"))
+                    .unwrap_or(children.len());
+                let (guard, cases) = children.split_at(first_case);
+                todo.extend(cases.iter().rev().copied().map(Step::Visit));
+                todo.push(Step::Bind(n));
+                todo.extend(guard.iter().rev().copied().map(Step::Visit));
+                continue;
             }
             b"var_spec" | b"const_spec" | b"short_var_declaration" => {
                 for (id, p) in variables(n, src, &bindings) {
                     if text(id) != "_"
                         && (n.ty() != b"short_var_declaration"
-                            || !bindings.values.contains_key(text(id)))
+                            || !bindings.local.values.contains_key(text(id)))
                     {
                         bindings.bind(text(id), p)
                     }
@@ -640,18 +731,20 @@ fn scan_scope<const FIELDS: bool>(
                     }
                 }
             }
-            b"selector_expression" if FIELDS => visit_call(n, &bindings, false),
+            b"selector_expression" if FIELDS => visit(n, &bindings, false),
+            b"composite_literal" if !FIELDS => visit(n, &bindings, false),
             b"call_expression" => {
                 if let Some(callee) = n.field(b"function") {
-                    visit_call(callee, &bindings, true);
+                    visit(callee, &bindings, true);
                 }
             }
             _ => {}
         }
         if !exiting {
-            todo.extend(n.children().into_iter().rev().map(|c| (c, false)));
+            todo.extend(n.children().into_iter().rev().map(Step::Visit));
         }
     }
+    bindings.max_depth
 }
 
 fn record_selector(
