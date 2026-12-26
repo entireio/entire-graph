@@ -708,6 +708,7 @@ pub(crate) fn resolve_masked_with_sites(
             csharp_bases: Default::default(),
             csharp_verbatim: Default::default(),
             objc: Default::default(),
+            zig_sites: Default::default(),
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
@@ -1272,6 +1273,9 @@ struct Calls<'a> {
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    // What the syntax tree decides for each Zig method call on a value in
+    // this source file, read on first use.
+    zig_sites: std::cell::OnceCell<full_calls::ZigSites>,
     alias_gate: js_calls::AliasGate,
     // Rust chained calls and return types per file, parsed on first use.
     rust_facts: &'a std::cell::RefCell<

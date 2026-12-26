@@ -1,0 +1,71 @@
+stats files=2 parsed=2 symbols=18 relations=48 partial_failures=0 completeness=ok
+languages Go=semantic Zig=semantic
+file "control.go" Go
+file "lexer.zig" Zig
+symbol Go:control.go:type:Lexer 3-3 "Lexer struct{}"
+symbol Go:control.go:method:Lexer.Close 5-5 "func (l *Lexer) Close()" qualified "Lexer.Close" in Go:control.go:type:Lexer
+symbol Go:control.go:function:use 7-9 "func use(l *Lexer)"
+symbol Zig:lexer.zig:struct:Impl 2-9 "const Impl = struct { pub fn cleanup(self: *Lexer) void { _ = self; } pub fn release(self: *Buffer) void { _ = self; } }"
+symbol Zig:lexer.zig:method:Impl.cleanup 3-5 "pub fn cleanup(self: *Lexer) void" qualified "Impl.cleanup" in Zig:lexer.zig:struct:Impl
+symbol Zig:lexer.zig:method:Impl.release 6-8 "pub fn release(self: *Buffer) void" qualified "Impl.release" in Zig:lexer.zig:struct:Impl
+symbol Zig:lexer.zig:struct:Lexer 10-19 "pub const Lexer = struct { pub const deinit = Impl.cleanup; pub const close = deinit; pub const drop = ext.drop; pub const lost = missing.lost; pub const kind = Buffer; pub fn reset(self: *Lexer) void { self.deinit(); } }"
+symbol Zig:lexer.zig:method:Lexer.reset 16-18 "pub fn reset(self: *Lexer) void" qualified "Lexer.reset" in Zig:lexer.zig:struct:Lexer
+symbol Zig:lexer.zig:struct:Buffer 20-22 "pub const Buffer = struct { pub const deinit = Impl.release; }"
+symbol Zig:lexer.zig:function:drop 23-23 "fn drop() void"
+symbol Zig:lexer.zig:function:lost 24-24 "fn lost() void"
+symbol Zig:lexer.zig:function:kind 25-25 "fn kind() void"
+symbol Zig:lexer.zig:function:viaAlias 26-28 "fn viaAlias(l: *Lexer) void"
+symbol Zig:lexer.zig:function:viaChain 29-31 "fn viaChain(l: *Lexer) void"
+symbol Zig:lexer.zig:function:viaPackage 32-34 "fn viaPackage(l: *Lexer) void"
+symbol Zig:lexer.zig:function:viaMissing 35-37 "fn viaMissing(l: *Lexer) void"
+symbol Zig:lexer.zig:function:viaType 38-40 "fn viaType(l: *Lexer) void"
+symbol Zig:lexer.zig:function:viaBuffer 41-43 "fn viaBuffer(b: *Buffer) void"
+CALLS Go:control.go:function:use -> Go:control.go:method:Lexer.Close type_inferred 0.85 file/symbol
+CALLS Zig:lexer.zig:function:viaAlias -> Zig:lexer.zig:method:Impl.cleanup type_inferred 0.83 file/symbol
+CALLS Zig:lexer.zig:function:viaBuffer -> Zig:lexer.zig:method:Impl.release type_inferred 0.83 file/symbol
+CALLS Zig:lexer.zig:function:viaChain -> Zig:lexer.zig:method:Impl.cleanup type_inferred 0.83 file/symbol
+CALLS Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:method:Impl.cleanup type_inferred 0.83 file/symbol
+CONTAINS Go:control.go:type:Lexer -> Go:control.go:method:Lexer.Close exact 1 file/symbol
+CONTAINS Zig:lexer.zig:struct:Impl -> Zig:lexer.zig:method:Impl.cleanup exact 1 file/symbol
+CONTAINS Zig:lexer.zig:struct:Impl -> Zig:lexer.zig:method:Impl.release exact 1 file/symbol
+CONTAINS Zig:lexer.zig:struct:Lexer -> Zig:lexer.zig:method:Lexer.reset exact 1 file/symbol
+DEFINES file:control.go -> Go:control.go:function:use exact 1 file/symbol
+DEFINES file:control.go -> Go:control.go:method:Lexer.Close exact 1 file/symbol
+DEFINES file:control.go -> Go:control.go:type:Lexer exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:drop exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:kind exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:lost exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:viaAlias exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:viaBuffer exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:viaChain exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:viaMissing exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:viaPackage exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:function:viaType exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:method:Impl.cleanup exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:method:Impl.release exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:method:Lexer.reset exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:struct:Buffer exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:struct:Impl exact 1 file/symbol
+DEFINES file:lexer.zig -> Zig:lexer.zig:struct:Lexer exact 1 file/symbol
+PARAM_TYPE Go:control.go:function:use -> Go:control.go:type:Lexer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:function:viaAlias -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:function:viaBuffer -> Zig:lexer.zig:struct:Buffer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:function:viaChain -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:function:viaMissing -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:function:viaPackage -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:function:viaType -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:method:Impl.cleanup -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:method:Impl.release -> Zig:lexer.zig:struct:Buffer exact 0.85 file/symbol
+PARAM_TYPE Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+USES_TYPE Go:control.go:function:use -> Go:control.go:type:Lexer exact 0.85 file/symbol
+USES_TYPE Go:control.go:method:Lexer.Close -> Go:control.go:type:Lexer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:function:viaAlias -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:function:viaBuffer -> Zig:lexer.zig:struct:Buffer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:function:viaChain -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:function:viaMissing -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:function:viaPackage -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:function:viaType -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:method:Impl.cleanup -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:method:Impl.release -> Zig:lexer.zig:struct:Buffer exact 0.85 file/symbol
+USES_TYPE Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:struct:Lexer exact 0.85 file/symbol
+records sha256 9ca530fad115d22ed43a9a28ece1c0a2d928ea4783f01f62af2c11b5c8f04046
