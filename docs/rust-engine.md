@@ -225,6 +225,13 @@ output is known to be wrong. `TestCorpus00` to `TestCorpus15` run it in
 moves a fixture's output fails it until the golden is regenerated and
 reviewed; see that directory's README.
 
+A regenerated golden passes whatever it removed, so CI also replays the corpus
+through a build of each pull request's merge base and a build of its head, in
+all three profiles. The `merge-base compare` check fails when a symbol or
+relation recorded at the merge base is absent at the head and not listed, with
+a reason, as an intended removal. Run it locally with
+`mise run compare:merge-base`; see `tools/mergebasecompare/README.md`.
+
 ```sh
 ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/corpus \
   -run 'TestCorpus[0-9]+/corpus/case-0239$' -update
