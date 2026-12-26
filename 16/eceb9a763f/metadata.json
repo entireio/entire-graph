@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "16eceb9a763f",
   "strategy": "manual-commit",
-  "branch": "codex/3408-codex-stats",
-  "checkpoints_count": 2,
+  "checkpoints_count": 3,
   "files_touched": [
     "docs/operations.md",
     "internal/cli/help.go",
@@ -19,22 +18,28 @@
       "compact_transcript": "/16/eceb9a763f/0/transcript.jsonl",
       "content_hash": "/16/eceb9a763f/0/content_hash.txt",
       "prompt": "/16/eceb9a763f/0/prompt.txt"
+    },
+    {
+      "metadata": "/16/eceb9a763f/1/metadata.json",
+      "transcript": "/16/eceb9a763f/1/full.jsonl",
+      "compact_transcript": "/16/eceb9a763f/1/transcript.jsonl",
+      "content_hash": "/16/eceb9a763f/1/content_hash.txt",
+      "prompt": "/16/eceb9a763f/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 108,
-    "cache_creation_tokens": 75373,
-    "cache_read_tokens": 7995621,
-    "output_tokens": 37257,
-    "api_call_count": 53,
+    "input_tokens": 228,
+    "cache_creation_tokens": 224122,
+    "cache_read_tokens": 14844608,
+    "output_tokens": 78816,
+    "api_call_count": 112,
     "subagent_tokens": {
       "input_tokens": 39,
       "cache_creation_tokens": 143969,
       "cache_read_tokens": 1763224,
       "output_tokens": 48383,
       "api_call_count": 20
-    },
-    "subagent_tokens_complete": true
+    }
   },
   "redaction": {
     "replacements": 10,
@@ -52,5 +57,6 @@
   },
   "written_by_commits": [
     "90304ba7a2989f59c070cbb5692914a3070a9eb6"
-  ]
+  ],
+  "has_review": true
 }
