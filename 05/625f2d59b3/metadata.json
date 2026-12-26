@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "05625f2d59b3",
+  "strategy": "manual-commit",
+  "branch": "graph/3634-dart-local-function-scope",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/dart.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/05/625f2d59b3/0/metadata.json",
+      "transcript": "/05/625f2d59b3/0/full.jsonl",
+      "compact_transcript": "/05/625f2d59b3/0/transcript.jsonl",
+      "content_hash": "/05/625f2d59b3/0/content_hash.txt",
+      "prompt": "/05/625f2d59b3/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 84886,
+    "cache_read_tokens": 2923165,
+    "output_tokens": 25537,
+    "api_call_count": 42
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "cfbd315c848f9c4e6e0e6215c0c99c38c7473e37"
+  ]
+}

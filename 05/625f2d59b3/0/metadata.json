@@ -1,0 +1,46 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "05625f2d59b3",
+  "session_id": "5a92bfd7-e449-4fc0-83af-b449196bb633",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T07:36:17.886499Z",
+  "branch": "graph/3634-dart-local-function-scope",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/dart.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "7473f98bc6ad",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 84886,
+    "cache_read_tokens": 2923165,
+    "output_tokens": 25537,
+    "api_call_count": 42
+  },
+  "session_token_usage": {
+    "input_tokens": 84,
+    "cache_creation_tokens": 84886,
+    "cache_read_tokens": 2923165,
+    "output_tokens": 25537,
+    "api_call_count": 42
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
