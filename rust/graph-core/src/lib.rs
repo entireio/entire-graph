@@ -106,90 +106,45 @@ fn standalone_limits_parse_memory() {
 }
 
 #[test]
-fn standalone_memory_probe_parses_linux_files() {
-    use std::ffi::{c_char, c_int, CStr, CString};
+fn standalone_memory_probe_matches_host_table() {
+    // The Go host's membudget test reads the same table, so the C probe and
+    // the host cannot disagree about one container's headroom.
+    use std::ffi::{c_char, CString};
     extern "C" {
-        fn graph_stat_value(text: *const c_char, key: *const c_char) -> u64;
-        fn graph_cgroup_headroom(limit: *const c_char, usage: *const c_char, inactive: u64) -> u64;
-        fn graph_cgroup_path(
-            text: *const c_char,
-            v2: c_int,
-            out: *mut c_char,
-            size: usize,
-        ) -> c_int;
+        fn graph_linux_headroom(root: *const c_char) -> i64;
     }
-    let text = |s: &str| CString::new(s).unwrap();
-    // SAFETY: the parsers read NUL-terminated strings and return scalars.
-    let stat =
-        |s: &str, key: &str| unsafe { graph_stat_value(text(s).as_ptr(), text(key).as_ptr()) };
-    let meminfo = |s: &str| stat(s, "MemAvailable:") * 1024;
-    // SAFETY: as above.
-    let headroom = |l: &str, u: &str, inactive: u64| unsafe {
-        graph_cgroup_headroom(text(l).as_ptr(), text(u).as_ptr(), inactive)
-    };
-    let path = |s: &str, v2: bool, size: usize| {
-        let mut out = vec![0 as c_char; size];
-        // SAFETY: out holds size bytes and the parser writes at most that many.
-        let found =
-            unsafe { graph_cgroup_path(text(s).as_ptr(), v2 as c_int, out.as_mut_ptr(), size) };
-        // SAFETY: on success the parser NUL-terminated out.
-        (found != 0).then(|| {
-            unsafe { CStr::from_ptr(out.as_ptr()) }
-                .to_str()
-                .unwrap()
-                .to_owned()
-        })
-    };
-
-    let full_cache = "MemTotal:       65843232 kB\nMemFree:          812344 kB\n\
-        MemAvailable:   41230020 kB\nBuffers:          402112 kB\n";
-    assert_eq!(meminfo(full_cache), 41230020 * 1024);
-    assert_eq!(meminfo("MemTotal: 1024 kB\nMemFree: 512 kB\n"), 0);
-    assert_eq!(meminfo("MemAvailable:\n"), 0);
-
-    // v2 and v1 memory.stat: match whole keys at line starts only.
-    let v2_stat = "anon 104857600\nfile 3221225472\nactive_file 268435456\n\
-        inactive_file 2952790016\n";
-    assert_eq!(stat(v2_stat, "inactive_file "), 2952790016);
-    let v1_stat = "cache 10\ninactive_file 20\ntotal_cache 30\ntotal_inactive_file 40\n";
-    assert_eq!(stat(v1_stat, "total_inactive_file "), 40);
-    assert_eq!(stat(v1_stat, "inactive_file "), 20);
-    assert_eq!(stat(v1_stat, "active_file "), 0);
-
-    assert_eq!(headroom("max\n", "123\n", 0), u64::MAX);
-    assert_eq!(headroom("1073741824\n", "268435456\n", 0), 805306368);
-    assert_eq!(headroom("100\n", "200\n", 0), 1);
-    assert_eq!(headroom("1000\n", "", 0), 1000);
-    // A 4 GiB cgroup full of page cache still has the reclaimable part free.
-    assert_eq!(
-        headroom(
-            "4294967296\n",
-            "4294967296\n",
-            stat(v2_stat, "inactive_file ")
-        ),
-        2952790016
+    #[derive(serde::Deserialize)]
+    struct Row {
+        name: String,
+        files: std::collections::BTreeMap<String, String>,
+        headroom: Option<i64>,
+    }
+    let table = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../internal/membudget/testdata/linux_headroom.json"
     );
-    assert_eq!(headroom("1000\n", "300\n", 500), 1000);
-    // A cgroup v1 hierarchy without a limit reports a page-rounded maximum.
-    assert_eq!(
-        headroom("9223372036854771712\n", "0\n", 0),
-        9223372036854771712
-    );
-
-    assert_eq!(
-        path("0::/system.slice/app.service\n", true, 64).as_deref(),
-        Some("/system.slice/app.service")
-    );
-    let mixed = "12:cpu,cpuacct:/a\n5:memory_extra:/b\n4:blkio,memory:/docker/abc\n0::/\n";
-    assert_eq!(path(mixed, false, 64).as_deref(), Some("/docker/abc"));
-    assert_eq!(path(mixed, true, 64).as_deref(), Some("/"));
-    assert_eq!(path("3:hugetlb:/x\n", false, 64), None);
-    assert_eq!(path("3:hugetlb:/x\n", true, 64), None);
-    assert_eq!(path("0::/long/path", true, 8), None);
-
-    // A 128 MiB container limit on a host with 39 GiB available caps the pool.
-    let available = headroom("134217728\n", "0\n", 0).min(meminfo(full_cache));
-    assert_eq!(standalone_workers(16, available), 8);
+    let rows: Vec<Row> = serde_json::from_str(&std::fs::read_to_string(table).unwrap()).unwrap();
+    assert!(!rows.is_empty());
+    let base = std::env::temp_dir().join(format!("graph-headroom-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    for (i, row) in rows.iter().enumerate() {
+        let root = base.join(i.to_string());
+        for (name, text) in &row.files {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        std::fs::create_dir_all(&root).unwrap();
+        let text = CString::new(root.to_str().unwrap()).unwrap();
+        // SAFETY: the probe reads a NUL-terminated path and returns a scalar.
+        let got = unsafe { graph_linux_headroom(text.as_ptr()) };
+        assert_eq!((got >= 0).then_some(got), row.headroom, "{}", row.name);
+        if row.name == "container limit on a large host" {
+            // A 128 MiB limit on a host with 39 GiB available caps the pool.
+            assert_eq!(standalone_workers(16, got as u64), 8);
+        }
+    }
+    std::fs::remove_dir_all(base).unwrap();
 }
 
 fn available_workers() -> usize {

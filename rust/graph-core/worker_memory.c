@@ -2,81 +2,185 @@
 // Report available bytes, or zero if the OS cannot supply an estimate.
 #include <stddef.h>
 #include <stdint.h>
-#include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
-// The Linux probe's parsers take file contents rather than paths, so the
-// tests can run them from fixture text on every platform.
+// The Linux probe reads its files under a root directory, so the tests can
+// run it from fixture files on every platform. It follows the Go host's
+// internal/membudget linuxSample rule for rule, so the host and a standalone
+// snapshot see the same headroom; internal/membudget/testdata holds the
+// table both test suites check.
 
-// The number after the line that starts with key, as in /proc/meminfo
-// ("MemAvailable:") or a cgroup memory.stat ("inactive_file "). Zero when
-// the line is absent or carries no number.
-uint64_t graph_stat_value(const char *text, const char *key) {
+static int is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\v' || c == '\f' || c == '\r';
+}
+
+// A whole file's contents under root, or the empty string if it cannot be
+// read. Returns buf.
+static char *read_under(const char *root, const char *name, char *buf, size_t size) {
+    char path[8192];
+    buf[0] = 0;
+    int n = snprintf(path, sizeof(path), "%s/%s", root, name);
+    if (n < 0 || (size_t)n >= sizeof(path))
+        return buf;
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return buf;
+    size_t got = fread(buf, 1, size - 1, file);
+    fclose(file);
+    buf[got] = 0;
+    return buf;
+}
+
+// A decimal integer at least zero, surrounded by optional white space, as
+// in membudget.nonNegative.
+static int non_negative(const char *s, size_t n, int64_t *out) {
+    while (n && is_space(*s))
+        s++, n--;
+    while (n && is_space(s[n - 1]))
+        n--;
+    int negative = n && *s == '-';
+    if (n && (*s == '+' || *s == '-'))
+        s++, n--;
+    if (n == 0)
+        return 0;
+    int64_t value = 0;
+    for (; n; s++, n--) {
+        if (*s < '0' || *s > '9' || value > (INT64_MAX - (*s - '0')) / 10)
+            return 0;
+        value = value * 10 + (*s - '0');
+    }
+    if (negative && value != 0)
+        return 0;
+    *out = value;
+    return 1;
+}
+
+// The value after the first line whose first field is key, as in
+// membudget.counter.
+static int counter(const char *text, const char *key, int64_t *out) {
     size_t len = strlen(key);
-    for (const char *line = text; line && *line;) {
-        if (strncmp(line, key, len) == 0) {
-            char *end;
-            unsigned long long value = strtoull(line + len, &end, 10);
-            return end == line + len ? 0 : value;
+    for (const char *line = text; *line;) {
+        const char *eol = strchr(line, '\n');
+        if (!eol)
+            eol = line + strlen(line);
+        if ((size_t)(eol - line) >= len && memcmp(line, key, len) == 0
+                && (line + len == eol || is_space(line[len]))) {
+            const char *p = line + len, *q;
+            while (p < eol && is_space(*p))
+                p++;
+            for (q = p; q < eol && !is_space(*q); q++)
+                ;
+            if (q > p)
+                return non_negative(p, q - p, out);
         }
-        line = strchr(line, '\n');
-        if (line)
-            line++;
+        line = *eol ? eol + 1 : eol;
     }
     return 0;
 }
 
-// Headroom under a cgroup memory limit: UINT64_MAX when there is no limit
-// ("max"), otherwise the limit minus usage. Usage counts page cache, so the
-// inactive file pages the kernel can reclaim are not counted as used. A
-// cgroup at its limit still reports one byte, which yields one worker
-// rather than the unknown default.
-uint64_t graph_cgroup_headroom(const char *limit, const char *usage, uint64_t inactive) {
-    char *end;
-    unsigned long long max = strtoull(limit, &end, 10);
-    if (end == limit)
-        return UINT64_MAX;
-    unsigned long long used = strtoull(usage, &end, 10);
-    if (end == usage)
-        used = 0;
-    used -= inactive < used ? inactive : used;
-    return used < max ? max - used : 1;
+static int read_non_negative(const char *root, const char *name, int64_t *out) {
+    char text[4096];
+    read_under(root, name, text, sizeof(text));
+    return non_negative(text, strlen(text), out);
 }
 
-// Copies the memory controller's path from /proc/self/cgroup into out: the
-// v2 entry ("0::/path") when v2 is nonzero, else the v1 entry whose
-// controller list names "memory". Returns zero when absent or too long.
-int graph_cgroup_path(const char *text, int v2, char *out, size_t size) {
-    for (const char *line = text; line && *line;) {
+// Lowers available by the memory limit of the group and of every ancestor
+// up to and including the mount root, as membudget.applyMemoryLimits does.
+// memory.high counts as a limit on cgroup v2. Usage includes page cache.
+static void apply_limits(const char *root, const char *mount, const char *group,
+        size_t size, int unified, int64_t *available) {
+    // path.Clean: drop empty and "." elements, and let ".." remove one.
+    char clean[4096];
+    size_t len = 0;
+    for (const char *c = group, *end = group + size; c < end;) {
+        const char *slash = memchr(c, '/', end - c);
+        if (!slash)
+            slash = end;
+        size_t n = slash - c;
+        if (n == 2 && c[0] == '.' && c[1] == '.') {
+            while (len > 0 && clean[--len] != '/')
+                ;
+        } else if (n > 0 && !(n == 1 && c[0] == '.')) {
+            if (len + 1 + n >= sizeof(clean))
+                return;
+            clean[len++] = '/';
+            memcpy(clean + len, c, n);
+            len += n;
+        }
+        c = slash + 1;
+    }
+    clean[len] = 0;
+    const char *limit_file = unified ? "memory.max" : "memory.limit_in_bytes";
+    const char *usage_file = unified ? "memory.current" : "memory.usage_in_bytes";
+    for (;;) {
+        char name[8192];
+        int64_t limit = 0, high = 0, used = 0;
+#define AT(file) (snprintf(name, sizeof(name), "%s%s/%s", mount, clean, file), name)
+        int limited = read_non_negative(root, AT(limit_file), &limit);
+        if (unified && read_non_negative(root, AT("memory.high"), &high)
+                && (!limited || high < limit)) {
+            limit = high;
+            limited = 1;
+        }
+        if (limited) {
+            if (limit < *available)
+                *available = limit;
+            if (read_non_negative(root, AT(usage_file), &used)) {
+                int64_t left = limit > used ? limit - used : 0;
+                if (left < *available)
+                    *available = left;
+            }
+        }
+#undef AT
+        if (len == 0)
+            return;
+        while (clean[--len] != '/')
+            ;
+        clean[len] = 0;
+    }
+}
+
+// Available bytes under root as membudget.linuxSample computes them:
+// MemAvailable capped at MemTotal, lowered by the memory limits of each
+// cgroup named in /proc/self/cgroup. Minus one when meminfo gives no
+// estimate. Zero means the budget is exhausted.
+int64_t graph_linux_headroom(const char *root) {
+    char text[16384];
+    int64_t total, available;
+    read_under(root, "proc/meminfo", text, sizeof(text));
+    if (!counter(text, "MemTotal:", &total) || !counter(text, "MemAvailable:", &available)
+            || total <= 0 || total > INT64_MAX / 1024)
+        return -1;
+    available = (available < total ? available : total) * 1024;
+    read_under(root, "proc/self/cgroup", text, sizeof(text));
+    for (const char *line = text; *line;) {
         const char *eol = strchr(line, '\n');
         if (!eol)
             eol = line + strlen(line);
         const char *a = memchr(line, ':', eol - line);
         const char *b = a ? memchr(a + 1, ':', eol - a - 1) : NULL;
-        int match = 0;
-        if (b && v2) {
-            match = a - line == 1 && line[0] == '0' && b == a + 1;
-        } else if (b) {
-            for (const char *c = a + 1; c < b;) {
-                const char *comma = memchr(c, ',', b - c);
-                if (!comma)
-                    comma = b;
-                if (comma - c == 6 && memcmp(c, "memory", 6) == 0)
-                    match = 1;
-                c = comma + 1;
+        if (b && b + 1 < eol && b[1] == '/') {
+            const char *group = b + 1;
+            size_t size = eol - group;
+            if (a - line == 1 && line[0] == '0' && b == a + 1) {
+                apply_limits(root, "sys/fs/cgroup", group, size, 1, &available);
+            } else {
+                for (const char *c = a + 1; c < b;) {
+                    const char *comma = memchr(c, ',', b - c);
+                    if (!comma)
+                        comma = b;
+                    if (comma - c == 6 && memcmp(c, "memory", 6) == 0) {
+                        apply_limits(root, "sys/fs/cgroup/memory", group, size, 0, &available);
+                        break;
+                    }
+                    c = comma + 1;
+                }
             }
-        }
-        if (match) {
-            size_t n = eol - b - 1;
-            if (n == 0 || n >= size)
-                return 0;
-            memcpy(out, b + 1, n);
-            out[n] = 0;
-            return 1;
         }
         line = *eol ? eol + 1 : eol;
     }
-    return 0;
+    return available;
 }
 
 #if defined(__APPLE__)
@@ -94,74 +198,11 @@ uint64_t graph_available_bytes(void) {
     return ((uint64_t)vm.free_count + vm.inactive_count) * vm_page_size;
 }
 #elif defined(__linux__)
-#include <stdio.h>
-#include <unistd.h>
-
-static int read_text(const char *path, char *buf, size_t size) {
-    FILE *file = fopen(path, "r");
-    if (!file)
-        return 0;
-    size_t n = fread(buf, 1, size - 1, file);
-    fclose(file);
-    buf[n] = 0;
-    return n > 0;
-}
-
-static uint64_t headroom_in(const char *dir, int v2) {
-    char path[4200], limit[64], usage[64], stat[8192];
-    snprintf(path, sizeof(path), "%s/%s", dir, v2 ? "memory.max" : "memory.limit_in_bytes");
-    if (!read_text(path, limit, sizeof(limit)))
-        return UINT64_MAX;
-    snprintf(path, sizeof(path), "%s/%s", dir, v2 ? "memory.current" : "memory.usage_in_bytes");
-    if (!read_text(path, usage, sizeof(usage)))
-        usage[0] = 0;
-    // v1 usage is hierarchical, so subtract the hierarchical inactive count.
-    snprintf(path, sizeof(path), "%s/memory.stat", dir);
-    uint64_t inactive = read_text(path, stat, sizeof(stat))
-        ? graph_stat_value(stat, v2 ? "inactive_file " : "total_inactive_file ") : 0;
-    return graph_cgroup_headroom(limit, usage, inactive);
-}
-
-// The smallest headroom under this process's cgroup or any ancestor's memory
-// limit, or UINT64_MAX. A container without a cgroup namespace does not mount
-// our own path, and its mount root is then the container's own cgroup.
-static uint64_t cgroup_headroom(int v2) {
-    const char *root = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory";
-    char text[8192], self[4096], dir[4200];
-    uint64_t best = UINT64_MAX;
-    if (read_text("/proc/self/cgroup", text, sizeof(text))
-            && graph_cgroup_path(text, v2, self, sizeof(self))) {
-        for (;;) {
-            snprintf(dir, sizeof(dir), "%s%s", root, self);
-            uint64_t headroom = headroom_in(dir, v2);
-            if (headroom < best)
-                best = headroom;
-            char *slash = strrchr(self, '/');
-            if (!slash || slash == self)
-                break;
-            *slash = 0;
-        }
-    }
-    uint64_t headroom = headroom_in(root, v2);
-    return headroom < best ? headroom : best;
-}
-
 uint64_t graph_available_bytes(void) {
-    // MemAvailable counts reclaimable page cache; free pages alone do not.
-    char meminfo[16384];
-    uint64_t bytes = read_text("/proc/meminfo", meminfo, sizeof(meminfo))
-        ? graph_stat_value(meminfo, "MemAvailable:") * 1024 : 0;
-    if (bytes == 0) {
-        long pages = sysconf(_SC_AVPHYS_PAGES);
-        long size = sysconf(_SC_PAGESIZE);
-        bytes = pages > 0 && size > 0 ? (uint64_t)pages * size : 0;
-    }
-    uint64_t limit = cgroup_headroom(1), v1 = cgroup_headroom(0);
-    if (v1 < limit)
-        limit = v1;
-    if (limit == UINT64_MAX)
-        return bytes;
-    return bytes == 0 || limit < bytes ? limit : bytes;
+    // An exhausted budget still reports one byte, which yields one worker
+    // rather than the unknown default.
+    int64_t bytes = graph_linux_headroom("");
+    return bytes < 0 ? 0 : bytes == 0 ? 1 : (uint64_t)bytes;
 }
 #elif defined(_WIN32)
 #include <windows.h>

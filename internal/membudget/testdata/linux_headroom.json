@@ -1,0 +1,344 @@
+[
+ {
+  "name": "no cgroup membership",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n"
+  },
+  "headroom": 4194304
+ },
+ {
+  "name": "available capped at total",
+  "files": {
+   "proc/meminfo": "MemTotal: 1024 kB\nMemAvailable: 2048 kB\n"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "no meminfo",
+  "files": {},
+  "headroom": null
+ },
+ {
+  "name": "no MemAvailable line",
+  "files": {
+   "proc/meminfo": "MemTotal: 1024 kB\nMemFree: 512 kB\n"
+  },
+  "headroom": null
+ },
+ {
+  "name": "MemAvailable without a number",
+  "files": {
+   "proc/meminfo": "MemTotal: 1024 kB\nMemAvailable:\n"
+  },
+  "headroom": null
+ },
+ {
+  "name": "negative MemAvailable",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemAvailable: -7 kB\n"
+  },
+  "headroom": null
+ },
+ {
+  "name": "zero MemTotal",
+  "files": {
+   "proc/meminfo": "MemTotal: 0 kB\nMemAvailable: 0 kB\n"
+  },
+  "headroom": null
+ },
+ {
+  "name": "key must be a whole field",
+  "files": {
+   "proc/meminfo": "MemTotalX: 8192 kB\nMemAvailable: 4096 kB\n"
+  },
+  "headroom": null
+ },
+ {
+  "name": "host memory exhausted",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemAvailable: 0 kB\n"
+  },
+  "headroom": 0
+ },
+ {
+  "name": "v2 no limit",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "max\n",
+   "sys/fs/cgroup/memory.high": "max\n",
+   "sys/fs/cgroup/memory.current": "123\n"
+  },
+  "headroom": 4194304
+ },
+ {
+  "name": "v2 limit minus usage",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "1048576\n",
+   "sys/fs/cgroup/memory.current": "262144\n"
+  },
+  "headroom": 786432
+ },
+ {
+  "name": "v2 memory.high below memory.max",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "4194304\n",
+   "sys/fs/cgroup/memory.high": "2097152\n",
+   "sys/fs/cgroup/memory.current": "1048576\n"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "v2 memory.high without memory.max",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.high": "2097152\n",
+   "sys/fs/cgroup/memory.current": "524288\n"
+  },
+  "headroom": 1572864
+ },
+ {
+  "name": "v2 memory.high above memory.max",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "1048576\n",
+   "sys/fs/cgroup/memory.high": "2097152\n",
+   "sys/fs/cgroup/memory.current": "0\n"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "v2 zero memory.high",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.high": "0\n",
+   "sys/fs/cgroup/memory.current": "123\n"
+  },
+  "headroom": 0
+ },
+ {
+  "name": "v2 usage over the limit",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "2097152\n",
+   "sys/fs/cgroup/memory.current": "3145728\n"
+  },
+  "headroom": 0
+ },
+ {
+  "name": "v2 page cache counts as used",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "4194304\n",
+   "sys/fs/cgroup/memory.current": "4194304\n",
+   "sys/fs/cgroup/memory.stat": "anon 1048576\nfile 3145728\ninactive_file 3145728\n"
+  },
+  "headroom": 0
+ },
+ {
+  "name": "v2 negative usage is unreadable",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "1048576",
+   "sys/fs/cgroup/memory.current": "-5"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "v2 missing usage",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "1000\n"
+  },
+  "headroom": 1000
+ },
+ {
+  "name": "v2 limit with surrounding space and a sign",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "  +1048576 \n",
+   "sys/fs/cgroup/memory.current": "-0\n"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "v2 limit that is not a number",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "12abc\n",
+   "sys/fs/cgroup/memory.current": "0\n"
+  },
+  "headroom": 4194304
+ },
+ {
+  "name": "v2 limit beyond 64 bits",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "99999999999999999999\n",
+   "sys/fs/cgroup/memory.current": "0\n"
+  },
+  "headroom": 4194304
+ },
+ {
+  "name": "v2 parent limit and sibling usage",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/parent/job\n",
+   "sys/fs/cgroup/parent/job/memory.max": "2097152\n",
+   "sys/fs/cgroup/parent/job/memory.current": "524288\n",
+   "sys/fs/cgroup/parent/memory.max": "4194304\n",
+   "sys/fs/cgroup/parent/memory.current": "3932160\n"
+  },
+  "headroom": 262144
+ },
+ {
+  "name": "v2 unlimited leaf under a limited parent",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/parent/job\n",
+   "sys/fs/cgroup/parent/job/memory.max": "max\n",
+   "sys/fs/cgroup/parent/job/memory.current": "1048576\n",
+   "sys/fs/cgroup/parent/memory.max": "2097152\n",
+   "sys/fs/cgroup/parent/memory.current": "1572864\n"
+  },
+  "headroom": 524288
+ },
+ {
+  "name": "v2 mount root limit when the group is not mounted",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/outer/job\n",
+   "sys/fs/cgroup/memory.max": "2097152\n",
+   "sys/fs/cgroup/memory.current": "1048576\n"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "v2 group path outside the namespace is cleaned",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/../../job/./\n",
+   "sys/fs/cgroup/job/memory.max": "1048576\n",
+   "sys/fs/cgroup/job/memory.current": "0\n"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "group without a leading slash is ignored",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::job\n",
+   "sys/fs/cgroup/memory.max": "1048576\n",
+   "sys/fs/cgroup/memory.current": "0\n"
+  },
+  "headroom": 4194304
+ },
+ {
+  "name": "no matching controller leaves the mount root unread",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "3:hugetlb:/x\n",
+   "sys/fs/cgroup/memory.max": "1048576\n",
+   "sys/fs/cgroup/memory/memory.limit_in_bytes": "1048576\n"
+  },
+  "headroom": 4194304
+ },
+ {
+  "name": "v1 limit minus usage",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "9:cpu:/cpu\n5:memory_extra:/other\n4:blkio,memory:/job\n",
+   "sys/fs/cgroup/memory/cpu/memory.limit_in_bytes": "10\n",
+   "sys/fs/cgroup/memory/other/memory.limit_in_bytes": "10\n",
+   "sys/fs/cgroup/memory/job/memory.limit_in_bytes": "3145728\n",
+   "sys/fs/cgroup/memory/job/memory.usage_in_bytes": "1048576\n"
+  },
+  "headroom": 2097152
+ },
+ {
+  "name": "v1 inactive file pages count as used",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "4:memory:/job\n",
+   "sys/fs/cgroup/memory/job/memory.limit_in_bytes": "3145728\n",
+   "sys/fs/cgroup/memory/job/memory.usage_in_bytes": "2097152\n",
+   "sys/fs/cgroup/memory/job/memory.stat": "inactive_file 2097152\ntotal_inactive_file 2097152\n"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "v1 ignores memory.high",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "4:memory:/job\n",
+   "sys/fs/cgroup/memory/job/memory.limit_in_bytes": "3145728\n",
+   "sys/fs/cgroup/memory/job/memory.high": "1\n",
+   "sys/fs/cgroup/memory/job/memory.usage_in_bytes": "0\n"
+  },
+  "headroom": 3145728
+ },
+ {
+  "name": "v1 page-rounded no limit",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "4:memory:/\n",
+   "sys/fs/cgroup/memory/memory.limit_in_bytes": "9223372036854771712\n",
+   "sys/fs/cgroup/memory/memory.usage_in_bytes": "0\n"
+  },
+  "headroom": 4194304
+ },
+ {
+  "name": "v1 parent limit",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "4:memory:/a/b\n",
+   "sys/fs/cgroup/memory/a/memory.limit_in_bytes": "1048576\n",
+   "sys/fs/cgroup/memory/a/memory.usage_in_bytes": "524288\n",
+   "sys/fs/cgroup/memory/memory.limit_in_bytes": "9223372036854771712\n"
+  },
+  "headroom": 524288
+ },
+ {
+  "name": "v1 and v2 together take the smaller",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "4:memory:/job\n0::/job\n",
+   "sys/fs/cgroup/memory/job/memory.limit_in_bytes": "1048576\n",
+   "sys/fs/cgroup/job/memory.max": "2097152\n"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "last line without a newline",
+  "files": {
+   "proc/meminfo": "MemTotal: 8192 kB\nMemFree: 3 kB\nMemAvailable: 4096 kB\n",
+   "proc/self/cgroup": "0::/job",
+   "sys/fs/cgroup/job/memory.max": "1048576"
+  },
+  "headroom": 1048576
+ },
+ {
+  "name": "container limit on a large host",
+  "files": {
+   "proc/meminfo": "MemTotal:       65843232 kB\nMemFree:          812344 kB\nMemAvailable:   41230020 kB\nBuffers:          402112 kB\n",
+   "proc/self/cgroup": "0::/\n",
+   "sys/fs/cgroup/memory.max": "134217728\n",
+   "sys/fs/cgroup/memory.current": "0\n"
+  },
+  "headroom": 134217728
+ }
+]
