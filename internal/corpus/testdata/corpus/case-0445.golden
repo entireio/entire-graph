@@ -17,4 +17,4 @@ CALLS file:main.sh -> Bash:main.sh:function:run_all exact 0.92 file/symbol
 DEFINES file:lib.sh -> Bash:lib.sh:function:libfn exact 1 file/symbol
 DEFINES file:main.sh -> Bash:main.sh:function:run_all exact 1 file/symbol
 IMPORTS file:main.sh -> file:lib.sh import_resolved 0.9 module/file
-records sha256 c7b43aae774350290db399db90f47feaafd7fa0c481e67d6532b15dbd9519214
+records sha256 5cd6539792b45a364eeaa8797ee6664c7b85eb8271c8aa41f184fe4ab420b0eb

@@ -13,4 +13,4 @@ CALLS file:a.sh -> file:c.sh import_resolved 0.9 module/file
 CALLS file:a.sh -> file:gen.sh import_resolved 0.9 module/file
 CALLS file:a.sh -> file:plain.sh import_resolved 0.9 module/file
 DEFINES file:a.sh -> Bash:a.sh:function:f exact 1 file/symbol
-records sha256 57aee1b4a2d1a12ac6fd70aec4e542fb65f73e913ae1daf17470140f29e70c58
+records sha256 f1d423fbbd2c89e9996cf58205e6d9e8dbd8e8e019e9994e88975f29cae31fcd

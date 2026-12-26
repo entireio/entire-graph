@@ -17,4 +17,4 @@ DEFINES file:bench/run.sh -> Bash:bench/run.sh:function:main exact 1 file/symbol
 DEFINES file:other/un.sh -> Bash:other/un.sh:function:unsourced_fn exact 1 file/symbol
 IMPORTS file:bench/run.sh -> file:bench/lib/gpu-discover.sh import_resolved 0.9 module/file
 IMPORTS file:bench/run.sh -> file:bench/lib/plain.sh import_resolved 0.9 module/file
-records sha256 dc8badab6363bfcf104b8720d7d26b0b7773d7a0d8be19e92f066f91acb26bbb
+records sha256 bc29901080bdb77d74e1193b901b1b70d3a8cb5ff0f873e680e5d80cd461c199

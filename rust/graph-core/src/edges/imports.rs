@@ -613,7 +613,7 @@ pub(super) fn declarations<'a>(
                     sites
                         .imports
                         .iter()
-                        .filter(|i| modules.shell_trusted(f, i.guard.as_ref()))
+                        .filter(|i| i.base == crate::syntax::bash_scopes::Base::Caller)
                         .chain(&sites.exports)
                         .map(|i| i.spec.clone())
                         .chain(sites.parts.iter().cloned())
@@ -1132,14 +1132,6 @@ pub(super) fn emit_specs(
         } else {
             modules.resolve(&f.path, target)
         };
-        // A missing file under a shell script's own directory has no
-        // external name to stand for.
-        if found.is_none()
-            && f.module_sites.is_some()
-            && spec.starts_with(crate::syntax::module_sites::OWN_DIR)
-        {
-            continue;
-        }
         if let Some((i, confidence, reason)) = found {
             r.to_id = modules.id(i).to_owned();
             r.confidence = confidence;
@@ -1218,6 +1210,28 @@ pub(super) fn emit_specs(
         r.evidence
             .push(Evidence::new(kind, &f.path, line, line, spec));
         emit(r);
+    }
+    // A shell path under the script's own directory names a file beside it
+    // or nothing: a missing file has no external name to stand for.
+    let own_dir: BTreeSet<_> = (f.module_sites.iter().flat_map(|s| &s.imports))
+        .filter(|i| i.base != crate::syntax::bash_scopes::Base::Caller)
+        .filter_map(|i| Some((i.spec.as_str(), modules.import_file(f, i)?)))
+        .filter(|&(_, i)| modules.id(i) != f.id)
+        .collect();
+    for (spec, i) in own_dir {
+        let line = specs.lines.get(spec).copied().unwrap_or(0);
+        emit(Relation {
+            from_id: f.id.clone(),
+            kind: "IMPORTS".into(),
+            to_id: modules.id(i).to_owned(),
+            confidence: 0.9,
+            reason: "module reference resolved to local file".into(),
+            relation_scope: "module".into(),
+            resolution: "import_resolved".into(),
+            target_kind: "file".into(),
+            evidence: vec![Evidence::new("import_statement", &f.path, line, line, spec)],
+            ..Default::default()
+        });
     }
 }
 
