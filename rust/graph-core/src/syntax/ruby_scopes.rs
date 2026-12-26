@@ -198,6 +198,9 @@ struct At {
     /// Parameters of the enclosing blocks and lambdas in this body, which
     /// a bare name reads instead of calling a method.
     locals: Locals,
+    /// The parameters of a block here may be `self`: the call it is given
+    /// to has no receiver, or mentions `self` or may be it.
+    yields_self: bool,
 }
 
 /// Parameter names of the enclosing blocks and lambdas, innermost first,
@@ -209,20 +212,27 @@ struct Locals(Option<Rc<Frame>>);
 struct Frame {
     names: HashSet<String>,
     depth: usize,
+    /// The block's parameters may be `self`, as in `[self].each { |k| }`.
+    yields_self: bool,
     outer: Locals,
 }
 
 impl Locals {
-    fn contains(&self, name: &[u8]) -> bool {
+    // The innermost frame that declares `name`.
+    fn frame(&self, name: &[u8]) -> Option<&Frame> {
         let name = String::from_utf8_lossy(name);
         std::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref())
-            .any(|f| f.names.contains(name.as_ref()))
+            .find(|f| f.names.contains(name.as_ref()))
+    }
+
+    fn contains(&self, name: &[u8]) -> bool {
+        self.frame(name).is_some()
     }
 }
 
 // The names a block's or lambda's parameter list declares, in a frame
 // inside `outer`.
-fn with_parameters(node: Node, src: &[u8], outer: &Locals) -> Locals {
+fn with_parameters(node: Node, src: &[u8], outer: &Locals, yields_self: bool) -> Locals {
     let depth = outer.0.as_ref().map_or(0, |f| f.depth);
     let Some(params) = node.field(b"parameters").filter(|_| depth < DEPTH) else {
         return outer.clone();
@@ -245,6 +255,7 @@ fn with_parameters(node: Node, src: &[u8], outer: &Locals) -> Locals {
     Locals(Some(Rc::new(Frame {
         names,
         depth: depth + 1,
+        yields_self,
         outer: outer.clone(),
     })))
 }
@@ -300,6 +311,43 @@ fn unwrapped(node: Node) -> Option<Node> {
 // `self` receiver goes through here.
 fn is_self(node: Node) -> bool {
     unwrapped(node).is_some_and(|n| n.ty() == b"self")
+}
+
+// Whether a receiver `is_self` does not accept may still be `self`: a
+// chain of calls starting from `self`, from no receiver or from a variable,
+// or a parameter of a block that may yield `self`. A constant or a literal
+// is not, unless it holds `self`, which `mentions_self` sees.
+fn may_be_self(node: Node, locals: &Locals, src: &[u8]) -> bool {
+    let mut part = node;
+    loop {
+        let Some(n) = unwrapped(part) else {
+            return true;
+        };
+        part = match n.ty() {
+            b"self" | b"instance_variable" | b"class_variable" | b"global_variable" => return true,
+            b"identifier" => return locals.frame(n.text(src)).map_or(true, |f| f.yields_self),
+            b"call" => match n.field(b"receiver") {
+                Some(r) => r,
+                None => return true,
+            },
+            _ => return mentions_self(n),
+        };
+    }
+}
+
+// Whether `self` occurs anywhere in a node, as in `[self]`. Past 256 nodes
+// it counts as present, so a long chain costs no more per call.
+fn mentions_self(node: Node) -> bool {
+    let mut todo = vec![node];
+    let mut seen = 0;
+    while let Some(n) = todo.pop() {
+        seen += 1;
+        if n.ty() == b"self" || seen > 256 {
+            return true;
+        }
+        todo.extend(n.children());
+    }
+    false
 }
 
 // A constant path as written, `Api::Client` or `::Client`, when every
@@ -463,6 +511,7 @@ pub(crate) fn facts(
         assigned: false,
         bare: false,
         locals: Locals::default(),
+        yields_self: false,
     };
     let mut stack = vec![(root, top)];
     while let Some((n, at)) = stack.pop() {
@@ -539,6 +588,7 @@ pub(crate) fn facts(
                         assigned: false,
                         bare: false,
                         locals: Locals::default(),
+                        yields_self: false,
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
                     continue;
@@ -580,6 +630,7 @@ pub(crate) fn facts(
                     assigned: false,
                     bare: false,
                     locals: Locals::default(),
+                    yields_self: false,
                 };
             }
             b"singleton_class" => {
@@ -661,9 +712,10 @@ pub(crate) fn facts(
                     }
                 }
             }
-            b"lambda" => inner.locals = with_parameters(n, src, &at.locals),
+            b"lambda" => inner.locals = with_parameters(n, src, &at.locals, false),
             b"block" | b"do_block" => {
-                inner.locals = with_parameters(n, src, &at.locals);
+                inner.locals = with_parameters(n, src, &at.locals, at.yields_self);
+                inner.yields_self = false;
                 inner.role = match at.role {
                     Role::Body | Role::Block => Role::Block,
                     Role::Singleton(_) => Role::Singleton(false),
@@ -787,6 +839,15 @@ pub(crate) fn facts(
                 if !known && !facts.is_empty() {
                     facts = vec![Fact::Meta];
                 }
+                // Any other call in the body on what may be the class, such
+                // as `[self].each { |k| k.has_many :x }`, counts as one on it.
+                let maybe = receiver.is_some_and(|r| may_be_self(r, &at.locals, src));
+                if !known && facts.is_empty() && on_class(at.role) && maybe {
+                    facts.push(Fact::Macro(String::from_utf8_lossy(method).into_owned()));
+                }
+                // A block given to this call may be passed `self`.
+                inner.yields_self = receiver.map_or(true, |r| is_self(r) || maybe)
+                    || arguments(n).into_iter().any(mentions_self);
                 // `private` in `class << self`, bare or on `self`, hides
                 // class methods.
                 if receiver.map_or(true, is_self)
@@ -955,6 +1016,24 @@ mod tests {
         // Top-level code outside a method runs on the main object.
         let top = "me = self\nme.define_singleton_method(:class) { Target }\n";
         assert!(!owned(top, "Object").contains(&Fact::Meta));
+        // In the body, a call on what may be the class is a call on it; a
+        // parameter of a block given `self` may be it, one of a block over
+        // a literal is not.
+        let src = "class C\n  Hooks.each(self) { |k| k.has_many :items }\n  @me.validates :x\n  \
+                   KEYS = %w[a].map { |k| k.upcase }.freeze\n  Hooks.each(1) { |k| k.strip }\nend\n";
+        let facts = owned(src, "C");
+        for name in ["has_many", "validates"] {
+            assert!(
+                facts.contains(&Fact::Macro(name.into())),
+                "{name} in {facts:?}"
+            );
+        }
+        for name in ["each", "map", "upcase", "freeze", "strip"] {
+            assert!(
+                !facts.contains(&Fact::Macro(name.into())),
+                "{name} in {facts:?}"
+            );
+        }
     }
 
     #[test]

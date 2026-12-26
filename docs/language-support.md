@@ -224,7 +224,12 @@ its reopenings:
 class body and its methods, a metaprogramming call on any other receiver
 that is not a constant counts as one on `self`, since it may be `self` under
 another name: a local variable assigned from `self`, `itself`, a block
-parameter of `then`, or the result of `send` with a computed name.
+parameter of `then`, or the result of `send` with a computed name. In the
+body, any other call on a receiver that may be the class, such as an
+instance variable, a chain of calls starting from `self` or from no
+receiver, or a parameter of a block given to a call that mentions `self`
+(`Hooks.each(self) { |k| k.has_many :items }`), counts as a call on the
+class by the rule for the body.
 
 The repository's superclasses above the defining class, reopenings of
 `Object`, `BasicObject`, `Kernel`, `Module` and `Class`, and top-level code
@@ -249,7 +254,9 @@ every class of that name unbound.
 
 Stated limits: a superclass outside the repository above the defining class is
 not checked; a change made through a variable that holds another class, by
-top-level code outside a method through a variable, or by a method that
+top-level code outside a method through a variable, to an instance from
+code outside its class, such as a method of another class it is passed to
+that calls `define_singleton_method(:class)` on it, or by a method that
 evaluates the calling block with another `self`, is not seen; and
 a subclass that redefines the class method is not followed.
 

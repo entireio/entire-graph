@@ -1117,9 +1117,9 @@ end
             "me = self\n    me.define_singleton_method(:class) { Target }",
             "itself.define_singleton_method(:class) { Target }",
             "self.then { |s| s.define_singleton_method(:class) { Target } }",
-            "send(name).define_singleton_method(:class) { Target }",
+            "public_send(:itself).define_singleton_method(:class) { Target }",
             "@me.send(name)",
-            "instance_exec { define_singleton_method(:class) { Target } }",
+            "tap { }.define_singleton_method(:class) { Target }",
             "class << (self)\n      def class\n        Target\n      end\n    end",
             "def (self).class\n      Target\n    end",
             "me = self\n    class << me\n      def class\n        Target\n      end\n    end",
@@ -1147,8 +1147,11 @@ end
             );
         }
         for body in [
-            "  me = self\n  me.define_singleton_method(:limit) { 2 }",
-            "  then { |k| k.class_eval { } }",
+            "  @me = self\n  @me.define_singleton_method(:limit) { 2 }",
+            "  Hooks.each(self) { |k| k.define_singleton_method(:limit) { 2 } }",
+            "  Hooks.each(self) { |k| k.has_many :items }",
+            "  @me.has_many :items",
+            "  Hooks.each([self]) { |k| k.has_many :items }",
         ] {
             assert_eq!(
                 found(&c(body, "self.class.limit")),
