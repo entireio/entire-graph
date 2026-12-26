@@ -40,7 +40,7 @@ def build(src, dest, target_dir):
     dest.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, CARGO_TARGET_DIR=str(target_dir))
     subprocess.run([sys.executable, str(src / "scripts/graph-core.py"), "build", str(dest)], check=True, env=env)
-    subprocess.run(["go", "build", "-buildvcs=false", "-o", str(dest / ("entire-graph")), "./cmd/entire-graph"],
+    subprocess.run(["go", "build", "-buildvcs=false", "-o", str(dest / "entire-graph"), "./cmd/entire-graph"],
                    check=True, cwd=src)
 
 
@@ -90,15 +90,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="head-", dir=cache) as tmp:
         head = Path(tmp)
         build(ROOT, head / "bin", target)
-        tool = head / ("mergebasecompare")
+        tool = head / "mergebasecompare"
         subprocess.run(["go", "build", "-o", str(tool), "./tools/mergebasecompare"], check=True, cwd=ROOT)
         dirty = " with uncommitted changes" if git("status", "--porcelain") else ""
         command = [
             str(tool), "run",
-            "--base-graph", str(based / "bin" / ("entire-graph")),
-            "--base-core", str(based / "bin" / ("standalone-graph")),
-            "--head-graph", str(head / "bin" / ("entire-graph")),
-            "--head-core", str(head / "bin" / ("standalone-graph")),
+            "--base-graph", str(based / "bin" / "entire-graph"),
+            "--base-core", str(based / "bin" / "standalone-graph"),
+            "--head-graph", str(head / "bin" / "entire-graph"),
+            "--head-core", str(head / "bin" / "standalone-graph"),
             "--base-src", str(based / "src"), "--head-src", str(ROOT),
             "--base-label", base[:12], "--head-label", git("rev-parse", "--short=12", "HEAD") + dirty,
             "--intended-base", str(based / "src" / INTENDED), "--intended-head", str(ROOT / INTENDED),
