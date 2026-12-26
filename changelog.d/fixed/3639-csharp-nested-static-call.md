@@ -37,6 +37,3 @@ engine reads two ways. A lookup that meets a
 name written verbatim (`@Foo`) in the call's path, in a `using` directive or
 namespace name of the calling file, in a `global using`, or in the
 declaration of a type, value or namespace it considers gives no edge.
-The C# identity revision rises from 1 to 2, since C# files now yield
-different relations, so cached C# extractions and the snapshots of
-repositories holding C# (Razor views included) are rebuilt once.
