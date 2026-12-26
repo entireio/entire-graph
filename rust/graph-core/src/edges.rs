@@ -469,6 +469,8 @@ pub(crate) fn resolve_masked_with_sites(
     let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
+    // The C# files' lexical scopes, parsed once per snapshot.
+    let csharp_trees = full_calls::CsharpTrees::new(inv);
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -684,6 +686,7 @@ pub(crate) fn resolve_masked_with_sites(
             python_imports: &python_imports,
             source: f,
             lexical: Default::default(),
+            csharp_trees: &csharp_trees,
             csharp_bases: Default::default(),
             csharp_verbatim: Default::default(),
             objc: Default::default(),
@@ -1226,9 +1229,11 @@ struct Calls<'a> {
     bindings: &'a imports::Bindings<'a>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
-    // Lexical scopes of C# and Rust files, parsed on first use.
+    // Lexical scopes of Rust and Java files, parsed on first use.
     lexical:
         std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
+    // Those of the C# files, and what they tell, shared by every source file.
+    csharp_trees: &'a full_calls::CsharpTrees<'a>,
     // The direct bases of C# types by full path, resolved on first use,
     // whether one of them could not be resolved, and whether resolving
     // them met a name written verbatim.

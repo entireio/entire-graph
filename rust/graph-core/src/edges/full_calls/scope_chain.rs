@@ -8,25 +8,62 @@ use crate::syntax::lexical::{self, Scopes};
 use crate::syntax::{same_name, same_path, spellings};
 use std::rc::Rc;
 
-impl Calls<'_> {
-    /// The lexical scopes of a file, parsed on first use and cached on this
-    /// source file's `Calls`. The cache lives only while that one file is
-    /// resolved: another source file that reaches the same partial part or
-    /// base type parses it again. `None` when the file cannot be parsed in
-    /// time: callers then withhold the import binding rather than guess, and
-    /// the parse failure is recorded.
-    pub(in crate::edges) fn lexical(&self, path: &str) -> Option<Rc<Scopes>> {
-        if let Some(found) = self.lexical.borrow().get(path) {
-            return found.clone();
+/// The lexical scopes of the C# files, shared by every source file's
+/// `Calls` of one snapshot so each C# file is parsed at most once in the
+/// relation phase, and the facts of all of them that a C# type-path lookup
+/// reads (see `receivers::csharp`), read from those scopes on first use.
+#[derive(Default)]
+pub(in crate::edges) struct CsharpTrees<'a> {
+    pub(in crate::edges) paths: Vec<&'a str>,
+    pub(in crate::edges) lexical: std::cell::RefCell<HashMap<String, Option<Rc<Scopes>>>>,
+    pub(in crate::edges) facts: std::cell::OnceCell<super::receivers::CsharpFacts>,
+}
+
+impl<'a> CsharpTrees<'a> {
+    pub(in crate::edges) fn new(inv: &'a Inventory) -> Self {
+        Self {
+            paths: inv
+                .files
+                .iter()
+                .filter(|f| f.language == "C#")
+                .map(|f| f.path.as_str())
+                .collect(),
+            ..Default::default()
         }
+    }
+}
+
+impl Calls<'_> {
+    /// The lexical scopes of a file, parsed on first use. Those of a C#
+    /// file are cached for the whole snapshot (`CsharpTrees`); the others
+    /// on this source file's `Calls` only, so another source file that
+    /// reaches the same Rust or Java file parses it again. `None` when the
+    /// file cannot be parsed in time: callers then withhold the import
+    /// binding rather than guess, and the parse failure is recorded.
+    pub(in crate::edges) fn lexical(&self, path: &str) -> Option<Rc<Scopes>> {
         let file = if path == self.source.path {
             Some(self.source)
         } else {
             self.modules.file(path)
         };
+        let cache = match file {
+            Some(f) if f.language == "C#" => &self.csharp_trees.lexical,
+            _ => &self.lexical,
+        };
+        if let Some(found) = cache.borrow().get(path) {
+            return found.clone();
+        }
         let scopes = file.and_then(|f| {
             let source = String::from_utf8_lossy(&f.content);
-            match lexical::scopes(f, &source, self.scope_timeout) {
+            #[cfg(test)]
+            parse_counter::count(path);
+            #[cfg(test)]
+            let starved = parse_counter::starved(path).then(|| (1, "1µs".to_owned()));
+            #[cfg(test)]
+            let budget = starved.as_ref().or(self.scope_timeout);
+            #[cfg(not(test))]
+            let budget = self.scope_timeout;
+            match lexical::scopes(f, &source, budget) {
                 Ok(scopes) => Some(Rc::new(scopes)),
                 Err(mut d) => {
                     d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls, Rust path calls through imports in this file, and Java static-import calls to its methods get no import-resolved edge, and C# calls through a nested type path such as Outer.Inner.Ping() get no edge".into();
@@ -38,9 +75,7 @@ impl Calls<'_> {
                 }
             }
         });
-        self.lexical
-            .borrow_mut()
-            .insert(path.to_owned(), scopes.clone());
+        cache.borrow_mut().insert(path.to_owned(), scopes.clone());
         scopes
     }
 
@@ -138,5 +173,36 @@ impl Calls<'_> {
         self.lexical(path).map_or(0, |scopes| {
             scopes.enclosing(at).filter(|c| c.module).count()
         })
+    }
+}
+
+/// Test-only count of the relation phase's lexical parses, by path, on the
+/// current thread, and the paths whose lexical parse gets a budget of one
+/// microsecond, so a large file times out.
+#[cfg(test)]
+pub(in crate::edges) mod parse_counter {
+    use std::cell::RefCell;
+    use std::collections::{HashMap, HashSet};
+
+    thread_local! {
+        static PARSES: RefCell<HashMap<String, usize>> = RefCell::default();
+        static STARVED: RefCell<HashSet<String>> = RefCell::default();
+    }
+
+    pub(in crate::edges) fn starve(paths: &[&str]) {
+        STARVED.with(|s| *s.borrow_mut() = paths.iter().map(|p| (*p).to_owned()).collect());
+    }
+
+    pub(in crate::edges) fn starved(path: &str) -> bool {
+        STARVED.with(|s| s.borrow().contains(path))
+    }
+
+    pub(in crate::edges) fn count(path: &str) {
+        PARSES.with(|p| *p.borrow_mut().entry(path.to_owned()).or_default() += 1);
+    }
+
+    /// The counts since the last call, which resets them.
+    pub(in crate::edges) fn take() -> HashMap<String, usize> {
+        PARSES.with(|p| std::mem::take(&mut *p.borrow_mut()))
     }
 }

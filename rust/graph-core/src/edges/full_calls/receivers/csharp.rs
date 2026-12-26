@@ -20,10 +20,18 @@
 //! ambiguous; the implicit parents of a dotted declaration come before the
 //! next declaration out. A value, a tie, a name no step finds, or a level
 //! the engine cannot read whole (the compilation unit when some file holds
-//! a `global using`, a `using static` target named like a repository type
-//! but not one, a directive under `#if`, with a syntax error or with a
-//! target that is no plain path): no edge. The namespace declarations and
-//! their `using` directives are read from the syntax tree.
+//! a `global using` or cannot be parsed, a `using static` target named like
+//! a repository type but not one, a directive under `#if`, with a syntax
+//! error or with a target that is no plain path): no edge. A `using` target
+//! is rooted at the first namespace, from its own outward, where its first
+//! segment names a namespace or a type; one that names no declared namespace
+//! or type there, such as a nested type inherited from a base, is not
+//! followed. The namespace declarations and their `using` directives of
+//! every C# file are read from the syntax tree, once, by the relation
+//! phase's lexical scopes (`CsharpTrees`, `CsharpFacts`); the directive
+//! scanner of `type_imports` still builds the type paths of the symbols,
+//! and a file whose tree declares other namespaces than it read is one
+//! whose types the lookup is not sure of.
 //!
 //! A base in a base list is looked up the same way from where it is
 //! written, outside its own type's body and finding types only. It counts
@@ -132,6 +140,27 @@ pub(super) struct Caller {
     file: String,
 }
 
+/// What every C# file's syntax tree tells a type-path lookup, read once
+/// from the lexical scopes of the relation phase (`CsharpTrees`).
+#[derive(Default)]
+pub(in crate::edges) struct CsharpFacts {
+    // Every namespace a C# file declares, with its parents, and the
+    // namespaces of the F# files.
+    namespaces: HashSet<String>,
+    // Whether a file holds a `global using` directive, or cannot be read
+    // and so may hold one; and whether such a directive spells a name
+    // verbatim.
+    global_usings: bool,
+    global_verbatim: bool,
+    // The namespaces declared with a verbatim segment, with their parents.
+    verbatim_namespaces: HashSet<String>,
+    // The files whose type paths may lack their namespace: one that cannot
+    // be read, holds a level that cannot be read whole, declares a
+    // namespace with a verbatim segment, or declares namespaces other than
+    // the ones the type paths were built from.
+    uncertain_files: HashSet<String>,
+}
+
 impl<'a> Calls<'a> {
     /// The type path whose last segment starts at file byte `at` and
     /// receives a call in `from`; None for a chain that is not one.
@@ -169,11 +198,8 @@ impl<'a> Calls<'a> {
         chain: &ReceiverChain,
         path: &str,
     ) -> bool {
-        self.csharp_verbatim.set(
-            chain.verbatim
-                || scopes.verbatim_usings()
-                || self.type_imports.csharp_global_verbatim(),
-        );
+        self.csharp_verbatim
+            .set(chain.verbatim || scopes.verbatim_usings() || self.csharp_facts().global_verbatim);
         let found = self.csharp_chain(from, scopes, at, chain);
         let verbatim = self.csharp_verbatim.replace(false);
         !verbatim && found.is_some_and(|found| same_path(&found, path))
@@ -393,10 +419,59 @@ impl<'a> Calls<'a> {
     // Whether some file declares the namespace `path`; one declared with a
     // verbatim segment trips the verbatim guard.
     fn csharp_namespace(&self, path: &str) -> bool {
-        if self.type_imports.csharp_verbatim_namespace(path) {
+        let facts = self.csharp_facts();
+        if facts.verbatim_namespaces.contains(path) {
             self.csharp_verbatim.set(true);
         }
-        self.type_imports.csharp_namespace(path)
+        facts.namespaces.contains(path)
+    }
+
+    // The facts of every C# file's tree, read on the first lookup from the
+    // lexical scopes, which each later lookup reuses: no file is parsed for
+    // them alone. A file that cannot be parsed is recorded by `lexical`.
+    fn csharp_facts(&self) -> &'a CsharpFacts {
+        let trees = self.csharp_trees;
+        if let Some(facts) = trees.facts.get() {
+            return facts;
+        }
+        let mut facts = CsharpFacts {
+            namespaces: self.type_imports.fsharp_namespaces().clone(),
+            ..Default::default()
+        };
+        for &path in &trees.paths {
+            let Some(scopes) = self.lexical(path) else {
+                facts.global_usings = true;
+                facts.uncertain_files.insert(path.to_owned());
+                continue;
+            };
+            let levels = scopes.usings();
+            let declared: HashSet<&str> = levels
+                .iter()
+                .map(|l| l.namespace.as_str())
+                .filter(|n| !n.is_empty())
+                .collect();
+            if declared != self.type_imports.csharp_path_namespaces(path) {
+                facts.uncertain_files.insert(path.to_owned());
+            }
+            for level in levels {
+                for directive in level.directives.iter().filter(|d| d.global) {
+                    facts.global_usings = true;
+                    facts.global_verbatim |= directive.verbatim;
+                }
+                if level.verbatim_namespace || level.unreadable {
+                    facts.uncertain_files.insert(path.to_owned());
+                }
+                let mut namespace = level.namespace.as_str();
+                while !namespace.is_empty() {
+                    facts.namespaces.insert(namespace.to_owned());
+                    if level.verbatim_namespace {
+                        facts.verbatim_namespaces.insert(namespace.to_owned());
+                    }
+                    namespace = parent_namespace(namespace);
+                }
+            }
+        }
+        trees.facts.get_or_init(|| facts)
     }
 
     // The level `level` as a lookup of `name` reads it (see `Level`).
@@ -414,7 +489,7 @@ impl<'a> Calls<'a> {
         // compilation unit, may answer, as C# reads it, is one the engine
         // does not follow: None.
         let resolve = |target: &str, absolute: bool, types: bool| {
-            let found = self.csharp_relative(&level.namespace, target, absolute, types);
+            let found = self.csharp_relative(&level.namespace, target, absolute, types)?;
             if absolute || found != target {
                 return Some(found);
             }
@@ -425,14 +500,18 @@ impl<'a> Calls<'a> {
                     .any(|d| match (&d.kind, d.target.as_deref()) {
                         (UsingKind::Alias(alias), _) => same_name(alias, first),
                         (UsingKind::Open, Some(t)) => {
-                            let opened = self.csharp_relative(&o.namespace, t, d.absolute, false);
+                            let Some(opened) =
+                                self.csharp_relative(&o.namespace, t, d.absolute, false)
+                            else {
+                                return true;
+                            };
                             let path = format!("{opened}.{first}");
                             self.csharp_namespace(&path) || self.type_imports.csharp_type(&path)
                         }
                         (UsingKind::Open, None) => true,
                         (UsingKind::Static, _) => types,
                     })
-            }) || !outer.is_empty() && self.type_imports.csharp_global_usings();
+            }) || !outer.is_empty() && self.csharp_facts().global_usings;
             (!answered).then_some(found)
         };
         for directive in &level.directives {
@@ -466,23 +545,30 @@ impl<'a> Calls<'a> {
 
     // A using target looked up from `namespace` outward before it is taken
     // as written: one a directive opens names a namespace, any other
-    // (`types`) a namespace or a type.
+    // (`types`) a namespace or a type. The first level where its first
+    // segment names a namespace or a type roots it; when the whole target
+    // is no declared namespace or type there, such as a nested type
+    // inherited from a base, the engine does not follow it: None.
     fn csharp_relative(
         &self,
         namespace: &str,
         target: &str,
         absolute: bool,
         types: bool,
-    ) -> String {
+    ) -> Option<String> {
+        let first = target.split('.').next().unwrap_or(target);
         let mut namespace = namespace;
         while !absolute && !namespace.is_empty() {
-            let path = format!("{namespace}.{target}");
-            if self.csharp_namespace(&path) || types && self.type_imports.csharp_type(&path) {
-                return path;
+            let root = format!("{namespace}.{first}");
+            if self.csharp_namespace(&root) || self.type_imports.csharp_type(&root) {
+                let path = format!("{namespace}.{target}");
+                return (self.csharp_namespace(&path)
+                    || types && self.type_imports.csharp_type(&path))
+                .then_some(path);
             }
             namespace = parent_namespace(namespace);
         }
-        target.to_owned()
+        Some(target.to_owned())
     }
 
     // What `name`, with `arity` type arguments, names at file byte `at` of
@@ -557,7 +643,7 @@ impl<'a> Calls<'a> {
             }
             // The compilation unit also holds every file's `global using`
             // directives, which are not read here.
-            if level.namespace.is_empty() && self.type_imports.csharp_global_usings() {
+            if level.namespace.is_empty() && self.csharp_facts().global_usings {
                 return Found::Unknown;
             }
             // A static import whose target is named like a repository type
@@ -680,7 +766,10 @@ impl<'a> Calls<'a> {
             .collect();
         if found.iter().any(|s| {
             s.name.starts_with('@')
-                || self.type_imports.csharp_verbatim_file(&s.file_path)
+                || self
+                    .csharp_facts()
+                    .uncertain_files
+                    .contains(s.file_path.as_str())
                 || self
                     .type_imports
                     .type_path(&s.id)
@@ -994,6 +1083,13 @@ mod tests {
     // Every CALLS edge as (caller qualified name, callee file and qualified
     // name, resolution), so same-named nested types in two files stay apart.
     fn relations(sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
+        let (edges, failures) = resolved(sources);
+        assert!(failures.is_empty(), "{failures:?}");
+        edges
+    }
+
+    // The edges of `relations` and the relation phase's diagnostics.
+    fn resolved(sources: &[(&str, &str)]) -> (Vec<(String, String, String)>, Vec<Diagnostic>) {
         let files = sources
             .iter()
             .map(|&(path, text)| File {
@@ -1023,16 +1119,21 @@ mod tests {
             })
             .collect();
         let mut edges = Vec::new();
-        crate::edges::resolve(&inv, &mut |r| {
-            if r.kind == "CALLS" {
-                let (_, from) = &symbols[&r.from_id];
-                let (file, to) = &symbols[&r.to_id];
-                edges.push((from.clone(), format!("{file}:{to}"), r.resolution.clone()));
-            }
-        });
+        let failures = crate::edges::resolve_masked(
+            &inv,
+            &mut |r| {
+                if r.kind == "CALLS" {
+                    let (_, from) = &symbols[&r.from_id];
+                    let (file, to) = &symbols[&r.to_id];
+                    edges.push((from.clone(), format!("{file}:{to}"), r.resolution.clone()));
+                }
+            },
+            &HashMap::new(),
+            &HashSet::new(),
+        );
         edges.sort();
         edges.dedup();
-        edges
+        (edges, failures)
     }
 
     fn calls(sources: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -2567,5 +2668,138 @@ mod tests {
             ),
         ]);
         assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn an_alias_through_an_inherited_nested_type_gives_no_edge() {
+        // In namespace N, `Outer` of `using A = Outer.Inner;` is N.Outer,
+        // whose `Inner` it inherits from Base: never the global
+        // Outer.Inner, which the engine would otherwise take as written.
+        let base = "namespace N { public class Base { public class Inner { \
+                    public class Leaf { public static void Ping() {} } } } \
+                    public class Outer : Base {} }";
+        let global = "public class Outer { public class Inner { \
+                      public class Leaf { public static void Ping() {} } } }";
+        let caller =
+            "namespace N { using A = Outer.Inner; class Caller { void M() { A.Leaf.Ping(); } } }";
+        let edges = calls(&[
+            ("Base.cs", base),
+            ("Global.cs", global),
+            ("Caller.cs", caller),
+        ]);
+        assert!(targets(&edges, "Caller.M").is_empty(), "{edges:?}");
+        // A directly declared N.Outer.Inner is the alias's target.
+        let own = "namespace N { public class Outer { public class Inner { \
+                   public class Leaf { public static void Ping() {} } } } }";
+        let edges = calls(&[
+            ("Own.cs", own),
+            ("Global.cs", global),
+            ("Caller.cs", caller),
+        ]);
+        assert_eq!(
+            targets(&edges, "Caller.M"),
+            ["Own.cs:Leaf.Ping"],
+            "{edges:?}"
+        );
+        // So is the global one where no N.Outer roots the target.
+        let edges = calls(&[("Global.cs", global), ("Caller.cs", caller)]);
+        assert_eq!(
+            targets(&edges, "Caller.M"),
+            ["Global.cs:Leaf.Ping"],
+            "{edges:?}"
+        );
+    }
+
+    #[test]
+    fn each_file_is_parsed_once_for_its_namespaces_and_directives() {
+        // The namespaces and `using` directives come from the relation
+        // phase's lexical scopes, shared by every source file: each C# file
+        // is parsed for them once, however many files look through it.
+        use crate::edges::full_calls::parse_counter;
+        let sources = [
+            (
+                "Ns/Outer.cs",
+                "namespace Ns { public class Outer { public class Inner { \
+                 public static void Ping() {} } } }",
+            ),
+            (
+                "A.cs",
+                "using Ns; namespace App { class A : B { void M() { Outer.Inner.Ping(); } } }",
+            ),
+            (
+                "B.cs",
+                "using Ns; namespace App { class B { void N() { Outer.Inner.Ping(); } } }",
+            ),
+            (
+                "C.cs",
+                "namespace App { class C : B { void K() { Ns.Outer.Inner.Ping(); } } }",
+            ),
+            (
+                "G.cs",
+                "namespace Other { class G { void P() { System.Console.WriteLine(); } } }",
+            ),
+        ];
+        parse_counter::take();
+        let edges = calls(&sources);
+        let parses = parse_counter::take();
+        for from in ["A.M", "B.N", "C.K"] {
+            assert_eq!(
+                targets(&edges, from),
+                ["Ns/Outer.cs:Inner.Ping"],
+                "{edges:?}"
+            );
+        }
+        for (path, _) in sources {
+            assert_eq!(parses.get(path), Some(&1), "{path}: {parses:?}");
+        }
+        assert_eq!(parses.len(), sources.len(), "{parses:?}");
+    }
+
+    #[test]
+    fn a_file_whose_directives_cannot_be_read_is_reported_and_unsettles_lookups() {
+        use crate::edges::full_calls::parse_counter;
+        // Enough declarations that a parse budget of a microsecond runs out.
+        let padding: String = (0..200)
+            .map(|i| format!("class Pad{i} {{ void M() {{ int x = {i}; }} }}\n"))
+            .collect();
+        let foo = format!(
+            "namespace Y {{ public class Foo {{ public class Inner {{ \
+             public static void Ping() {{}} }} }} }}\n{padding}"
+        );
+        let sources = [
+            ("G.cs", padding.as_str()),
+            ("Y.cs", foo.as_str()),
+            (
+                "C.cs",
+                "using Y; namespace Q { class C { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ];
+        let run = |starved: &[&str]| {
+            parse_counter::starve(starved);
+            let out = resolved(&sources);
+            parse_counter::starve(&[]);
+            let edges: Vec<_> = out.0.into_iter().map(|(f, t, _)| (f, t)).collect();
+            let failed: Vec<_> = out
+                .1
+                .iter()
+                .map(|d| (d.file_path.clone(), d.code.clone()))
+                .collect();
+            (edges, failed)
+        };
+        let (edges, failed) = run(&[]);
+        assert_eq!(targets(&edges, "C.M"), ["Y.cs:Inner.Ping"], "{edges:?}");
+        assert!(failed.is_empty(), "{failed:?}");
+        // G.cs may hold a `global using` that answers Foo in the
+        // compilation unit; Y.cs may declare Foo in another namespace than
+        // its type path says. Each is reported, and the lookup gives no edge.
+        for file in ["G.cs", "Y.cs"] {
+            let (edges, failed) = run(&[file]);
+            assert!(targets(&edges, "C.M").is_empty(), "{file}: {edges:?}");
+            assert_eq!(
+                failed,
+                [(file.to_owned(), "E_PARSE_TIMEOUT".to_owned())],
+                "{file}"
+            );
+        }
     }
 }

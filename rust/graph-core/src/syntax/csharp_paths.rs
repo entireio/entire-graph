@@ -226,16 +226,6 @@ pub(crate) fn using_levels(root: Node, src: &str) -> Vec<UsingLevel> {
     levels
 }
 
-/// The `using_levels` of a C# file, parsed within `budget`.
-pub(crate) fn file_using_levels(
-    file: &File,
-    budget: Option<&(u64, String)>,
-) -> Result<Vec<UsingLevel>, Diagnostic> {
-    let source = String::from_utf8_lossy(&file.content);
-    let tree = receiver_tree(file, &source, budget)?;
-    Ok(using_levels(unsafe { ts_tree_root_node(tree.0) }, &source))
-}
-
 // The directives and namespace declarations among `body`'s children, into
 // the level at `index` and new levels after it.
 fn read_level(body: Node, src: &str, mut index: usize, levels: &mut Vec<UsingLevel>) {
@@ -472,9 +462,10 @@ mod tests {
             content: src.as_bytes().to_vec(),
             ..Default::default()
         };
-        file_using_levels(&file, None)
+        lexical::scopes(&file, src, None)
             .unwrap()
-            .into_iter()
+            .usings()
+            .iter()
             .map(|level| {
                 let directives = level
                     .directives
@@ -496,7 +487,7 @@ mod tests {
                     })
                     .collect();
                 (
-                    level.namespace,
+                    level.namespace.clone(),
                     directives,
                     level.verbatim_namespace,
                     level.unreadable,

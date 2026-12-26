@@ -1,5 +1,6 @@
 use super::*;
 mod csharp;
+pub(in crate::edges) use csharp::CsharpFacts;
 mod declared;
 #[cfg(test)]
 mod js_property_tests;

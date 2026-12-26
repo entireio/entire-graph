@@ -217,6 +217,12 @@ impl Scopes {
             .filter(move |l| l.span.contains(&at))
     }
 
+    /// C#: the namespace declarations and the compilation unit with their
+    /// `using` directives, outermost first.
+    pub(crate) fn usings(&self) -> &[UsingLevel] {
+        &self.usings
+    }
+
     /// C#: whether a `using` directive or a namespace name of the file
     /// spells a name verbatim.
     pub(crate) fn verbatim_usings(&self) -> bool {
