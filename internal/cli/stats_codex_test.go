@@ -262,6 +262,7 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query x ;;", nil},
 		{"true\r\nentire graph query --query x", nil},
 		{"cd sub\r\nentire graph query --query x", nil},
+		{"cd \\\n/tmp/x; entire graph query --query x", nil},
 		{"entire graph query x | egrep bar", nil},
 		{"cd 0</dev/null\nentire graph query --repo . x", nil},
 		{"entire graph query --query x 0</dev/null", nil},

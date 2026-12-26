@@ -258,7 +258,10 @@ func simpleStage(n *sitter.Node, src []byte) (ShellStage, bool) {
 		if c.Type() == "redirected_statement" {
 			c = c.ChildByFieldName("body")
 		}
-		if c == nil || c.Type() != "command" || !plainWords(statement, src) || leadingRedirect(c) {
+		// A command across lines, by a continuation or a quoted newline, may
+		// be read differently by the text classifiers and the root logic.
+		if c == nil || c.Type() != "command" || !plainWords(statement, src) || leadingRedirect(c) ||
+			strings.ContainsRune(c.Content(src), '\n') {
 			return ShellStage{}, false
 		}
 		stages = append(stages, shellStage(c, src))
