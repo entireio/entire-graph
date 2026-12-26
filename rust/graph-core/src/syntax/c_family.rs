@@ -160,7 +160,7 @@ fn conversion(n: Node, src: &[u8]) -> String {
 
 // Walk the declarator chain toward the identifier. The innermost binding
 // distinguishes (*callback)(int), a data member, from (*make())(int), a method.
-fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(String, bool)> {
+pub(super) fn binding(mut n: Node, src: &[u8], definition: bool) -> Option<(String, bool)> {
     let root = n;
     let mut callable = false;
     for _ in 0..LIMIT {

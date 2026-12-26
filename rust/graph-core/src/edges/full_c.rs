@@ -295,7 +295,7 @@ impl<'a> Resolver<'a> {
                 let member = if !qualified
                     && !call.construction
                     && !sites.using.iter().any(|u| {
-                        !u.open
+                        matches!(u.kind, namespaces::UsingKind::Declaration)
                             && u.block_start.is_some()
                             && u.span.contains(&call.at)
                             && u.path.rsplit('.').next() == Some(name)

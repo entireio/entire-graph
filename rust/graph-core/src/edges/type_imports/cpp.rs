@@ -2,12 +2,14 @@
 //! declarations. A constrained name never falls through to proximity.
 use super::{structure, Choice, File, HashMap, HashSet, Symbol};
 use crate::syntax::namespaces;
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 #[derive(Default)]
 pub(in crate::edges) struct Files<'a> {
     by_path: HashMap<&'a str, Unit<'a>>,
-    namespaces: HashSet<&'a str>,
+    namespaces: HashMap<&'a str, Vec<&'a Symbol>>,
+    types: HashSet<&'a str>,
     files: &'a [File],
     paths: Arc<structure::Index>,
 }
@@ -19,12 +21,16 @@ struct Unit<'a> {
 
 impl<'a> Files<'a> {
     pub(super) fn insert(&mut self, file: &'a File) {
-        self.namespaces.extend(
-            file.symbols
-                .iter()
-                .filter(|s| s.kind == "namespace")
-                .map(|s| s.qualified_name.as_str()),
-        );
+        for symbol in &file.symbols {
+            if symbol.kind == "namespace" {
+                self.namespaces
+                    .entry(&symbol.qualified_name)
+                    .or_default()
+                    .push(symbol);
+            } else if super::is_type(symbol) {
+                self.types.insert(&symbol.qualified_name);
+            }
+        }
         self.by_path.insert(
             &file.path,
             Unit {
@@ -46,23 +52,6 @@ impl<'a> Files<'a> {
     fn header(&self, file: &File, include: &namespaces::Include) -> Option<&'a File> {
         let index = self.paths.import(&file.path, &include.path)?;
         self.files.get(index).filter(|f| f.language == "C++")
-    }
-
-    // Resolve the namespace itself before looking for a member. A nearer
-    // namespace without that member must not open an outer namesake.
-    fn opened(&self, using: &namespaces::Using) -> Option<&'a str> {
-        if let Some(absolute) = using.path.strip_prefix('.') {
-            return self.namespaces.get(absolute).copied();
-        }
-        let mut scope = using.owner.as_str();
-        while !scope.is_empty() {
-            let path = format!("{scope}.{}", using.path);
-            if let Some(&target) = self.namespaces.get(path.as_str()) {
-                return Some(target);
-            }
-            scope = parent(scope);
-        }
-        self.namespaces.get(using.path.as_str()).copied()
     }
 
     // Expand parsed includes in source order. An import can name an earlier
@@ -140,135 +129,241 @@ fn encloses(outer: &str, inner: &str) -> bool {
             .is_some_and(|tail| tail.starts_with('.'))
 }
 
-// At a single lookup level, repeated paths to the same declaration are
-// harmless. Distinct declarations leave the reference ambiguous.
-fn combine<'a>(a: Choice<'a>, b: Choice<'a>) -> Choice<'a> {
-    match (a, b) {
-        (Choice::Bound(x), Choice::Bound(y)) if x.id == y.id => Choice::Bound(x),
-        _ => Choice::Blocked,
+// An alias or imported name binds at its own declaration. A directive binds
+// the nominated namespace there, but searches its members at the use site.
+#[derive(Clone, Copy)]
+enum Target<'n, 's> {
+    Scope(&'n str),
+    Symbol(&'s Symbol),
+    Blocked,
+}
+
+impl Target<'_, '_> {
+    fn combine(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Scope(a), Self::Scope(b)) if a == b => self,
+            (Self::Symbol(a), Self::Symbol(b)) if a.id == b.id => self,
+            _ => Self::Blocked,
+        }
     }
 }
 
-// A using-declaration introduces a name, not another symbol. Bind it at
-// its declaration point, so later imports cannot change an earlier target.
-// Only consider suffixes of the requested spelling: for Box::read, a
-// using-declaration for Box must carry ::read through every hop.
 #[derive(Default)]
-struct Bindings<'a>(HashMap<String, Choice<'a>>);
-
-impl<'a> Bindings<'a> {
-    fn get(&self, name: &str) -> Option<Choice<'a>> {
-        self.0.get(name).map(|choice| match choice {
-            Choice::Bound(s) => Choice::Bound(s),
-            _ => Choice::Blocked,
-        })
-    }
-
-    fn collect(
-        imports: &[namespaces::Using],
-        name: &str,
-        candidates: impl Iterator<Item = &'a Symbol> + Clone,
-    ) -> Self {
-        let mut bindings = Self::default();
-        for u in imports {
-            if u.open || u.block_start.is_some() {
-                continue;
-            }
-            let Some(member) = u.path.rsplit('.').next() else {
-                continue;
-            };
-            let mut suffix = name;
-            loop {
-                let (first, rest) = suffix.split_once('.').unwrap_or((suffix, ""));
-                if first == member {
-                    let path = format!("{}{}", u.path, &suffix[first.len()..]);
-                    let mut choice = relative(&u.owner, &path, candidates.clone(), None, &bindings)
-                        .unwrap_or(Choice::Blocked);
-                    let key = qualified(&u.owner, suffix);
-                    if let Some(previous) = bindings.0.remove(&key) {
-                        choice = combine(previous, choice);
-                    }
-                    bindings.0.insert(key, choice);
-                }
-                if rest.is_empty() {
-                    break;
-                }
-                suffix = rest;
-            }
-        }
-        bindings
-    }
+struct Bindings<'n, 's> {
+    names: HashMap<&'n str, Target<'n, 's>>,
+    directives: Vec<&'n str>,
 }
 
-fn qualified(owner: &str, name: &str) -> String {
-    if owner.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{owner}.{name}")
-    }
+struct Lookup<'n, 's, I> {
+    files: &'n Files<'n>,
+    file: &'n str,
+    forwards: &'n HashMap<String, usize>,
+    at: usize,
+    candidates: I,
+    namespaces: HashMap<&'n str, Bindings<'n, 's>>,
+    blocks: BTreeMap<usize, Bindings<'n, 's>>,
 }
 
-fn relative<'a>(
-    mut scope: &str,
-    path: &str,
-    candidates: impl Iterator<Item = &'a Symbol> + Clone,
-    stop_before: Option<&str>,
-    bindings: &Bindings<'a>,
-) -> Option<Choice<'a>> {
-    let absolute = path.starts_with('.');
-    loop {
-        if Some(scope) == stop_before {
-            return None;
-        }
-        let qualified;
-        let lookup = if absolute || scope.is_empty() {
-            path.trim_start_matches('.')
-        } else {
-            qualified = format!("{scope}.{path}");
-            &qualified
+impl<'n, 's, I: Iterator<Item = &'s Symbol> + Clone> Lookup<'n, 's, I> {
+    fn bind(&mut self, u: &'n namespaces::Using, spelling: &str) {
+        use namespaces::UsingKind::*;
+        let (name, qualifier) = match &u.kind {
+            Alias(alias) => (alias.as_str(), true),
+            Directive => ("", true),
+            Declaration => {
+                // Only the requested leaf and its qualifiers can contribute.
+                let member = u.path.rsplit('.').next().unwrap_or_default();
+                if !spelling.split('.').any(|part| part == member) {
+                    return;
+                }
+                (member, spelling.rsplit('.').next() != Some(member))
+            }
         };
-        let imported = bindings.get(lookup);
-        let mut found = candidates.clone().filter(|s| {
-            s.qualified_name == lookup
-                || s.cpp.as_ref().is_some_and(|m| {
-                    (super::is_type(s) || s.kind == "function")
-                        && m.owners.iter().any(|owner| {
-                            super::super::full_c::path_matches(owner, &lookup.replace('.', "::"))
-                        })
-                })
-        });
-        if let Some(first) = found.next() {
-            let Some(second) = found.next() else {
-                return Some(match imported {
-                    Some(other) => combine(Choice::Bound(first), other),
-                    None => Choice::Bound(first),
-                });
-            };
-            // A forward declaration and a definition can be in separate
-            // files. Accept exactly one definition of the same class or
-            // the implementation of the declared member.
-            let all = [first, second].into_iter().chain(found);
-            let mut defs = all.clone().filter(|s| !s.bodyless);
-            let (Some(def), None) = (defs.next(), defs.next()) else {
-                return Some(Choice::Blocked);
-            };
-            let same = all.filter(|s| s.bodyless).all(|decl| {
-                matches!(decl.kind.as_str(), "class" | "struct")
-                    && matches!(def.kind.as_str(), "class" | "struct")
-                    && decl.qualified_name == def.qualified_name
-                    || super::super::full_c::definition(decl, &[def]).is_some()
-            });
-            return Some(match (same, imported) {
-                (true, Some(other)) => combine(Choice::Bound(def), other),
-                (true, None) => Choice::Bound(def),
-                _ => Choice::Blocked,
-            });
+        let mut target = self
+            .resolve(&u.owner, &u.path, qualifier)
+            .unwrap_or(Target::Blocked);
+        if !matches!(u.kind, Declaration)
+            && !matches!(target, Target::Scope(path) if self.files.namespaces.contains_key(path))
+        {
+            target = Target::Blocked;
         }
-        if imported.is_some() || absolute || scope.is_empty() {
-            return imported;
+        let bindings = if let Some(start) = u.block_start {
+            self.blocks.entry(start).or_default()
+        } else {
+            self.namespaces.entry(&u.owner).or_default()
+        };
+        if matches!(u.kind, Directive) {
+            if let Target::Scope(path) = target {
+                bindings.directives.push(path);
+            }
+        } else {
+            bindings
+                .names
+                .entry(name)
+                .and_modify(|old| *old = old.combine(target))
+                .or_insert(target);
         }
-        scope = parent(scope);
     }
+
+    // Select each qualifier before examining its members. A nearer alias or
+    // namespace without the member cannot expose an outer namesake.
+    fn resolve(&self, scope: &str, path: &str, qualifier: bool) -> Option<Target<'n, 's>> {
+        let mut owner = path.starts_with('.').then_some("");
+        let mut parts = path.trim_start_matches('.').split('.').peekable();
+        while let Some(part) = parts.next() {
+            let last = parts.peek().is_none();
+            let prefix = !last || qualifier;
+            let found = match owner {
+                Some(ns) => self.qualified(ns, part, prefix),
+                None => self.unqualified(scope, part, prefix),
+            }?;
+            if last {
+                return Some(found);
+            }
+            let Target::Scope(ns) = found else {
+                return Some(Target::Blocked);
+            };
+            owner = Some(ns);
+        }
+        None
+    }
+
+    fn direct(&self, owner: &str, name: &str, prefix: bool) -> Option<Target<'n, 's>> {
+        // The explicit bindings visible in this translation unit have
+        // already been combined. An unrelated file's global namesake must
+        // not compete with an import from a resolved header.
+        if let Some(hit) = self.namespaces.get(owner).and_then(|s| s.names.get(name)) {
+            return Some(*hit);
+        }
+        let path = if owner.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{owner}.{name}")
+        };
+        let visible =
+            |s: &Symbol| s.file_path.as_str() != self.file || s.source_start_byte <= self.at;
+        if prefix {
+            self.files
+                .namespaces
+                .get_key_value(path.as_str())
+                .filter(|(_, blocks)| blocks.iter().any(|s| visible(s)))
+                .map(|(&name, _)| name)
+                .or_else(|| self.files.types.get(path.as_str()).copied())
+                .map(Target::Scope)
+        } else {
+            declaration(&path, self.candidates.clone()).filter(|target| {
+                // A member added in a later reopening must not hide a
+                // visible declaration reached through another directive.
+                !matches!(target, Target::Symbol(s) if !visible(s)
+                    && self.files.namespaces.contains_key(owner)
+                    && !self.forwards.get(&path).is_some_and(|&at| at <= self.at))
+            })
+        }
+    }
+
+    fn directives(&self, owner: &str) -> &[&'n str] {
+        self.namespaces.get(owner).map_or(&[], |s| &s.directives)
+    }
+
+    // Qualified lookup stops on each path at the first declaring namespace.
+    fn qualified(&self, owner: &str, name: &str, prefix: bool) -> Option<Target<'n, 's>> {
+        if let Some(hit) = self.direct(owner, name, prefix) {
+            return Some(hit);
+        }
+        let mut pending = self.directives(owner).to_vec();
+        let mut seen = HashSet::new();
+        let mut found = None;
+        while let Some(ns) = pending.pop() {
+            if !seen.insert(ns) {
+                continue;
+            }
+            if let Some(hit) = self.direct(ns, name, prefix) {
+                found = Some(found.map_or(hit, |old| hit.combine(old)));
+            } else {
+                pending.extend(self.directives(ns));
+            }
+        }
+        found
+    }
+
+    // An unqualified directive contributes at the nearest namespace enclosing
+    // both sides. Its transitive nominees are visible from the same use site,
+    // each at its own common ancestor. Visit the innermost directives first.
+    fn unqualified(&self, mut scope: &str, name: &str, prefix: bool) -> Option<Target<'n, 's>> {
+        let mut pending = Vec::new();
+        for block in self.blocks.values().rev() {
+            if let Some(hit) = block.names.get(name) {
+                return Some(*hit);
+            }
+            pending.extend_from_slice(&block.directives);
+        }
+        let mut seen = HashSet::new();
+        let mut nominated = HashMap::new();
+        loop {
+            pending.extend_from_slice(self.directives(scope));
+            while let Some(ns) = pending.pop() {
+                if !seen.insert(ns) {
+                    continue;
+                }
+                pending.extend_from_slice(self.directives(ns));
+                if let Some(hit) = self.direct(ns, name, prefix) {
+                    let mut common = scope;
+                    while !encloses(common, ns) {
+                        common = parent(common);
+                    }
+                    nominated
+                        .entry(common)
+                        .and_modify(|old| *old = hit.combine(*old))
+                        .or_insert(hit);
+                }
+            }
+            let indirect = nominated.remove(scope);
+            if let Some(direct) = self.direct(scope, name, prefix) {
+                return Some(indirect.map_or(direct, |other| direct.combine(other)));
+            }
+            if indirect.is_some() || scope.is_empty() {
+                return indirect;
+            }
+            scope = parent(scope);
+        }
+    }
+}
+
+fn declaration<'n, 's>(
+    lookup: &str,
+    candidates: impl Iterator<Item = &'s Symbol> + Clone,
+) -> Option<Target<'n, 's>> {
+    let mut found = candidates.filter(|s| {
+        s.qualified_name == lookup
+            || s.cpp.as_ref().is_some_and(|m| {
+                (super::is_type(s) || s.kind == "function")
+                    && m.owners.iter().any(|owner| {
+                        super::super::full_c::path_matches(owner, &lookup.replace('.', "::"))
+                    })
+            })
+    });
+    let first = found.next()?;
+    let Some(second) = found.next() else {
+        return Some(Target::Symbol(first));
+    };
+    // A forward declaration and a definition can be in separate files.
+    // Accept exactly one definition of the same class or declared member.
+    let all = [first, second].into_iter().chain(found);
+    let mut defs = all.clone().filter(|s| !s.bodyless);
+    let (Some(def), None) = (defs.next(), defs.next()) else {
+        return Some(Target::Blocked);
+    };
+    let same = all.filter(|s| s.bodyless).all(|decl| {
+        matches!(decl.kind.as_str(), "class" | "struct")
+            && matches!(def.kind.as_str(), "class" | "struct")
+            && decl.qualified_name == def.qualified_name
+            || super::super::full_c::definition(decl, &[def]).is_some()
+    });
+    Some(if same {
+        Target::Symbol(def)
+    } else {
+        Target::Blocked
+    })
 }
 
 // A class-local alias in an unnamespaced file has a short compound ID.
@@ -309,9 +404,9 @@ pub(in crate::edges) fn choose<'a>(
     candidates: impl Iterator<Item = &'a Symbol> + Clone,
 ) -> Choice<'a> {
     use Choice::*;
-    if namespaces::sites(file).is_none() {
+    let Some(sites) = namespaces::sites(file) else {
         return Blocked;
-    }
+    };
     let normalized;
     let name = if spelling.contains("::") {
         normalized = spelling.replace("::", ".");
@@ -351,79 +446,36 @@ pub(in crate::edges) fn choose<'a>(
     };
     let imports = files.imports(file);
     let visible = &imports[..imports.partition_point(|u| u.span.start <= at)];
-    let bindings = Bindings::collect(visible, name, candidates.clone());
-    let using = visible
-        .iter()
-        .filter(|u| u.span.contains(&at) || u.block_start.is_none() && encloses(&u.owner, scope));
-    let root = name.split_once('.').map_or(name, |(first, _)| first);
-    let mut nearest = None;
-    let mut best = (None, 0, false);
-    for u in using.filter(|_| !root.is_empty()) {
-        let (block, owner, choice) = if u.open {
-            // A using-directive contributes names at the nearest namespace
-            // enclosing both the directive and the nominated namespace.
-            let Some(target) = files.opened(u) else {
-                continue;
-            };
-            let mut owner = u.owner.as_str();
-            while !encloses(owner, target) {
-                owner = parent(owner);
-            }
-            let path = format!("{target}.{name}");
-            let Some(choice) = relative("", &path, candidates.clone(), None, &bindings) else {
-                continue;
-            };
-            (None, owner, choice)
-        } else {
-            if u.path.rsplit('.').next() != Some(root) {
-                continue;
-            }
-            let choice = if u.block_start.is_some() {
-                let path = format!("{}{}", u.path, &name[root.len()..]);
-                relative(&u.owner, &path, candidates.clone(), None, &bindings)
-            } else {
-                bindings.get(&qualified(&u.owner, name))
-            }
-            .unwrap_or(Blocked);
-            (u.block_start, u.owner.as_str(), choice)
-        };
-        // A block-local declaration wins over a namespace. Within a
-        // namespace an explicit using names a particular declaration.
-        let level = (block, owner.len(), !u.open);
-        if level < best {
-            continue;
+    let mut lookup = Lookup {
+        files,
+        file: &file.path,
+        forwards: &sites.forwards,
+        at,
+        candidates: candidates.clone(),
+        namespaces: HashMap::new(),
+        blocks: BTreeMap::new(),
+    };
+    for u in visible {
+        if u.block_start.is_none() || u.span.contains(&at) {
+            lookup.at = u.span.start;
+            lookup.bind(u, name);
         }
-        let choice = match nearest {
-            Some((_, previous)) if level == best => combine(previous, choice),
-            _ => choice,
-        };
-        best = level;
-        nearest = Some((owner, choice));
     }
-    if let Some((owner, choice)) = nearest {
-        let (block, _, explicit) = best;
-        if block.is_some() {
-            return choice;
-        }
-        if let Some(closer) = relative(scope, name, candidates.clone(), Some(owner), &bindings) {
-            return closer;
-        }
-        if explicit {
-            return choice;
-        }
-        // Include direct declarations at the same level, but never
-        // continue up to a more distant namesake.
-        let stop = (!owner.is_empty()).then(|| parent(owner));
-        return match relative(owner, name, candidates, stop, &bindings) {
-            Some(direct) => combine(direct, choice),
-            None => choice,
-        };
-    }
-    if !name.contains('.') && !candidates.clone().any(|s| s.qualified_name.contains('.')) {
+    lookup.at = at;
+    if !name.contains('.')
+        && !candidates.clone().any(|s| s.qualified_name.contains('.'))
+        && !visible.iter().any(|u| {
+            matches!(u.kind, namespaces::UsingKind::Declaration)
+                && u.path.rsplit('.').next() == Some(name)
+                && (u.span.contains(&at) || u.block_start.is_none() && encloses(&u.owner, scope))
+        })
+    {
         return Unconstrained;
     }
-    if let Some(local) = relative(scope, name, candidates.clone(), None, &bindings) {
-        return local;
+    match lookup.resolve(scope, name, false) {
+        Some(Target::Symbol(s)) => return Bound(s),
+        Some(_) => return Blocked,
+        None => {}
     }
     if name.contains('.') {
         if let Some((_, alias)) = alias_owner(file, name) {

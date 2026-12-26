@@ -71,6 +71,7 @@ fn entity(decl: Node, name: String, src: &[u8], end: usize, end_line: usize) -> 
 pub(crate) struct Sites {
     pub php: Vec<Section>,
     pub using: Vec<Using>,
+    pub forwards: HashMap<String, usize>,
     pub includes: Vec<Include>,
     pub named: bool,
     pub class_alias_lines: Vec<usize>,
@@ -115,13 +116,20 @@ pub(crate) struct Include {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) enum UsingKind {
+    Declaration,
+    Directive,
+    Alias(String),
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct Using {
     pub span: Range<usize>,
     // A namespace-scope directive remains visible when that namespace
     // reopens later in the same translation unit. Blocks end locally.
     pub block_start: Option<usize>,
     pub path: String,
-    pub open: bool,
+    pub kind: UsingKind,
     pub owner: String,
 }
 
@@ -316,8 +324,10 @@ pub(super) fn php(root: Node, src: &[u8], entities: Option<&mut Vec<Entity>>) ->
 
 fn cpp_path(node: Node, src: &[u8]) -> Option<String> {
     let mut name = path(node, src)?;
-    if node.ty() == b"qualified_identifier"
-        && node.all_children().first().is_some_and(|t| t.ty() == b"::")
+    if matches!(
+        node.ty(),
+        b"qualified_identifier" | b"nested_namespace_specifier"
+    ) && node.all_children().first().is_some_and(|t| t.ty() == b"::")
     {
         name.insert(0, '.');
     }
@@ -528,6 +538,52 @@ fn cpp_include(node: Node, src: &[u8], parser: &mut Option<Parser>) -> Option<In
     })
 }
 
+fn cpp_owner(scope: Node, src: &[u8]) -> String {
+    let mut segments = Vec::new();
+    let mut ancestor = Some(scope);
+    while let Some(node) = ancestor {
+        if node.ty() == b"namespace_definition" {
+            if let Some(name) = cpp_name(node, src) {
+                segments.push(name);
+            }
+        }
+        ancestor = node.parent();
+    }
+    segments.reverse();
+    segments.join(".")
+}
+
+// A namespace-scope prototype or forward declaration can make a later
+// definition visible without contributing a separate symbol to the graph.
+fn cpp_forward(n: Node, src: &[u8], sites: &mut Sites) {
+    let Some(scope) = n.parent().filter(|s| {
+        s.ty() == b"declaration_list"
+            && s.parent()
+                .is_some_and(|p| p.ty() == b"namespace_definition")
+    }) else {
+        return;
+    };
+    if n.has_error() {
+        return;
+    }
+    let mut record = |name: String| {
+        let owner = cpp_owner(scope, src);
+        sites
+            .forwards
+            .entry(format!("{owner}.{name}"))
+            .or_insert(n.end());
+    };
+    if n.ty() == b"declaration" {
+        for decl in c_family::declarators(n) {
+            if let Some((name, true)) = c_family::binding(decl, src, false) {
+                record(name);
+            }
+        }
+    } else if let Some(name) = n.field(b"name").and_then(|id| path(id, src)) {
+        record(name);
+    }
+}
+
 pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
     let mut sites = Sites::default();
     let mut include_parser = None;
@@ -547,16 +603,22 @@ pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
             {
                 sites.class_alias_lines.push(line(n));
             }
+            b"class_specifier" | b"struct_specifier" if n.field(b"body").is_none() => {
+                cpp_forward(n, src, &mut sites);
+            }
+            b"declaration" => {
+                cpp_forward(n, src, &mut sites);
+                sites.cpp_reference(n, src);
+            }
             b"parameter_declaration"
             | b"optional_parameter_declaration"
-            | b"declaration"
             | b"function_definition"
             | b"field_declaration"
             | b"call_expression"
             | b"new_expression" => sites.cpp_reference(n, src),
             _ => {}
         }
-        if n.ty() != b"using_declaration" {
+        if !matches!(n.ty(), b"using_declaration" | b"namespace_alias_definition") {
             pending.extend(n.children().into_iter().rev());
             continue;
         }
@@ -564,24 +626,29 @@ pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
             continue;
         }
         let Some(scope) = n.parent() else { continue };
-        let mut segments = Vec::new();
-        let mut ancestor = Some(scope);
-        while let Some(node) = ancestor {
-            if node.ty() == b"namespace_definition" {
-                if let Some(name) = cpp_name(node, src) {
-                    segments.push(name);
-                }
-            }
-            ancestor = node.parent();
-        }
-        segments.reverse();
-        let open = n.all_children().iter().any(|t| t.ty() == b"namespace");
+        let kind = if n.ty() == b"namespace_alias_definition" {
+            let Some(alias) = n.field(b"name").and_then(|id| path(id, src)) else {
+                continue;
+            };
+            UsingKind::Alias(alias)
+        } else if n.all_children().iter().any(|t| t.ty() == b"namespace") {
+            UsingKind::Directive
+        } else {
+            UsingKind::Declaration
+        };
         let namespace_level = scope.ty() == b"translation_unit"
             || scope.ty() == b"declaration_list"
                 && scope.parent().is_some_and(|p| {
                     p.ty() == b"namespace_definition" && cpp_name(p, src).is_some()
                 });
         for item in n.children() {
+            // In an alias definition only the right-hand side names a target.
+            if matches!(kind, UsingKind::Alias(_))
+                && n.field(b"name")
+                    .is_some_and(|id| id.start() == item.start())
+            {
+                continue;
+            }
             let Some(name) = cpp_path(item, src) else {
                 continue;
             };
@@ -589,8 +656,8 @@ pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
                 span: n.end()..scope.end(),
                 block_start: (!namespace_level).then(|| scope.start()),
                 path: name,
-                open,
-                owner: segments.join("."),
+                kind: kind.clone(),
+                owner: cpp_owner(scope, src),
             });
         }
     }

@@ -3961,6 +3961,214 @@ namespace bad { using api::S; void ambiguous(S&) {} }
 }
 
 #[test]
+fn cpp_namespace_aliases_bind_at_the_declaration_and_preserve_qualified_targets() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "parts.hpp",
+                "C++",
+                r#"
+namespace works::parts {
+    struct Pin { int size() { return 1; } static void check() {} };
+    void stamp() {}
+}
+namespace depot = ::works /* separator */ ::parts;
+namespace supply { namespace stock = depot; using stock::Pin; using stock::stamp; }
+"#,
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"
+namespace other { struct Pin {}; void stamp() {} }
+void before() { depot::stamp(); }
+#include "parts.hpp"
+namespace api = supply;
+void direct(depot::Pin& p) { depot::stamp(); }
+void chained(api::stock::Pin& p) { api::stock::stamp(); }
+int read(api::Pin& p) { return p.size(); }
+void imported() { using api::Pin; Pin::check(); }
+void local() { namespace depot = other; depot::stamp(); }
+void absolute() { namespace depot = other; ::depot::stamp(); }
+void saved() { namespace save = depot; namespace depot = other; save::stamp(); }
+void outside() { depot::stamp(); }
+void missing() { namespace api = other; api::stock::stamp(); }
+"#,
+            ),
+        ],
+    );
+    for caller in ["direct", "chained", "read"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(
+                &rows,
+                &format!(":function:{caller}"),
+                kind,
+                ":struct:works.parts.Pin",
+            );
+        }
+    }
+    for caller in ["direct", "chained", "absolute", "saved", "outside"] {
+        targets(
+            &rows,
+            &format!(":function:{caller}"),
+            "CALLS",
+            ":function:works.parts.stamp",
+        );
+    }
+    targets(&rows, ":function:local", "CALLS", ":function:other.stamp");
+    targets(
+        &rows,
+        ":function:read",
+        "CALLS",
+        ":method:works.parts.Pin.size",
+    );
+    targets(
+        &rows,
+        ":function:imported",
+        "CALLS",
+        ":method:works.parts.Pin.check",
+    );
+    for caller in [":function:before", ":function:missing"] {
+        assert!(!rows
+            .iter()
+            .any(|r| r.from_id.ends_with(caller) && r.kind == "CALLS"));
+    }
+}
+
+#[test]
+fn cpp_aliases_bind_before_later_namespaces_and_keep_visible_prototypes() {
+    let rows = fixture(
+        true,
+        &[(
+            "order.cpp",
+            "C++",
+            r#"
+namespace store { void send(); struct Box; }
+namespace client {
+    namespace saved = store;
+    namespace store { void send() {} struct Box {}; }
+    void run(saved::Box& item) { saved::send(); }
+}
+namespace store { void send() {} struct Box {}; }
+"#,
+        )],
+    );
+    targets(
+        &rows,
+        ":function:client.run",
+        "CALLS",
+        ":function:store.send",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:client.run", kind, ":struct:store.Box");
+    }
+}
+
+#[test]
+fn cpp_transitive_directives_follow_visible_paths_once_and_preserve_overloads() {
+    let rows = fixture(
+        true,
+        &[(
+            "routes.cpp",
+            "C++",
+            r#"
+namespace source { struct Item {}; void send(int) {} void send(double) {} }
+namespace other { struct Item {}; void send(int) {} }
+namespace via = source;
+namespace left { using namespace via; }
+namespace right { using via::Item; using via::send; }
+namespace hub {}
+namespace relay { using namespace hub; using namespace left; using namespace right; }
+void before() { using namespace hub; send(1); }
+namespace hub { using namespace relay; }
+void after() { using namespace hub; send(1); }
+void qualified(hub::Item&) { hub::send(1); }
+namespace panel { using hub::Item; using hub::send; }
+void saved(panel::Item&) { panel::send(1); }
+namespace hub { using namespace other; }
+void ambiguous() { using namespace hub; send(1); }
+void mixed(hub::Item&) { hub::send(1); }
+void imported() { using namespace hub; using other::send; send(1); }
+"#,
+        )],
+    );
+    for caller in [":function:after", ":function:qualified", ":function:saved"] {
+        let calls: Vec<_> = rows
+            .iter()
+            .filter(|r| r.from_id.ends_with(caller) && r.kind == "CALLS")
+            .collect();
+        assert_eq!(calls.len(), 2, "{caller} {calls:?}");
+        assert_ne!(calls[0].to_id, calls[1].to_id);
+        assert!(calls
+            .iter()
+            .all(|r| r.to_id.contains(":function:source.send#sig:")));
+    }
+    for caller in [":function:qualified", ":function:saved"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:source.Item");
+        }
+    }
+    targets(&rows, ":function:imported", "CALLS", ":function:other.send");
+    for caller in [":function:before", ":function:ambiguous", ":function:mixed"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "CALLS" | "USES_TYPE" | "PARAM_TYPE")),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn cpp_transitive_directives_respect_each_common_scope_and_qualified_hiding() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace external { void open() {} void close() {} }
+namespace area {
+    void open() {}
+    namespace route { using namespace external; }
+    namespace gate {
+        using namespace route;
+        void enter() { open(); }
+        void exit() { close(); }
+    }
+    namespace route { void close() {} }
+}
+void direct() { area::route::close(); }
+namespace first { namespace view = external; }
+namespace second { namespace view = area; }
+void ambiguous() { using namespace first; using namespace second; view::open(); }
+"#,
+        )],
+    );
+    targets(
+        &rows,
+        ":function:area.gate.enter",
+        "CALLS",
+        ":function:area.open",
+    );
+    targets(
+        &rows,
+        ":function:area.gate.exit",
+        "CALLS",
+        ":function:external.close",
+    );
+    targets(
+        &rows,
+        ":function:direct",
+        "CALLS",
+        ":function:area.route.close",
+    );
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:ambiguous") && r.kind == "CALLS"));
+}
+
+#[test]
 fn cpp_qualified_template_types_keep_their_namespace_and_skip_arguments() {
     let rows = fixture(
         true,
