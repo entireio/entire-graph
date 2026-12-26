@@ -11,3 +11,4 @@ cases/rust-same-expression-receiver full relation CALLS Rust:src/lib.rs:method:F
 #
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
+corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.

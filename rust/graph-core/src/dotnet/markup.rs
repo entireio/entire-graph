@@ -97,7 +97,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             _ => continue,
         };
         let (binding, local) = xml.resolver().resolve_element(element.name());
-        let name = std::str::from_utf8(local.as_ref()).map_err(|e| e.to_string())?;
+        let name = local.as_ref();
         if depth == 0 {
             let want = if ext == "slnx" { "Solution" } else { "Project" };
             if root || (!xaml && name != want) {
@@ -108,7 +108,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
         if xaml && !name.contains('.') {
             let qualified = match binding {
                 ResolveResult::Bound(ns) => {
-                    let ns = String::from_utf8_lossy(ns.as_ref());
+                    let ns = ns.as_ref();
                     ns.strip_prefix("clr-namespace:")
                         .or_else(|| ns.strip_prefix("using:"))
                         .map(|p| qualify(p.split(';').next().unwrap_or(""), name))
@@ -123,7 +123,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
         let mut conditional = false;
         for attr in element.attributes() {
             let attr = attr.map_err(|e| e.to_string())?;
-            let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
+            let key = attr.key.as_ref();
             conditional |= key.eq_ignore_ascii_case("Condition");
             let value = attr
                 .normalized_value_with(
@@ -145,8 +145,8 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             if xaml {
                 let (ns, local) = xml.resolver().resolve_attribute(attr.key);
                 let directive = key == "x:Class"
-                    || (local.as_ref() == b"Class"
-                        && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/winfx/2006/xaml"));
+                    || (local.as_ref() == "Class"
+                        && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref() == "http://schemas.microsoft.com/winfx/2006/xaml"));
                 if depth == 0 && directive {
                     out.class = Some(value.into());
                     out.types.push((line, value.into()));
@@ -170,7 +170,6 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                     ambiguous_root = true;
                 } else {
                     let raw = xml.read_text(element.name()).map_err(|e| e.to_string())?;
-                    let raw = raw.decode().map_err(|e| e.to_string())?;
                     let value = raw.trim().to_lowercase();
                     if !re!(r"^[\p{L}_]\w*(?:\.[\p{L}_]\w*)*$").is_match(&value)
                         || (!out.root_namespace.is_empty() && out.root_namespace != value)
