@@ -487,9 +487,11 @@ That includes:
   substitutions, or an array or object of such values), such as a function or
   class declaration, a computed initialiser, a pattern, a repeated name or a
   name the wrapper calls through such as `tools` or `text`, a `throw`, a
-  `return` or a branch; and the calls after a top-level expression other than
-  a direct call of `exec_command`, `text`, `notify` or `Promise.all`, under
-  `await` or parentheses at most, such as an assignment or another call.
+  `return` or a branch; and a call that ends after code in a top-level
+  expression other than a direct call of `exec_command`, `text`, `notify` or
+  `Promise.all`, under `await` or parentheses at most, with literals, such
+  calls or their `.output` as arguments, such as an assignment, another call
+  or a computed option of the call itself.
 
 So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
 count no call, while `cd sub && entire graph query` and

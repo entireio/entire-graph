@@ -641,17 +641,16 @@ type WrappedScript struct {
 // wrappers and flags outputs that cannot be attributed to one command.
 func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedScript, ambiguous bool) {
 	outputs, stops, declared := 0, false, map[string]bool{}
-	// Calls that start at or after stopFrom may not have run.
-	stopFrom, starts := uint32(len(script)+1), []uint32{}
+	// Calls that end after stopFrom may not have run.
+	stopFrom, ends := uint32(len(script)+1), []uint32{}
 	commandSyntax(ctx, script, javascript.GetLanguage(), func(n *sitter.Node, src []byte) bool {
 		if parent := n.Parent(); parent != nil && parent.Type() == "program" {
 			switch n.Type() {
 			case "comment", "empty_statement":
 			case "expression_statement":
-				// Any other expression, such as tools = null or an unknown
-				// call, may throw or replace what the later calls use.
-				if !wrapperCall(n.NamedChild(0), src) {
-					stopFrom, ambiguous = min(stopFrom, n.StartByte()), true
+				// A call that ends after such code may not have run.
+				if at, found := wrapperCall(n.NamedChild(0), src); found {
+					stopFrom, ambiguous = min(stopFrom, at), true
 				}
 			case "lexical_declaration", "variable_declaration":
 				// An initialiser other than a literal may run code, a pattern
@@ -695,7 +694,7 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 			case "Promise.all", "Promise.allSettled":
 			case "tools.exec_command", "functions.exec_command", "exec_command":
 				if cmd, ok := wrappedCommand(args, src); ok {
-					scripts, starts = append(scripts, cmd), append(starts, n.StartByte())
+					scripts, ends = append(scripts, cmd), append(ends, n.EndByte())
 				} else {
 					ambiguous = true
 				}
@@ -708,7 +707,7 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 		return false
 	})
 	for i := range scripts {
-		scripts[i].Unattributed = stops || starts[i] >= stopFrom
+		scripts[i].Unattributed = stops || ends[i] > stopFrom
 	}
 	return scripts, ambiguous
 }
@@ -720,20 +719,57 @@ var wrapperNames = map[string]bool{
 	"undefined": true, "NaN": true, "Infinity": true, "await": true,
 }
 
-// wrapperCall reports a direct call of exec_command, text, notify or
-// Promise.all, under await or parentheses at most.
-func wrapperCall(n *sitter.Node, src []byte) bool {
+// wrapperCall finds the first node, in evaluation order, of an expression
+// other than a direct call of exec_command, text, notify or Promise.all,
+// under await or parentheses at most, whose arguments are literals, such
+// calls, the output of one or arrays of them. Code there may throw or
+// replace what the calls use.
+func wrapperCall(n *sitter.Node, src []byte) (at uint32, found bool) {
 	for n != nil && (n.Type() == "await_expression" || n.Type() == "parenthesized_expression") && n.NamedChildCount() == 1 {
 		n = n.NamedChild(0)
 	}
-	if n == nil || n.Type() != "call_expression" {
-		return false
+	if n == nil {
+		return 0, true
 	}
-	switch fn := n.ChildByFieldName("function"); fn.Content(src) {
+	if n.Type() != "call_expression" {
+		return n.StartByte(), true
+	}
+	fn, args := n.ChildByFieldName("function"), n.ChildByFieldName("arguments")
+	if fn == nil || args == nil || args.Type() != "arguments" {
+		return n.StartByte(), true
+	}
+	switch fn.Content(src) {
 	case "tools.exec_command", "functions.exec_command", "exec_command", "text", "notify", "Promise.all", "Promise.allSettled":
-		return true
+	default:
+		return n.StartByte(), true
 	}
-	return false
+	for i := 0; i < int(args.NamedChildCount()); i++ {
+		if at, found := wrapperValue(args.NamedChild(i), src); found {
+			return at, true
+		}
+	}
+	return 0, false
+}
+
+// wrapperValue is wrapperCall for an argument.
+func wrapperValue(n *sitter.Node, src []byte) (uint32, bool) {
+	switch {
+	case literalValue(n):
+		return 0, false
+	case n.Type() == "member_expression":
+		if prop, obj := n.ChildByFieldName("property"), n.ChildByFieldName("object"); prop != nil && obj != nil && prop.Content(src) == "output" {
+			return wrapperCall(obj, src)
+		}
+		return n.StartByte(), true
+	case n.Type() == "array":
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if at, found := wrapperValue(n.NamedChild(i), src); found {
+				return at, true
+			}
+		}
+		return 0, false
+	}
+	return wrapperCall(n, src)
 }
 
 // literalValue reports a string, number, boolean, null, a template without
