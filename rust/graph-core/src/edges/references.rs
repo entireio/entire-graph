@@ -160,6 +160,21 @@ fn owner<'a>(
         .min_by_key(|s| s.source_end_byte - s.source_start_byte)
 }
 
+/// `package.name`, or `name` alone in the root package, when it fits in
+/// `SCOPE_LIMIT`. The length is computed before any string is built, so
+/// nothing over the limit is ever copied.
+fn join(package: &str, name: &str) -> Option<String> {
+    let separator = usize::from(!package.is_empty());
+    if package.len() + separator + name.len() > SCOPE_LIMIT {
+        return None;
+    }
+    Some(if package.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{package}.{name}")
+    })
+}
+
 fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
     let first = candidates.next()?;
     candidates.all(|s| s.id == first.id).then_some(first)
@@ -204,16 +219,13 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
             .iter()
             .filter(|s| matches!(s.kind.as_str(), "message" | "enum"))
         {
-            let full = match u.facts.module.as_deref() {
-                Some(package) if !package.is_empty() => format!("{package}.{}", s.qualified_name),
-                _ => s.qualified_name.clone(),
-            };
             // Only this declaration is left out; no lookup builds a name this
             // long, so nothing resolves past it either.
-            if full.len() <= SCOPE_LIMIT {
-                types.entry(full).or_default().push((i, s));
-            } else {
-                oversized.insert(i);
+            match join(u.facts.module.as_deref().unwrap_or(""), &s.qualified_name) {
+                Some(full) => types.entry(full).or_default().push((i, s)),
+                None => {
+                    oversized.insert(i);
+                }
             }
         }
     }
@@ -345,14 +357,6 @@ impl<'a> Index<'a> {
             return Err(Skipped);
         }
         let package = |t: usize| self.units[t].facts.module.as_deref().unwrap_or("");
-        let full = |t: usize, s: &Symbol| {
-            let p = package(t);
-            if p.is_empty() {
-                s.qualified_name.clone()
-            } else {
-                format!("{p}.{}", s.qualified_name)
-            }
-        };
         let lookup = |name: &str, units: &dyn Fn(usize) -> bool| {
             unique(
                 self.types
@@ -377,44 +381,29 @@ impl<'a> Index<'a> {
             scopes.push(absolute.to_owned());
         } else {
             // A field resolves from inside its message, an rpc from its package.
-            // The lengths are checked before the scope is built, so nothing
-            // over the limit is copied.
-            let field = r.kind == RefKind::Field;
-            let length = package(unit).len()
-                + if field {
-                    1 + from.qualified_name.len()
-                } else {
-                    0
-                };
-            if length > SCOPE_LIMIT {
+            let base = if r.kind == RefKind::Field {
+                join(package(unit), &from.qualified_name).ok_or(Skipped)?
+            } else if package(unit).len() > SCOPE_LIMIT {
                 return Err(Skipped);
-            }
-            let mut scope = if field {
-                full(unit, from)
             } else {
                 package(unit).to_owned()
             };
-            if scope.split('.').count() > DEPTH_LIMIT {
+            if base.split('.').count() > DEPTH_LIMIT {
                 return Err(Skipped);
             }
+            // No declaration over the limit is indexed, so one could hide
+            // behind a candidate that long: stop rather than resolve to an
+            // outer scope.
+            let mut scope = base.as_str();
             loop {
-                scopes.push(if scope.is_empty() {
-                    r.name.clone()
-                } else {
-                    format!("{scope}.{}", r.name)
-                });
+                scopes.push(join(scope, &r.name).ok_or(Skipped)?);
                 if scope.is_empty() {
                     break;
                 }
-                scope = scope.rsplit_once('.').map_or("", |s| s.0).to_owned();
+                scope = scope.rsplit_once('.').map_or("", |s| s.0);
             }
         }
         for name in &scopes {
-            // No declaration this long is indexed, so one could hide here:
-            // stop rather than resolve to an outer scope.
-            if name.len() > SCOPE_LIMIT {
-                return Err(Skipped);
-            }
             if let Some(target) = lookup(name, &|t| visible.contains(&t)) {
                 return Ok(Some((from.id.as_str(), target, r.kind)));
             }
@@ -912,5 +901,40 @@ mod tests {
         assert_eq!(uses(DEPTH_LIMIT), (1, 0));
         // Deeper than the limit: no edge and the once-per-file failure.
         assert_eq!(uses(DEPTH_LIMIT + 1), (0, 1));
+    }
+
+    #[test]
+    fn join_counts_the_separator_only_with_a_package() {
+        let name = |len: usize| "M".repeat(len);
+        assert_eq!(
+            join("", &name(SCOPE_LIMIT)).map(|j| j.len()),
+            Some(SCOPE_LIMIT)
+        );
+        assert_eq!(join("", &name(SCOPE_LIMIT + 1)), None);
+        assert_eq!(
+            join("p", &name(SCOPE_LIMIT - 2)).map(|j| j.len()),
+            Some(SCOPE_LIMIT)
+        );
+        assert_eq!(join("p", &name(SCOPE_LIMIT - 1)), None);
+    }
+
+    #[test]
+    fn protobuf_name_of_exactly_the_limit_without_a_package_resolves() {
+        // With no package there is no separator: an rpc naming a 1024-byte
+        // message resolves and nothing is reported; one byte more is skipped
+        // and reported.
+        let file = |len: usize| {
+            let m = "M".repeat(len);
+            format!("syntax = \"proto3\";\nmessage {m} {{}}\nservice S {{ rpc Get({m}) returns ({m}); }}\n")
+        };
+        for (len, expected) in [(SCOPE_LIMIT, (2, 0)), (SCOPE_LIMIT + 1, (0, 1))] {
+            let src = file(len);
+            let files = [("a.proto", src.as_str())];
+            let types = edges("Protocol Buffers", true, &files)
+                .iter()
+                .filter(|r| r.contains("PARAM_TYPE") || r.contains("RETURNS_TYPE"))
+                .count();
+            assert_eq!((types, budget_failures(&files).len()), expected, "{len}");
+        }
     }
 }
