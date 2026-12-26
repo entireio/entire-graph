@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=10 relations=24 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=10 relations=25 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "stack.go" Go
@@ -16,6 +16,7 @@ CALLS Go:stack.go:function:use -> Go:stack.go:method:Queue.Push type_inferred 0.
 CALLS Go:stack.go:function:use -> Go:stack.go:method:Stack.Push type_inferred 0.85 file/symbol
 CALLS Go:stack.go:method:Queue.Push -> Go:stack.go:method:Queue.grow type_inferred 0.85 file/symbol
 CALLS Go:stack.go:method:Stack.Push -> Go:stack.go:method:Stack.grow type_inferred 0.85 file/symbol
+CONSTRUCTS Go:stack.go:function:use -> Go:stack.go:type:Queue exact 0.92 file/symbol
 CONTAINS Go:stack.go:type:Queue -> Go:stack.go:field:Queue.m exact 1 file/symbol
 CONTAINS Go:stack.go:type:Queue -> Go:stack.go:method:Queue.Push exact 1 file/symbol
 CONTAINS Go:stack.go:type:Queue -> Go:stack.go:method:Queue.grow exact 1 file/symbol
@@ -36,4 +37,4 @@ USES_TYPE Go:stack.go:method:Queue.Push -> Go:stack.go:type:Queue exact 0.85 fil
 USES_TYPE Go:stack.go:method:Queue.grow -> Go:stack.go:type:Queue exact 0.85 file/symbol
 USES_TYPE Go:stack.go:method:Stack.Push -> Go:stack.go:type:Stack exact 0.85 file/symbol
 USES_TYPE Go:stack.go:method:Stack.grow -> Go:stack.go:type:Stack exact 0.85 file/symbol
-records sha256 3ce1d9a859daff8c7e44a082b73ede6c3849810db54508a0f9fe39e7bf9dbcd1
+records sha256 0d1079724723628e16160965fe470dc1133b5a09e097af76c077bc6fd3610b0c

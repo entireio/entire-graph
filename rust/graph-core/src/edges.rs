@@ -257,7 +257,7 @@ pub(crate) fn resolve_masked_with_sites(
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
-    let go = inv.full.then(|| {
+    let go = inv.files.iter().any(|f| f.language == "Go").then(|| {
         let mut go = full_go::Index::new(inv);
         go.index_dispatch(inv, masks, emit, site_sink);
         go
@@ -641,6 +641,8 @@ pub(crate) fn resolve_masked_with_sites(
             .as_ref()
             .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
         let go = go.as_ref().filter(|_| f.language == "Go");
+        let mut literals = go.map_or_else(Default::default, |go| go.composites(f, sites, inv.full));
+        let go = go.filter(|_| inv.full);
         if let Some(index) = go {
             index.values(f, &source, emit, sites);
         }
@@ -742,6 +744,7 @@ pub(crate) fn resolve_masked_with_sites(
         let downstream = &mut *emit;
         let emit = &mut |mut relation| {
             renders.merge(&mut relation);
+            literals.merge(&mut relation);
             downstream(relation)
         };
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
@@ -782,9 +785,9 @@ pub(crate) fn resolve_masked_with_sites(
             {
                 continue;
             }
-            // Preserve package initializer calls and registration evidence
-            // on the file, including multi-name Go declarations.
-            if f.language == "Go" && from.kind == "variable" {
+            // Keep initializer calls on the file for Go registrations and
+            // Python's module-scoped import bindings.
+            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable" {
                 continue;
             }
             let range = if (js(&f.language)
@@ -1163,6 +1166,7 @@ pub(crate) fn resolve_masked_with_sites(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        literals.flush(downstream);
         if let Some((sites, sink)) = positions.zip(sink) {
             if module {
                 // Both script masks preserve original byte offsets. The paired
