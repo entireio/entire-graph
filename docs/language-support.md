@@ -189,7 +189,10 @@ qualifier counts: `Circle.make` never reaches `Square.make`, and
 `Geo.Circle.make` or a top-level `make` of `geo.ml`. Nested modules are
 followed one name at a time, as in `Outer.Inner.make`.
 
-The first name is looked up in scope at the call. The latest item before the
+The first name is looked up in scope at the call. A local open that holds
+the call (`let open Geo in`, `Geo.( ... )`) comes first, the innermost
+first: when its module provides the name, as `Geo.(Square.make 2)` does with
+`Geo.Square`, that module is meant. Otherwise the latest item before the
 call that binds it decides: a module declared as an item of the file or of a
 module that encloses the call (a functor's body included), or an `open` or
 `include` of a module that provides that name. Such a module hides another
@@ -211,30 +214,35 @@ repository, such as one from a library, gives no edge. An alias or a functor
 application declared in another file's module is not followed: `Geo.S.make`
 gives no edge when `geo.ml` declares `module S = Square`.
 
-A bare call binds as the language scopes it. A local name comes first. Then
-the latest of the `let` bindings of the file or of a module that encloses the
-call and the `open` or `include` items before the call decides, so `open Square` after `let area` makes `area` mean
-`Square.area`, a later `open Circle` shadows `open Square` for `make`, and a
-`let make` after both shadows them. An open of a module of the file or of
-another file offers that module's own bindings, so `open Geo` offers the
-top-level `make` of `geo.ml` but not `Geo.Square.make`. Such a call binds at
-confidence 0.84 with resolution `import_resolved`. For values, a module
-outside the repository is taken to provide nothing, so it shadows no
-binding.
+A bare call binds as the language scopes it, walking from the call outward.
+Local names (parameters, `let`, pattern variables) and local opens
+(`let open Square in`, `Square.( ... )`) come first, whichever holds the call
+nearer: `Square.(make 1)` means `Square.make`, also over a file-level
+`make`, and `let make = ... in` inside the open shadows it. Then the latest of
+the `let` bindings of the file or of a module that encloses the call and the
+`open` or `include` items before the call decides, so `open Square` after
+`let area` makes `area` mean `Square.area`, a later `open Circle` shadows
+`open Square` for `make`, and a `let make` after both shadows them. An open
+of a module of the file or of another file offers that module's own
+bindings, so `open Geo` offers the top-level `make` of `geo.ml` but not
+`Geo.Square.make`; when that module lacks the name the walk goes on outward.
+Such a call binds at confidence 0.84 with resolution `import_resolved`.
 
 Some calls get no `CALLS` edge:
 
 - calls into a functor itself, or into an application whose member the
   functor takes from its parameter
-- calls through a module name that a local open, a `let module`, a
+- calls through a module name that a local open of a module outside the
+  repository, a `let module`, a
   `(module M : S)` pattern (in the binding, function, match case, method or
   class it is a parameter of), a functor parameter, or an `open` or `include`
   inside an anonymous structure such as `include struct ... end` may have
   rebound; a `let module`, pattern or parameter of that name also hides
   another file of the name
 - calls to a member that a later `include` in its module may replace
-- bare calls after an `open` whose module may or may not provide the name,
-  such as a module whose own binding a later `include` may replace, or an
+- bare calls that reach an open, item or local, whose module may provide the
+  name: a module outside the repository (`List.(map f xs)`), a functor
+  parameter, a module whose own binding a later `include` may replace, or an
   open of a module expression other than a path, such as `open Make (Arg)`.
 
 A module that has no member of that name but holds a single `include` of a

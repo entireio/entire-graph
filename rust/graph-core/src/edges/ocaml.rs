@@ -22,7 +22,7 @@ pub(super) struct Scope<'a> {
     tree: std::cell::OnceCell<Option<Modules>>,
 }
 
-use crate::syntax::ocaml_modules::{Body, Module, Modules, Open};
+use crate::syntax::ocaml_modules::{Body, LocalOpen, Module, Modules, Open};
 
 /// The module symbols of every OCaml file, so a path into another file's
 /// module is matched name by name.
@@ -414,16 +414,67 @@ impl Scope<'_> {
         }
     }
 
-    /// The module a name binds in scope at code `at`: the latest item before
-    /// it that binds the name, in the file or in a declared structure that
-    /// encloses the code. That is a module definition, or an `open` or
-    /// `include` of a module that provides the name. A module that holds
-    /// the code is not yet bound. An open of a module outside the
-    /// repository is taken to provide nothing. No when no item binds it.
+    /// The local opens that hold code at `at`, nearest first.
+    fn local_opens(&self, at: usize) -> Vec<&LocalOpen> {
+        let Some(tree) = self.tree() else {
+            return Vec::new();
+        };
+        let mut out: Vec<_> = (tree.local_opens.iter())
+            .filter(|o| o.scope.contains(&at))
+            .collect();
+        out.sort_by_key(|o| std::cmp::Reverse(o.scope.start));
+        out
+    }
+
+    /// The module a name binds in scope at code `at`. First each local open
+    /// that holds the code, nearest first: one whose module provides the
+    /// name binds it, one whose module the repository does not hold may.
+    /// Then the latest item before the code that binds the name, in the
+    /// file or in a declared structure that encloses the code. That is a
+    /// module definition, or an `open` or `include` of a module that
+    /// provides the name. A module that holds the code is not yet bound.
+    /// An open of a module outside the repository is taken to provide
+    /// nothing. No when nothing binds it.
     fn bound(&self, at: Range<usize>, name: &str, depth: usize) -> Lookup<View<'_>> {
         let Some(tree) = self.tree() else {
             return Lookup::No;
         };
+        let mut unknown = false;
+        for o in self.local_opens(at.start) {
+            // A local module, pattern or parameter nearer than the open
+            // may bind the name.
+            if tree.rebound(name, o.scope.start, at.start) {
+                return Lookup::Unknown;
+            }
+            let opened = match &o.path {
+                Some(path) => self.path(o.start..o.start, path, false, depth + 1),
+                None => Lookup::Unknown,
+            };
+            match opened {
+                Lookup::Found(v) if !self.external(&v) => match self.child(&v, name, depth + 1) {
+                    Lookup::Found(module) => return Lookup::Found(module),
+                    Lookup::No => {}
+                    Lookup::Unknown => unknown = true,
+                },
+                Lookup::No => {}
+                _ => unknown = true,
+            }
+        }
+        // Over a module of the file, a local open that may provide the
+        // name makes it unknown; another file's module stays.
+        match self.bound_by_items(tree, at, name, depth) {
+            Lookup::Found(_) if unknown => Lookup::Unknown,
+            found => found,
+        }
+    }
+
+    fn bound_by_items<'t>(
+        &'t self,
+        tree: &'t Modules,
+        at: Range<usize>,
+        name: &str,
+        depth: usize,
+    ) -> Lookup<View<'t>> {
         let enclosing = |owner: Option<usize>| {
             owner.is_none_or(|start| {
                 tree.declared
@@ -471,24 +522,15 @@ impl Scope<'_> {
                 (tree.names.iter()).any(|(n, r)| n == name && r.start < end && r.end > at.start);
             return if named { Lookup::Unknown } else { Lookup::No };
         };
-        // A local open, a local module, a packed module pattern or a functor
-        // parameter after the binding, in effect in the code, may bind
+        // A local module, a packed module pattern or a functor parameter
+        // after the binding, in effect in the code, may bind
         // another module of that name.
-        let end = if at.is_empty() { at.start } else { at.end };
-        if tree
-            .rebinds
-            .iter()
-            .any(|r| r.start >= bound && r.start < end && r.end > at.start)
-        {
+        if tree.rebound(name, bound, at.start) {
             return Lookup::Unknown;
         }
         Lookup::Found(module)
     }
 
-    /// The bindings an `open` or `include` in scope at `at`, after the item
-    /// at `after`, gives a bare name: the latest such item whose module
-    /// provides the name decides. No when none does, so a file-level
-    /// binding or nothing is the target.
     /// The module an `open` or `include` item brings in: a plain path, or
     /// the structure of the functor it applies.
     fn opened_module(&self, o: &Open, depth: usize) -> Lookup<View<'_>> {
@@ -503,34 +545,106 @@ impl Scope<'_> {
         matches!(view, View::File(module, _) if !self.files.roots.contains(&module.to_ascii_lowercase()))
     }
 
-    fn opened<'s>(
+    /// What an open brings a bare name: the member of its module, No when
+    /// its module is in the repository and lacks the name, and Unknown
+    /// when its module may provide the name: a module outside the
+    /// repository, a functor parameter or a module expression other than a
+    /// path.
+    fn through<'s>(
         &self,
+        path: Option<&str>,
         at: usize,
-        after: usize,
+        applied: bool,
         candidates: &[&'s Symbol],
     ) -> Lookup<Vec<&'s Symbol>> {
+        let Some(path) = path else {
+            return Lookup::Unknown;
+        };
+        match self.path(at..at, path, applied, 1) {
+            Lookup::Found(v) if self.external(&v) => Lookup::Unknown,
+            Lookup::Found(v) => self.member(&v, candidates, 0),
+            Lookup::No => Lookup::No,
+            Lookup::Unknown => Lookup::Unknown,
+        }
+    }
+
+    /// What a bare name at `site` in the code of `from` binds, walking the
+    /// scopes from the call outward:
+    /// 1. a local value (parameter, `let`, pattern variable) and
+    /// 2. a local open (`let open M in`, `M.( ... )`), whichever holds the
+    ///    call nearer, innermost first: a local value binds no call target;
+    /// 3. the latest binding of the file or of a module that encloses the
+    ///    caller, or a later `open` or `include` of such a structure, the
+    ///    latest first.
+    ///
+    /// An open whose module provides the name binds it, one whose module
+    /// is in the repository and lacks the name passes it on, and any other
+    /// may provide it, so nothing is bound. Unknown when nothing may be
+    /// bound; No when nothing binds the name.
+    fn bare<'s>(
+        &self,
+        from: &Symbol,
+        site: usize,
+        name: &str,
+        candidates: &[&'s Symbol],
+    ) -> Lookup<(Vec<&'s Symbol>, How)> {
         let Some(tree) = self.tree() else {
             return Lookup::No;
         };
-        let opens = tree.opens.iter().rev();
-        for o in opens.filter(|o| o.range.end <= at && o.scope > at && o.range.start >= after) {
-            // A module outside the repository is taken to provide no value.
-            let opened = match self.opened_module(o, 0) {
-                Lookup::Found(v) if self.external(&v) => continue,
-                Lookup::Found(v) => v,
-                Lookup::No => continue,
-                Lookup::Unknown => return Lookup::Unknown,
-            };
-            match self.member(&opened, candidates, 0) {
+        let local = (tree.locals.iter())
+            .filter(|(n, r)| n == name && r.contains(&site))
+            .map(|(_, r)| r.start)
+            .max();
+        for o in self.local_opens(site) {
+            if local.is_some_and(|start| start > o.scope.start) {
+                break;
+            }
+            match self.through(o.path.as_deref(), o.start, false, candidates) {
+                Lookup::Found(found) => return Lookup::Found((found, How::Opened)),
                 Lookup::No => {}
-                found => return found,
+                Lookup::Unknown => return Lookup::Unknown,
             }
         }
-        Lookup::No
+        if local.is_some() {
+            return Lookup::Unknown;
+        }
+        let at = from.source_start_byte;
+        let visible = candidates
+            .iter()
+            .copied()
+            .filter(|s| {
+                s.file_path == from.file_path
+                    && (self.visible_at(s, at)
+                        || s.source_end_byte <= at && self.in_enclosing(s, at))
+            })
+            .max_by_key(|s| s.source_start_byte);
+        let after = visible.map_or(0, |s| s.source_start_byte);
+        let opens = tree.opens.iter().rev();
+        for o in opens.filter(|o| o.range.end <= at && o.scope > at && o.range.start >= after) {
+            match self.through(o.path.as_deref(), o.range.start, o.applied, candidates) {
+                Lookup::Found(found) => return Lookup::Found((found, How::Opened)),
+                Lookup::No => {}
+                Lookup::Unknown => return Lookup::Unknown,
+            }
+        }
+        match visible {
+            Some(visible) => Lookup::Found((vec![visible], How::Visible)),
+            None => Lookup::No,
+        }
+    }
+}
+
+/// Adds the targets a site reaches that no other site reached.
+fn add<'s>(targets: &mut Vec<(&'s Symbol, How)>, found: Vec<&'s Symbol>, how: How) {
+    for s in found {
+        if !targets.iter().any(|(t, _)| t.id == s.id) {
+            targets.push((s, how));
+        }
     }
 }
 
 /// How the target of a call was found.
+#[derive(Clone, Copy)]
 enum How {
     /// A qualified name of a module of the same file.
     Local,
@@ -677,12 +791,15 @@ pub(super) fn scan(
         return;
     }
     let body = scope.own_body(from, block);
+    // Blanked to the same length, so a site's offset is its place in the
+    // source.
     let code =
         re!(r#"(?s)\(\*.*?\*\)|"(?:\\.|[^"\\])*""#).replace_all(&body, |c: &regex::Captures| {
+            let n = c[0].len();
             if c[0].starts_with('"') {
-                "\"\""
+                format!("\"{}\"", " ".repeat(n - 2))
             } else {
-                " "
+                " ".repeat(n)
             }
         });
     let mut sites = BTreeMap::new();
@@ -702,6 +819,10 @@ pub(super) fn scan(
             "let" | "and" | "fun" | "function" | "method" | "external" | "val"
         ) {
             binder = true
+        }
+        // `let open M in` binds no name.
+        if name == "in" {
+            binder = false
         }
         if binder || keyword(name) || !global.contains_key(name) {
             continue;
@@ -730,16 +851,18 @@ pub(super) fn scan(
             && expr
             && (arg || right.is_empty() || right.starts_with([';', ')', ']', '}', ',', '|']));
         if applied || reference {
-            sites
-                .entry((path, name))
-                .and_modify(|r: &mut bool| *r &= !applied)
-                .or_insert(!applied);
+            let site = sites.entry((path, name)).or_insert((!applied, Vec::new()));
+            site.0 &= !applied;
+            site.1.push(from.source_start_byte + m.start());
         }
     }
-    for ((path, name), reference) in sites {
+    for ((path, name), (reference, offsets)) in sites {
         let candidates = global[name].as_slice();
         let at = from.source_start_byte..from.source_end_byte;
         let tree = scope.tree().is_some();
+        // Each site is looked up where it is; a target reached from two
+        // sites is one edge.
+        let mut targets = Vec::new();
         let root_of = |s: &Symbol, module: &str| module.eq_ignore_ascii_case(root(&s.file_path));
         // Non-recursive right-hand sides see the previous binding. Pick
         // the nearest declaration before applying the callable-value test:
@@ -751,58 +874,47 @@ pub(super) fn scan(
                 .filter(|s| s.file_path == from.file_path && scope.visible_at(s, at.start))
                 .max_by_key(|s| s.source_start_byte)
         };
-        let (found, how) = if !path.is_empty() && tree {
+        if !path.is_empty() && tree {
             // Every name of the qualifier decides the module, and a module
             // of this file hides another file of the same name.
-            let Lookup::Found(view) = scope.path(at, path, false, 0) else {
-                continue;
-            };
-            let Lookup::Found(found) = scope.member(&view, candidates, 0) else {
-                continue;
-            };
-            let how = match view {
-                View::Local(_) => How::Local,
-                View::File(..) => How::Qualified,
-            };
-            (found, how)
+            for &site in &offsets {
+                let Lookup::Found(view) = scope.path(site..site, path, false, 0) else {
+                    continue;
+                };
+                let Lookup::Found(found) = scope.member(&view, candidates, 0) else {
+                    continue;
+                };
+                let how = match view {
+                    View::Local(_) => How::Local,
+                    View::File(..) => How::Qualified,
+                };
+                add(&mut targets, found, how);
+            }
         } else if !path.is_empty() {
             // Without a tree the qualifier is matched against file names.
             let module = path.split('.').next().unwrap_or_default();
             let found = candidates.iter().copied().filter(|s| root_of(s, module));
-            (found.collect(), How::Qualified)
+            add(&mut targets, found.collect(), How::Qualified);
         } else if tree {
-            // An open or include after the nearest binding of the file or of
-            // a module that encloses the call shadows it when its module
-            // provides the name; a binding after the open shadows it.
-            let visible = candidates
-                .iter()
-                .copied()
-                .filter(|s| {
-                    s.file_path == from.file_path
-                        && (scope.visible_at(s, at.start)
-                            || s.source_end_byte <= at.start && scope.in_enclosing(s, at.start))
-                })
-                .max_by_key(|s| s.source_start_byte);
-            let after = visible.map_or(0, |s| s.source_start_byte);
-            match (scope.opened(at.start, after, candidates), visible) {
-                (Lookup::Found(found), _) => (found, How::Opened),
-                (Lookup::No, Some(visible)) => (vec![visible], How::Visible),
-                _ => continue,
+            for &site in &offsets {
+                if let Lookup::Found((found, how)) = scope.bare(from, site, name, candidates) {
+                    add(&mut targets, found, how);
+                }
             }
         } else if let Some(visible) = visible() {
-            (vec![visible], How::Visible)
+            add(&mut targets, vec![visible], How::Visible);
         } else {
             let opened = |s: &&Symbol| scope.opens.iter().any(|m| root_of(s, m));
             let found = candidates.iter().copied().filter(opened);
-            (found.collect(), How::Opened)
-        };
-        let eligible = found.into_iter().filter(|s| {
+            add(&mut targets, found.collect(), How::Opened);
+        }
+        let eligible = targets.into_iter().filter(|(s, _)| {
             s.language == "OCaml"
                 && (!full || !reference || reference_target(s))
                 && s.id != from.id
                 && matches!(s.kind.as_str(), "function" | "method")
         });
-        let target = match how {
+        let target = |how: How| match how {
             How::Local => (
                 0.92,
                 "qualified application resolved to a module of the same file",
@@ -828,7 +940,7 @@ pub(super) fn scan(
                 "import_resolved",
             ),
         };
-        let targets: Vec<_> = eligible.map(|to| (to, target)).collect();
+        let targets: Vec<_> = eligible.map(|(to, how)| (to, target(how))).collect();
         let implementation = targets.iter().any(|(s, _)| s.file_path.ends_with(".ml"));
         for (to, (confidence, reason, scope, resolution)) in targets {
             if implementation && to.file_path.ends_with(".mli") {

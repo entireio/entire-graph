@@ -1,8 +1,41 @@
 //! OCaml patterns introduce values, not new global call targets. Exclude
-//! each use before the resolver coalesces applications by spelling.
+//! each use before the resolver coalesces applications by spelling, unless
+//! a local open nearer than the binding may provide the name: the resolver
+//! then walks the scopes from the use outward.
 use super::*;
 
+/// A name and where it is in effect. An empty name marks a local open.
 type Binding<'a> = (&'a [u8], usize, usize);
+
+/// The local values the file binds, each with where it is in effect: let
+/// bindings in an expression, the members of a recursive group, parameters,
+/// match-case and `for` variables.
+pub(in crate::syntax) fn locals(root: Node, src: &[u8]) -> Vec<(String, Range<usize>)> {
+    let (mut bindings, mut ranges) = (Vec::new(), Vec::new());
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        let children = n.children();
+        exclude(n, src, &children, &mut bindings, &mut ranges);
+        stack.extend(children);
+    }
+    bindings
+        .into_iter()
+        .filter(|(name, _, _)| !name.is_empty())
+        .map(|(name, start, end)| (String::from_utf8_lossy(name).into_owned(), start..end))
+        .collect()
+}
+
+/// Where the names a local open brings in are in effect: the expression
+/// after `let open M in`, or inside `M.( ... )`.
+pub(in crate::syntax) fn opened_scope(n: Node) -> Option<Range<usize>> {
+    let open = match n.ty() {
+        b"let_open_expression" | b"let_open_class_expression" => b"open_module".as_slice(),
+        b"local_open_expression" => b"module_path".as_slice(),
+        _ => return None,
+    };
+    let start = n.children().into_iter().find(|c| c.ty() == open)?.end();
+    Some(start..n.end())
+}
 
 fn bind<'a>(pattern: Node, src: &'a [u8], scope: Range<usize>, bindings: &mut Vec<Binding<'a>>) {
     let mut stack = vec![pattern];
@@ -34,6 +67,9 @@ pub(super) fn exclude<'a>(
     bindings: &mut Vec<Binding<'a>>,
     ranges: &mut Vec<Range<usize>>,
 ) -> bool {
+    if let Some(scope) = opened_scope(node) {
+        bindings.push((b"", scope.start, scope.end));
+    }
     match node.ty() {
         b"value_definition" => {
             // All members of a nonrecursive group see the old bindings
@@ -77,9 +113,16 @@ pub(super) fn exclude<'a>(
             }
         }
         b"value_path" => {
-            return bindings.iter().rev().any(|&(name, start, end)| {
-                start <= node.start() && node.start() < end && name == node.text(src)
-            });
+            // The nearest binding or local open that holds the use decides.
+            let nearest = bindings
+                .iter()
+                .filter(|&&(name, start, end)| {
+                    start <= node.start()
+                        && node.start() < end
+                        && (name.is_empty() || name == node.text(src))
+                })
+                .max_by_key(|&&(_, start, _)| start);
+            return nearest.is_some_and(|&(name, _, _)| !name.is_empty());
         }
         _ => {}
     }

@@ -2,7 +2,7 @@
 //! parser still owns the syntax tree. Never change declaration text or IDs.
 use super::*;
 use std::ops::Range;
-mod ocaml;
+pub(super) mod ocaml;
 mod specialists;
 mod types;
 pub(crate) use types::TypeToken;

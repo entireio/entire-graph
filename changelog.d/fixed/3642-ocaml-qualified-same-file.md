@@ -6,4 +6,6 @@ longer every `make` of that file. A module alias is followed to its target,
 and a call into a functor application binds to the functor's body when the
 functor is in the repository. `open M` and `include M` bring the bindings of
 `M` into scope for bare calls with the language's own precedence: a local
-name, then the latest file-level binding or open before the call.
+name or local open (`let open M in`, `M.( ... )`), whichever is nearer, then
+the latest file-level binding or open before the call. A bare call that
+reaches an open of a module outside the repository gets no edge.

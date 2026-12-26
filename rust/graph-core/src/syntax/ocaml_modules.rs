@@ -16,14 +16,20 @@ pub(crate) struct Modules {
     /// structure. Each brings the names of its module into scope for the
     /// rest of the structure that holds it.
     pub opens: Vec<Open>,
-    /// Where something other than an item can bind a module name: a local
-    /// open, a `let module`, a `(module M : S)` pattern in the binding,
-    /// function, match case, method or class it is a parameter of, a
-    /// functor parameter in its functor, and an `open` or `include` in a
-    /// structure that declares no module, such as `include struct ... end`.
+    /// The local opens, `let open M in` and `M.( ... )`, a class's
+    /// `let open M in` included.
+    pub local_opens: Vec<LocalOpen>,
+    /// The local values, each with where it is in effect.
+    pub locals: Vec<(String, Range<usize>)>,
+    /// Where something other than an item or a local open can bind any
+    /// module name: an `open` or `include` in a structure that declares no
+    /// module, such as `include struct ... end`, a local open in a pattern,
+    /// and a binder below whose name the tree does not give.
     pub rebinds: Vec<Range<usize>>,
     /// The module name each `let module`, `(module M : S)` pattern and
-    /// functor parameter binds, with where it is in effect.
+    /// functor parameter binds, with where it is in effect: the expression,
+    /// the binding, function, match case, method or class the pattern is a
+    /// parameter of, and the functor.
     pub names: Vec<(String, Range<usize>)>,
 }
 
@@ -57,6 +63,15 @@ pub(crate) enum Body {
     Other,
 }
 
+pub(crate) struct LocalOpen {
+    /// The start of the expression, where its module path is looked up.
+    pub start: usize,
+    /// The code the opened names are in effect for.
+    pub scope: Range<usize>,
+    /// The module path it opens, when it opens a plain path.
+    pub path: Option<String>,
+}
+
 pub(crate) struct Open {
     /// The `open` or `include` item.
     pub range: Range<usize>,
@@ -70,6 +85,15 @@ pub(crate) struct Open {
     pub include: bool,
     /// The start of the declared module whose structure holds the item.
     pub owner: Option<usize>,
+}
+
+impl Modules {
+    /// Whether something other than an item or a local open, from `after`
+    /// on, may bind the module name in code at `at`.
+    pub fn rebound(&self, name: &str, after: usize, at: usize) -> bool {
+        let holds = |r: &Range<usize>| r.start >= after && r.start < at && r.end > at;
+        self.rebinds.iter().any(holds) || self.names.iter().any(|(n, r)| n == name && holds(r))
+    }
 }
 
 /// None when the tree has an error, so no module of the file is known.
@@ -185,19 +209,29 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
         }
         None
     };
+    // A binder whose name is known hides that name only.
+    let binds = |out: &mut Modules, name: Option<String>, scope: Range<usize>| match name {
+        Some(name) => out.names.push((name, scope)),
+        None => out.rebinds.push(scope),
+    };
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         match n.ty() {
-            b"open_module" | b"include_module" if !bound.contains(&n.start()) => {
+            b"open_module" | b"include_module"
+                if !bound.contains(&n.start())
+                    && !n.parent().is_some_and(|p| {
+                        matches!(
+                            p.ty(),
+                            b"let_open_expression" | b"let_open_class_expression"
+                        )
+                    }) =>
+            {
                 out.rebinds
                     .push(n.start()..n.parent().map_or(n.end(), Node::end));
             }
             b"module_parameter" => {
                 let scope = n.parent().map_or(n.end(), Node::end);
-                out.rebinds.push(n.start()..scope);
-                if let Some(name) = name(n) {
-                    out.names.push((name, n.start()..scope));
-                }
+                binds(&mut out, name(n), n.start()..scope);
             }
             // The pattern binds its name in what it is a parameter or a
             // case of, a method of a class included.
@@ -217,28 +251,33 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         break;
                     }
                 }
-                out.rebinds.push(n.start()..scope.end());
-                if let Some(name) = name(n) {
-                    out.names.push((name, n.start()..scope.end()));
+                binds(&mut out, name(n), n.start()..scope.end());
+            }
+            b"let_open_expression" | b"let_open_class_expression" | b"local_open_expression" => {
+                let open = if n.ty() == b"local_open_expression" {
+                    Some(n)
+                } else {
+                    n.children().into_iter().find(|c| c.ty() == b"open_module")
+                };
+                let path = open
+                    .and_then(|o| o.children().into_iter().find(|c| c.ty() == b"module_path"))
+                    .map(text);
+                if let Some(scope) = super::call_sites::ocaml::opened_scope(n) {
+                    out.local_opens.push(LocalOpen {
+                        start: n.start(),
+                        scope,
+                        path,
+                    });
                 }
             }
-            b"let_open_expression"
-            | b"let_open_class_expression"
-            | b"local_open_expression"
-            | b"local_open_pattern"
-            | b"let_module_expression" => {
-                out.rebinds.push(n.start()..n.end());
-                if n.ty() == b"let_module_expression" {
-                    if let Some(name) = name(n) {
-                        out.names.push((name, n.start()..n.end()));
-                    }
-                }
-            }
+            b"let_module_expression" => binds(&mut out, name(n), n.start()..n.end()),
+            b"local_open_pattern" => out.rebinds.push(n.start()..n.end()),
             _ => {}
         }
         stack.extend(n.children());
     }
     out.opens.sort_by_key(|o| o.range.start);
+    out.locals = super::call_sites::ocaml::locals(root, &masked);
     Some(out)
 }
 

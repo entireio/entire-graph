@@ -254,7 +254,7 @@ let b () = Ten.make 2
 }
 
 #[test]
-fn an_open_rebinds_a_module_name_but_a_local_open_gives_no_edge() {
+fn an_open_or_a_local_open_rebinds_a_module_name() {
     let opened = r#"module Square = struct
   let make s = s
 end
@@ -302,7 +302,11 @@ let second () = Second.make 2
     );
     assert_calls(
         &[("local.ml", local)],
-        &["local.ml:function:plain -> local.ml:method:Square.make@2"],
+        &[
+            "local.ml:function:dotted -> local.ml:method:Square.make@6",
+            "local.ml:function:let_open -> local.ml:method:Square.make@6",
+            "local.ml:function:plain -> local.ml:method:Square.make@2",
+        ],
     );
     // A later include may replace the member; an earlier one is shadowed.
     assert_calls(
@@ -697,7 +701,7 @@ let b () = Tri.make 3
 }
 
 #[test]
-fn a_class_level_open_gives_no_edge() {
+fn a_class_level_open_rebinds_a_module_name() {
     let source = r#"module Square = struct
   let make s = s
 end
@@ -710,7 +714,10 @@ class c = let open Geo in object
   method m = Square.make 1
 end
 "#;
-    assert_calls(&[("main.ml", source)], &[]);
+    assert_calls(
+        &[("main.ml", source)],
+        &["main.ml:method:c.m -> main.ml:method:Square.make@6"],
+    );
 }
 
 #[test]
@@ -827,5 +834,143 @@ end
     assert_calls(
         &[("main.ml", source), ("geo.ml", "let make x = x\n")],
         &["main.ml:method:T.build -> geo.ml:function:make"],
+    );
+}
+
+// A bare name is looked up from the call outward: local values and local
+// opens, nearest first; then the bindings and opens of the enclosing
+// structures. An open of a module the repository holds binds the name when
+// the module provides it and passes it on otherwise; any other open may
+// provide it, so nothing is bound through it.
+const LOCAL_OPENS: &str = r#"module Square = struct
+  let make s = s
+end
+let a () = Square.(make 1)
+let b () = let open Square in fun () -> make 2
+let c () = let open Square in let y = 3 in make y
+let d x = Square.(x + make 4)
+"#;
+
+#[test]
+fn a_local_open_binds_a_bare_name_to_the_member() {
+    let expected = [
+        "lo.ml:function:a -> lo.ml:method:Square.make",
+        "lo.ml:function:b -> lo.ml:method:Square.make",
+        "lo.ml:function:c -> lo.ml:method:Square.make",
+        "lo.ml:function:d -> lo.ml:method:Square.make",
+    ];
+    // Over a file-level binding of the name, and without one.
+    let shadowing = LOCAL_OPENS.replace("end\n", "end\nlet make x = x * 10\n");
+    assert_calls(&[("lo.ml", &shadowing)], &expected);
+    assert_calls(&[("lo.ml", LOCAL_OPENS)], &expected);
+}
+
+#[test]
+fn the_nearer_of_a_local_value_and_a_local_open_wins() {
+    let source = r#"module Square = struct
+  let make s = s
+end
+module Circle = struct
+  let make r = r + 1
+end
+let make x = x * 10
+let value () = let open Square in let make = succ in make 1
+let opened () = let make = succ in let open Square in make 2
+let param make = Square.(make 3)
+let inner () = Square.(fun make -> make 4)
+let two () = let open Square in let open Circle in make 5
+let nested () = Square.(Circle.(make 6))
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &[
+            "main.ml:function:nested -> main.ml:method:Circle.make",
+            "main.ml:function:opened -> main.ml:method:Square.make",
+            "main.ml:function:param -> main.ml:method:Square.make",
+            "main.ml:function:two -> main.ml:method:Circle.make",
+        ],
+    );
+}
+
+#[test]
+fn a_local_open_of_a_module_that_lacks_the_name_passes_it_on() {
+    let source = r#"module Square = struct
+  let area s = s * s
+end
+let make x = x * 10
+let a () = Square.(make 1)
+let b () = let open Square in make 2
+let c make = Square.(make 3)
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &[
+            "main.ml:function:a -> main.ml:function:make",
+            "main.ml:function:b -> main.ml:function:make",
+        ],
+    );
+}
+
+#[test]
+fn a_local_open_of_a_library_module_binds_nothing_through_it() {
+    // `List` and `Printf` may provide `map` and `printf`, and a module
+    // `Square` too. A name bound nearer than the open still binds: a local
+    // value, or another file's module opened inside it. A name outside the
+    // open binds as before.
+    let source = r#"module Square = struct
+  let make s = s
+end
+let map f xs = xs
+let printf s = s
+let make x = x * 10
+let a f xs = List.(map f xs)
+let b () = let open Printf in printf "x"
+let c () = List.(Square.(make 1))
+let d () = let open Printf in Geo.(make 2)
+let e f xs = List.(length xs) + map f xs
+let f () = let open Printf in fun make -> make 3
+"#;
+    assert_calls(
+        &[("main.ml", source), ("geo.ml", "let make x = x\n")],
+        &[
+            "main.ml:function:d -> geo.ml:function:make",
+            "main.ml:function:e -> main.ml:function:map",
+        ],
+    );
+}
+
+#[test]
+fn a_local_open_in_a_functor_body() {
+    let source = r#"module type S = sig val make : int -> int end
+module Square = struct
+  let make s = s
+end
+let make x = x * 10
+module F (X : S) = struct
+  let run () = Square.(make 1)
+  let param () = X.(make 2)
+end
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &["main.ml:method:F.run -> main.ml:method:Square.make"],
+    );
+}
+
+#[test]
+fn a_call_outside_a_local_open_is_unaffected() {
+    let source = r#"module M = struct
+  let f x = x
+end
+let f x = x + 1
+let g y = y
+let run x y = M.(f x) + g y
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &[
+            "main.ml:function:run -> main.ml:function:g",
+            "main.ml:function:run -> main.ml:method:M.f",
+        ],
     );
 }
