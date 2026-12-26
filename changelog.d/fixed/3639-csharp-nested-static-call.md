@@ -7,4 +7,5 @@ be a type nested in the one before, also for a namespace-qualified path
 outer or the nested type. `using static` now also brings the nested types of
 the imported type. Same-named nested types under different outer types each
 get their own callers, and a local, parameter or field named like the outer
-type still hides it.
+type still hides it, also when declared with a verbatim `@` name, as does the
+implicit `value` of a `set`, `init`, `add` or `remove` accessor.
