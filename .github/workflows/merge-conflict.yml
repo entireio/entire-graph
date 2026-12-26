@@ -37,8 +37,8 @@ name: merge-conflict
 # starts last also sees the newest bases.
 #
 # The push run and a `pull_request` run for the same head commit are separate
-# check runs in separate check suites: the pull request lists both, under the
-# same job name, as `(push)` and `(pull_request)`, and each keeps its own
+# check runs in separate check suites: the pull request's checks list both,
+# with the same name and no mark of the trigger, and each keeps its own
 # result. A newer run does not replace an older one, so the two can disagree:
 # a push run that failed before the pull request was opened or retargeted
 # stays red beside a passing `pull_request` run until it is re-run or the next
