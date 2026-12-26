@@ -28,18 +28,18 @@ impl Calls<'_> {
         scopes: Option<&'s Scopes>,
         at: usize,
     ) -> Option<&'s str> {
-        let scopes = scopes?;
-        let chain = scopes.receiver_chain(at)?;
-        let owner = self.nearest(idx, from, chain, None)?;
+        let chain = scopes?.receiver_chain(at)?;
+        let spelling = chain.spelling.as_str();
+        let owner = self.nearest(idx, from, spelling, None)?;
         let path = self.type_imports.type_path(&owner.id)?;
-        let (root, rest) = chain.split_once('.')?;
-        if root.starts_with("global::") {
+        if chain.global {
             // The type-path lookup matched the whole path exactly.
-            return Some(chain);
+            return Some(spelling);
         }
-        match self.csharp_root(idx, from, scopes, root)? {
-            Root::Type(root) => (path == format!("{root}.{rest}")).then_some(chain),
-            Root::Path => Some(chain),
+        let (root, rest) = chain.segments.split_first()?;
+        match self.csharp_root(idx, from, scopes?, root)? {
+            Root::Type(root) => (path == format!("{root}.{}", rest.join("."))).then_some(spelling),
+            Root::Path => Some(spelling),
         }
     }
 
@@ -481,6 +481,8 @@ mod tests {
                  Holder Get { get { value.Inner.Ping(); return null; } }\n\
                  Holder Both { get { value.Inner.Ping(); return null; } set {} }\n\
                  void M() { value.Inner.Ping(); }\n\
+                 Holder VerbatimSet { set { @value.Inner.Ping(); } }\n\
+                 void VerbatimM() { @value.Inner.Ping(); }\n\
                  }",
             ),
         ];
@@ -490,7 +492,92 @@ mod tests {
             .filter(|(_, to)| to == "Lib.cs:Inner.Ping")
             .map(|(from, _)| from.as_str())
             .collect();
-        assert_eq!(wrong, ["P.Get", "P.M"], "{edges:?}");
+        // `@value` spells the same name as `value`: the parameter in a
+        // setter, the type elsewhere.
+        assert_eq!(wrong, ["P.Get", "P.M", "P.VerbatimM"], "{edges:?}");
+    }
+
+    #[test]
+    fn verbatim_twins_of_keywords_are_names() {
+        // The keyword `global::` names the global namespace; `@global::` is
+        // the using alias `@global`, which this pass does not follow, so it
+        // never binds the global N.T. An alias named like a namespace
+        // elsewhere names its target.
+        let sources = [
+            (
+                "N.cs",
+                "namespace N { public class Tool { public static void Ping() {} } }",
+            ),
+            (
+                "Other.cs",
+                "namespace Other { public class Tool { public static void Ping() {} } }",
+            ),
+            (
+                "OtherN.cs",
+                "namespace Other.N { public class Tool { public static void Ping() {} } }",
+            ),
+            (
+                "Core.cs",
+                "namespace Elsewhere.Core { public class Tool { public static void Ping() {} } }",
+            ),
+            (
+                "Use.cs",
+                "using @global = Other;\nusing Core = Other;\nusing Elsewhere;\n\
+                 class U {\n\
+                 void Keyword() { global::N.Tool.Ping(); }\n\
+                 void Verbatim() { @global::N.Tool.Ping(); }\n\
+                 void Dotted() { @global.N.Tool.Ping(); }\n\
+                 void Alias() { Core.Tool.Ping(); }\n\
+                 }",
+            ),
+        ];
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "U.Keyword"), ["N.cs:Tool.Ping"]);
+        assert!(targets(&edges, "U.Verbatim").is_empty(), "{edges:?}");
+        assert!(targets(&edges, "U.Dotted").is_empty(), "{edges:?}");
+        assert_eq!(targets(&edges, "U.Alias"), ["Other.cs:Tool.Ping"]);
+
+        // `this` and `base` are the instance; `@this` and `@base` are
+        // variables, which hide a type of the same name. The implicit type
+        // `var` declares nothing, while `@var` declares the variable var.
+        let sources = [
+            HOLDER,
+            (
+                "Var.cs",
+                "namespace Lib { public class var { public class Inner { \
+                 public static void Ping() {} } } }",
+            ),
+            (
+                "Use.cs",
+                "using Lib;\n\
+                 public class Root { public Item Inner; }\n\
+                 public class W : Root {\n\
+                 void This() { this.Inner.Ping(); }\n\
+                 void VerbatimThis(Holder @this) { @this.Inner.Ping(); }\n\
+                 void Base() { base.Inner.Ping(); }\n\
+                 void VerbatimBase(Holder @base) { @base.Inner.Ping(); }\n\
+                 void Var() { var x = new Holder(); var.Inner.Ping(); }\n\
+                 void VerbatimVar() { var @var = new Holder(); @var.Inner.Ping(); }\n\
+                 }",
+            ),
+        ];
+        let edges = calls(&sources);
+        for from in ["W.This", "W.Base"] {
+            assert_eq!(
+                targets(&edges, from),
+                ["Lib.cs:Item.Ping"],
+                "{from}: {edges:?}"
+            );
+        }
+        for from in ["W.VerbatimThis", "W.VerbatimBase", "W.VerbatimVar"] {
+            assert!(
+                !targets(&edges, from)
+                    .iter()
+                    .any(|t| t.ends_with("Inner.Ping")),
+                "{from}: {edges:?}"
+            );
+        }
+        assert_eq!(targets(&edges, "W.Var"), ["Var.cs:Inner.Ping"]);
     }
 
     #[test]

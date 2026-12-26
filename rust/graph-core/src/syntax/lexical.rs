@@ -6,6 +6,7 @@
 //! with the span each declaration is visible in, and the enclosing types and
 //! inline modules, so the import passes can ask whether a nearer scope
 //! declares a name before they bind it through an import.
+use super::csharp_paths::{csharp_keyword, csharp_name};
 use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -38,7 +39,17 @@ pub(crate) struct Scopes {
     /// Java: each method declaration's span and its modifiers.
     methods: Vec<(Range<usize>, JavaModifiers)>,
     /// C#: the receiver chain of a dotted call, by its last segment's start.
-    receiver_chains: HashMap<usize, String>,
+    receiver_chains: HashMap<usize, ReceiverChain>,
+}
+
+/// The receiver chain of a C# call, as `Outer.Inner` in `Outer.Inner.Ping()`.
+pub(crate) struct ReceiverChain {
+    /// The chain as resolution reads it, as in `Outer.Inner` or `global::N.T`.
+    pub(crate) spelling: String,
+    /// Whether the chain is rooted at the keyword `global::`.
+    pub(crate) global: bool,
+    /// The names of the segments, root first, without a verbatim `@`.
+    pub(crate) segments: Vec<String>,
 }
 
 /// Whether a Java method is declared `static` and whether `private`.
@@ -86,8 +97,8 @@ impl Scopes {
 
     /// The C# name chain, as in `Outer.Inner`, whose last segment starts
     /// at `at` and receives a call (see `csharp_paths`).
-    pub(crate) fn receiver_chain(&self, at: usize) -> Option<&str> {
-        self.receiver_chains.get(&at).map(String::as_str)
+    pub(crate) fn receiver_chain(&self, at: usize) -> Option<&ReceiverChain> {
+        self.receiver_chains.get(&at)
     }
 
     /// Whether a Rust file declares module `name` at its top level.
@@ -131,7 +142,7 @@ pub(crate) fn scopes(
         // The span a declaration made directly in `n` is visible in. Rust
         // items carry their own spans; only C# uses the enclosing block.
         let inner = if csharp {
-            csharp_node(n, &block, &mut out, &text);
+            csharp_node(n, &block, &mut out, source);
             out.receiver_chains
                 .extend(super::csharp_paths::receiver_chain(n, source));
             let opens_scope = matches!(
@@ -209,13 +220,14 @@ fn csharp_member_names(member: Node) -> Vec<Node> {
     }
 }
 
-fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
+fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     let span = n.start()..n.end();
     let ty = n.ty();
     // A verbatim identifier `@x` names the same variable as `x`.
+    let name = |n: Node| csharp_name(n, source).unwrap_or_default().to_owned();
     let mut declare = |scope: Range<usize>, node: Option<Node>| {
         if let Some(node) = node {
-            out.decls.push((scope, csharp_name(text(node))));
+            out.decls.push((scope, name(node)));
         }
     };
     match ty {
@@ -230,18 +242,18 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                 .filter(|c| c.ty() == b"base_list")
                 .flat_map(|list| list.children())
                 .filter_map(|base| {
-                    let name = match base.ty() {
+                    let base_name = match base.ty() {
                         b"identifier" => base,
                         b"generic_name" => name_of(base)?,
                         b"qualified_name" => *base.children().last()?,
                         _ => return None,
                     };
-                    let name = if name.ty() == b"generic_name" {
-                        name_of(name)?
+                    let base_name = if base_name.ty() == b"generic_name" {
+                        name_of(base_name)?
                     } else {
-                        name
+                        base_name
                     };
-                    Some(csharp_name(text(name)))
+                    Some(name(base_name))
                 })
                 .collect();
             let members = n
@@ -250,12 +262,15 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                 .filter(|c| c.ty() == b"declaration_list")
                 .flat_map(|list| list.children())
                 .flat_map(|member| csharp_member_names(member))
-                .map(|name| csharp_name(text(name)))
+                .map(name)
                 .collect();
-            if let Some(name) = name_of(n) {
+            if let Some(type_name) = name_of(n) {
+                // As written, `@` included, the way the type's symbol is
+                // named.
+                let written = source.get(type_name.start()..type_name.end());
                 out.containers.push(Container {
                     span: span.clone(),
-                    name: text(name),
+                    name: written.unwrap_or_default().to_owned(),
                     bases,
                     members,
                     module: false,
@@ -290,18 +305,14 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
     // A `set`, `init`, `add` or `remove` accessor, of a property, an
     // indexer or an event, declares its implicit `value` parameter.
     if ty == b"accessor_declaration"
-        && n.field(b"name")
-            .is_some_and(|k| matches!(text(k).as_str(), "set" | "init" | "add" | "remove"))
+        && n.field(b"name").is_some_and(|k| {
+            matches!(
+                csharp_keyword(k, source),
+                Some("set" | "init" | "add" | "remove")
+            )
+        })
     {
         out.decls.push((span, "value".to_owned()));
-    }
-}
-
-// A C# name as written, without the `@` of a verbatim identifier.
-fn csharp_name(name: String) -> String {
-    match name.strip_prefix('@') {
-        Some(bare) => bare.to_owned(),
-        None => name,
     }
 }
 
