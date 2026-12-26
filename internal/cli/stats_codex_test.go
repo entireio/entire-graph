@@ -209,6 +209,10 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query | grep 'two words'", []string{"entire graph query"}},
 		{"entire graph query --query x <<'EOF' >out\nEOF", nil},
 		{"2>/dev/null entire graph query", nil},
+		{"bash -euc 'entire graph query --query $Q'", nil},
+		{"bash -ec 'grep -q x f; entire graph query'", nil},
+		{"entire graph query --query x | grep {foo,bar}", nil},
+		{"cd sub*; entire graph query", nil},
 		// Allowed shapes.
 		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null"}},
 		{"cd sub && entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},

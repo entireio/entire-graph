@@ -213,10 +213,10 @@ func neutral(s ShellStage) bool {
 	case "echo", "printf":
 		return s.Redirected
 	case "cd":
-		// One unquoted literal target: cd -, a CDPATH assignment and a
-		// home directory print or move elsewhere.
+		// One unquoted literal target without a glob: cd -, a CDPATH
+		// assignment and a home directory print or move elsewhere.
 		return !s.assigns && len(s.Args) == 1 && s.Args[0] != "" &&
-			!strings.ContainsAny(s.Args[0], "\"'\\$") && !strings.ContainsAny(s.Args[0][:1], "-~")
+			!strings.ContainsAny(s.Args[0], "\"'\\$*?[{") && !strings.ContainsAny(s.Args[0][:1], "-~")
 	case "pushd", "popd":
 		return !s.assigns
 	}

@@ -85,8 +85,13 @@ func shellScriptArg(words []string) string {
 	}
 	switch filepath.Base(words[0]) {
 	case "sh", "bash", "zsh", "dash":
-		if strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
+		if words[1] == "-c" || words[1] == "-lc" {
 			return words[2]
+		}
+		if strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
+			// Other options such as -e or -u act as a set in the script,
+			// which leaves its commands unconfirmed.
+			return "set " + strings.TrimSuffix(words[1], "c") + "; " + words[2]
 		}
 	}
 	return ""
@@ -195,6 +200,10 @@ func textFilters(pipe []sem.ShellStage) bool {
 		case "grep", "egrep", "fgrep":
 			patterns := 0
 			for _, arg := range stage.Args {
+				// A glob or brace word may expand into a file operand.
+				if arg != "" && arg[0] != '\'' && arg[0] != '"' && strings.ContainsAny(arg, "*?[{") {
+					return false
+				}
 				// A quoted or expanded word may still reach grep as an option.
 				if bare := strings.TrimLeft(arg, "\"'\\$"); bare != arg && (bare == "" || bare[0] == '-' || strings.ContainsRune(arg, '$')) {
 					return false

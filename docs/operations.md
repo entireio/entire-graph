@@ -458,7 +458,9 @@ function definition, `set`, `trap`, `exec`, `eval`, `source` or `.`, `exit`,
 loop, `case`, group, subshell, background job, negation, command or process
 substitution around the command; an expansion other than a literal or a simple
 variable in its words, such as `${X:?}`; a command joined inside a
-here-document redirect; a pipe into any other filter; any other command before
+here-document redirect; a glob or brace word in a filter or a `cd` target;
+a nested shell started with options other than `-c` or `-lc`; a pipe into
+any other filter; any other command before
 it; and a script that does not parse. So `die() { exit 1; }; entire graph query` and `set -e; entire graph
 query` count no call, while `cd sub && entire graph query` and
 `entire graph query --query Q | head` do. When no command of a batch is
