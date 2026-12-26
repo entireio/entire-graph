@@ -433,3 +433,26 @@ class Shadow extends Base {
     assert_calls(&calls, "Child.check", &["Repo.save"]);
     assert_calls(&calls, "Shadow.run", &["Other.save"]);
 }
+
+#[test]
+fn intersection_only_uses_methods_unaffected_by_the_object_type() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo { save() {} load() {} }
+class Svc {
+    constructor(private repo: Repo & { tag: string }) {}
+    other: { save(): void } & Repo;
+    mixed: Repo | { tag: string };
+    run() { this.repo.save(); }
+    changed() { this.other.save(); }
+    unchanged() { this.other.load(); }
+    union() { this.mixed.save(); }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &["Repo.save"]);
+    assert_calls(&calls, "Svc.changed", &[]);
+    assert_calls(&calls, "Svc.unchanged", &["Repo.load"]);
+    assert_calls(&calls, "Svc.union", &[]);
+}

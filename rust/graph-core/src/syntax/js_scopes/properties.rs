@@ -12,6 +12,7 @@ struct Owner {
 pub(crate) enum PropertyType {
     Named(String),
     Factory(String),
+    Intersection { base: String, members: Vec<String> },
 }
 
 /// Keep evidence in the declaring file. Use the existing resolved parent
@@ -114,13 +115,35 @@ fn declared(src: &[u8], node: Node) -> Option<PropertyType> {
     };
     // A nullable type still identifies one receiver. Never select an
     // arbitrary member of a union of distinct types.
-    let mut pending = annotation.children();
+    let mut pending = vec![(annotation, false)];
+    let mut members = Vec::new();
     let mut result = None;
-    while let Some(ty) = pending.pop() {
+    while let Some((ty, intersection)) = pending.pop() {
         let name = match ty.ty() {
             b"comment" => continue,
-            b"union_type" | b"parenthesized_type" => {
-                pending.extend(ty.children());
+            b"type_annotation" | b"union_type" | b"intersection_type" | b"parenthesized_type" => {
+                let in_intersection = match ty.ty() {
+                    b"intersection_type" => true,
+                    b"union_type" => false,
+                    _ => intersection,
+                };
+                pending.extend(
+                    ty.children()
+                        .into_iter()
+                        .map(|child| (child, in_intersection)),
+                );
+                continue;
+            }
+            // Only named additions are safe. Computed keys and index
+            // signatures can replace any method on the base type.
+            b"object_type" if intersection => {
+                for member in ty.children().into_iter().filter(|m| m.ty() != b"comment") {
+                    let key = member.field(b"name")?;
+                    if key.ty() != b"property_identifier" {
+                        return None;
+                    }
+                    members.push(text(src, key).to_owned());
+                }
                 continue;
             }
             b"literal_type" | b"predefined_type"
@@ -138,7 +161,12 @@ fn declared(src: &[u8], node: Node) -> Option<PropertyType> {
         }
         result = Some(name);
     }
-    result.map(|name| PropertyType::Named(name.into()))
+    let base = result?.to_owned();
+    Some(if members.is_empty() {
+        PropertyType::Named(base)
+    } else {
+        PropertyType::Intersection { base, members }
+    })
 }
 
 impl<'a> Properties<'a> {
