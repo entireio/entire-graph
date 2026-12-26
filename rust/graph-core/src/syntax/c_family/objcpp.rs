@@ -28,7 +28,8 @@ pub(crate) struct Facts {
     pub prototypes: HashMap<String, Option<Parameters>>,
     pub parameters: HashMap<usize, Parameters>,
     pub exported: HashSet<usize>,
-    ivars: HashMap<String, HashMap<String, String>>,
+    // Even an ivar without a named receiver type hides an outer function.
+    ivars: HashMap<String, HashMap<String, Option<String>>>,
 }
 
 #[derive(Debug)]
@@ -410,16 +411,14 @@ fn objc_declarations(
                     continue;
                 }
                 let children = n.children();
-                let Some(ty) = children.iter().find(|c| c.ty() == b"type_identifier") else {
-                    continue;
-                };
+                let ty = children.iter().find(|c| c.ty() == b"type_identifier");
                 for d in children.iter().filter(|c| c.ty() == b"struct_declarator") {
                     if let Some((name, false)) = binding(*d, src, false) {
                         facts
                             .ivars
                             .entry(e.name.clone())
                             .or_default()
-                            .insert(name, embedded.type_name(*ty, src));
+                            .insert(name, ty.map(|t| embedded.type_name(*t, src)));
                     }
                 }
             }

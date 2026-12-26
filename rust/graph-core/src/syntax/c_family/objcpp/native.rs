@@ -307,6 +307,16 @@ fn call(
             .find(|v| v.name == name && v.visible.contains(&n.start()))
     };
     let member = |name: &str| Some(facts.fields.get(scope)?.get(name)?.as_deref());
+    let ivar = |name: &str| {
+        // A nested C++ class has its own lookup scope.
+        if !scope.is_empty() || facts.ivars.is_empty() {
+            return None;
+        }
+        let (class, false) = facts.objc.method(n.start())? else {
+            return None;
+        };
+        facts.ivars.get(class)?.get(name)
+    };
     let mut file_value = false;
     let (token, owner) = match callee.ty() {
         b"identifier" => {
@@ -319,10 +329,11 @@ fn call(
                 }
                 file_value = true;
             }
-            if facts
-                .objc
-                .binding(name, n.start())
-                .is_some_and(|(_, param)| param || !file_value)
+            if ivar(name).is_some()
+                || facts
+                    .objc
+                    .binding(name, n.start())
+                    .is_some_and(|(_, param)| param || !file_value)
             {
                 return None;
             }
@@ -369,15 +380,11 @@ fn call(
                         class?.to_owned()
                     } else if let Some(value) = facts.enclosing_value(scope, name, n.start()) {
                         value.ty.clone()?
+                    } else if let Some(field) = ivar(name) {
+                        field.clone()?
                     } else {
-                        let field = facts
-                            .objc
-                            .method(n.start())
-                            .filter(|(_, class_side)| !class_side)
-                            .and_then(|(class, _)| facts.ivars.get(class)?.get(name));
-                        field
-                            .map(String::as_str)
-                            .or_else(|| native?.ty.as_deref())
+                        native
+                            .and_then(|v| v.ty.as_deref())
                             .or_else(|| objc?.0)?
                             .to_owned()
                     }

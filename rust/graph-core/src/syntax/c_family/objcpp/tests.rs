@@ -346,6 +346,36 @@ class Other { public: int value() { return 5; } };
 }
 
 #[test]
+fn callback_ivars_hide_free_functions_only_in_instance_methods() {
+    let src = r#"int pulse(void) { return 1; }
+int ring(void) { return 2; }
+typedef int (*Callback)(void);
+@interface Meter { int (*pulse)(void); Callback ring; }
+@end
+@implementation Meter
+- (int)read { return pulse() + ring(); }
+- (int)direct { return ::pulse(); }
++ (int)sample { return pulse(); }
+@end
+@implementation Gauge
+- (int)read { return pulse(); }
+@end
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Gauge.read -> pulse",
+                "Meter.direct -> pulse",
+                "Meter.sample -> pulse"
+            ]
+        );
+    }
+}
+
+#[test]
 fn overloads_do_not_compete_with_a_unique_out_of_line_definition() {
     let inv = inventory(
         r#"
