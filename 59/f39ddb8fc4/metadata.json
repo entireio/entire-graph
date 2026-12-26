@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "59f39ddb8fc4",
+  "strategy": "manual-commit",
+  "branch": "codex/3632-rebuild",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/js_scopes/properties.rs",
+    "tools/mergebasecompare/intended-removals.txt"
+  ],
+  "sessions": [
+    {
+      "metadata": "/59/f39ddb8fc4/0/metadata.json",
+      "transcript": "/59/f39ddb8fc4/0/full.jsonl",
+      "compact_transcript": "/59/f39ddb8fc4/0/transcript.jsonl",
+      "content_hash": "/59/f39ddb8fc4/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 11123,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2826479,
+    "output_tokens": 2710,
+    "api_call_count": 12
+  },
+  "redaction": {
+    "replacements": 292,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 279,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "11fd1a6617f49a8d20c03e309a8459d8a08d3870"
+  ]
+}
