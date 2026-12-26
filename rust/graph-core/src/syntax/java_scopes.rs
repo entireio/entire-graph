@@ -17,6 +17,20 @@ pub(crate) struct Facts {
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) methods: HashMap<usize, Method>,
     pub(crate) fields: HashMap<usize, String>,
+    pub(crate) supertypes: HashMap<usize, Vec<Supertype>>,
+}
+
+pub(crate) struct Supertype {
+    pub(crate) name: String,
+    pub(crate) arguments: Vec<TypeUse>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+pub(crate) struct TypeUse {
+    pub(crate) erased: String,
+    // Declaring node offset and position in its type parameter list.
+    // A method's <T> and the enclosing type's <T> have different owners.
+    pub(crate) parameter: Option<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -32,7 +46,7 @@ pub(crate) enum Access {
 pub(crate) struct Method {
     // The source file and the outermost type declaration identify a Java nest.
     pub(crate) nest: Option<usize>,
-    pub(crate) types: Vec<String>,
+    pub(crate) types: Vec<TypeUse>,
     pub(crate) spread: bool,
     pub(crate) is_static: bool,
     pub(crate) is_default: bool,
@@ -206,12 +220,18 @@ struct Binding {
     kind: Kind,
 }
 
+struct TypeParameter {
+    scope: Range<usize>,
+    index: usize,
+    bound: String,
+}
+
 #[derive(Default)]
 struct JavaBindings<'s> {
     values: HashMap<&'s str, Vec<Binding>>,
     imports: HashMap<String, String>,
     // A type parameter shadows a concrete type even if its bound is unknown.
-    type_params: HashMap<&'s str, Vec<(Range<usize>, String)>>,
+    type_params: HashMap<&'s str, Vec<TypeParameter>>,
 }
 
 impl<'s> JavaBindings<'s> {
@@ -414,7 +434,10 @@ impl<'s> JavaBindings<'s> {
         let Some(params) = owner.field(b"type_parameters") else {
             return;
         };
-        for param in code(params).filter(|p| p.ty() == b"type_parameter") {
+        for (index, param) in code(params)
+            .filter(|p| p.ty() == b"type_parameter")
+            .enumerate()
+        {
             let Some(name) = code(param).find(|n| n.ty() == b"type_identifier") else {
                 continue;
             };
@@ -432,21 +455,70 @@ impl<'s> JavaBindings<'s> {
             self.type_params
                 .entry(text(name, source))
                 .or_default()
-                .push((owner.start()..owner.end(), bound));
+                .push(TypeParameter {
+                    scope: owner.start()..owner.end(),
+                    index,
+                    bound,
+                });
         }
     }
 
     fn java_type_name(&self, n: Node, source: &str) -> String {
+        self.type_use(n, source).erased
+    }
+
+    fn type_use(&self, n: Node, source: &str) -> TypeUse {
         let ty = type_name(n, source);
         let base = ty.trim_end_matches("[]");
-        if let Some((_, bound)) = self
+        if let Some(param) = self
             .type_params
             .get(base)
-            .and_then(|entries| entries.iter().rev().find(|(r, _)| r.contains(&n.start())))
+            .and_then(|entries| entries.iter().rev().find(|p| p.scope.contains(&n.start())))
         {
-            return format!("{bound}{}", &ty[base.len()..]);
+            return TypeUse {
+                erased: format!("{}{}", param.bound, &ty[base.len()..]),
+                parameter: Some((param.scope.start, param.index)),
+            };
         }
-        ty
+        TypeUse {
+            erased: ty,
+            parameter: None,
+        }
+    }
+
+    // Only direct extends/implements types supply arguments. For example,
+    // the List in Port<List<T>> is an argument, never another supertype.
+    fn generic_supertypes(&self, children: &[Node], source: &str) -> Vec<Supertype> {
+        let mut pending: Vec<_> = children
+            .iter()
+            .copied()
+            .filter(|n| {
+                matches!(
+                    n.ty(),
+                    b"superclass" | b"super_interfaces" | b"extends_interfaces"
+                )
+            })
+            .collect();
+        let mut bases = Vec::new();
+        while let Some(node) = pending.pop() {
+            match node.ty() {
+                b"superclass"
+                | b"super_interfaces"
+                | b"extends_interfaces"
+                | b"type_list"
+                | b"annotated_type" => pending.extend(code(node)),
+                b"generic_type" => {
+                    if let Some(args) = code(node).find(|c| c.ty() == b"type_arguments") {
+                        bases.push(Supertype {
+                            name: type_name(node, source),
+                            arguments: code(args).map(|arg| self.type_use(arg, source)).collect(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        bases
     }
 
     fn argument(&self, n: Node, source: &str) -> Argument {
@@ -630,22 +702,20 @@ impl<'s> JavaBindings<'s> {
     }
 }
 
-fn formal(n: Node, source: &str, bindings: &JavaBindings<'_>) -> Option<(Node, String)> {
+fn formal(n: Node, source: &str, bindings: &JavaBindings<'_>) -> Option<(Node, TypeUse)> {
     if n.ty() == b"spread_parameter" {
         let declarator = code(n).find(|c| c.ty() == b"variable_declarator")?;
         let ty = code(n).find(|c| c.ty() != b"modifiers" && c.ty() != b"variable_declarator")?;
-        return Some((
-            declarator.field(b"name")?,
-            bindings.java_type_name(ty, source),
-        ));
+        return Some((declarator.field(b"name")?, bindings.type_use(ty, source)));
     }
     let name = n
         .field(b"name")
         .or_else(|| (n.ty() == b"identifier").then_some(n))?;
-    let ty = n
+    let mut ty = n
         .field(b"type")
-        .map_or_else(String::new, |ty| bindings.java_type_name(ty, source));
-    Some((name, with_dimensions(n, ty)))
+        .map_or_else(TypeUse::default, |ty| bindings.type_use(ty, source));
+    ty.erased = with_dimensions(n, ty.erased);
+    Some((name, ty))
 }
 
 pub(crate) fn read(
@@ -676,8 +746,15 @@ pub(crate) fn read(
                     }
                 }
             }
-            b"class_declaration" | b"interface_declaration" | b"record_declaration" => {
+            b"class_declaration"
+            | b"interface_declaration"
+            | b"record_declaration"
+            | b"enum_declaration" => {
                 bindings.type_parameters(n, source);
+                let bases = bindings.generic_supertypes(&children, source);
+                if !bases.is_empty() {
+                    facts.supertypes.insert(n.start(), bases);
+                }
             }
             b"class_body" | b"interface_body" | b"enum_body" => {
                 owner = None;
@@ -764,10 +841,11 @@ pub(crate) fn read(
                     for param in code(params)
                         .filter(|p| matches!(p.ty(), b"formal_parameter" | b"spread_parameter"))
                     {
-                        let Some((name, ty)) = formal(param, source, &bindings) else {
+                        let Some((name, mut ty)) = formal(param, source, &bindings) else {
                             continue;
                         };
-                        let kind = if param.ty() == b"spread_parameter" {
+                        let spread = param.ty() == b"spread_parameter";
+                        let kind = if spread {
                             method.spread = true;
                             Kind::Spread
                         } else {
@@ -779,15 +857,19 @@ pub(crate) fn read(
                                 _ => Kind::Parameter,
                             }
                         };
-                        // Varargs and array spellings override the same signature.
-                        method.types.push(if matches!(kind, Kind::Spread) {
-                            format!("{ty}[]")
-                        } else {
-                            ty.clone()
-                        });
                         if let Some(body) = n.field(b"body") {
-                            bindings.add(text(name, source), ty, kind, body.start()..body.end());
+                            bindings.add(
+                                text(name, source),
+                                ty.erased.clone(),
+                                kind,
+                                body.start()..body.end(),
+                            );
                         }
+                        // Varargs and array spellings override the same signature.
+                        if spread {
+                            ty.erased.push_str("[]");
+                        }
+                        method.types.push(ty);
                     }
                 }
             }
@@ -833,9 +915,10 @@ pub(crate) fn read(
                         ),
                     };
                     for param in params {
-                        let Some((name, mut ty)) = formal(param, source, &bindings) else {
+                        let Some((name, ty)) = formal(param, source, &bindings) else {
                             continue;
                         };
+                        let mut ty = ty.erased;
                         let mut binding = kind.clone();
                         if ty == "var" {
                             (ty, binding) = n

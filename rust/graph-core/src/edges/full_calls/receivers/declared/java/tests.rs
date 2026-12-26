@@ -88,7 +88,9 @@ fn java_receivers_release_calls_but_keep_signatures_after_scanning() {
     };
     assert_eq!(after.parameters.capacity(), 0);
     assert!(after.methods.values().all(|m| m.calls.capacity() == 0));
-    assert!(after.methods.values().any(|m| m.types == ["Early[]"]));
+    assert!(after.methods.values().any(|m| {
+        matches!(m.types.as_slice(), [ty] if ty.erased == "Early[]" && ty.parameter.is_none())
+    }));
     assert!(failures.borrow().is_empty());
 }
 
@@ -551,6 +553,125 @@ class InheritedCalls {
             "InheritedCalls.fallback -> InheritedCalls.java:Port.send | default void send(Object x)",
             "InheritedCalls.override -> InheritedCalls.java:Writer.send | public void send(String x)",
             "InheritedCalls.nearer -> InheritedCalls.java:Child.reset | void reset(String x)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_preserve_calls_to_a_generic_interface_override() {
+    check(
+        &[(
+            "GenericCalls.java",
+            r#"
+interface Handler<T> {
+    void handle(T value);
+}
+class WordHandler implements Handler<String> {
+    public void handle(String value) {}
+}
+class Source {
+    String word() { return "ok"; }
+}
+class GenericCalls {
+    void exact(WordHandler h) { h.handle("ok"); }
+    void nil(WordHandler h) { h.handle(null); }
+    void result(WordHandler h, Source source) { h.handle(source.word()); }
+    void loop(WordHandler[] hs) { for (WordHandler h : hs) h.handle(null); }
+}
+"#,
+        )],
+        &[
+            "GenericCalls.exact -> GenericCalls.java:WordHandler.handle | public void handle(String value)",
+            "GenericCalls.nil -> GenericCalls.java:WordHandler.handle | public void handle(String value)",
+            "GenericCalls.result -> GenericCalls.java:WordHandler.handle | public void handle(String value)",
+            "GenericCalls.result -> GenericCalls.java:Source.word | String word()",
+            "GenericCalls.loop -> GenericCalls.java:WordHandler.handle | public void handle(String value)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_keep_distinct_overloads_and_method_type_parameters() {
+    check(
+        &[(
+            "GenericOverloads.java",
+            r#"
+interface Action<T> {
+    void send(T value);
+    <T extends CharSequence> void log(T value);
+}
+abstract class Queue implements Action<String> {
+    public void send(Integer n) {}
+    public void log(Integer n) {}
+}
+interface Sink<T extends CharSequence> { void write(T value); }
+class Writer implements Sink<String> {
+    public void write(String value) {}
+}
+class GenericOverloads {
+    void inherited(Queue q) { q.send("word"); }
+    void separate(Queue q) { q.send(1); }
+    void shadowed(Queue q, CharSequence text) { q.log(text); }
+    void unknown(Queue q, boolean b) { q.send(b ? "one" : "two"); }
+    void bounded(Writer w, boolean b) { w.write(b ? "one" : "two"); }
+}
+"#,
+        )],
+        &[
+            "GenericOverloads.inherited -> GenericOverloads.java:Action.send | void send(T value)",
+            "GenericOverloads.separate -> GenericOverloads.java:Queue.send | public void send(Integer n)",
+            "GenericOverloads.shadowed -> GenericOverloads.java:Action.log | <T extends CharSequence> void log(T value)",
+            "GenericOverloads.bounded -> GenericOverloads.java:Writer.write | public void write(String value)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_forward_type_arguments_through_a_superinterface() {
+    check(
+        &[
+            (
+                "GenericChain.java",
+                r#"
+class Batch implements Relay<CharSequence> {
+    public void add(CharSequence[] rows, Integer key) {}
+}
+class GenericChain {
+    void subtype(Batch b, String[] rows) { b.add(rows, 1); }
+    void nil(Batch... batches) { batches[0].add(null, 1); }
+}
+"#,
+            ),
+            ("Pair.java", "interface Pair<A, B> { void add(B[] rows, A key); }"),
+            ("Relay.java", "interface Relay<V> extends Pair<Integer, V> {}"),
+        ],
+        &[
+            "GenericChain.subtype -> GenericChain.java:Batch.add | public void add(CharSequence[] rows, Integer key)",
+            "GenericChain.nil -> GenericChain.java:Batch.add | public void add(CharSequence[] rows, Integer key)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_keep_generic_arguments_local_to_the_receiver() {
+    check(
+        &[(
+            "Dispatch.java",
+            r#"
+interface Port<T> { void take(T value); }
+class Text implements Port<String> { public void take(String value) {} }
+class Count implements Port<Integer> { public void take(Integer value) {} }
+class Dispatch {
+    void typed(Port<String>[] ports) { for (Port<String> p : ports) p.take("a"); }
+    void text(Text... items) { items[0].take(null); }
+    void number(Count... items) { items[0].take(null); }
+}
+"#,
+        )],
+        &[
+            "Dispatch.typed -> Dispatch.java:Port.take | void take(T value)",
+            "Dispatch.text -> Dispatch.java:Text.take | public void take(String value)",
+            "Dispatch.number -> Dispatch.java:Count.take | public void take(Integer value)",
         ],
     );
 }

@@ -52,13 +52,8 @@ impl<'a> Declarations<'a> {
                 .filter(|s| is_type(s))
                 .map(|s| (s.id.as_str(), s)),
         );
-        if !file
-            .symbols
-            .iter()
-            .any(|s| matches!(s.kind.as_str(), "method" | "field"))
-        {
-            return;
-        }
+        // A file with no methods can still forward type arguments between
+        // two interfaces. Keep it available for lazy hierarchy lookup.
         self.files.insert(
             &file.path,
             JavaFile {
@@ -312,21 +307,23 @@ impl<'a> Calls<'a> {
             // The direct scanner already resolves a unique same-file name
             // exactly. Only take over when it needs the hierarchy to choose.
             let inherited = matches!(call.receiver, Receiver::Implicit)
-                && matches!(candidates.as_slice(), [only]
+                && matches!(candidates.methods.as_slice(), [only]
                     if only.container_id != from.container_id
                     && (self.bindings.contains_key(name)
                         || !matches!(self.file.get(name).map(Vec::as_slice), Some([local]) if local.id == only.id)));
             let claimed = special
                 || inherited
-                || candidates.len() > 1
+                || candidates.methods.len() > 1
                 || resolver.named_methods(owner, name).nth(1).is_some();
             if claimed {
                 masked.get_or_insert_with(|| block.as_bytes().to_vec())[start..end].fill(b' ');
-            } else if candidates.is_empty() {
+            } else if candidates.methods.is_empty() {
                 continue;
             }
             if static_call {
-                candidates.retain(|m| resolver.method(m).is_some_and(|d| d.is_static));
+                candidates
+                    .methods
+                    .retain(|m| resolver.method(m).is_some_and(|d| d.is_static));
             }
             let Some(selection) = resolver.select(call, &candidates) else {
                 continue;
@@ -351,7 +348,7 @@ impl<'a> Calls<'a> {
                     0.78,
                     "receiver overload resolved via nested argument return type",
                 )
-            } else if candidates.len() > 1 {
+            } else if candidates.methods.len() > 1 {
                 // A choice between overloads does not erase the evidence
                 // for the receiver itself.
                 let confidence = match call.receiver {
@@ -423,10 +420,15 @@ impl<'a> Calls<'a> {
             send(target, confidence, reason);
             if idx.interfaces.contains(owner) && !qualified_super {
                 for implementation in idx.implementations(owner, name, Some(target)) {
+                    // A possible implementation cannot supply missing type
+                    // arguments for the caller's interface receiver.
                     if let Some(method) = resolver
                         .candidates(&implementation.container_id, name)
+                        .methods
                         .into_iter()
-                        .find(|m| !m.bodyless && resolver.same_signature(m, target))
+                        .find(|m| {
+                            !m.bodyless && resolver.same_signature(m, target, &candidates.bindings)
+                        })
                     {
                         if method.id != from.id {
                             send(method, 0.7, INTERFACE_IMPL);

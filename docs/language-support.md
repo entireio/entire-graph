@@ -295,7 +295,11 @@ A `super` call starts at the declared parent. A direct superinterface
 call such as `Handler.super.work()` selects its default method without
 dispatching to other implementations. Overload selection on a class
 includes inherited abstract interface methods and defaults. A nearer
-override hides the matching signature.
+override hides the matching signature. The engine follows type arguments
+in `extends` and `implements` clauses when comparing inherited signatures.
+For example, in a class implementing `Handler<String>`, `handle(String)`
+overrides `Handler<T>.handle(T)`. A separate `handle(Integer)` remains
+an overload.
 Types nested in the same top-level declaration can access each other's
 private overloads. The engine resolves type names in the file that
 declares them. A string literal has type `java.lang.String` even if a

@@ -1,7 +1,7 @@
 //! Select among visible Java declarations at one invocation. Parameter
 //! identities belong to the declaring file, argument types to the call site.
 use super::*;
-use java_scopes::Access;
+use java_scopes::{Access, TypeUse};
 
 pub(super) struct Resolver<'s, 'a> {
     pub(super) calls: &'s Calls<'a>,
@@ -12,6 +12,16 @@ pub(super) struct Resolver<'s, 'a> {
 pub(super) struct Selection<'a> {
     pub(super) target: &'a Symbol,
     pub(super) used_factory: bool,
+}
+
+// A type argument belongs to this receiver's view of a declaration. Never
+// put the substitution on the shared method or reuse it for another receiver.
+type Bindings<'a> = HashMap<(&'a str, usize), Vec<String>>;
+
+#[derive(Default)]
+pub(super) struct Candidates<'a> {
+    pub(super) methods: Vec<&'a Symbol>,
+    pub(super) bindings: Bindings<'a>,
 }
 
 // A null literal has a known conversion even though it has no named type.
@@ -72,7 +82,48 @@ impl<'a> Resolver<'_, 'a> {
         format!("{id}{}", &ty[base.len()..])
     }
 
-    pub(super) fn same_signature(&self, a: &Symbol, b: &Symbol) -> bool {
+    fn parameter_type(&self, origin: &Symbol, ty: &TypeUse, bindings: &Bindings<'_>) -> String {
+        if let Some((owner, index)) = ty.parameter {
+            if let Some(actual) = bindings
+                .get(&(origin.file_path.as_str(), owner))
+                .and_then(|args| args.get(index))
+                .filter(|arg| !arg.is_empty())
+            {
+                let base = ty.erased.trim_end_matches("[]");
+                return format!("{actual}{}", &ty.erased[base.len()..]);
+            }
+        }
+        self.identity(origin, &ty.erased)
+    }
+
+    // Follow the resolved hierarchy, looking up the argument in the file
+    // that supplied it. A subinterface can forward or reorder its parameters.
+    fn bind_super(&self, child: &str, parent: &str, bindings: &mut Bindings<'a>) {
+        let owners = &self.idx.declared.java.owners;
+        let Some((&from, &to)) = owners.get(child).zip(owners.get(parent)) else {
+            return;
+        };
+        let Some(bases) = self
+            .facts(from)
+            .and_then(|f| f.supertypes.get(&from.source_start_byte))
+        else {
+            return;
+        };
+        let Some(base) = bases
+            .iter()
+            .find(|base| self.calls.java_type(from, &base.name) == Some(parent))
+        else {
+            return;
+        };
+        let args = base
+            .arguments
+            .iter()
+            .map(|ty| self.parameter_type(from, ty, bindings))
+            .collect();
+        bindings.insert((&to.file_path, to.source_start_byte), args);
+    }
+
+    pub(super) fn same_signature(&self, a: &Symbol, b: &Symbol, bindings: &Bindings<'_>) -> bool {
         let Some((left, right)) = self.method(a).zip(self.method(b)) else {
             return false;
         };
@@ -81,15 +132,16 @@ impl<'a> Resolver<'_, 'a> {
                 if a.file_path == b.file_path && x == y {
                     return true;
                 }
-                self.identity(a, x) == self.identity(b, y)
+                self.parameter_type(a, x, bindings) == self.parameter_type(b, y, bindings)
             })
     }
 
     // An override hides just one inherited signature. A same-named method
     // of a different arity does not hide an interface default.
-    pub(super) fn candidates(&self, receiver: &str, name: &str) -> Vec<&'a Symbol> {
+    pub(super) fn candidates(&self, receiver: &str, name: &str) -> Candidates<'a> {
         let java = &self.idx.declared.java;
-        let mut methods: Vec<&Symbol> = Vec::new();
+        let mut candidates = Candidates::default();
+        let Candidates { methods, bindings } = &mut candidates;
         let mut interfaces = Vec::new();
         let mut owner = receiver;
         let mut same_package = true;
@@ -104,25 +156,27 @@ impl<'a> Resolver<'_, 'a> {
                 .is_some_and(|o| self.declaring_package(o) == self.declaring_package(self.from));
             for method in self.named_methods(owner, name) {
                 if self.visible(method, receiver, same_package)
-                    && !methods
-                        .iter()
-                        .any(|prev| prev.container_id != owner && self.same_signature(prev, method))
+                    && !methods.iter().any(|prev| {
+                        prev.container_id != owner && self.same_signature(prev, method, bindings)
+                    })
                 {
                     methods.push(method);
                 }
             }
             for &base in self.idx.supers.get(owner).into_iter().flatten() {
                 if self.idx.interfaces.contains(base) {
+                    self.bind_super(owner, base, bindings);
                     interfaces.push((base, depth + 1));
                 }
             }
             let Some(parent) = self.idx.parent.get(owner) else {
                 break;
             };
+            self.bind_super(owner, parent, bindings);
             owner = parent;
         }
         if interfaces.is_empty() {
-            return methods;
+            return candidates;
         }
         let mut seen = HashSet::new();
         let mut inherited = Vec::new();
@@ -133,12 +187,15 @@ impl<'a> Resolver<'_, 'a> {
             for method in self.named_methods(id, name) {
                 if self.visible(method, receiver, true)
                     && (id == receiver || self.method(method).is_some_and(|m| !m.is_static))
-                    && !methods.iter().any(|m| self.same_signature(m, method))
+                    && !methods
+                        .iter()
+                        .any(|m| self.same_signature(m, method, bindings))
                 {
                     inherited.push(method);
                 }
             }
             for &base in self.idx.supers.get(id).into_iter().flatten() {
+                self.bind_super(id, base, bindings);
                 interfaces.push((base, depth + 1));
             }
         }
@@ -148,12 +205,12 @@ impl<'a> Resolver<'_, 'a> {
             if !inherited.iter().any(|other| {
                 other.container_id != method.container_id
                     && self.idx.extends(&other.container_id, &method.container_id)
-                    && self.same_signature(other, method)
+                    && self.same_signature(other, method, bindings)
             }) {
                 methods.push(method);
             }
         }
-        methods
+        candidates
     }
 
     fn argument_type(&self, arg: &Argument) -> Option<Actual> {
@@ -179,6 +236,7 @@ impl<'a> Resolver<'_, 'a> {
             Argument::Factory(name, arity) => {
                 let mut methods = self
                     .candidates(&self.from.container_id, name)
+                    .methods
                     .into_iter()
                     .filter_map(|m| Some((m, self.method(m)?)))
                     .filter(|(_, d)| !d.spread && d.types.len() == *arity);
@@ -190,10 +248,10 @@ impl<'a> Resolver<'_, 'a> {
         Some(Actual::Named(ty))
     }
 
-    pub(super) fn select(&self, call: &Call, methods: &[&'a Symbol]) -> Option<Selection<'a>> {
+    pub(super) fn select(&self, call: &Call, candidates: &Candidates<'a>) -> Option<Selection<'a>> {
         let count = call.arguments.len();
         let mut choices = Vec::new();
-        for &method in methods {
+        for &method in &candidates.methods {
             let d = self.method(method)?;
             if d.types.len() == count || d.spread && count + 1 >= d.types.len() {
                 choices.push((method, d));
@@ -224,7 +282,11 @@ impl<'a> Resolver<'_, 'a> {
         let mut signatures: Vec<_> = choices
             .iter()
             .map(|&(method, d)| {
-                let params: Vec<_> = d.types.iter().map(|t| self.identity(method, t)).collect();
+                let params: Vec<_> = d
+                    .types
+                    .iter()
+                    .map(|t| self.parameter_type(method, t, &candidates.bindings))
+                    .collect();
                 (method, d.spread, params)
             })
             .collect();
