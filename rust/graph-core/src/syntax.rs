@@ -4,11 +4,14 @@ include!("shared/syntax.rs");
 use crate::model::*;
 pub(crate) mod apex;
 mod bindings;
+mod blocks;
 pub(crate) mod c_family;
 pub(crate) mod call_sites;
 pub(crate) mod change;
 pub(crate) mod dialect;
 mod extra;
+pub(crate) mod receiver_code;
+pub(crate) use extra::ocaml_top_level;
 mod flow;
 pub(crate) mod generics;
 pub(crate) mod go_dispatch;
@@ -928,6 +931,7 @@ fn parse_masked(
                 entity.signature_types = signature_types(row.node, src);
             }
         }
+        blocks::entities(root, src, lang, &mut parsed.entities);
         if line_offset > 0 {
             let bytes = src
                 .split_inclusive(|&b| b == b'\n')

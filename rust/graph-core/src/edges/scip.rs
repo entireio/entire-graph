@@ -214,7 +214,8 @@ impl<'a> Sites<'a> {
     }
 
     fn key(&self, edge: &Relation) -> Edge {
-        let from = if edge.from_id == self.file_id {
+        // An empty caller is the file's top level (see top_level_receivers).
+        let from = if edge.from_id == self.file_id || edge.from_id.is_empty() {
             self.component.unwrap_or(self.file_id)
         } else {
             &edge.from_id
@@ -530,6 +531,18 @@ mod tests {
             crate::resolve_base_relations(&mut inv, emit);
         }
         (rows, ranges.into_inner())
+    }
+
+    #[test]
+    fn ocaml_top_level_sites_come_from_their_own_item() {
+        // The file's call is measured where the top-level item applies
+        // `helper`, never at the call inside `run`.
+        let source = "let helper () = 1\nlet run () = helper ()\nlet () = ignore (helper ())\n";
+        let (native, _) = resolve("OCaml", "app.ml", source, false);
+        let (measured, mut ranges) = resolve("OCaml", "app.ml", source, true);
+        assert_eq!(native, measured);
+        ranges.sort();
+        assert_eq!(ranges, [[1, 13, 1, 19], [2, 17, 2, 23]]);
     }
 
     #[test]

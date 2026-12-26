@@ -41,24 +41,36 @@ type anyScriptResult struct {
 
 func queryFirstResult(t *testing.T, repo string, head bool, query string) (anyScriptResult, error) {
 	t.Helper()
+	result, _, err := queryFirstInCache(t, repo, head, query, "")
+	return result, err
+}
+
+func queryFirstInCache(t *testing.T, repo string, head bool, query, cache string) (anyScriptResult, bool, error) {
+	t.Helper()
 	args := []string{"query", "--repo", repo, "--format", "json", "--top-k", "3", "--query", query}
 	if head {
 		args = append(args, "--head")
 	}
+	if cache != "" {
+		args = append(args, "--cache-dir", cache)
+	}
 	out, err := runCLIInRepo(t, repo, args...)
 	if err != nil {
-		return anyScriptResult{}, err
+		return anyScriptResult{}, false, err
 	}
 	var response struct {
 		Results []anyScriptResult `json:"results"`
+		Stats   struct {
+			IndexCacheHit bool `json:"index_cache_hit"`
+		} `json:"stats"`
 	}
 	if err := json.Unmarshal([]byte(out), &response); err != nil {
 		t.Fatalf("query %q JSON: %v\n%s", query, err, out)
 	}
 	if len(response.Results) == 0 {
-		return anyScriptResult{}, nil
+		return anyScriptResult{}, response.Stats.IndexCacheHit, nil
 	}
-	return response.Results[0], nil
+	return response.Results[0], response.Stats.IndexCacheHit, nil
 }
 
 type anyScriptDef struct {
@@ -79,11 +91,51 @@ func defDeclarations(t *testing.T, repo, name string, extra ...string) anyScript
 	return response
 }
 
+type firstResultCase struct{ query, symbol, file string }
+
+// Each mode starts cold. Recheck the first query after unrelated queries
+// have warmed the cache to catch ranking that depends on their order.
+func checkFirstResults(t *testing.T, repo string, cases []firstResultCase) {
+	t.Helper()
+	for _, head := range []bool{false, true} {
+		cache := t.TempDir()
+		for i := 0; i <= len(cases); i++ {
+			tc := cases[i%len(cases)]
+			got, hit, err := queryFirstInCache(t, repo, head, tc.query, cache)
+			if err != nil {
+				t.Errorf("query %q (head=%v): %v", tc.query, head, err)
+				continue
+			}
+			if i == 0 && hit || i == len(cases) && !hit {
+				t.Errorf("query %q (head=%v, position=%d): unexpected index cache hit=%v", tc.query, head, i, hit)
+			}
+			if got.SymbolName != tc.symbol || got.FilePath != tc.file {
+				t.Errorf("query %q (head=%v, position=%d): first result %s in %s, want %s in %s",
+					tc.query, head, i, got.SymbolName, got.FilePath, tc.symbol, tc.file)
+			}
+		}
+	}
+}
+
+func TestQueryRankingCacheTracksDirtyWorktree(t *testing.T) {
+	repo := newRiskScopeRepo(t, map[string]string{"m.py": "def price_before(): return 1\n"})
+	cache := t.TempDir()
+	check := func(head bool, want string) {
+		t.Helper()
+		got, _, err := queryFirstInCache(t, repo, head, "price", cache)
+		if err != nil || got.SymbolName != want || got.FilePath != "m.py" {
+			t.Fatalf("head=%v: got %+v, %v, want %s in m.py", head, got, err, want)
+		}
+	}
+	check(false, "price_before")
+	write(t, repo, "m.py", "def price_after(): return 2\n")
+	check(false, "price_after")
+	check(true, "price_before")
+}
+
 func TestQueryAnyScriptFirstResult(t *testing.T) {
 	repo := newRiskScopeRepo(t, anyScriptRepoFiles)
-	cases := []struct {
-		query, symbol, file string
-	}{
+	cases := []firstResultCase{
 		// Chinese, Japanese, Korean and Russian, by exact name and by a
 		// sentence that holds it.
 		{"计算总价", "计算总价", "app/orders.py"},
@@ -115,19 +167,7 @@ func TestQueryAnyScriptFirstResult(t *testing.T) {
 		// first here); TestQueryExactNameOutranksNeighbour covers the scripts.
 		{"total_rate", "total_rate", "app/tax.py"},
 	}
-	for _, head := range []bool{false, true} {
-		for _, tc := range cases {
-			got, err := queryFirstResult(t, repo, head, tc.query)
-			if err != nil {
-				t.Errorf("query %q (head=%v): %v", tc.query, head, err)
-				continue
-			}
-			if got.SymbolName != tc.symbol || got.FilePath != tc.file {
-				t.Errorf("query %q (head=%v): first result %s in %s, want %s in %s",
-					tc.query, head, got.SymbolName, got.FilePath, tc.symbol, tc.file)
-			}
-		}
-	}
+	checkFirstResults(t, repo, cases)
 }
 
 // A dotted word that names no file, and a question that names a file the
@@ -334,7 +374,7 @@ var asciiControlRepoFiles = map[string]string{
 
 func TestQueryASCIIControlsKeepMainFirstResult(t *testing.T) {
 	repo := newRiskScopeRepo(t, asciiControlRepoFiles)
-	cases := []struct{ query, symbol, file string }{
+	cases := []firstResultCase{
 		// A prose word is not a name typed in exact case, and a struct field
 		// spelled like it is not lifted over the function.
 		{"capabilities json languages", "Capabilities", "internal/provider.go"},
@@ -368,19 +408,7 @@ func TestQueryASCIIControlsKeepMainFirstResult(t *testing.T) {
 		{"util_strings", "util_strings", "app/strings_helpers.py"},
 		{"billing invoice total", "billing_invoice_total", "app/invoices.py"},
 	}
-	for _, head := range []bool{false, true} {
-		for _, tc := range cases {
-			got, err := queryFirstResult(t, repo, head, tc.query)
-			if err != nil {
-				t.Errorf("query %q (head=%v): %v", tc.query, head, err)
-				continue
-			}
-			if got.SymbolName != tc.symbol || got.FilePath != tc.file {
-				t.Errorf("query %q (head=%v): first result %s in %s, want main's %s in %s",
-					tc.query, head, got.SymbolName, got.FilePath, tc.symbol, tc.file)
-			}
-		}
-	}
+	checkFirstResults(t, repo, cases)
 }
 
 // A name typed exactly outranks a neighbour in its file that matches no query

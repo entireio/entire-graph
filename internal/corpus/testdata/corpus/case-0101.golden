@@ -1,11 +1,12 @@
-stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
 languages Zsh=semantic
 file "lib.zsh" Zsh
 file "main.zsh" Zsh
 external external:import:./lib.zsh import "./lib.zsh"
 symbol Zsh:lib.zsh:function:helper 1-1 "helper()"
 symbol Zsh:main.zsh:function:run 2-2 "run()"
+CALLS file:main.zsh -> Zsh:main.zsh:function:run exact 0.8 file/symbol
 DEFINES file:lib.zsh -> Zsh:lib.zsh:function:helper exact 1 file/symbol
 DEFINES file:main.zsh -> Zsh:main.zsh:function:run exact 1 file/symbol
 IMPORTS file:main.zsh -> external:import:./lib.zsh name_only 0.8 external/external
-records sha256 bdba6a4d5e98df7daf07f107bdd7ed1a91bbd17c43214b8ee855aae81979e5be
+records sha256 118e291d429e164805b6a171a03c23139597023eeefb376c2fdf9ae4a69ede84

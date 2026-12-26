@@ -108,7 +108,9 @@ func TestFixtureCommitIgnoresUserGitFiles(t *testing.T) {
 // notice a fix, and 88 notes have none because the gap is a missing line.
 func TestGapNotesStillHold(t *testing.T) {
 	notes := 0
-	for _, name := range listFixtures(t) {
+	fixtures := listFixtures(t)
+	calls := readCallCases(t, fixtures)
+	for _, name := range fixtures {
 		base := filepath.Join("testdata", filepath.FromSlash(name))
 		note, err := os.ReadFile(base + ".gap")
 		if os.IsNotExist(err) {
@@ -131,6 +133,13 @@ func TestGapNotesStillHold(t *testing.T) {
 			}
 			checks++
 			kind, prefix, _ := strings.Cut(rest, " ")
+			if edge, isCall := strings.CutPrefix(prefix, "CALLS "); isCall {
+				if want, ok := calls[name].want[edge]; !ok || want != (kind == "lacks") {
+					t.Errorf("testdata/%s.gap: %q needs the corresponding desired call in calls.txt", name, line)
+				}
+				// A call to helper2 does not satisfy a check for helper.
+				prefix += " "
+			}
 			found := false
 			for _, golden := range lines {
 				if strings.HasPrefix(golden, prefix) {

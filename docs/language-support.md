@@ -167,6 +167,19 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## OCaml local bindings
+
+The Rust engine resolves unqualified calls within lexical scope. Function
+and `fun` parameters, `match` patterns, local `let` patterns (including
+tuples) and `for` variables hide outer names only within their scope.
+For example, in `Some helper -> helper 3`, the call has no `CALLS` edge
+to an outer `helper`. Other arms can still call the outer function.
+
+Local `let ... in` bindings have no symbol or incoming `CALLS` edge, even
+when they define functions. In a nonrecursive `let`, the right-hand side
+can still call an earlier definition. For example, the call in
+`let solo x = solo x` resolves to the preceding `let solo x = x`.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including
