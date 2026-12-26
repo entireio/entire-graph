@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=18 relations=41 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=18 relations=40 partial_failures=0 completeness=ok
 languages Ruby=semantic
 file "lib/main.rb" Ruby
 file "lib/shapes.rb" Ruby
@@ -24,7 +24,6 @@ symbol Ruby:lib/shapes.rb:method:Circle.pub2 65-65 "def pub2" qualified "Circle.
 CALLS Ruby:lib/main.rb:function:run -> Ruby:lib/shapes.rb:method:Circle.origin name_only 0.66 module/symbol
 CALLS Ruby:lib/main.rb:function:run -> Ruby:lib/shapes.rb:method:Circle.unit name_only 0.66 module/symbol
 CALLS Ruby:lib/shapes.rb:method:Circle.describe -> Ruby:lib/shapes.rb:method:Circle.secret type_inferred 0.85 file/symbol
-CALLS Ruby:lib/shapes.rb:method:Circle.describe -> Ruby:lib/shapes.rb:method:Circle.unit type_inferred 0.88 file/symbol
 CALLS Ruby:lib/shapes.rb:method:Circle.origin -> Ruby:lib/shapes.rb:method:Circle.unit type_inferred 0.85 file/symbol
 CALLS Ruby:lib/shapes.rb:method:Circle.pub2 -> Ruby:lib/shapes.rb:method:Circle.secret type_inferred 0.85 file/symbol
 CALLS Ruby:lib/shapes.rb:method:Circle.secret -> Ruby:lib/shapes.rb:method:Circle.helper type_inferred 0.85 file/symbol
@@ -62,4 +61,4 @@ IMPORTS file:lib/main.rb -> external:import:shapes name_only 0.8 external/extern
 INHERITS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:module:Countable exact 0.85 file/symbol
 INHERITS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:module:Drawable exact 0.85 file/symbol
 INHERITS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:module:Loggable exact 0.85 file/symbol
-records sha256 4f4118a86d3efacb091cc7b8bade3e86c36cc80f8487a670e98b0bfc42d9dbad
+records sha256 5c47cf604ba8e87eb81d91d16e1930fff85193d369916d5eab42403e1d862d20

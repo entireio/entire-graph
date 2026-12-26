@@ -6,50 +6,7 @@ class Base
   end
 end
 
-file "client.rb" 451
-class Client < Base
-  def self.limit
-    10
-  end
-
-  def self.bare
-    limit
-  end
-
-  def self.again
-    self.limit
-  end
-
-  def fetch
-    self.class.limit
-  end
-
-  def fetch_parens
-    self.class.limit()
-  end
-
-  def fetch_inherited
-    self.class.timeout
-  end
-
-  def fetch_reopened
-    self.class.cap
-  end
-
-  def fetch_missing
-    self.class.unknown
-  end
-
-  private def hidden
-    self.class.limit
-  end
-
-  def outside
-    Client.limit
-  end
-end
-
-file "findings.rb" 850
+file "class_body_changes.rb" 850
 class Redefined
   def self.limit
     1
@@ -137,6 +94,49 @@ module Admin
 end
 
 Admin::Client.extend Limits
+
+file "client.rb" 451
+class Client < Base
+  def self.limit
+    10
+  end
+
+  def self.bare
+    limit
+  end
+
+  def self.again
+    self.limit
+  end
+
+  def fetch
+    self.class.limit
+  end
+
+  def fetch_parens
+    self.class.limit()
+  end
+
+  def fetch_inherited
+    self.class.timeout
+  end
+
+  def fetch_reopened
+    self.class.cap
+  end
+
+  def fetch_missing
+    self.class.unknown
+  end
+
+  private def hidden
+    self.class.limit
+  end
+
+  def outside
+    Client.limit
+  end
+end
 
 file "hooks.rb" 405
 module Wrap

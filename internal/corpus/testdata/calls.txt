@@ -38,14 +38,14 @@ cases/ruby-self-class-method Ruby self.class in an instance method calls a class
 - Ruby:other.rb:method:Other.run -> Ruby:other.rb:method:Other.limit
 - Ruby:other.rb:method:Extended.run -> Ruby:base.rb:method:Base.timeout
 - Ruby:other.rb:method:Loose.run -> Ruby:base.rb:method:Base.timeout
-- Ruby:findings.rb:method:Redefined.run -> Ruby:findings.rb:method:Redefined.limit
-- Ruby:findings.rb:method:Macro.run -> Ruby:findings.rb:method:Macro.limit
-- Ruby:findings.rb:method:Cattr.run -> Ruby:findings.rb:method:Cattr.limit
-- Ruby:findings.rb:method:WithHook.run -> Ruby:findings.rb:method:WithHook.limit
-+ Ruby:findings.rb:method:Early.run -> Ruby:findings.rb:method:Early.limit type_inferred
-+ Ruby:findings.rb:method:Client.run -> Ruby:findings.rb:method:Client.limit type_inferred
+- Ruby:class_body_changes.rb:method:Redefined.run -> Ruby:class_body_changes.rb:method:Redefined.limit
+- Ruby:class_body_changes.rb:method:Macro.run -> Ruby:class_body_changes.rb:method:Macro.limit
+- Ruby:class_body_changes.rb:method:Cattr.run -> Ruby:class_body_changes.rb:method:Cattr.limit
+- Ruby:class_body_changes.rb:method:WithHook.run -> Ruby:class_body_changes.rb:method:WithHook.limit
+- Ruby:class_body_changes.rb:method:Early.run -> Ruby:class_body_changes.rb:method:Early.limit
++ Ruby:class_body_changes.rb:method:Client.run -> Ruby:class_body_changes.rb:method:Client.limit type_inferred
 - Ruby:hooks.rb:method:Prepended.run -> Ruby:hooks.rb:method:Prepended.limit
-+ Ruby:hooks.rb:method:Quiet.run -> Ruby:hooks.rb:method:Quiet.limit type_inferred
+- Ruby:hooks.rb:method:Quiet.run -> Ruby:hooks.rb:method:Quiet.limit
 
 cases/swift Swift resolves Self and stored-property receivers to the declared type
 + Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget
