@@ -1,0 +1,13 @@
+Are we ready to merge?
+
+---
+
+Why is it taking so long?
+
+---
+
+Merge trail 3632 once it’s approved.
+
+---
+
+Let’s fix the shared Rust cache issue that caused the merge-base comparison to pass with identical binaries. Open a new trail for that.
