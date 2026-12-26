@@ -51,6 +51,16 @@ fn chain(shape: &str, n: usize) -> String {
             out += &format!("module A=\n{}M0\n{}\n", "F(\n".repeat(n), ")\n".repeat(n));
             out += "let z()=A.f()\n";
         }
+        // One `module rec ... and` group: its modules share a span and are
+        // one level deep.
+        "group" => {
+            out += "module rec A1:sig end=struct end\n";
+            for i in 2..n {
+                out += &format!("and A{i}:sig end=struct end\n");
+            }
+            out += &format!("and A{n}:sig end=struct let f x=x let g()=f() end\n");
+            out += "let z()=M0.f()\n";
+        }
         "nested" => {
             for i in 1..=n {
                 out += &format!("module N{i}=struct\n");
@@ -184,6 +194,17 @@ fn chains_complete_on_a_small_stack() {
         for shape in SHAPES {
             assert_chain(shape, n);
         }
+    }
+    for n in [2, NESTING + 6, 20_000] {
+        assert_calls(&format!("group-{n}"), &chain("group", n), |edges| {
+            // The group's symbols are named after its first module.
+            let inside = edges
+                .iter()
+                .any(|e| e.ends_with(".g -> chain.ml:method:A1.f"));
+            assert!(inside, "group {n}: {edges:?}");
+            let tail = "chain.ml:function:tail -> chain.ml:method:M0.f".to_owned();
+            assert!(edges.contains(&tail), "group {n}: {edges:?}");
+        });
     }
     // Modules nested deeper than NESTING cannot tell what a bare name in
     // them binds; the rest of the file still binds. The parser walks 5000

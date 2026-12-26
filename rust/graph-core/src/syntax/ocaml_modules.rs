@@ -61,10 +61,9 @@ pub(crate) struct Nesting {
 }
 
 impl Nesting {
-    fn new<'r>(ranges: impl Iterator<Item = &'r Range<usize>>) -> Self {
-        let mut ranges: Vec<_> = (ranges.enumerate())
-            .map(|(i, r)| (r.start, r.end, i, None))
-            .collect();
+    /// From each range with its index.
+    fn new<'r>(ranges: impl Iterator<Item = (usize, &'r Range<usize>)>) -> Self {
+        let mut ranges: Vec<_> = ranges.map(|(i, r)| (r.start, r.end, i, None)).collect();
         ranges.sort_by_key(|&(start, end, i, _)| (start, std::cmp::Reverse(end), i));
         let mut holders: Vec<usize> = Vec::new();
         for k in 0..ranges.len() {
@@ -119,8 +118,8 @@ impl Nesting {
     }
 
     /// The ranges that hold `at`, the nearest first, by their index among
-    /// the ranges given. None when more than `limit` do, so a deep nesting
-    /// cannot make every lookup walk it.
+    /// the ranges given. None when they nest more than `limit` deep, so a
+    /// deep nesting cannot make every lookup walk it.
     pub fn holding(&self, at: usize, limit: usize) -> Option<Vec<usize>> {
         let before = self.ranges.partition_point(|r| r.0 <= at);
         let mut next = self.last_ending_after(before, at);
@@ -372,10 +371,11 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     };
     // The packed module patterns a binding form gives a span.
     let mut spanned = std::collections::HashSet::new();
-    // Each node with its parent: asking a node for its parent walks down
-    // from the root, which a deep nesting makes costly.
-    let mut stack = vec![(root, None::<Node>)];
-    while let Some((n, parent)) = stack.pop() {
+    // Each node with its parent and the item of the file or of a structure
+    // that holds it: asking a node for its parent walks down from the root,
+    // which a deep nesting makes costly.
+    let mut stack = vec![(root, None::<Node>, root)];
+    while let Some((n, parent, item)) = stack.pop() {
         let children = n.children();
         for (pattern, scope, values) in super::call_sites::ocaml::patterns(n, || parent, &children)
         {
@@ -422,13 +422,6 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             // A pattern no binding form gives a span hides its name up to
             // the end of the item that holds it.
             b"package_pattern" if !spanned.contains(&n.start()) => {
-                let mut item = n;
-                while let Some(p) = item
-                    .parent()
-                    .filter(|p| !matches!(p.ty(), b"compilation_unit" | b"structure"))
-                {
-                    item = p;
-                }
                 let name = children.iter().find(|c| c.ty() == b"module_name");
                 module(&mut out, name.map(|&c| text(c)), n.start()..item.end());
             }
@@ -466,7 +459,8 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             b"packed_module" => out.packed.push(n.start()..n.end()),
             _ => {}
         }
-        stack.extend(children.into_iter().map(|c| (c, Some(n))));
+        let items = matches!(n.ty(), b"compilation_unit" | b"structure");
+        stack.extend((children.into_iter()).map(|c| (c, Some(n), if items { c } else { item })));
     }
     out.opens.sort_by_key(|o| o.range.start);
     for (i, m) in out.declared.iter().enumerate() {
@@ -481,9 +475,14 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             None => out.binders_any.push(i),
         }
     }
-    out.nested_declared = Nesting::new(out.declared.iter().map(|m| &m.range));
-    out.nested_opens = Nesting::new(out.local_opens.iter().map(|o| &o.scope));
-    out.nested_structures = Nesting::new(out.structures.iter());
+    // The modules of one `module rec ... and` group share a span: one of
+    // them stands for the level, as a lookup asks only where it starts.
+    let mut spans = std::collections::HashSet::new();
+    let declared = out.declared.iter().enumerate();
+    let declared = declared.filter(|(_, m)| spans.insert((m.range.start, m.range.end)));
+    out.nested_declared = Nesting::new(declared.map(|(i, m)| (i, &m.range)));
+    out.nested_opens = Nesting::new(out.local_opens.iter().map(|o| &o.scope).enumerate());
+    out.nested_structures = Nesting::new(out.structures.iter().enumerate());
     Some(out)
 }
 

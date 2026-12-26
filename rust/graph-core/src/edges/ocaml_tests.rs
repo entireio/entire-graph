@@ -1249,3 +1249,23 @@ fn a_class_method_is_no_member_of_another_files_module() {
         &["main.ml:function:a -> geo.ml:function:make"],
     );
 }
+
+// The modules of one `module rec ... and` group share a span and are one
+// level deep: a group wider than the nesting limit still binds inside.
+#[test]
+fn a_wide_recursive_group_is_one_level_deep() {
+    for n in [2, 70] {
+        let mut source = String::from("module rec A1 : sig end = struct end\n");
+        for i in 2..n {
+            source += &format!("and A{i} : sig end = struct end\n");
+        }
+        source += &format!("and A{n} : sig end = struct\n  let f x = x\n  let g y = f y\nend\n");
+        let found = calls(&[("main.ml", &source)], false);
+        assert!(
+            found
+                .iter()
+                .any(|e| e.contains(".g -> ") && e.ends_with(".f")),
+            "{n}: {found:?}"
+        );
+    }
+}
