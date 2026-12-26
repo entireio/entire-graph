@@ -12,3 +12,5 @@ reaches an open of a module outside the repository gets no edge.
 A `let module`, `(module M : S)` pattern or local `let` hides a name only
 in the code the language scopes it to, so a call in its initializer or
 after it keeps its edge, and calls inside `(val e : S)` are now resolved.
+The OCaml identity revision is raised, so cached OCaml results from an
+earlier version are rebuilt with these bindings.
