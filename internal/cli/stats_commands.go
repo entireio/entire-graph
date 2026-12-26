@@ -193,7 +193,7 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			for _, arg := range cmd.Args {
 				// An unquoted glob that matches nothing, or a leading =, stops
 				// zsh before the lookup runs.
-				if arg[0] != '\'' && arg[0] != '"' && (arg[0] == '=' || strings.ContainsAny(arg, "*?[")) {
+				if zshStops(arg) {
 					b.conditional, b.ambiguous = true, true
 					return false
 				}
@@ -286,6 +286,19 @@ func textFilters(pipe []sem.ShellStage) bool {
 		}
 	}
 	return true
+}
+
+// zshStops reports a word with a leading = or an unquoted glob character,
+// which stop zsh when they match nothing.
+func zshStops(word string) bool {
+	runes := []rune(word)
+	quoted := shellQuoteMask(runes)
+	for i, r := range runes {
+		if !quoted[i] && (r == '*' || r == '?' || r == '[' || i == 0 && r == '=') {
+			return true
+		}
+	}
+	return false
 }
 
 func digits(s string) bool {
