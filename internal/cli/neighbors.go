@@ -206,9 +206,8 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
-	snapshot = flags.scopedSnapshot(snapshot)
-	if flags.In != "" && len(snapshot.Files) == 0 {
-		return flags.In.EmptyError()
+	if err := flags.In.CheckFiles(snapshot.Files); err != nil {
+		return err
 	}
 	rewrites := &quotedRewrites{}
 	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
@@ -432,10 +431,13 @@ func recordsInDirectory[T any](records []T, dir sem.DirectoryScope, path func(T)
 }
 
 func buildNeighborResponseFromReader(
-	snapshot sem.ProviderSnapshot,
+	repository sem.ProviderSnapshot,
 	flags neighborFlags,
 	readSource lineReader,
 ) neighborResponse {
+	// Limit lookup endpoints to the directory. Diagnostics in the header
+	// still need the full file inventory to identify their languages.
+	snapshot := flags.scopedSnapshot(repository)
 	endpoints := make(map[string]neighborEndpoint, len(snapshot.Symbols)+len(snapshot.Externals))
 	for _, file := range snapshot.Files {
 		endpoints[file.ID] = endpointForFile(file)
@@ -504,7 +506,7 @@ func buildNeighborResponseFromReader(
 		PartialFailures:       partialFailures,
 		Stats:                 snapshot.Header.Stats,
 		Completeness:          snapshot.Header.Completeness,
-		CompletenessScope:     buildCompletenessScope(snapshot, focusQueryLanguage(focuses)),
+		CompletenessScope:     buildCompletenessScope(repository, focusQueryLanguage(focuses)),
 	}
 	if focusMatchesTotal > 1 {
 		response.DisambiguationRequired = true

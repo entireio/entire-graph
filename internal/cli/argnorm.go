@@ -54,7 +54,7 @@ var (
 var commandArgSpecs = map[string]commandArgSpec{
 	"query": {
 		values: []string{
-			"--repo", "--query", "--format", "--ranking", "--profile", "--top-k", "--context-lines",
+			"--repo", "--query", "--in", "--format", "--ranking", "--profile", "--top-k", "--context-lines",
 			"--max-region-lines", "--max-snippet-lines", "--body-head-ranks", "--head-window-lines",
 			"--enclosure-context-lines", "--full-unit-top", "--verify-prefix", "--verify-prefix-status",
 			"--verify-block", "--max-regions-per-file", "--ignore-file", "--include-file", "--cache-dir",
@@ -80,7 +80,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"neighbors": {
-		values: []string{"--repo", "--symbol", "--file", "--line", "--kind", "--format", "--profile", "--relation", "--direction", "--depth", "--limit", "--max-context-bytes", "--ignore-file", "--include-file", "--cache-dir"},
+		values: []string{"--repo", "--symbol", "--in", "--file", "--line", "--kind", "--format", "--profile", "--relation", "--direction", "--depth", "--limit", "--max-context-bytes", "--ignore-file", "--include-file", "--cache-dir"},
 		// Each --symbol is answered as its own lookup (runPerSymbol); each
 		// --relation adds to the relation list, as for path and edges.
 		repeatable: append([]string{"--symbol", "--relation"}, policyFlags...),

@@ -106,7 +106,9 @@ entire graph neighbors --repo . --in internal/cli --symbol parseNeighborFlags --
 `neighbors` limits both the matching definitions and the endpoints of
 recorded relations before disambiguation, limits and two-hop paths. Keep
 `--file` relative to the repository root. Omit `--in` to follow relations
-across the directory boundary.
+across the directory boundary. The JSON response keeps repository-wide
+diagnostics. `completeness_scope` still classifies them by the language of
+the matching definitions.
 
 Both commands check the selected view after ignore rules. A directory
 with no indexed files, including a missing directory or a file passed as

@@ -135,6 +135,56 @@ func TestNeighborsDirectoryScope(t *testing.T) {
 	}
 }
 
+func TestNeighborsDirectoryScopeCompleteness(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_SEARCH_STORE", "1")
+	repo := t.TempDir()
+	write(t, repo, "bay/tide.go", "package bay\nfunc Tide() int { return 1 }\nfunc Read() int { return Tide() }\n")
+	write(t, repo, "hill/broken.py", "def broken(:\n    return ?\n")
+	write(t, repo, "hill/data.json", `["`+strings.Repeat("x", 100_000)+`"]`)
+	commitSearchSessionFixture(t, repo, "unrelated diagnostics outside bay")
+	env := EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir(), TraceLoad: true}
+	run := func(load, view string) neighborResponse {
+		t.Helper()
+		var out, trace bytes.Buffer
+		args := []string{"neighbors", "--symbol", "Tide", "--in", "bay", view}
+		if err := Run(t.Context(), Options{Env: env, Stdout: &out, Stderr: &trace}, args); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, &trace)
+		}
+		if got := focusGuardLoad(trace.String()); got != load {
+			t.Fatalf("%v: got %q load, want %q\n%s", args, got, load, &trace)
+		}
+		got := decodeLookup[neighborResponse](t, out.String())
+		if len(got.Matches) != 1 || len(got.Matches[0].Incoming) != 1 || got.Matches[0].Incoming[0].Endpoint.Name != "Read" {
+			t.Fatalf("%v: unexpected callers: %+v", args, got.Matches)
+		}
+		scope := got.CompletenessScope
+		if scope.Language != "Go" || scope.OtherFailures != 2 || !slices.Equal(scope.OtherLanguages, []string{"JSON 1", "Python 1"}) {
+			t.Errorf("%v (%s): wrong language attribution: %+v", args, load, scope)
+		}
+		return got
+	}
+	// The first HEAD lookup builds the index. The second must use the focused load.
+	for _, tc := range []struct{ load, view string }{
+		{"full", "--head"}, {"focused", "--head"}, {"full", "--no-cache"},
+	} {
+		got := run(tc.load, tc.view)
+		scope := got.CompletenessScope
+		if len(got.PartialFailures) != 2 || got.PartialFailures[0].FilePath != "hill/broken.py" || got.PartialFailures[1].FilePath != "hill/data.json" {
+			t.Errorf("%v: missing repository diagnostics: %+v", tc, got.PartialFailures)
+		}
+		if scope.LanguageFiles != 1 || scope.LanguageFailed != 0 || len(scope.InScopeFailures) != 0 || got.EvidenceState != "confirmed" {
+			t.Errorf("%v: unrelated failures changed Go evidence: %+v, %s", tc, scope, got.EvidenceState)
+		}
+	}
+	write(t, repo, "bay/broken.go", "package bay\nfunc Broken( {\n")
+	got := run("full", "--no-cache")
+	scope := got.CompletenessScope
+	if len(got.PartialFailures) != 3 || scope.LanguageFiles != 2 || scope.LanguageFailed != 1 ||
+		len(scope.InScopeFailures) != 1 || scope.InScopeFailures[0].FilePath != "bay/broken.go" || got.EvidenceState != "requires_verification" {
+		t.Errorf("missing local Go failure: %+v, %s", scope, got.EvidenceState)
+	}
+}
+
 func TestDirectoryScopeMissHints(t *testing.T) {
 	repo := t.TempDir()
 	write(t, repo, "api/flowers.py", "def Hive():\n    return 1\n")

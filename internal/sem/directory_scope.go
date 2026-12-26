@@ -33,8 +33,20 @@ func (dir DirectoryScope) Contains(path string) bool {
 	return found && strings.HasPrefix(rest, "/")
 }
 
-// EmptyError reports an empty directory scope separately from a query miss.
-func (dir DirectoryScope) EmptyError() error {
+// CheckFiles requires an indexed file under an explicit directory, including ".".
+func (dir DirectoryScope) CheckFiles(files []FileRecord) error {
+	if dir == "" {
+		return nil
+	}
+	for _, file := range files {
+		if dir.Contains(file.Path) {
+			return nil
+		}
+	}
+	return dir.emptyError()
+}
+
+func (dir DirectoryScope) emptyError() error {
 	return fmt.Errorf("--in: no indexed files under %q", dir)
 }
 
@@ -52,15 +64,10 @@ func (dir DirectoryScope) keepPaths(paths []string) []string {
 // still counts, as it does for neighbors.
 func (dir DirectoryScope) checkIndex(ctx context.Context, source sourceContext, opts ProviderSnapshotOptions, index *ProviderSnapshot) error {
 	if index != nil {
-		for _, file := range index.Files {
-			if dir.Contains(file.Path) {
-				return nil
-			}
-		}
-		return dir.EmptyError()
+		return dir.CheckFiles(index.Files)
 	}
 	if len(source.paths) == 0 {
-		return dir.EmptyError()
+		return dir.emptyError()
 	}
 
 	// On a cold search, stop at the first eligible file. Use the provider's
@@ -81,8 +88,7 @@ func (dir DirectoryScope) checkIndex(ctx context.Context, source sourceContext, 
 		if result.file == nil {
 			continue
 		}
-		// The provider also submits the prefix of a skipped Pascal include.
-		if rust && (pascalInclude(path, result.language) || result.parsed && rustMayDeclineSource(path, result.language)) {
+		if rust && result.mayBeUnclassified() {
 			_, language, _, err := parser.parse(ctx, path, result.source)
 			if err != nil {
 				return err
@@ -96,5 +102,5 @@ func (dir DirectoryScope) checkIndex(ctx context.Context, source sourceContext, 
 	if err := parser.finish(); err != nil {
 		return err
 	}
-	return dir.EmptyError()
+	return dir.emptyError()
 }
