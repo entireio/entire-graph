@@ -233,13 +233,18 @@ Some calls get no `CALLS` edge:
 - calls into a functor itself, or into an application whose member the
   functor takes from its parameter
 - calls through a module name that a local open of a module outside the
-  repository, a `let module`, a
-  `(module M : S)` pattern (in the binding, function, match case, method or
-  class it is a parameter of), a functor parameter, or an `open` or `include`
-  inside an anonymous structure such as `include struct ... end` may have
-  rebound (a `let module`, pattern or parameter hides only the name it
-  binds); a `let module`, pattern or parameter of that name also hides
-  another file of the name
+  repository, a `let module`, a `(module M : S)` pattern, a functor
+  parameter, or an `open` or `include` inside an anonymous structure such as
+  `include struct ... end` may have rebound (a `let module`, pattern or
+  parameter hides only the name it binds); a `let module`, pattern or
+  parameter of that name also hides another file of the name. Each hides
+  the name only in the code it covers, as the language scopes it: `let
+  (module M : S) = e1 in e2` and `let module M = me in e2` in `e2`, not in
+  `e1` or `me`; a parameter in its function, method or class body; a match
+  or `try` case pattern in that case; a functor parameter in the functor's
+  body; a `let (module M : S) = ...` of the file from the end of the item on.
+  Value names (`let`, `let rec`, parameters, case patterns) are scoped the
+  same way, `let rec` in its initializer as well
 - calls inside a `struct ... end` (a `let module` or a first-class module)
   that is itself inside a local open, when the name reaches that open: the
   structure's own items come first and are not resolved
@@ -249,8 +254,11 @@ Some calls get no `CALLS` edge:
   parameter, a module whose own binding a later `include` may replace, or an
   open of a module expression other than a path, such as `open Make (Arg)`.
 
-A module that has no member of that name but holds a single `include` of a
-plain path is followed through it. `module Square = Square` declares nothing
+A module's members are decided in item order, the latest first: a binding
+after an `include` whose contents are unknown, such as `include Set.Make
+(String)`, is the module's own, in the file or in another file. A module
+that has no member of that name but holds a single `include` of a plain
+path is followed through it. `module Square = Square` declares nothing
 new.
 
 ## Ruby constructor calls

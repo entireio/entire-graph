@@ -5,25 +5,7 @@
 use super::*;
 
 /// A name and where it is in effect. An empty name marks a local open.
-type Binding<'a> = (&'a [u8], usize, usize);
-
-/// The local values the file binds, each with where it is in effect: let
-/// bindings in an expression, the members of a recursive group, parameters,
-/// match-case and `for` variables.
-pub(in crate::syntax) fn locals(root: Node, src: &[u8]) -> Vec<(String, Range<usize>)> {
-    let (mut bindings, mut ranges) = (Vec::new(), Vec::new());
-    let mut stack = vec![root];
-    while let Some(n) = stack.pop() {
-        let children = n.children();
-        exclude(n, src, &children, &mut bindings, &mut ranges);
-        stack.extend(children);
-    }
-    bindings
-        .into_iter()
-        .filter(|(name, _, _)| !name.is_empty())
-        .map(|(name, start, end)| (String::from_utf8_lossy(name).into_owned(), start..end))
-        .collect()
-}
+pub(in crate::syntax) type Binding<'a> = (&'a [u8], usize, usize);
 
 /// Where the names a local open brings in are in effect: the expression
 /// after `let open M in`, or inside `M.( ... )`.
@@ -37,7 +19,67 @@ pub(in crate::syntax) fn opened_scope(n: Node) -> Option<Range<usize>> {
     Some(start..n.end())
 }
 
-fn bind<'a>(pattern: Node, src: &'a [u8], scope: Range<usize>, bindings: &mut Vec<Binding<'a>>) {
+/// The patterns a binding form binds, each with the code it is in effect
+/// for, and whether its value names are local values: a `let p = e1 in e2`
+/// binds in `e2`, a `let rec` group in the whole expression, a parameter in
+/// the body, a match or `try` case in that case, a `for` variable in the
+/// loop body. A `let` of the file or of a structure binds from the end of
+/// the item to the end of the structure; its value names are symbols, not
+/// local values, as is the first member of a recursive group there.
+pub(in crate::syntax) fn patterns(
+    node: Node,
+    children: &[Node],
+) -> Vec<(Node, Range<usize>, bool)> {
+    let mut out = Vec::new();
+    match node.ty() {
+        b"value_definition" => {
+            let local = node.parent().filter(|p| p.ty() == b"let_expression");
+            let recursive = node.all_children().iter().any(|n| n.ty() == b"rec");
+            let scope = match (local, recursive) {
+                (Some(local), false) => node.end()..local.end(),
+                (Some(local), true) => node.start()..local.end(),
+                (None, true) => node.start()..node.end(),
+                (None, false) => node.end()..node.parent().map_or(node.end(), Node::end),
+            };
+            let members = children.iter().filter(|n| n.ty() == b"let_binding");
+            for (i, binding) in members.enumerate() {
+                if let Some(pattern) = binding.field(b"pattern") {
+                    let values = local.is_some() || recursive && i > 0;
+                    out.push((pattern, scope.clone(), values));
+                }
+            }
+        }
+        b"parameter" => {
+            if let Some(owner) = node.parent() {
+                let scope = node.end()..owner.end();
+                match node.field(b"pattern") {
+                    Some(pattern) => out.push((pattern, scope, true)),
+                    None => out.push((node, scope, false)),
+                }
+            }
+        }
+        b"match_case" => {
+            if let Some(pattern) = node.field(b"pattern") {
+                // Includes the guard, but expires before the next arm.
+                out.push((pattern, pattern.end()..node.end(), true));
+            }
+        }
+        b"for_expression" => {
+            if let (Some(name), Some(body)) = (node.field(b"name"), node.child(b"do_clause")) {
+                out.push((name, body.start()..body.end(), true));
+            }
+        }
+        _ => {}
+    }
+    out
+}
+
+pub(in crate::syntax) fn bind<'a>(
+    pattern: Node,
+    src: &'a [u8],
+    scope: Range<usize>,
+    bindings: &mut Vec<Binding<'a>>,
+) {
     let mut stack = vec![pattern];
     while let Some(node) = stack.pop() {
         match node.ty() {
@@ -70,46 +112,20 @@ pub(super) fn exclude<'a>(
     if let Some(scope) = opened_scope(node) {
         bindings.push((b"", scope.start, scope.end));
     }
-    match node.ty() {
-        b"value_definition" => {
-            // All members of a nonrecursive group see the old bindings
-            // in their initializers. A recursive group binds throughout.
-            let local = node.parent().filter(|p| p.ty() == b"let_expression");
-            let recursive = node.all_children().iter().any(|n| n.ty() == b"rec");
-            if local.is_some() || recursive {
-                let start = if recursive { node.start() } else { node.end() };
-                let end = local.unwrap_or(node).end();
-                // Only the first member of a file-level group has a
-                // symbol. Keep it available to nested callers such as
-                // object methods. The resolver handles self-recursion.
-                let mut members = children.iter().filter(|n| n.ty() == b"let_binding");
-                if local.is_none() {
-                    members.next();
-                }
-                for binding in members {
-                    if let Some(pattern) = binding.field(b"pattern") {
-                        bind(pattern, src, start..end, bindings);
-                    }
-                }
-            }
+    for (pattern, scope, values) in patterns(node, children) {
+        if values {
+            bind(pattern, src, scope, bindings);
         }
+    }
+    match node.ty() {
         b"parameter" | b"match_case" | b"let_binding" => {
             if let Some(pattern) = node.field(b"pattern") {
                 ranges.push(pattern.start()..pattern.end());
-                if node.ty() == b"match_case" {
-                    // Includes the guard, but expires before the next arm.
-                    bind(pattern, src, pattern.end()..node.end(), bindings);
-                } else if node.ty() == b"parameter" {
-                    if let Some(owner) = node.parent() {
-                        bind(pattern, src, node.end()..owner.end(), bindings);
-                    }
-                }
             }
         }
         b"for_expression" => {
-            if let (Some(name), Some(body)) = (node.field(b"name"), node.child(b"do_clause")) {
+            if let (Some(name), Some(_)) = (node.field(b"name"), node.child(b"do_clause")) {
                 ranges.push(name.start()..name.end());
-                bind(name, src, body.start()..body.end(), bindings);
             }
         }
         b"value_path" => {

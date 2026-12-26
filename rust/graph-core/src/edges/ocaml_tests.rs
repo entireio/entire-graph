@@ -1003,3 +1003,217 @@ let f () =
         assert!(!edges.iter().any(|e| e.contains("make")), "{edges:?}");
     }
 }
+
+// Each binding form hides a name only in the code it covers: `let p = e1 in
+// e2` in `e2`, `let rec` in both, `let module M = me in e` in `e`, a
+// parameter in the body, a match or `try` case in that case, a functor
+// parameter in the functor's body, a `let` of the file from the end of the
+// item on. A call in `e1`, or after the construct, sees the outer binding.
+#[test]
+fn a_module_binder_hides_its_name_only_where_it_is_in_effect() {
+    let source = r#"module type S = sig val make : int -> int end
+exception E of (module S)
+module Square = struct
+  let make s = s
+end
+let a1 m = let (module Square : S) = (ignore (Square.make 1); m) in ()
+let a2 m = let (module Square : S) = m in Square.make 2
+let a3 m = let (module Square : S) = m in let y = 0 in Square.make y
+let a4 m = let (module Square : sig val make : int -> int end) = m in Square.make 4
+let a5 m = (let (module Square : S) = m in ignore 0); Square.make 5
+let b1 m = let module Square = (val (ignore (Square.make 1); m) : S) in ()
+let b2 m = let module Square = (val m : S) in Square.make 2
+let b3 m = (let module Square = (val m : S) in ignore 0); Square.make 3
+let c1 () = fun (module Square : S) -> Square.make 1
+let c2 () = ignore (fun (module Square : S) -> 0); Square.make 2
+let d1 m = match (ignore (Square.make 1); m) with (module Square : S) -> ()
+let d2 m = match m with (module Square : S) -> Square.make 2
+let d3 m = (match m with (module Square : S) -> ignore 0); Square.make 3
+let e1 () = try Square.make 1 with E (module Square : S) -> 0
+let e2 () = try 0 with E (module Square : S) -> Square.make 2
+let e3 () = (try 0 with E (module Square : S) -> 0) + Square.make 3
+module F (Square : S) = struct
+  let f () = Square.make 1
+end
+module G = struct
+  let g () = Square.make 2
+end
+"#;
+    let square = "main.ml:method:Square.make";
+    assert_calls(
+        &[("main.ml", source)],
+        &[
+            &format!("main.ml:function:a1 -> {square}"),
+            &format!("main.ml:function:a5 -> {square}"),
+            &format!("main.ml:function:b1 -> {square}"),
+            &format!("main.ml:function:b3 -> {square}"),
+            &format!("main.ml:function:c2 -> {square}"),
+            &format!("main.ml:function:d1 -> {square}"),
+            &format!("main.ml:function:d3 -> {square}"),
+            &format!("main.ml:function:e1 -> {square}"),
+            &format!("main.ml:function:e3 -> {square}"),
+            &format!("main.ml:method:G.g -> {square}"),
+        ],
+    );
+}
+
+#[test]
+fn a_packed_module_let_of_the_file_hides_the_module_from_its_end_on() {
+    let source = r#"module type S = sig val make : int -> int end
+module Square = struct
+  let make s = s
+end
+let before () = Square.make 1
+let (module Square : S) = (module Square : S)
+let after () = Square.make 2
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &["main.ml:function:before -> main.ml:method:Square.make"],
+    );
+}
+
+#[test]
+fn a_let_module_initializer_sees_the_outer_module() {
+    // `let module M = me in e` binds `M` in `e` only, so `M.make` inside
+    // `me` is the file `m.ml`.
+    let source = r#"module type S = sig val make : int -> int end
+let pack x = (module struct let make y = x + y end : S)
+let run () = let module M = (val pack (M.make 1) : S) in ()
+let inner () = let module M = (val pack 0 : S) in M.make 2
+"#;
+    assert_calls(
+        &[("main.ml", source), ("m.ml", "let make x = x\n")],
+        &[
+            "main.ml:function:inner -> main.ml:function:pack",
+            "main.ml:function:run -> m.ml:function:make",
+            "main.ml:function:run -> main.ml:function:pack",
+        ],
+    );
+}
+
+#[test]
+fn a_value_binder_hides_its_name_only_where_it_is_in_effect() {
+    let source = r#"let make x = x
+let v1 () = let make = make 1 in ignore make
+let v2 () = let make = fun x -> x in make 2
+let v3 () = (let make = fun x -> x in ignore (make 0)); make 3
+let v4 () = let rec make x = if x > 0 then make (x - 1) else 0 in ignore make
+let v5 () = (let rec make x = x in ignore (make 0)); make 5
+let v6 () = (fun make -> make 1) (fun x -> x)
+let v7 () = ignore (fun make -> make 1); make 7
+let v8 () = match make 1 with make -> ignore make
+let v9 () = (match 1 with make -> ignore make); make 9
+let v10 () = try make 1 with Failure make -> ignore make; 0
+let v11 () = (try 0 with Failure make -> ignore make; 0) + make 11
+"#;
+    let make = "main.ml:function:make@1";
+    assert_calls(
+        &[("main.ml", source)],
+        &[
+            &format!("main.ml:function:v1 -> {make}"),
+            &format!("main.ml:function:v10 -> {make}"),
+            &format!("main.ml:function:v11 -> {make}"),
+            &format!("main.ml:function:v3 -> {make}"),
+            &format!("main.ml:function:v5 -> {make}"),
+            &format!("main.ml:function:v7 -> {make}"),
+            &format!("main.ml:function:v8 -> {make}"),
+            &format!("main.ml:function:v9 -> {make}"),
+        ],
+    );
+}
+
+// The members of a module are decided in item order, the latest first: a
+// binding after an `include` of unknown contents is the module's own, one
+// before it may be replaced, so it gives no edge.
+#[test]
+fn a_binding_after_an_include_of_unknown_contents_is_the_modules_own() {
+    let after = r#"include Set.Make (String)
+let make x = x
+module Square = struct
+  include Set.Make (String)
+  let make s = s
+end
+"#;
+    let before = r#"let make x = x
+include Set.Make (String)
+module Square = struct
+  let make s = s
+  include Set.Make (String)
+end
+"#;
+    let main = "let a () = Geo.make 1\nlet b () = Geo.Square.make 2\n";
+    assert_calls(
+        &[("geo.ml", after), ("main.ml", main)],
+        &[
+            "main.ml:function:a -> geo.ml:function:make",
+            "main.ml:function:b -> geo.ml:method:Square.make",
+        ],
+    );
+    assert_calls(&[("geo.ml", before), ("main.ml", main)], &[]);
+    let same = r#"module Square = struct
+  include Set.Make (String)
+  let make s = s
+end
+module Circle = struct
+  let make r = r
+  include Set.Make (String)
+end
+let a () = Square.make 1
+let b () = Circle.make 2
+"#;
+    assert_calls(
+        &[("main.ml", same)],
+        &["main.ml:function:a -> main.ml:method:Square.make"],
+    );
+}
+
+#[test]
+fn each_open_is_resolved_once_and_each_file_read_once() {
+    use std::fmt::Write;
+    let mut source = String::new();
+    for i in 0..200 {
+        writeln!(source, "module M{i} = struct let f{i} x = x end").unwrap();
+    }
+    let mut opens = Vec::new();
+    for i in 0..200 {
+        opens.push((source.len(), format!("M{i}")));
+        writeln!(source, "open M{i}").unwrap();
+    }
+    for i in 0..200 {
+        writeln!(source, "let c{i} () = f{i} {i}").unwrap();
+    }
+    source.push_str("let d () = Other.g 1\n");
+    for full in [false, true] {
+        READS.with(|r| r.set(0));
+        RESOLVED.with(|r| r.borrow_mut().clear());
+        let rows = calls(&[("main.ml", &source), ("other.ml", "let g x = x\n")], full);
+        assert_eq!(rows.len(), 201, "full={full}");
+        assert!(rows.contains(&"main.ml:function:c7 -> main.ml:method:M7.f7".to_owned()));
+        assert!(rows.contains(&"main.ml:function:d -> other.ml:function:g".to_owned()));
+        assert_eq!(READS.with(|r| r.get()), 2, "full={full}");
+        let resolved = RESOLVED.with(|r| r.borrow().clone());
+        let unique: HashSet<_> = resolved.iter().collect();
+        assert_eq!(
+            unique.len(),
+            resolved.len(),
+            "a path resolved twice, full={full}"
+        );
+        for open in &opens {
+            assert!(
+                resolved.contains(open),
+                "{open:?} not resolved, full={full}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_file_with_a_non_ascii_identifier_keeps_its_module_lookup() {
+    let source =
+        "let café = 1\nmodule Square = struct\n  let make s = s\nend\nlet run () = Square.make 1\n";
+    assert_calls(
+        &[("main.ml", source), ("square.ml", "let make x = x\n")],
+        &["main.ml:function:run -> main.ml:method:Square.make"],
+    );
+}

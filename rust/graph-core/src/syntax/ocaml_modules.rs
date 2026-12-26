@@ -19,27 +19,46 @@ pub(crate) struct Modules {
     /// The local opens, `let open M in` and `M.( ... )`, a class's
     /// `let open M in` included.
     pub local_opens: Vec<LocalOpen>,
-    /// The local values, each with where it is in effect.
-    pub locals: Vec<(String, Range<usize>)>,
     /// Every `struct ... end`: its items are nearer to code inside it than
     /// a local open around it.
     pub structures: Vec<Range<usize>>,
-    /// Where something other than an item or a local open can bind any
-    /// module name: an `open` or `include` in a structure that declares no
-    /// module, such as `include struct ... end`, a local open in a pattern,
-    /// and a binder below whose name the tree does not give.
-    pub rebinds: Vec<Range<usize>>,
-    /// The module name each `let module`, `(module M : S)` pattern and
-    /// functor parameter binds, with where it is in effect: the expression,
-    /// the binding, function, match case, method or class the pattern is a
-    /// parameter of, and the functor.
-    pub names: Vec<(String, Range<usize>)>,
+    /// The names binding forms other than items introduce, each with the
+    /// code it is in effect for.
+    pub binders: Vec<Binder>,
+    /// Every first-class module unpacked with `(val e : S)`: its `val`
+    /// binds no name.
+    pub packed: Vec<Range<usize>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Kind {
+    /// A parameter, `let`, pattern or `for` variable.
+    Value,
+    /// A `let module`, `(module M : S)` pattern or functor parameter.
+    Module,
+}
+
+/// A name a binding form introduces, and the code it is in effect for:
+/// `let p = e1 in e2` binds in `e2`, `let rec` in both, `let module M =
+/// me in e` in `e`, a parameter in the body, a match or `try` case in that
+/// case, a functor parameter in the functor's body, and a `let` of the file
+/// or of a structure from the end of the item to the end of the structure.
+#[derive(Debug)]
+pub(crate) struct Binder {
+    pub kind: Kind,
+    /// None for a module binder that may bind any module name: an `open`
+    /// or `include` in a structure that declares no module, such as
+    /// `include struct ... end`, or a local open in a pattern.
+    pub name: Option<String>,
+    pub scope: Range<usize>,
 }
 
 pub(crate) struct Module {
     pub name: String,
     /// The whole `module_definition`, the span of its symbol.
     pub range: Range<usize>,
+    /// `module rec`: the name is in effect in its own body as well.
+    pub recursive: bool,
     /// The start of the declared module whose structure holds this one.
     pub owner: Option<usize>,
     pub body: Body,
@@ -97,17 +116,33 @@ impl Modules {
         (self.structures.iter()).any(|r| r.start >= after && r.start < at && r.end > at)
     }
 
-    /// Whether something other than an item or a local open, from `after`
+    /// The binders of a kind in effect at `at` that start at or after
+    /// `after` and may bind the name.
+    pub fn binders<'s>(
+        &'s self,
+        kind: Kind,
+        name: &'s str,
+        after: usize,
+        at: usize,
+    ) -> impl Iterator<Item = &'s Binder> {
+        self.binders.iter().filter(move |b| {
+            b.kind == kind
+                && b.name.as_deref().is_none_or(|n| n == name)
+                && b.scope.start >= after
+                && b.scope.contains(&at)
+        })
+    }
+
+    /// Whether a binder other than an item or a local open, from `after`
     /// on, may bind the module name in code at `at`.
     pub fn rebound(&self, name: &str, after: usize, at: usize) -> bool {
-        let holds = |r: &Range<usize>| r.start >= after && r.start < at && r.end > at;
-        self.rebinds.iter().any(holds) || self.names.iter().any(|(n, r)| n == name && holds(r))
+        self.binders(Kind::Module, name, after, at).next().is_some()
     }
 }
 
 /// None when the tree has an error, so no module of the file is known.
 pub(crate) fn read(src: &[u8]) -> Option<Modules> {
-    let masked = module_sites::masked(Language::OCaml, src);
+    let masked = module_sites::parse_text(Language::OCaml, src);
     let mut parser = Parser::new(unsafe { tree_sitter_ocaml() });
     let tree = parser.parse(&masked)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -115,7 +150,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
         return None;
     }
     let text = |n: Node| -> String {
-        String::from_utf8_lossy(n.text(&masked))
+        String::from_utf8_lossy(n.text(src))
             .split_whitespace()
             .collect()
     };
@@ -156,6 +191,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                     });
                 }
                 b"module_definition" => {
+                    let recursive = n.all_children().iter().any(|c| c.ty() == b"rec");
                     let bindings: Vec<_> = n
                         .children()
                         .into_iter()
@@ -188,6 +224,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         out.declared.push(Module {
                             name,
                             range: n.start()..n.end(),
+                            recursive,
                             owner: owner.map(|i| out.declared[i].range.start),
                             body: kind,
                             includes: Vec::new(),
@@ -207,24 +244,39 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
         }
     }
     let bound: std::collections::HashSet<usize> = out.opens.iter().map(|o| o.range.start).collect();
-    // The name a binder binds is the first module name in it.
-    let name = |n: Node| -> Option<String> {
-        let mut stack = vec![n];
-        while let Some(n) = stack.pop() {
-            if n.ty() == b"module_name" {
-                return Some(text(n));
-            }
-            stack.extend(n.children().into_iter().rev());
-        }
-        None
+    let module = |out: &mut Modules, name: Option<String>, scope: Range<usize>| {
+        out.binders.push(Binder {
+            kind: Kind::Module,
+            name,
+            scope,
+        })
     };
-    // A binder whose name is known hides that name only.
-    let binds = |out: &mut Modules, name: Option<String>, scope: Range<usize>| match name {
-        Some(name) => out.names.push((name, scope)),
-        None => out.rebinds.push(scope),
-    };
+    // The packed module patterns a binding form gives a span.
+    let mut packed = std::collections::HashSet::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
+        let children = n.children();
+        for (pattern, scope, values) in super::call_sites::ocaml::patterns(n, &children) {
+            if values {
+                let mut names = Vec::new();
+                super::call_sites::ocaml::bind(pattern, src, scope.clone(), &mut names);
+                out.binders
+                    .extend(names.into_iter().map(|(name, _, _)| Binder {
+                        kind: Kind::Value,
+                        name: Some(String::from_utf8_lossy(name).into_owned()),
+                        scope: scope.clone(),
+                    }));
+            }
+            let mut inner = vec![pattern];
+            while let Some(p) = inner.pop() {
+                if p.ty() == b"package_pattern" {
+                    packed.insert(p.start());
+                    let name = p.children().into_iter().find(|c| c.ty() == b"module_name");
+                    module(&mut out, name.map(text), scope.clone());
+                }
+                inner.extend(p.children());
+            }
+        }
         match n.ty() {
             b"open_module" | b"include_module"
                 if !bound.contains(&n.start())
@@ -235,38 +287,38 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         )
                     }) =>
             {
-                out.rebinds
-                    .push(n.start()..n.parent().map_or(n.end(), Node::end));
+                module(
+                    &mut out,
+                    None,
+                    n.start()..n.parent().map_or(n.end(), Node::end),
+                );
             }
+            // A generative functor's `()` binds no name.
             b"module_parameter" => {
-                let scope = n.parent().map_or(n.end(), Node::end);
-                binds(&mut out, name(n), n.start()..scope);
-            }
-            // The pattern binds its name in what it is a parameter or a
-            // case of, a method of a class included.
-            b"package_pattern" => {
-                let mut scope = n;
-                while let Some(p) = scope.parent() {
-                    scope = p;
-                    if matches!(
-                        p.ty(),
-                        b"let_binding"
-                            | b"class_binding"
-                            | b"class_function"
-                            | b"fun_expression"
-                            | b"match_case"
-                            | b"method_definition"
-                    ) {
-                        break;
-                    }
+                let name = children.iter().find(|c| c.ty() == b"module_name");
+                if let Some(&name) = name {
+                    let scope = n.end()..n.parent().map_or(n.end(), Node::end);
+                    module(&mut out, Some(text(name)), scope);
                 }
-                binds(&mut out, name(n), n.start()..scope.end());
+            }
+            // A pattern no binding form gives a span hides its name up to
+            // the end of the item that holds it.
+            b"package_pattern" if !packed.contains(&n.start()) => {
+                let mut item = n;
+                while let Some(p) = item
+                    .parent()
+                    .filter(|p| !matches!(p.ty(), b"compilation_unit" | b"structure"))
+                {
+                    item = p;
+                }
+                let name = children.iter().find(|c| c.ty() == b"module_name");
+                module(&mut out, name.map(|&c| text(c)), n.start()..item.end());
             }
             b"let_open_expression" | b"let_open_class_expression" | b"local_open_expression" => {
                 let open = if n.ty() == b"local_open_expression" {
                     Some(n)
                 } else {
-                    n.children().into_iter().find(|c| c.ty() == b"open_module")
+                    children.iter().copied().find(|c| c.ty() == b"open_module")
                 };
                 let path = open
                     .and_then(|o| o.children().into_iter().find(|c| c.ty() == b"module_path"))
@@ -279,15 +331,33 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                     });
                 }
             }
-            b"let_module_expression" => binds(&mut out, name(n), n.start()..n.end()),
-            b"local_open_pattern" => out.rebinds.push(n.start()..n.end()),
+            // `let module M = me in e` binds `M` in `e`, and in `me` too
+            // only when recursive.
+            b"let_module_expression" => {
+                if let Some(definition) = children.iter().find(|c| c.ty() == b"module_definition") {
+                    let recursive = definition.all_children().iter().any(|c| c.ty() == b"rec");
+                    let start = if recursive {
+                        definition.start()
+                    } else {
+                        definition.end()
+                    };
+                    let name = definition
+                        .children()
+                        .into_iter()
+                        .find(|c| c.ty() == b"module_binding")
+                        .and_then(|b| b.field(b"name"))
+                        .map(text);
+                    module(&mut out, name, start..n.end());
+                }
+            }
+            b"local_open_pattern" => module(&mut out, None, n.start()..n.end()),
             b"structure" => out.structures.push(n.start()..n.end()),
+            b"packed_module" => out.packed.push(n.start()..n.end()),
             _ => {}
         }
-        stack.extend(n.children());
+        stack.extend(children);
     }
     out.opens.sort_by_key(|o| o.range.start);
-    out.locals = super::call_sites::ocaml::locals(root, &masked);
     Some(out)
 }
 
