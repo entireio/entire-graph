@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "3114c6c786aa",
+  "strategy": "manual-commit",
+  "branch": "graph/3641-bash-script-dir-paths",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3641-bash-own-directory-scripts.md",
+    "docs/language-support.md",
+    "internal/corpus/testdata/cases/bash-own-directory-scripts.fixture",
+    "internal/corpus/testdata/cases/bash-own-directory-scripts.golden",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/syntax/module_sites.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/31/14c6c786aa/0/metadata.json",
+      "transcript": "/31/14c6c786aa/0/full.jsonl",
+      "compact_transcript": "/31/14c6c786aa/0/transcript.jsonl",
+      "content_hash": "/31/14c6c786aa/0/content_hash.txt",
+      "prompt": "/31/14c6c786aa/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 105,
+    "cache_creation_tokens": 143114,
+    "cache_read_tokens": 5375883,
+    "output_tokens": 49755,
+    "api_call_count": 53
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "9120f509ae1a840e93398f0f441ba5213afe6bdd"
+  ]
+}
