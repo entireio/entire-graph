@@ -1,0 +1,73 @@
+fixture-archive v1
+file "lib/blocks/blocks.dart" 187
+void inside(bool a) {
+  if (a) {
+    void inner() {}
+    inner();
+  }
+}
+
+void after(bool a) {
+  if (a) {
+    void gone() {}
+  }
+  gone();
+}
+
+void early() {
+  late0();
+  void late0() {}
+}
+
+file "lib/closures/closures.dart" 157
+void inner() {
+  final f = () {
+    void deep() {}
+    deep();
+  };
+  f();
+}
+
+void outer() {
+  final g = () {
+    void hidden() {}
+  };
+  hidden();
+  g();
+}
+
+file "lib/members/box.dart" 184
+void step() {}
+
+class Box {
+  void run() {
+    void step() {}
+    step();
+  }
+
+  void walk() {
+    step();
+  }
+
+  void poke() {
+    this.step();
+  }
+}
+
+void use(Box b) {
+  b.step();
+}
+
+file "lib/nested/nested.dart" 78
+void outer() {
+  void helper() {}
+  helper();
+}
+
+void other() {
+  helper();
+}
+
+file "pubspec.yaml" 10
+name: app
+

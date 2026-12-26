@@ -451,3 +451,23 @@ corpus/case-1688 A TypeScript parameter shadows an unrelated class of the same n
 
 corpus/case-1732 C++ function prototypes do not create file-level invocations
 - file:ui/text.hpp -> C++:ui/text.cpp:function:text_size
+
+cases/dart-local-function-scope Dart binds a call to a local function only inside the declaring block after its declaration, and never through another function or a receiver
++ Dart:lib/nested/nested.dart:function:outer -> Dart:lib/nested/nested.dart:function:helper exact
+- Dart:lib/nested/nested.dart:function:other -> Dart:lib/nested/nested.dart:function:helper
++ Dart:lib/blocks/blocks.dart:function:inside -> Dart:lib/blocks/blocks.dart:function:inner exact
+- Dart:lib/blocks/blocks.dart:function:after -> Dart:lib/blocks/blocks.dart:function:gone
+- Dart:lib/blocks/blocks.dart:function:early -> Dart:lib/blocks/blocks.dart:function:late0
++ Dart:lib/members/box.dart:method:Box.run -> Dart:lib/members/box.dart:method:Box.step exact
+- Dart:lib/members/box.dart:method:Box.walk -> Dart:lib/members/box.dart:method:Box.step
++ Dart:lib/members/box.dart:method:Box.walk -> Dart:lib/members/box.dart:function:step exact
+- Dart:lib/members/box.dart:method:Box.poke -> Dart:lib/members/box.dart:method:Box.step
+- Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:method:Box.step
++ Dart:lib/closures/closures.dart:function:inner -> Dart:lib/closures/closures.dart:function:deep exact
+- Dart:lib/closures/closures.dart:function:outer -> Dart:lib/closures/closures.dart:function:hidden
+
+cases/dart-local-function-shadow A Dart local function shadows a same-named top-level function only inside its own scope
++ Dart:lib/shadow.dart:function:outer -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2 exact
+- Dart:lib/shadow.dart:function:outer -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a
++ Dart:lib/shadow.dart:function:other -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a exact
+- Dart:lib/shadow.dart:function:other -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2

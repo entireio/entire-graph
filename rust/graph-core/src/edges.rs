@@ -636,6 +636,7 @@ pub(crate) fn resolve_masked_with_sites(
             .symbols
             .iter()
             .map(|s| (s.container_id.as_str(), s.name.as_str()))
+            .chain(dart::local_declarers(f))
             .collect();
         if !stores.factories.is_empty() || tests.is_some() {
             vue.store_uses(f, &mut stores, emit);
