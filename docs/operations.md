@@ -445,8 +445,8 @@ words and simple variables such as `$X` or `${X}`, with its own environment
 assignments and redirects, optionally piped into `head` or `tail` with a count
 or `grep` with plain options and one pattern. It must be reached at the top level of the script through
 nothing but statements separated by `;` or newlines and `&&` or `||` lists.
-Every other member of such a list must be one of `cd`, `pushd`, `popd`,
-`echo` or `printf` with a redirect, `true` or `:`, and the members before the
+Every other member of such a list must be one of `cd` with one literal target,
+`pushd`, `popd`, `echo` or `printf` with a redirect, `true` or `:`, and the members before the
 command must be joined by `&&`. Every statement before it must be one of
 those, `export NAME=literal`, or itself a counted command in an allowed shape.
 
@@ -478,8 +478,10 @@ has only a completion record, its first observable call is at completion.
 
 A literal `cd sub; entire graph query --repo .` prices files under `sub`, as
 does a literal `workdir` on a wrapped `exec_command`. A dynamic directory such
-as `cd "$TARGET"`, or a `cd` inside a list, leaves the root of later lookups
-unknown, so their results contribute no gross covered bytes.
+as `cd "$TARGET"`, a `cd` inside a list, `pushd` or `popd` leaves the root of
+later lookups unknown, so their results contribute no gross covered bytes.
+`pushd` and `popd` print the directory stack, so their batch output is
+unattributed.
 
 Complete attributable results include all their delivered chunks. For Codex,
 JSON reports `incomplete_calls` and `partial_returned_bytes` for commands

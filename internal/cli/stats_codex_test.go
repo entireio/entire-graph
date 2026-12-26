@@ -196,6 +196,11 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query | head 5", nil},
 		{"entire graph query | grep -r foo", nil},
 		{"entire graph query | tail -n +3 | grep -in foo | head -n5", []string{"entire graph query"}},
+		{"entire graph query | head -5 < notes.txt", nil},
+		{"entire graph query | grep foo <<< text", nil},
+		{"X=1 cd /other; entire graph query", nil},
+		{"cd -; entire graph query", nil},
+		{"popd; entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
 		// Allowed shapes.
 		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null"}},
 		{"cd sub && entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
@@ -222,6 +227,7 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 	for _, cmd := range []string{
 		"bash -c 'entire graph query --query x' > /tmp/out",
 		"echo noise >/dev/stdout; entire graph query --query x",
+		"pushd src; entire graph query --query x",
 	} {
 		var batch codexBatch
 		batch.shellBatch(t.Context(), cmd, 0)

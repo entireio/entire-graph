@@ -123,16 +123,18 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			}
 			return false
 		}
-		if _, _, ok := shellDirectoryCommand(words); ok {
-			if cmd.TopLevel {
+		switch cmd.Name {
+		case "cd", "pushd", "popd":
+			if cmd.Name == "cd" && cmd.TopLevel {
 				// Keep the original spelling for graphCallRootFromCommand: it
 				// knows which cd targets are literal and which cannot be priced.
 				dirPrefix += cmd.Command + "; "
 			} else {
-				// In a list the move may not apply to later commands. A bare
-				// pushd has no literal target, so their root becomes unknown
-				// instead of wrong.
+				// In a list the move may not apply to later commands, and
+				// popd has no literal target, so their root becomes unknown
+				// instead of wrong. pushd and popd print the stack.
 				dirPrefix += "pushd; "
+				b.ambiguous = b.ambiguous || cmd.Name != "cd"
 			}
 			return true
 		}
@@ -167,7 +169,8 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 // write is not one.
 func textFilters(pipe []sem.ShellStage) bool {
 	for _, stage := range pipe {
-		if stage.StdoutRedirected || stage.Heredoc {
+		// A redirect of the filter's own may replace the piped input.
+		if stage.Redirected {
 			return false
 		}
 		switch stage.Name {

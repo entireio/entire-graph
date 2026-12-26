@@ -72,7 +72,11 @@ type ShellStage struct {
 	// Attributed is a stage of an allowed shape (see WalkShellStages): it
 	// runs whenever the script runs.
 	Attributed bool
-	redirected bool
+	// Redirected reports a redirect of the command's own, here-strings
+	// included.
+	Redirected bool
+	// assigns reports environment assignments of the command's own.
+	assigns bool
 }
 
 // shellStateCommands can change whether, where or how later commands run.
@@ -169,7 +173,7 @@ func attributedStatement(n *sitter.Node, src []byte, visit func(ShellStage) bool
 			accepted := visit(stage)
 			switch {
 			case neutral(stage) && (stage.Attributed || !directoryCommand(stage.Name)):
-			case stage.Attributed && accepted:
+			case stage.Attributed && accepted && !directoryCommand(stage.Name):
 				reached = false
 			default:
 				keep, reached = false, false
@@ -186,7 +190,7 @@ func attributedStatement(n *sitter.Node, src []byte, visit func(ShellStage) bool
 	}
 	stage.Attributed, stage.TopLevel = true, len(stage.Pipe) == 0
 	accepted := visit(stage)
-	return neutral(stage) || accepted, true
+	return neutral(stage) || accepted && !directoryCommand(stage.Name), true
 }
 
 func directoryCommand(name string) bool {
@@ -203,9 +207,14 @@ func neutral(s ShellStage) bool {
 	case "true", ":":
 		return true
 	case "echo", "printf":
-		return s.redirected
+		return s.Redirected
+	case "cd":
+		// One literal target: cd - and a CDPATH assignment print.
+		return !s.assigns && len(s.Args) == 1 && s.Args[0] != "-"
+	case "pushd", "popd":
+		return !s.assigns
 	}
-	return directoryCommand(s.Name)
+	return false
 }
 
 // simpleStage is a command with its own redirects, or a pipeline of them,
@@ -281,8 +290,10 @@ func plainWord(n *sitter.Node) bool {
 func shellStage(n *sitter.Node, src []byte) ShellStage {
 	stage := ShellStage{Source: n.Content(src), Command: n.Content(src)}
 	stage.Name, stage.Args = commandWords(n, src)
+	stage.assigns = hasChildType(n, "variable_assignment")
+	stage.Redirected = hasChildType(n, "herestring_redirect") || hasChildType(n, "file_redirect")
 	if parent := n.Parent(); parent != nil && parent.Type() == "redirected_statement" {
-		stage.Source, stage.redirected = parent.Content(src), true
+		stage.Source, stage.Redirected = parent.Content(src), true
 		stage.Heredoc = hasChildType(parent, "heredoc_redirect")
 	}
 	stage.StdoutRedirected = stdoutRedirected(n, src)
