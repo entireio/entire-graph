@@ -169,10 +169,48 @@ of YAML the workflow is written in and refuses anything else with the line
 number. Where Ruby is installed, a test checks that it parses the workflow
 exactly as Ruby's YAML parser does.
 
-Job timeouts follow from the harness's 30-minute package timeout: a shard or
-the non-heavy job is cut at 35 minutes, so a hung test is normally reported by
-the test binary's own timeout and goroutine dump, and a hang cannot hold a
-required check much longer than that.
+Job timeouts follow from the harness's 30-minute package timeout: a Linux or
+macOS shard, or a non-heavy job, is cut at 35 minutes, so a hung test is
+normally reported by the test binary's own timeout and goroutine dump, and a
+hang cannot hold a required check much longer than that.
+
+Windows shards are cut at 15 minutes. A job cut by its timeout keeps neither
+its log nor its evidence, and on Windows nothing outside a test binary can
+make it print its goroutines, so `run_shard.py` watches each launch itself
+(`watchdog.py`, enabled by `--test-timeout 5m --shard-budget 13m
+--budget-start <job start> --job-timeout 15m` in the workflow). It reads the
+test2json stream as it arrives and stops the launch when one test has run over
+the per-test timeout (time paused for `t.Parallel` does not count), when no
+test is running and the stream has been silent that long, or 13 minutes after
+the job started. A passing Windows shard takes about five minutes (309s median,
+705s the slowest over 640 passing jobs), so a hang is stopped five minutes
+after it starts and the budget only bounds a shard that is slow throughout.
+A shard must not wait on a hang for more than twice its usual run time: a
+shard that hangs by its usual end, about five minutes in, is stopped by the
+per-test or silence timeout by about ten or eleven minutes. The 13-minute
+budget applies only to a shard that keeps making progress the whole time, and
+an 11-minute cut would stop healthy shards (up to 705s) about once in ten runs,
+the rerun cost this watchdog exists to remove; the 15-minute job timeout, down
+from 35, is the backstop behind it. It
+then reports the overdue tests by name as a workflow error and dumps every
+running test with its last output lines (with workflow commands suspended)
+before it lists the launch's process tree, then prints that tree, writes the
+same report to `<launch>.watchdog.json` in the shard evidence, kills the tree,
+and fails the shard. The stop has one deadline, `--job-timeout` less the
+budget less a minute for the evidence upload (one minute here): the process
+listing gets at most a short share of it, and a stop that fires after the
+budget still ends by budget
+plus that deadline. The kill does not depend on the listing: the system
+kills the whole launch tree itself (`taskkill /T` while the launch is alive
+on Windows; elsewhere the launch leads its own process group), so a failed
+listing cannot leave the hung test binary running behind its `test2json`
+launcher, and the processes the listing did find are killed too, including
+any whose parent already exited. A stopped launch always reports exit code
+124, whatever code the killed process left. The workflow contract test checks that budget, stop
+deadline and upload minute fit the job timeout. A spent shard budget also
+skips the shard's remaining launches. The heartbeat line names the
+longest-running test. Without those options the
+runner launches exactly as before, which is how Linux and macOS shards run.
 
 ## Semantics
 

@@ -337,6 +337,86 @@ class RunShardProgressTests(unittest.TestCase):
         self.assertEqual(heartbeat_threads(), [])
         self.assert_no_console_markers_in_artifacts()
 
+    def test_watched_launches_record_the_watchdog_and_stop_at_the_shard_budget(self):
+        calls = []
+
+        def fake_watch(argv, **kwargs):
+            calls.append((argv, kwargs))
+            kwargs["stdout_path"].write_bytes(STDOUT_SENTINEL)
+            kwargs["stderr_path"].write_bytes(b"")
+            fired = run_shard.watchdog.Trigger("shard-budget", ["TestA"], "the shard budget is spent")
+            return run_shard.watchdog.Result(124, fired, {"reason": "shard-budget"}, False)
+
+        fake = FakeGo(self.go, self.tool_directory, child_writing_sentinels([0, 0]))
+        self.patched(fake)
+        metadata = {"invocations": []}
+        args = run_shard.parse_args(self.argv + ["--test-timeout", "5m", "--shard-budget", "9m"])
+        console = Console()
+        with mock.patch.object(run_shard.watchdog, "run", side_effect=fake_watch), redirect_stderr(console):
+            exit_code = run_shard.run(args, metadata, heartbeat_interval=60.0)
+        self.assertEqual(exit_code, 124)
+        # The budget stopped the first launch, so the second was never started.
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(fake.test_calls, [])
+        argv, kwargs = calls[0]
+        self.assertEqual(argv[1:4], ["tool", "test2json", "-t"])
+        self.assertEqual(kwargs["test_timeout"], 300.0)
+        self.assertIsNotNone(kwargs["deadline"])
+        self.assertEqual(metadata["testTimeout"], "5m")
+        self.assertEqual(metadata["shardBudget"], "9m")
+        self.assertEqual(metadata["skippedAfterShardBudget"], [PACKAGES[1]])
+        self.assertEqual(
+            metadata["invocations"][0]["watchdog"],
+            {"fired": "shard-budget", "tests": ["TestA"], "readerDetached": False},
+        )
+        self.assertEqual(metadata["invocations"][0]["exitCode"], 124)
+        report = json.loads((self.output / "00-example_heavy.watchdog.json").read_text(encoding="utf-8"))
+        self.assertEqual(report, {"reason": "shard-budget"})
+        self.assertIn("exit=124", console.getvalue())
+
+    def test_the_shard_budget_counts_from_the_job_start(self):
+        calls = []
+
+        def fake_watch(argv, **kwargs):
+            calls.append(kwargs)
+            kwargs["stdout_path"].write_bytes(b"")
+            kwargs["stderr_path"].write_bytes(b"")
+            return run_shard.watchdog.Result(0, None, None, False)
+
+        fake = FakeGo(self.go, self.tool_directory, child_writing_sentinels([0, 0]))
+        self.patched(fake)
+        started = int(run_shard.time.time()) - 120
+        metadata = {"invocations": []}
+        args = run_shard.parse_args(
+            self.argv + ["--shard-budget", "10m", "--budget-start", str(started)]
+        )
+        before = run_shard.time.monotonic()
+        with mock.patch.object(run_shard.watchdog, "run", side_effect=fake_watch), redirect_stderr(Console()):
+            self.assertEqual(run_shard.run(args, metadata), 0)
+        remaining = calls[0]["deadline"] - before
+        # Ten minutes from a job start two minutes ago leaves about eight.
+        self.assertGreater(remaining, 470)
+        self.assertLess(remaining, 481)
+        self.assertIsNone(calls[0]["test_timeout"])
+        self.assertEqual(metadata["budgetStart"], started)
+        self.assertEqual(len(calls), 2)
+
+    def test_watchdog_durations_are_validated(self):
+        fake = FakeGo(self.go, self.tool_directory, child_writing_sentinels([0, 0]))
+        self.patched(fake)
+        future = str(int(run_shard.time.time()) + 3600)
+        for bad in (
+            ["--test-timeout", "5"],
+            ["--shard-budget", "0m"],
+            ["--budget-start", "1700000000"],
+            ["--shard-budget", "10m", "--budget-start", "soon"],
+            ["--shard-budget", "10m", "--budget-start", future],
+        ):
+            with self.subTest(bad=bad):
+                args = run_shard.parse_args(self.argv + bad)
+                with redirect_stderr(Console()), self.assertRaises(ValueError):
+                    run_shard.run(args, {"invocations": []})
+
     def test_heartbeat_thread_is_joined_when_child_raises(self):
         for error in (
             subprocess.TimeoutExpired(["go"], 1),
@@ -397,6 +477,63 @@ class RunShardProgressTests(unittest.TestCase):
                 # Only the exception class is reported; no payload or argv leaks.
                 self.assertNotIn("SECRET", console.getvalue())
                 self.assertEqual(heartbeat_threads(), [])
+
+    def test_a_watched_launch_that_raises_prints_one_terminal_end_line(self):
+        for error in (OSError("SECRET-POPEN-FAILURE"), KeyboardInterrupt()):
+            with self.subTest(error=type(error).__name__):
+                fake = FakeGo(self.go, self.tool_directory, child_writing_sentinels([0, 0]))
+                self.patched(fake)
+                args = run_shard.parse_args(self.argv + ["--test-timeout", "5m"])
+                console = Console()
+                with mock.patch.object(run_shard.watchdog, "run", side_effect=error), redirect_stderr(console):
+                    with self.assertRaises(type(error)) as raised:
+                        run_shard.run(args, {"invocations": []}, heartbeat_interval=60.0)
+                self.assertIs(raised.exception, error)
+                lines = console.getvalue().splitlines()
+                ends = [line for line in lines if " end " in line]
+                self.assertEqual(len(ends), 1)
+                self.assertRegex(
+                    ends[0],
+                    r"^shard 1 assignment 1/2 end package=\"[^\n]*\" roots=\d+ "
+                    rf"elapsed=\d+\.\d{{3}}s exit=exception:{type(error).__name__}$",
+                )
+                self.assertEqual(lines[-1], ends[0])
+                self.assertNotIn("SECRET", console.getvalue())
+
+    def test_the_stop_deadline_is_the_gap_between_the_budget_and_the_job_timeout(self):
+        calls = []
+
+        def fake_watch(argv, **kwargs):
+            calls.append(kwargs)
+            kwargs["stdout_path"].write_bytes(b"")
+            kwargs["stderr_path"].write_bytes(b"")
+            return run_shard.watchdog.Result(0, None, None, False)
+
+        fake = FakeGo(self.go, self.tool_directory, child_writing_sentinels([0, 0]))
+        self.patched(fake)
+        metadata = {"invocations": []}
+        args = run_shard.parse_args(self.argv + ["--shard-budget", "13m", "--job-timeout", "15m"])
+        with mock.patch.object(run_shard.watchdog, "run", side_effect=fake_watch), redirect_stderr(Console()):
+            self.assertEqual(run_shard.run(args, metadata), 0)
+        # 15m job - 13m budget - 60s for the upload leaves the stop one minute.
+        self.assertEqual([call["stop_seconds"] for call in calls], [60.0, 60.0])
+        self.assertEqual(metadata["stopSeconds"], 60.0)
+        self.assertEqual(metadata["jobTimeout"], "15m")
+        # Without a job timeout the watchdog keeps its own default.
+        self.assertEqual(run_shard.stop_deadline(780.0, None), run_shard.watchdog.STOP_SECONDS)
+        for budget, job, pattern in (
+            ("14m", "15m", "leaves 0s"),
+            ("13m", "13m", "leaves -60s"),
+            ("13m", "869s", "leaves 29s"),
+            (None, "15m", "needs --shard-budget"),
+        ):
+            with self.subTest(budget=budget, job=job):
+                extra = ["--job-timeout", job] + ([] if budget is None else ["--shard-budget", budget])
+                if budget is None:
+                    extra += ["--test-timeout", "5m"]
+                args = run_shard.parse_args(self.argv + extra)
+                with redirect_stderr(Console()), self.assertRaisesRegex(ValueError, pattern):
+                    run_shard.run(args, {"invocations": []})
 
     def test_heartbeat_thread_is_joined_after_nonzero_exit(self):
         alive_during = []
