@@ -3782,6 +3782,201 @@ fn php_only_imports_preceding_the_use_are_visible() {
 }
 
 #[test]
+fn cpp_included_usings_bind_signatures_construction_and_calls_in_source_order() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "src/types.hpp",
+                "C++",
+                r#"#pragma once
+#include "public.hpp"
+namespace coast { struct Parcel { int weight() {return 3;} }; }
+namespace other { struct Parcel { int weight() {return 4;} }; struct Box {}; }
+using coast::Parcel;
+void local() { using other::Box; }
+"#,
+            ),
+            (
+                "src/public.hpp",
+                "C++",
+                "#pragma once\n#include \"types.hpp\"\n",
+            ),
+            ("types.hpp", "C++", "using other::Parcel;"),
+            (
+                "src/use.cpp",
+                "C++",
+                r#"void before(Parcel& p) {}
+// #include "../types.hpp"
+#if 0
+#include "../types.hpp"
+#endif
+#include "public.hpp"
+Parcel send(Parcel& p) { p.weight(); return Parcel(); }
+void hidden(Box& b) {}
+void overrideHere() { using other::Parcel; Parcel p; p.weight(); }
+"#,
+            ),
+            ("unrelated.cpp", "C++", "void unrelated(Parcel& p) {}"),
+        ],
+    );
+    for kind in [
+        "PARAM_TYPE",
+        "USES_TYPE",
+        "RETURNS_TYPE",
+        "CONSTRUCTS",
+        "CALLS",
+    ] {
+        let name = if kind == "CALLS" {
+            "coast.Parcel.weight"
+        } else {
+            "coast.Parcel"
+        };
+        targets(&rows, ":function:send", kind, name);
+    }
+    targets(
+        &rows,
+        ":function:overrideHere",
+        "CALLS",
+        "other.Parcel.weight",
+    );
+    for caller in ["before", "hidden", "unrelated"] {
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.from_id.ends_with(&format!(":function:{caller}"))
+                    && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")),
+            "{caller}: {rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_header_namespace_imports_are_visible_only_in_their_owner() {
+    let rows = fixture(
+        true,
+        &[
+            ("source.hpp", "C++", "namespace east {struct Crate {}; int cost() {return 4;}} namespace shop {using east::Crate; using namespace east;}"),
+            ("other.hpp", "C++", "namespace west {struct Crate {}; int cost() {return 2;}} namespace shop {using west::Crate; using namespace west;}"),
+            ("app.cpp", "C++", "#include \"source.hpp\"\nnamespace shop {int use(Crate& c) {return cost();}}\nvoid outside(Crate& c) {}\n#include \"other.hpp\"\nnamespace shop {int ambiguous(Crate& c) {return cost();}}"),
+        ],
+    );
+    targets(&rows, ":function:shop.use", "PARAM_TYPE", "east.Crate");
+    targets(&rows, ":function:shop.use", "CALLS", "east.cost");
+    for caller in [":function:outside", ":function:shop.ambiguous"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_out_of_line_scope_uses_the_declarator_without_changing_the_short_id() {
+    let rows = fixture(
+        true,
+        &[
+            ("desk.hpp", "C++", "namespace depot { struct Slip {}; int reserve() {return 1;} struct Desk { int open(Slip&); }; }"),
+            ("else.hpp", "C++", "namespace other { struct Slip {}; int reserve() {return 2;} }"),
+            ("app.cpp", "C++", "#include \"desk.hpp\"\nint depot::Desk::open(Slip& s) {return reserve();}"),
+        ],
+    );
+    targets(&rows, "app.cpp:function:open", "PARAM_TYPE", "depot.Slip");
+    // The written qualifier also references Desk. Neither type may
+    // resolve to a namesake from the other namespace.
+    let uses: HashSet<_> = rows
+        .iter()
+        .filter(|r| r.from_id.ends_with("app.cpp:function:open") && r.kind == "USES_TYPE")
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert_eq!(
+        uses,
+        HashSet::from([
+            ":C++:desk.hpp:struct:depot.Desk",
+            ":C++:desk.hpp:struct:depot.Slip",
+        ])
+    );
+    targets(&rows, "app.cpp:function:open", "CALLS", "depot.reserve");
+}
+
+#[test]
+fn cpp_inline_function_owners_allow_elision_but_do_not_open_siblings() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace api { inline namespace v1 { int value() {return 1;} } }
+namespace api { namespace hidden { int value() {return 2;} } }
+int short_call() {return api::value();}
+int explicit_call() {return api::v1::value();}
+int other_call() {return api::hidden::value();}
+"#,
+        )],
+    );
+    for name in [":function:short_call", ":function:explicit_call"] {
+        targets(&rows, name, "CALLS", "api.v1.value");
+    }
+    targets(&rows, ":function:other_call", "CALLS", "api.hidden.value");
+}
+
+#[test]
+fn cpp_forward_class_keys_bind_only_one_matching_definition() {
+    for key in ["struct", "class"] {
+        let source = format!("namespace n {{ {key} S; struct S {{ int read() {{return 3;}} }}; int use(S& s) {{ return s.read(); }} }}");
+        let rows = fixture(true, &[("one.cpp", "C++", &source)]);
+        for kind in ["USES_TYPE", "PARAM_TYPE"] {
+            targets(&rows, ":function:n.use", kind, ":struct:n.S");
+        }
+        targets(&rows, ":function:n.use", "CALLS", ":method:n.S.read");
+        let rows = fixture(
+            true,
+            &[
+                ("one.cpp", "C++", &source),
+                ("two.cpp", "C++", "namespace n {struct S {};}"),
+            ],
+        );
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(":function:n.use")
+                && matches!(r.kind.as_str(), "USES_TYPE" | "PARAM_TYPE" | "CALLS")),
+            "{rows:?}"
+        );
+    }
+}
+
+#[test]
+fn cpp_site_recovery_failure_preserves_plain_calls_and_the_diagnostic() {
+    let mut inv = inventory(
+        true,
+        &[(
+            "one.cpp",
+            "C++",
+            "int first() {return 1;}\nint second() {return first();}\n",
+        )],
+    );
+    inv.files[0].namespace_sites = Err(Box::new(Diagnostic {
+        file_path: "one.cpp".into(),
+        code: "E_PARSE_TIMEOUT".into(),
+        ..Default::default()
+    }))
+    .into();
+    let mut rows = Vec::new();
+    let failures = super::super::resolve_masked_with_sites(
+        &inv,
+        &mut |r| rows.push(r),
+        &HashMap::new(),
+        &HashSet::new(),
+        None,
+    );
+    targets(&rows, ":function:second", "CALLS", ":function:first");
+    assert!(failures
+        .iter()
+        .any(|d| d.code == "E_PARSE_TIMEOUT" && d.file_path == "one.cpp"));
+}
+
+#[test]
 fn cpp_top_level_initializer_uses_its_lexical_namespace() {
     for global in ["", "int fee() {return 0;}"] {
         let source =

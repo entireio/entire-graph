@@ -1,6 +1,7 @@
 //! Full-profile C and C++ call and construction resolution. Preserve declaration
 //! order in overload sets, and do not allocate a Vec for every global name.
 use super::full_calls::variables::{Shadow, Shadows};
+use super::type_imports::{cpp, Choice};
 use super::{is_type, resolved_call, resolver, scip};
 use crate::model::*;
 use crate::syntax::namespaces;
@@ -26,7 +27,7 @@ impl<'a> Bucket<'a> {
 }
 
 pub(crate) struct Index<'a> {
-    cpp: HashMap<&'a str, &'a File>,
+    cpp: &'a cpp::Files<'a>,
     members: HashMap<&'a str, &'a [Symbol]>,
     by_name: HashMap<&'a str, Bucket<'a>>,
 }
@@ -107,16 +108,12 @@ pub(super) fn definition<'a>(decl: &Symbol, candidates: &[&'a Symbol]) -> Option
 }
 
 impl<'a> Index<'a> {
-    pub(crate) fn new(inv: &'a Inventory) -> Self {
-        let mut cpp = HashMap::new();
+    pub(super) fn new(inv: &'a Inventory, cpp: &'a cpp::Files<'a>) -> Self {
         let mut by_name = HashMap::<_, Bucket<'a>>::new();
         let mut members = HashMap::new();
         for f in &inv.files {
             if !matches!(f.language.as_str(), "C" | "C++" | "Objective-C") {
                 continue;
-            }
-            if f.language == "C++" {
-                cpp.insert(f.path.as_str(), f);
             }
             for s in &f.symbols {
                 // One borrowed slice per aggregate avoids a second global
@@ -189,11 +186,13 @@ impl<'a> Index<'a> {
             }
             emit(r, at);
         };
-        if let Some(file) = self.cpp.get(from.file_path.as_str()) {
-            use super::type_imports::{cpp, Choice};
-            let Some(sites) = namespaces::sites(file) else {
-                return;
-            };
+        // A cached declaration can outlive a failed site reparse. Retain
+        // ordinary call resolution and the recorded timeout in that case.
+        if let Some((file, sites)) = self
+            .cpp
+            .get(&from.file_path)
+            .and_then(|file| Some((file, namespaces::sites(file)?)))
+        {
             let free = candidates.clone().filter(|s| s.kind != "method");
             let mut constrained = false;
             for call in calls {
@@ -203,6 +202,7 @@ impl<'a> Index<'a> {
                 // A direct static call on a global class, including its
                 // out-of-line definition, keeps the existing resolution.
                 if sites.using.is_empty()
+                    && self.cpp.imports(file).is_empty()
                     && call.path.matches('.').count() == 1
                     && candidates
                         .clone()
@@ -234,7 +234,7 @@ impl<'a> Index<'a> {
                                 s.bodyless,
                             )))
                 });
-                let choice = cpp::choose(file, Some(from), call.at, &call.path, options);
+                let choice = cpp::choose(self.cpp, file, Some(from), call.at, &call.path, options);
                 match choice {
                     Choice::Bound(to) => {
                         if matches!(to.kind.as_str(), "method" | "function") {

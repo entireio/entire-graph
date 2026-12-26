@@ -389,6 +389,18 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
     while i < lines.len() {
         let t = lines[i].trim_ascii();
         if let Some(directive) = t.strip_prefix(b"#") {
+            // Let the C++ grammar retain literal include paths and offsets.
+            // Other directives and inactive branches stay masked as before.
+            if cpp
+                && !branches.contains(&true)
+                && directive
+                    .trim_ascii_start()
+                    .strip_prefix(b"include")
+                    .is_some_and(|arg| matches!(arg.trim_ascii_start().first(), Some(b'"' | b'<')))
+            {
+                i += 1;
+                continue;
+            }
             let mut fields = directive
                 .split(|b| b.is_ascii_whitespace())
                 .filter(|s| !s.is_empty());

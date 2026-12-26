@@ -1,7 +1,88 @@
 //! Select C++ declarations by their lexical owner and visible using
 //! declarations. A constrained name never falls through to proximity.
-use super::{Choice, File, Symbol};
+use super::{directory, modules, Choice, File, HashMap, HashSet, Symbol};
 use crate::syntax::namespaces;
+use std::sync::OnceLock;
+
+#[derive(Default)]
+pub(in crate::edges) struct Files<'a> {
+    by_path: HashMap<&'a str, Unit<'a>>,
+}
+
+struct Unit<'a> {
+    file: &'a File,
+    imports: OnceLock<Vec<(usize, namespaces::Using)>>,
+}
+
+impl<'a> Files<'a> {
+    pub(super) fn insert(&mut self, file: &'a File) {
+        self.by_path.insert(
+            &file.path,
+            Unit {
+                file,
+                imports: OnceLock::new(),
+            },
+        );
+    }
+
+    pub(in crate::edges) fn get(&self, path: &str) -> Option<&'a File> {
+        self.by_path.get(path).map(|unit| unit.file)
+    }
+
+    fn header(&self, file: &File, include: &namespaces::Include) -> Option<&'a File> {
+        let spec = &include.path;
+        if include.quoted {
+            let near = modules::clean(directory(&file.path), spec);
+            if let Some(local) = self.get(&near) {
+                return Some(local);
+            }
+            if spec.starts_with("./") || spec.starts_with("../") {
+                return None;
+            }
+        }
+        self.get(&modules::clean("", spec))
+    }
+
+    // Follow parsed includes once per translation unit. The first include
+    // that reaches a header determines visibility in the consumer. Never
+    // compare a byte offset in a header with a byte offset in its caller.
+    pub(in crate::edges) fn imports(&self, file: &File) -> &[(usize, namespaces::Using)] {
+        let Some(unit) = self.by_path.get(file.path.as_str()) else {
+            return &[];
+        };
+        unit.imports.get_or_init(|| {
+            let mut imports = Vec::new();
+            let Some(sites) = namespaces::sites(file) else {
+                return imports;
+            };
+            if sites.includes.is_empty() {
+                return imports;
+            }
+            let mut seen = HashSet::from([file.path.as_str()]);
+            let mut pending = Vec::new();
+            for include in &sites.includes {
+                pending.extend(self.header(file, include));
+                while let Some(header) = pending.pop() {
+                    if !seen.insert(header.path.as_str()) {
+                        continue;
+                    }
+                    let Some(inner) = namespaces::sites(header) else {
+                        continue;
+                    };
+                    imports.extend(
+                        inner
+                            .using
+                            .iter()
+                            .filter(|u| u.block_start.is_none())
+                            .map(|u| (include.at, u.clone())),
+                    );
+                    pending.extend(inner.includes.iter().filter_map(|i| self.header(header, i)));
+                }
+            }
+            imports
+        })
+    }
+}
 
 fn parent(name: &str) -> &str {
     name.rsplit_once('.').map_or("", |(owner, _)| owner)
@@ -28,7 +109,7 @@ fn relative<'a>(
         let mut found = candidates.clone().filter(|s| {
             s.qualified_name == lookup
                 || s.cpp.as_ref().is_some_and(|m| {
-                    super::is_type(s)
+                    (super::is_type(s) || s.kind == "function")
                         && m.owners.iter().any(|owner| {
                             super::super::full_c::path_matches(owner, &lookup.replace('.', "::"))
                         })
@@ -47,8 +128,8 @@ fn relative<'a>(
                 return Some(Choice::Blocked);
             };
             let same = all.filter(|s| s.bodyless).all(|decl| {
-                decl.kind == "class"
-                    && def.kind == "class"
+                matches!(decl.kind.as_str(), "class" | "struct")
+                    && matches!(def.kind.as_str(), "class" | "struct")
                     && decl.qualified_name == def.qualified_name
                     || super::super::full_c::definition(decl, &[def]).is_some()
             });
@@ -95,6 +176,7 @@ pub(in crate::edges) fn alias_owner<'a>(
 }
 
 pub(in crate::edges) fn choose<'a>(
+    files: &Files<'_>,
     file: &File,
     from: Option<&Symbol>,
     at: usize,
@@ -112,8 +194,25 @@ pub(in crate::edges) fn choose<'a>(
     } else {
         spelling
     };
+    // Outside a namespace block the public ID keeps the short name.
+    // A qualified declarator still establishes the scope of its body.
+    let definition;
     let scope = if let Some(s) = from.filter(|s| !s.qualified_name.is_empty()) {
-        parent(&s.qualified_name)
+        if let Some(meta) = s
+            .cpp
+            .as_ref()
+            .filter(|m| !m.definition_name.is_empty() && !s.qualified_name.contains('.'))
+        {
+            definition = meta
+                .definition_name
+                .split("::")
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join(".");
+            parent(&definition)
+        } else {
+            parent(&s.qualified_name)
+        }
     } else {
         // Initializers are credited to the file. The innermost namespace
         // covering the use, including a compact definition, owns lookup.
@@ -125,15 +224,21 @@ pub(in crate::edges) fn choose<'a>(
             .max_by_key(|s| s.qualified_name.len())
             .map_or("", |s| s.qualified_name.as_str())
     };
-    let visible = sites.using.iter().filter(|u| {
-        u.span.contains(&at)
-            || u.block_start.is_none()
-                && at >= u.span.start
-                && (scope == u.owner
-                    || scope
-                        .strip_prefix(&u.owner)
-                        .is_some_and(|rest| rest.starts_with('.')))
+    let encloses = |u: &namespaces::Using| {
+        u.owner.is_empty()
+            || scope == u.owner
+            || scope
+                .strip_prefix(&u.owner)
+                .is_some_and(|rest| rest.starts_with('.'))
+    };
+    let local = sites.using.iter().filter(|u| {
+        u.span.contains(&at) || u.block_start.is_none() && at >= u.span.start && encloses(u)
     });
+    let imported = files
+        .imports(file)
+        .iter()
+        .filter_map(|(start, u)| (*start <= at && encloses(u)).then_some(u));
+    let visible = local.chain(imported);
     // A nested declaration hides outer imports. Bind a relative path in
     // the declaring namespace, even when the use is in a nested scope.
     let root = name.split_once('.').map_or(name, |(first, _)| first);

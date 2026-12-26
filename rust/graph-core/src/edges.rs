@@ -262,7 +262,7 @@ pub(crate) fn resolve_masked_with_sites(
         go.index_dispatch(inv, masks, emit, site_sink);
         go
     });
-    let c = inv.full.then(|| full_c::Index::new(inv));
+    let c = inv.full.then(|| full_c::Index::new(inv, &type_imports.cpp));
     let mut failures = modules.js_maps.failures.clone();
     if inv.full {
         let tables = sql_tables::Tables::new(inv);

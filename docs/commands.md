@@ -63,8 +63,10 @@ under different namespaces are separate matches. `def Invoice` reports
 the ambiguity (exit 3). Select one with its dotted path or a native
 spelling such as `def 'Shop\Billing\Invoice'` or `def 'billing::Invoice'`.
 A leading backslash selects the PHP global scope. A leading `::`
-does the same for C++. Looking up the namespace itself shows its
-direct members.
+does the same for C++. Each namespace declaration lists its own direct
+members. If a namespace reopens in the same file or in another file,
+`def` lists the separate declarations and exits 3. Use `--file` or
+`--line` to select a block.
 
 `query` reads words in any script. A run of Chinese, Japanese or Korean
 letters is also split into overlapping two-letter segments, so a sentence

@@ -68,6 +68,7 @@ fn entity(decl: Node, name: String, src: &[u8], end: usize, end_line: usize) -> 
 pub(crate) struct Sites {
     pub php: Vec<Section>,
     pub using: Vec<Using>,
+    pub includes: Vec<Include>,
     pub named: bool,
     pub class_alias_lines: Vec<usize>,
     calls: Vec<Call>,
@@ -103,6 +104,13 @@ pub(crate) struct Section {
 }
 
 #[derive(Debug)]
+pub(crate) struct Include {
+    pub at: usize,
+    pub path: String,
+    pub quoted: bool,
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct Using {
     pub span: Range<usize>,
     // A namespace-scope directive remains visible when that namespace
@@ -119,16 +127,12 @@ pub(crate) fn sites(file: &File) -> Option<&Sites> {
     file.namespace_sites
         .get_or_init(|| {
             let src = &file.content;
-            let (grammar, masked) = if file.language == "PHP" {
-                (unsafe { tree_sitter_php() }, mask::php(src))
+            let tree = if file.language == "PHP" {
+                Parser::new(unsafe { tree_sitter_php() }).parse(&mask::php(src))
             } else {
-                (
-                    unsafe { c_family::tree_sitter_cpp() },
-                    c_family::masked(src),
-                )
-            };
-            let mut parser = Parser::new(grammar);
-            let tree = parser.parse(&masked).ok_or_else(|| {
+                c_family::dialect_tree(src, true)
+            }
+            .ok_or_else(|| {
                 diagnostic(
                     &file.path,
                     "E_PARSE_TIMEOUT",
@@ -451,6 +455,34 @@ pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
     while let Some(n) = pending.pop() {
         match n.ty() {
             b"namespace_definition" if cpp_name(n, src).is_some() => sites.named = true,
+            b"preproc_include"
+                if !n.has_error() && n.parent().is_some_and(|p| p.ty() == b"translation_unit") =>
+            {
+                // An include within a block can change the lexical owners of
+                // all its declarations. Only project file-scope includes.
+                let Some(path) = n.field(b"path") else {
+                    continue;
+                };
+                let quoted = match path.ty() {
+                    b"string_literal" => true,
+                    b"system_lib_string" => false,
+                    _ => continue,
+                };
+                let Ok(raw) = std::str::from_utf8(path.text(src)) else {
+                    continue;
+                };
+                if let Some(name) = raw
+                    .get(1..raw.len().saturating_sub(1))
+                    .filter(|s| !s.is_empty() && !s.starts_with('/'))
+                {
+                    sites.includes.push(Include {
+                        at: n.end(),
+                        path: name.to_owned(),
+                        quoted,
+                    });
+                }
+                continue;
+            }
             b"alias_declaration" | b"type_definition"
                 if n.parent()
                     .is_some_and(|p| p.ty() == b"field_declaration_list") =>

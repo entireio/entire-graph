@@ -1218,6 +1218,7 @@ impl<'a> Calls<'a> {
                         .named(hierarchy::last_segment(&decl.path))
                         .filter(|s| is_type(s));
                     type_imports::cpp::choose(
+                        &self.type_imports.cpp,
                         self.source,
                         Some(from),
                         decl.span.start,

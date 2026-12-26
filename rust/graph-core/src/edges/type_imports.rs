@@ -5,6 +5,7 @@ pub(super) mod cpp;
 
 #[derive(Default)]
 pub(super) struct Index<'a> {
+    pub(super) cpp: cpp::Files<'a>,
     scopes: HashMap<&'a str, Vec<Scope>>,
     owners: HashMap<&'a str, std::ops::Range<usize>>,
     names: HashMap<&'a str, String>,
@@ -758,6 +759,10 @@ impl<'a> Index<'a> {
         };
         let csharp = inv.files.iter().any(|f| f.language == "C#");
         for file in &inv.files {
+            if file.language == "C++" {
+                this.cpp.insert(file);
+                continue;
+            }
             if file.language == "Python" {
                 this.python.insert(
                     &file.path,
@@ -963,6 +968,7 @@ impl<'a> Index<'a> {
         let lang = file.language.as_str();
         if lang == "C++" {
             return cpp::choose(
+                &self.cpp,
                 file,
                 from,
                 from.map_or(0, |s| s.source_start_byte),
