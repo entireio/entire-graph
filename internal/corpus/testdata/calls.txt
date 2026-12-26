@@ -451,3 +451,20 @@ corpus/case-1688 A TypeScript parameter shadows an unrelated class of the same n
 
 corpus/case-1732 C++ function prototypes do not create file-level invocations
 - file:ui/text.hpp -> C++:ui/text.cpp:function:text_size
+
+cases/rust-same-expression-receiver Rust binds a method call on a struct literal or an associated call's result, with Self, references and imported types, and withholds it when the return type is unknown
++ Rust:src/lib.rs:method:Foo.self_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:method:Foo.named_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:method:Foo.named_new -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:reference -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.only_item type_inferred
++ Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/other.rs:method:Other.only_other type_inferred
++ Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:method:Foo.in_macro -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:macro_reference -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:function:macro_named -> Rust:src/lib.rs:method:Foo.bar type_inferred
+- Rust:src/lib.rs:method:Foo.unknown_return -> Rust:src/lib.rs:method:Foo.bar
+- Rust:src/lib.rs:method:Foo.nested -> Rust:src/lib.rs:method:Baz.bar
+- Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Foo.bar
+- Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Baz.bar

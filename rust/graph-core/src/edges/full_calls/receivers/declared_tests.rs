@@ -415,6 +415,78 @@ fn direct_unknown(){ models::Shape::Circle { r: 1 }.hit(); }
 }
 
 #[test]
+fn rust_values_built_in_the_call_expression() {
+    check(
+        "Rust",
+        &[
+            (
+                "src/other.rs",
+                r#"
+pub struct Other {}
+impl Other { pub fn only_other(&self){} }
+"#,
+            ),
+            (
+                "src/item.rs",
+                r#"
+use crate::other::Other;
+pub struct Item {}
+impl Item {
+ pub fn make() -> Item { Item {} }
+ pub fn other() -> Other { Other {} }
+ pub fn hit(&self){}
+}
+"#,
+            ),
+            (
+                "src/lib.rs",
+                r#"
+mod item;
+mod other;
+use crate::item::Item;
+struct Foo {}
+impl Foo {
+ fn new() -> Self { Foo {} }
+ fn opaque() -> impl std::fmt::Debug { 0 }
+ fn hit(&self){}
+ fn self_literal(&self){ Self {}.hit(); }
+ fn self_new(&self){ Self::new().hit(); }
+ fn self_closure(&self){ let f = || Self::new().hit(); f(); }
+ fn return_unknown(&self){ Self::opaque().hit(); }
+ fn nested_unknown(&self){ fn inner(){ Baz::new().hit(); } inner(); }
+}
+struct Baz {}
+impl Baz {
+ fn new() -> Baz { Baz {} }
+ fn hit(&self){}
+}
+trait Shape {
+ fn new() -> Self;
+ fn draw_unknown(&self){ Self::new().hit(); }
+ fn hit(&self){}
+}
+fn reference(){ (&Baz::new()).hit(); }
+fn parenthesized(){ (&mut (Baz {})).hit(); }
+fn imported(){ Item::make().hit(); }
+fn returned_elsewhere(){ Item::other().only_other(); }
+fn function_unknown(){ Item::missing().hit(); }
+"#,
+            ),
+        ],
+        &[
+            ("Foo.self_literal", "Foo.hit"),
+            ("Foo.self_new", "Foo.hit"),
+            ("Foo.self_closure", "Foo.hit"),
+            ("Foo.nested_unknown.inner", "Baz.hit"),
+            ("reference", "Baz.hit"),
+            ("parenthesized", "Baz.hit"),
+            ("imported", "Item.hit"),
+            ("returned_elsewhere", "Other.only_other"),
+        ],
+    );
+}
+
+#[test]
 fn cpp_references_and_out_of_line_members() {
     check(
         "C++",

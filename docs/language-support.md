@@ -186,6 +186,18 @@ The Rust engine excludes method definition names from call scans, including
 methods in nested classes and modules. In the full profile, a resolved
 `Invoice.new` call targets the class’s `initialize` method.
 
+## Rust calls on a value built in the same expression
+
+In the full profile, a Rust method call whose receiver is a struct literal or
+an associated function's result, such as `Foo {}.bar()`, `Foo::new().bar()`
+or `Item::make().only_item()`, links to the method of the receiver's type.
+`Self` names the type of the enclosing `impl`, parentheses and references
+around the receiver (`(&Baz::new()).bar()`) are seen through, and the
+associated function's declared return type is read where that function is
+declared, so it may be imported there and not at the call. When the return
+type is not a plain type path (for example `impl Trait`), or `Self` sits in
+a trait, the call gets no edge.
+
 ## Overrides and interface calls
 
 In the full profile, a method that redefines a method of a supertype gets an

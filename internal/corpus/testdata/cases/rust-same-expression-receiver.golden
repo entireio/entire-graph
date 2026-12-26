@@ -1,0 +1,126 @@
+stats files=4 parsed=4 symbols=34 relations=81 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/item.rs" Rust
+file "src/lib.rs" Rust
+file "src/other.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/item.rs:struct:Item 3-3 "pub struct Item"
+symbol Rust:src/item.rs:method:Item.make 6-8 "pub fn make() -> Item" qualified "Item.make" in Rust:src/item.rs:struct:Item
+symbol Rust:src/item.rs:method:Item.other 10-12 "pub fn other() -> Other" qualified "Item.other" in Rust:src/item.rs:struct:Item
+symbol Rust:src/item.rs:method:Item.only_item 14-14 "pub fn only_item(&self)" qualified "Item.only_item" in Rust:src/item.rs:struct:Item
+symbol Rust:src/lib.rs:struct:Foo 6-6 "pub struct Foo"
+symbol Rust:src/lib.rs:method:Foo.new 9-11 "pub fn new() -> Self" qualified "Foo.new" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.opaque 13-15 "pub fn opaque() -> impl std::fmt::Debug" qualified "Foo.opaque" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.bar 17-17 "pub fn bar(&self)" qualified "Foo.bar" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.self_literal 19-21 "pub fn self_literal(&self)" qualified "Foo.self_literal" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.self_new 23-25 "pub fn self_new(&self)" qualified "Foo.self_new" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.named_literal 27-29 "pub fn named_literal(&self)" qualified "Foo.named_literal" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.named_new 31-33 "pub fn named_new(&self)" qualified "Foo.named_new" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.unknown_return 35-37 "pub fn unknown_return(&self)" qualified "Foo.unknown_return" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.in_macro 39-41 "pub fn in_macro(&self)" qualified "Foo.in_macro" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.nested 43-48 "pub fn nested(&self)" qualified "Foo.nested" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:function:Foo.nested.inner 44-46 "fn inner()" qualified "Foo.nested.inner" in Rust:src/lib.rs:method:Foo.nested
+symbol Rust:src/lib.rs:struct:Baz 51-51 "pub struct Baz"
+symbol Rust:src/lib.rs:method:Baz.new 54-56 "pub fn new() -> Baz" qualified "Baz.new" in Rust:src/lib.rs:struct:Baz
+symbol Rust:src/lib.rs:method:Baz.bar 58-58 "pub fn bar(&self)" qualified "Baz.bar" in Rust:src/lib.rs:struct:Baz
+symbol Rust:src/lib.rs:trait:Shape 61-69 "pub trait Shape"
+symbol Rust:src/lib.rs:method:Shape.new 62-62 "fn new() -> Self" qualified "Shape.new" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:method:Shape.draw 64-66 "fn draw(&self)" qualified "Shape.draw" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:method:Shape.bar 68-68 "fn bar(&self)" qualified "Shape.bar" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:function:reference 71-73 "pub fn reference()"
+symbol Rust:src/lib.rs:function:imported 75-77 "pub fn imported()"
+symbol Rust:src/lib.rs:function:returned_elsewhere 79-81 "pub fn returned_elsewhere()"
+symbol Rust:src/lib.rs:function:macro_reference 83-85 "pub fn macro_reference()"
+symbol Rust:src/lib.rs:function:macro_named 87-89 "pub fn macro_named()"
+symbol Rust:src/other.rs:struct:Other 1-1 "pub struct Other"
+symbol Rust:src/other.rs:method:Other.only_other 4-4 "pub fn only_other(&self)" qualified "Other.only_other" in Rust:src/other.rs:struct:Other
+CALLS Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.make import_resolved 0.86 module/symbol
+CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.only_item type_inferred 0.81 module/symbol
+CALLS Rust:src/lib.rs:function:macro_named -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:macro_reference -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:reference -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/item.rs:method:Item.other import_resolved 0.86 module/symbol
+CALLS Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/other.rs:method:Other.only_other type_inferred 0.81 module/symbol
+CALLS Rust:src/lib.rs:method:Foo.in_macro -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.named_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.named_new -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.self_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.unknown_return -> Rust:src/lib.rs:method:Foo.opaque exact 0.92 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/item.rs:struct:Item -> Rust:src/item.rs:method:Item.make exact 1 file/symbol
+CONTAINS Rust:src/item.rs:struct:Item -> Rust:src/item.rs:method:Item.only_item exact 1 file/symbol
+CONTAINS Rust:src/item.rs:struct:Item -> Rust:src/item.rs:method:Item.other exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:method:Foo.nested -> Rust:src/lib.rs:function:Foo.nested.inner exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Baz -> Rust:src/lib.rs:method:Baz.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Baz -> Rust:src/lib.rs:method:Baz.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.in_macro exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.named_literal exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.named_new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.nested exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.opaque exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.self_literal exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.self_new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.unknown_return exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.draw exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.new exact 1 file/symbol
+CONTAINS Rust:src/other.rs:struct:Other -> Rust:src/other.rs:method:Other.only_other exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/item.rs -> Rust:src/item.rs:method:Item.make exact 1 file/symbol
+DEFINES file:src/item.rs -> Rust:src/item.rs:method:Item.only_item exact 1 file/symbol
+DEFINES file:src/item.rs -> Rust:src/item.rs:method:Item.other exact 1 file/symbol
+DEFINES file:src/item.rs -> Rust:src/item.rs:struct:Item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:Foo.nested.inner exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:imported exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:macro_named exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:macro_reference exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:reference exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:returned_elsewhere exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Baz.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Baz.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.in_macro exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.named_literal exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.named_new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.nested exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.opaque exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.self_literal exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.self_new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.unknown_return exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.draw exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Baz exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Foo exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Shape exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:method:Other.only_other exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:struct:Other exact 1 file/symbol
+IMPORTS file:src/item.rs -> file:src/other.rs import_resolved 0.88 module/file
+IMPORTS file:src/lib.rs -> file:src/item.rs import_resolved 0.88 module/file
+RETURNS_TYPE Rust:src/item.rs:method:Item.make -> Rust:src/item.rs:struct:Item exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/item.rs:method:Item.other -> Rust:src/other.rs:struct:Other import_resolved 0.85 module/symbol
+RETURNS_TYPE Rust:src/lib.rs:method:Baz.new -> Rust:src/lib.rs:struct:Baz exact 0.85 file/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Shape.draw pattern 0.83 workspace/symbol
+USES_TYPE Rust:src/item.rs:method:Item.make -> Rust:src/item.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/item.rs:method:Item.other -> Rust:src/other.rs:struct:Other import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:method:Baz.new -> Rust:src/lib.rs:struct:Baz exact 0.85 file/symbol
+records sha256 11c1501368d416fb417b6438cb614e9e835cdaafc6b89a4e229925395a8ae7a2

@@ -16,6 +16,11 @@ fn rust_variant_prefix(prefix: &str) -> bool {
         .is_some_and(crate::unicode::capitalised)
 }
 
+// A matched method name and its offset in the scanned block.
+fn token(m: regex::Match<'_>) -> (&str, usize) {
+    (m.as_str(), m.start())
+}
+
 pub(super) struct PhpProperties<'a> {
     pub(super) owner: &'a Symbol,
     pub(super) types: HashMap<String, String>,
@@ -488,6 +493,87 @@ impl<'a> Calls<'a> {
         }
     }
 
+    /// The chained calls of this Rust source file, parsed on first use.
+    /// `None` when the file cannot be parsed in time: its chained calls then
+    /// get no edge and the parse failure is recorded.
+    fn rust_chain_facts(&self) -> Option<&[crate::syntax::rust_receivers::Chain]> {
+        self.rust_chains
+            .get_or_init(|| {
+                let source = String::from_utf8_lossy(&self.source.content);
+                match crate::syntax::rust_receivers::chains(self.source, &source, self.scope_timeout)
+                {
+                    Ok(chains) => Some(chains),
+                    Err(mut d) => {
+                        d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result in this file get no edge".into();
+                        self.scope_failures
+                            .borrow_mut()
+                            .entry(self.source.path.clone())
+                            .or_insert(d);
+                        None
+                    }
+                }
+            })
+            .as_deref()
+    }
+
+    /// The method calls in `from` on a value built in the same expression:
+    /// the receiver's type, the method name, its offset in `block` and the
+    /// call's text. A struct literal is of its type. An associated call is
+    /// of the type its signature returns; without one there is no edge.
+    fn rust_chains<'s>(
+        &'s self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+    ) -> Vec<(&'a Symbol, &'s str, usize, &'s str)> {
+        use crate::syntax::rust_receivers::Built;
+        let Some(chains) = self.rust_chain_facts() else {
+            return Vec::new();
+        };
+        let content = &self.source.content;
+        let text = |r: &std::ops::Range<usize>| std::str::from_utf8(content.get(r.clone())?).ok();
+        let first = chains.partition_point(|c| c.method.start < offset);
+        let mut out = Vec::new();
+        for c in chains[first..]
+            .iter()
+            .take_while(|c| c.method.end <= offset + block.len())
+        {
+            let (Some(name), Some(detail)) = (text(&c.method), text(&c.call)) else {
+                continue;
+            };
+            let at = c.method.start - offset;
+            // The block masks what this symbol's scan must not read, such as
+            // the bodies of other symbols, and a function nested in this one
+            // owns its own calls.
+            if block.get(at..at + name.len()) != Some(name)
+                || c.function.as_ref().is_some_and(|f| {
+                    from.source_end_byte > from.source_start_byte && f.end != from.source_end_byte
+                })
+            {
+                continue;
+            }
+            let ty = if c.self_type {
+                self.named(&c.ty)
+                    .find(|s| s.id == from.container_id)
+                    .or_else(|| self.nearest(idx, from, &c.ty, None))
+            } else {
+                self.nearest(idx, from, &c.ty, None)
+            };
+            let Some(ty) = ty else {
+                continue;
+            };
+            let ty = match &c.built {
+                Built::Literal => Some(ty),
+                Built::Call(function) => self.rust_factory(idx, ty, function),
+            };
+            if let Some(ty) = ty {
+                out.push((ty, name, at, detail));
+            }
+        }
+        out
+    }
+
     // A let binding becomes visible only after its initializer. Delimiters
     // inside a struct literal or a call must not end the surrounding scope.
     fn rust_locals(&self, idx: &Index<'_>, from: &Symbol, block: &str, vars: &mut Variables) {
@@ -593,8 +679,7 @@ impl<'a> Calls<'a> {
         } else {
             from.container_id.as_str()
         };
-        let mut send = |container: &str, token: regex::Match<'_>, detail: &str| {
-            let name = token.as_str();
+        let mut send = |container: &str, (name, at): (&str, usize), detail: &str| {
             let Some((to, _)) = idx.lookup(container, name) else {
                 return;
             };
@@ -612,7 +697,7 @@ impl<'a> Calls<'a> {
             );
             evidence(&mut r, from, "call_site", detail);
             if let Some(output) = self.sites {
-                output.token(&r, name, offset + token.start());
+                output.token(&r, name, offset + at);
             }
             emit(r);
         };
@@ -677,40 +762,28 @@ impl<'a> Calls<'a> {
                     .get(parent)
                     .is_some_and(|values| values.contains(&c[2]))
                 {
-                    send(parent, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                    send(parent, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
                 } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
                     self.nearest(idx, field, extensions::field_type(field)?, None)
                 }) {
-                    send(&ty.id, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                    send(&ty.id, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
                 }
             }
         }
         match lang {
-            "Rust" | "C#" => {
-                let pattern = if lang == "Rust" {
-                    re!(r"\b([A-Z]\w*)\s*(?:::new\s*\([^()]*\)|\{[^{}]*\})\s*\.\s*(\w+)\s*\(")
-                } else {
-                    re!(r"\bnew\s+([A-Z]\w*)\s*<[^;{}()]+>\s*\([^()]*\)\s*\.\s*(\w+)\s*\(")
-                };
+            "Rust" => {
+                for (ty, name, at, detail) in self.rust_chains(idx, from, block, offset) {
+                    send(&ty.id, (name, at), detail);
+                }
+            }
+            "C#" => {
+                let pattern =
+                    re!(r"\bnew\s+([A-Z]\w*)\s*<[^;{}()]+>\s*\([^()]*\)\s*\.\s*(\w+)\s*\(");
                 for c in pattern.captures_iter(block) {
-                    let name = c.get(1).unwrap();
-                    let literal =
-                        lang == "Rust" && block[name.end()..].trim_start().starts_with('{');
-                    if literal && rust_variant_prefix(&block[..name.start()]) {
-                        continue;
-                    }
                     let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                         continue;
                     };
-                    let ty = if lang == "Rust" && !literal {
-                        let Some(ret) = self.rust_factory(idx, ty, "new") else {
-                            continue;
-                        };
-                        ret
-                    } else {
-                        ty
-                    };
-                    send(&ty.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                    send(&ty.id, token(c.get(2).unwrap()), c[0].trim_end_matches('('));
                 }
             }
             "Objective-C" if block.contains("self.") => {
@@ -733,13 +806,13 @@ impl<'a> Calls<'a> {
                     if let Some(target) =
                         ty.and_then(|p| self.nearest(idx, from, &p[1], Some(&c[2])))
                     {
-                        send(&target.id, c.get(2).unwrap(), &c[0]);
+                        send(&target.id, token(c.get(2).unwrap()), &c[0]);
                     }
                 }
             }
             "C++" if from.container_id.is_empty() && !owner.is_empty() => {
                 for c in re!(r"\bthis\s*->\s*(\w+)\s*\(").captures_iter(block) {
-                    send(owner, c.get(1).unwrap(), c[0].trim_end_matches('('));
+                    send(owner, token(c.get(1).unwrap()), c[0].trim_end_matches('('));
                 }
             }
             "PHP" => {
@@ -773,13 +846,13 @@ impl<'a> Calls<'a> {
                         .lookup(class, &c[2])
                         .is_some_and(|(m, _)| idx.declared.late_static.contains(m.id.as_str()))
                     {
-                        send(class, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                        send(class, token(c.get(3).unwrap()), c[0].trim_end_matches('('));
                     }
                 }
                 for c in
                     re!(r"\bnew\s+static\s*\([^()]*\)\s*\)?\s*->\s*(\w+)\s*\(").captures_iter(block)
                 {
-                    send(owner, c.get(1).unwrap(), c[0].trim_end_matches('('));
+                    send(owner, token(c.get(1).unwrap()), c[0].trim_end_matches('('));
                 }
             }
             "JavaScript" | "TypeScript" if block.contains("this") || block.contains("new") => {
@@ -881,7 +954,11 @@ impl<'a> Calls<'a> {
                             })
                     });
                     if let (Some(target), None) = (targets.next(), targets.next()) {
-                        send(&target.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                        send(
+                            &target.id,
+                            token(c.get(2).unwrap()),
+                            c[0].trim_end_matches('('),
+                        );
                     }
                     continue;
                 }
@@ -913,7 +990,11 @@ impl<'a> Calls<'a> {
                         }
                 });
                 if let (Some(target), None) = (targets.next(), targets.next()) {
-                    send(&target.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                    send(
+                        &target.id,
+                        token(c.get(2).unwrap()),
+                        c[0].trim_end_matches('('),
+                    );
                 }
             }
         }

@@ -685,6 +685,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             objc: Default::default(),
+            rust_chains: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -1234,6 +1235,8 @@ struct Calls<'a> {
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    // Rust method calls on a value built in the same expression, parsed on first use.
+    rust_chains: std::cell::OnceCell<Option<Vec<crate::syntax::rust_receivers::Chain>>>,
 }
 
 impl Calls<'_> {

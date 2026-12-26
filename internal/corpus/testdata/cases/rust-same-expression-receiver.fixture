@@ -1,0 +1,122 @@
+fixture-archive v1
+file "Cargo.toml" 61
+[package]
+name = "shapes"
+version = "0.1.0"
+edition = "2021"
+
+file "src/item.rs" 196
+use crate::other::Other;
+
+pub struct Item {}
+
+impl Item {
+    pub fn make() -> Item {
+        Item {}
+    }
+
+    pub fn other() -> Other {
+        Other {}
+    }
+
+    pub fn only_item(&self) {}
+}
+
+file "src/lib.rs" 1262
+mod item;
+mod other;
+
+use crate::item::Item;
+
+pub struct Foo {}
+
+impl Foo {
+    pub fn new() -> Self {
+        Foo {}
+    }
+
+    pub fn opaque() -> impl std::fmt::Debug {
+        0
+    }
+
+    pub fn bar(&self) {}
+
+    pub fn self_literal(&self) {
+        Self {}.bar();
+    }
+
+    pub fn self_new(&self) {
+        Self::new().bar();
+    }
+
+    pub fn named_literal(&self) {
+        Foo {}.bar();
+    }
+
+    pub fn named_new(&self) {
+        Foo::new().bar();
+    }
+
+    pub fn unknown_return(&self) {
+        Self::opaque().bar();
+    }
+
+    pub fn in_macro(&self) {
+        println!("{:?}", Self::new().bar());
+    }
+
+    pub fn nested(&self) {
+        fn inner() {
+            Baz::new().bar();
+        }
+        inner();
+    }
+}
+
+pub struct Baz {}
+
+impl Baz {
+    pub fn new() -> Baz {
+        Baz {}
+    }
+
+    pub fn bar(&self) {}
+}
+
+pub trait Shape {
+    fn new() -> Self;
+
+    fn draw(&self) {
+        Self::new().bar();
+    }
+
+    fn bar(&self) {}
+}
+
+pub fn reference() {
+    (&Baz::new()).bar();
+}
+
+pub fn imported() {
+    Item::make().only_item();
+}
+
+pub fn returned_elsewhere() {
+    Item::other().only_other();
+}
+
+pub fn macro_reference() {
+    assert_eq!((&Baz::new()).bar(), ());
+}
+
+pub fn macro_named() {
+    println!("{:?}", Foo::new().bar());
+}
+
+file "src/other.rs" 68
+pub struct Other {}
+
+impl Other {
+    pub fn only_other(&self) {}
+}
+
