@@ -1410,18 +1410,26 @@ impl<'a> LexicalScopes<'a> {
         Self {
             requires,
             namespaces,
-            initializers,
             dynamic_this,
             property_types: properties.finish(
                 hidden
                     .iter()
-                    .map(|&(name, span, _)| (name, span, properties::Binding::Local))
+                    .map(|&(name, span, pos)| {
+                        let kind = match pos.and_then(|p| initializers.get(&p)) {
+                            Some(&(end, "this", Some(member))) => {
+                                properties::Binding::This { end, member }
+                            }
+                            _ => properties::Binding::Local,
+                        };
+                        (name, span, kind)
+                    })
                     .chain(
                         declarations.iter().map(|&(name, _, span, _)| {
                             (name, span, properties::Binding::Declaration)
                         }),
                     ),
             ),
+            initializers,
             hidden,
             declarations,
             template_refs,

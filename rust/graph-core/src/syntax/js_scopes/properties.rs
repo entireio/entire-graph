@@ -88,6 +88,7 @@ impl PropertyFacts {
 #[derive(Clone, Copy)]
 pub(super) enum Binding {
     Local,
+    This { end: usize, member: usize },
     Declaration,
 }
 
@@ -101,6 +102,7 @@ pub(super) struct Properties<'a> {
     own_names: Vec<(Owner, &'a str)>,
     annotations: HashMap<(Owner, &'a str), Option<PropertyType>>,
     unpacked: HashMap<&'a str, HashMap<Span, (usize, Owner)>>,
+    alias_sites: Vec<(usize, &'a str, usize)>,
     candidates: Vec<(usize, &'a str)>,
     uses: Vec<(usize, Owner)>,
 }
@@ -327,10 +329,16 @@ impl<'a> Properties<'a> {
                 }
             }
             b"member_expression"
-                if !self.unpacked.is_empty()
+                if !self.members.is_empty()
                     && n.field(b"object").is_some_and(|o| o.ty() == b"identifier") =>
             {
                 let Some(id) = n.field(b"object") else { return };
+                if parent.ty() == b"member_expression" {
+                    if let Some(prop) = n.field(b"property") {
+                        self.alias_sites
+                            .push((id.start(), text(src, id), prop.start()));
+                    }
+                }
                 if self.unpacked.contains_key(text(src, id)) {
                     self.candidates.push((id.start(), text(src, id)));
                 }
@@ -370,7 +378,7 @@ impl<'a> Properties<'a> {
         mut self,
         bindings: impl Iterator<Item = (&'a str, Span, Binding)>,
     ) -> PropertyFacts {
-        if self.uses.is_empty() && self.candidates.is_empty() {
+        if self.uses.is_empty() && self.candidates.is_empty() && self.alias_sites.is_empty() {
             return PropertyFacts::default();
         }
         // Both destructuring and initializer lookup use the lexical walk's
@@ -404,8 +412,17 @@ impl<'a> Properties<'a> {
             // methods. A parameter or variable can shadow that declaration
             // even outside the class, as in function wrap(Repo) { ... }.
             if let Some((span, kind)) = nearest(root, pos) {
-                if matches!(kind, Binding::Local) || span.0 >= owner.body as isize {
+                if !matches!(kind, Binding::Declaration) || span.0 >= owner.body as isize {
                     *ty = None;
+                }
+            }
+        }
+        // The lexical walk records the owner captured by a const alias,
+        // which may differ from the owner at the use inside a closure.
+        for (pos, name, property) in self.alias_sites {
+            if let Some((_, Binding::This { end, member })) = nearest(name, pos) {
+                if let Some(owner) = self.members.get(&member).filter(|_| end <= pos) {
+                    self.uses.push((property, *owner));
                 }
             }
         }

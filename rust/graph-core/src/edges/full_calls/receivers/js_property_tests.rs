@@ -620,3 +620,28 @@ class Outer { repo = new Repo(); run() { this.repo.save(); } }
     assert_calls(&calls, "Local.run", &[]);
     assert_calls(&calls, "Outer.run", &["Repo.save"]);
 }
+
+#[test]
+fn this_alias_keeps_its_owner_and_obeys_lexical_shadowing() {
+    let calls = calls_full(&[(
+        "alias.ts",
+        r#"
+class Repo { save() {} }
+class Other { save() {} }
+class Svc {
+    repo: Repo;
+    run() { const that = this; that.repo.save(); }
+    shadow() { const that = this; { const that = other; that.repo.save(); } }
+    before() { that.repo.save(); const that = this; }
+}
+class Second {
+    repo: Other;
+    run() { const self = this; self.repo.save(); }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &["Repo.save"]);
+    assert_calls(&calls, "Svc.shadow", &[]);
+    assert_calls(&calls, "Svc.before", &[]);
+    assert_calls(&calls, "Second.run", &["Other.save"]);
+}
