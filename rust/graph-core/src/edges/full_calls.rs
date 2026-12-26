@@ -15,7 +15,7 @@ mod receivers;
 mod sites_tests;
 pub(super) mod sql;
 pub(in crate::edges) use direct::{FromImports, PythonStars};
-pub(in crate::edges) use receivers::{php_mask, rank};
+pub(in crate::edges) use receivers::{php_mask, rank, ZigSites};
 pub(super) mod variables;
 
 #[derive(Default)]

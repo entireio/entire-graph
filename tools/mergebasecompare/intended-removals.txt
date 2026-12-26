@@ -114,3 +114,4 @@ cases/zig-typed-receivers full relation CALLS Zig:lexer.zig:function:byLocals ->
 cases/zig-typed-receivers full relation CALLS Zig:lexer.zig:function:byOptional -> Zig:Tok.zig:function:deinit # o and p reach a Lexer, whose own deinit method is called, not the file-level deinit of Tok.zig.
 cases/zig-typed-receivers full relation CALLS Zig:lexer.zig:method:Parser.close -> Zig:Tok.zig:function:deinit # each field is a Lexer, a Buffer or a type outside the repository, never Tok.zig, so its file-level deinit is not called.
 cases/zig-typed-receivers full relation CALLS Zig:user.zig:function:viaType -> Zig:Tok.zig:function:deinit # l is a Lexer, whose own deinit method is called, not the file-level deinit of Tok.zig.
+cases/zig-typed-receivers full relation CALLS Zig:lexer.zig:method:Lexer.reset -> Zig:Tok.zig:function:deinit # self is a Lexer, whose own deinit method is called, not the file-level deinit of Tok.zig.

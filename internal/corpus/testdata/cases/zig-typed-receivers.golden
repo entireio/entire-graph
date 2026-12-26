@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=29 relations=101 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=29 relations=100 partial_failures=0 completeness=ok
 languages Go=semantic Zig=semantic
 file "Tok.zig" Zig
 file "control.go" Go
@@ -50,7 +50,6 @@ CALLS Zig:lexer.zig:function:byParam -> Zig:lexer.zig:method:Buffer.deinit type_
 CALLS Zig:lexer.zig:function:byParam -> Zig:lexer.zig:method:Lexer.deinit type_inferred 0.83 file/symbol
 CALLS Zig:lexer.zig:function:makeLexer -> Zig:lexer.zig:method:Lexer.init exact 0.82 file/symbol
 CALLS Zig:lexer.zig:function:unknown -> Zig:Tok.zig:function:deinit name_only 0.68 workspace/symbol
-CALLS Zig:lexer.zig:method:Lexer.reset -> Zig:Tok.zig:function:deinit name_only 0.68 workspace/symbol
 CALLS Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:method:Lexer.deinit type_inferred 0.9 file/symbol
 CALLS Zig:lexer.zig:method:Parser.close -> Zig:lexer.zig:method:Buffer.deinit type_inferred 0.8 file/symbol
 CALLS Zig:lexer.zig:method:Parser.close -> Zig:lexer.zig:method:Lexer.deinit type_inferred 0.8 file/symbol
@@ -135,4 +134,4 @@ USES_TYPE Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:struct:Lexer exact 0
 USES_TYPE Zig:lexer.zig:method:Parser.close -> Zig:lexer.zig:struct:Parser exact 0.85 file/symbol
 USES_TYPE Zig:other.zig:method:Lexer.deinit -> Zig:other.zig:struct:Lexer exact 0.85 file/symbol
 USES_TYPE Zig:other.zig:method:Lexer.flush -> Zig:other.zig:struct:Lexer exact 0.85 file/symbol
-records sha256 f0f6d805b2bb9f7e02d230d4ff26b9018485f260196e7990e1064f1e35617d4b
+records sha256 ca105082c8b6ca39c91fc3f81c922bd9ba8b6b21fda80268a779c2f83a9ff77a

@@ -14,6 +14,7 @@ pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_annotations;
 use variables::{Source, Variables};
+pub(in crate::edges) use zig::ZigSites;
 
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
@@ -1282,17 +1283,7 @@ impl<'a> Calls<'a> {
                     continue;
                 };
                 protocol = owner.kind == "protocol";
-                let (score, why) = match source {
-                    Source::Parameter => {
-                        (0.83, "method call resolved via typed parameter receiver")
-                    }
-                    Source::Factory => (
-                        0.77,
-                        "method call resolved via assigned returned receiver type",
-                    ),
-                    Source::Property => (0.8, "method call resolved via typed property receiver"),
-                    Source::Local => (0.85, "method call resolved via inferred receiver type"),
-                };
+                let (score, why) = source.receiver_call();
                 (&owner.id, score, why)
             } else if let Some(ty) = self.nearest_in(
                 idx,

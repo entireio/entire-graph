@@ -159,6 +159,7 @@ cases/zig-typed-receivers A Zig method call on a parameter, a local, a field or 
 + Zig:Tok.zig:function:own -> Zig:lexer.zig:method:Lexer.deinit type_inferred
 - Zig:Tok.zig:function:own -> Zig:other.zig:method:Lexer.deinit
 + Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:method:Lexer.deinit type_inferred
+- Zig:lexer.zig:method:Lexer.reset -> Zig:Tok.zig:function:deinit
 - Zig:lexer.zig:function:unknown -> Zig:lexer.zig:method:Lexer.deinit
 - Zig:lexer.zig:function:unknown -> Zig:other.zig:method:Lexer.deinit
 - Zig:lexer.zig:function:unknown -> Zig:lexer.zig:method:Buffer.deinit

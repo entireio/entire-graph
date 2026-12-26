@@ -70,35 +70,47 @@ fn typed(from: &Symbol) -> bool {
     matches!(from.kind.as_str(), "function" | "method" | "test")
 }
 
-// What the tree decides for one method call on a value.
-enum Decided<'s> {
-    // The method of the receiver's type, by how the type was found.
-    To(&'s Symbol, Source),
-    // No edge: a type outside the repository, or one that lacks the method.
+/// What the tree decides for one method call on a value.
+pub(in crate::edges) enum Decided {
+    /// The method of the receiver's type, by its id, how the type was
+    /// found, and whether the receiver is a bare `self` or `this`.
+    To(String, Source, bool),
+    /// No edge: a type outside the repository, or one that lacks the method.
     Nothing,
 }
 
+/// What the tree decides for each method call on a value in a Zig file, by
+/// the byte offset of its member name. A call it cannot tell has no entry.
+pub(in crate::edges) type ZigSites = HashMap<usize, Decided>;
+
 impl<'a> Calls<'a> {
+    // The decisions for the calls of this source file, made once for every
+    // pass that reads them.
+    fn zig_sites(&self) -> &ZigSites {
+        self.zig_sites.get_or_init(|| {
+            let mut sites = HashMap::new();
+            let Some((file, facts)) = self.type_imports.zig_file(&self.source.path) else {
+                return sites;
+            };
+            // Past the walk limit a binding may be missing.
+            if facts.cut {
+                return sites;
+            }
+            let paths = Paths::new(self.type_imports, self.global);
+            for (at, method, receiver) in &facts.receivers {
+                if let Some(decided) = self.zig_decide(&paths, file, facts, method, receiver) {
+                    sites.insert(*at, decided);
+                }
+            }
+            sites
+        })
+    }
+
     /// Whether the syntax tree decides the Zig method call in `from` whose
-    /// member name starts at byte `at` of the file, as `zig_typed_calls`
-    /// does: the call is then no call of a bare name of that member.
+    /// member name starts at byte `at` of the file: the call is then no
+    /// call of a bare name of that member.
     pub(in crate::edges) fn zig_typed_site(&self, from: Option<&Symbol>, at: usize) -> bool {
-        let Some((file, facts)) = self.type_imports.zig_file(&self.source.path) else {
-            return false;
-        };
-        if !from.is_some_and(typed) {
-            return false;
-        }
-        let i = facts.receivers.partition_point(|(site, _, _)| *site < at);
-        let Some((_, method, receiver)) = facts.receivers.get(i).filter(|(site, _, _)| *site == at)
-        else {
-            return false;
-        };
-        let paths = Paths::new(self.type_imports, self.global);
-        !facts.cut
-            && self
-                .zig_decide(&paths, file, facts, method, receiver)
-                .is_some()
+        from.is_some_and(typed) && self.zig_sites().contains_key(&at)
     }
 
     // What the tree decides for the call of `method` on `receiver`, or
@@ -110,11 +122,7 @@ impl<'a> Calls<'a> {
         facts: &Facts,
         method: &str,
         receiver: &Receiver,
-    ) -> Option<Decided<'a>> {
-        // `self.m()` is the enclosing type's, as in every language.
-        if receiver.steps.is_empty() && matches!(receiver.name.as_str(), "self" | "this") {
-            return None;
-        }
+    ) -> Option<Decided> {
         let (owner, source) = match self.zig_receiver(paths, file, facts, receiver, 0) {
             Answer::Known {
                 owner,
@@ -124,8 +132,9 @@ impl<'a> Calls<'a> {
             Answer::Gone => return Some(Decided::Nothing),
             _ => return None,
         };
+        let bare = receiver.steps.is_empty() && matches!(receiver.name.as_str(), "self" | "this");
         match paths.member(owner.path(), owner.symbol(), method) {
-            Named::To(to) if function(to) => Some(Decided::To(to, source)),
+            Named::To(to) if function(to) => Some(Decided::To(to.id.clone(), source, bare)),
             Named::Absent | Named::Outside => Some(Decided::Nothing),
             _ => None,
         }
@@ -134,7 +143,9 @@ impl<'a> Calls<'a> {
     /// Emit the call edges of the Zig method calls in `from` whose
     /// receiver's type the syntax tree decides, and return the byte offset
     /// of the method name of each such call, Known or Outside alike, which
-    /// the text receiver scan leaves alone.
+    /// the text receiver scan leaves alone. A bare `self.m()` that the tree
+    /// binds to a method of the enclosing type is left to the scan's rule
+    /// for `self`, which binds the same method.
     pub(super) fn zig_typed_calls(
         &self,
         from: &Symbol,
@@ -173,7 +184,7 @@ impl<'a> Calls<'a> {
                 _ => nested.push(decl.clone()),
             }
         }
-        let paths = Paths::new(self.type_imports, self.global);
+        let sites = self.zig_sites();
         let first = facts
             .receivers
             .partition_point(|(at, _, _)| *at < span.start);
@@ -185,40 +196,45 @@ impl<'a> Calls<'a> {
             .iter()
             .take_while(|(at, _, _)| *at < span.end)
         {
+            let Some(site) = sites.get(at) else {
+                continue;
+            };
             let at = *at;
             while inside.next_if(|d| d.end <= at).is_some() {}
             if inside.peek().is_some_and(|d| d.start <= at) {
                 continue;
             }
-            let (to, source) = match self.zig_decide(&paths, file, facts, method, receiver) {
-                Some(Decided::To(to, source)) => (to, source),
-                Some(Decided::Nothing) => {
+            let (to, source, bare) = match site {
+                Decided::To(id, source, bare) => {
+                    // The symbol of the method the decision names.
+                    let Some(to) = self.named(method).find(|s| s.id == *id) else {
+                        continue;
+                    };
+                    (to, *source, *bare)
+                }
+                Decided::Nothing => {
                     decided.insert(at);
                     continue;
                 }
-                None => continue,
             };
+            // The scan's rule for `self` binds only in a container type, not
+            // at the level of a file used as a type.
+            if bare && !from.container_id.is_empty() && to.container_id == from.container_id {
+                continue;
+            }
             decided.insert(at);
             if to.id == from.id {
                 continue;
             }
-            let (score, why) = match source {
-                Source::Parameter => (0.83, "method call resolved via typed parameter receiver"),
-                Source::Factory => (
-                    0.77,
-                    "method call resolved via assigned returned receiver type",
-                ),
-                Source::Property => (0.8, "method call resolved via typed property receiver"),
-                Source::Local => (0.85, "method call resolved via inferred receiver type"),
-            };
+            let (score, why) = source.receiver_call();
             let spelled = String::from_utf8_lossy(&file.content[receiver.at..at]);
-            let site = Site {
+            let call = Site {
                 receiver: spelled.trim_end().trim_end_matches('.').trim_end(),
                 method,
                 arg_open: None,
                 resolved: true,
             };
-            let edge = site.call(from, to, score, why, "type_inferred");
+            let edge = call.call(from, to, score, why, "type_inferred");
             match edges.iter_mut().find(|(e, _)| e.to_id == edge.to_id) {
                 Some((strongest, sites)) => {
                     if edge.confidence > strongest.confidence {
@@ -777,16 +793,12 @@ fn returned(l: *Lexer) void {
             "capture",
             "loop",
             "deref",
+            "unwrapped",
+            "caught",
+            "literal",
             "copied",
             "returned",
         ] {
-            assert!(
-                targets(&all, caller).contains(&DEINIT),
-                "{caller}: {:?}",
-                from(&all, caller)
-            );
-        }
-        for caller in ["unwrapped", "caught", "literal"] {
             assert!(
                 targets(&all, caller).contains(&DEINIT),
                 "{caller}: {:?}",
@@ -906,8 +918,18 @@ fn lacking(t: *Tok) void {
             ["user.zig viaFile -> Tok.zig deinit"]
         );
         assert_eq!(of("user.zig lacking -> "), Vec::<&str>::new());
-        // A call on a value of a known type is no call of the file-level
+        // `self.deinit()` keeps the rule for `self`, and neither it nor a
+        // call on a value of a known type is a call of the file-level
         // function of the same name.
+        assert_eq!(
+            of("lexer.zig Lexer.reset -> "),
+            ["lexer.zig Lexer.reset -> lexer.zig Lexer.deinit"]
+        );
+        assert!(
+            all.iter().any(|r| r
+                == "lexer.zig Lexer.reset -> lexer.zig Lexer.deinit 0.9 method call on this/self resolved to the enclosing type"),
+            "{all:?}"
+        );
         assert_eq!(
             of("user.zig viaType -> "),
             ["user.zig viaType -> lexer.zig Lexer.deinit"]
