@@ -80,6 +80,31 @@ struct Reference {
     binding: Option<usize>,
     // For a call from the file, the package current at the call.
     package: String,
+    // The class of a typed GDScript receiver, which owns the method in
+    // place of the receiver variable and is resolved only as a class.
+    class: Option<String>,
+    // A GDScript receiver in a node path or read from another value,
+    // which names no class or autoload singleton.
+    foreign: bool,
+}
+
+// A GDScript signal connected to a method of the connecting object.
+struct Connection {
+    caller: usize,
+    line: usize,
+    // The line that closes the call, when its arguments span lines.
+    end: usize,
+    // A receiver that is no local, which may name an autoload singleton.
+    receiver: Option<String>,
+    // The class of a typed local or member receiver, which declares the
+    // signal.
+    class: Option<String>,
+    // A script preloaded into a function variable that holds that class.
+    binding: Option<usize>,
+    signal: String,
+    handler: String,
+    // The connecting call as written, for evidence.
+    text: String,
 }
 
 #[derive(Default)]
@@ -91,6 +116,14 @@ struct Scan {
     library_imports: Vec<(String, usize)>,
     resources: Vec<usize>, // Robot Resource entries in imports, excluding libraries
     aliases: HashMap<String, String>,
+    // GDScript aliases declared with `var`, which another class may write.
+    alias_vars: HashSet<String>,
+    // A GDScript file that declares `class_name`, so its classes have
+    // global names rather than the file stem.
+    class_name: bool,
+    connections: Vec<Connection>,
+    // GDScript members by qualified name, which hide global names.
+    members: HashSet<String>,
     error: Option<String>,
 }
 
@@ -114,6 +147,8 @@ impl Scan {
             parent: false,
             binding: None,
             package: String::new(),
+            class: None,
+            foreign: false,
         });
     }
     fn extends(&mut self, caller: usize, name: &str, line: usize) {
@@ -124,6 +159,8 @@ impl Scan {
             parent: true,
             binding: None,
             package: String::new(),
+            class: None,
+            foreign: false,
         });
     }
 }
@@ -332,6 +369,252 @@ impl<'a> Scope<'a> {
     }
 }
 
+// GDScript classes across the inventory, for receivers of known class.
+struct ScriptClasses<'a, 'm> {
+    files: &'m HashMap<&'a str, &'a File>,
+    index: &'m HashMap<(&'a str, String), Vec<&'a Symbol>>,
+    // A class, by file and qualified name, to its parent as written.
+    parents: &'m HashMap<(&'a str, &'a str), String>,
+    // Files that declare `class_name`, whose classes have global names.
+    named: &'m HashSet<&'a str>,
+    // Declared signals by name.
+    signals: &'m HashMap<&'a str, Vec<&'a Symbol>>,
+    // Autoload singletons by project file, then by name.
+    projects: &'m HashMap<&'a str, HashMap<String, String>>,
+    // Class members by file and qualified name, which hide global names.
+    members: &'m HashSet<(&'a str, String)>,
+    // Members that preload a script, by file and qualified name, to its
+    // path and whether the member is a `var` rather than a `const`.
+    aliases: &'m HashMap<(&'a str, String), (String, bool)>,
+}
+
+// What the leading name of a class name binds to where it is written.
+enum Lead<'p> {
+    // Nothing in scope: a global or inner class.
+    Free,
+    // A member, of the calling class, one enclosing it or one it inherits,
+    // that preloads the script at this path, written in this file.
+    Script(&'p str, &'p str),
+    // Any other member, which may hold any value.
+    Hidden,
+}
+
+impl<'a> ScriptClasses<'a, '_> {
+    // The class of a receiver built as `name`, named through the script
+    // its binding or the calling class's alias names.
+    fn built(
+        &self,
+        name: &str,
+        binding: Option<usize>,
+        scan: &Scan,
+        from: &str,
+        scope: &str,
+    ) -> Option<&'a Symbol> {
+        let path = binding
+            .and_then(|idx| scan.imports.get(idx))
+            .map(|i| &i.0)
+            .or_else(|| scan.aliases.get(&format!("{scope}.{name}")));
+        self.class(path.map_or(name, String::as_str), from, scope)
+    }
+
+    // The class a name denotes in a file, seen from the class `scope`: a
+    // script path names that script's class; otherwise a member that its
+    // leading name finds decides (see `lead`), and else an inner class of
+    // `scope` or of a class enclosing it, then a class whose script declares
+    // `class_name`. A name must denote exactly one class.
+    fn class(&self, name: &str, from: &str, scope: &str) -> Option<&'a Symbol> {
+        if name.ends_with(".gd") {
+            let f = self.files.get(import_path(from, name)?.as_str())?;
+            return f
+                .symbols
+                .first()
+                .filter(|s| f.language == "GDScript" && !f.skip && s.kind == "class");
+        }
+        match self.lead(name, from, scope) {
+            Lead::Free => self.declared(name, from, scope),
+            // An alias names its script's class; an inner class read
+            // through it is not decided.
+            Lead::Script(path, file) if !name.contains('.') => self.class(path, file, ""),
+            Lead::Script(..) | Lead::Hidden => None,
+        }
+    }
+
+    // The class a name that no member hides denotes: an inner class of
+    // `scope` or of a class enclosing it, then a class whose script declares
+    // `class_name`.
+    fn declared(&self, name: &str, from: &str, scope: &str) -> Option<&'a Symbol> {
+        let short = name.rsplit('.').next().unwrap_or(name);
+        let options = self.index.get(&("GDScript", short.to_owned()))?;
+        let unique = |found: &mut dyn Iterator<Item = &&'a Symbol>| {
+            let class = found.next()?;
+            found.next().is_none().then_some(*class)
+        };
+        let mut outer = Some(scope).filter(|s| !s.is_empty());
+        while let Some(prefix) = outer {
+            let qualified = format!("{prefix}.{name}");
+            let mut inner = options.iter().filter(|s| {
+                s.kind == "class" && s.file_path == from && s.qualified_name == qualified
+            });
+            if let Some(class) = unique(&mut inner) {
+                return Some(class);
+            }
+            outer = prefix.rsplit_once('.').map(|p| p.0);
+        }
+        unique(&mut options.iter().filter(|s| {
+            s.kind == "class"
+                && s.qualified_name == name
+                && self.named.contains(s.file_path.as_str())
+        }))
+    }
+
+    // The one reader of the leading name `A` of `A(.B)*` among members: the
+    // first member named `A` of the class `scope` or a class it inherits
+    // from, then of each class enclosing it and its parents, nearest first. A member that
+    // preloads a script names that script; any other hides every global
+    // name `A` starts, as a function's variable does where the line is read.
+    // A `var` that preloads a script names it only in its own class, whose
+    // writes the scan has read; in any other class it hides the name.
+    // Parents are named without this check, so the walk never recurses.
+    fn lead(&self, name: &str, from: &'a str, scope: &str) -> Lead<'_> {
+        let lead = name.split('.').next().unwrap_or_default();
+        let at = |file: &'a str, class: &str| {
+            let key = (file, format!("{class}.{lead}"));
+            match self.aliases.get(&key) {
+                Some((path, var)) if !*var || (file == from && class == scope) => {
+                    Some(Lead::Script(path.as_str(), file))
+                }
+                Some(_) => Some(Lead::Hidden),
+                None => self.members.contains(&key).then_some(Lead::Hidden),
+            }
+        };
+        // A class's own and inherited members come before those of the
+        // classes enclosing it.
+        let mut outer = Some(scope).filter(|s| !s.is_empty());
+        while let Some(prefix) = outer {
+            if let Some(found) = at(from, prefix) {
+                return found;
+            }
+            let mut class = self.files.get(from).and_then(|f| {
+                f.symbols
+                    .iter()
+                    .find(|s| s.kind == "class" && s.qualified_name == prefix)
+            });
+            let mut seen = HashSet::new();
+            while let Some(c) = class.filter(|c| seen.insert(c.id.as_str())) {
+                let path = c.file_path.as_str();
+                let outer = c.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+                class = self
+                    .parents
+                    .get(&(path, c.qualified_name.as_str()))
+                    .and_then(|parent| match parent.ends_with(".gd") {
+                        true => self.class(parent, path, outer),
+                        false => self.declared(parent, path, outer),
+                    });
+                if let Some(found) = class.and_then(|p| at(p.file_path.as_str(), &p.qualified_name))
+                {
+                    return found;
+                }
+            }
+            outer = prefix.rsplit_once('.').map(|p| p.0);
+        }
+        Lead::Free
+    }
+
+    // A method of a class, inherited from the nearest parent that declares
+    // it. A missing parent, a cycle or a tie gives no target.
+    fn method(&self, class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
+        let options = self.index.get(&("GDScript", name.to_owned()))?;
+        self.member(class, options, "function")
+    }
+
+    // A signal of a class or of its nearest parent that declares it.
+    fn signal(&self, class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
+        self.member(class, self.signals.get(name)?, "signal")
+    }
+
+    fn member(
+        &self,
+        mut class: &'a Symbol,
+        options: &[&'a Symbol],
+        kind: &str,
+    ) -> Option<&'a Symbol> {
+        let mut seen = HashSet::new();
+        while seen.insert(class.id.as_str()) {
+            let mut methods = options.iter().filter(|s| {
+                s.kind == kind
+                    && s.file_path == class.file_path
+                    && s.qualified_name.rsplit_once('.').map_or("", |p| p.0) == class.qualified_name
+            });
+            if let Some(method) = methods.next() {
+                return methods.next().is_none().then_some(*method);
+            }
+            let parent = self
+                .parents
+                .get(&(class.file_path.as_str(), class.qualified_name.as_str()))?;
+            let scope = class.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            class = self.class(parent, &class.file_path, scope)?;
+        }
+        None
+    }
+
+    // The script class of an autoload singleton named in the nearest
+    // `project.godot` above the file. Only an enabled singleton (`*`) has a
+    // global name; a scene, a missing script or a path that leaves the
+    // project gives none. A class that GDScript code could name the same
+    // way, a member the calling class declares or inherits from a parent
+    // script, or an alias hides the singleton.
+    fn autoload(&self, name: &str, from: &str, scope: &str) -> Option<&'a Symbol> {
+        if self.projects.is_empty()
+            || name.is_empty()
+            || name.contains('.')
+            || matches!(name, "self" | "super")
+        {
+            return None;
+        }
+        // A member or alias of the calling class, one enclosing it or one it
+        // inherits hides the name.
+        if !matches!(self.lead(name, from, scope), Lead::Free) {
+            return None;
+        }
+        let classes = self.index.get(&("GDScript", name.to_owned()));
+        if classes.is_some_and(|options| {
+            options.iter().any(|s| {
+                s.kind == "class"
+                    && (s.qualified_name == name && self.named.contains(s.file_path.as_str())
+                        || s.file_path == from && s.qualified_name.ends_with(&format!(".{name}")))
+            })
+        }) {
+            return None;
+        }
+        let mut dir = from.rsplit_once('/').map_or("", |p| p.0);
+        let project = loop {
+            let project = if dir.is_empty() {
+                "project.godot".to_owned()
+            } else {
+                format!("{dir}/project.godot")
+            };
+            if self.projects.contains_key(project.as_str()) {
+                break project;
+            }
+            if dir.is_empty() {
+                return None;
+            }
+            dir = dir.rsplit_once('/').map_or("", |p| p.0);
+        };
+        let path = self.projects[project.as_str()]
+            .get(name)?
+            .strip_prefix('*')?
+            .strip_prefix("res://")?;
+        if !path.ends_with(".gd") || path.split('/').any(|p| p == "..") {
+            return None;
+        }
+        let f = self.files.get(import_path(&project, path)?.as_str())?;
+        f.symbols
+            .first()
+            .filter(|s| f.language == "GDScript" && !f.skip && s.kind == "class")
+    }
+}
+
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let scripts = || {
         inv.files
@@ -343,12 +626,45 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
     let files: HashMap<_, _> = inv.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let mut index = HashMap::<(&str, String), Vec<&Symbol>>::new();
-    // Discover Resource links before resolving any callers. Reuse the scan in
-    // the emission pass so a shared resource is scanned once, in any file order.
-    let mut robot_scans = HashMap::new();
+    // Discover Resource links and GDScript parents before resolving any
+    // callers. Reuse the scan in the emission pass so each file is scanned
+    // once, in any file order.
+    let mut scans = HashMap::new();
     let mut links = HashMap::new();
+    // A GDScript class, by file and qualified name, to its parent as written.
+    let mut gd_parents = HashMap::<(&str, &str), String>::new();
+    let mut gd_named = HashSet::new();
+    let mut gd_signals = HashMap::<&str, Vec<&Symbol>>::new();
+    let mut gd_members = HashSet::new();
+    let mut gd_aliases = HashMap::new();
     for file in scripts() {
-        if file.language == "Robot Framework" {
+        if file.language == "GDScript" {
+            let path = file.path.as_str();
+            let parsed = scan(
+                path,
+                &file.language,
+                &String::from_utf8_lossy(&file.content),
+            );
+            for r in parsed.references.iter().filter(|r| r.parent) {
+                if let Some(class) = file.symbols.get(r.caller) {
+                    gd_parents.insert((path, class.qualified_name.as_str()), r.name.clone());
+                }
+            }
+            if parsed.class_name {
+                gd_named.insert(path);
+            }
+            for member in &parsed.members {
+                gd_members.insert((path, member.clone()));
+            }
+            for (member, script) in &parsed.aliases {
+                let var = parsed.alias_vars.contains(member);
+                gd_aliases.insert((path, member.clone()), (script.clone(), var));
+            }
+            for s in file.symbols.iter().filter(|s| s.kind == "signal") {
+                gd_signals.entry(s.name.as_str()).or_default().push(s);
+            }
+            scans.insert(path, parsed);
+        } else if file.language == "Robot Framework" {
             let path = file.path.as_str();
             let parsed = scan(
                 path,
@@ -366,7 +682,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 })
                 .collect();
             links.insert(path, resources);
-            robot_scans.insert(path, parsed);
+            scans.insert(path, parsed);
         }
         for s in &file.symbols {
             if matches!(
@@ -388,9 +704,32 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
+    // The project file is configuration: it reaches the engine with the
+    // manifests, which key cached resolution, so an edit re-resolves.
+    let gd_projects: HashMap<_, _> = inv
+        .manifests
+        .iter()
+        .filter(|(path, _)| path.rsplit('/').next() == Some("project.godot"))
+        .map(|(path, data)| {
+            (
+                path.as_str(),
+                game::autoloads(&String::from_utf8_lossy(data)),
+            )
+        })
+        .collect();
+    let gd = ScriptClasses {
+        files: &files,
+        index: &index,
+        parents: &gd_parents,
+        named: &gd_named,
+        signals: &gd_signals,
+        projects: &gd_projects,
+        members: &gd_members,
+        aliases: &gd_aliases,
+    };
     for file in scripts() {
         let lang = file.language.as_str();
-        let scan = robot_scans
+        let scan = scans
             .remove(file.path.as_str())
             .unwrap_or_else(|| scan(&file.path, lang, &String::from_utf8_lossy(&file.content)));
         let local = |name: &str| files.get(import_path(&file.path, name)?.as_str()).copied();
@@ -415,10 +754,11 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             imported,
             local: &local,
         };
+        // GDScript parents were collected before resolution.
         let parents: HashMap<_, _> = scan
             .references
             .iter()
-            .filter(|r| r.parent)
+            .filter(|r| r.parent && lang != "GDScript")
             .filter_map(|r| {
                 file.symbols
                     .get(r.caller)
@@ -441,12 +781,19 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             } else {
                 continue;
             };
+            let caller_owner = if r.caller == FILE {
+                r.package.as_str()
+            } else {
+                from.qualified_name.rsplit_once('.').map_or("", |p| p.0)
+            };
+            let class = r.class.as_deref();
             let (owner, name) = if lang == "Robot Framework"
                 && index.contains_key(&(lang, key(lang, &r.name)))
             {
                 ("", r.name.as_str())
             } else if !r.parent && matches!(lang, "GDScript" | "Robot Framework" | "DreamMaker") {
-                r.name.rsplit_once('.').unwrap_or(("", &r.name))
+                let (owner, name) = r.name.rsplit_once('.').unwrap_or(("", &r.name));
+                (class.unwrap_or(owner), name)
             } else if lang == "Common Lisp" {
                 r.name
                     .split_once(':')
@@ -456,12 +803,13 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             } else {
                 ("", r.name.as_str())
             };
-            let caller_owner = if r.caller == FILE {
-                r.package.as_str()
+            let parent = if lang == "GDScript" {
+                gd_parents
+                    .get(&(file.path.as_str(), caller_owner))
+                    .map(String::as_str)
             } else {
-                from.qualified_name.rsplit_once('.').map_or("", |p| p.0)
+                parents.get(caller_owner).copied()
             };
-            let parent = parents.get(caller_owner).copied();
             let alias = if lang == "GDScript" && !owner.is_empty() {
                 r.binding
                     .map(|idx| &scan.imports[idx].0)
@@ -471,10 +819,68 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             };
             let target = if r.parent && name.ends_with(".gd") {
                 local(name).and_then(|f| f.symbols.iter().find(|s| s.kind == "class"))
+            } else if lang == "GDScript" && class.is_none() && owner == "super" {
+                // `super.name()` starts the lookup at the caller's parent,
+                // which is named from the scope enclosing the caller's class.
+                let outer = caller_owner.rsplit_once('.').map_or("", |p| p.0);
+                parent
+                    .and_then(|base| gd.class(base, &file.path, outer))
+                    .and_then(|class| gd.method(class, name))
+            } else if class.is_some() {
+                // A typed receiver names a class, never an unnamed script's
+                // stem, and binds only to that class or its parents.
+                gd.built(owner, r.binding, &scan, &file.path, caller_owner)
+                    .and_then(|class| gd.method(class, name))
+            } else if lang == "GDScript" && r.foreign {
+                // A node path or a field of another value names no
+                // declaration by the receiver's name.
+                None
+            } else if let Some(lead) = (lang == "GDScript" && alias.is_none() && !owner.is_empty())
+                .then(|| gd.lead(owner, &file.path, caller_owner))
+                .filter(|lead| !matches!(lead, Lead::Free))
+            {
+                // A member of the receiver's name decides: an alias, in an
+                // enclosing or parent class, names its script; any other
+                // member hides the class its name denotes, and binds by its
+                // name only where the name denotes no class.
+                match lead {
+                    Lead::Script(..) => gd
+                        .class(owner, &file.path, caller_owner)
+                        .and_then(|class| gd.method(class, name)),
+                    _ if gd.declared(owner, &file.path, caller_owner).is_some() => None,
+                    _ => index.get(&(lang, key(lang, name))).and_then(|options| {
+                        scope.select(options, r, caller_owner, owner, alias, parent)
+                    }),
+                }
             } else {
-                index.get(&(lang, key(lang, name))).and_then(|options| {
-                    scope.select(options, r, caller_owner, owner, alias, parent)
-                })
+                index
+                    .get(&(lang, key(lang, name)))
+                    .and_then(|options| {
+                        scope.select(options, r, caller_owner, owner, alias, parent)
+                    })
+                    .or_else(|| {
+                        // A class that does not declare the method inherits it.
+                        if lang != "GDScript"
+                            || r.parent
+                            || r.foreign
+                            || matches!(owner, "" | "self")
+                        {
+                            return None;
+                        }
+                        gd.class(
+                            alias.map_or(owner, String::as_str),
+                            &file.path,
+                            caller_owner,
+                        )
+                        .or_else(|| {
+                            // An autoload singleton calls its script's method.
+                            if alias.is_some() {
+                                return None;
+                            }
+                            gd.autoload(owner, &file.path, caller_owner)
+                        })
+                        .and_then(|class| gd.method(class, name))
+                    })
             };
             let (id, kind, relation_scope, resolution, confidence) = match target {
                 Some(to) if r.parent && to.id == from.id => continue,
@@ -543,6 +949,58 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
             emit(edge);
         }
+        // A connected handler listens on the signal: the signal of the
+        // caller's own class, of a typed receiver's class or of an autoload
+        // singleton, and a method of the caller's own class.
+        for c in scan.connections.iter().filter(|_| inv.full) {
+            let Some(from) = file.symbols.get(c.caller) else {
+                continue;
+            };
+            let caller_owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            let own = file
+                .symbols
+                .iter()
+                .find(|s| s.kind == "class" && s.qualified_name == caller_owner);
+            let emitter = if let Some(class) = &c.class {
+                gd.built(class, c.binding, &scan, &file.path, caller_owner)
+            } else if let Some(receiver) = &c.receiver {
+                gd.autoload(receiver, &file.path, caller_owner)
+            } else {
+                own
+            };
+            let Some(signal) = emitter.and_then(|class| gd.signal(class, &c.signal)) else {
+                continue;
+            };
+            let Some(handler) = own.and_then(|class| gd.method(class, &c.handler)) else {
+                continue;
+            };
+            let (relation_scope, resolution, confidence) = if handler.file_path == signal.file_path
+            {
+                ("file", "exact", 0.95)
+            } else {
+                ("workspace", "name_only", 0.7)
+            };
+            emit(Relation {
+                record_type: "relation",
+                from_id: handler.id.clone(),
+                to_id: signal.id.clone(),
+                kind: "LISTENS_ON".into(),
+                confidence,
+                reason: "GDScript signal connected to a method".into(),
+                relation_scope: relation_scope.into(),
+                resolution: resolution.into(),
+                target_kind: "symbol".into(),
+                provenance: "EXTRACTED".into(),
+                evidence: vec![Evidence::new(
+                    "signal_connection",
+                    &file.path,
+                    c.line,
+                    c.end,
+                    &c.text,
+                )],
+                ..Default::default()
+            });
+        }
     }
 }
 
@@ -576,13 +1034,29 @@ mod tests {
     }
 
     fn edges(language: &str, sources: &[(&str, &str)]) -> Vec<(String, String, String)> {
+        let (result, failures) = edges_and_failures(language, sources);
+        assert!(failures.is_empty(), "{failures:?}");
+        result
+    }
+
+    // The edges of the sources and the detail of each partial failure.
+    fn edges_and_failures(
+        language: &str,
+        sources: &[(&str, &str)],
+    ) -> (Vec<(String, String, String)>, Vec<String>) {
+        let mut failures = Vec::new();
         let mut inv = Inventory {
             full: true,
             ..Default::default()
         };
         for &(path, source) in sources {
+            if path.ends_with("project.godot") {
+                inv.manifests
+                    .insert(path.into(), source.as_bytes().to_vec());
+                continue;
+            }
             let parsed = parse(path, language, source.as_bytes());
-            assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
+            failures.extend(parsed.failures.into_iter().map(|d| d.detail));
             let mut f = File {
                 language: language.into(),
                 path: path.into(),
@@ -605,7 +1079,7 @@ mod tests {
             let short = |id: &String| names.get(id).copied().unwrap_or(id).clone();
             result.push((short(&e.from_id), e.kind, short(&e.to_id)));
         });
-        result
+        (result, failures)
     }
 
     #[test]
@@ -977,6 +1451,1577 @@ func third():
                 ("Runner.first", "Two.helper"),
                 ("Runner.first", "One.helper"),
                 ("Runner.second", "Two.helper")
+            ]
+        );
+    }
+
+    fn gd_calls(sources: &[(&str, &str)]) -> Vec<(String, String)> {
+        edges("GDScript", sources)
+            .into_iter()
+            .filter(|e| e.1 == "CALLS")
+            .map(|e| (e.0, e.2))
+            .collect()
+    }
+
+    const ENEMY: &str =
+        "class_name Enemy\nextends Node\nfunc hurt():\n    pass\nfunc ping():\n    pass\n";
+
+    #[test]
+    fn gdscript_receivers_of_known_class_call_its_methods() {
+        let source = r#"class_name Boss
+extends Enemy
+func typed(e: Enemy, n: int = 1):
+    e.hurt()
+func built():
+    var e = Enemy.new()
+    e.hurt()
+func inferred():
+    var e := Enemy.new(1, str(2))
+    e = make()
+    e.hurt()
+func annotated():
+    var e: Enemy = make()
+    e = make()
+    e.hurt()
+func untyped(e):
+    e.hurt()
+func reassigned():
+    var e = Enemy.new()
+    e = make()
+    e.hurt()
+func chained():
+    var e = Enemy.new().duplicate()
+    e.hurt()
+func container(list: Array[Enemy]):
+    list.hurt()
+func ping():
+    super.ping()
+    super()
+"#;
+        assert_eq!(
+            gd_calls(&[("boss.gd", source), ("enemy.gd", ENEMY)]),
+            [
+                // A declared class holds whatever is assigned (`annotated`);
+                // an inferred one reassigned with another kind of value
+                // (`inferred`) holds no known class.
+                ("Boss.typed".into(), "Enemy.hurt".into()),
+                ("Boss.built".into(), "Enemy.hurt".into()),
+                ("Boss.annotated".into(), "Enemy.hurt".into()),
+                ("Boss.ping".into(), "Enemy.ping".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_inherited_methods_and_script_parents() {
+        let boss = "class_name Boss\nextends \"res://enemy.gd\"\nfunc ping():\n    super.ping()\n";
+        let elite = r#"class_name Elite
+extends Boss
+const E = preload("enemy.gd")
+func ping():
+    super.ping()
+    super.hurt()
+    super.missing()
+func use(b: Boss, e: E):
+    b.hurt()
+    b.ping()
+    e.hurt()
+    var s = preload("boss.gd")
+    var t = s.new()
+    t.hurt()
+"#;
+        assert_eq!(
+            gd_calls(&[("boss.gd", boss), ("elite.gd", elite), ("enemy.gd", ENEMY)]),
+            [
+                ("Boss.ping".into(), "Enemy.ping".into()),
+                ("Elite.ping".into(), "Boss.ping".into()),
+                ("Elite.ping".into(), "Enemy.hurt".into()),
+                ("Elite.use".into(), "Enemy.hurt".into()),
+                ("Elite.use".into(), "Boss.ping".into()),
+                ("Elite.use".into(), "Enemy.hurt".into()),
+                ("Elite.use".into(), "Enemy.hurt".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_unknown_or_unnamed_parents_give_no_edge() {
+        // A script without `class_name` is named by its stem in the graph,
+        // which GDScript code cannot refer to; an ambiguous class name is
+        // not resolved either.
+        let child = "class_name Child\nextends base\nfunc ping():\n    super.ping()\nfunc use(t: Twin):\n    t.ping()\n";
+        assert_eq!(
+            gd_calls(&[
+                ("child.gd", child),
+                ("base.gd", "func ping():\n    pass\n"),
+                ("a/twin.gd", "class_name Twin\nextends Base\n"),
+                ("b/twin.gd", "class_name Twin\nextends Base\n"),
+                ("named.gd", "class_name Base\nfunc ping():\n    pass\n"),
+            ]),
+            []
+        );
+    }
+
+    #[test]
+    fn gdscript_assignments_and_lambdas_drop_the_receiver_class() {
+        let source = r#"class_name Boss
+func after_colon(c):
+    var e = Enemy.new()
+    if c: e = make()
+    e.hurt()
+func after_semicolon():
+    var e = Enemy.new()
+    pass; e = make()
+    e.hurt()
+func compared():
+    var e = Enemy.new()
+    if e == null or e != null or e <= null: pass
+    e.ping()
+func inline(e: Enemy):
+    var cb = func(e): e.hurt()
+    e.ping()
+func block(e: Enemy):
+    var cb = func(e):
+        e.hurt()
+    e.ping()
+func typed_lambda():
+    var cb = func(x: Enemy): x.hurt()
+"#;
+        assert_eq!(
+            gd_calls(&[("boss.gd", source), ("enemy.gd", ENEMY)]),
+            [
+                ("Boss.compared".into(), "Enemy.ping".into()),
+                ("Boss.inline".into(), "Enemy.ping".into()),
+                ("Boss.block".into(), "Enemy.ping".into()),
+                ("Boss.typed_lambda".into(), "Enemy.hurt".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_names_written_twice_carry_no_inferred_fact() {
+        // Each fact is inferred from a declaration's initializer: a class
+        // from `Class.new()` (also through `:=`), a preloaded script, and a
+        // class built through a variable that preloads its script, whose
+        // link `S` or receiver `e` may be written. Any second write of the
+        // name in its scope, before or after the use, in a nested block or
+        // in a lambda, leaves the name without the fact.
+        let chain = "var S = preload(\"res://enemy.gd\")\n    var e = S.new()";
+        let facts = [
+            ("class", "var e = Enemy.new()", "e", "e.hurt()"),
+            (
+                "class, connected",
+                "var e = Enemy.new()",
+                "e",
+                "e.died.connect(on_died)",
+            ),
+            (
+                "typed by initializer",
+                "var e := Enemy.new()",
+                "e",
+                "e.hurt()",
+            ),
+            (
+                "preload",
+                "var e = preload(\"res://enemy.gd\")",
+                "e",
+                "e.hurt()",
+            ),
+            (
+                "preload, built",
+                "var e = preload(\"res://enemy.gd\")",
+                "e",
+                "e.new().hurt()",
+            ),
+            ("alias chain, link", chain, "S", "e.hurt()"),
+            ("alias chain, receiver", chain, "e", "e.hurt()"),
+        ];
+        let places = [
+            ("before", "{write}\n    {use}"),
+            ("after", "{use}\n    {write}"),
+            ("nested block", "if ready:\n        {write}\n    {use}"),
+            ("lambda", "var cb = func(): {write}\n    {use}"),
+            ("returned lambda", "{use}\n    return func(): {write}"),
+            (
+                "lambda block",
+                "var cb = func():\n        {write}\n    {use}",
+            ),
+        ];
+        let writes = [
+            "{name} = make()",
+            "{name} += 1",
+            "for {name} in []: pass",
+            "match ready:\n        [var {name}]: pass",
+        ];
+        let enemy = "class_name Enemy\nsignal died\nfunc hurt():\n    pass\n";
+        let found = |body: &str| {
+            let boss = format!(
+                "class_name Boss\nfunc run():\n    {body}\nfunc make():\n    pass\nfunc on_died():\n    pass\n"
+            );
+            let sources = [("boss.gd", boss.as_str()), ("enemy.gd", enemy)];
+            let mut found = gd_calls(&sources);
+            found.extend(gd_listeners(&sources));
+            found.retain(|(_, to)| to.starts_with("Enemy."));
+            found
+        };
+        for (fact, declaration, name, use_) in facts {
+            let want = match use_.contains("connect") {
+                true => ("Boss.on_died".to_owned(), "Enemy.died".to_owned()),
+                false => ("Boss.run".to_owned(), "Enemy.hurt".to_owned()),
+            };
+            // Written once, by its declaration, the name keeps its edge.
+            assert_eq!(
+                found(&format!("{declaration}\n    {use_}")),
+                [want],
+                "{fact}"
+            );
+            for (place, shape) in places {
+                for write in writes {
+                    // A `match` takes lines of its own, which a lambda's
+                    // one-line body has not.
+                    if write.contains("match") && place.ends_with("lambda") {
+                        continue;
+                    }
+                    let write = write.replace("{name}", name);
+                    let write = match place {
+                        "nested block" | "lambda block" => write.replace("\n    ", "\n        "),
+                        _ => write,
+                    };
+                    let body = shape.replace("{write}", &write).replace("{use}", use_);
+                    let body = format!("{declaration}\n    {body}");
+                    assert_eq!(found(&body), [], "{fact}, {place}: {body}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gdscript_members_written_twice_carry_no_inferred_fact() {
+        // A member is written once only by its declaration: a write in any
+        // method of its class, bare or through `self`, leaves it without
+        // the class or script its initializer gives. A `const` is never
+        // written. A write at class level counts wherever it stands: in an
+        // accessor's body, also after a header, or in an initializer's
+        // lambda. A parent script's `var` names no script in its subclass,
+        // whose writes are not read with it; its `const` does.
+        let boss = |tail: &str| {
+            format!(
+                r#"class_name Boss
+var m = Enemy.new()
+var S = preload("res://enemy.gd")
+const C = preload("res://enemy.gd")
+func run():
+    m.hurt()
+    S.hurt()
+    S.new().hurt()
+    var e = S.new()
+    e.hurt()
+    C.new().hurt()
+{tail}"#
+            )
+        };
+        let calls = |tail: &str| {
+            let boss = boss(tail);
+            let mut found = gd_calls(&[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+            found.retain(|(_, to)| to.starts_with("Enemy."));
+            found
+        };
+        let run = |n: usize| vec![("Boss.run".to_owned(), "Enemy.hurt".to_owned()); n];
+        let method = |write: &str| format!("func reset():\n    {write}\n");
+        let accessor = "var hp: int:\n    set(v):\n        hp = v\n";
+        assert_eq!(calls(&method("pass")), run(5));
+        assert_eq!(calls(accessor), run(5));
+        for write in [
+            "m = null",
+            "self.m = null",
+            "m += 1",
+            "for m in []: pass",
+            "return func(): m = null",
+        ] {
+            assert_eq!(calls(&method(write)), run(4), "{write}");
+        }
+        for write in ["S = null", "self.S = null", "if ready: S = null"] {
+            assert_eq!(calls(&method(write)), run(2), "{write}");
+        }
+        let class_level = [
+            "{accessor}        if v <= 0: {name} = null\n",
+            "var hp: int:\n    set(v): if v: {name} = null\n",
+            "{accessor}        for {name} in []: pass\n",
+            "{accessor}        match v:\n            [var {name}]: pass\n",
+            "{accessor}        var {name} = Enemy.new()\n",
+            "var cb = func(): {name} = null\n",
+            "var cb = func(): self.{name} = null\n",
+            "@onready var cb := func(): if ready: {name} += 1\n",
+            "var cb = func():\n    {name} = null\n",
+        ];
+        for (name, left) in [("m", 4), ("S", 2)] {
+            for shape in class_level {
+                let tail = shape
+                    .replace("{accessor}", accessor)
+                    .replace("{name}", name);
+                assert_eq!(calls(&tail), run(left), "{tail}");
+            }
+        }
+        let base = "class_name Base\nvar S = preload(\"res://enemy.gd\")\nconst C = preload(\"res://enemy.gd\")\n";
+        let kid = "class_name Kid\nextends Base\nfunc run():\n    S.new().hurt()\n    C.new().hurt()\n    S.hurt()\n    C.hurt()\n";
+        let mut found = gd_calls(&[("base.gd", base), ("kid.gd", kid), ("enemy.gd", ENEMY)]);
+        found.retain(|(_, to)| to.starts_with("Enemy."));
+        assert_eq!(
+            found,
+            vec![("Kid.run".to_owned(), "Enemy.hurt".to_owned()); 2]
+        );
+    }
+
+    #[test]
+    fn gdscript_members_shadowed_by_parameters_and_locals_keep_their_facts() {
+        // A function's or lambda's parameter, with or without a default, and
+        // its `var` declare a local that hides the member of their name, on
+        // the declaration's line as on the lines under it: they and the
+        // writes of that local leave the member its class or script. A
+        // write of the member itself still counts, inline as on its own
+        // line, and so does one after the local's scope has ended.
+        let calls = |tail: &str| {
+            let boss = format!(
+                "class_name Boss\nvar m = Enemy.new()\nvar S = preload(\"res://enemy.gd\")\n\
+                 func run():\n    m.hurt()\n    S.hurt()\n{tail}func make():\n    pass\n"
+            );
+            let mut found = gd_calls(&[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+            found.retain(|(_, to)| to.starts_with("Enemy."));
+            found
+        };
+        let run = |n: usize| vec![("Boss.run".to_owned(), "Enemy.hurt".to_owned()); n];
+        assert_eq!(calls(""), run(2));
+        let shadows = [
+            "func f({name} = null): pass\n",
+            "func f({name}): pass\n",
+            "static func f({name}: Node = null): pass\n",
+            "func f({name} = null):\n    pass\n",
+            "func f(\n    {name} = null\n): pass\n",
+            "func f(): var {name} = 1\n",
+            "func f():\n    var {name} = 1\n",
+            "func f({name} = null): {name} = make()\n",
+            "func f({name}):\n    {name} = make()\n",
+            "func f(): var {name} = 1; {name} = make()\n",
+            "func f():\n    var {name} = 1\n    {name} = make()\n",
+            "func f():\n    make(func({name}): {name} = null)\n",
+            "func f():\n    var cb = func({name} = null):\n        {name} = null\n",
+            "var cb = func({name}): {name} = null\n",
+            "var cb = func({name} = null): pass\n",
+            "var cb = func(): var {name} = 1\n",
+            "var cb = func({name}):\n    {name} = null\n",
+            "var cb = func():\n    var {name} = 1\n    {name} = null\n",
+            "var cb = func():\n    if ready:\n        var {name} = 1\n        {name} = null\n",
+        ];
+        let writes = [
+            "func f(): {name} = make()\n",
+            "func f():\n    {name} = make()\n",
+            "func f(x = null): {name} = x\n",
+            "func f({name}): pass\nfunc g(): {name} = null\n",
+            "func f():\n    if ready:\n        var {name} = 1\n    {name} = null\n",
+            "var cb = func(x): {name} = x\n",
+            "var cb = func(x):\n    {name} = x\n",
+            "var cb = func({name}):\n    pass\nvar hp: int:\n    set(v): {name} = v\n",
+            "var cb = func({name}):\n    pass\nvar other = func(): {name} = null\n",
+        ];
+        for (name, left) in [("m", 1), ("S", 1)] {
+            for shape in shadows {
+                let tail = shape.replace("{name}", name);
+                assert_eq!(calls(&tail), run(2), "{tail}");
+            }
+            for shape in writes {
+                let tail = shape.replace("{name}", name);
+                assert_eq!(calls(&tail), run(left), "{tail}");
+            }
+        }
+    }
+
+    #[test]
+    fn gdscript_members_built_as_classes_of_two_scripts_bind_by_name() {
+        // A member given `Class.new()` of two scripts has no decided class,
+        // so its calls bind by its name, as they do when it is given any
+        // other value.
+        let source = r#"class_name Boss
+const E = preload("res://enemy.gd")
+var helper = Enemy.new()
+func reset():
+    helper = Other.new()
+    helper = E.new()
+func use():
+    helper.hurt()
+"#;
+        let other = "class_name Other\nfunc hurt():\n    pass\n";
+        let helper = "extends Node\nfunc hurt():\n    pass\n";
+        assert_eq!(
+            gd_calls(&[
+                ("boss.gd", source),
+                ("enemy.gd", ENEMY),
+                ("other.gd", other),
+                ("helper.gd", helper),
+            ]),
+            [("Boss.use".into(), "helper.hurt".into())]
+        );
+    }
+
+    #[test]
+    fn gdscript_receiver_types_name_classes_not_script_stems() {
+        // `Timer` names the engine class here, not ui/Timer.gd, which has no
+        // `class_name`; a preloaded script's receiver binds to its own class,
+        // not to a method only its inner class declares.
+        let source = r#"class_name Boss
+const E = preload("enemy.gd")
+class Helper:
+    func go():
+        pass
+class Sub extends Helper:
+    func go():
+        super.go()
+func f(t: Timer, e: E):
+    t.start()
+    e.only_helper()
+    e.hurt()
+    var h = Helper.new()
+    h.go()
+"#;
+        let enemy = format!("{ENEMY}class Helper:\n    func only_helper():\n        pass\n");
+        assert_eq!(
+            gd_calls(&[
+                ("boss.gd", source),
+                ("enemy.gd", &enemy),
+                ("ui/Timer.gd", "extends Node\nfunc start():\n    pass\n"),
+            ]),
+            [
+                ("Boss.Sub.go".into(), "Boss.Helper.go".into()),
+                ("Boss.f".into(), "Enemy.hurt".into()),
+                ("Boss.f".into(), "Boss.Helper.go".into()),
+            ]
+        );
+    }
+
+    fn gd_listeners(sources: &[(&str, &str)]) -> Vec<(String, String)> {
+        edges("GDScript", sources)
+            .into_iter()
+            .filter(|e| e.1 == "LISTENS_ON")
+            .map(|e| (e.0, e.2))
+            .collect()
+    }
+
+    #[test]
+    fn gdscript_connected_handlers_listen_on_declared_signals() {
+        let enemy = "class_name Enemy\nsignal died\nfunc hurt():\n    pass\n";
+        let base = "class_name Base\nsignal hit\nsignal two\n";
+        let main = r#"class_name Main
+extends Base
+signal own
+func _ready(enemy: Enemy, untyped, name_var):
+    hit.connect(on_hit)
+    connect("two", on_two)
+    self.own.connect(self.on_own)
+    enemy.died.connect(on_died)
+    own.connect(Callable(self, "on_callable"))
+    connect(&"own", self, "on_old")
+    enemy.connect("died", on_two)
+    enemy.connect("died", hud, "on_died")
+    untyped.died.connect(on_died)
+    own.connect(func(): pass)
+    own.connect(Callable(self, name_var))
+    connect(name_var, on_two)
+    own.connect(on_missing)
+    missing.connect(on_hit)
+    own.connect(on_hit.bind(1))
+    $Node.own.connect(on_hit)
+    var cb = on_hit
+    own.connect(cb)
+func on_hit():
+    pass
+func on_two():
+    pass
+func on_own():
+    pass
+func on_died():
+    pass
+func on_callable():
+    pass
+func on_old():
+    pass
+func hud():
+    pass
+"#;
+        let listen = |handler: &str, signal: &str| (format!("Main.{handler}"), signal.to_owned());
+        assert_eq!(
+            gd_listeners(&[("main.gd", main), ("base.gd", base), ("enemy.gd", enemy)]),
+            [
+                listen("on_hit", "Base.hit"),
+                listen("on_two", "Base.two"),
+                listen("on_own", "Main.own"),
+                listen("on_died", "Enemy.died"),
+                listen("on_callable", "Main.own"),
+                listen("on_old", "Main.own"),
+                listen("on_two", "Enemy.died"),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_connections_in_inline_bodies_across_lines_and_through_self() {
+        let main = r#"class_name Main
+signal hit
+signal round_over
+func wire(): hit.connect(on_hit)
+func multi(
+        a): hit.connect(on_two)
+func shadowed(on_hit, hit):
+    hit.connect(self.on_two)
+    self.hit.connect(self.on_hit)
+    hit.connect(on_hit)
+    round_over.connect(on_hit)
+func multi_spans(
+        a): round_over.connect(
+            on_round)
+func spans():
+    round_over.connect(
+        on_round)
+    connect(
+        "hit",
+        Callable(self, "on_two"))
+    round_over.connect(func():
+        pass)
+func on_hit():
+    pass
+func on_two():
+    pass
+func on_round():
+    pass
+"#;
+        let listen = |handler: &str, signal: &str| (format!("Main.{handler}"), signal.to_owned());
+        assert_eq!(
+            gd_listeners(&[("main.gd", main)]),
+            [
+                listen("on_hit", "Main.hit"),
+                listen("on_two", "Main.hit"),
+                listen("on_hit", "Main.hit"),
+                listen("on_round", "Main.round_over"),
+                listen("on_round", "Main.round_over"),
+                listen("on_two", "Main.hit"),
+            ]
+        );
+        // A call whose arguments span lines is evidenced over those lines.
+        let spans: Vec<_> = scan("main.gd", "GDScript", main)
+            .connections
+            .iter()
+            .map(|c| (c.line, c.end, c.text.clone()))
+            .filter(|c| c.0 != c.1)
+            .collect();
+        assert_eq!(
+            spans,
+            [
+                (
+                    13,
+                    14,
+                    "round_over.connect(             on_round)".to_owned()
+                ),
+                (16, 17, "round_over.connect(         on_round)".to_owned()),
+                (
+                    18,
+                    20,
+                    "connect(         \"hit\",         Callable(self, \"on_two\"))".to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_typed_members_bind_like_typed_parameters() {
+        let enemy =
+            "class_name Enemy\nsignal died\nfunc hurt():\n    pass\nfunc ping():\n    pass\n";
+        let boss = r#"class_name Boss
+extends Node
+var e: Enemy
+var built := Enemy.new()
+var held: Enemy = Enemy.new()
+var later: Enemy
+var swapped: Enemy
+var nulled: Enemy = null
+var plain = Enemy.new()
+var elsewhere: Enemy
+var by_self: Enemy
+var prop: Enemy:
+    set(value):
+        prop = value
+class Inner:
+    func go():
+        e.hurt()
+func _ready():
+    later = Enemy.new()
+    swapped = make()
+    self.by_self = make()
+    $Node.elsewhere = make()
+func use():
+    e.hurt()
+    built.hurt()
+    held.hurt()
+    later.hurt()
+    self.e.ping()
+    swapped.hurt()
+    nulled.hurt()
+    plain.hurt()
+    elsewhere.hurt()
+    by_self.hurt()
+    prop.hurt()
+    other.e.ping()
+    e.died.connect(on_died)
+    swapped.died.connect(on_died)
+func shadowed(e):
+    e.hurt()
+    e.died.connect(on_died)
+func local():
+    var e = make()
+    e.hurt()
+    for built in [1]:
+        built.hurt()
+    var cb = func(held): held.hurt()
+    pass; var e: Node; e.hurt()
+    if true: for e in [1]: e.hurt()
+    $e.hurt()
+    %e.hurt()
+    $Path/e.hurt()
+func one_line_loop(): for e in [1]: e.hurt()
+func one_line_var(): var e: Node; e.hurt()
+func one_line_lambda(): var cb = func(e): e.hurt()
+func after_type():
+    var n: int; swapped_late = make()
+var swapped_late: Enemy
+func late():
+    swapped_late.hurt()
+func on_died():
+    pass
+"#;
+        let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
+        let hurt = ("Boss.use".to_owned(), "Enemy.hurt".to_owned());
+        // A declared class holds whatever is assigned (`swapped`, `nulled`,
+        // `by_self`, `prop`, `swapped_late`). `plain` is written only by its
+        // declaration; `built` is also written as the loop variable of
+        // `local`, so its initializer decides nothing.
+        let mut want = vec![hurt.clone(); 3];
+        want.push(("Boss.use".into(), "Enemy.ping".into()));
+        want.extend(vec![hurt; 6]);
+        want.push(("Boss.late".into(), "Enemy.hurt".into()));
+        assert_eq!(gd_calls(&sources), want);
+        assert_eq!(
+            gd_listeners(&sources),
+            [
+                ("Boss.on_died".into(), "Enemy.died".into()),
+                ("Boss.on_died".into(), "Enemy.died".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_receiver_chains_read_tokens() {
+        let enemy =
+            "class_name Enemy\nsignal hit\nfunc hurt():\n    pass\nfunc ping():\n    pass\n";
+        let boss = r#"class_name Boss
+extends Node
+var e: Enemy
+var m: Enemy
+func explicit(e):
+    self.e.hurt()
+    e.ping()
+func operators(x, e: Enemy):
+    var a = x / e.hurt()
+    var b = x/e.hurt()
+    var c = x % e.ping()
+    $A/e.hurt()
+    $A/B/e.hurt()
+    %e.hurt()
+    return %e.ping()
+func semicolon():
+    pass; var e = make()
+    e.hurt()
+func built_after_semicolon():
+    pass; var e = Enemy.new()
+    e.ping()
+func preloaded():
+    const E = preload("res://enemy.gd")
+    E.new().hurt()
+    var e = E.new()
+    e.ping()
+    e.hit.connect(on_hit)
+func field():
+    $Node.m = make()
+    m.hurt()
+func on_hit():
+    pass
+"#;
+        let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
+        let call = |caller: &str, callee: &str| (format!("Boss.{caller}"), callee.to_owned());
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                // `self.e` is the member even where a parameter `e` exists.
+                call("explicit", "Enemy.hurt"),
+                // A division or remainder is no node path.
+                call("operators", "Enemy.hurt"),
+                call("operators", "Enemy.hurt"),
+                call("operators", "Enemy.ping"),
+                // A `var` after a semicolon stays in effect in its block.
+                call("built_after_semicolon", "Enemy.ping"),
+                // A preloaded class held in a function constant.
+                call("preloaded", "Enemy.hurt"),
+                call("preloaded", "Enemy.ping"),
+                call("field", "Enemy.hurt"),
+            ]
+        );
+        assert_eq!(
+            gd_listeners(&sources),
+            [("Boss.on_hit".into(), "Enemy.hit".into())]
+        );
+    }
+
+    #[test]
+    fn gdscript_typed_locals_and_members_follow_one_rule() {
+        let enemy = "class_name Enemy\nsignal hit\nfunc hurt():\n    pass\n";
+        // A declared class holds for the whole scope, whatever is assigned;
+        // an inferred or untyped one only while every assignment in its
+        // scope is `Class.new()` of it. A built-in or unknown type names no
+        // class.
+        let boss = r#"class_name Boss
+var member: Enemy
+@onready var n: Enemy = $Enemy
+const K: Enemy = null
+var inferred := Enemy.new()
+var untyped = Enemy.new()
+var number: int = 1
+func swap():
+    member = make()
+    inferred = make()
+    untyped = make()
+func use(p: Enemy, list):
+    var local: Enemy
+    local = make()
+    local.hurt()
+    member.hurt()
+    n.hurt()
+    K.hurt()
+    var made: Enemy = make()
+    made.hurt()
+    p = make()
+    p.hurt()
+    for e: Enemy in list:
+        e = make()
+        e.hurt()
+    inferred.hurt()
+    untyped.hurt()
+    number.hurt()
+    var gone := Enemy.new()
+    gone = make()
+    gone.hurt()
+    var unknown: Missing = make()
+    unknown.hurt()
+"#;
+        let hurt = ("Boss.use".to_owned(), "Enemy.hurt".to_owned());
+        assert_eq!(
+            gd_calls(&[("boss.gd", boss), ("enemy.gd", enemy)]),
+            vec![hurt; 7]
+        );
+    }
+
+    #[test]
+    fn gdscript_connections_read_self_receivers_as_members() {
+        let enemy = "class_name Enemy\nsignal hit\n";
+        let boss = r#"class_name Boss
+var m: Enemy
+func wire(m):
+    m.connect("hit", on_one)
+    self.m.connect("hit", on_two)
+    self.m.hit.connect(on_three)
+    self.gone.connect("hit", on_one)
+    self.m.x.connect("hit", on_one)
+func member():
+    m.connect("hit", on_four)
+func on_one():
+    pass
+func on_two():
+    pass
+func on_three():
+    pass
+func on_four():
+    pass
+"#;
+        let listen = |handler: &str| (format!("Boss.{handler}"), "Enemy.hit".to_owned());
+        // `m` in `wire` is an untyped parameter; `self.m` is the member.
+        assert_eq!(
+            gd_listeners(&[("boss.gd", boss), ("enemy.gd", enemy)]),
+            [listen("on_two"), listen("on_three"), listen("on_four")]
+        );
+    }
+
+    // Deep nesting on one line neither exhausts a small stack nor hides the
+    // rest of the file. Inline headers are read by a loop to any depth;
+    // lambdas past the nesting limit give nothing for the rest of the line
+    // and report a partial failure.
+    #[test]
+    fn gdscript_deep_lines_fit_a_small_stack() {
+        let depth = 50_000;
+        let lines = [
+            (
+                format!("var x = {}e.hurt()", "func(): ".repeat(depth)),
+                false,
+            ),
+            (format!("{}e.hurt()", "if a: ".repeat(depth)), true),
+            (
+                format!(
+                    "var y = {}e.hurt(){}",
+                    "f(".repeat(depth),
+                    ")".repeat(depth)
+                ),
+                true,
+            ),
+            (format!("var z = e{}", ".b".repeat(depth)), false),
+            (format!("e{}.hurt()", ".b".repeat(depth)), false),
+        ];
+        std::thread::Builder::new()
+            .stack_size(1 << 20)
+            .spawn(move || {
+                for (line, inline) in lines {
+                    let boss = format!(
+                        "class_name Boss\nvar m: int:\n    {}m = 1\nfunc deep(e: Enemy):\n    {line}\nfunc after(e: Enemy):\n    e.ping()\n",
+                        "get: ".repeat(depth)
+                    );
+                    let (edges, failures) =
+                        edges_and_failures("GDScript", &[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+                    let calls: Vec<_> = edges
+                        .into_iter()
+                        .filter(|e| e.1 == "CALLS")
+                        .map(|e| (e.0, e.2))
+                        .collect();
+                    let deep = ("Boss.deep".to_owned(), "Enemy.hurt".to_owned());
+                    let after = ("Boss.after".to_owned(), "Enemy.ping".to_owned());
+                    assert_eq!(calls.contains(&deep), inline, "{}", &line[..20]);
+                    assert!(calls.contains(&after), "{}", &line[..20]);
+                    let limited = line.starts_with("var x = func");
+                    let expected = match limited {
+                        true => vec!["lambda nesting limit exceeded at line 5".to_owned()],
+                        false => vec![],
+                    };
+                    assert_eq!(failures, expected, "{}", &line[..20]);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    // Reading a line takes steps in proportion to its length: twice the
+    // inline headers take at most twice the steps.
+    #[test]
+    fn gdscript_inline_headers_read_in_linear_steps() {
+        let steps = |src: String| {
+            game::STEPS.with(|s| s.set(0));
+            let out = scan("a.gd", "GDScript", &src);
+            assert!(out.error.is_none(), "{:?}", out.error);
+            game::STEPS.with(|s| s.get())
+        };
+        let header = "if a: for x: Enemy in a: while a: match a: 1: ";
+        let suite = |n| format!("func f(a):\n    {}a.go()\n", header.repeat(n));
+        let accessor = |n| format!("var m: int:\n    {}m = 1\n", "get: ".repeat(n));
+        for source in [&suite as &dyn Fn(usize) -> String, &accessor] {
+            let (two, four) = (steps(source(2000)), steps(source(4000)));
+            assert!(
+                four <= 2 * two,
+                "{two} steps for 2000 headers, {four} for 4000"
+            );
+        }
+    }
+
+    #[test]
+    fn gdscript_lambda_bodies_match_arms_loops_and_preloads_read_statements() {
+        let enemy = "class_name Enemy\nfunc hurt():\n    pass\n";
+        let boss = r#"class_name Boss
+var e: Enemy
+var built := Enemy.new()
+var swapped := Enemy.new()
+var looped := Enemy.new()
+func lambda_local():
+    run(func():
+        var e = make()
+        e.hurt()
+    )
+func lambda_assign():
+    run(func():
+        print(1)
+        swapped = make()
+    )
+func arm(x):
+    var held = Enemy.new()
+    match x:
+        1: held = make()
+    held.hurt()
+func typed_loop(list):
+    for x: int in list: looped = make()
+func beside(p):
+    run(func(p: Enemy): pass, p.hurt())
+func node_paths():
+    $Enemy.hurt()
+    get_node("x").Enemy.hurt()
+func two_preloads():
+    var A = preload("res://a.gd"); var B = preload("res://b.gd")
+    A.new().run()
+    var x = B.new()
+    x.run()
+func later():
+    built.hurt()
+    swapped.hurt()
+    looped.hurt()
+"#;
+        let run = "func run():\n    pass\n";
+        assert_eq!(
+            gd_calls(&[
+                ("boss.gd", boss),
+                ("enemy.gd", enemy),
+                ("a.gd", run),
+                ("b.gd", run)
+            ]),
+            [
+                ("Boss.two_preloads".into(), "a.run".into()),
+                ("Boss.two_preloads".into(), "b.run".into()),
+                ("Boss.later".into(), "Enemy.hurt".into()),
+            ]
+        );
+    }
+
+    // A body written on the signature line is read exactly like the same
+    // statements on the following lines, with the parameters, preloads and
+    // locals of the line in statement order, also after a signature that
+    // spans lines and in an inner class.
+    #[test]
+    fn gdscript_inline_bodies_read_like_following_lines() {
+        let enemy = "class_name Enemy\nstatic func smash():\n    pass\nfunc hurt():\n    pass\n";
+        let shapes: &[(&str, &[&str])] = &[
+            ("", &[r#"const E = preload("res://enemy.gd")"#, "E.smash()"]),
+            ("", &[r#"var E = preload("res://enemy.gd")"#, "E.smash()"]),
+            ("e: Enemy", &["e.hurt()"]),
+            ("", &["var e := Enemy.new()", "e.hurt()"]),
+            ("e: Enemy", &["if ready: e.hurt()"]),
+            ("", &["run(func(x: Enemy): x.hurt())"]),
+        ];
+        for (params, body) in shapes {
+            let forms = |indent: &str| {
+                let lines: String = body.iter().map(|s| format!("{indent}    {s}\n")).collect();
+                [
+                    format!("{indent}func f({params}):\n{lines}"),
+                    format!("{indent}func f({params}): {}\n", body.join("; ")),
+                    format!(
+                        "{indent}func f(\n{indent}    {params}\n{indent}): {}\n",
+                        body.join("; ")
+                    ),
+                ]
+            };
+            for (prefix, indent, caller) in [
+                ("", "", "Boss.f"),
+                (
+                    "class Inner:\n    func g():\n        pass\n",
+                    "    ",
+                    "Boss.Inner.f",
+                ),
+            ] {
+                let expected = match body[0].contains("preload") {
+                    true => "Enemy.smash",
+                    false => "Enemy.hurt",
+                };
+                let [lines, inline, spanning] = forms(indent).map(|form| {
+                    let boss = format!("class_name Boss\n{prefix}{form}func run(c):\n    pass\n");
+                    edges("GDScript", &[("boss.gd", &boss), ("enemy.gd", enemy)])
+                });
+                let call = (caller.to_owned(), "CALLS".to_owned(), expected.to_owned());
+                assert!(lines.contains(&call), "{body:?}\n{lines:?}");
+                assert_eq!(inline, lines, "{body:?}");
+                assert_eq!(spanning, lines, "{body:?}");
+            }
+        }
+        // Parameters and locals that hide members leave the members their
+        // facts, inline as on following lines; a write of a member counts
+        // in both.
+        let members = "var m = Enemy.new()\nvar E = preload(\"res://enemy.gd\")\n";
+        let uses = "func run(c):\n    m.hurt()\n    E.smash()\n";
+        let from_run = |to: &str| ("Boss.run".to_owned(), "CALLS".to_owned(), to.to_owned());
+        for (params, body, kept) in [
+            ("m = null, E = null", &["m = c", "E = c"][..], true),
+            ("m, E", &["m = c", "E = c"], true),
+            ("", &["var m = c", "var E = c", "m = c"], true),
+            ("c = null", &["m = c", "E = c"], false),
+        ] {
+            let lines: String = body.iter().map(|s| format!("    {s}\n")).collect();
+            let [lines, inline, spanning] = [
+                format!("func f({params}):\n{lines}"),
+                format!("func f({params}): {}\n", body.join("; ")),
+                format!("func f(\n    {params}\n): {}\n", body.join("; ")),
+            ]
+            .map(|form| {
+                let boss = format!("class_name Boss\n{members}{form}{uses}");
+                edges("GDScript", &[("boss.gd", &boss), ("enemy.gd", enemy)])
+            });
+            for to in ["Enemy.hurt", "Enemy.smash"] {
+                assert_eq!(lines.contains(&from_run(to)), kept, "{body:?}\n{lines:?}");
+            }
+            assert_eq!(inline, lines, "{body:?}");
+            assert_eq!(spanning, lines, "{body:?}");
+        }
+    }
+
+    // A receiver's declared class is the class its name meant where the
+    // receiver was declared: a later variable of that name does not hide
+    // it, an earlier one does.
+    #[test]
+    fn gdscript_declared_classes_bind_where_the_receiver_is_declared() {
+        let enemy = "class_name Enemy\nsignal hit\nfunc hurt():\n    pass\n";
+        let boss = r#"class_name Boss
+func later(e: Enemy): var Enemy = null; e.hurt()
+func later_lines(e: Enemy):
+    var Enemy = null
+    e.hurt()
+    e.hit.connect(on_hit)
+func before():
+    var Enemy = null
+    var e: Enemy
+    e.hurt()
+    e.hit.connect(on_two)
+func on_hit():
+    pass
+func on_two():
+    pass
+"#;
+        let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
+        let call = |from: &str| (format!("Boss.{from}"), "Enemy.hurt".to_owned());
+        let calls = gd_calls(&sources);
+        assert!(calls.contains(&call("later")), "{calls:?}");
+        assert!(calls.contains(&call("later_lines")), "{calls:?}");
+        assert!(!calls.contains(&call("before")), "{calls:?}");
+        assert_eq!(
+            gd_listeners(&sources),
+            [("Boss.on_hit".to_owned(), "Enemy.hit".to_owned())]
+        );
+    }
+
+    // A class written `A` or `A.B` is a global class only where no
+    // parameter, local, loop, lambda or pattern variable, nor a member, of
+    // the name `A` is in effect: such a name may hold any value, so every
+    // shape that names the class through it gives no edge, and the same
+    // shape through an unrelated name binds the class's method.
+    #[test]
+    fn gdscript_leading_names_bound_in_scope_hide_global_classes() {
+        let factory = r#"class_name Factory
+signal hit
+func hurt():
+    pass
+class Helper:
+    signal hit
+    func hurt():
+        pass
+"#;
+        // Each binds `{name}` and reads `{body}`, indented this deep, where
+        // it is in effect.
+        let kinds = [
+            ("parameter", "func run({name}):\n{body}", 1),
+            ("local", "func run():\n    var {name} = null\n{body}", 1),
+            ("loop", "func run(xs):\n    for {name} in xs:\n{body}", 2),
+            (
+                "lambda",
+                "func run():\n    var cb = func({name}):\n{body}",
+                2,
+            ),
+            (
+                "pattern",
+                "func run(x):\n    match x:\n        [var {name}]:\n{body}",
+                3,
+            ),
+            ("member", "var {name}\nfunc run():\n{body}", 1),
+        ];
+        let indent = |text: &str, depth: usize| -> String {
+            text.lines()
+                .map(|line| format!("{}{line}\n", "    ".repeat(depth)))
+                .collect()
+        };
+        let shapes = [
+            "{class}.new().hurt()",
+            "var h = {class}.new()\nh.hurt()",
+            "var h := {class}.new()\nh.hurt()",
+            "var h: {class}\nh.hurt()",
+            "var h = {class}.new()\nh.hit.connect(on_hit)",
+        ];
+        for class in ["Factory", "Factory.Helper"] {
+            for (kind, template, depth) in kinds {
+                for shape in shapes {
+                    let body = indent(&shape.replace("{class}", class), depth);
+                    let boss = |name: &str| {
+                        let run = template.replace("{name}", name).replace("{body}", &body);
+                        format!("class_name Boss\n{run}func on_hit():\n    pass\n")
+                    };
+                    let found = |name: &str| {
+                        let sources = [("boss.gd", boss(name)), ("factory.gd", factory.into())];
+                        let sources = sources.each_ref().map(|(p, s)| (*p, s.as_str()));
+                        let mut found = gd_calls(&sources);
+                        found.extend(gd_listeners(&sources));
+                        found.retain(|(from, _)| from == "Boss.run" || from == "Boss.on_hit");
+                        found
+                    };
+                    let expected = match shape.contains("connect") {
+                        true => ("Boss.on_hit".to_owned(), format!("{class}.hit")),
+                        false => ("Boss.run".to_owned(), format!("{class}.hurt")),
+                    };
+                    let case = format!("{kind} {class}: {shape:?}");
+                    assert_eq!(found("other"), [expected], "{case}");
+                    assert_eq!(found("Factory"), [], "{case}");
+                }
+            }
+        }
+        // A static call on the class through the bare name.
+        for (kind, template, depth) in kinds {
+            let run = |name: &str| {
+                let run = template
+                    .replace("{name}", name)
+                    .replace("{body}", &indent("Factory.hurt()", depth));
+                let boss = format!("class_name Boss\n{run}");
+                gd_calls(&[("boss.gd", &boss), ("factory.gd", factory)])
+            };
+            let call = ("Boss.run".to_owned(), "Factory.hurt".to_owned());
+            assert_eq!(run("other"), [call], "{kind}");
+            assert_eq!(run("Factory"), [], "{kind}");
+        }
+        // A preload names its script's class through the variable or alias
+        // itself; an inner class read through it is not decided here, and a
+        // global class of the same leading name stays hidden.
+        let boss = r#"class_name Boss
+const C = preload("res://factory.gd")
+func local():
+    var L = preload("res://factory.gd")
+    L.new().hurt()
+    L.Helper.new().hurt()
+func alias():
+    C.new().hurt()
+    C.Helper.new().hurt()
+"#;
+        let helper = "class_name C\nclass Helper:\n    func hurt():\n        pass\n";
+        assert_eq!(
+            gd_calls(&[("boss.gd", boss), ("factory.gd", factory), ("c.gd", helper)]),
+            [
+                ("Boss.local".to_owned(), "Factory.hurt".to_owned()),
+                ("Boss.alias".to_owned(), "Factory.hurt".to_owned()),
+            ]
+        );
+        // An alias of an enclosing class names its script in an inner class,
+        // also where a global class has the alias's name; a member inherited
+        // from a parent script hides the global class as one declared does.
+        let other = "class_name Other\nstatic func hurt():\n    pass\nfunc ping():\n    pass\n";
+        let base = "class_name Base\nvar Factory = null\n";
+        let boss = r#"class_name Boss
+extends Base
+const Factory = preload("res://other.gd")
+func inherited_hidden():
+    Factory.new().ping()
+class Inner:
+    func go(f: Factory):
+        Factory.hurt()
+        Factory.new().ping()
+        f.ping()
+"#;
+        let kid = r#"class_name Kid
+extends Base
+func run():
+    Factory.new().hurt()
+    Factory.hurt()
+    var h: Factory
+    h.hurt()
+"#;
+        let sources = [
+            ("boss.gd", boss),
+            ("kid.gd", kid),
+            ("base.gd", base),
+            ("factory.gd", factory),
+            ("other.gd", other),
+        ];
+        let go = |to: &str| ("Boss.Inner.go".to_owned(), to.to_owned());
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                ("Boss.inherited_hidden".to_owned(), "Other.ping".to_owned()),
+                go("Other.hurt"),
+                go("Other.ping"),
+                go("Other.ping"),
+            ]
+        );
+        // A class's inherited member comes before an enclosing class's alias,
+        // a class's own alias before a member it inherits, and a member an
+        // enclosing class inherits hides the class too.
+        let order = r#"class_name Order
+extends Base
+const Factory = preload("res://other.gd")
+class Inner extends Base:
+    func go():
+        Factory.new().ping()
+class Deep:
+    func go():
+        Factory.new().hurt()
+"#;
+        let outer = r#"class_name Outer
+extends Base
+class Deep:
+    func go():
+        Factory.new().hurt()
+        Factory.hurt()
+"#;
+        let sources = [
+            ("order.gd", order),
+            ("outer.gd", outer),
+            ("base.gd", base),
+            ("factory.gd", factory),
+            ("other.gd", other),
+        ];
+        // Order's own alias comes before the member Order inherits.
+        assert_eq!(
+            gd_calls(&sources),
+            [("Order.Deep.go".to_owned(), "Other.hurt".to_owned())]
+        );
+    }
+
+    // A member of no declared class binds by its name, through `self` as
+    // when written bare: a preloaded script's alias names that script.
+    #[test]
+    fn gdscript_self_members_of_no_class_bind_like_bare_members() {
+        let enemy = "class_name Enemy\nfunc hurt():\n    pass\n";
+        let boss = r#"class_name Boss
+const E = preload("res://enemy.gd")
+var V = preload("res://enemy.gd")
+func bare():
+    E.hurt()
+func own():
+    self.E.hurt()
+func own_var():
+    self.V.hurt()
+func own_inline(): self.E.hurt()
+func own_lambda():
+    var cb = func(): self.E.hurt()
+class Inner:
+    const E = preload("res://enemy.gd")
+    func own():
+        self.E.hurt()
+"#;
+        let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
+        let calls = gd_calls(&sources);
+        for from in [
+            "bare",
+            "own",
+            "own_var",
+            "own_inline",
+            "own_lambda",
+            "Inner.own",
+        ] {
+            let call = (format!("Boss.{from}"), "Enemy.hurt".to_owned());
+            assert!(calls.contains(&call), "{from}: {calls:?}");
+        }
+    }
+
+    // A block inside a lambda written across the lines of an argument
+    // ends where its indentation does, and its variables with it; a script
+    // the lambda preloads on a following line binds there.
+    #[test]
+    fn gdscript_lambda_argument_blocks_end_with_their_indentation() {
+        let tool = "class_name Tool\nstatic func smash():\n    pass\n";
+        let boss = r#"class_name Boss
+const E = preload("res://tool.gd")
+func after_block():
+    run(func():
+        if true:
+            var E = null
+        E.smash()
+    )
+func inside_block():
+    run(func():
+        if true:
+            var E = null
+            E.smash()
+    )
+func same_level():
+    run(func():
+        var E = null
+        E.smash()
+    )
+func preloaded():
+    run(func():
+        const T = preload("res://tool.gd")
+        T.smash()
+    )
+func preloaded_header(): run(func():
+        const T = preload("res://tool.gd")
+        T.smash()
+    )
+func run(f):
+    pass
+"#;
+        let calls = gd_calls(&[("boss.gd", boss), ("tool.gd", tool)]);
+        let call = |from: &str| (format!("Boss.{from}"), "Tool.smash".to_owned());
+        assert!(calls.contains(&call("after_block")), "{calls:?}");
+        assert!(calls.contains(&call("preloaded")), "{calls:?}");
+        assert!(calls.contains(&call("preloaded_header")), "{calls:?}");
+        assert!(!calls.contains(&call("inside_block")), "{calls:?}");
+        assert!(!calls.contains(&call("same_level")), "{calls:?}");
+    }
+
+    // Lambdas nest on one line up to the limit; one more stops the line
+    // with a partial failure, and the rest of the file keeps its edges.
+    #[test]
+    fn gdscript_lambdas_past_the_limit_report_a_partial_failure() {
+        for (depth, failed) in [(64, false), (65, true)] {
+            let boss = format!(
+                "class_name Boss\nfunc deep(e: Enemy):\n    var x = {}e.hurt()\nfunc after(e: Enemy):\n    e.ping()\n",
+                "func(): ".repeat(depth)
+            );
+            let (edges, failures) =
+                edges_and_failures("GDScript", &[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+            let has = |from: &str, to: &str| {
+                edges
+                    .iter()
+                    .any(|e| e.0 == from && e.1 == "CALLS" && e.2 == to)
+            };
+            assert!(has("Boss.after", "Enemy.ping"), "{depth}");
+            assert_eq!(has("Boss.deep", "Enemy.hurt"), !failed, "{depth}");
+            let expected = match failed {
+                true => vec!["lambda nesting limit exceeded at line 3".to_owned()],
+                false => vec![],
+            };
+            assert_eq!(failures, expected, "{depth}");
+        }
+    }
+
+    #[test]
+    fn gdscript_node_paths_are_no_autoloads() {
+        let project = "[autoload]\nGameState=\"*res://state.gd\"\n";
+        let main = r#"extends Node
+func run():
+    $GameState.save()
+    %GameState.save()
+    $Root/GameState.save()
+    get_node("x").GameState.save()
+    GameState.save()
+"#;
+        assert_eq!(
+            gd_calls(&[
+                ("project.godot", project),
+                ("state.gd", "extends Node\nfunc save():\n    pass\n"),
+                ("main.gd", main),
+            ]),
+            [("main.run".into(), "state.save".into())]
+        );
+    }
+
+    #[test]
+    fn gdscript_autoloads_resolve_to_their_script() {
+        let project = r#"config_version=5
+
+[application]
+config/name="Game"
+GameState="*res://plain.gd"
+
+[autoload]
+
+GameState="*res://game_state.gd"
+Plain="res://plain.gd"
+Hud="*res://ui/hud.tscn"
+Missing="*res://missing.gd"
+Twice="*res://game_state.gd"
+Twice="*res://plain.gd"
+Named="*res://plain.gd"
+Member="*res://game_state.gd"
+"#;
+        let state = "extends Node\nsignal changed\nfunc save():\n    pass\n";
+        let main = r#"extends Node
+var Member = null
+func run():
+    GameState.save()
+    Plain.save()
+    Hud.save()
+    Missing.save()
+    Twice.save()
+    Named.save()
+    Member.save()
+    GameState.changed.connect(on_changed)
+func shadowed():
+    var GameState = make()
+    GameState.save()
+func parameter(GameState):
+    GameState.save()
+func looped(values):
+    for GameState in values:
+        GameState.save()
+        GameState.changed.connect(on_changed)
+    GameState.save()
+func matched(value):
+    match value:
+        [var GameState]:
+            GameState.save()
+            GameState.changed.connect(on_changed)
+        {"state": var GameState}: GameState.save()
+        var GameState when GameState.save():
+            GameState.save()
+        var GameState:
+            GameState.changed.connect(on_changed)
+            GameState.save()
+func inline(value):
+    match value:
+        1: pass
+        var GameState: GameState.save()
+func unmatched(value):
+    match value:
+        [var GameState]:
+            pass
+        _:
+            GameState.save()
+func on_changed():
+    pass
+"#;
+        let sources = [
+            ("project.godot", project),
+            ("game_state.gd", state),
+            ("plain.gd", "func save():\n    pass\n"),
+            ("named.gd", "class_name Named\nfunc other():\n    pass\n"),
+            ("scripts/main.gd", main),
+            // A path that leaves the project names no singleton, even
+            // where it would reach a script.
+            (
+                "sub/project.godot",
+                "[autoload]\nGameState=\"*res://state.gd\"\nOutside=\"*res://../game_state.gd\"\n",
+            ),
+            ("sub/state.gd", "func save():\n    pass\n"),
+            (
+                "sub/deep/user.gd",
+                "func go():\n    GameState.save()\n    Outside.save()\n",
+            ),
+            // A member inherited from the parent script hides the singleton.
+            ("base.gd", "extends Node\n@onready var GameState = null\n"),
+            (
+                "heir.gd",
+                "extends \"res://base.gd\"\nfunc go():\n    GameState.save()\n",
+            ),
+        ];
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                ("main.run".into(), "game_state.save".into()),
+                // After the loop its variable no longer hides the singleton.
+                ("main.looped".into(), "game_state.save".into()),
+                // A pattern's variable hides the singleton in its own arm only.
+                ("main.unmatched".into(), "game_state.save".into()),
+                ("user.go".into(), "state.save".into()),
+            ]
+        );
+        assert_eq!(
+            gd_listeners(&sources),
+            [("main.on_changed".into(), "game_state.changed".into())]
+        );
+        // Without a project file no name is an autoload.
+        assert_eq!(gd_calls(&sources[1..5]), []);
+    }
+
+    #[test]
+    fn gdscript_match_patterns_bind_only_on_arm_lines() {
+        let project = "[autoload]\nGameState=\"*res://game_state.gd\"\n";
+        // `\t` stands for a tab: one function indents tabs and spaces mixed.
+        let main = &r#"extends Node
+func run(value):
+    var GameState: Variant; print("ready")
+    GameState = value
+    GameState.save()
+func typed():
+    var GameState: Saver; on_changed()
+    GameState.save()
+func built():
+    var GameState = Saver.new(); GameState.save()
+func arms(value):
+    match value:
+        [var GameState]:
+            GameState.save()
+        var GameState when GameState.save():
+            GameState.save()
+        {"k": var GameState}: GameState.save()
+        var GameState: GameState.save()
+        _:
+            GameState.save()
+func nested(value):
+    match value:
+        [var GameState]:
+            match GameState:
+                [var other]:
+                    GameState.save()
+                var GameState:
+                    GameState.save()
+            GameState.save()
+        _:
+            pass
+func body(value):
+    match value:
+        1:
+            var GameState: Saver; on_changed()
+            GameState.save()
+        2:
+            GameState.save()
+func named(value):
+    var match = Saver.new()
+    if value:
+        var GameState: Variant; match.save()
+        GameState.save()
+    GameState.save()
+func lambda():
+    var f = func(v): match v:
+        var GameState when GameState.save():
+            pass
+        var GameState: GameState.save()
+func continued(value):
+    match \
+        value:
+        var GameState: GameState.save()
+        var GameState when GameState.save():
+            pass
+func shallow(value):
+    match value:
+        1:
+            var s = "a" + \
+  "b"
+            var t = """a
+  """ + s
+        var GameState: GameState.save()
+func mixed(value):
+	match value:
+	    [var GameState]:
+	        pass
+	    var GameState when GameState.save():
+	        pass
+	    _:
+	        GameState.save()
+func on_changed():
+    pass
+"#
+        .replace(r"\t", "\t");
+        let sources = [
+            ("project.godot", project),
+            ("game_state.gd", "extends Node\nfunc save():\n    pass\n"),
+            ("saver.gd", "class_name Saver\nfunc save():\n    pass\n"),
+            ("main.gd", main.as_str()),
+        ];
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                ("main.typed".into(), "main.on_changed".into()),
+                ("main.typed".into(), "Saver.save".into()),
+                ("main.built".into(), "Saver.save".into()),
+                // Only the arm without a binding reaches the singleton.
+                ("main.arms".into(), "game_state.save".into()),
+                // A local of an arm's body ends with the arm.
+                ("main.body".into(), "main.on_changed".into()),
+                ("main.body".into(), "Saver.save".into()),
+                ("main.body".into(), "game_state.save".into()),
+                // A variable named `match` opens no match; the local of
+                // the `if` ends with it.
+                ("main.named".into(), "Saver.save".into()),
+                ("main.named".into(), "game_state.save".into()),
             ]
         );
     }

@@ -61,7 +61,7 @@
 5 fallback/components.rs
 1 fallback/graphql.rs
 2 fallback/markdown.rs
-12 fallback/scripts/game.rs
+8 fallback/scripts/game.rs
 1 fallback/scripts/lisp.rs
 7 fallback/templates.rs
 4 fallback/templates/blade.rs
