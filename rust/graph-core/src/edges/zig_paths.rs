@@ -96,8 +96,9 @@ pub(super) struct Paths<'a, 's> {
     // The `usingnamespace` operands one lookup may still follow.
     budget: std::cell::Cell<usize>,
     // The containers (by id, or `file:` and the path for a file level) whose
-    // `usingnamespace` declarations one lookup has followed, with the
-    // members looked up there: following them again brings in nothing new.
+    // `usingnamespace` declarations one lookup is following, with the
+    // members looked up there: reaching one again is a cycle, which brings
+    // in nothing new.
     followed: std::cell::RefCell<HashSet<(String, Vec<String>)>>,
 }
 
@@ -317,6 +318,10 @@ impl<'a, 's> Paths<'a, 's> {
                     let Some((file, facts)) = self.types.zig_file(path) else {
                         return Named::Outside;
                     };
+                    // Past the walk limit a declaration may be missing.
+                    if facts.cut {
+                        return Named::Unknown;
+                    }
                     // The alias must be declared directly in `owner`.
                     let Some(alias) = facts
                         .aliases
@@ -385,12 +390,29 @@ impl<'a, 's> Paths<'a, 's> {
         if depth >= DEPTH {
             return Named::Unknown;
         }
-        let key = owner.map_or_else(|| format!("file:{}", file.path), |o| o.id.clone());
-        if !self.followed.borrow_mut().insert((key, members.to_vec())) {
-            // A cycle, or a container reached twice: the first visit
-            // answers.
+        let key = (
+            owner.map_or_else(|| format!("file:{}", file.path), |o| o.id.clone()),
+            members.to_vec(),
+        );
+        if !self.followed.borrow_mut().insert(key.clone()) {
+            // A cycle: the visit in progress answers.
             return Named::Absent;
         }
+        let named = self.operands(file, facts, owner, members, depth);
+        self.followed.borrow_mut().remove(&key);
+        named
+    }
+
+    // The member `members` names through the operands of the
+    // `usingnamespace` declarations directly in `owner` of `file`.
+    fn operands(
+        &self,
+        file: &'s File,
+        facts: &Facts,
+        owner: Option<&'s Symbol>,
+        members: &[String],
+        depth: usize,
+    ) -> Named<'s> {
         let mut found: Option<Named<'s>> = None;
         let mut outside = false;
         for (_, operand) in facts

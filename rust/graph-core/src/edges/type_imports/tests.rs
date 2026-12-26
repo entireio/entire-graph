@@ -4427,6 +4427,40 @@ fn viaMissing() void {
         assert_eq!(from("viaPackage"), [], "full={full}");
         assert_eq!(from("viaMissing"), [], "full={full}");
     }
+    // A container reached twice in one lookup, once finished and once again
+    // from a nested container, answers the same both times: `A.k.m()` is
+    // C's `m`.
+    let revisit = r#"const D = struct {
+    pub const C = struct {
+        pub const k = struct {
+            pub usingnamespace B.C;
+        };
+        pub fn m() void {} // C.m
+    };
+};
+const B = struct {
+    pub usingnamespace D;
+};
+const A = struct {
+    pub usingnamespace B.C;
+};
+fn m() void {}
+fn f() void {
+    A.k.m();
+}
+"#;
+    for full in [true, false] {
+        let of = zig_edges(full, &[("revisit.zig", revisit)]);
+        assert_eq!(
+            of("revisit.zig", line_of(revisit, "fn f(")),
+            [(
+                "CALLS".to_owned(),
+                "exact".to_owned(),
+                ("revisit.zig".to_owned(), line_of(revisit, "// C.m"))
+            )],
+            "full={full}"
+        );
+    }
     // Many `usingnamespace` declarations at every step, here of the
     // container itself, end within a bounded number of steps with no edge.
     let cycle = format!(
@@ -4606,6 +4640,30 @@ fn viaState() void {
     assert_eq!(from("viaOther"), []);
     assert_eq!(from("viaDeclared"), [call("// eql")]);
     assert_eq!(from("local"), []);
+    // Unknown: a module a build step in any file declares, also one named by
+    // anything but a string literal, which may declare any name.
+    let caller = "const core = @import(\"core\");\nfn eql() void {} // eql\nfn f() void {\n    core.eql();\n}\n";
+    let helper = "pub fn add(m: *M, d: *M) void {\n    m.addImport(\"core\", d);\n}\n";
+    let named = "pub fn add(b: *B, name: []const u8) void {\n    _ = b.addModule(name, .{});\n}\n";
+    for (deps, edge) in [(helper, true), (named, true), ("", false)] {
+        for full in [true, false] {
+            let of = zig_edges(full, &[("a.zig", caller), ("src/deps.zig", deps)]);
+            let want = if edge {
+                vec![(
+                    "CALLS".to_owned(),
+                    "exact".to_owned(),
+                    ("a.zig".to_owned(), line_of(caller, "// eql")),
+                )]
+            } else {
+                vec![]
+            };
+            assert_eq!(
+                of("a.zig", line_of(caller, "fn f(")),
+                want,
+                "{deps} full={full}"
+            );
+        }
+    }
 }
 
 // A container declared in a function body is found from the innermost block

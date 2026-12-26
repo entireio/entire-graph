@@ -13,8 +13,10 @@ pub(super) struct Index<'a> {
     csharp_types: HashSet<String>,
     // The name paths of each Zig file, read from its syntax tree.
     zig: HashMap<&'a str, (&'a File, crate::syntax::zig_paths::Facts)>,
-    // The module names the Zig build files of the workspace declare.
+    // The module names the Zig build steps of the workspace declare, and
+    // whether one names a module by anything but a string literal.
     zig_modules: HashSet<String>,
+    zig_any_module: bool,
 }
 
 struct PythonModule<'a> {
@@ -985,16 +987,15 @@ impl<'a> Index<'a> {
             open.push(span);
         }
         if let Some(facts) = facts {
-            if file.path.rsplit('/').next() == Some("build.zig") {
-                self.zig_modules.extend(facts.modules.iter().cloned());
-            }
+            self.zig_modules.extend(facts.modules.iter().cloned());
+            self.zig_any_module |= facts.any_module;
             self.zig.insert(&file.path, (file, facts));
         }
     }
 
-    // Whether a Zig build file of the workspace declares a module `name`.
+    // Whether a Zig build step of the workspace may declare a module `name`.
     pub(super) fn zig_module(&self, name: &str) -> bool {
-        self.zig_modules.contains(name)
+        self.zig_any_module || self.zig_modules.contains(name)
     }
 
     // The name paths of a Zig file, read from its syntax tree.

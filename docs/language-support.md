@@ -578,17 +578,19 @@ The lookup gives one of three answers for a path, each with one consequence:
   `std.heap.ArenaAllocator.init(...)` never bind to a local `eql`, `init` or
   `ArenaAllocator`, and a parameter of type `std.mem.Allocator` never to a
   local `Allocator`; a path through `@import("name")` of a package or module
-  that no `build.zig` of the repository declares; and a member a container
+  that no build step of the repository declares; and a member a container
   could only bring in through a `usingnamespace` of such a path, as
   `usingnamespace std.mem;`.
 - Unknown: where the syntax tree cannot decide, the general rules decide as
   before. That is a path rooted in a value (a variable, parameter or field,
   as in `list.append()` or `self.helper()`) or in a call (`Gen(u8).Inner`), a
   member that is a variable, field or constant a container or file declares
-  (`N.cache.clear()`), a module a `build.zig` declares (`b.addModule("mylib",
-  ...)`, `addImport`, or `.name = "mylib"`) or `@import("root")`, the build's
-  root source file, two equally near declarations of the name, and a path
-  past a walk limit.
+  (`N.cache.clear()`), a module a build step in any file of the repository
+  declares (`b.addModule("mylib", ...)`, `addImport`, or `.name = "mylib"`;
+  any module when a step names one by anything but a string literal) or
+  `@import("root")`, the build's root source file, two equally near
+  declarations of the name, and a path past a walk limit, also in a file the
+  walk limit cut off.
 
 A bare call such as `eql(...)` still binds to the local `eql`.
 

@@ -89,11 +89,17 @@ pub(crate) struct Facts {
     /// The types each function declaration's signature names, by the bytes
     /// of the declaration, in source order.
     pub(crate) signatures: Vec<(Range<usize>, Vec<TypeUse>)>,
-    /// The module names a build file declares: the name a build step gives
-    /// a module (`b.addModule("name", ...)`, `m.addImport("name", ...)`, or
-    /// `.name = "name"` in an initializer). Read in every file; only those of
-    /// a build file count.
+    /// The module names a build step gives a module (`b.addModule("name",
+    /// ...)`, `m.addImport("name", ...)`, or `.name = "name"` in an
+    /// initializer), read in every file, since a build file may call helpers
+    /// in others.
     pub(crate) modules: Vec<String>,
+    /// Whether such a step names a module by anything but a string literal,
+    /// so that any name may be declared.
+    pub(crate) any_module: bool,
+    /// Whether the walk limit cut off part of the file, so that declarations
+    /// may be missing.
+    pub(crate) cut: bool,
 }
 
 impl Facts {
@@ -362,6 +368,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
     let mut stack = vec![(root, 0..src.len(), 0u32)];
     while let Some((n, scope, depth)) = stack.pop() {
         if depth >= LIMIT {
+            facts.cut = true;
             continue;
         }
         match n.ty() {
@@ -374,12 +381,15 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                         facts.calls.insert(member.start(), path(callee, src));
                         if names_module(member, src) {
                             // The name is the first argument.
-                            facts.modules.extend(
-                                n.children()
-                                    .into_iter()
-                                    .find(|c| !matches!(c.ty(), b"field_expression" | b"("))
-                                    .and_then(|a| string(a, src)),
-                            );
+                            match n
+                                .children()
+                                .into_iter()
+                                .find(|c| !matches!(c.ty(), b"field_expression" | b"("))
+                                .and_then(|a| string(a, src))
+                            {
+                                Some(name) => facts.modules.push(name),
+                                None => facts.any_module = true,
+                            }
                         }
                     }
                 }
@@ -719,6 +729,9 @@ pub fn build(b: *B) void {
     _ = b.createModule(.{ .imports = &.{.{ .name = "three", .module = m }} });
     _ = m;
 }
+pub fn named(b: *B, name: []const u8) void {
+    _ = b.addModule(name, .{});
+}
 "#;
         let facts = read(src.as_bytes()).unwrap();
         let scope = |n: &str| facts.values[n].clone();
@@ -731,6 +744,18 @@ pub fn build(b: *B) void {
         assert!(!facts.values.contains_key("k"));
         assert!(!facts.values.contains_key("_"));
         assert_eq!(facts.modules, ["one", "two", "three"]);
+        // `addModule(name, ...)` may declare any name.
+        assert!(facts.any_module);
+        assert!(!facts.cut);
+        let plain = read(b"const x = struct {};\n").unwrap();
+        assert!(!plain.any_module && !plain.cut);
+        // Past the walk limit, declarations may be missing.
+        let deep = format!(
+            "{}{}",
+            "const S = struct {\n".repeat(3_000),
+            "};\n".repeat(3_000)
+        );
+        assert!(read(deep.as_bytes()).unwrap().cut);
     }
 
     #[test]
