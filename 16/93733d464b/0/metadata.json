@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "1693733d464b",
+  "session_id": "01a2b020-0440-7790-a798-316c6e2573e7",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T02:40:19.655968Z",
+  "branch": "codex/3632-rebuild",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs",
+    "rust/graph-core/src/edges/full_calls/variables.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/js_scopes/properties.rs"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "turn_id": "f41daa0ac377",
+  "previous_checkpoint_id": "0b2b02342ef7",
+  "checkpoint_transcript_start": 1096,
+  "transcript_lines_at_start": 1096,
+  "compact_transcript_start": 181,
+  "token_usage": {
+    "input_tokens": 10961,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 2190318,
+    "output_tokens": 3369,
+    "api_call_count": 13
+  },
+  "session_token_usage": {
+    "input_tokens": 179515,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 17294602,
+    "output_tokens": 31793,
+    "api_call_count": 159
+  },
+  "redaction": {
+    "replacements": 190,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 177,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "session_metrics": {
+    "turn_count": 1
+  }
+}
