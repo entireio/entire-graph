@@ -56,8 +56,9 @@ impl Calls<'_> {
     }
 
     // What `root` names at file byte `at` in `from`, by the order in the
-    // module doc; None when it is a value or a type that is ambiguous or
-    // unknown.
+    // module doc: a type, or a path (an alias, or a name no type has, which
+    // can be a namespace) that the chain's own resolution follows; None when
+    // it is a value or a type that is ambiguous or unknown.
     fn csharp_root(
         &self,
         idx: &Index<'_>,
@@ -204,6 +205,9 @@ impl Calls<'_> {
             .any(|s| path_of(&s.id) == Some(nested.as_str()))
             .then_some(Member::Type(nested));
         let last = path.rsplit_once('.').map_or(path, |(_, last)| last);
+        // A member never shares its type's name, so a symbol of that name is
+        // a constructor, which simple-name lookup does not find.
+        let own_name = last.strip_prefix('@').unwrap_or(last);
         for part in self
             .csharp_types(last)
             .filter(|s| path_of(&s.id) == Some(path))
@@ -217,6 +221,7 @@ impl Calls<'_> {
             // declaration to one part, so compare the container's path.
             let member = |m: &Symbol| {
                 m.name == name
+                    && name != own_name
                     && !is_type(m)
                     && (m.container_id == part.id || path_of(&m.container_id) == Some(path))
             };
@@ -952,5 +957,26 @@ mod tests {
         let edges = calls(&sources);
         assert_eq!(targets(&edges, "U.M"), ["Use.cs:Item.Ping"], "{edges:?}");
         assert_eq!(targets(&edges, "V.M"), ["Use.cs:Inner.Ping"], "{edges:?}");
+    }
+
+    #[test]
+    fn a_constructor_is_no_value() {
+        // A constructor carries its type's name but is no member a simple
+        // name finds, so `Outer` is still the type, from inside it and from
+        // a derived type.
+        let sources = [(
+            "Use.cs",
+            "public class Outer { public Outer() {} \
+             public class Inner { public static void Ping() {} } \
+             void M() { Outer.Inner.Ping(); } }\n\
+             public class D : Outer { public D() {} void M() { Outer.Inner.Ping(); } }",
+        )];
+        let edges = calls(&sources);
+        assert_eq!(
+            targets(&edges, "Outer.M"),
+            ["Use.cs:Inner.Ping"],
+            "{edges:?}"
+        );
+        assert_eq!(targets(&edges, "D.M"), ["Use.cs:Inner.Ping"], "{edges:?}");
     }
 }
