@@ -22,8 +22,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	toml "github.com/pelletier/go-toml/v2"
 )
 
 const manifest = "scripts/go-test-tiers.txt"
@@ -222,21 +220,6 @@ func selections(files map[string]string) (plan, error) {
 }
 
 func run() error {
-	// Let the tier guard inspect the real task definitions with the same
-	// TOML decoder as the CLI tests. Python 3.9 has no built-in TOML reader.
-	if len(os.Args) == 2 && os.Args[1] == "-tasks" {
-		raw, err := os.ReadFile("mise.toml")
-		if err != nil {
-			return err
-		}
-		var cfg struct {
-			Tasks map[string]any `toml:"tasks"`
-		}
-		if err := toml.Unmarshal(raw, &cfg); err != nil {
-			return err
-		}
-		return json.NewEncoder(os.Stdout).Encode(cfg.Tasks)
-	}
 	if len(os.Args) != 2 || os.Args[1] != "-plan" {
 		return fmt.Errorf("use scripts/go_test_tiers.py to select a tier")
 	}

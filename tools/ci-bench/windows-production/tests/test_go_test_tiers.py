@@ -44,7 +44,10 @@ class GoTestTiers(unittest.TestCase):
         return json.loads(result.stdout)
 
     def tasks(self):
-        return json.loads(subprocess.check_output([self.runner, "-tasks"], cwd=ROOT))
+        reader = Path(__file__).resolve().with_name("read_mise_tasks.go")
+        return json.loads(subprocess.check_output(
+            ["go", "run", str(reader)], cwd=ROOT, env=tiers.go_env(),
+        ))
 
     def test_local_gate_runs_only_the_local_tier_and_full_has_no_replay(self):
         tasks = self.tasks()
