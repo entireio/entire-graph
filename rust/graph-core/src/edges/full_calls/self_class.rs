@@ -6,7 +6,7 @@
 //! defines no hook and makes no metaprogramming call. Anything else binds
 //! nothing, as before.
 use super::*;
-use crate::syntax::ruby_scopes::{self, Fact, Facts, Owner, Written, HOOKS};
+use crate::syntax::ruby_scopes::{self, join, leaf, Fact, Facts, Owner, Written, HOOKS};
 
 /// Every fact about one class or module.
 #[derive(Default)]
@@ -87,18 +87,6 @@ pub(super) struct Classes<'a> {
 
 /// The classes every class inherits from, and the module they include.
 const ROOTS: &[&str] = &["Object", "BasicObject", "Kernel"];
-
-fn join(namespace: &str, name: &str) -> String {
-    if namespace.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{namespace}::{name}")
-    }
-}
-
-fn leaf(path: &str) -> &str {
-    path.rsplit("::").next().unwrap_or(path)
-}
 
 impl<'a> Classes<'a> {
     /// Reads one file's facts. A file that cannot be parsed in time may
@@ -667,12 +655,28 @@ end
                 "block_def",
                 "  [1].each do\n    def self.limit\n      2\n    end\n  end",
             ),
+            (
+                "conditional_def",
+                "  if false\n    def self.limit\n      2\n    end\n  end",
+            ),
+            (
+                "conditional_singleton",
+                "  unless true\n    class << self\n      def limit\n        2\n      end\n    end\n  end",
+            ),
+            (
+                "modifier_def",
+                "  (def self.limit\n    2\n  end) if false",
+            ),
         ] {
             assert!(!binds(&other(body)), "{name}");
         }
         assert!(!binds(&(other("") + "def Other.limit\n  2\nend\n")));
         assert!(!binds(
             &(other("") + "class << Other\n  def limit\n    2\n  end\nend\n")
+        ));
+        assert!(!binds(
+            &(other("")
+                + "if false\n  class Other\n    def self.limit\n      2\n    end\n  end\nend\n")
         ));
         // On a superclass of the walk too.
         assert!(!binds(

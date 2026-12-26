@@ -154,11 +154,11 @@ fn text(node: Node, src: &[u8]) -> String {
     String::from_utf8_lossy(node.text(src)).into_owned()
 }
 
-fn leaf(path: &str) -> &str {
+pub(crate) fn leaf(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
-fn join(namespace: &str, name: &str) -> String {
+pub(crate) fn join(namespace: &str, name: &str) -> String {
     if namespace.is_empty() {
         name.to_owned()
     } else {
@@ -364,7 +364,9 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                     (None, Some([cref, ..])) if !compact => Some(join(cref, &spelling)),
                     _ => None,
                 };
-                let Some(path) = path else {
+                // A path of more segments than this is unplaced, so its
+                // prefixes are never all stored.
+                let Some(path) = path.filter(|p| p.matches("::").count() < 64) else {
                     out.unplaced.push(leaf(&spelling).to_owned());
                     inner = At {
                         owner: None,
@@ -399,10 +401,16 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                     chain.extend(outer.iter().cloned());
                     Rc::new(chain)
                 });
+                // A declaration that may not run keeps none of its
+                // definitions plain.
                 inner = At {
                     owner: Some(Rc::new(Owner::Path(path))),
                     class: !module,
-                    role: Role::Body,
+                    role: if at.role == Role::Body {
+                        Role::Body
+                    } else {
+                        Role::Block
+                    },
                     nest,
                     assigned: false,
                 };
@@ -595,11 +603,29 @@ pub(crate) fn facts(file: &File, budget: Option<&(u64, String)>) -> Result<Facts
                 n.ty(),
                 b"left_assignment_list" | b"destructured_left_assignment" | b"rest_assignment"
             );
+        // Only a declaration's body, a call and its arguments keep a
+        // definition plain: one inside a conditional, a loop or `begin` may
+        // not run, or may run after a later one.
+        let opaque = !matches!(
+            n.ty(),
+            b"program"
+                | b"class"
+                | b"module"
+                | b"singleton_class"
+                | b"body_statement"
+                | b"call"
+                | b"argument_list"
+        );
         // Reversed, so the stack visits the tree in source order.
         for child in n.children().into_iter().rev() {
             let mut scope = At {
                 assigned: targets,
                 ..inner.clone()
+            };
+            scope.role = match scope.role {
+                Role::Body if opaque => Role::Block,
+                Role::Singleton(true) if opaque => Role::Singleton(false),
+                role => role,
             };
             if rebound == Some((child.start(), child.end())) {
                 scope.owner = None;
@@ -797,5 +823,15 @@ mod tests {
             "{}",
             found.len()
         );
+    }
+
+    #[test]
+    fn a_declaration_path_of_many_segments_is_unplaced() {
+        let path = format!("{}A", "A::".repeat(64));
+        let found = parsed(&format!("class {path}\n  def self.x; end\nend\n"));
+        assert_eq!(found.unplaced, ["A"]);
+        assert!(found.namespaces.is_empty() && found.facts.is_empty());
+        let nested = "module A\n".repeat(70) + &"end\n".repeat(70);
+        assert_eq!(parsed(&nested).namespaces.len(), 64);
     }
 }
