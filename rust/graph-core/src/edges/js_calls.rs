@@ -168,7 +168,11 @@ impl Calls<'_> {
         let Some((path, name)) = full.rsplit_once('.') else {
             return;
         };
-        let Some(scan) = self.js.get(self.source.path.as_str()) else {
+        let Some(scan) = self
+            .js
+            .get(self.source.path.as_str())
+            .filter(|scan| scan.scope_ready())
+        else {
             return;
         };
         let id = from.map_or(&self.source.id, |s| &s.id);

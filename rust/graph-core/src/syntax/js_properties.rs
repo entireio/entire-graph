@@ -52,6 +52,8 @@ pub(crate) struct LocalBinding {
 #[derive(Default)]
 pub(crate) struct LocalBindings {
     entries: HashMap<String, Vec<LocalBinding>>,
+    nested: Vec<std::ops::Range<usize>>,
+    tdz: Vec<(String, std::ops::Range<usize>, usize)>,
 }
 
 impl LocalBindings {
@@ -83,11 +85,14 @@ impl LocalBindings {
         &mut self,
         name: &str,
         scope: std::ops::Range<usize>,
+        decl_start: usize,
         initialized: usize,
         binding: LocalBinding,
     ) {
         let ready = initialized.max(scope.start).min(scope.end);
         if scope.start < ready {
+            self.tdz
+                .push((name.to_owned(), scope.start..ready, decl_start));
             self.push(
                 name,
                 LocalBinding {
@@ -102,6 +107,29 @@ impl LocalBindings {
             let mut visible = binding;
             visible.range = ready..scope.end;
             self.push(name, visible);
+        }
+    }
+
+    /// Nested functions written before a declaration still close over the
+    /// initialized binding. Direct calls in the pre-init span stay untyped.
+    fn reveal_nested_tdz(&mut self) {
+        let nested = self.nested.clone();
+        let tdz = self.tdz.clone();
+        for (name, hole, decl_start) in tdz {
+            let Some(ready) = self.entries.get(&name).and_then(|list| {
+                list.iter()
+                    .find(|binding| binding.range.start == hole.end)
+                    .cloned()
+            }) else {
+                continue;
+            };
+            for range in &nested {
+                if range.start >= hole.start && range.end <= decl_start {
+                    let mut visible = ready.clone();
+                    visible.range = range.clone();
+                    self.push(&name, visible);
+                }
+            }
         }
     }
 
@@ -370,6 +398,14 @@ fn extract_type_node(src: &[u8], node: Node) -> Option<String> {
             b"union_type" => {
                 for child in current.children().into_iter().rev() {
                     stack.push((child, depth + 1));
+                }
+            }
+            b"predefined_type" => {
+                // `any`/`unknown` make the whole annotation unknown. Nullable
+                // members such as `null` stay discarded so `Repo | null`
+                // still names `Repo`.
+                if matches!(text(src, current), "any" | "unknown") {
+                    return None;
                 }
             }
             _ => {}
@@ -1388,6 +1424,7 @@ fn walk_bindings_node(
             let static_method = has_keyword(src, node, b"static");
             let class_method = parent.is_some_and(|p| p.ty() == b"class_body");
             let body_range = node.start()..node.end();
+            out.nested.push(body_range.clone());
             record_callable_params(src, node, body_range.clone(), returns, false, out);
             next_ctx.block = body_range.clone();
             next_ctx.function = body_range;
@@ -1416,6 +1453,7 @@ fn walk_bindings_node(
                 }
             }
             let body_range = node.start()..node.end();
+            out.nested.push(body_range.clone());
             record_callable_params(src, node, body_range.clone(), returns, false, out);
             next_ctx.block = body_range.clone();
             next_ctx.function = body_range;
@@ -1425,6 +1463,7 @@ fn walk_bindings_node(
         }
         b"function_expression" | b"generator_function" => {
             let body_range = node.start()..node.end();
+            out.nested.push(body_range.clone());
             let skip_first = is_dynamic_import_then_callback(src, parent, grandparent);
             record_callable_params(src, node, body_range.clone(), returns, skip_first, out);
             next_ctx.block = body_range.clone();
@@ -1435,6 +1474,7 @@ fn walk_bindings_node(
         }
         b"arrow_function" => {
             let body_range = node.start()..node.end();
+            out.nested.push(body_range.clone());
             let skip_first = is_dynamic_import_then_callback(src, parent, grandparent);
             record_callable_params(src, node, body_range.clone(), returns, skip_first, out);
             next_ctx.block = body_range.clone();
@@ -1507,6 +1547,7 @@ fn walk_bindings_node(
                                     out.push_after_init(
                                         name,
                                         scope.clone(),
+                                        child.start(),
                                         child.end(),
                                         LocalBinding {
                                             range: scope.clone(),
@@ -1524,6 +1565,7 @@ fn walk_bindings_node(
                                         out.push_after_init(
                                             name,
                                             scope.clone(),
+                                            child.start(),
                                             child.end(),
                                             LocalBinding {
                                                 range: scope.clone(),
@@ -1557,6 +1599,7 @@ fn walk_bindings_node(
                         out.push_after_init(
                             name,
                             scope.clone(),
+                            child.start(),
                             child.end(),
                             LocalBinding {
                                 range: scope.clone(),
@@ -1765,5 +1808,6 @@ pub(crate) fn extract_bindings(
     };
     let mut out = LocalBindings::default();
     walk_bindings(&file.content, root, None, None, 0, &ctx, returns, &mut out);
+    out.reveal_nested_tdz();
     Some(out)
 }

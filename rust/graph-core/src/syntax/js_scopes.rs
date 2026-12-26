@@ -448,6 +448,9 @@ pub(crate) struct Scan {
     locals: std::cell::RefCell<
         Option<Option<std::sync::Arc<crate::syntax::js_properties::LocalBindings>>>,
     >,
+    /// True only after a successful scope walk. A placeholder Scan inserted so
+    /// locals can attach later must not be treated as "no shadows".
+    scope_ready: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1443,6 +1446,10 @@ impl Scan {
         }
     }
 
+    pub(crate) fn scope_ready(&self) -> bool {
+        self.scope_ready
+    }
+
     pub(crate) fn shadows_receiver(&self, name: &str, at: usize) -> bool {
         self.shadows
             .get(name)
@@ -2154,6 +2161,7 @@ impl Scan {
         );
         let mut result = Self {
             requires,
+            scope_ready: true,
             ..Default::default()
         };
         let ScopeRequest {

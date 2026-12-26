@@ -2351,3 +2351,234 @@ function labelFromAssignedFactory() {
         "assigned factory receiver missing: {edges:?}"
     );
 }
+
+#[test]
+fn any_or_unknown_union_member_invalidates_property_receiver() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class AnyUnion {
+    repo: any | Repo;
+    save() {
+        this.repo.save();
+    }
+}
+class UnknownUnion {
+    repo: unknown | Repo;
+    save() {
+        this.repo.save();
+    }
+}
+class Nullable {
+    repo: Repo | null;
+    save() {
+        this.repo.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "AnyUnion.save", &[]);
+    assert_calls(&calls, "UnknownUnion.save", &[]);
+    assert_calls(&calls, "Nullable.save", &["Repo.save"]);
+}
+
+#[test]
+fn inherited_js_property_uses_declaring_file_imports() {
+    let sources = [
+        (
+            "repo.js",
+            r#"
+export class Repo {
+    save() {}
+}
+"#,
+        ),
+        (
+            "feature/decoy.js",
+            r#"
+export class Repo {
+    save() {}
+}
+"#,
+        ),
+        (
+            "feature/base.js",
+            r#"
+import { Repo } from '../repo.js';
+
+export class Base {
+    constructor() {
+        this.repo = new Repo();
+    }
+}
+"#,
+        ),
+        (
+            "feature/sub.js",
+            r#"
+import { Base } from './base.js';
+
+export class Sub extends Base {
+    go() {
+        this.repo.save();
+    }
+}
+"#,
+        ),
+    ];
+    let files = sources
+        .iter()
+        .map(|&(path, text)| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: infer_language(path).into(),
+            content: text.into(),
+            ..Default::default()
+        })
+        .collect();
+    let mut inv = Inventory {
+        files,
+        full: true,
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut targets = BTreeSet::new();
+    crate::edges::resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" && r.from_id.contains("Sub.go") {
+            targets.insert(r.to_id);
+        }
+    });
+    assert!(
+        targets
+            .iter()
+            .any(|id| id.contains("repo.js") && id.contains("Repo.save")),
+        "inherited JS property missed the imported Repo.save: {targets:?}"
+    );
+    assert!(
+        targets.iter().all(|id| !id.contains("decoy.js")),
+        "inherited JS property bound the nearer decoy Repo: {targets:?}"
+    );
+}
+
+#[test]
+fn this_self_property_binds_declared_type() {
+    let js = calls_full(&[(
+        "svc.js",
+        r#"
+class Repo {
+    save() {}
+}
+class Svc {
+    self = new Repo();
+    save() {}
+    run() {
+        this.self.save();
+        this.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&js, "Svc.run", &["Repo.save", "Svc.save"]);
+    let ts = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class Svc {
+    self = new Repo();
+    save() {}
+    run() {
+        this.self.save();
+        this.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&ts, "Svc.run", &["Repo.save", "Svc.save"]);
+}
+
+#[test]
+fn nested_closure_before_declaration_keeps_receiver_type() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+function run() {
+    const go = () => repo.save();
+    const repo = new Repo();
+    go();
+}
+function setup() {
+    const go = function () {
+        repo.save();
+    };
+    const repo = new Repo();
+    go();
+}
+function before() {
+    repo.save();
+    const repo = new Repo();
+}
+"#,
+    )]);
+    assert_calls(&calls, "run", &["Repo.save"]);
+    assert_calls(&calls, "setup", &["Repo.save"]);
+    assert_calls(&calls, "before", &[]);
+}
+
+#[test]
+fn timed_out_scope_scan_does_not_resolve_shadowed_singleton() {
+    let mut user = String::from(
+        "import { client } from './api';\nfunction run() { const client = { hit() {} }; client.hit(); }\n",
+    );
+    user.push_str(&"const pad = 1;\n".repeat(4000));
+    let files = vec![
+        File {
+            id: "file:worker.js".into(),
+            path: "worker.js".into(),
+            language: "JavaScript".into(),
+            content: "export class Worker { hit(){} }".into(),
+            ..Default::default()
+        },
+        File {
+            id: "file:api.js".into(),
+            path: "api.js".into(),
+            language: "JavaScript".into(),
+            content: "import {Worker} from './worker';\nexport const client = new Worker();".into(),
+            ..Default::default()
+        },
+        File {
+            id: "file:use.js".into(),
+            path: "use.js".into(),
+            language: "JavaScript".into(),
+            content: user.into(),
+            ..Default::default()
+        },
+    ];
+    let mut inv = Inventory {
+        files,
+        full: true,
+        scope_timeout: Some((1, "1µs".into())),
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    let mut targets = BTreeSet::new();
+    crate::edges::resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" && r.from_id.contains("run") {
+            targets.insert(r.to_id);
+        }
+    });
+    assert!(
+        targets
+            .iter()
+            .all(|id| !id.contains("Worker.hit") && !id.contains("worker.js")),
+        "timed-out scope scan resolved a shadowed singleton: {targets:?}"
+    );
+}

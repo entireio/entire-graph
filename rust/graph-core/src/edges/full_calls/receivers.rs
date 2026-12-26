@@ -443,6 +443,28 @@ impl<'a> Calls<'a> {
         (choice, candidates)
     }
 
+    fn js_imported_property_owner(
+        &self,
+        declaring: &Symbol,
+        ty: &str,
+        binding: &imports::Binding<'_>,
+    ) -> Option<&'a Symbol> {
+        if binding.module || binding.js_namespace {
+            return None;
+        }
+        let member = binding
+            .member
+            .as_deref()
+            .or(binding.js_authored_member.as_deref())
+            .unwrap_or(ty);
+        let mut candidates = self
+            .named(hierarchy::last_segment(member))
+            .filter(|s| is_type(s) && binding.matches_call(&declaring.file_path, &s.file_path));
+        match (candidates.next(), candidates.next()) {
+            (Some(only), None) => Some(only),
+            _ => None,
+        }
+    }
     fn js_property_owner(
         &self,
         idx: &Index<'_>,
@@ -450,14 +472,23 @@ impl<'a> Calls<'a> {
         ty: &str,
         method: Option<&str>,
     ) -> Option<&'a Symbol> {
-        if declaring.language == "JavaScript" && declaring.file_path == self.source.path {
-            if let Some(binding) = self.bindings.get(ty.split('.').next().unwrap()) {
-                let member = binding.member.as_deref().unwrap_or(ty);
-                let mut candidates = self.named(hierarchy::last_segment(member)).filter(|s| {
-                    is_type(s) && binding.matches_call(&declaring.file_path, &s.file_path)
-                });
-                if let (Some(only), None) = (candidates.next(), candidates.next()) {
-                    return Some(only);
+        // The property type belongs to the declaring class, which may live in
+        // another file from the call. Resolve it through that file's imports.
+        if declaring.language == "JavaScript" {
+            let root = ty.split('.').next().unwrap();
+            if declaring.file_path == self.source.path {
+                if let Some(binding) = self.bindings.get(root) {
+                    if let Some(owner) = self.js_imported_property_owner(declaring, ty, binding) {
+                        return Some(owner);
+                    }
+                }
+            } else if let Some(source) = self.modules.file(&declaring.file_path) {
+                let foreign = self.foreign_js_imports(source);
+                if let Some(owned) = foreign.get(root) {
+                    let binding = owned.as_binding();
+                    if let Some(owner) = self.js_imported_property_owner(declaring, ty, &binding) {
+                        return Some(owner);
+                    }
                 }
             }
         }
@@ -1580,15 +1611,6 @@ impl<'a> Calls<'a> {
                     0.88,
                     "base call resolved to the declared parent type",
                 )
-            } else if matches!(name, "this" | "self") {
-                if from.container_id.is_empty() {
-                    continue;
-                }
-                (
-                    &from.container_id,
-                    0.9,
-                    "method call on this/self resolved to the enclosing type",
-                )
             } else if js_like && is_this_dotted(call) {
                 if from.container_id.is_empty() {
                     continue;
@@ -1622,6 +1644,15 @@ impl<'a> Calls<'a> {
                     &owner.id,
                     0.8,
                     "method call resolved via typed property receiver",
+                )
+            } else if matches!(name, "this" | "self") {
+                if from.container_id.is_empty() {
+                    continue;
+                }
+                (
+                    &from.container_id,
+                    0.9,
+                    "method call on this/self resolved to the enclosing type",
                 )
             } else if js_like
                 && self.js_binding_active(from, js_bindings_ref, &callable_range, name)

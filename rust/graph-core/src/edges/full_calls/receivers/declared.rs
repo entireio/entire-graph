@@ -783,7 +783,11 @@ impl<'a> Calls<'a> {
                 }
             }
             "JavaScript" | "TypeScript" if block.contains("this") || block.contains("new") => {
-                if let Some(scan) = self.js.get(self.source.path.as_str()) {
+                if let Some(scan) = self
+                    .js
+                    .get(self.source.path.as_str())
+                    .filter(|scan| scan.scope_ready())
+                {
                     let class = from.qualified_name.rsplit_once('.').map(|(class, _)| class);
                     let start = offset;
                     let end = start + block.len();
@@ -860,10 +864,9 @@ impl<'a> Calls<'a> {
                     };
                     let at = from.source_start_byte + c.get(1).unwrap().start();
                     if ty.is_empty()
-                        || self
-                            .js
-                            .get(self.source.path.as_str())
-                            .is_none_or(|scan| scan.shadows_receiver(&c[1], at))
+                        || self.js.get(self.source.path.as_str()).is_none_or(|scan| {
+                            !scan.scope_ready() || scan.shadows_receiver(&c[1], at)
+                        })
                     {
                         continue;
                     }
