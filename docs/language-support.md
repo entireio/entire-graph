@@ -435,8 +435,8 @@ An autoload singleton resolves to its script: `GameState.save()` binds to
 calling script declares as `GameState="*res://game_state.gd"`, with the path
 relative to that project file. Each project file applies to its own subtree.
 Only enabled entries (`*`) are global names. A scene entry, a missing script,
-a local, parameter or member of the same name, or a class that code can name
-the same way gives no edge. Editing `project.godot` re-resolves the scripts.
+a local or parameter of the same name, a member the calling class declares or
+inherits, or a class that code can name the same way gives no edge. Editing `project.godot` re-resolves the scripts.
 Godot scene files are outside this parser's scope.
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource

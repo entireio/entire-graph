@@ -121,4 +121,4 @@ PARAM_TYPE GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:script
 USES_TYPE GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
 USES_TYPE GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
 USES_TYPE GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/boss.gd:class:Boss name_only 0.75 module/symbol
-records sha256 fb9f0b96bd5faa764175ff105ba3c134280473e28e62be64ad6b9e8835e52a68
+records sha256 4f0be2343ebbcb082ab13978225e929a8c32c049e43733a9315b25f129e3dc3c

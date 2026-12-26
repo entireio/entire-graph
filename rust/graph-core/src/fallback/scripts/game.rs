@@ -196,9 +196,10 @@ fn connections(
     locals: &[Local<'_>],
 ) {
     for c in re!(r"(?:^|[^\w.$%@])((?:\w+\s*\.\s*){0,2})connect\s*\(").captures_iter(masked) {
-        let Some((args, _)) = c.get(0).and_then(|m| arguments(masked, m.end())) else {
+        let Some((args, close)) = c.get(0).and_then(|m| arguments(masked, m.end())) else {
             continue;
         };
+        let start = c.get(1).map_or(close, |m| m.start());
         let chain: Vec<_> = c[1]
             .split('.')
             .map(str::trim)
@@ -213,8 +214,12 @@ fn connections(
                     [receiver] => Some(*receiver),
                     _ => continue,
                 };
+                // A literal third argument names a method of the target
+                // object, which must be the caller itself.
                 let target = match args.as_slice() {
-                    [_, object, name, ..] if object.1.trim() == "self" => literal(raw, *name),
+                    [_, object, name, ..] if literal(raw, *name).is_some() => {
+                        literal(raw, *name).filter(|_| object.1.trim() == "self")
+                    }
                     [_, callable, ..] => handler(raw, masked, *callable, locals),
                     _ => None,
                 };
@@ -259,6 +264,11 @@ fn connections(
             class: class.map(str::to_owned),
             signal: signal.to_owned(),
             handler: handler.to_owned(),
+            text: raw
+                .get(start..close + 1)
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
         });
     }
 }

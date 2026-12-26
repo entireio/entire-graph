@@ -95,6 +95,8 @@ struct Connection {
     class: Option<String>,
     signal: String,
     handler: String,
+    // The connecting call as written, for evidence.
+    text: String,
 }
 
 #[derive(Default)]
@@ -367,6 +369,8 @@ struct ScriptClasses<'a, 'm> {
     signals: &'m HashMap<&'a str, Vec<&'a Symbol>>,
     // Autoload singletons by project file, then by name.
     projects: &'m HashMap<&'a str, HashMap<String, String>>,
+    // Class members by file and qualified name, which hide global names.
+    members: &'m HashSet<(&'a str, String)>,
 }
 
 impl<'a> ScriptClasses<'a, '_> {
@@ -449,16 +453,42 @@ impl<'a> ScriptClasses<'a, '_> {
     // project gives none. A class that GDScript code could name the same
     // way, a member of the calling class or an alias hides the singleton.
     fn autoload(&self, name: &str, scan: &Scan, from: &str, scope: &str) -> Option<&'a Symbol> {
-        if name.is_empty() || name.contains('.') || matches!(name, "self" | "super") {
+        if self.projects.is_empty()
+            || name.is_empty()
+            || name.contains('.')
+            || matches!(name, "self" | "super")
+        {
             return None;
         }
         let mut outer = Some(scope).filter(|s| !s.is_empty());
         while let Some(prefix) = outer {
             let member = format!("{prefix}.{name}");
-            if scan.members.contains(&member) || scan.aliases.contains_key(&member) {
+            if self.members.contains(&(from, member.clone())) || scan.aliases.contains_key(&member)
+            {
                 return None;
             }
             outer = prefix.rsplit_once('.').map(|p| p.0);
+        }
+        // A member the calling class inherits hides the name too.
+        let mut class = self.files.get(from).and_then(|f| {
+            f.symbols
+                .iter()
+                .find(|s| s.kind == "class" && s.qualified_name == scope)
+        });
+        let mut seen = HashSet::new();
+        while let Some(c) = class.filter(|c| seen.insert(c.id.as_str())) {
+            let path = c.file_path.as_str();
+            if self
+                .members
+                .contains(&(path, format!("{}.{name}", c.qualified_name)))
+            {
+                return None;
+            }
+            let outer = c.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            class = self
+                .parents
+                .get(&(path, c.qualified_name.as_str()))
+                .and_then(|parent| self.class(parent, path, outer));
         }
         let classes = self.index.get(&("GDScript", name.to_owned()));
         if classes.is_some_and(|options| {
@@ -519,6 +549,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut gd_parents = HashMap::<(&str, &str), String>::new();
     let mut gd_named = HashSet::new();
     let mut gd_signals = HashMap::<&str, Vec<&Symbol>>::new();
+    let mut gd_members = HashSet::new();
     for file in scripts() {
         if file.language == "GDScript" {
             let path = file.path.as_str();
@@ -534,6 +565,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
             if parsed.class_name {
                 gd_named.insert(path);
+            }
+            for member in &parsed.members {
+                gd_members.insert((path, member.clone()));
             }
             for s in file.symbols.iter().filter(|s| s.kind == "signal") {
                 gd_signals.entry(s.name.as_str()).or_default().push(s);
@@ -599,6 +633,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         named: &gd_named,
         signals: &gd_signals,
         projects: &gd_projects,
+        members: &gd_members,
     };
     for file in scripts() {
         let lang = file.language.as_str();
@@ -850,7 +885,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     &file.path,
                     c.line,
                     c.line,
-                    &format!("{}.connect", c.signal),
+                    &c.text,
                 )],
                 ..Default::default()
             });
@@ -1497,6 +1532,7 @@ func _ready(enemy: Enemy, untyped, name_var):
     own.connect(Callable(self, "on_callable"))
     connect(&"own", self, "on_old")
     enemy.connect("died", on_two)
+    enemy.connect("died", hud, "on_died")
     untyped.died.connect(on_died)
     own.connect(func(): pass)
     own.connect(Callable(self, name_var))
@@ -1518,6 +1554,8 @@ func on_died():
 func on_callable():
     pass
 func on_old():
+    pass
+func hud():
     pass
 "#;
         let listen = |handler: &str, signal: &str| (format!("Main.{handler}"), signal.to_owned());
@@ -1587,6 +1625,12 @@ func on_changed():
             ),
             ("sub/state.gd", "func save():\n    pass\n"),
             ("sub/deep/user.gd", "func go():\n    GameState.save()\n"),
+            // A member inherited from the parent script hides the singleton.
+            ("base.gd", "extends Node\n@onready var GameState = null\n"),
+            (
+                "heir.gd",
+                "extends \"res://base.gd\"\nfunc go():\n    GameState.save()\n",
+            ),
         ];
         assert_eq!(
             gd_calls(&sources),
