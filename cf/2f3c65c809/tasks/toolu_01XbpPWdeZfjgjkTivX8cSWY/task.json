@@ -1,0 +1,33 @@
+{
+  "tool_use_id": "toolu_01XbpPWdeZfjgjkTivX8cSWY",
+  "agent_id": "a79d9958bbd8ee7f2",
+  "subagent_type": "general-purpose",
+  "task_description": "Cold check trail 3636 diff",
+  "files": [
+    "AGENTS.md",
+    "changelog.d/fixed/3636-relation-filter-validation.md",
+    "docs/commands.md",
+    "docs/snapshot-format.md",
+    "internal/cli/argnorm.go",
+    "internal/cli/exitcodes_test.go",
+    "internal/cli/help.go",
+    "internal/cli/lookup_snapshot.go",
+    "internal/cli/neighbors.go",
+    "internal/cli/relation_diff.go",
+    "internal/cli/relation_filter.go",
+    "internal/cli/relation_filter_test.go",
+    "internal/cli/root.go",
+    "internal/cli/snapshot_query.go",
+    "internal/cli/symbol_path.go",
+    "internal/sem/provider.go"
+  ],
+  "token_usage": {
+    "input_tokens": 82,
+    "cache_creation_tokens": 95528,
+    "cache_read_tokens": 2864804,
+    "output_tokens": 15398,
+    "api_call_count": 41
+  },
+  "started_at": "2026-12-25T19:03:37.423366-08:00",
+  "completed_at": "2026-12-25T19:03:37.423838-08:00"
+}
