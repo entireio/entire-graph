@@ -222,6 +222,7 @@ impl<'a> Resolver<'_, 'a> {
         // Fixed arity takes precedence, first with widening alone, then
         // with boxing or unboxing. Only the last phase expands varargs.
         // Unknown arguments cannot break a tie between signatures.
+        let mut uncertain = Vec::new();
         for phase in [Phase::Strict, Phase::Loose, Phase::Variable] {
             let mut applicable = Vec::new();
             for (method, spread, params) in &mut signatures {
@@ -229,16 +230,26 @@ impl<'a> Resolver<'_, 'a> {
                     if !*spread {
                         continue;
                     }
+                    // Compare one more element for specificity, even when
+                    // the fixed prefix consumed every supplied argument.
                     let array = params.pop()?;
-                    params.resize(count, array.strip_suffix("[]")?.to_owned());
+                    params.resize(count + 1, array.strip_suffix("[]")?.to_owned());
+                } else if params.len() != count {
+                    continue;
                 }
-                if params.len() == count
-                    && types
-                        .iter()
-                        .zip(params.iter())
-                        .all(|(ty, p)| ty.as_deref().is_none_or(|ty| self.applicable(ty, p, phase)))
-                {
-                    applicable.push((*method, params.as_slice()));
+                let mut conversion = Conversion::Proven;
+                for (ty, param) in types.iter().zip(params.iter()) {
+                    if let Some(ty) = ty {
+                        conversion = conversion.min(self.applicable(ty, param, phase));
+                        if conversion == Conversion::Impossible {
+                            break;
+                        }
+                    }
+                }
+                match conversion {
+                    Conversion::Proven => applicable.push((*method, params.as_slice())),
+                    Conversion::Unknown => uncertain.push(*method),
+                    Conversion::Impossible => {}
                 }
             }
             if applicable.is_empty() {
@@ -250,8 +261,12 @@ impl<'a> Resolver<'_, 'a> {
                         || params
                             .iter()
                             .zip(alt.iter())
-                            .zip(&types)
-                            .all(|((a, b), ty)| a == b || ty.is_some() && self.assignable(a, b))
+                            .enumerate()
+                            .all(|(i, (a, b))| {
+                                a == b
+                                    || types.get(i).is_none_or(Option::is_some)
+                                        && self.assignable(a, b) == Conversion::Proven
+                            })
                 })
             });
             let (target, _) = best.next()?;
@@ -260,34 +275,97 @@ impl<'a> Resolver<'_, 'a> {
                 used_factory,
             });
         }
-        None
+        // An external hierarchy or an unbounded type parameter can leave
+        // one declaration possible by elimination. Never use an unknown
+        // relationship as proof that one overload is more specific.
+        let &target = uncertain.first()?;
+        uncertain
+            .iter()
+            .all(|m| m.id == target.id)
+            .then_some(Selection {
+                target,
+                used_factory,
+            })
     }
 
-    fn applicable(&self, actual: &str, formal: &str, phase: Phase) -> bool {
-        self.assignable(actual, formal)
-            || phase != Phase::Strict
-                && (boxed(actual).is_some_and(|ty| self.assignable(ty, formal))
-                    || unboxed(actual).is_some_and(|ty| self.assignable(ty, formal)))
+    fn applicable(&self, actual: &str, formal: &str, phase: Phase) -> Conversion {
+        let direct = self.assignable(actual, formal);
+        if phase == Phase::Strict || direct == Conversion::Proven {
+            return direct;
+        }
+        boxed(actual)
+            .or_else(|| unboxed(actual))
+            .map_or(direct, |ty| direct.max(self.assignable(ty, formal)))
     }
 
     // Specificity compares the formal types without boxing, even when
     // argument conversion required a loose invocation.
-    fn assignable(&self, actual: &str, formal: &str) -> bool {
-        if actual == formal {
-            return true;
+    fn assignable(&self, mut actual: &str, mut formal: &str) -> Conversion {
+        // Reference arrays are covariant one dimension at a time. Primitive
+        // components require identity, including inside nested arrays.
+        while let (Some(a), Some(b)) = (actual.strip_suffix("[]"), formal.strip_suffix("[]")) {
+            if boxed(a).is_some() || boxed(b).is_some() {
+                return Conversion::from(a == b);
+            }
+            (actual, formal) = (a, b);
         }
-        match actual {
+        if actual == formal {
+            return Conversion::Proven;
+        }
+        if actual.is_empty() || formal.is_empty() {
+            return Conversion::Unknown;
+        }
+        if actual.ends_with("[]") {
+            return Conversion::from(matches!(
+                formal,
+                "java.lang.Object" | "java.lang.Cloneable" | "java.io.Serializable"
+            ));
+        }
+        if formal.ends_with("[]") {
+            return Conversion::Impossible;
+        }
+        Conversion::from(match actual {
             "byte" => matches!(formal, "short" | "int" | "long" | "float" | "double"),
             "short" | "char" => matches!(formal, "int" | "long" | "float" | "double"),
             "int" => matches!(formal, "long" | "float" | "double"),
             "long" => matches!(formal, "float" | "double"),
             "float" => formal == "double",
-            "boolean" | "double" | "" => false,
-            _ => {
-                formal == "java.lang.Object"
-                    || platform_supertype(actual, formal)
-                    || self.idx.extends(actual, formal)
+            "boolean" | "double" => false,
+            _ if formal == "java.lang.Object" || platform_supertype(actual, formal) => true,
+            _ if boxed(formal).is_some()
+                || actual == "java.lang.Object"
+                || formal == "java.lang.String"
+                || unboxed(formal).is_some() =>
+            {
+                false
             }
+            _ if self.idx.extends(actual, formal) => true,
+            _ if self.idx.declared.java.owners.contains_key(formal)
+                && (actual.starts_with("java.")
+                    || self.idx.declared.java.owners.contains_key(actual)) =>
+            {
+                false
+            }
+            _ => return Conversion::Unknown,
+        })
+    }
+}
+
+// The weakest argument determines applicability. For a loose invocation
+// either a direct or a boxed conversion suffices.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Conversion {
+    Impossible,
+    Unknown,
+    Proven,
+}
+
+impl From<bool> for Conversion {
+    fn from(allowed: bool) -> Self {
+        if allowed {
+            Self::Proven
+        } else {
+            Self::Impossible
         }
     }
 }
@@ -328,6 +406,10 @@ fn java_lang(name: &str) -> Option<&'static str> {
         .map(|&(_, class)| class)
         .chain([
             "java.lang.String",
+            "java.lang.StringBuilder",
+            "java.lang.Cloneable",
+            "java.lang.Exception",
+            "java.lang.Throwable",
             "java.lang.Object",
             "java.lang.Number",
             "java.lang.CharSequence",
@@ -342,17 +424,35 @@ fn java_lang(name: &str) -> Option<&'static str> {
 fn platform_supertype(actual: &str, formal: &str) -> bool {
     match formal {
         "java.lang.Number" => unboxed(actual).is_some_and(|ty| !matches!(ty, "char" | "boolean")),
-        "java.lang.CharSequence" => actual == "java.lang.String",
-        "java.lang.Comparable" => actual == "java.lang.String" || unboxed(actual).is_some(),
-        "java.io.Serializable" => {
-            matches!(actual, "java.lang.String" | "java.lang.Number")
-                || unboxed(actual).is_some()
-                || actual.ends_with("[]")
+        "java.lang.CharSequence" => {
+            matches!(actual, "java.lang.String" | "java.lang.StringBuilder")
         }
-        "java.util.Collection" => matches!(actual, "java.util.List" | "java.util.Set"),
+        "java.lang.Comparable" => {
+            matches!(actual, "java.lang.String" | "java.lang.StringBuilder")
+                || unboxed(actual).is_some()
+        }
+        "java.lang.Exception" => actual == "java.io.IOException",
+        "java.lang.Throwable" => matches!(actual, "java.io.IOException" | "java.lang.Exception"),
+        "java.io.Serializable" => {
+            matches!(
+                actual,
+                "java.lang.String"
+                    | "java.lang.StringBuilder"
+                    | "java.lang.Number"
+                    | "java.io.IOException"
+                    | "java.lang.Exception"
+                    | "java.lang.Throwable"
+                    | "java.util.ArrayList"
+            ) || unboxed(actual).is_some()
+        }
+        "java.lang.Cloneable" | "java.util.List" => actual == "java.util.ArrayList",
+        "java.util.Collection" => matches!(
+            actual,
+            "java.util.ArrayList" | "java.util.List" | "java.util.Set"
+        ),
         "java.lang.Iterable" => matches!(
             actual,
-            "java.util.Collection" | "java.util.List" | "java.util.Set"
+            "java.util.ArrayList" | "java.util.Collection" | "java.util.List" | "java.util.Set"
         ),
         _ => false,
     }

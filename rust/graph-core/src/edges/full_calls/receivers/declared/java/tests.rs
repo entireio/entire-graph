@@ -1135,6 +1135,130 @@ class Client {
 }
 
 #[test]
+fn java_receivers_compare_varargs_even_when_the_tail_is_empty() {
+    check(
+        &[(
+            "Messages.java",
+            r#"
+class Channel {
+    void send(Object... xs) {}
+    void send(String... xs) {}
+    void log(int tag, String... xs) {}
+    void log(int tag, Object... xs) {}
+    void post(String... xs) {}
+    void post() {}
+    void tie(String... xs) {}
+    void tie(Integer... xs) {}
+}
+class Messages {
+    void empty(Channel[] all) { for (Channel c : all) c.send(); }
+    void prefix(Channel[] all) { for (Channel c : all) c.log(7); }
+    void fixed(Channel c) { c.post(); }
+    void spread(Channel c) { c.send("a", "b"); }
+    void ambiguous(Channel c) { c.tie(); }
+}
+"#,
+        )],
+        &[
+            "Messages.empty -> Messages.java:Channel.send | void send(String... xs)",
+            "Messages.prefix -> Messages.java:Channel.log | void log(int tag, String... xs)",
+            "Messages.fixed -> Messages.java:Channel.post | void post()",
+            "Messages.spread -> Messages.java:Channel.send | void send(String... xs)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_compare_array_components_without_numeric_conversions() {
+    check(
+        &[(
+            "Arrays.java",
+            r#"
+class Base {}
+class Child extends Base {}
+class Sink {
+    void send(Object x) {}
+    void send(Object[] xs) {}
+    void take(Object[] xs) {}
+    void take(Base... xs) {}
+    void copy(long[] xs) {}
+    void copy(Object x) {}
+    void store(Object x) {}
+    void store(Cloneable x) {}
+}
+class Arrays {
+    void words(Sink[] all, String[] xs) { for (Sink s : all) s.send(xs); }
+    void numbers(Sink s, int[] xs) { s.send(xs); }
+    void nested(Sink s, int[][] xs) { s.send(xs); }
+    void child(Sink s, Child[] xs) { s.take(xs); }
+    void primitive(Sink s, int[] xs) { s.copy(xs); }
+    void marker(Sink s, int[] xs) { s.store(xs); }
+}
+"#,
+        )],
+        &[
+            "Arrays.words -> Arrays.java:Sink.send | void send(Object[] xs)",
+            "Arrays.numbers -> Arrays.java:Sink.send | void send(Object x)",
+            "Arrays.nested -> Arrays.java:Sink.send | void send(Object[] xs)",
+            "Arrays.child -> Arrays.java:Sink.take | void take(Base... xs)",
+            "Arrays.primitive -> Arrays.java:Sink.copy | void copy(Object x)",
+            "Arrays.marker -> Arrays.java:Sink.store | void store(Cloneable x)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_keep_unproven_reference_conversions_distinct_from_mismatches() {
+    check(
+        &[(
+            "Routes.java",
+            r#"
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.FileInputStream;
+import java.util.ArrayList;
+import java.util.List;
+class Local {}
+class Router {
+    void handle(String s) {}
+    void handle(Exception e) {}
+    void list(List<String> xs) {}
+    void list(Object x) {}
+    void label(CharSequence s) {}
+    void label(Integer n) {}
+    <T> void save(T value) {}
+    void save(String s) {}
+    void read(InputStream in) {}
+    void read(String s) {}
+    void local(Local x) {}
+    void local(int x) {}
+    void choose(Left x) {}
+    void choose(Right x) {}
+}
+class Routes {
+    void error(Router r, IOException e) { r.handle(e); }
+    void items(Router r, ArrayList<String> xs) { r.list(xs); }
+    void text(Router r, StringBuilder b) { r.label(b); }
+    void generic(Router r, Long n) { r.save(n); }
+    void exact(Router r, String s) { r.save(s); }
+    void stream(Router r, FileInputStream in) { r.read(in); }
+    void impossible(Router r) { r.local("text"); }
+    void unresolved(Router r, External x) { r.choose(x); }
+}
+"#,
+        )],
+        &[
+            "Routes.error -> Routes.java:Router.handle | void handle(Exception e)",
+            "Routes.items -> Routes.java:Router.list | void list(List<String> xs)",
+            "Routes.text -> Routes.java:Router.label | void label(CharSequence s)",
+            "Routes.generic -> Routes.java:Router.save | <T> void save(T value)",
+            "Routes.exact -> Routes.java:Router.save | void save(String s)",
+            "Routes.stream -> Routes.java:Router.read | void read(InputStream in)",
+        ],
+    );
+}
+
+#[test]
 fn java_receivers_require_a_match_on_every_exit_to_the_next_statement() {
     check(
         &[(
