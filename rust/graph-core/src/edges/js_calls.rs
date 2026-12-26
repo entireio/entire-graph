@@ -14,19 +14,45 @@ fn has_const(file: &File) -> bool {
     file.content.windows(5).any(|w| w == b"const")
 }
 
-// A function or class declared at the top level of its file: the values
-// a call, a construction or an extends clause can name through an alias.
-fn top_level_values<'a>(file: &'a File, name: &str) -> Option<&'a Symbol> {
-    let mut found: Vec<_> = file
+// The function or class a top-level declaration of `file` binds to `name`,
+// as its module facts record it: a function or class declaration of that
+// name, or a variable of that name initialised by one. A symbol whose
+// name comes from anything else, such as a base class, never counts.
+fn top_level_values<'a>(
+    aliases: &Aliases<'_, 'a>,
+    file: &'a File,
+    name: &str,
+) -> Option<&'a Symbol> {
+    let ranges = aliases.with(&file.path, |facts| {
+        let ranges = facts.values.get(name)?;
+        ranges
+            .iter()
+            .all(|r| facts.declaration_at(name, r.start) == Some(&facts.program))
+            .then(|| ranges.clone())
+    })?;
+    let candidates: Vec<_> = file
         .symbols
         .iter()
         .filter(|s| {
-            s.name == name
-                && s.container_id.is_empty()
-                && !s.local
-                && matches!(s.kind.as_str(), "function" | "class")
+            s.container_id.is_empty() && !s.local && matches!(s.kind.as_str(), "function" | "class")
         })
         .collect();
+    // The outermost such symbol of each declared value.
+    let mut found: Vec<&Symbol> = Vec::new();
+    for r in &ranges {
+        let overlaps = |s: &Symbol| s.source_start_byte < r.end && r.start < s.source_end_byte;
+        for s in candidates.iter().copied().filter(|s| overlaps(s)) {
+            let inner = candidates.iter().any(|o| {
+                o.id != s.id
+                    && overlaps(o)
+                    && o.source_start_byte <= s.source_start_byte
+                    && s.source_end_byte <= o.source_end_byte
+            });
+            if !inner && !found.iter().any(|f| f.id == s.id) {
+                found.push(s);
+            }
+        }
+    }
     if found.len() > 1 {
         // An overloaded function has bodyless signatures and one body.
         found.retain(|s| !s.bodyless);
@@ -196,7 +222,8 @@ impl<'a> Aliases<'_, 'a> {
                 let exports = self.with(modules.path(target), |facts| {
                     Some((
                         facts.type_exports.contains(&current),
-                        facts.type_exports.contains("*"),
+                        // A type-only star hides nothing a value star exports.
+                        facts.type_exports.contains("*") && !facts.value_star,
                     ))
                 });
                 let Some((typed, typed_star)) = exports else {
@@ -217,7 +244,8 @@ impl<'a> Aliases<'_, 'a> {
                     None => {
                         // The module exports a binding of its own, renamed
                         // or under its own name, which may be an import
-                        // again; else only a type-only star can export it.
+                        // again; else only a type-only star, with no value
+                        // star beside it, can export it.
                         if let Some(origin) = modules.local_export(target, &current) {
                             name = origin.to_owned();
                         } else if self
@@ -331,7 +359,7 @@ impl<'a> Imported<'a> {
         let mut values = self
             .files
             .iter()
-            .filter_map(|f| top_level_values(f, &self.local));
+            .filter_map(|f| top_level_values(aliases, f, &self.local));
         if let Some(to) = values.next() {
             return values
                 .all(|other| other.id == to.id)
@@ -383,7 +411,7 @@ fn chain<'a>(
         if public.as_ref().is_some_and(|p| !alias.exported.contains(p)) {
             return None;
         }
-        if let Some(to) = top_level_values(file, &alias.target) {
+        if let Some(to) = top_level_values(aliases, file, &alias.target) {
             return Some(to);
         }
         if aliases.alias(&file.path, &alias.target).is_some() {
@@ -1737,6 +1765,153 @@ mod tests {
                 "EXTENDS abs.ts:Top[class] -> base.ts:BaseStore[class] name_only 0.85",
             ]
         );
+    }
+
+    #[test]
+    fn an_alias_target_is_found_by_declaration_not_by_symbol_name() {
+        // The inventory names an anonymous class expression after its base,
+        // so a symbol `BaseStore` stands in the alias's file. Only a
+        // declaration binding the name counts: the alias follows the import.
+        let alias = "import { BaseStore } from \"./base\";\n\
+            export const Store = BaseStore;\n\
+            export const Mixed = class extends BaseStore {};\n";
+        let user = "import { Store } from \"./alias\";\n\
+            export function make() { return new Store(); }\n\
+            export class Child extends Store {}\n";
+        let same = "import { BaseStore } from \"./base\";\n\
+            const Same = BaseStore;\n\
+            export const Other = class extends BaseStore {};\n\
+            export function mk() { return new Same(); }\n";
+        let files = [
+            ("base.ts", BASE),
+            ("alias.ts", alias),
+            ("use.ts", user),
+            ("same.ts", same),
+        ];
+        let kinds = ["CALLS", "CONSTRUCTS", "EXTENDS", "INHERITS"];
+        let rows = typed(&files, &kinds);
+        assert_eq!(
+            leaving(&rows, "use.ts"),
+            [
+                "CONSTRUCTS use.ts:make[function] -> base.ts:BaseStore[class] import_resolved 0.86",
+                "EXTENDS use.ts:Child[class] -> base.ts:BaseStore[class] name_only 0.85",
+                "INHERITS use.ts:Child[class] -> base.ts:BaseStore[class] name_only 0.85",
+            ]
+        );
+        assert_eq!(
+            leaving(&rows, "same.ts"),
+            ["CONSTRUCTS same.ts:mk[function] -> base.ts:BaseStore[class] import_resolved 0.86"]
+        );
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.contains("-> alias.ts:") || r.contains("-> same.ts:")),
+            "{rows:#?}"
+        );
+    }
+
+    #[test]
+    fn a_named_class_expression_binds_only_its_variable() {
+        // `A` binds the class; its own name `B` binds inside it only, and
+        // its base `C` stays the imported class.
+        let named = "import { C } from \"./c\";\n\
+            const A = class B extends C {};\n\
+            const ToA = A;\n\
+            const ToB = B;\n\
+            const ToC = C;\n\
+            export function na() { return new ToA(); }\n\
+            export function nb() { return new ToB(); }\n\
+            export function nc() { return new ToC(); }\n";
+        let files = [("c.ts", "export class C {}\n"), ("named.ts", named)];
+        for full in [true, false] {
+            let rows = typed_in(&files, &["CALLS", "CONSTRUCTS"], full);
+            assert_eq!(
+                leaving(&rows, "named.ts"),
+                [
+                    "CONSTRUCTS named.ts:na[function] -> named.ts:B[class] exact 0.9",
+                    "CONSTRUCTS named.ts:nc[function] -> c.ts:C[class] import_resolved 0.86",
+                ],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_member_named_like_the_target_is_no_declaration() {
+        // An object-literal method and a class field share the target's
+        // name; neither is a top-level declaration of it.
+        let members = "import { Target } from \"./target\";\n\
+            const o = { Target() { return 1; }, Lone() { return 3; } };\n\
+            class Holder { Target = () => 2; Lone = () => 4; }\n\
+            const T = Target;\n\
+            const L = Lone;\n\
+            export function mt() { return T(); }\n\
+            export function ml() { return L(); }\n\
+            export { o, Holder };\n";
+        let files = [
+            ("target.ts", "export function Target() { return 0; }\n"),
+            ("members.ts", members),
+        ];
+        for full in [true, false] {
+            let rows = typed_in(&files, &["CALLS", "CONSTRUCTS"], full);
+            assert_eq!(
+                leaving(&rows, "members.ts"),
+                ["CALLS members.ts:mt[function] -> target.ts:Target[function] import_resolved 0.86"],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_type_only_star_hides_no_value_star() {
+        // A type-only star contributes no value; the value comes from the
+        // value star in either order. Two value stars supplying the name
+        // decide nothing, and a type-only star alone supplies no value.
+        let types = "export interface Shape { kind: string }\n";
+        let alias2 = "import { baseRun } from \"./base\";\nexport const run = baseRun;\n";
+        let user = "import { run } from \"./typed_first\";\n\
+            import { run as run2 } from \"./value_first\";\n\
+            import { run as run3 } from \"./plain\";\n\
+            import { run as run4 } from \"./two\";\n\
+            import { run as run5 } from \"./types_only\";\n\
+            export function u1(): void { run(); }\n\
+            export function u2(): void { run2(); }\n\
+            export function u3(): void { run3(); }\n\
+            export function u4(): void { run4(); }\n\
+            export function u5(): void { run5(); }\n";
+        let files = [
+            ("base.ts", BASE),
+            ("alias.ts", ALIAS),
+            ("alias2.ts", alias2),
+            ("types.ts", types),
+            (
+                "typed_first.ts",
+                "export type * from \"./types\";\nexport * from \"./alias\";\n",
+            ),
+            (
+                "value_first.ts",
+                "export * from \"./alias\";\nexport type * from \"./types\";\n",
+            ),
+            ("plain.ts", "export * from \"./alias\";\n"),
+            (
+                "two.ts",
+                "export * from \"./alias\";\nexport * from \"./alias2\";\n",
+            ),
+            ("types_only.ts", "export type * from \"./alias\";\n"),
+            ("use.ts", user),
+        ];
+        for full in [true, false] {
+            let rows = typed_in(&files, &["CALLS", "CONSTRUCTS"], full);
+            assert_eq!(
+                leaving(&rows, "use.ts"),
+                [
+                    "CALLS use.ts:u1[function] -> base.ts:baseRun[function] import_resolved 0.86",
+                    "CALLS use.ts:u2[function] -> base.ts:baseRun[function] import_resolved 0.86",
+                    "CALLS use.ts:u3[function] -> base.ts:baseRun[function] import_resolved 0.86",
+                ],
+                "full={full}"
+            );
+        }
     }
 
     #[test]

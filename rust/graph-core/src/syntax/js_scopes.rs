@@ -434,6 +434,14 @@ pub(crate) struct ModuleFacts {
     /// Public names a type-only export clause gives, with or without a
     /// source module, and `*` for `export type * from`.
     pub type_exports: HashSet<String>,
+    /// Each name a top-level function, class or variable declaration
+    /// binds, with the byte range of the value it declares: the function
+    /// or class declaration, or a variable's class, function or arrow
+    /// function initialiser. A class expression binds only the variable.
+    pub values: HashMap<String, Vec<std::ops::Range<usize>>>,
+    /// Whether an `export * from` statement re-exports another module's
+    /// values; `export type * from` does not.
+    pub value_star: bool,
 }
 
 #[derive(Clone)]
@@ -506,6 +514,11 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
                 }
                 continue;
             }
+            if matches!(children.as_slice(), [export, star, ..]
+                if export.ty() == b"export" && star.ty() == b"*")
+            {
+                facts.value_star = true;
+            }
             for item in clauses().filter(|item| type_only(*item)) {
                 if let Some(local) = item.field(b"name") {
                     let public = item.field(b"alias").unwrap_or(local);
@@ -530,6 +543,7 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
             }
             continue;
         };
+        declared_values(decl, src, &mut facts.values);
         if decl.ty() != b"lexical_declaration"
             || decl.field(b"kind").is_none_or(|k| k.text(src) != b"const")
         {
@@ -578,6 +592,53 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
             (local.to_owned(), from)
         })
         .collect();
+}
+
+/// The names a top-level declaration binds to a function or class, with
+/// the byte range of that value. A variable binds only a class, function
+/// or arrow function initialiser; the name of a named class or function
+/// expression binds inside itself only.
+fn declared_values(
+    decl: Node,
+    src: &[u8],
+    values: &mut HashMap<String, Vec<std::ops::Range<usize>>>,
+) {
+    let mut bind = |name: Node, value: Node| {
+        values
+            .entry(text(src, name).to_owned())
+            .or_default()
+            .push(value.start()..value.end());
+    };
+    match decl.ty() {
+        b"function_declaration"
+        | b"generator_function_declaration"
+        | b"function_signature"
+        | b"class_declaration"
+        | b"abstract_class_declaration" => {
+            if let Some(name) = decl.field(b"name") {
+                bind(name, decl);
+            }
+        }
+        b"lexical_declaration" | b"variable_declaration" => {
+            for item in decl.children() {
+                if let (Some(name), Some(value)) = (item.field(b"name"), item.field(b"value")) {
+                    if name.ty() == b"identifier"
+                        && matches!(
+                            value.ty(),
+                            b"class"
+                                | b"function_expression"
+                                | b"function"
+                                | b"generator_function"
+                                | b"arrow_function"
+                        )
+                    {
+                        bind(name, value);
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// The local names a type-only import statement or specifier binds.
