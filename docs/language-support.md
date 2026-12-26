@@ -203,9 +203,17 @@ its reopenings:
   `define_method`, `class_eval`, `send` with a computed name, or
   `class_attribute :limit`.
 
-A module from outside the repository, such as `include Comparable`, leaves the
-call unbound. A class-body macro the repository does not define, such as
-`has_many` or `validates`, is taken to define no class method.
+The repository's superclasses above the defining class, reopenings of
+`Object`, `BasicObject` and `Kernel`, and top-level code must not define
+`class` or a hook either. A module from outside the repository, such as
+`include Comparable`, leaves the call unbound.
+
+Stated limits: a class-body macro the repository does not define, such as
+`has_many` or `validates`, is taken to define no class method; a superclass
+outside the repository above the defining class is not checked; a change made
+through a variable that holds the class, or by a method that evaluates the
+calling block with another `self`, is not seen; and a subclass that redefines
+the class method is not followed.
 
 ## Overrides and interface calls
 

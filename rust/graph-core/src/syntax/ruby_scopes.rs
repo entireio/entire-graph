@@ -322,10 +322,12 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
         out.unplaced.dedup();
         return out;
     }
+    // Top-level code runs on `Object`: a `def` or `include` there gives
+    // every class a method or an ancestor.
     let top = At {
-        owner: None,
+        owner: Some(Rc::new(Owner::Path("Object".into()))),
         class: false,
-        role: Role::Other,
+        role: Role::Body,
         nest: Some(Rc::new(Vec::new())),
         assigned: false,
     };

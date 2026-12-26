@@ -83,6 +83,9 @@ pub(super) struct Classes<'a> {
     calls: HashMap<&'a str, Vec<(String, String)>>,
 }
 
+/// The classes every class inherits from, and the module they include.
+const ROOTS: &[&str] = &["Object", "BasicObject", "Kernel"];
+
 fn join(namespace: &str, name: &str) -> String {
     if namespace.is_empty() {
         name.to_owned()
@@ -241,10 +244,49 @@ impl<'a> Classes<'a> {
                     && !u.odd.contains(name)
                     && !u.singletons.iter().any(hook)
                     && !(module && u.methods.iter().chain(&u.singletons).any(defined))
-                    && u.mixins.iter().all(|m| match self.unit_path(m) {
-                        Some(p) => !seen.insert(p.to_owned()) || self.allowed(p, name, true, seen),
-                        None => false,
-                    })
+                    && self.plain_mixins(u, name, seen)
+            })
+    }
+
+    fn plain_mixins(&self, unit: &Unit<'_>, name: &str, seen: &mut HashSet<String>) -> bool {
+        unit.mixins.iter().all(|m| match self.unit_path(m) {
+            Some(p) => !seen.insert(p.to_owned()) || self.allowed(p, name, true, seen),
+            None => false,
+        })
+    }
+
+    /// Whether the repository's superclasses above the class that defines
+    /// `<name>` keep to the allow-list too, so that none redefines `class`
+    /// or hooks the subclass. The check ends at a superclass outside the
+    /// repository.
+    fn above_allows(&self, unit: &Unit<'_>, name: &str) -> bool {
+        let mut next = self.superclass(unit);
+        for _ in 0..32 {
+            let Some(path) = next.filter(|p| !ROOTS.contains(p)) else {
+                return true;
+            };
+            if !self.allowed(path, name, false, &mut HashSet::new()) {
+                return false;
+            }
+            next = self.superclass(&self.units[path]);
+        }
+        false
+    }
+
+    /// Whether the repository leaves the classes every class inherits from
+    /// alone: no reopening of `Object`, `BasicObject` or `Kernel`, nor
+    /// top-level code, defines `class` or a hook or mixes in a module that
+    /// is not plain.
+    fn roots_allow(&self, name: &str) -> bool {
+        let defined = |m: &String| m == "class" || HOOKS.contains(&m.as_str());
+        ROOTS
+            .iter()
+            .flat_map(|root| [self.units.get(*root), self.by_name.get(*root)])
+            .flatten()
+            .all(|u| {
+                !u.named.contains("class")
+                    && !u.methods.iter().chain(&u.singletons).any(defined)
+                    && self.plain_mixins(u, name, &mut HashSet::new())
             })
     }
 
@@ -292,6 +334,8 @@ impl<'a> Classes<'a> {
                 // load order, and so the winner, is unknown.
                 if defs.iter().any(|s| s.file_path != first.file_path)
                     || self.macro_may_define(&walked)
+                    || !self.above_allows(unit, name)
+                    || !self.roots_allow(name)
                 {
                     return None;
                 }
@@ -608,6 +652,32 @@ end
         // On a superclass of the walk too.
         assert!(!binds(
             &(sub("") + "class Base\n  def class\n    Target\n  end\nend\n")
+        ));
+    }
+
+    #[test]
+    fn ancestors_above_the_definition_and_the_root_classes_count_too() {
+        let base = "class Base\n  def class\n    Target\n  end\nend\n";
+        let code = other("").replacen("class Other\n", "class Other < Base\n", 1);
+        assert!(!binds(&(base.to_owned() + &code)));
+        let hook = "class Base\n  def self.inherited(sub)\n    sub.singleton_class.prepend(Wrap)\n  end\nend\n";
+        assert!(!binds(&(hook.to_owned() + &code)));
+        assert!(binds(
+            &("class Base\n  def other\n  end\nend\n".to_owned() + &code)
+        ));
+        // A superclass outside the repository above the definition is the
+        // stated limit.
+        assert!(binds(&code.replacen("< Base", "< External", 1)));
+        for root in [
+            "class Object\n  def class\n    Target\n  end\nend\n",
+            "module Kernel\n  def singleton_method_added(n)\n  end\nend\n",
+            "def class\n  Target\nend\n",
+            "include External\n",
+        ] {
+            assert!(!binds(&(root.to_owned() + &other(""))), "{root}");
+        }
+        assert!(binds(
+            &("puts 1\ndef helper\nend\n".to_owned() + &other(""))
         ));
     }
 
