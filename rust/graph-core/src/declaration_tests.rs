@@ -145,6 +145,22 @@ fn nominal_bases_match_java_control() {
 }
 
 #[test]
+fn python_module_constant_declarations() {
+    for (source, expected) in [
+        ("X = 1", "variable:X"),
+        ("X: int = 1", "variable:X"),
+        ("X: int", ""),
+        ("X = f()", ""),
+        ("A, B = 1, 2", ""),
+        ("Mixed_Name = 1", ""),
+        ("class C:\n    X = 1", "class:C"),
+        ("def f():\n    X = 1", "function:f"),
+    ] {
+        declarations("Python", "mod.py", source, expected);
+    }
+}
+
+#[test]
 fn python_evaluated_class_expressions_exclude_method_bodies() {
     let inv = fixture("Python", "worker.py", "from helpers import decorate\ndef register(cls): pass\ndef build(): pass\ndef meta(): pass\ndef inside(): pass\n@register\n@decorate()\nclass Worker:\n    x: meta() = build()\n    def run(self):\n        return inside()\n");
     assert_eq!(

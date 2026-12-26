@@ -2,6 +2,8 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -51,6 +53,30 @@ func TestWarnPrefixPaintsOnlyUnderColor(t *testing.T) {
 	if got := warnPrefix(&out, "warning:"); got != "warning:" {
 		t.Fatalf("pipe prefix must stay plain, got %q", got)
 	}
+
+	// Forced color bypasses device detection. Run's cancellation wrapper
+	// must preserve the automatic choice for the underlying character device.
+	t.Setenv("TERM", "xterm")
+	device, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	wrapped := contextChunkWriterFor(t.Context(), device)
+	if got, want := warnPrefix(wrapped, "warning:"), warnPrefix(device, "warning:"); got != want {
+		t.Fatalf("cancellation wrapper changed the warning prefix from %q to %q", want, got)
+	}
+	child, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	nested := contextChunkWriterFor(child, wrapped)
+	if got, want := warnPrefix(nested, "warning:"), warnPrefix(device, "warning:"); got != want {
+		t.Fatalf("nested cancellation wrappers changed the warning prefix from %q to %q", want, got)
+	}
+	t.Setenv("NO_COLOR", "1")
+	if got := warnPrefix(nested, "warning:"); got != "warning:" {
+		t.Fatalf("nested warning ignored NO_COLOR: %q", got)
+	}
+	t.Setenv("NO_COLOR", "")
 
 	t.Setenv("ENTIRE_GRAPH_FORCE_COLOR", "1")
 	if got := warnPrefix(&out, "warning:"); got != "\x1b[33mwarning:\x1b[0m" {

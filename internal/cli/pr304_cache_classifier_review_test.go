@@ -157,7 +157,7 @@ func review304CacheCollect(t *testing.T, file transcriptFile, salt string, docum
 	cache.loadFrom(bytes.NewReader(compressed.Bytes()), statsCacheMaxBytes)
 	collector := newStatsCollector()
 	collector.cache = cache
-	summary, ok := collector.summarise(file)
+	summary, ok := collector.summarise(t.Context(), file)
 	if !ok || summary.Malformed != 0 {
 		t.Fatalf("collector failed synthetic input: ok=%v malformed=%d", ok, summary.Malformed)
 	}

@@ -21,6 +21,7 @@ mod groovy;
 mod hcl;
 mod js_parameters;
 pub(crate) mod kotlin_members;
+pub(crate) mod ocaml_modules;
 mod parameters;
 mod reparse;
 pub(crate) mod secrets;
@@ -49,6 +50,7 @@ pub(crate) mod ruby_scopes;
 pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
+pub(crate) mod rust_receivers;
 mod secondary;
 pub(crate) mod solidity;
 mod sql;
@@ -437,7 +439,12 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
         entity.fingerprint = hash(&normalize(&entity.signature));
     } else if row.flags & ELEMENT == 0 {
         let block = String::from_utf8_lossy(n.text(src));
-        entity.signature = n.signature(src);
+        // An assignment value can contain credentials. Only publish the name.
+        entity.signature = if n.ty() == b"assignment" && row.kind == Kind::Variable {
+            entity.name.clone()
+        } else {
+            n.signature(src)
+        };
         entity.body_hash = hash(&normalize(&block));
         entity.fingerprint = if row.flags & METHOD_FIELD != 0 {
             hash(&normalize(&entity.signature))

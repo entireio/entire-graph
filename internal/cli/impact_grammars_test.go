@@ -77,3 +77,48 @@ func TestImpactBindingsAgreeAcrossJavaScriptGrammars(t *testing.T) {
 		})
 	}
 }
+
+// TestImpactListsCallersThroughAConstAlias runs impact on a function that
+// every caller reaches only through a top-level `const` alias: exported
+// directly, through an export clause, as a default export and in a chain,
+// in the same file and through an import.
+func TestImpactListsCallersThroughAConstAlias(t *testing.T) {
+	t.Parallel()
+	repo := filepath.Join(t.TempDir(), "repo")
+	write(t, repo, "base.ts", "export function baseRun(): number {\n  return 1;\n}\n")
+	write(t, repo, "alias.ts", "import { baseRun } from \"./base\";\n"+
+		"export const run = baseRun;\n"+
+		"const runLocal = baseRun;\nexport { runLocal };\n"+
+		"const runTwice = run;\nexport default runTwice;\n"+
+		"export function sameFile(): void {\n  run();\n}\n")
+	write(t, repo, "use.ts", "import runTwice, { run, runLocal } from \"./alias\";\n"+
+		"export function callRun(): void {\n  run();\n}\n"+
+		"export function callLocal(): void {\n  runLocal();\n}\n"+
+		"export function callChain(): void {\n  runTwice();\n}\n")
+	git(t, repo, "init", "-q")
+	git(t, repo, "config", "user.name", "Fixture Test")
+	git(t, repo, "config", "user.email", "fixture@example.invalid")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-qm", "fixture")
+	var out bytes.Buffer
+	err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}, Version: "impact-test", Stdout: &out},
+		[]string{"impact", "--symbol", "baseRun", "--file", "base.ts", "--format", "json", "--no-cache"})
+	var got impactResponse
+	if err != nil || json.Unmarshal(out.Bytes(), &got) != nil || got.Focus == nil {
+		t.Fatalf("impact: %v\n%s", err, out.String())
+	}
+	var callers []string
+	for _, entry := range got.Callers.Entries {
+		callers = append(callers, entry.Endpoint.QualifiedName)
+	}
+	sort.Strings(callers)
+	want := []string{"callChain", "callLocal", "callRun", "sameFile"}
+	if len(callers) != len(want) {
+		t.Fatalf("callers %v, want %v", callers, want)
+	}
+	for i := range want {
+		if callers[i] != want[i] {
+			t.Fatalf("callers %v, want %v", callers, want)
+		}
+	}
+}

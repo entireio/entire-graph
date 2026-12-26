@@ -95,7 +95,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
 		ledger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
 		// A filesystem fallback cannot establish Git's complete include set.
 		gitListed := false
-		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, &wt, len(options.IncludeFiles) > 0, ledger,
+		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, &wt, len(options.IncludeFiles) > 0, ledger, nil,
 			func(ctx context.Context, repo string) ([]string, error) {
 				paths, err := gitutil.ListWorktreeFiles(ctx, repo)
 				gitListed = err == nil
@@ -380,7 +380,7 @@ func (c *blobComparison) stable() bool {
 // checked out on this platform, including as a plain file when
 // core.symlinks=false.
 func worktreeLinksMatch(ctx context.Context, repo, tree string) bool {
-	_, links, err := gitutil.ListTreeFiles(ctx, repo, tree)
+	_, links, err := gitutil.ListTreeFiles(ctx, repo, tree, nil)
 	if err != nil {
 		return false
 	}

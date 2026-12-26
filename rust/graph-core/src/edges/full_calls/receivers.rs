@@ -345,6 +345,34 @@ impl<'a> Calls<'a> {
                 name,
             )))
             .filter(|s| is_type(s));
+        if source.language == "Python" && source.path == self.source.path {
+            let (root, attribute) = name
+                .split_once('.')
+                .map_or((name, None), |(m, ty)| (m, Some(ty)));
+            if let Some((spec, member)) = self
+                .bindings
+                .get(root)
+                .and_then(|b| b.python_member(root, attribute))
+            {
+                // Leave direct imports to the existing receiver paths.
+                // A re-export may name a class absent from the candidates.
+                if let Some((path, original)) =
+                    self.modules.python_origin(&source.path, spec, member)
+                {
+                    let mut classes = self.named(original).filter(|s| {
+                        s.kind == "class"
+                            && s.file_path == path
+                            && !s.local
+                            && s.container_id.is_empty()
+                    });
+                    let choice = match (classes.next(), classes.next()) {
+                        (Some(class), None) => type_imports::Choice::Bound(class),
+                        _ => type_imports::Choice::Blocked,
+                    };
+                    return (choice, candidates);
+                }
+            }
+        }
         let choice = self.type_imports.choose(
             source,
             Some(from),
@@ -1174,7 +1202,11 @@ impl<'a> Calls<'a> {
                         Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
                             .filter(|(_, source)| matches!(source, Source::Property)),
                         open => open
-                            .and_then(|pos| vars.shadow_at(name, pos))
+                            .and_then(|pos| {
+                                let own = from.language == "Rust"
+                                    && declared::pointer_method(call.method);
+                                vars.shadow_call(name, pos, own)
+                            })
                             .or_else(|| variable(name, call.arg_open)),
                     })
             {
@@ -1447,7 +1479,7 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, &vars, emit);
+        self.chains(idx, from, &stripped, offset, &vars, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -1591,7 +1623,35 @@ impl<'a> Calls<'a> {
                 );
             } else if !found {
                 for module in &binding.raw {
-                    external(from, module, call.method, &call.detail(), &mut |edge| {
+                    let class;
+                    let (module, method) = if python
+                        && self.modules.resolve(&from.file_path, module).is_some()
+                    {
+                        if binding.module {
+                            let Some(target) =
+                                self.modules
+                                    .python_external(&from.file_path, module, call.method)
+                            else {
+                                continue;
+                            };
+                            target
+                        } else {
+                            let Some((spec, member)) = binding.python_member(call.receiver, None)
+                            else {
+                                continue;
+                            };
+                            let Some((upstream, original)) =
+                                self.modules.python_external(&from.file_path, spec, member)
+                            else {
+                                continue;
+                            };
+                            class = format!("{upstream}.{original}");
+                            (class.as_str(), call.method)
+                        }
+                    } else {
+                        (module.as_str(), call.method)
+                    };
+                    external(from, module, method, &call.detail(), &mut |edge| {
                         send(call, edge, emit)
                     })
                 }
@@ -1665,6 +1725,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         vars: &Variables,
         emit: &mut dyn FnMut(Relation),
     ) {
@@ -1710,6 +1771,14 @@ impl<'a> Calls<'a> {
                 }
                 patterns
             });
+        // A Rust macro's or attribute's tokens start after a `!` or `#`:
+        // a chain before the first one is outside every token tree, and
+        // the unread guard below is not consulted for it.
+        let first_tree = if from.language == "Rust" {
+            block.find(['!', '#'])
+        } else {
+            None
+        };
         let mut seen = HashSet::new();
         for &(depth, ctor, new, ref pattern) in PATTERNS.iter() {
             if new && !block.contains("new") {
@@ -1719,6 +1788,22 @@ impl<'a> Calls<'a> {
                 if from.language == "JavaScript"
                     && !new
                     && selector_prefix(&block[..c.get(1).unwrap().start()])
+                {
+                    continue;
+                }
+                // The syntax tree resolves a Rust call on a literal or an
+                // associated call's result whose type it decides, Known or
+                // Outside; a call it cannot decide, and the later hops of a
+                // longer chain, stay here. Tokens a macro does not evaluate
+                // hold no call.
+                if from.language == "Rust"
+                    && (depth == 0
+                        && c.get(2)
+                            .is_some_and(|m| self.rust_chain_at(idx, offset + m.start()))
+                        || [c.get(0), c.get(depth + 2)].into_iter().flatten().any(|m| {
+                            first_tree.is_some_and(|t| t < m.start())
+                                && self.rust_unread_at(offset + m.start())
+                        }))
                 {
                     continue;
                 }
