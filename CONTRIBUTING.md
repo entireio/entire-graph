@@ -60,8 +60,9 @@ covers its comment script locally).
 
 The `merge-base compare` workflow builds your pull request's merge base and
 head and fails when a symbol or relation the merge base records on the fixture
-corpus is gone at the head, unless you list it with a reason in
-`tools/mergebasecompare/intended-removals.txt`. Run it before pushing with
+corpus is gone at the head, unless you list it with a reason in a new file
+of your own under `tools/mergebasecompare/intended-removals/`. Run it before
+pushing with
 `mise run compare:merge-base` (see `tools/mergebasecompare/README.md`).
 
 ## Changes that need more than code

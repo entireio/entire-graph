@@ -39,6 +39,8 @@ struct CallSites {
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
+    pub(crate) stars: Vec<(usize, String)>,
+    pub(crate) all: Option<Vec<String>>,
     // Owner and absolute opening parenthesis identify a selector even
     // when the same name is rebound between two calls in one function.
     imported_receivers: HashMap<String, HashMap<usize, usize>>,
@@ -63,7 +65,7 @@ pub(crate) struct Scopes {
 #[derive(Default)]
 pub(crate) struct ModuleImports {
     /// Module text and either None for `*` or (original, local) pairs.
-    pub(crate) imports: Vec<(String, Option<Vec<(String, String)>>)>,
+    pub(crate) imports: Vec<(String, Option<Vec<(String, String)>>, usize)>,
     /// The names a module-level `__all__` lists, when every assignment to
     /// it is a literal list or tuple of strings.
     pub(crate) all: Option<Vec<String>>,
@@ -87,10 +89,62 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
         source.as_bytes(),
         super::Language::Python,
     );
-    let src = source.as_bytes();
+    Some(module_imports(
+        unsafe { ts_tree_root_node(tree.0) },
+        source.as_bytes(),
+    ))
+}
+
+// Share the syntax walk with the module export index, which already has a tree.
+fn module_imports(root: Node, src: &[u8]) -> ModuleImports {
     let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
-    let root = unsafe { ts_tree_root_node(tree.0) };
-    let mut out = ModuleImports::default();
+    let mut out = ModuleImports {
+        imports: Vec::new(),
+        all: literal_all(root, src),
+    };
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        // An import inside a function or class body binds a local or class
+        // attribute, not a module attribute a star import can re-export.
+        if matches!(
+            node.ty(),
+            b"function_definition" | b"class_definition" | b"lambda"
+        ) {
+            continue;
+        }
+        if node.ty() != b"import_from_statement" {
+            stack.extend(node.children());
+            continue;
+        }
+        let Some(module) = node.field(b"module_name") else {
+            continue;
+        };
+        let mut names = Vec::new();
+        let mut star = false;
+        for item in node.children() {
+            if item.start() == module.start() {
+                continue;
+            }
+            match item.ty() {
+                b"wildcard_import" => star = true,
+                b"dotted_name" => names.push((text(item), text(item))),
+                b"aliased_import" => {
+                    if let (Some(name), Some(alias)) = (item.field(b"name"), item.field(b"alias")) {
+                        names.push((text(name), text(alias)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.imports
+            .push((text(module), (!star).then_some(names), node.start()));
+    }
+    out.imports.sort();
+    out
+}
+
+fn literal_all(root: Node, src: &[u8]) -> Option<Vec<String>> {
+    let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
     // __all__ is read at module level only. Any form other than a literal
     // list or tuple of plain strings leaves it unknown.
     let mut all: Option<Vec<String>> = None;
@@ -173,45 +227,7 @@ pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<Modu
             nodes.extend(node.children());
         }
     }
-    out.all = all.filter(|_| known);
-    let mut stack = vec![root];
-    while let Some(node) = stack.pop() {
-        // An import inside a function or class body binds a local or class
-        // attribute, not a module attribute a star import can re-export.
-        if matches!(
-            node.ty(),
-            b"function_definition" | b"class_definition" | b"lambda"
-        ) {
-            continue;
-        }
-        if node.ty() != b"import_from_statement" {
-            stack.extend(node.children());
-            continue;
-        }
-        let Some(module) = node.field(b"module_name") else {
-            continue;
-        };
-        let mut names = Vec::new();
-        let mut star = false;
-        for item in node.children() {
-            if item.start() == module.start() {
-                continue;
-            }
-            match item.ty() {
-                b"wildcard_import" => star = true,
-                b"dotted_name" => names.push((text(item), text(item))),
-                b"aliased_import" => {
-                    if let (Some(name), Some(alias)) = (item.field(b"name"), item.field(b"alias")) {
-                        names.push((text(name), text(alias)));
-                    }
-                }
-                _ => {}
-            }
-        }
-        out.imports.push((text(module), (!star).then_some(names)));
-    }
-    out.imports.sort();
-    Some(out)
+    all.filter(|_| known)
 }
 
 /// Decode the escapes of a plain (not raw) Python string body. None for a
@@ -488,14 +504,14 @@ impl Scopes {
     }
 
     pub(crate) fn new_with_sites(source: &str, symbols: &[Symbol], sites: bool) -> Self {
-        Self::with_module_bindings(source, symbols, sites, |_, _| {})
+        Self::with_module_bindings(source, symbols, sites, |_, _, _| {})
     }
 
     pub(crate) fn with_module_bindings(
         source: &str,
         symbols: &[Symbol],
         sites: bool,
-        mut visit: impl FnMut(&str, Option<(&str, &str)>),
+        mut visit: impl FnMut(&str, usize, Binding),
     ) -> Self {
         walk(source, symbols, |mut walker, malformed, root| {
             let mut state = Self {
@@ -515,6 +531,15 @@ impl Scopes {
             state.sites = sites.then(Box::default);
             state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
             state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
+            if source.contains("__all__") || (source.contains("import") && source.contains('*')) {
+                let imports = module_imports(root, source.as_bytes());
+                state.all = imports.all;
+                state.stars = imports
+                    .imports
+                    .into_iter()
+                    .filter_map(|(module, names, at)| names.is_none().then_some((at, module)))
+                    .collect();
+            }
             // Package attribute lookup uses the final binding in the module
             // frame. A later assignment or declaration replaces an import.
             for (&name, events) in &walker.frames[0].bindings {
@@ -522,16 +547,10 @@ impl Scopes {
                 if let Some((at, binding)) = sites.next() {
                     // The last branch of a conditional is not necessarily the
                     // active export. Identical imports still denote one target.
-                    let export = match binding {
-                        Binding::Import(pair) => {
-                            let competing = sites.any(|(_, other)| !matches!(other, Binding::Import(prior) if prior == pair));
-                            let ambiguous = competing
-                                && walker.conditional.iter().any(|region| region.contains(at));
-                            (!ambiguous).then_some(*pair)
-                        }
-                        _ => None,
-                    };
-                    visit(name, export);
+                    let ambiguous = matches!(binding, Binding::Import(_) | Binding::Module(_))
+                        && sites.any(|(_, other)| other != binding)
+                        && walker.conditional.iter().any(|region| region.contains(at));
+                    visit(name, *at, if ambiguous { Binding::Other } else { *binding });
                 }
             }
             // Top-level constructor assignments are useful across modules only
@@ -755,7 +774,7 @@ enum Kind {
 }
 
 type Imported<'a> = (&'a str, &'a str);
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Binding<'a> {
     Class(usize),
     Module(&'a str),
@@ -1261,12 +1280,27 @@ impl<'a> Walker<'a> {
             .filter(|r| r.ty() == b"call" && !r.has_error())
             .and_then(|r| r.field(b"function"))
             .filter(|t| {
-                t.ty() == b"identifier"
-                    && crate::unicode::capitalised(t.text(self.source.as_bytes()))
+                if t.ty() == b"attribute" {
+                    let Some(obj) = t.field(b"object").filter(|n| n.ty() == b"identifier") else {
+                        return false;
+                    };
+                    return matches!(
+                        self.binding(scope, self.text(obj), t.start(), false, None)
+                            .0,
+                        Some(Binding::Module(_))
+                    ) && t.field(b"attribute").is_some_and(|n| {
+                        crate::unicode::capitalised(n.text(self.source.as_bytes()))
+                    });
+                }
+                if t.ty() != b"identifier" {
+                    return false;
+                }
+                // An alias may change the class name. The receiver pass
+                // verifies the imported class against the defining module.
+                let (import, generic) = self.lookup(scope, self.text(*t), t.start());
+                import.is_some()
+                    || generic && crate::unicode::capitalised(t.text(self.source.as_bytes()))
             })
-            // A capitalized parameter or rebound name is not evidence
-            // for constructing the same-named class.
-            .filter(|t| self.lookup(scope, self.text(*t), t.start()).1)
     }
 
     fn collect(&mut self, root: Node) {

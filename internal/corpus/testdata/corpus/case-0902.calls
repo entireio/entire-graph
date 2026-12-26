@@ -1,0 +1,4 @@
+Kotlin calls on an imported object exclude an unrelated typed receiver
+- Kotlin:use.kt:method:Entry.positive -> Kotlin:Rule.kt:method:Typed.ready
+- Kotlin:use.kt:method:Entry.negative -> Kotlin:Rule.kt:method:Typed.ready
+- Kotlin:use.kt:method:Entry.explicit -> Kotlin:Rule.kt:method:Typed.ready

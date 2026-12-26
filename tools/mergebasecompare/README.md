@@ -35,7 +35,7 @@ It runs on pull requests ready for review as the `merge-base compare` workflow
    of two builds on one input, and fixtures the base branch added or changed
    after the merge base are not read. In CI only the comparison tool and
    `ci-inputs.sh`, which checks out each commit's corpus and reads its
-   intended-removals list, come from the commit the workflow runs on (the
+   intended-removals lists, come from the commit the workflow runs on (the
    pull request merged into its base), so a head that predates the tool is
    compared too. A fixture is read from a plain directory, or committed to a new
    repository when its committed tree differs from the plain directory
@@ -71,18 +71,24 @@ some of the corpus's file names.
 
 ## Intended removals
 
-A change that means to remove a record lists it in
-[`intended-removals.txt`](intended-removals.txt), one line per record, copied
-from the summary's list of removals and followed by the reason:
+A change that means to remove a record lists it in a file of its own under
+[`intended-removals/`](intended-removals), named
+`<trail or pull request number>-<name>.txt`, one line per record, copied from
+the summary's list of removals and followed by the reason:
 
     corpus/case-0001 fast,full relation CALLS Python:m.py:function:a -> Python:m.py:function:b # resolved through a dynamic table, never right
 
 The second field is a comma-separated list of profiles, or `*` for all three.
 A token that contains a space, `"`, `#` or `\` is written Go-quoted, as the
-summary prints it. Only lines the change adds count: lines already present at
-the merge base were added by earlier changes and accept nothing, so the file
-can be cleared whenever it grows. A line that matches no removal is reported
-as a warning.
+summary prints it. Lines starting with `#` and blank lines are ignored. Every
+`*.txt` file of the directory is read; because each change adds its own file,
+two changes never edit the same one and merge without conflict. Only lines
+the change adds count: lines already present at the merge base, in whichever
+file, were added by earlier changes and accept nothing, so the files can be
+deleted whenever they pile up. A line that matches no removal is reported as
+a warning, with its file and line. A merge base from before the directory
+existed holds the single list `intended-removals.txt` instead, which is read
+the same way.
 
 ## Shards and run time
 
@@ -97,4 +103,4 @@ the companion cache that the test workflow fills on `main`.
 
 0 nothing blocks; 1 an unlisted symbol or relation was removed; 2 the
 comparison could not run (a build failed its probe, a shard is missing, the
-intended-removals file does not parse).
+file of intended removals does not parse).

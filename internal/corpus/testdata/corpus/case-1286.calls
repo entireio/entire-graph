@@ -1,0 +1,4 @@
+JavaScript distinguishes a block-local helper from a function-scoped helper
++ JavaScript:a.js:function:control -> JavaScript:a.js:function:helper#sig:9619d75c38306f79#2
++ JavaScript:a.js:function:blockCase -> JavaScript:a.js:function:helper#sig:92b006754af76ca6
++ JavaScript:a.js:function:loopCase -> JavaScript:a.js:function:helper#sig:92b006754af76ca6

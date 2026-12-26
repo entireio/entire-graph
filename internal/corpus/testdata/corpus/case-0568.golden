@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=13 relations=25 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=13 relations=27 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Legacy.cs" C#
 file "Mixer.cs" C#
@@ -16,6 +16,8 @@ symbol C#:U.cs:method:U.Q1 3-3 "public void Q1()" qualified "U.Q1" in C#:U.cs:cl
 symbol C#:U.cs:method:U.Q3 4-4 "public void Q3()" qualified "U.Q3" in C#:U.cs:class:U
 symbol C#:U.cs:method:U.Q4 5-5 "public void Q4()" qualified "U.Q4" in C#:U.cs:class:U
 symbol C#:U.cs:method:U.Q5 6-6 "public void Q5()" qualified "U.Q5" in C#:U.cs:class:U
+CALLS C#:U.cs:method:U.Q3 -> C#:Mixer.cs:method:Mixer.Reset type_inferred 0.82 module/symbol
+CALLS C#:U.cs:method:U.Q5 -> C#:Mixer.cs:method:Mixer.Reset type_inferred 0.82 module/symbol
 CONTAINS C#:Legacy.cs:class:Mixer -> C#:Legacy.cs:field:Mixer.Instance exact 1 file/symbol
 CONTAINS C#:Legacy.cs:class:Mixer -> C#:Legacy.cs:method:Mixer.Play exact 1 file/symbol
 CONTAINS C#:Legacy.cs:class:Mixer -> C#:Legacy.cs:method:Mixer.Reset exact 1 file/symbol
@@ -41,4 +43,4 @@ DEFINES file:U.cs -> C#:U.cs:method:U.Q4 exact 1 file/symbol
 DEFINES file:U.cs -> C#:U.cs:method:U.Q5 exact 1 file/symbol
 SIMILAR_TO C#:Legacy.cs:method:Mixer.Play -> C#:Legacy.cs:method:Mixer.Reset pattern 1 workspace/symbol
 SIMILAR_TO C#:Mixer.cs:method:Mixer.Play -> C#:Mixer.cs:method:Mixer.Reset pattern 1 workspace/symbol
-records sha256 f7cf9a3e34f971e1184613bc4c9b21b3c8f44a4022558eee09f39301266d9406
+records sha256 6c72530870fcf59855b86602f458c72d1a59d7d10944d04fdd338350cd0e3618

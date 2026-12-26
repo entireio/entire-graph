@@ -1,0 +1,2 @@
+C and C++ iteration macros do not introduce a synthetic caller named for the iterator
+- C:a.c:function:it -> C:a.c:function:work

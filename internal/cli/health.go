@@ -194,12 +194,16 @@ func writeSkippedPath(out io.Writer, skipped sem.SkippedPath) {
 // rules), at most a few, and how many matched in all. A failure to compute it
 // leaves the answer as it was.
 func skippedMentions(ctx context.Context, repo string, ignoreFiles, includeFiles []string, profile sem.Profile, failures []sem.PartialFailure, name string) ([]sem.SkippedPath, int) {
-	mentions, total, err := sem.SkippedNameMentions(ctx, repo, sem.ProviderSnapshotOptions{
+	return skippedMentionsIn(ctx, repo, ignoreFiles, includeFiles, profile, failures, name, "")
+}
+
+func skippedMentionsIn(ctx context.Context, repo string, ignoreFiles, includeFiles []string, profile sem.Profile, failures []sem.PartialFailure, name string, dir sem.DirectoryScope) ([]sem.SkippedPath, int) {
+	mentions, total, err := sem.SkippedNameMentionsIn(ctx, repo, sem.ProviderSnapshotOptions{
 		NoNetwork:    true,
 		IgnoreFiles:  ignoreFiles,
 		IncludeFiles: includeFiles,
 		Profile:      profile,
-	}, failures, name)
+	}, failures, name, dir)
 	if err != nil {
 		return nil, 0
 	}

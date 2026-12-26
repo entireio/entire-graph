@@ -1,0 +1,3 @@
+Go standard-library context and fmt calls exclude local namesakes
+- Go:main.go:function:main -> Go:context.go:function:Background
+- Go:main.go:function:main -> Go:fmt/fmt.go:function:Println

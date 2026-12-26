@@ -110,6 +110,13 @@ fn constants(inv: &Inventory) -> (ByName<'_>, Vec<Diagnostic>) {
     let mut result = ByName::new();
     let mut failures = Vec::new();
     for f in &inv.files {
+        if f.language == "Python" {
+            // The Python declaration walk emits only module constants as variables.
+            for s in f.symbols.iter().filter(|s| s.kind == "variable") {
+                result.entry(s.name.as_str()).or_default().push(s);
+            }
+            continue;
+        }
         let candidates: Vec<_> = f.symbols.iter().filter(|s| candidate(f, s)).collect();
         if candidates.is_empty() {
             continue;
@@ -589,6 +596,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     Some(&whole),
                     false,
                     ok,
+                    true,
                 );
             }
             let path = self.f.path.clone();
@@ -639,6 +647,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             qualified.as_deref(),
             false,
             ok,
+            true,
         )
     }
 
@@ -1252,14 +1261,20 @@ impl<'p, 'a> Pass<'p, 'a> {
         let lang = self.f.language.clone();
         if !matches!(
             lang.as_str(),
-            "Go" | "JavaScript" | "TypeScript" | "Vue" | "Java" | "C#" | "PHP"
+            "Go" | "JavaScript" | "TypeScript" | "Vue" | "Java" | "C#" | "PHP" | "Python"
         ) || self.constants.is_empty()
         {
             return;
         }
         // Local names that import a constant under another name.
         let constants = self.constants;
-        let aliases: HashSet<String> = if js(&lang) {
+        let aliases: HashSet<String> = if lang == "Python" {
+            if self.text.contains("import") {
+                self.modules.python_constant_aliases(&self.f.path)
+            } else {
+                HashSet::new()
+            }
+        } else if js(&lang) {
             self.bindings()
                 .iter()
                 .filter(|(local, b)| {
@@ -1278,7 +1293,9 @@ impl<'p, 'a> Pass<'p, 'a> {
         for m in re!(r"\$?[A-Za-z_]\w*").find_iter(&masked) {
             let name = m.as_str();
             if name.starts_with('$')
-                || !self.constants.contains_key(name) && !aliases.contains(name)
+                || !(self.constants.contains_key(name)
+                    || aliases.contains(name)
+                    || lang == "Python" && masked[..m.start()].trim_end().ends_with('.'))
             {
                 continue;
             }
@@ -1297,7 +1314,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     && (before.ends_with('{') || before.ends_with(','))
                     && !matches!(
                         lang.as_str(),
-                        "JavaScript" | "TypeScript" | "Vue" | "Go" | "Java" | "C#"
+                        "JavaScript" | "TypeScript" | "Vue" | "Go" | "Java" | "C#" | "Python"
                     )
                 || bytes.get(m.end()) == Some(&b'\\')
                 || before.ends_with('\\')
@@ -1394,6 +1411,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     // The receiver must be code: a parameter or local of that
                     // name hides the import, and text the masker missed is no
                     // expression.
+                    "Python" if !self.bindings().get(owner).is_some_and(|b| b.module) => continue,
                     _ if !self.reads_at(q.len() - owner.len()) => continue,
                     _ => self.imported_constant(owner, name),
                 }
@@ -1520,9 +1538,48 @@ impl<'p, 'a> Pass<'p, 'a> {
         ))
     }
 
-    // A bare JavaScript or TypeScript name reads a constant of its own module
+    fn python_constant(
+        &mut self,
+        local: &str,
+        attribute: Option<&str>,
+    ) -> Option<(&'a Symbol, &'static str)> {
+        let modules = self.modules;
+        let file = self.f;
+        let constants = self.constants;
+        let (source, name) = if let Some(member) = attribute {
+            if modules.python_receiver_rebound(&file.path, local) {
+                return None;
+            }
+            let (module, name) = self
+                .bindings()
+                .get(local)?
+                .python_member(local, Some(member))?;
+            (modules.path(modules.resolve(&file.path, module)?.0), name)
+        } else {
+            (file.path.as_str(), local)
+        };
+        let (path, original) = modules.python_value(source, name)?;
+        let resolution = if path == file.path {
+            "exact"
+        } else {
+            "import_resolved"
+        };
+        unique(
+            constants
+                .get(original)?
+                .iter()
+                .copied()
+                .filter(|s| s.file_path == path),
+        )
+        .map(|s| (s, resolution))
+    }
+
+    // A bare Python, JavaScript or TypeScript name reads a constant of its own module
     // or one it imports, directly or through re-exports.
     fn module_constant(&mut self, name: &str) -> Option<(&'a Symbol, &'static str)> {
+        if self.f.language == "Python" {
+            return self.python_constant(name, None);
+        }
         let path = self.f.path.clone();
         if let Some(local) = self
             .constants
@@ -1550,6 +1607,9 @@ impl<'p, 'a> Pass<'p, 'a> {
     // `alias.NAME`: a Go package or a JavaScript namespace import.
     fn imported_constant(&mut self, alias: &str, name: &str) -> Option<(&'a Symbol, &'static str)> {
         let path = self.f.path.clone();
+        if self.f.language == "Python" {
+            return self.python_constant(alias, Some(name));
+        }
         let go = self.f.language == "Go";
         let candidates = self.constants.get(name)?.clone();
         let binding = self.bindings().get(alias)?;

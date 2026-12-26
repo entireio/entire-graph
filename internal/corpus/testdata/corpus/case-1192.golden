@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=3 relations=4 partial_failures=0 completeness=ok
 languages Zig=semantic
 file "b.zig" Zig
 file "other.zig" Zig
@@ -6,7 +6,8 @@ file "third.zig" Zig
 symbol Zig:b.zig:function:main 2-2 "pub fn main() void"
 symbol Zig:other.zig:function:go 1-1 "pub fn go() void"
 symbol Zig:third.zig:function:go 1-1 "pub fn go() void"
+CALLS Zig:b.zig:function:main -> Zig:other.zig:function:go import_resolved 0.86 module/symbol
 DEFINES file:b.zig -> Zig:b.zig:function:main exact 1 file/symbol
 DEFINES file:other.zig -> Zig:other.zig:function:go exact 1 file/symbol
 DEFINES file:third.zig -> Zig:third.zig:function:go exact 1 file/symbol
-records sha256 7227dff664f064e3e76533f5085215b1626745eef9f095311975f189e51d858c
+records sha256 70d89341fa188bb6123cffc0f710c0f2313e9d5e74de52aca5320285139ee2e5

@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=23 relations=70 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=23 relations=71 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "other.go" Go
@@ -42,6 +42,7 @@ CALLS Go:worker.go:method:Worker.Inventory -> Go:worker.go:method:Fake.Container
 CALLS Go:worker.go:method:Worker.Recheck -> Go:worker.go:method:API.ImageContainers type_inferred 0.77 file/symbol
 CALLS Go:worker.go:method:Worker.Recheck -> Go:worker.go:method:Client.ImageContainers type_inferred 0.7 file/symbol
 CALLS Go:worker.go:method:Worker.Recheck -> Go:worker.go:method:Fake.ImageContainers type_inferred 0.7 file/symbol
+CONSTRUCTS Go:remote_calls.go:function:local -> Go:worker.go:type:Worker package 0.8 module/symbol
 CONTAINS Go:other.go:type:Remote -> Go:other.go:field:Remote.api exact 1 file/symbol
 CONTAINS Go:other.go:type:Remote -> Go:remote_calls.go:method:Remote.List exact 1 module/symbol
 CONTAINS Go:worker.go:type:API -> Go:worker.go:method:API.Containers exact 1 file/symbol
@@ -97,4 +98,4 @@ USES_TYPE Go:worker.go:method:Inline.Use -> Go:worker.go:type:Inline exact 0.85 
 USES_TYPE Go:worker.go:method:Worker.Inventory -> Go:worker.go:type:Worker exact 0.85 file/symbol
 USES_TYPE Go:worker.go:method:Worker.Recheck -> Go:worker.go:type:Worker exact 0.85 file/symbol
 USES_TYPE Go:worker.go:type:Worker -> Go:worker.go:type:API exact 0.85 file/symbol
-records sha256 ab758e96b3a04a9ea2f0c26a0805a74d792e8c0b6f2a92c18ff4f8b689ae5a51
+records sha256 109d9d41f4440e1e53381f49e9e89d9848f387c2ff67b050d06a677405c1d897

@@ -646,7 +646,7 @@ func (index *searchNeedleIndex) readLines(filePath string) ([]string, bool) {
 // searchClosedSetSites finds the switch/match statements over a set.
 //
 // The candidate files are the set's own declaration file, every file the payload already names, and
-// — when the set's name is reachable through the repository-wide literal lookup — every file that
+// — when literal lookup can find the set's name — every file in scope that
 // mentions it. Nothing here walks the repository.
 func searchClosedSetSites(
 	set searchClosedVariantSet,
