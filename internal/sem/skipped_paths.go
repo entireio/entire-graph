@@ -383,6 +383,9 @@ func sharedScriptIndexed(sc sourceContext, path, language string) bool {
 // shebangRouted reports whether the provider would route path by its #! line,
 // as readProviderFile does for a file its name does not classify.
 func shebangRouted(sc sourceContext, path string) bool {
+	if sc.emptyFiles[path] {
+		return false
+	}
 	if prefix, ok := sc.readPrefix(path, shebangSniffLimit); ok {
 		_, routed := languageForShebang(decodeSourcePrefix(prefix))
 		return routed

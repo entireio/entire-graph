@@ -595,6 +595,14 @@ file inside the repository is still reported, and with the Rust engine imports
 through it resolve to that file. A failure to list the report is a
 `W_SKIP_REPORT_UNAVAILABLE` warning rather than a failed command.
 
+When the listing identifies an empty file with an unrecognised name,
+indexing and skip reporting can rule out a script without opening the
+file or requesting its Git blob. The path still counts towards the file
+limit and the skip totals. Recognised empty sources keep their file records
+and unsupported source extensions keep their diagnostics. A nonempty file
+with an unfamiliar suffix can still be a script, so Graph checks its
+interpreter line even when the executable bit is clear.
+
 The built-in directory rule yields to a rule that names the directory with a
 literal name: an `--include-file` rule such as `vendor/`, or a directory
 negation such as `!vendor/` in `--ignore-file`, `.graphignore` or a committed

@@ -82,16 +82,13 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	var routedLanguage languageSpec
 	var routedLanguageOK bool
 	var routedOversize *oversizeFile
-	// Path-based routing first; files the path cannot classify (extensionless
-	// executables like pyenv's libexec/* scripts) get one bounded prefix read
-	// to route by shebang before being declared unsupported. Git blob reads
-	// are all-or-nothing, so an oversized committed blob can never satisfy
-	// that bounded prefix read directly; route it instead from the prefix
-	// already captured for free while streaming its digest, when the source
-	// kept one, so it does not fall through to "unsupported" purely because
-	// of its size.
+	// Files the path cannot classify can still be scripts. A listed empty
+	// file has no shebang, but can still need an unsupported-language
+	// diagnostic. Keep it in the listing and skip only the probe.
+	// For oversized Git blobs, use the prefix captured while streaming
+	// the digest if the bounded prefix reader cannot supply one.
 	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
-	if !pathKnown {
+	if !pathKnown && !sc.emptyFiles[path] {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
 				routedLanguage, routedLanguageOK = languageForShebangWithEngine(decodeSourcePrefix(prefix), forRust)
@@ -105,18 +102,18 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				}
 			}
 		}
-		if !routedLanguageOK {
-			if hint := unsupportedLanguageHint(path); hint != "" {
-				result.failures = append(result.failures, PartialFailure{
-					Code:                 "E_UNSUPPORTED_LANGUAGE",
-					Severity:             "warning",
-					FilePath:             path,
-					EffectOnCompleteness: "file omitted because no parser is available",
-					Detail:               hint,
-				})
-			}
-			return result
+	}
+	if !pathKnown && !routedLanguageOK {
+		if hint := unsupportedLanguageHint(path); hint != "" {
+			result.failures = append(result.failures, PartialFailure{
+				Code:                 "E_UNSUPPORTED_LANGUAGE",
+				Severity:             "warning",
+				FilePath:             path,
+				EffectOnCompleteness: "file omitted because no parser is available",
+				Detail:               hint,
+			})
 		}
+		return result
 	}
 
 	// Checked BEFORE the read, not by wrapping sc.read in cancellableReader. A

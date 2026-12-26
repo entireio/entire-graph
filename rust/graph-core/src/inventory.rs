@@ -141,6 +141,19 @@ struct Blob<'a> {
     path: &'a str,
     oid: &'a str,
 }
+
+impl Blob<'_> {
+    // ls-tree already supplies the object ID. These are the SHA-1 and
+    // SHA-256 Git object IDs of "blob 0\0", respectively.
+    fn is_empty(&self) -> bool {
+        matches!(
+            self.oid,
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+                | "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
+        )
+    }
+}
+
 struct Contents {
     data: Vec<u8>,
     size: usize,
@@ -633,6 +646,31 @@ pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
         .then_some((line, name))
 }
 
+fn unsupported_extension(path: &str) -> Option<&str> {
+    let (_, ext) = path.rsplit_once('.')?;
+    matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp").then_some(ext)
+}
+
+fn manifest_input(path: &str) -> bool {
+    matches!(
+        path.rsplit('/').next(),
+        Some("go.work" | "go.sum" | "setup.cfg")
+    )
+}
+
+fn source_requests<'a>(paths: impl Iterator<Item = &'a Blob<'a>>) -> Vec<&'a Blob<'a>> {
+    paths
+        // Only empty files can be ruled out as scripts from the listing.
+        // Read every input that can still produce a record or diagnostic.
+        .filter(|b| {
+            !b.is_empty()
+                || languages::for_path(b.path).is_some()
+                || unsupported_extension(b.path).is_some()
+                || manifest_input(b.path)
+        })
+        .collect()
+}
+
 fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
@@ -647,21 +685,14 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
                 .and_then(|text| shebang(&text))
         })
     else {
-        if let Some((_, ext)) = path.rsplit_once('.') {
-            if matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp") {
-                inv.failures.push(failure(
-                    path,
-                    "E_UNSUPPORTED_LANGUAGE",
-                    format!("unsupported source extension .{ext}"),
-                ));
-            }
+        if let Some(ext) = unsupported_extension(path) {
+            inv.failures.push(failure(
+                path,
+                "E_UNSUPPORTED_LANGUAGE",
+                format!("unsupported source extension .{ext}"),
+            ));
         }
-        if size <= LIMIT
-            && matches!(
-                path.rsplit('/').next(),
-                Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
-            )
-        {
+        if size <= LIMIT && manifest_input(path) {
             inv.manifests.insert(path.to_owned(), data);
         }
         return;
@@ -858,10 +889,11 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
         rules.add(file, content.trim_start_matches('\u{feff}'));
         Ok(())
     })?;
-    let selected: Vec<_> = paths
-        .iter()
-        .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
-        .collect();
+    let selected = source_requests(
+        paths
+            .iter()
+            .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path)),
+    );
     batch(&root, &selected, |path, blob| {
         include(&mut inv, path, blob);
         Ok(())
@@ -942,6 +974,52 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn empty_unknown_files_need_no_batch_requests() {
+        // git hash-object --stdin for empty input (both object formats)
+        // and for the single byte x (SHA-1).
+        let empty = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+        let empty256 = "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813";
+        let nonempty = "c1b0730e0133447badcfd47fd144e254807b06e1";
+        let entries = [
+            ("a.unknown", empty),
+            ("bin/empty", empty256),
+            ("bin/tool.unknown", nonempty),
+            // A missing blob for recognised source must still fail the read.
+            ("empty.py", empty),
+            ("main.py", nonempty),
+            ("Cargo.toml", empty),
+        ]
+        .map(|(path, oid)| Blob { path, oid });
+        let requests = source_requests(entries.iter());
+        let paths: Vec<_> = requests.iter().map(|b| b.path).collect();
+        assert_eq!(
+            paths,
+            ["bin/tool.unknown", "empty.py", "main.py", "Cargo.toml"]
+        );
+    }
+
+    #[test]
+    fn empty_files_keep_their_inventory_semantics() {
+        let repo = TestRepo::new();
+        repo.write("a.py", "");
+        repo.write("b.unmapped", "#!/usr/bin/env python3\ndef tool(): pass\n");
+        repo.write("c.unmapped", "");
+        repo.write("d.py", "def run(): pass\n");
+        repo.write("e.for", "");
+        repo.write("go.work", "");
+        repo.commit();
+        let inv = load(&repo.0).unwrap();
+        let files: Vec<_> = inv.files.iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(files, ["a.py", "b.unmapped", "d.py"]);
+        assert_eq!(inv.files[0].bytes, 0);
+        assert_eq!(inv.files[1].language, "Python");
+        assert_eq!(inv.files[2].content, b"def run(): pass\n");
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_UNSUPPORTED_LANGUAGE");
+        assert!(inv.manifests["go.work"].is_empty());
     }
 
     #[test]
