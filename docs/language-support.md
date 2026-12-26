@@ -304,12 +304,16 @@ For overloads, the engine tries fixed arity with widening first, then
 boxing or unboxing, then expanded varargs. It recognizes signed numeric
 arguments and common platform supertypes such as `Number` and
 `CharSequence`. Reference arrays follow the hierarchy of their component
-types. Primitive array components must match exactly. A call with no
-varargs elements still compares the declared element types. If an
-external hierarchy or a type parameter leaves a conversion unknown,
-the engine can select a sole remaining overload by elimination.
-These rules cover only part of Java's type system.
-An unresolved tie produces no inferred target. Receiver matches have
+types. Primitive array components must match exactly. Dimensions on the
+type and after each name add up, so `String[] rows[][]` has three
+dimensions. A call with no varargs elements still compares the declared
+element types.
+
+When an external hierarchy or a type parameter leaves a conversion
+unknown, the engine can select a sole remaining overload by elimination.
+It leaves the call unresolved if another overload could win in the same
+phase or apply in an earlier one. These rules cover only part of Java's
+type system. An unresolved tie produces no inferred target. Receiver matches have
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
 

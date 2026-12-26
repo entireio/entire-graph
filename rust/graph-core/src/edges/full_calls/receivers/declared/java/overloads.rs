@@ -222,9 +222,10 @@ impl<'a> Resolver<'_, 'a> {
         // Fixed arity takes precedence, first with widening alone, then
         // with boxing or unboxing. Only the last phase expands varargs.
         // Unknown arguments cannot break a tie between signatures.
-        let mut uncertain = Vec::new();
+        let mut earlier: Option<&Symbol> = None;
         for phase in [Phase::Strict, Phase::Loose, Phase::Variable] {
             let mut applicable = Vec::new();
+            let mut uncertain = Vec::new();
             for (method, spread, params) in &mut signatures {
                 if phase == Phase::Variable {
                     if !*spread {
@@ -248,44 +249,67 @@ impl<'a> Resolver<'_, 'a> {
                 }
                 match conversion {
                     Conversion::Proven => applicable.push((*method, params.as_slice())),
-                    Conversion::Unknown => uncertain.push(*method),
+                    Conversion::Unknown => uncertain.push((*method, params.as_slice())),
                     Conversion::Impossible => {}
                 }
             }
             if applicable.is_empty() {
+                // Any of these could win before a later phase is reached.
+                // Only a single declaration can survive by elimination.
+                for (method, _) in uncertain {
+                    if earlier.is_some_and(|prior| prior.id != method.id) {
+                        return None;
+                    }
+                    earlier = Some(method);
+                }
                 continue;
             }
+            // A proven candidate must also beat every possible rival in
+            // this phase. An earlier phase takes priority over specificity.
             let mut best = applicable.iter().filter(|(method, params)| {
-                applicable.iter().all(|(other, alt)| {
-                    method.id == other.id
-                        || params
-                            .iter()
-                            .zip(alt.iter())
-                            .enumerate()
-                            .all(|(i, (a, b))| {
-                                a == b
-                                    || types.get(i).is_none_or(Option::is_some)
-                                        && self.assignable(a, b) == Conversion::Proven
-                            })
+                applicable.iter().chain(&uncertain).all(|(other, alt)| {
+                    method.id == other.id || self.more_specific(params, alt, &types, phase)
                 })
             });
             let (target, _) = best.next()?;
-            return best.next().is_none().then_some(Selection {
+            if best.next().is_some() || earlier.is_some_and(|prior| prior.id != target.id) {
+                return None;
+            }
+            return Some(Selection {
                 target,
                 used_factory,
             });
         }
-        // An external hierarchy or an unbounded type parameter can leave
-        // one declaration possible by elimination. Never use an unknown
-        // relationship as proof that one overload is more specific.
-        let &target = uncertain.first()?;
-        uncertain
-            .iter()
-            .all(|m| m.id == target.id)
-            .then_some(Selection {
-                target,
-                used_factory,
-            })
+        earlier.map(|target| Selection {
+            target,
+            used_factory,
+        })
+    }
+
+    fn more_specific(
+        &self,
+        params: &[String],
+        other: &[String],
+        types: &[Option<String>],
+        phase: Phase,
+    ) -> bool {
+        params.iter().zip(other).enumerate().all(|(i, (a, b))| {
+            if a == b {
+                return true;
+            }
+            match types.get(i) {
+                Some(None) => false,
+                // If the rival can apply without boxing this argument,
+                // an identity match is at least as specific either way.
+                Some(Some(ty))
+                    if ty == a
+                        && (phase == Phase::Strict || boxed(a).is_none() && boxed(b).is_none()) =>
+                {
+                    true
+                }
+                _ => self.assignable(a, b) == Conversion::Proven,
+            }
+        })
     }
 
     fn applicable(&self, actual: &str, formal: &str, phase: Phase) -> Conversion {
@@ -323,6 +347,17 @@ impl<'a> Resolver<'_, 'a> {
         }
         if formal.ends_with("[]") {
             return Conversion::Impossible;
+        }
+        // A known collection class also rules out the other interface.
+        if let Some(interface) = platform_collection(actual) {
+            match formal {
+                "java.util.List" | "java.util.Set" => return Conversion::from(formal == interface),
+                "java.util.Collection"
+                | "java.lang.Iterable"
+                | "java.lang.Cloneable"
+                | "java.io.Serializable" => return Conversion::Proven,
+                _ => {}
+            }
         }
         Conversion::from(match actual {
             "byte" => matches!(formal, "short" | "int" | "long" | "float" | "double"),
@@ -431,8 +466,12 @@ fn platform_supertype(actual: &str, formal: &str) -> bool {
             matches!(actual, "java.lang.String" | "java.lang.StringBuilder")
                 || unboxed(actual).is_some()
         }
-        "java.lang.Exception" => actual == "java.io.IOException",
-        "java.lang.Throwable" => matches!(actual, "java.io.IOException" | "java.lang.Exception"),
+        "java.io.InputStream" => actual == "java.io.FileInputStream",
+        "java.lang.Exception" => matches!(actual, "java.io.IOException" | "java.sql.SQLException"),
+        "java.lang.Throwable" => matches!(
+            actual,
+            "java.io.IOException" | "java.sql.SQLException" | "java.lang.Exception"
+        ),
         "java.io.Serializable" => {
             matches!(
                 actual,
@@ -440,20 +479,25 @@ fn platform_supertype(actual: &str, formal: &str) -> bool {
                     | "java.lang.StringBuilder"
                     | "java.lang.Number"
                     | "java.io.IOException"
+                    | "java.sql.SQLException"
                     | "java.lang.Exception"
                     | "java.lang.Throwable"
-                    | "java.util.ArrayList"
             ) || unboxed(actual).is_some()
         }
-        "java.lang.Cloneable" | "java.util.List" => actual == "java.util.ArrayList",
-        "java.util.Collection" => matches!(
-            actual,
-            "java.util.ArrayList" | "java.util.List" | "java.util.Set"
-        ),
-        "java.lang.Iterable" => matches!(
-            actual,
-            "java.util.ArrayList" | "java.util.Collection" | "java.util.List" | "java.util.Set"
-        ),
+        "java.util.Collection" | "java.lang.Iterable" => {
+            matches!(
+                actual,
+                "java.util.Collection" | "java.util.List" | "java.util.Set"
+            )
+        }
         _ => false,
+    }
+}
+
+fn platform_collection(ty: &str) -> Option<&'static str> {
+    match ty {
+        "java.util.ArrayList" | "java.util.LinkedList" => Some("java.util.List"),
+        "java.util.HashSet" => Some("java.util.Set"),
+        _ => None,
     }
 }

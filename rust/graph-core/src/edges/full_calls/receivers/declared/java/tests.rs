@@ -1259,6 +1259,160 @@ class Routes {
 }
 
 #[test]
+fn java_receivers_compare_overloads_with_incomplete_hierarchies_in_each_phase() {
+    check(
+        &[(
+            "Readers.java",
+            r#"
+import java.io.Reader;
+import java.io.StringReader;
+class Sink {
+    void strict(Reader x) {}
+    void strict(Object x) {}
+    void loose(Object x, Integer n) {}
+    void loose(Reader x, Integer n) {}
+    void earlier(Reader x, int n) {}
+    void earlier(Object x, Integer n) {}
+    void spread(Object... xs) {}
+    void spread(Reader x) {}
+    void many(Reader... xs) {}
+    void many(Object... xs) {}
+    void exact(Reader x) {}
+    void exact(StringReader x) {}
+    void mixed(Reader x, Integer n) {}
+    void mixed(StringReader x, Integer n) {}
+    void only(Reader x) {}
+    void only(String x) {}
+    void fixed(Object x) {}
+    void fixed(Reader... xs) {}
+}
+class Readers {
+    void strict(Sink s, StringReader x) { s.strict(x); }
+    void loose(Sink s, StringReader x) { s.loose(x, 1); }
+    void earlier(Sink s, StringReader x) { s.earlier(x, 1); }
+    void spread(Sink s, StringReader x) { s.spread(x); }
+    void many(Sink s, StringReader x) { s.many(x, x); }
+    void exact(Sink s, StringReader x) { s.exact(x); }
+    void mixed(Sink s, StringReader x) { s.mixed(x, 1); }
+    void only(Sink s, StringReader x) { s.only(x); }
+    void fixed(Sink s, StringReader x) { s.fixed(x); }
+}
+"#,
+        )],
+        &[
+            // The hierarchy of StringReader is unavailable. The first five
+            // calls cannot safely select Object, even in a later phase.
+            "Readers.exact -> Readers.java:Sink.exact | void exact(StringReader x)",
+            "Readers.mixed -> Readers.java:Sink.mixed | void mixed(StringReader x, Integer n)",
+            "Readers.only -> Readers.java:Sink.only | void only(Reader x)",
+            "Readers.fixed -> Readers.java:Sink.fixed | void fixed(Object x)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_prefer_known_platform_conversions_to_object() {
+    check(
+        &[(
+            "Inputs.java",
+            r#"
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.sql.SQLException;
+import java.util.HashSet;
+import java.util.LinkedList;
+import java.util.List;
+class Sink {
+    void read(InputStream in) {}
+    void read(Object x) {}
+    void more(Object... xs) {}
+    void more(InputStream in) {}
+    void log(Object x) {}
+    void log(Throwable x) {}
+    void list(List<?> xs) {}
+    void list(Object x) {}
+}
+class Inputs {
+    void same(Sink s, FileInputStream x) { s.read(x); }
+    void later(Sink s, FileInputStream x) { s.more(x); }
+    void caught(Sink s) {
+        try { throw new SQLException(); }
+        catch (SQLException e) { s.log(e); }
+    }
+    void items(Sink s, LinkedList<String> xs) { s.list(xs); }
+    void set(Sink s, HashSet<String> xs) { s.list(xs); }
+}
+"#,
+        )],
+        &[
+            "Inputs.same -> Inputs.java:Sink.read | void read(InputStream in)",
+            "Inputs.later -> Inputs.java:Sink.more | void more(InputStream in)",
+            "Inputs.caught -> Inputs.java:Sink.log | void log(Throwable x)",
+            "Inputs.items -> Inputs.java:Sink.list | void list(List<?> xs)",
+            "Inputs.set -> Inputs.java:Sink.list | void list(Object x)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_keep_dimensions_on_each_declarator() {
+    check(
+        &[(
+            "Matrices.java",
+            r#"
+import java.util.List;
+class Sink {
+    void send(Object[] xs) {}
+    void send(Object[][] xs) {}
+    void send(Object[][][] xs) {}
+    void take(Object xs[]) {}
+    void take(Object xs[][]) {}
+    void group(List<?>[] xs) {}
+    void group(String x) {}
+}
+class Matrices {
+    String stored[][];
+    String make()[][] { return null; }
+    void factory(Sink s) { s.send(this.make()); }
+    void groups(Sink s, List<String> values[][]) { for (var xs : values) s.group(xs); }
+    static {
+        String xs = "";
+        class Inner {
+            String xs[][];
+            void go(Sink s) { s.send(xs); }
+        }
+    }
+    void parameter(Sink[] all, String xs[][]) { for (Sink s : all) s.send(xs); }
+    void local(Sink[] all) {
+        String xs[] = null, ys[] /* [] */ [] = null;
+        for (Sink s : all) { s.send(xs); s.send(ys); }
+    }
+    void field(Sink[] all) { for (Sink s : all) s.send(this.stored); }
+    void leading(Sink s, String[][] xs) { s.send(xs); }
+    void mixed(Sink s, String[] xs[][]) { s.send(xs); }
+    void formal(Sink s, String[][] xs) { s.take(xs); }
+    void each(Sink s, String[][][] rows) { for (String xs[][] : rows) s.send(xs); }
+}
+"#,
+        )],
+        &[
+            "Matrices.factory -> Matrices.java:Matrices.make | String make()[][]",
+            "Matrices.factory -> Matrices.java:Sink.send | void send(Object[][] xs)",
+            "Matrices.groups -> Matrices.java:Sink.group | void group(List<?>[] xs)",
+            "Inner.go -> Matrices.java:Sink.send | void send(Object[][] xs)",
+            "Matrices.parameter -> Matrices.java:Sink.send | void send(Object[][] xs)",
+            "Matrices.local -> Matrices.java:Sink.send | void send(Object[] xs)",
+            "Matrices.local -> Matrices.java:Sink.send | void send(Object[][] xs)",
+            "Matrices.field -> Matrices.java:Sink.send | void send(Object[][] xs)",
+            "Matrices.leading -> Matrices.java:Sink.send | void send(Object[][] xs)",
+            "Matrices.mixed -> Matrices.java:Sink.send | void send(Object[][][] xs)",
+            "Matrices.formal -> Matrices.java:Sink.take | void take(Object xs[][])",
+            "Matrices.each -> Matrices.java:Sink.send | void send(Object[][] xs)",
+        ],
+    );
+}
+
+#[test]
 fn java_receivers_require_a_match_on_every_exit_to_the_next_statement() {
     check(
         &[(

@@ -108,12 +108,15 @@ fn type_name(n: Node, source: &str) -> String {
             _ => {}
         }
     }
-    let mut name = parts.join(".");
-    if n.ty() == b"array_type" {
-        if let Some(dimensions) = n.field(b"dimensions") {
-            for _ in dimensions.all_children().iter().filter(|c| c.ty() == b"[") {
-                name.push_str("[]");
-            }
+    with_dimensions(n, parts.join("."))
+}
+
+// Java permits dimensions on both the type and the declarator. Each
+// declarator in a comma-separated declaration has its own suffix.
+fn with_dimensions(n: Node, mut name: String) -> String {
+    if let Some(dimensions) = n.field(b"dimensions") {
+        for _ in dimensions.all_children().iter().filter(|c| c.ty() == b"[") {
+            name.push_str("[]");
         }
     }
     name
@@ -349,7 +352,12 @@ impl<'s> JavaBindings<'s> {
                     let ty = field
                         .field(b"type")
                         .map_or_else(String::new, |n| self.java_type_name(n, source));
-                    self.add(label, ty, Kind::Variable, body.start()..body.end());
+                    self.add(
+                        label,
+                        with_dimensions(decl, ty),
+                        Kind::Variable,
+                        body.start()..body.end(),
+                    );
                 }
             }
         }
@@ -539,7 +547,7 @@ impl<'s> JavaBindings<'s> {
                     return field(value);
                 };
                 let ty = match &binding.kind {
-                    Kind::Collection(ty) => ty.clone(),
+                    Kind::Collection(ty) if !binding.ty.ends_with("[]") => ty.clone(),
                     _ => self.element_type(value, source)?,
                 };
                 Some((ty, Kind::Inferred))
@@ -632,13 +640,10 @@ fn formal(n: Node, source: &str, bindings: &JavaBindings<'_>) -> Option<(Node, S
     let name = n
         .field(b"name")
         .or_else(|| (n.ty() == b"identifier").then_some(n))?;
-    let mut ty = n
+    let ty = n
         .field(b"type")
         .map_or_else(String::new, |ty| bindings.java_type_name(ty, source));
-    if n.field(b"dimensions").is_some() {
-        ty.push_str("[]");
-    }
-    Some((name, ty))
+    Some((name, with_dimensions(n, ty)))
 }
 
 pub(crate) fn read(
@@ -705,10 +710,7 @@ pub(crate) fn read(
                         let Some(name) = d.field(b"name") else {
                             continue;
                         };
-                        let mut ty = ty.clone();
-                        if d.field(b"dimensions").is_some() {
-                            ty.push_str("[]");
-                        }
+                        let ty = with_dimensions(*d, ty.clone());
                         if n.ty() == b"field_declaration" {
                             facts.fields.insert(d.start(), ty.clone());
                             facts.fields.entry(n.start()).or_insert(ty);
@@ -754,7 +756,7 @@ pub(crate) fn read(
                     }
                 }
                 if let Some(ty) = n.field(b"type") {
-                    method.result = bindings.java_type_name(ty, source);
+                    method.result = with_dimensions(n, bindings.java_type_name(ty, source));
                 }
                 if let Some(params) = n.field(b"parameters") {
                     for param in code(params)
