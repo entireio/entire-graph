@@ -443,34 +443,39 @@ decided from the parsed command: a graph lookup or exploration command is
 counted, and its output priced, only when it is a simple command of literal
 words and simple variables such as `$X` or `${X}`, with its own environment
 assignments and redirects, optionally piped into `head` or `tail` with a count
-or `grep` with plain options and one pattern. It must be reached at the top level of the script through
-nothing but statements separated by `;` or newlines and `&&` or `||` lists.
-Every other member of such a list must be one of `cd` with one unquoted literal
-target,
-`pushd`, `popd`, `echo` or `printf` with a redirect and no `printf` option, `true` or `:`, and the members before the
-command must be joined by `&&`. Every statement before it must be one of
+or `grep` with plain options and one pattern. It must be reached at the top
+level of the script through nothing but statements separated by `;` or
+newlines and `&&` or `||` lists. Every other member of such a list must be one
+of `cd` with one unquoted literal target, `pushd`, `popd`, `echo` or `printf`
+with a redirect and no `printf` option, `true` or `:`, and the members before
+the command must be joined by `&&`. Every statement before it must be one of
 those, `export NAME=literal` for a name other than `CDPATH`, or itself a
 counted command in an allowed shape.
 
-Everything else leaves the command unconfirmed, without a list of its own: a
-function definition, `set`, `trap`, `exec`, `eval`, `source` or `.`, `exit`,
-`return`, `alias`, `shopt` or a coprocess anywhere in the script; a branch,
-loop, `case`, group, subshell, background job, negation, command or process
-substitution around the command; an expansion other than a literal or a simple
-variable in its words, such as `${X:?}`, an ANSI-C string or an unquoted
-backslash; a command joined inside a
-here-document redirect; a glob or brace word in a filter or a `cd` target; a word after a redirect, or a brace, glob or leading `=` in its target; a command that
-spans lines;
-a nested shell started with options other than `-c` or `-lc`, or whose
-script the outer shell expands; words after a here-document start; a quote in
-the words that select a graph lookup; an unquoted glob character or a leading
-`=` in a graph lookup's words, which
-can stop zsh before it runs; a wrapper such
-as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the command, or a quoted
-command name; a pipe into
-any other filter; any other command before
-it; and a script that does not parse. So `die() { exit 1; }; entire graph query` and `set -e; entire graph
-query` count no call, while `cd sub && entire graph query` and
+Everything else leaves the command unconfirmed, without a list of its own.
+That includes:
+
+- a function definition, `set`, `trap`, `exec`, `eval`, `source` or `.`,
+  `exit`, `return`, `alias`, `shopt` or a coprocess anywhere in the script;
+- a branch, loop, `case`, group, subshell, background job, negation, command
+  or process substitution around the command;
+- any other command before it, and a script that does not parse;
+- an expansion other than a literal or a simple variable, such as `${X:?}`, an
+  ANSI-C string or an unquoted backslash, and a command that spans lines;
+- a quote in the words that select a graph lookup, and an unquoted glob
+  character or a leading `=` in a graph lookup's words, which can stop zsh
+  before it runs;
+- a word after a redirect, a brace, glob or leading `=` in a redirect target,
+  a command joined inside or words after a here-document start;
+- a glob or brace word in a filter or a `cd` target, and a pipe into any other
+  filter;
+- a wrapper such as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the
+  command, or a quoted command name;
+- a nested shell started with options other than `-c` or `-lc`, or whose
+  script the outer shell expands.
+
+So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
+count no call, while `cd sub && entire graph query` and
 `entire graph query --query Q | head` do. When no command of a batch is
 confirmed, stats records an `unconfirmed_batches` entry and adds the output to
 `unattributed_returned_bytes` without counting the possible call. In the test
@@ -480,10 +485,10 @@ unconfirmed, 6 from not counted to unconfirmed and 1, `cd sub && entire graph
 query`, from unconfirmed to counted.
 
 Redirects are read from the parsed command, so a here-document body is data
-and never read as commands. A
-command whose standard output goes to a file is counted, but the delivered
-output is unattributed because none of it is that command's result. If any
-other command could print, including `echo` or `printf`, the delivered output
+and never read as commands. A command whose standard output goes to a file is
+counted, but the delivered output is unattributed because none of it is that
+command's result. If any other command could print, including `echo`,
+`printf`, `pushd`, `popd` or a `cd` that is not neutral, the delivered output
 is unattributed too.
 A batch occupies one follow-up slot. The window starts after the final
 delivery, excluding already-issued calls, waits and polls. When a Codex item
