@@ -31,6 +31,25 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": o
            "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
 
 
+# Host guards. The script and these tests are supported where CI runs them, a
+# POSIX host; a test that needs something another host may refuse skips itself
+# with the reason instead of emulating it.
+def skip_unless_text_mode_writes_lf(test):
+    """Fixtures are written in text mode and read back through git, which hands
+    the script the bytes untranslated; the script and the expected output use
+    LF, so a host whose text mode writes other line endings cannot run them."""
+    if os.linesep != "\n":
+        test.skipTest(f"text mode on this host writes {os.linesep!r} line endings, not LF")
+
+
+def symlink_or_skip(test, target, link):
+    """Create the symlink fixture, or skip when the host refuses to."""
+    try:
+        os.symlink(target, link)
+    except (OSError, NotImplementedError) as e:
+        test.skipTest(f"this host cannot create symlinks: {e}")
+
+
 def explode(text):
     """Today's [Unreleased] entries as fragments, in their current order."""
     log = changelog.Changelog(text)
@@ -151,7 +170,10 @@ class ReleaseTest(unittest.TestCase):
                 call()
 
     def test_release_notes_script_reads_the_assembled_section(self):
-        out = changelog.assemble(emptied(REAL), explode(REAL), "9.9.9", "2027-01-02")
+        if shutil.which("sh") is None:
+            self.skipTest("the release notes script needs a POSIX sh, which this host lacks")
+        skip_unless_text_mode_writes_lf(self)
+        out =changelog.assemble(emptied(REAL), explode(REAL), "9.9.9", "2027-01-02")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "CHANGELOG.md")
             path.write_text(out, encoding="utf-8")
@@ -232,6 +254,7 @@ class ScratchRepo(unittest.TestCase):
     """A scratch repository with CHANGELOG.md, changelog.d/ and shipped code."""
 
     def setUp(self):
+        skip_unless_text_mode_writes_lf(self)
         self.dir = Path(tempfile.mkdtemp())
         self.git("init", "-q", "-b", "main")
         (self.dir / "CHANGELOG.md").write_text(REAL, encoding="utf-8")
@@ -400,8 +423,8 @@ class GitTest(ScratchRepo):
         secret.write_text("SECRET-CONTENT\n", encoding="utf-8")
         try:
             (self.dir / "changelog.d/fixed").mkdir(parents=True)
-            os.symlink(secret, self.dir / "changelog.d/fixed/1-x.md")
-            os.symlink(secret.parent, self.dir / "changelog.d/added")
+            symlink_or_skip(self, secret, self.dir / "changelog.d/fixed/1-x.md")
+            symlink_or_skip(self, secret.parent, self.dir / "changelog.d/added")
             before = (self.dir / "CHANGELOG.md").read_text(encoding="utf-8")
             for args in (["check"], ["preview"], ["release", "1.0.0", "--date", "2027-01-01"]):
                 result = self.cli(*args)
