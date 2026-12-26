@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>be1nsiqga</task-id>
+<tool-use-id>toolu_01UGKrZfYPRX8o6mtDfXJHhz</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/9aecb4d2-5db6-43c7-ad44-91221adf26bf/tasks/be1nsiqga.output</output-file>
+<status>completed</status>
+<summary>Background command "Run changelog tests and simulated refusing hosts" completed (exit code 0)</summary>
+</task-notification>
