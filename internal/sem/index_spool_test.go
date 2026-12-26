@@ -98,7 +98,7 @@ func indexSpoolPayload(t *testing.T, dir string) []byte {
 
 func testIndexSpool(t *testing.T, ctx context.Context, growth func() int64) *indexSpool {
 	t.Helper()
-	entry, err := newCacheEntry(t.TempDir(), "search", searchSnapshotCacheVersion, strings.Repeat("a", 64))
+	entry, err := newCacheEntry(t.TempDir(), "search", searchSnapshotCacheVersion(), strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}

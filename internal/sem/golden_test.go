@@ -543,7 +543,7 @@ func callee() {}
 		t.Fatal("fixture produced no relations")
 	}
 	relation := index.Snapshot.Relations[0]
-	if got := index.Query(CompactSnapshotQuery{FromID: relation.FromID, Relation: relation.Type}).Relations; len(got) == 0 {
+	if got := index.Query(CompactSnapshotQuery{FromID: relation.FromID, Relations: []string{relation.Type}}).Relations; len(got) == 0 {
 		t.Fatalf("exact relation query returned %#v", got)
 	}
 }
@@ -785,8 +785,8 @@ func goldenSnapshotRecords(t *testing.T, snapshot string, live bool) string {
 	if !ok || json.Unmarshal([]byte(header), &meta) != nil || meta.Revision == "" {
 		t.Fatal("missing snapshot identity revision")
 	}
-	if live && meta.Revision != IdentityRevision {
-		t.Fatalf("snapshot identity %q, want %q", meta.Revision, IdentityRevision)
+	if live && meta.Revision != IdentityRevision() {
+		t.Fatalf("snapshot identity %q, want %q", meta.Revision, IdentityRevision())
 	}
 	value, err := json.Marshal(meta.Revision)
 	if err != nil {

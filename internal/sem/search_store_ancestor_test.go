@@ -520,7 +520,7 @@ func ancestorTestEntry(t *testing.T, repo, cacheDir, tree string) cacheEntry {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
