@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "ca533667f171",
+  "strategy": "manual-commit",
+  "branch": "graph/3658-conflict-check-startup",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/merge-conflict.yml"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ca/533667f171/0/metadata.json",
+      "transcript": "/ca/533667f171/0/full.jsonl",
+      "compact_transcript": "/ca/533667f171/0/transcript.jsonl",
+      "content_hash": "/ca/533667f171/0/content_hash.txt",
+      "prompt": "/ca/533667f171/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 26,
+    "cache_creation_tokens": 47203,
+    "cache_read_tokens": 643327,
+    "output_tokens": 6720,
+    "api_call_count": 13
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
