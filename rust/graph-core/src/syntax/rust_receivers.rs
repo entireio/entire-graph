@@ -24,10 +24,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 /// Standard macros whose arguments are expressions that run where the macro
-/// is invoked. The tokens of any other macro, and the body of a
-/// `macro_rules!` definition, are never read as calls: what a macro does
-/// with its tokens is not in the tree. `matches!` evaluates only its
-/// scrutinee, the tokens before its first top-level comma. An invocation
+/// is invoked; for `matches!`, its scrutinee and its guard. An invocation
 /// names the standard macro when it is called bare and the file neither
 /// defines nor imports a macro of that name, or through `std`, `core` or
 /// `alloc` when the file declares no module of that name (`::std::` always).
@@ -56,7 +53,29 @@ const EVALUATING_MACROS: &[&str] = &[
     "writeln",
 ];
 
-/// The crates whose macros `EVALUATING_MACROS` names, for a qualified
+/// Standard macros whose arguments are never evaluated as calls: they are
+/// turned into text, read from the build environment or the file system,
+/// or checked at compile time.
+const UNEVALUATED_MACROS: &[&str] = &[
+    "cfg",
+    "column",
+    "compile_error",
+    "concat",
+    "concat_idents",
+    "env",
+    "file",
+    "include",
+    "include_bytes",
+    "include_str",
+    "line",
+    "log_syntax",
+    "module_path",
+    "option_env",
+    "stringify",
+    "trace_macros",
+];
+
+/// The crates whose macros the two standard tables name, for a qualified
 /// invocation such as `std::println!`.
 const STANDARD_CRATES: &[&str] = &["std", "core", "alloc"];
 
@@ -100,6 +119,30 @@ pub(crate) enum TypeRef {
     },
 }
 
+/// The type a receiver's path names.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Owner {
+    /// A type, as far as the file can tell.
+    Type(TypeRef),
+    /// A type parameter or its associated type: never the type of this
+    /// repository that shares its name.
+    Parameter,
+    /// Nothing the tree can tell: an alias, a name two declarations or
+    /// globs may supply, the prelude, or a path past the bounds.
+    Unknown,
+}
+
+#[cfg(test)]
+impl Owner {
+    /// The type the path names, when the file can tell one.
+    pub(crate) fn known(&self) -> Option<&TypeRef> {
+        match self {
+            Owner::Type(ty) => Some(ty),
+            Owner::Parameter | Owner::Unknown => None,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Chain {
     /// The name of the called method.
@@ -109,9 +152,8 @@ pub(crate) struct Chain {
     /// The receiver and method name, `Foo::new().bar`, for evidence.
     pub call: Range<usize>,
     /// The type the receiver is built from. For `Self`, the type of the
-    /// enclosing `impl`. `None` when the path names no type the tree can
-    /// tell: the call then gets no edge from any pass.
-    pub ty: Option<TypeRef>,
+    /// enclosing `impl`.
+    pub ty: Owner,
     pub built: Built,
     /// The innermost function item around the call.
     pub function: Option<Range<usize>>,
@@ -123,17 +165,21 @@ pub(crate) struct Chain {
 #[derive(Debug, PartialEq)]
 pub(crate) struct Bound {
     /// The type the value is built from, resolved as a chain's is.
-    pub ty: Option<TypeRef>,
+    pub ty: Owner,
     pub built: Built,
 }
 
-/// The type a function item declares it returns.
+/// The type a function item declares it returns. A reference, `Box`, `Rc`,
+/// `Arc` and `Pin` return the type they hold, nested too: a method call
+/// sees through them.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Returns {
-    /// `Self` (or `&Self`): the type of the enclosing `impl`.
+    /// `Self` (or `&Self`, `Arc<Self>`, ...): the type of the enclosing
+    /// `impl`.
     SelfType,
-    /// A declared type, read through references and generic arguments:
-    /// `crate::m::Foo`, `&Foo` or `Foo<T>`.
+    /// A declared type, read through references, smart pointers and
+    /// generic arguments: `crate::m::Foo`, `&Foo`, `Box<Foo>` or `Foo<T>`.
+    /// `Self::Item` is the type the enclosing `impl` declares for `Item`.
     Named(TypeRef),
     /// `Result<T, E>` or `Option<T>`, under any path or alias of that name:
     /// what `T` is once `?`, `.unwrap()` or `.expect(..)` unwraps the value,
@@ -141,10 +187,15 @@ pub(crate) enum Returns {
     /// unwraps only those two of the types it applies to that are spelled
     /// so, and an alias such as `io::Result<T>` keeps `T` first.
     Tried(Box<Returns>),
-    /// No return type, or one that names no declared type the tree can
-    /// tell: `impl Trait`, a tuple, an associated type such as
-    /// `Self::Item` or `T::Output`, a type parameter, a type alias, a path
-    /// that names more than one type, or the future an `async fn` returns.
+    /// Certainly no type of this repository: no return type, a unit,
+    /// primitive, tuple, array, slice, raw pointer, function or never
+    /// type, a type parameter or its associated type such as `T::Output`,
+    /// or the future an `async fn` returns.
+    Outside,
+    /// A return type the tree cannot tell: `impl Trait`, `dyn Trait`, a
+    /// type alias, a generic type other than the smart pointers, an
+    /// associated type the enclosing `impl` does not declare, a qualified
+    /// `<T as Trait>` path, or a path that names more than one type.
     Unknown,
 }
 
@@ -154,9 +205,19 @@ pub(crate) struct Facts {
     /// Ordered by the method name's offset.
     pub chains: Vec<Chain>,
     /// The token trees whose tokens are not read as calls: the arguments of
-    /// any macro outside `EVALUATING_MACROS`, and `macro_rules!` bodies.
-    /// Ordered by start; nested ones are left out.
+    /// a standard macro in `UNEVALUATED_MACROS` or of a macro this file
+    /// defines, attribute input and `macro_rules!` bodies. Ordered by
+    /// start; nested ones are left out.
     pub unread: Vec<Range<usize>>,
+    /// The arguments of the other macros of this repository's crates, or of
+    /// a bare name no standard table holds, with the macro's name: unread
+    /// when the repository defines a `macro_rules!` macro of that name.
+    /// Ordered by start, apart from each other and from `unread`. The
+    /// arguments of a macro of another crate are in neither list: what it
+    /// does with its tokens is not in the tree.
+    pub undecided: Vec<(Range<usize>, String)>,
+    /// The names this file's `macro_rules!` definitions declare.
+    pub macros: Vec<String>,
     /// Each function item's byte range and declared return type, ordered by
     /// start.
     returns: Vec<(Range<usize>, Returns)>,
@@ -202,6 +263,13 @@ impl Facts {
     pub(crate) fn unread_at(&self, at: usize) -> bool {
         let i = self.unread.partition_point(|r| r.start <= at);
         i > 0 && self.unread[i - 1].contains(&at)
+    }
+
+    /// The name of the macro whose undecided arguments hold offset `at`.
+    pub(crate) fn undecided_at(&self, at: usize) -> Option<&str> {
+        let i = self.undecided.partition_point(|(r, _)| r.start <= at);
+        let (range, name) = self.undecided.get(i.checked_sub(1)?)?;
+        range.contains(&at).then_some(name.as_str())
     }
 }
 
@@ -523,10 +591,12 @@ struct Pending {
 }
 
 /// A return type as the walk finds it.
+#[derive(Clone)]
 enum PendingReturn {
     SelfType,
     Path(usize, Vec<String>),
     Tried(Box<PendingReturn>),
+    Outside,
     Unknown,
 }
 
@@ -539,6 +609,8 @@ struct Context {
     self_path: SelfPath,
     /// The type parameters in scope.
     generics: Vec<String>,
+    /// The associated types the enclosing `impl` declares, by name.
+    associated: std::rc::Rc<Vec<(String, PendingReturn)>>,
     /// Whether the node sits directly in an `impl` or trait body, where a
     /// function item keeps that `Self`.
     items: bool,
@@ -578,6 +650,7 @@ pub(crate) fn facts(
         Context {
             self_path: None,
             generics: Vec::new(),
+            associated: Default::default(),
             items: false,
             function: None,
             scope: 0,
@@ -599,16 +672,20 @@ pub(crate) fn facts(
                     .and_then(|t| segments(t, src))
                     .filter(|s| s != &["Self"] && !cx.generics.contains(&s[0]))
                     .map(|s| (cx.scope, s));
+                cx.associated = std::rc::Rc::new(associated_types(n, src, &cx));
             }
             b"trait_item" => {
                 cx.self_path = None;
                 cx.generics = type_parameters(n, src);
+                cx.associated = Default::default();
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
             }
             b"struct_item" | b"enum_item" | b"union_item" => {
                 declare_type(&mut scopes, cx.scope, n, src, Item::Type(n.end()));
             }
-            b"type_item" => declare_type(&mut scopes, cx.scope, n, src, Item::Alias),
+            // An associated type of an `impl` or trait is no item of the
+            // module.
+            b"type_item" if !cx.items => declare_type(&mut scopes, cx.scope, n, src, Item::Alias),
             b"mod_item" => {
                 if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
                     if n.field(b"body").is_some() {
@@ -633,10 +710,11 @@ pub(crate) fn facts(
                 if !cx.items {
                     cx.self_path = None;
                     cx.generics.clear();
+                    cx.associated = Default::default();
                 }
                 cx.function = Some(n.start()..n.end());
                 cx.generics.extend(type_parameters(n, src));
-                let declared = return_type(n, src, &cx.generics, cx.scope);
+                let declared = return_type(n, src, &cx);
                 returns.push((n.start()..n.end(), declared));
             }
             b"call_expression" => {
@@ -686,51 +764,68 @@ pub(crate) fn facts(
         defined: defined_macros,
         scopes: &scopes,
     };
+    let mut undecided = Vec::new();
     for (path, args, cx) in macros {
-        match path.as_deref().and_then(|p| standard.name(p)) {
-            Some(name) => {
-                let tokens = inside(args);
-                let tokens = if name == "matches" {
-                    scrutinee(&tokens).to_vec()
-                } else {
-                    tokens
+        match path
+            .as_deref()
+            .map_or(Macro::Foreign, |p| standard.class(p))
+        {
+            Macro::Evaluating(name) => {
+                let groups = arguments(&name, inside(args));
+                let mut out = Read {
+                    chains: &mut pending,
+                    unread: &mut unread,
+                    undecided: &mut undecided,
                 };
-                evaluated(tokens, src, &cx, &standard, &mut pending, &mut unread);
+                evaluated(groups, src, &cx, &standard, &mut out);
             }
-            None => unread.push(args.start()..args.end()),
+            Macro::Unread => unread.push(args.start()..args.end()),
+            Macro::Undecided(name) => undecided.push((args.start()..args.end(), name)),
+            Macro::Foreign => {}
         }
     }
     let mut out = Facts::default();
+    out.macros = standard.defined;
+    undecided.sort_unstable_by_key(|(r, _)| r.start);
+    out.undecided = undecided;
+    // A type parameter's path is kept empty.
+    let owner = |scope: usize, segments: &[String]| {
+        if segments.is_empty() {
+            Owner::Parameter
+        } else {
+            scopes
+                .type_at(scope, segments)
+                .map_or(Owner::Unknown, Owner::Type)
+        }
+    };
     for Pending {
         mut chain,
         scope,
         segments,
     } in pending
     {
-        chain.ty = scopes.type_at(scope, &segments);
+        chain.ty = owner(scope, &segments);
         out.chains.push(chain);
     }
     out.bound = bound
         .into_iter()
         .map(|(start, scope, segments, built)| {
-            let ty = scopes.type_at(scope, &segments);
+            let ty = owner(scope, &segments);
             (start, Bound { ty, built })
         })
         .collect();
     out.bound.sort_unstable_by_key(|(start, _)| *start);
-    let resolve = |declared: PendingReturn| match declared {
+    let one = |declared: PendingReturn| match declared {
         PendingReturn::SelfType => Returns::SelfType,
         PendingReturn::Path(scope, path) => scopes
             .type_at(scope, &path)
             .map_or(Returns::Unknown, Returns::Named),
-        PendingReturn::Tried(inner) => Returns::Tried(Box::new(match *inner {
-            PendingReturn::SelfType => Returns::SelfType,
-            PendingReturn::Path(scope, path) => scopes
-                .type_at(scope, &path)
-                .map_or(Returns::Unknown, Returns::Named),
-            _ => Returns::Unknown,
-        })),
-        PendingReturn::Unknown => Returns::Unknown,
+        PendingReturn::Outside => Returns::Outside,
+        PendingReturn::Tried(_) | PendingReturn::Unknown => Returns::Unknown,
+    };
+    let resolve = |declared: PendingReturn| match declared {
+        PendingReturn::Tried(inner) => Returns::Tried(Box::new(one(*inner))),
+        declared => one(declared),
     };
     out.returns = returns
         .into_iter()
@@ -851,9 +946,27 @@ fn uses(
     }
 }
 
-/// Which macro invocations of a file name a standard macro of
-/// `EVALUATING_MACROS`: the one table both the tree pass and the guard on
-/// the older chain pass read.
+/// What a macro invocation does with the tokens of its arguments.
+#[derive(Debug, PartialEq)]
+enum Macro {
+    /// A standard macro of `EVALUATING_MACROS`: they are expressions.
+    Evaluating(String),
+    /// A standard macro of `UNEVALUATED_MACROS`, or one this file defines:
+    /// they are never evaluated as written.
+    Unread,
+    /// A macro of this repository's crates by this name, or a bare name no
+    /// standard table holds: unread when the repository defines a
+    /// `macro_rules!` macro of that name, which is known only once every
+    /// file is read.
+    Undecided(String),
+    /// A macro of another crate: what it does with its tokens is not in the
+    /// tree, so they are left to the passes that read the source as text.
+    Foreign,
+}
+
+/// Which macro invocations of a file name a standard macro: the one
+/// classification both the tree pass and the guard on the older chain pass
+/// read.
 struct Standard<'s> {
     /// The names `macro_rules!` defines anywhere in the file.
     defined: Vec<String>,
@@ -861,68 +974,136 @@ struct Standard<'s> {
 }
 
 impl Standard<'_> {
-    /// The standard macro an invocation's path names, if any.
-    fn name<'p>(&self, path: &'p [String]) -> Option<&'p str> {
+    /// What the macro an invocation's path names does with its tokens.
+    fn class(&self, path: &[String]) -> Macro {
         let (absolute, path) = match path.split_first() {
             Some((head, rest)) if head == "::" => (true, rest),
             _ => (false, path),
         };
-        let (name, qualifier) = path.split_last()?;
-        let standard = match qualifier {
-            // `use std::panic;` imports the module, and `use std::println;`
-            // the macro itself, which leave the macro alone.
-            [] => {
-                !absolute
-                    && !self.defined.contains(name)
-                    && !self.scopes.scopes.iter().any(|s| {
-                        s.uses.get(name).is_some_and(|path| {
-                            !path.as_ref().is_some_and(|p| {
-                                p.len() == 2
-                                    && STANDARD_CRATES.contains(&p[0].as_str())
-                                    && p[1] == *name
-                            })
-                        })
-                    })
-            }
-            [krate] => {
-                STANDARD_CRATES.contains(&krate.as_str())
-                    && (absolute
-                        || !self
-                            .scopes
-                            .scopes
-                            .iter()
-                            .any(|s| s.items.contains_key(krate) || s.uses.contains_key(krate)))
-            }
-            _ => false,
+        let Some((name, qualifier)) = path.split_last() else {
+            return Macro::Foreign;
         };
-        (standard && EVALUATING_MACROS.contains(&name.as_str())).then_some(name.as_str())
+        let standard = |or: Macro| {
+            if EVALUATING_MACROS.contains(&name.as_str()) {
+                Macro::Evaluating(name.clone())
+            } else if UNEVALUATED_MACROS.contains(&name.as_str()) {
+                Macro::Unread
+            } else {
+                or
+            }
+        };
+        match qualifier {
+            [] if absolute => Macro::Foreign,
+            [] if self.defined.contains(name) => Macro::Unread,
+            // `use std::panic;` imports the module, and `use std::println;`
+            // the macro itself, which leaves the standard one.
+            [] => {
+                let mut imports = self
+                    .scopes
+                    .scopes
+                    .iter()
+                    .filter_map(|s| s.uses.get(name))
+                    .peekable();
+                if imports.peek().is_none() {
+                    return standard(Macro::Undecided(name.clone()));
+                }
+                let imports: Vec<_> = imports.collect();
+                if imports.iter().all(|path| {
+                    path.as_ref().is_some_and(|p| {
+                        p.len() == 2 && STANDARD_CRATES.contains(&p[0].as_str()) && p[1] == *name
+                    })
+                }) {
+                    standard(Macro::Foreign)
+                } else if imports
+                    .iter()
+                    .any(|path| path.as_ref().is_some_and(|p| self.repository(&p[0])))
+                {
+                    Macro::Undecided(name.clone())
+                } else {
+                    Macro::Foreign
+                }
+            }
+            [krate]
+                if STANDARD_CRATES.contains(&krate.as_str())
+                    && (absolute || !self.local(krate)) =>
+            {
+                standard(Macro::Foreign)
+            }
+            [head, ..]
+                if !absolute
+                    && (self.repository(head)
+                        || self.scopes.scopes.iter().any(|s| {
+                            s.uses.get(head).is_some_and(|path| {
+                                path.as_ref().is_some_and(|p| self.repository(&p[0]))
+                            })
+                        })) =>
+            {
+                Macro::Undecided(name.clone())
+            }
+            _ => Macro::Foreign,
+        }
+    }
+
+    /// Whether the file declares or imports `name` in any scope.
+    fn local(&self, name: &str) -> bool {
+        self.scopes
+            .scopes
+            .iter()
+            .any(|s| s.items.contains_key(name) || s.uses.contains_key(name))
+    }
+
+    /// Whether a path's first segment leads into this repository: `crate`,
+    /// `self`, `super`, a module or type the file declares, or a crate
+    /// that a package of this repository is.
+    fn repository(&self, head: &str) -> bool {
+        matches!(head, "crate" | "self" | "super" | "$crate")
+            || self
+                .scopes
+                .scopes
+                .iter()
+                .any(|s| s.items.contains_key(head))
+            || (self.scopes.workspace)(head)
     }
 }
 
-/// The tokens of `matches!` before its first comma: the scrutinee.
-fn scrutinee(tokens: &[Node]) -> &[Node] {
-    let end = tokens
-        .iter()
-        .position(|t| t.ty() == b",")
-        .unwrap_or(tokens.len());
-    &tokens[..end]
+/// The groups of a standard macro's argument tokens that are evaluated:
+/// all of them, or for `matches!` the scrutinee before its first comma and
+/// the guard after the pattern's `if`. Each group is read on its own.
+fn arguments(name: &str, tokens: Vec<Node>) -> Vec<Vec<Node>> {
+    if name != "matches" {
+        return vec![tokens];
+    }
+    let Some(comma) = tokens.iter().position(|t| t.ty() == b",") else {
+        return vec![tokens];
+    };
+    let mut groups = vec![tokens[..comma].to_vec()];
+    if let Some(guard) = tokens[comma..].iter().position(|t| t.ty() == b"if") {
+        groups.push(tokens[comma + guard + 1..].to_vec());
+    }
+    groups
 }
 
-/// The chains among the tokens of an evaluating macro's arguments, and in
-/// its nested token trees, except the arguments of a macro inside it that
-/// names no standard evaluating macro and of an attribute, which are
+/// Where `evaluated` records what it reads.
+struct Read<'o> {
+    chains: &'o mut Vec<Pending>,
+    unread: &'o mut Vec<Range<usize>>,
+    undecided: &'o mut Vec<(Range<usize>, String)>,
+}
+
+/// The chains among the groups of an evaluating macro's argument tokens,
+/// and in their nested token trees. The arguments of a macro inside them
+/// are classified as a top-level invocation's are; attribute input is
 /// unread. Token trees nested deeper than `LIMIT` are not read.
 fn evaluated(
-    tokens: Vec<Node>,
+    groups: Vec<Vec<Node>>,
     src: &[u8],
     cx: &Context,
     standard: &Standard<'_>,
-    out: &mut Vec<Pending>,
-    unread: &mut Vec<Range<usize>>,
+    out: &mut Read<'_>,
 ) {
-    let mut stack = vec![(tokens, cx.depth)];
+    let mut stack: Vec<_> = groups.into_iter().map(|g| (g, cx.depth)).collect();
     while let Some((tokens, depth)) = stack.pop() {
-        token_chains(&tokens, src, cx, out);
+        token_chains(&tokens, src, cx, out.chains);
         for (i, tree) in tokens.iter().enumerate() {
             if tree.ty() != b"token_tree" {
                 continue;
@@ -937,80 +1118,147 @@ fn evaluated(
                     if start > 0 && tokens[start - 1].ty() == b"::" {
                         path.insert(0, "::".to_owned());
                     }
-                    standard.name(&path).map(str::to_owned)
+                    standard.class(&path)
                 });
-            if attribute || matches!(invoked, Some(None)) {
-                unread.push(tree.start()..tree.end());
-                continue;
-            }
+            let range = tree.start()..tree.end();
+            let inner = match invoked {
+                _ if attribute => {
+                    out.unread.push(range);
+                    continue;
+                }
+                Some(Macro::Unread) => {
+                    out.unread.push(range);
+                    continue;
+                }
+                Some(Macro::Undecided(name)) => {
+                    out.undecided.push((range, name));
+                    continue;
+                }
+                Some(Macro::Foreign) => continue,
+                Some(Macro::Evaluating(name)) => arguments(&name, inside(*tree)),
+                None => vec![inside(*tree)],
+            };
             if depth + 1 >= LIMIT {
                 continue;
             }
-            let inner = inside(*tree);
-            let inner = match invoked {
-                Some(Some(name)) if name == "matches" => scrutinee(&inner).to_vec(),
-                _ => inner,
-            };
-            stack.push((inner, depth + 1));
+            stack.extend(inner.into_iter().map(|g| (g, depth + 1)));
         }
     }
 }
 
-/// The type a function item declares it returns. A reference returns the
-/// referenced type: a method call sees through it.
-fn return_type(function: Node, src: &[u8], generics: &[String], scope: usize) -> PendingReturn {
+/// The type a function item declares it returns, as a method call on the
+/// result sees it.
+fn return_type(function: Node, src: &[u8], cx: &Context) -> PendingReturn {
     // An `async fn` returns a future of its declared type.
     let asynchronous = function.children().into_iter().any(|c| {
         c.ty() == b"function_modifiers" && c.all_children().iter().any(|m| m.ty() == b"async")
     });
     if asynchronous {
-        return PendingReturn::Unknown;
+        return PendingReturn::Outside;
     }
-    let Some(ty) = function.field(b"return_type") else {
-        return PendingReturn::Unknown;
+    match function.field(b"return_type") {
+        Some(ty) => declared_type(ty, src, cx),
+        None => PendingReturn::Outside,
+    }
+}
+
+/// The type a declared type gives a method call: through references and
+/// smart pointers, and `Result` or `Option` as what `?` unwraps.
+fn declared_type(ty: Node, src: &[u8], cx: &Context) -> PendingReturn {
+    let named = |path: Vec<String>| {
+        if path == ["Self"] {
+            PendingReturn::SelfType
+        } else if path[0] == "Self" && path.len() == 2 {
+            cx.associated
+                .iter()
+                .find(|(name, _)| *name == path[1])
+                .map_or(PendingReturn::Unknown, |(_, ty)| ty.clone())
+        } else if cx.generics.contains(&path[0]) {
+            // `T` and `T::Output` name a type parameter or its associated
+            // type.
+            PendingReturn::Outside
+        } else {
+            PendingReturn::Path(cx.scope, path)
+        }
     };
     let declared = |ty: Node| {
-        let ty = dereferenced(ty)?;
-        let path = segments(ty, src)?;
-        Some((ty, path))
+        let ty = held(ty, src)?;
+        if matches!(
+            ty.ty(),
+            b"unit_type"
+                | b"primitive_type"
+                | b"tuple_type"
+                | b"array_type"
+                | b"pointer_type"
+                | b"function_type"
+                | b"never_type"
+        ) {
+            return Some((ty, None));
+        }
+        Some((ty, Some(segments(ty, src)?)))
     };
     let Some((ty, path)) = declared(ty) else {
         return PendingReturn::Unknown;
     };
-    let named = |path: Vec<String>| {
-        if path == ["Self"] {
-            PendingReturn::SelfType
-        } else if generics.contains(&path[0]) {
-            // `T` and `T::Output` name a type parameter or its associated
-            // type.
-            PendingReturn::Unknown
-        } else {
-            PendingReturn::Path(scope, path)
-        }
+    let Some(path) = path else {
+        return PendingReturn::Outside;
     };
     if ty.ty() == b"generic_type"
         && matches!(path.last().map(String::as_str), Some("Result" | "Option"))
     {
-        let held = ty
+        let inner = ty
             .field(b"type_arguments")
             .and_then(|args| args.children().into_iter().next())
             .and_then(declared);
-        return PendingReturn::Tried(Box::new(
-            held.map_or(PendingReturn::Unknown, |(_, p)| named(p)),
-        ));
+        return PendingReturn::Tried(Box::new(match inner {
+            Some((_, Some(path))) => named(path),
+            Some((_, None)) => PendingReturn::Outside,
+            None => PendingReturn::Unknown,
+        }));
     }
     named(path)
 }
 
-/// A type seen through references: `&'a Foo` is `Foo`.
-fn dereferenced(mut ty: Node) -> Option<Node> {
+/// A type seen through references and the smart pointers a method call
+/// dereferences: `&'a Foo`, `Box<Foo>`, `Rc<Foo>`, `Arc<Foo>` and
+/// `Pin<&mut Foo>` are `Foo`.
+fn held(mut ty: Node, src: &[u8]) -> Option<Node> {
     for _ in 0..LIMIT {
-        if ty.ty() != b"reference_type" {
-            return Some(ty);
-        }
-        ty = ty.field(b"type")?;
+        ty = match ty.ty() {
+            b"reference_type" => ty.field(b"type")?,
+            b"generic_type"
+                if segments(ty, src).is_some_and(|path| {
+                    matches!(
+                        path.last().map(String::as_str),
+                        Some("Box" | "Rc" | "Arc" | "Pin")
+                    )
+                }) =>
+            {
+                ty.field(b"type_arguments")?.children().into_iter().next()?
+            }
+            _ => return Some(ty),
+        };
     }
     None
+}
+
+/// The associated types an `impl` declares, each with the type it names.
+fn associated_types(n: Node, src: &[u8], cx: &Context) -> Vec<(String, PendingReturn)> {
+    let Some(body) = n.field(b"body") else {
+        return Vec::new();
+    };
+    let cx = Context {
+        associated: Default::default(),
+        ..cx.clone()
+    };
+    body.children()
+        .into_iter()
+        .filter(|c| c.ty() == b"type_item")
+        .filter_map(|c| {
+            let name = text(c.field(b"name")?, src)?;
+            Some((name, declared_type(c.field(b"type")?, src, &cx)))
+        })
+        .collect()
 }
 
 /// The type parameter names a declaration binds.
@@ -1128,8 +1376,8 @@ fn type_scope(path: Vec<String>, cx: &Context) -> Option<(usize, Vec<String>)> {
         // this repository declares by convention.
         None
     } else if cx.generics.contains(&path[0]) {
-        // A type parameter, or its associated item, names no declared
-        // type: kept with no type, so no pass binds it.
+        // A type parameter, or its associated item, is never the declared
+        // type of its name: kept with an empty path, so no pass binds it.
         Some((cx.scope, Vec::new()))
     } else {
         Some((cx.scope, path))
@@ -1152,7 +1400,7 @@ fn finish(
             name,
             call,
             // Set once the path is resolved.
-            ty: None,
+            ty: Owner::Unknown,
             built,
             function: cx.function.clone(),
         },

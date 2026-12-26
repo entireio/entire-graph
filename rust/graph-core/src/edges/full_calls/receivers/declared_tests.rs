@@ -482,7 +482,7 @@ impl Maker {
  fn unit() {}
  fn get<T: Default>() -> T { T::default() }
 }
-fn assoc_unknown(){ Maker::make().hit(); }
+fn associated(){ Maker::make().hit(); }
 fn unit_unknown(){ Maker::unit().hit(); }
 fn generic_unknown(){ Maker::get::<Baz>().hit(); }
 "#,
@@ -498,6 +498,8 @@ fn generic_unknown(){ Maker::get::<Baz>().hit(); }
             ("parenthesized", "Baz.hit"),
             ("imported", "Item.hit"),
             ("returned_elsewhere", "Other.only_other"),
+            // `Self::Output` is the `Baz` the impl declares for it.
+            ("associated", "Baz.hit"),
         ],
     );
 }
@@ -722,6 +724,395 @@ pub fn alias_let() { let x = other::Dup::make(); x.go(); let y = Cog::new(); y.g
     assert_eq!(go("shadow_let"), ["Gear.go@src/lib.rs:38"]);
 }
 
+/// The three answers the syntax tree gives for the type of a Rust value,
+/// each acted on alike in the chained form (`Foo::f().m()`) and the let
+/// form (`let x = Foo::f(); x.m()`): `Known` binds that type, `Outside`
+/// gives no edge, `Unknown` resolves the call as before the tree read it.
+#[test]
+fn rust_three_answers_act_alike_chained_and_let_bound() {
+    const MANIFEST: &[u8] = br#"[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+"#;
+    const LIB: &[u8] = br#"pub mod pointers;
+pub mod outside;
+pub mod unknown;
+pub mod macros;
+"#;
+    const POINTERS: &[u8] = br#"use std::pin::Pin;
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub struct Foo {}
+
+impl Foo {
+    pub fn shared() -> Arc<Self> {
+        Arc::new(Foo {})
+    }
+    pub fn boxed() -> Box<Self> {
+        Box::new(Foo {})
+    }
+    pub fn counted() -> Rc<Self> {
+        Rc::new(Foo {})
+    }
+    pub fn pinned() -> Pin<Box<Self>> {
+        Box::pin(Foo {})
+    }
+    pub fn borrowed() -> &'static Self {
+        &Foo {}
+    }
+    pub fn bar(&self) {}
+}
+
+pub trait Make {
+    type Output;
+    fn make() -> Self::Output;
+}
+
+pub struct Maker {}
+
+impl Make for Maker {
+    type Output = Foo;
+    fn make() -> Self::Output {
+        Foo {}
+    }
+}
+
+pub fn shared_chain() {
+    Foo::shared().bar();
+}
+pub fn shared_let() {
+    let x = Foo::shared();
+    x.bar();
+}
+pub fn boxed_chain() {
+    Foo::boxed().bar();
+}
+pub fn boxed_let() {
+    let x = Foo::boxed();
+    x.bar();
+}
+pub fn counted_chain() {
+    Foo::counted().bar();
+}
+pub fn counted_let() {
+    let x = Foo::counted();
+    x.bar();
+}
+pub fn pinned_chain() {
+    Foo::pinned().bar();
+}
+pub fn pinned_let() {
+    let x = Foo::pinned();
+    x.bar();
+}
+pub fn borrowed_chain() {
+    Foo::borrowed().bar();
+}
+pub fn borrowed_let() {
+    let x = Foo::borrowed();
+    x.bar();
+}
+pub fn associated_chain() {
+    Maker::make().bar();
+}
+pub fn associated_let() {
+    let x = Maker::make();
+    x.bar();
+}
+"#;
+    const OUTSIDE: &[u8] = br#"use othercrate::Gear;
+
+pub struct Widget {}
+
+impl Widget {
+    pub fn new() -> Self {
+        Widget {}
+    }
+    pub fn spin(&self) {}
+}
+
+pub struct Opened {}
+
+impl Opened {
+    pub fn open() -> Result<Self, ()> {
+        Ok(Opened {})
+    }
+    pub fn unit() {}
+    pub fn count() -> usize {
+        0
+    }
+    pub fn len(&self) -> usize {
+        0
+    }
+}
+
+pub struct T {}
+
+impl T {
+    pub fn create() -> T {
+        T {}
+    }
+    pub fn poke(&self) {}
+}
+
+pub fn path_chain() {
+    othercrate::Widget::new().spin();
+}
+pub fn path_let() {
+    let x = othercrate::Widget::new();
+    x.spin();
+}
+pub fn imported_chain() {
+    Gear::new().spin();
+}
+pub fn imported_let() {
+    let x = Gear::new();
+    x.spin();
+}
+pub fn result_chain() {
+    Opened::open().len();
+}
+pub fn result_let() {
+    let x = Opened::open();
+    x.len();
+}
+pub fn unit_chain() {
+    Opened::unit().len();
+}
+pub fn unit_let() {
+    let x = Opened::unit();
+    x.len();
+}
+pub fn primitive_chain() {
+    Opened::count().len();
+}
+pub fn primitive_let() {
+    let x = Opened::count();
+    x.len();
+}
+pub fn param_chain<T: Default>() {
+    T::create().poke();
+}
+pub fn param_let<T: Default>() {
+    let x = T::create();
+    x.poke();
+}
+"#;
+    const UNKNOWN: &[u8] = br#"pub trait Fooish {
+    fn bar2(&self);
+}
+
+pub type Same = Foo;
+
+#[derive(Default)]
+pub struct Foo {}
+
+impl Foo {
+    pub fn hidden() -> impl Fooish {
+        Foo {}
+    }
+    pub fn dynamic() -> Box<dyn Fooish> {
+        Box::new(Foo {})
+    }
+    pub fn aliased() -> Same {
+        Foo {}
+    }
+    pub fn all() -> Vec<Self> {
+        Vec::new()
+    }
+    pub fn bar(&self) {}
+    pub fn bar2(&self) {}
+}
+
+impl Fooish for Foo {
+    fn bar2(&self) {}
+}
+
+pub fn hidden_chain() {
+    Foo::hidden().bar2();
+}
+pub fn hidden_let() {
+    let x = Foo::hidden();
+    x.bar2();
+}
+pub fn dynamic_chain() {
+    Foo::dynamic().bar2();
+}
+pub fn dynamic_let() {
+    let x = Foo::dynamic();
+    x.bar2();
+}
+pub fn aliased_chain() {
+    Foo::aliased().bar();
+}
+pub fn aliased_let() {
+    let x = Foo::aliased();
+    x.bar();
+}
+pub fn generic_chain() {
+    Foo::all().bar();
+}
+pub fn generic_let() {
+    let x = Foo::all();
+    x.bar();
+}
+pub fn derived_chain() {
+    Foo::default().bar();
+}
+pub fn derived_let() {
+    let x = Foo::default();
+    x.bar();
+}
+"#;
+    const MACROS: &[u8] = br#"pub struct Holder {}
+
+impl Holder {
+    pub fn make() -> Holder {
+        Holder {}
+    }
+    pub fn hold(&self) {}
+    pub fn ok(&self) -> bool {
+        true
+    }
+}
+
+macro_rules! drop_all {
+    ($($t:tt)*) => {};
+}
+
+pub fn guarded(value: u8) -> bool {
+    matches!(value, _ if Holder {}.ok())
+}
+pub fn guarded_new(value: u8) -> bool {
+    matches!(value, _ if Holder::make().ok())
+}
+pub fn logged() {
+    othercrate::debug!("{:?}", Holder {}.hold());
+}
+pub fn bare_unknown() {
+    undefined_here!(Holder {}.hold());
+}
+pub fn repository_macro() {
+    drop_all!(Holder {}.hold());
+}
+pub fn text() -> &'static str {
+    stringify!(Holder {}.hold())
+}
+pub fn debug_asserted() {
+    debug_assert!(Holder {}.ok());
+}
+"#;
+    let edges = rust_calls(&[
+        ("Cargo.toml", MANIFEST),
+        ("src/lib.rs", LIB),
+        ("src/pointers.rs", POINTERS),
+        ("src/outside.rs", OUTSIDE),
+        ("src/unknown.rs", UNKNOWN),
+        ("src/macros.rs", MACROS),
+    ]);
+    let calls = |from: &str, method: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(&format!(".{method}@")))
+            .collect::<Vec<_>>()
+    };
+    enum Answer {
+        Known(&'static str),
+        Outside,
+        // What each form resolved before the tree read it, chained then
+        // let-bound.
+        Unknown(&'static [&'static str], &'static [&'static str]),
+    }
+    use Answer::*;
+    const FOO_BAR: &str = "Foo.bar@src/pointers.rs:23";
+    for (row, method, answer) in [
+        // A reference and the smart pointers a method call derefs.
+        ("shared", "bar", Known(FOO_BAR)),
+        ("boxed", "bar", Known(FOO_BAR)),
+        ("counted", "bar", Known(FOO_BAR)),
+        ("pinned", "bar", Known(FOO_BAR)),
+        ("borrowed", "bar", Known(FOO_BAR)),
+        // `Self::Output`, which the impl declares as `Foo`.
+        ("associated", "bar", Known(FOO_BAR)),
+        // A path into a crate no package of this repository is, though a
+        // `Widget` of this repository declares `spin`.
+        ("path", "spin", Outside),
+        // A `Result` not unwrapped, no return type, a primitive.
+        ("result", "len", Outside),
+        ("unit", "len", Outside),
+        ("primitive", "len", Outside),
+        // A type parameter, though a struct `T` declares `poke`.
+        ("param", "poke", Outside),
+        // `impl Trait`, `dyn Trait`, an alias, another generic type and a
+        // function the owner does not declare.
+        (
+            "hidden",
+            "bar2",
+            Unknown(
+                &["Fooish.bar2@src/unknown.rs:2"],
+                &["Foo.bar2@src/unknown.rs:24"],
+            ),
+        ),
+        (
+            "dynamic",
+            "bar2",
+            Unknown(
+                &["Fooish.bar2@src/unknown.rs:2"],
+                &["Foo.bar2@src/unknown.rs:24"],
+            ),
+        ),
+        (
+            "aliased",
+            "bar",
+            Unknown(&[], &["Foo.bar@src/unknown.rs:23"]),
+        ),
+        (
+            "generic",
+            "bar",
+            Unknown(&[], &["Foo.bar@src/unknown.rs:23"]),
+        ),
+        (
+            "derived",
+            "bar",
+            Unknown(&[], &["Foo.bar@src/unknown.rs:23"]),
+        ),
+    ] {
+        let chain = calls(&format!("{row}_chain"), method);
+        let bound = calls(&format!("{row}_let"), method);
+        match answer {
+            Known(target) => {
+                assert_eq!(chain, [target], "{row}_chain");
+                assert_eq!(bound, chain, "{row}_let");
+            }
+            Outside => {
+                assert_eq!(chain, Vec::<String>::new(), "{row}_chain");
+                assert_eq!(bound, chain, "{row}_let");
+            }
+            Unknown(chained, let_bound) => {
+                assert_eq!(chain, chained, "{row}_chain");
+                assert_eq!(bound, let_bound, "{row}_let");
+            }
+        }
+    }
+    // A standard macro's evaluated arguments, `matches!` guards included,
+    // and the macros whose tokens are not known to be expressions: another
+    // crate's or a name defined nowhere resolve as before; a `macro_rules!`
+    // macro of this repository and `stringify!` evaluate nothing.
+    for (from, method, want) in [
+        ("guarded", "ok", &["Holder.ok@src/macros.rs:8"][..]),
+        ("guarded_new", "ok", &["Holder.ok@src/macros.rs:8"]),
+        ("debug_asserted", "ok", &["Holder.ok@src/macros.rs:8"]),
+        ("logged", "hold", &["Holder.hold@src/macros.rs:7"]),
+        ("bare_unknown", "hold", &["Holder.hold@src/macros.rs:7"]),
+        ("repository_macro", "hold", &[]),
+        ("text", "hold", &[]),
+    ] {
+        assert_eq!(calls(from, method), want, "{from}");
+    }
+}
+
 #[test]
 fn rust_a_test_module_glob_beside_another_crates_glob_keeps_its_name() {
     let lib = br#"
@@ -756,8 +1147,9 @@ mod both {
     // `super::*`.
     assert_eq!(bar("tests_chained"), ["Foo.bar@src/lib.rs:3"]);
     assert_eq!(bar("tests_bound"), ["Foo.bar@src/lib.rs:3"]);
-    // Two globs of this repository both supply a `Foo`.
-    assert_eq!(bar("both_chained"), Vec::<String>::new());
+    // Two globs of this repository both supply a `Foo`: the tree cannot
+    // decide which, so the call is resolved by name, as before it read it.
+    assert_eq!(bar("both_chained"), ["Foo.bar@src/lib.rs:3"]);
 }
 
 #[test]
@@ -3269,13 +3661,14 @@ impl Motor { pub fn new() -> Self { Motor {} } pub fn hum(&self) {} }
         );
     }
     assert_eq!(to("by_lib_name", "run"), ["Engine.run@core/src/lib.rs:4"]);
-    // `kernel` re-exports a dependency's `Motor`; the one `Motor` of the
-    // repository lives in another crate.
-    assert_eq!(to("reexported", "hum"), Vec::<String>::new());
     // `serde` is no package of this repository, though one declares a
-    // `Gear`; two packages are named `twin`.
+    // `Gear`: certainly none of its types.
     assert_eq!(to("outside_crate", "turn"), Vec::<String>::new());
-    assert_eq!(to("twin_crate", "turn"), Vec::<String>::new());
+    // A re-export the tree does not follow, and a crate two packages are
+    // named: it cannot decide the type, so the call is resolved by name,
+    // as before it read it.
+    assert_eq!(to("reexported", "hum"), ["Motor.hum@t1/src/lib.rs:5"]);
+    assert_eq!(to("twin_crate", "turn"), ["Cog.turn@t1/src/lib.rs:3"]);
 }
 
 #[test]
@@ -3359,7 +3752,7 @@ fn rust_chain_facts_are_parsed_once_per_run() {
 }
 
 #[test]
-fn rust_chain_facts_that_cannot_be_parsed_in_time_report_it_and_bind_none() {
+fn rust_chain_facts_that_cannot_be_parsed_in_time_report_it_and_resolve_as_before() {
     let src = format!(
         "pub struct Foo {{}}\nimpl Foo {{ pub fn new() -> Self {{ Foo {{}} }} pub fn bar(&self) {{}} }}\npub fn user() {{\n{}}}\n",
         "Foo::new().bar();\n".repeat(4000)
@@ -3391,7 +3784,8 @@ fn rust_chain_facts_that_cannot_be_parsed_in_time_report_it_and_bind_none() {
         &Default::default(),
         &Default::default(),
     );
-    assert_eq!(chained, 0);
+    // Without the tree, each call is resolved by name, as before it read it.
+    assert_eq!(chained, 4000);
     let failure = failures
         .iter()
         .find(|f| f.code == "E_PARSE_TIMEOUT" && f.file_path == "src/lib.rs")

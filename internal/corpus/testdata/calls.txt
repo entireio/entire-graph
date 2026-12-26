@@ -480,7 +480,7 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 - Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Foo.bar
 - Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Baz.bar
 - Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Output.bar
-- Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Baz.bar
++ Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Baz.bar type_inferred
 - Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Foo.bar
 - Rust:src/lib.rs:function:unit_return -> Rust:src/lib.rs:method:Output.bar
 - Rust:src/lib.rs:function:unit_return -> Rust:src/lib.rs:method:Baz.bar
@@ -521,10 +521,9 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 + Rust:src/shadow.rs:function:qualified -> Rust:src/macros.rs:method:Holder.hold type_inferred
 - Rust:src/workspace.rs:function:outside_crate -> Rust:widgets/src/lib.rs:method:Gear.turn
 - Rust:src/workspace.rs:function:outside_crate -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0
-- Rust:src/workspace.rs:function:twin_crate -> Rust:twins/a/src/lib.rs:method:Cog.grind
-- Rust:src/workspace.rs:function:logged -> Rust:src/macros.rs:method:Holder.hold
-- Rust:src/workspace.rs:function:traced -> Rust:src/macros.rs:method:Holder.hold
++ Rust:src/workspace.rs:function:traced -> Rust:src/macros.rs:method:Holder.hold type_inferred
 - Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Product.len
++ Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Opened.len type_inferred
 + Rust:src/bound.rs:function:qualified_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
 + Rust:src/bound.rs:function:qualified_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
 + Rust:src/bound.rs:function:returned_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
@@ -545,3 +544,14 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 - Rust:src/bound.rs:function:test_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb
 - Rust:src/bound.rs:function:shadow_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7
 - Rust:src/workspace.rs:function:stringified -> Rust:src/workspace.rs:method:Opened.len
++ Rust:src/answers.rs:function:shared_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:shared_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:boxed_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:boxed_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:counted_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:counted_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:guarded -> Rust:src/answers.rs:method:Shared.check type_inferred
+- Rust:src/answers.rs:function:opened_let -> Rust:src/answers.rs:method:Shared.touch
+- Rust:src/answers.rs:function:opened_chain -> Rust:src/answers.rs:method:Shared.touch
+- Rust:src/answers.rs:function:outside_let -> Rust:src/answers.rs:method:Shared.touch
+- Rust:src/answers.rs:function:outside_chain -> Rust:src/answers.rs:method:Shared.touch

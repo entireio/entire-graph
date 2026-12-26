@@ -1738,7 +1738,7 @@ impl<'a> Calls<'a> {
                 if from.language == "Rust"
                     && (depth == 0
                         && c.get(2)
-                            .is_some_and(|m| self.rust_chain_at(offset + m.start()))
+                            .is_some_and(|m| self.rust_chain_at(idx, offset + m.start()))
                         || [c.get(0), c.get(depth + 2)].into_iter().flatten().any(|m| {
                             first_tree.is_some_and(|t| t < m.start())
                                 && self.rust_unread_at(offset + m.start())

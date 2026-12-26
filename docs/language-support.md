@@ -222,45 +222,56 @@ provides, a type parameter, a type alias or a name declared twice (as under
 `#[cfg]`) gives no edge, and so does any path for which more than one type
 remains possible.
 
-The associated function must be declared in the repository. Its result has
-the type its declaration names, without type arguments (`Wrapper` for
-`-> Wrapper<Item>`, `Item` for `-> &crate::m::Item`), resolved the same way
-where the function is declared, so the type may be imported there and not at
-the call. A function with no return type, an `async fn`, or one returning
-`impl Trait`, an associated type such as `Self::Output` or `T::Output`, or a
-type parameter, gives the call no edge, and so does `Self` in a trait or in a
-function item nested in a body. A declared `Result<T, E>` or `Option<T>`,
-under any path or alias of that name such as `io::Result<T>`, has the type `T`
-once `?`, `.unwrap()` or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
-`let x = Foo::open().unwrap();`) and no type before. A value bound
-with `let x = Foo::make();` and then called (`x.bar()`) takes the type the
-chained call `Foo::make().bar()` binds, its receiver's path and return type
-resolved the same way, and none when that return type cannot be told; a
-function the type does not declare, such as a derived `default()`, gives the
-type itself. When the syntax tree does not read the value as such a call or
-literal, or cannot tell which type its path names (a type parameter, a type
-alias, a crate no package of the repository is, or a name two glob imports
-may supply), the binding keeps the type found by name, as before; only the
-chained call then gets no edge. Such a call
-inside a nested function item is attributed to that item only, not to the
-function around it.
+For the type of the value a call is made on, the syntax tree gives one of
+three answers, and both the chained form (`Foo::make().bar()`) and the
+let-bound form (`let x = Foo::make(); x.bar()`) act on it alike:
 
-Inside a macro invocation, call chains are read only in the arguments of the
-standard macros that evaluate them as expressions, by both call-chain passes:
-the printing and
+- **Known**: a repository type. The call links to that type's method.
+- **Outside**: certainly no repository type. The call gets no edge. This is
+  the answer for a path into a crate no package of the repository is (as
+  `othercrate::Widget::new()`, though the repository declares a `Widget`),
+  a type parameter, a declared `Result` or `Option` that is not unwrapped,
+  and a function with no return type, a unit, primitive, tuple, array,
+  slice, raw pointer, function or never return type, or an `async fn`.
+- **Unknown**: anything else the tree cannot decide. The call is resolved as
+  it was before the tree read it, by the receiver's name, so it keeps or
+  lacks the edge it had then.
+
+An associated call's result has the type its declaration names, resolved
+where the function is declared, so the type may be imported there and not at
+the call. Type arguments are dropped (`Wrapper` for `-> Wrapper<Item>`). A
+reference, `Box<T>`, `Rc<T>`, `Arc<T>` and `Pin<P>` are seen through, nested
+too (`-> Arc<Self>` and `-> Pin<Box<Self>>` are `Self`), because a method call
+dereferences them. `Self::Output` is the type the enclosing `impl` declares
+for `Output`. A declared `Result<T, E>` or `Option<T>`, under any path or alias
+of that name such as `io::Result<T>`, has the type `T` once `?`, `.unwrap()`
+or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
+`let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
+`dyn Trait`, a type alias, any other generic type such as `Vec<Self>`, an
+associated type the `impl` does not declare, a function the type does not
+declare (such as a derived `default()`), a crate that two packages of the
+repository are named, a prelude name, a name declared twice (as under
+`#[cfg]`) and a name two glob imports may supply. `Self` in a trait or in a
+function item nested in a body names nothing. A call inside a nested function
+item is attributed to that item only, not to the function around it.
+
+Inside a macro invocation, the tree reads call chains only in the arguments
+of the standard macros that evaluate them as expressions: the printing and
 formatting family (`print!`, `println!`, `eprint!`, `eprintln!`, `format!`,
 `format_args!`, `write!`, `writeln!`), the assertion family (`assert!`,
 `assert_eq!`, `assert_ne!` and their `debug_` forms), `dbg!`, `vec!`, the
-scrutinee of `matches!`, the messages of `panic!`, `todo!`, `unimplemented!`
-and `unreachable!`, and `try!`. A bare name counts unless the file defines or
-imports a macro of that name; a path through `std`, `core` or `alloc`
-(`std::println!`) counts unless the file declares a module or import of that
-name, and `::std::` always counts. The tokens of any other macro
-(`stringify!`, `concat!`, a custom macro, and macros of other crates such as
-`log::info!`, whose use of their tokens the syntax tree does not show), of a
-macro nested in a standard macro's arguments that is not itself one, of a
-`macro_rules!` body and of attributes give no call-chain edge. Call chains
-outside every macro are read as before.
+scrutinee and the guard of `matches!`, the messages of `panic!`, `todo!`,
+`unimplemented!` and `unreachable!`, and `try!`. A bare name counts unless
+the file defines or imports a macro of that name; a path through `std`,
+`core` or `alloc` (`std::println!`) counts unless the file declares a module
+or import of that name, and `::std::` always counts. The tokens of the
+standard macros that do not evaluate them (`stringify!`, `concat!`, `env!`,
+`include!` and the like), of a `macro_rules!` macro the repository defines,
+of a `macro_rules!` body and of attributes give no call-chain edge. The tokens
+of any other macro, such as a macro of another crate or a name the repository
+defines nowhere, are not known to be expressions: calls in them are resolved
+as before the tree read them. Call chains outside every macro are read as
+before.
 
 ## Overrides and interface calls
 

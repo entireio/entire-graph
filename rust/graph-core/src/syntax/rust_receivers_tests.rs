@@ -52,7 +52,7 @@ fn read_in(module: Option<&[&str]>, src: &str) -> Vec<(String, String, String)> 
                 Built::Tried(f) => format!("::{f}()?"),
             };
             assert_eq!(src[c.method.clone()], c.name);
-            Some((c.name, spell(src, c.ty.as_ref()?), built))
+            Some((c.name, spell(src, c.ty.known()?), built))
         })
         .collect()
 }
@@ -307,9 +307,84 @@ impl Foo { fn f(&self) {
             row("ok", "Foo@1", "::new()"),
             row("one", "Baz@1", "{}"),
             row("kind", "Baz@1", "::new()"),
+            row("guard", "Baz@1", "::new()"),
             row("inner", "Foo@1", "{}"),
         ]
     );
+}
+
+#[test]
+fn matches_reads_its_scrutinee_and_its_guard_not_its_pattern() {
+    // The pattern `Foo {}` is no value; the guard runs, also in a nested
+    // `matches!`, and each group is read on its own.
+    let src = "struct Foo; struct Baz;
+fn f(value: u8) {
+ matches!(value, _ if Foo {}.bar());
+ matches!(Baz {}.kind(), Foo {} | Foo {} if Foo::new().ok());
+ assert!(matches!(value, _ if Baz {}.nested()));
+ matches!(value, Foo {});
+}";
+    assert_eq!(
+        read(src),
+        [
+            row("bar", "Foo@1", "{}"),
+            row("kind", "Baz@1", "{}"),
+            row("ok", "Foo@1", "::new()"),
+            row("nested", "Baz@1", "{}"),
+        ]
+    );
+}
+
+#[test]
+fn macros_are_evaluating_unread_undecided_or_another_crates() {
+    // `mine` is a crate of this repository, `other` is not.
+    let src = "struct Foo;
+macro_rules! here { ($($t:tt)*) => {}; }
+mod m { pub struct Bar; }
+use crate::m::local;
+use other::remote;
+use mine::shared;
+fn f() {
+ here!(Foo {}.defined());
+ stringify!(Foo {}.text());
+ bare!(Foo {}.bare());
+ crate::m::by_path!(Foo {}.by_path());
+ mine::krate!(Foo {}.krate());
+ local!(Foo {}.local());
+ shared!(Foo {}.shared());
+ other::logged!(Foo {}.logged());
+ remote!(Foo {}.remote());
+ std::thread_local!(Foo {}.standard());
+ println!(\"{}\", other::inner!(Foo {}.inner()), bare!(Foo {}.nested()));
+}";
+    assert_eq!(read(src), []);
+    let facts = parse(src);
+    let class = |needle: &str| {
+        let at = src.find(needle).unwrap();
+        match (facts.unread_at(at), facts.undecided_at(at)) {
+            (true, None) => "unread".to_owned(),
+            (false, Some(name)) => format!("undecided {name}"),
+            (false, None) => "foreign".to_owned(),
+            (true, Some(_)) => panic!("{needle} is in both lists"),
+        }
+    };
+    for (needle, want) in [
+        ("Foo {}.defined", "unread"),
+        ("Foo {}.text", "unread"),
+        ("Foo {}.bare", "undecided bare"),
+        ("Foo {}.by_path", "undecided by_path"),
+        ("Foo {}.krate", "undecided krate"),
+        ("Foo {}.local", "undecided local"),
+        ("Foo {}.shared", "undecided shared"),
+        ("Foo {}.logged", "foreign"),
+        ("Foo {}.remote", "foreign"),
+        ("Foo {}.standard", "foreign"),
+        ("Foo {}.inner", "foreign"),
+        ("Foo {}.nested", "undecided bare"),
+    ] {
+        assert_eq!(class(needle), want, "{needle}");
+    }
+    assert_eq!(facts.macros, ["here"]);
 }
 
 #[test]
@@ -387,7 +462,23 @@ impl<T> Foo<T> {
  fn t() -> Result<Self, ()> { todo!() }
  fn u() -> std::io::Result<&'static Item> { todo!() }
  fn v() -> Option<T> { todo!() }
+ fn w() -> std::sync::Arc<Self> { todo!() }
+ fn x() -> Box<Self> { todo!() }
+ fn y() -> Rc<&mut Self> { todo!() }
+ fn z() -> Pin<Box<m::Item>> { todo!() }
+ fn aa() -> Box<dyn Iterator<Item = Foo>> { todo!() }
+ fn ab() -> Result<Arc<Self>, ()> { todo!() }
+ fn ac() -> () { todo!() }
+ fn ad() -> usize { todo!() }
+ fn ae() -> (Self, Self) { todo!() }
+ fn af() -> Vec<Self> { todo!() }
+ fn ag() -> Result<(), ()> { todo!() }
+ fn ah() -> Alias { todo!() }
 }
+type Alias = Other;
+trait Make { type Output; type Held; fn produce() -> Self::Output; }
+impl Make for Other { type Output = Box<m::Item>; type Held = Self; fn make() -> Self::Output { todo!() } fn again() -> Self::Held { todo!() } }
+impl Other { fn held() -> Self::Held { todo!() } fn missing() -> Self::Gone { todo!() } }
 fn j() -> Self { todo!() }";
     let found = parse(src);
     let returns = |name: &str| {
@@ -405,25 +496,50 @@ fn j() -> Self { todo!() }";
                 Returns::Named(ty) => format!("{}?", spell(src, ty)),
                 _ => "??".to_owned(),
             },
+            Returns::Outside => "-".to_owned(),
             Returns::Unknown => "?".to_owned(),
         })
     };
     assert_eq!(returns("a").as_deref(), Some("Self"));
     assert_eq!(returns("b").as_deref(), Some("Item@2"));
     assert_eq!(returns("c").as_deref(), Some("Wrapper@1"));
+    // `Self::Output` the enclosing `impl` does not declare.
     assert_eq!(returns("d").as_deref(), Some("?"));
-    assert_eq!(returns("e").as_deref(), Some("?"));
-    assert_eq!(returns("f").as_deref(), Some("?"));
+    // A type parameter is never a type of this repository.
+    assert_eq!(returns("e").as_deref(), Some("-"));
+    assert_eq!(returns("f").as_deref(), Some("-"));
     assert_eq!(returns("g").as_deref(), Some("?"));
-    assert_eq!(returns("h").as_deref(), Some("?"));
+    assert_eq!(returns("h").as_deref(), Some("-"));
     assert_eq!(returns("i").as_deref(), Some("Item@2"));
-    assert_eq!(returns("k").as_deref(), Some("?"));
-    assert_eq!(returns("l").as_deref(), Some("?"));
+    assert_eq!(returns("k").as_deref(), Some("-"));
+    // An `async fn` returns a future.
+    assert_eq!(returns("l").as_deref(), Some("-"));
     assert_eq!(returns("n").as_deref(), Some("Dup@4"));
     // `?` unwraps what a `Result` or `Option` holds.
     assert_eq!(returns("t").as_deref(), Some("Self?"));
     assert_eq!(returns("u").as_deref(), Some("Item@2?"));
     assert_eq!(returns("v").as_deref(), Some("??"));
+    // Smart pointers and references are seen through, nested too.
+    assert_eq!(returns("w").as_deref(), Some("Self"));
+    assert_eq!(returns("x").as_deref(), Some("Self"));
+    assert_eq!(returns("y").as_deref(), Some("Self"));
+    assert_eq!(returns("z").as_deref(), Some("Item@2"));
+    assert_eq!(returns("aa").as_deref(), Some("?"));
+    assert_eq!(returns("ab").as_deref(), Some("Self?"));
+    // Built-in types are certainly none of this repository's.
+    assert_eq!(returns("ac").as_deref(), Some("-"));
+    assert_eq!(returns("ad").as_deref(), Some("-"));
+    assert_eq!(returns("ae").as_deref(), Some("-"));
+    // Another generic type and an alias are not followed.
+    assert_eq!(returns("af").as_deref(), Some("?"));
+    assert_eq!(returns("ag").as_deref(), Some("??"));
+    assert_eq!(returns("ah").as_deref(), Some("?"));
+    // `Self::Output` is the type the enclosing `impl` declares for it.
+    assert_eq!(returns("make").as_deref(), Some("Item@2"));
+    assert_eq!(returns("again").as_deref(), Some("Self"));
+    // Another `impl`'s associated type, or one none declares.
+    assert_eq!(returns("held").as_deref(), Some("?"));
+    assert_eq!(returns("missing").as_deref(), Some("?"));
     // `Self` outside an impl names nothing; the walk still records it.
     assert_eq!(returns("j").as_deref(), Some("Self"));
 }
@@ -470,9 +586,10 @@ fn f() {
         ]
     );
     let facts = parse(src);
-    for needle in ["Foo {}.shadowed", "Foo {}.foreign"] {
-        assert!(facts.unread_at(src.find(needle).unwrap()), "{needle}");
-    }
+    assert!(facts.unread_at(src.find("Foo {}.shadowed").unwrap()));
+    // Another crate's macro is left to the passes that read text.
+    let foreign = src.find("Foo {}.foreign").unwrap();
+    assert!(!facts.unread_at(foreign) && facts.undecided_at(foreign).is_none());
     assert!(!facts.unread_at(src.find("Foo {}.qualified").unwrap()));
     // A module or import named like a standard crate takes its paths;
     // `::std::` still names the standard crate.
@@ -595,7 +712,7 @@ fn g() { let y = Foo::open().unwrap(); let z = Foo::open().expect(\"z\"); let w 
                 Built::Call(f) => format!("::{f}()"),
                 Built::Tried(f) => format!("::{f}()?"),
             };
-            format!("{} {built}", spell(src, b.ty.as_ref().unwrap()))
+            format!("{} {built}", spell(src, b.ty.known().unwrap()))
         })
     };
     for (at, want) in [
@@ -623,4 +740,15 @@ fn many_calls_in_one_macro_stay_linear() {
     let found = read(&src);
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert_eq!(found, [row("last", "Foo@1", "{}")]);
+}
+
+#[test]
+fn an_associated_type_is_no_item_of_the_module() {
+    // `type Output` in a trait or an `impl` does not make the module's
+    // `Output` ambiguous.
+    let src = "struct Output; struct Baz;
+trait Make { type Output; }
+impl Make for Baz { type Output = Baz; }
+fn f() { Output {}.go(); }";
+    assert_eq!(read(src), [row("go", "Output@1", "{}")]);
 }

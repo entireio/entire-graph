@@ -22,6 +22,23 @@ fn rust_variant_prefix(prefix: &str) -> bool {
 pub(super) static RUST_FACT_PARSES: std::sync::Mutex<Vec<String>> =
     std::sync::Mutex::new(Vec::new());
 
+/// What the syntax tree tells of the type of a Rust value. The chained
+/// form (`Foo::new().bar()`) and the let form (`let x = Foo::new();
+/// x.bar()`) read it the same way and act on it alike.
+#[derive(Clone, Copy, Debug)]
+enum Answer<'a> {
+    /// The repository type it is: the method call binds to it.
+    Known(&'a Symbol),
+    /// Certainly no type of this repository: a path into a crate no
+    /// package of this repository is, a type parameter, a `Result` or
+    /// `Option` not unwrapped, or a unit, primitive or other built-in
+    /// return. No edge.
+    Outside,
+    /// Nothing the tree can decide: the call is resolved as it was before
+    /// the tree read it.
+    Unknown,
+}
+
 // A matched method name and its offset in the scanned block.
 fn token(m: regex::Match<'_>) -> (&str, usize) {
     (m.as_str(), m.start())
@@ -490,7 +507,7 @@ impl<'a> Calls<'a> {
     /// use and cached for the whole run, which every source file shares:
     /// each Rust file is parsed for them at most once. `None` when the file
     /// cannot be parsed in time: its chained calls, and calls that need a
-    /// return type declared in it, then get no edge and the parse failure
+    /// return type declared in it, are then `Unknown` and the parse failure
     /// is recorded.
     fn rust_facts(&self, path: &str) -> Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>> {
         if let Some(found) = self.rust_facts.borrow().get(path) {
@@ -519,7 +536,7 @@ impl<'a> Calls<'a> {
             ) {
                 Ok(facts) => Some(std::rc::Rc::new(facts)),
                 Err(mut d) => {
-                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file get no edge".into();
+                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file are resolved by the receiver's name".into();
                     self.scope_failures
                         .borrow_mut()
                         .entry(path.to_owned())
@@ -534,65 +551,106 @@ impl<'a> Calls<'a> {
         facts
     }
 
-    /// The type `owner`'s associated function `function` returns, as its
-    /// declaration's syntax tree names it, or, when `tried`, the type `?`
-    /// unwraps from it. `None` without a declared type.
+    /// What the declaration of `owner`'s associated function `function`
+    /// tells of the type it returns, or, when `tried`, of the type `?`
+    /// unwraps from it.
     fn rust_returned(
         &self,
         idx: &Index<'_>,
         owner: &'a Symbol,
         function: &str,
         tried: bool,
-    ) -> Option<&'a Symbol> {
+    ) -> Answer<'a> {
         use crate::syntax::rust_receivers::Returns;
-        let (declared, _) = idx.lookup(&owner.id, function)?;
-        let facts = self.rust_facts(&declared.file_path)?;
-        let returns = facts.returns(declared.source_start_byte..declared.source_end_byte)?;
+        let Some((declared, _)) = idx.lookup(&owner.id, function) else {
+            return Answer::Unknown;
+        };
+        let Some(returns) = self.rust_facts(&declared.file_path).and_then(|facts| {
+            facts
+                .returns(declared.source_start_byte..declared.source_end_byte)
+                .cloned()
+        }) else {
+            return Answer::Unknown;
+        };
         let returns = match (returns, tried) {
-            (Returns::Tried(held), true) => held.as_ref(),
-            (Returns::Tried(_), false) | (_, true) => return None,
+            (Returns::Tried(held), true) => *held,
+            // A `Result` or an `Option` itself.
+            (Returns::Tried(_), false) | (Returns::Outside, _) => return Answer::Outside,
+            // `?` on a type that is neither.
+            (_, true) => return Answer::Unknown,
             (returns, false) => returns,
         };
         match returns {
-            Returns::SelfType => Some(owner),
+            Returns::SelfType => Answer::Known(owner),
             // Resolved where the function is declared: its file may import
             // the type under a name the caller's file does not.
-            Returns::Named(ty) => self.rust_type(&declared.file_path, ty),
-            Returns::Tried(_) | Returns::Unknown => None,
+            Returns::Named(ty) => self.rust_answer(&declared.file_path, &ty),
+            Returns::Outside => Answer::Outside,
+            Returns::Tried(_) | Returns::Unknown => Answer::Unknown,
         }
     }
 
-    /// The type of the value the `let` initializer starting at file offset
-    /// `at` binds, read as `rust_chains` reads a receiver built the same
-    /// way: the owner's path resolved by `rust_type`, an associated call's
-    /// result by `rust_returned`. `None` when the syntax tree cannot tell
-    /// the owner; `Some(None)` when the owner declares the function but no
-    /// type it returns can be told. A function the owner does not declare,
-    /// such as a derived `default()`, builds the owner.
-    fn rust_bound(&self, idx: &Index<'_>, at: usize) -> Option<Option<(&'a Symbol, Source)>> {
-        use crate::syntax::rust_receivers::Built;
-        let facts = self.rust_facts(&self.source.path)?;
-        let bound = facts.bound(at)?;
-        let owner = self.rust_type(&self.source.path, bound.ty.as_ref()?)?;
-        Some(match &bound.built {
-            Built::Literal => Some((owner, Source::Local)),
-            Built::Call(function) | Built::Tried(function)
-                if idx.lookup(&owner.id, function).is_none() =>
-            {
-                Some((owner, Source::Local))
-            }
-            Built::Call(function) => self
-                .rust_returned(idx, owner, function, false)
-                .map(|ty| (ty, Source::Factory)),
-            Built::Tried(function) => self
-                .rust_returned(idx, owner, function, true)
-                .map(|ty| (ty, Source::Factory)),
-        })
+    /// What the syntax tree of `file` tells of the type a path written in it
+    /// names: the repository type, or certainly none when the path leads
+    /// into a crate no package of this repository is.
+    fn rust_answer(&self, file: &str, ty: &crate::syntax::rust_receivers::TypeRef) -> Answer<'a> {
+        use crate::syntax::rust_receivers::{Root, TypeRef};
+        if let Some(found) = self.rust_type(file, ty) {
+            return Answer::Known(found);
+        }
+        match ty {
+            TypeRef::Elsewhere {
+                module: (Root::Crate(head), _),
+                ..
+            } if !self.modules.rust_declares_crate(file, head) => Answer::Outside,
+            _ => Answer::Unknown,
+        }
+    }
+
+    /// What the syntax tree tells of the type of a value built from the
+    /// type a path names: a struct literal is of that type, an associated
+    /// call of the type the function's declaration returns. A function the
+    /// owner does not declare, such as a derived `default()`, may return
+    /// anything.
+    fn rust_value(
+        &self,
+        idx: &Index<'_>,
+        owner: &crate::syntax::rust_receivers::Owner,
+        built: &crate::syntax::rust_receivers::Built,
+    ) -> Answer<'a> {
+        use crate::syntax::rust_receivers::{Built, Owner};
+        let owner = match owner {
+            Owner::Type(ty) => self.rust_answer(&self.source.path, ty),
+            Owner::Parameter => Answer::Outside,
+            Owner::Unknown => Answer::Unknown,
+        };
+        let Answer::Known(owner) = owner else {
+            return owner;
+        };
+        match built {
+            Built::Literal => Answer::Known(owner),
+            Built::Call(function) => self.rust_returned(idx, owner, function, false),
+            Built::Tried(function) => self.rust_returned(idx, owner, function, true),
+        }
+    }
+
+    /// What the syntax tree tells of the type of the value the `let`
+    /// initializer starting at file offset `at` binds, read as
+    /// `rust_chains` reads a receiver built the same way. An initializer
+    /// the tree does not read so is `Unknown`.
+    fn rust_bound(&self, idx: &Index<'_>, at: usize) -> Answer<'a> {
+        let Some(facts) = self.rust_facts(&self.source.path) else {
+            return Answer::Unknown;
+        };
+        match facts.bound(at) {
+            Some(bound) => self.rust_value(idx, &bound.ty, &bound.built),
+            None => Answer::Unknown,
+        }
     }
 
     /// The type an associated function's signature names after `->`, found
-    /// by name nearest the owner: how a let binding was typed before the
-    /// syntax tree resolved owners, kept for an owner the tree cannot tell.
+    /// by name nearest the owner: how a let binding is typed when the
+    /// syntax tree cannot tell its type, as before the tree read it.
     fn rust_signature_return(
         &self,
         idx: &Index<'_>,
@@ -682,30 +740,54 @@ impl<'a> Calls<'a> {
     }
 
     /// Whether a Rust method name at file offset `at` is called on a value
-    /// built in the same expression, which `rust_chains` resolves.
-    pub(super) fn rust_chain_at(&self, at: usize) -> bool {
+    /// built in the same expression whose type the syntax tree decides,
+    /// which `rust_chains` resolves. A call whose type it cannot decide is
+    /// left to the passes that resolved it before the tree read it.
+    pub(super) fn rust_chain_at(&self, idx: &Index<'_>, at: usize) -> bool {
         self.rust_facts(&self.source.path).is_some_and(|facts| {
             facts
                 .chains
                 .binary_search_by_key(&at, |c| c.method.start)
-                .is_ok()
+                .is_ok_and(|i| {
+                    let c = &facts.chains[i];
+                    !matches!(self.rust_value(idx, &c.ty, &c.built), Answer::Unknown)
+                })
         })
     }
 
     /// Whether file offset `at` lies in Rust tokens that are not evaluated
-    /// where they are written: the arguments of a macro that names no
-    /// standard evaluating one, a `macro_rules!` body or an attribute.
-    /// A binary search over the file's facts, which the tree pass parses
-    /// once per run.
+    /// where they are written: the arguments of a standard macro that does
+    /// not evaluate them or of a `macro_rules!` macro of this repository, a
+    /// `macro_rules!` body or an attribute. A binary search over the
+    /// file's facts, which the tree pass parses once per run.
     pub(super) fn rust_unread_at(&self, at: usize) -> bool {
-        self.rust_facts(&self.source.path)
-            .is_some_and(|facts| facts.unread_at(at))
+        self.rust_facts(&self.source.path).is_some_and(|facts| {
+            facts.unread_at(at)
+                || facts
+                    .undecided_at(at)
+                    .is_some_and(|name| self.rust_macros().contains(name))
+        })
     }
 
-    /// The method calls in `from` on a value built in the same expression:
-    /// the receiver's type, the method name, its offset in `block` and the
-    /// call's text. A struct literal is of its type. An associated call is
-    /// of the type its signature returns; without one there is no edge.
+    /// The names every `macro_rules!` definition of the repository's Rust
+    /// files declares, read from their facts once per run. A file that
+    /// cannot be parsed in time adds none: its macros' invocations are then
+    /// read as another crate's.
+    fn rust_macros(&self) -> &HashSet<String> {
+        self.rust_macros.get_or_init(|| {
+            self.modules
+                .rust_files()
+                .filter_map(|f| self.rust_facts(&f.path))
+                .flat_map(|facts| facts.macros.clone())
+                .collect()
+        })
+    }
+
+    /// The method calls in `from` on a value built in the same expression
+    /// whose type the syntax tree knows: the receiver's type, the method
+    /// name, its offset in `block` and the call's text. A struct literal is
+    /// of its type. An associated call is of the type its declaration
+    /// returns.
     fn rust_chains<'s>(
         &'s self,
         idx: &Index<'_>,
@@ -713,7 +795,6 @@ impl<'a> Calls<'a> {
         block: &str,
         offset: usize,
     ) -> Vec<(&'a Symbol, &'s str, usize, &'s str)> {
-        use crate::syntax::rust_receivers::Built;
         let Some(facts) = self.rust_facts(&self.source.path) else {
             return Vec::new();
         };
@@ -746,18 +827,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let Some(ty) =
-                c.ty.as_ref()
-                    .and_then(|ty| self.rust_type(&self.source.path, ty))
-            else {
-                continue;
-            };
-            let ty = match &c.built {
-                Built::Literal => Some(ty),
-                Built::Call(function) => self.rust_returned(idx, ty, function, false),
-                Built::Tried(function) => self.rust_returned(idx, ty, function, true),
-            };
-            if let Some(ty) = ty {
+            if let Answer::Known(ty) = self.rust_value(idx, &c.ty, &c.built) {
                 out.push((ty, name, at, detail));
             }
         }
@@ -801,16 +871,17 @@ impl<'a> Calls<'a> {
                     match self.rust_bound(idx, offset + token.end()) {
                         // The type the chain built the same way binds,
                         // kept as its symbol's id.
-                        Some(Some((resolved, from_call))) => {
+                        Answer::Known(resolved) => {
                             ty = resolved.id.clone();
-                            source = from_call;
+                            if init.get(3).is_some() {
+                                source = Source::Factory;
+                            }
                         }
-                        // A declared function whose return type names no
-                        // type the tree can tell: none.
-                        Some(None) => {}
-                        // An owner the tree cannot tell: the owner and its
+                        // Certainly no type of this repository: none.
+                        Answer::Outside => {}
+                        // A type the tree cannot decide: the owner and its
                         // signature by name, as before the tree read it.
-                        None => {
+                        Answer::Unknown => {
                             if let Some(method) = init.get(3) {
                                 if let Some(ret) =
                                     self.nearest(idx, from, &init[2], None).and_then(|t| {
@@ -985,6 +1056,41 @@ impl<'a> Calls<'a> {
             "Rust" => {
                 for (ty, name, at, detail) in self.rust_chains(idx, from, block, offset) {
                     send(&ty.id, (name, at), detail);
+                }
+                // A call on a literal or a `new()` whose type the syntax
+                // tree cannot decide, or that it does not read (such as in
+                // another crate's macro), is resolved as before the tree
+                // read it: the receiver's type by name. Tokens that are not
+                // evaluated hold no call.
+                let pattern =
+                    re!(r"\b([A-Z]\w*)\s*(?:::new\s*\([^()]*\)|\{[^{}]*\})\s*\.\s*(\w+)\s*\(");
+                for c in pattern.captures_iter(block) {
+                    let (Some(name), Some(method)) = (c.get(1), c.get(2)) else {
+                        continue;
+                    };
+                    if self.rust_chain_at(idx, offset + method.start())
+                        || [name, method]
+                            .iter()
+                            .any(|m| self.rust_unread_at(offset + m.start()))
+                    {
+                        continue;
+                    }
+                    let literal = block[name.end()..].trim_start().starts_with('{');
+                    if literal && rust_variant_prefix(&block[..name.start()]) {
+                        continue;
+                    }
+                    let Some(ty) = self.nearest(idx, from, name.as_str(), None) else {
+                        continue;
+                    };
+                    let ty = if literal {
+                        ty
+                    } else {
+                        let Some(ret) = self.rust_signature_return(idx, ty, "new") else {
+                            continue;
+                        };
+                        ret
+                    };
+                    send(&ty.id, token(method), c[0].trim_end_matches('('));
                 }
             }
             "C#" => {

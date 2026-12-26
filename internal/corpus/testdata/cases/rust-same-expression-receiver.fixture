@@ -25,6 +25,110 @@ impl Engine {
     pub fn run(&self) {}
 }
 
+file "src/answers.rs" 1499
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub trait Fooish {
+    fn poke(&self);
+}
+
+pub struct Shared {}
+
+impl Shared {
+    pub fn new() -> Self {
+        Shared {}
+    }
+
+    pub fn shared() -> Arc<Self> {
+        Arc::new(Shared {})
+    }
+
+    pub fn boxed() -> Box<Self> {
+        Box::new(Shared {})
+    }
+
+    pub fn counted() -> Rc<Self> {
+        Rc::new(Shared {})
+    }
+
+    pub fn hidden() -> impl Fooish {
+        Shared {}
+    }
+
+    pub fn open() -> Result<Self, ()> {
+        Ok(Shared {})
+    }
+
+    pub fn touch(&self) {}
+
+    pub fn check(&self) -> bool {
+        true
+    }
+}
+
+impl Fooish for Shared {
+    fn poke(&self) {}
+}
+
+pub fn shared_let() {
+    let x = Shared::shared();
+    x.touch();
+}
+
+pub fn shared_chain() {
+    Shared::shared().touch();
+}
+
+pub fn boxed_let() {
+    let x = Shared::boxed();
+    x.touch();
+}
+
+pub fn boxed_chain() {
+    Shared::boxed().touch();
+}
+
+pub fn counted_let() {
+    let x = Shared::counted();
+    x.touch();
+}
+
+pub fn counted_chain() {
+    Shared::counted().touch();
+}
+
+pub fn hidden_let() {
+    let x = Shared::hidden();
+    x.poke();
+}
+
+pub fn hidden_chain() {
+    Shared::hidden().poke();
+}
+
+pub fn opened_let() {
+    let x = Shared::open();
+    x.touch();
+}
+
+pub fn opened_chain() {
+    Shared::open().touch();
+}
+
+pub fn outside_let() {
+    let x = othercrate::Shared::new();
+    x.touch();
+}
+
+pub fn outside_chain() {
+    othercrate::Shared::new().touch();
+}
+
+pub fn guarded(value: u8) -> bool {
+    matches!(value, _ if Shared {}.check())
+}
+
 file "src/bound.rs" 1428
 pub mod a {
     pub struct Dup {}
@@ -186,7 +290,7 @@ impl Item {
     pub fn only_item(&self) {}
 }
 
-file "src/lib.rs" 1831
+file "src/lib.rs" 1845
 mod generic;
 mod item;
 pub mod macros;
@@ -321,6 +425,8 @@ pub fn associated_type() {
 pub fn unit_return() {
     Maker::unit().bar();
 }
+
+mod answers;
 
 file "src/macros.rs" 606
 pub struct Holder {}

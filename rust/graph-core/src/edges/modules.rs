@@ -546,6 +546,11 @@ impl<'a> Modules<'a> {
         self.rust.crate_named(path, head)
     }
 
+    // The Rust files of this repository.
+    pub(super) fn rust_files(&self) -> impl Iterator<Item = &'a File> {
+        self.inv.files.iter().filter(|f| f.language == "Rust")
+    }
+
     // Whether a Rust path's first segment names a package of this
     // repository, even one several manifests declare.
     pub(super) fn rust_declares_crate(&self, path: &str, head: &str) -> bool {

@@ -1,8 +1,9 @@
-stats files=18 parsed=18 symbols=165 relations=380 partial_failures=0 completeness=ok
+stats files=19 parsed=19 symbols=190 relations=444 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "engine/Cargo.toml" TOML
 file "engine/src/lib.rs" Rust
+file "src/answers.rs" Rust
 file "src/bound.rs" Rust
 file "src/generic.rs" Rust
 file "src/item.rs" Rust
@@ -28,6 +29,8 @@ external external:import:kernel::Engine import "kernel::Engine"
 external external:import:m::Gear as Cog import "m::Gear as Cog"
 external external:import:outside::prelude::* import "outside::prelude::*"
 external external:import:serde::Gear import "serde::Gear"
+external external:import:std::rc::Rc import "std::rc::Rc"
+external external:import:std::sync::Arc import "std::sync::Arc"
 external external:type:Clone type "Clone"
 symbol TOML:Cargo.toml:section:package 1-1 "section package"
 symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
@@ -41,6 +44,31 @@ symbol TOML:engine/Cargo.toml:section:lib 6-6 "section lib"
 symbol Rust:engine/src/lib.rs:struct:Engine 1-1 "pub struct Engine"
 symbol Rust:engine/src/lib.rs:method:Engine.new 4-6 "pub fn new() -> Self" qualified "Engine.new" in Rust:engine/src/lib.rs:struct:Engine
 symbol Rust:engine/src/lib.rs:method:Engine.run 8-8 "pub fn run(&self)" qualified "Engine.run" in Rust:engine/src/lib.rs:struct:Engine
+symbol Rust:src/answers.rs:trait:Fooish 4-6 "pub trait Fooish"
+symbol Rust:src/answers.rs:method:Fooish.poke 5-5 "fn poke(&self)" qualified "Fooish.poke" in Rust:src/answers.rs:trait:Fooish
+symbol Rust:src/answers.rs:struct:Shared 8-8 "pub struct Shared"
+symbol Rust:src/answers.rs:method:Shared.new 11-13 "pub fn new() -> Self" qualified "Shared.new" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:method:Shared.shared 15-17 "pub fn shared() -> Arc<Self>" qualified "Shared.shared" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:method:Shared.boxed 19-21 "pub fn boxed() -> Box<Self>" qualified "Shared.boxed" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:method:Shared.counted 23-25 "pub fn counted() -> Rc<Self>" qualified "Shared.counted" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:method:Shared.hidden 27-29 "pub fn hidden() -> impl Fooish" qualified "Shared.hidden" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:method:Shared.open 31-33 "pub fn open() -> Result<Self, ()>" qualified "Shared.open" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:method:Shared.touch 35-35 "pub fn touch(&self)" qualified "Shared.touch" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:method:Shared.check 37-39 "pub fn check(&self) -> bool" qualified "Shared.check" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:method:Shared.poke 43-43 "fn poke(&self)" qualified "Shared.poke" in Rust:src/answers.rs:struct:Shared
+symbol Rust:src/answers.rs:function:shared_let 46-49 "pub fn shared_let()"
+symbol Rust:src/answers.rs:function:shared_chain 51-53 "pub fn shared_chain()"
+symbol Rust:src/answers.rs:function:boxed_let 55-58 "pub fn boxed_let()"
+symbol Rust:src/answers.rs:function:boxed_chain 60-62 "pub fn boxed_chain()"
+symbol Rust:src/answers.rs:function:counted_let 64-67 "pub fn counted_let()"
+symbol Rust:src/answers.rs:function:counted_chain 69-71 "pub fn counted_chain()"
+symbol Rust:src/answers.rs:function:hidden_let 73-76 "pub fn hidden_let()"
+symbol Rust:src/answers.rs:function:hidden_chain 78-80 "pub fn hidden_chain()"
+symbol Rust:src/answers.rs:function:opened_let 82-85 "pub fn opened_let()"
+symbol Rust:src/answers.rs:function:opened_chain 87-89 "pub fn opened_chain()"
+symbol Rust:src/answers.rs:function:outside_let 91-94 "pub fn outside_let()"
+symbol Rust:src/answers.rs:function:outside_chain 96-98 "pub fn outside_chain()"
+symbol Rust:src/answers.rs:function:guarded 100-102 "pub fn guarded(value: u8) -> bool"
 symbol Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 2-2 "pub struct Dup"
 symbol Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f 5-7 "pub fn make() -> Self" qualified "Dup.make" in Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259
 symbol Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb 9-9 "pub fn go(&self)" qualified "Dup.go" in Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259
@@ -194,6 +222,25 @@ symbol Rust:widgets/src/lib.rs:method:Widget.spin 8-8 "pub fn spin(&self)" quali
 symbol Rust:widgets/src/lib.rs:struct:Gear 11-11 "pub struct Gear"
 symbol Rust:widgets/src/lib.rs:method:Gear.new 14-16 "pub fn new() -> Self" qualified "Gear.new" in Rust:widgets/src/lib.rs:struct:Gear
 symbol Rust:widgets/src/lib.rs:method:Gear.turn 18-18 "pub fn turn(&self)" qualified "Gear.turn" in Rust:widgets/src/lib.rs:struct:Gear
+CALLS Rust:src/answers.rs:function:boxed_chain -> Rust:src/answers.rs:method:Shared.boxed exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:boxed_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred 0.81 file/symbol
+CALLS Rust:src/answers.rs:function:boxed_let -> Rust:src/answers.rs:method:Shared.boxed exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:boxed_let -> Rust:src/answers.rs:method:Shared.touch type_inferred 0.77 file/symbol
+CALLS Rust:src/answers.rs:function:counted_chain -> Rust:src/answers.rs:method:Shared.counted exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:counted_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred 0.81 file/symbol
+CALLS Rust:src/answers.rs:function:counted_let -> Rust:src/answers.rs:method:Shared.counted exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:counted_let -> Rust:src/answers.rs:method:Shared.touch type_inferred 0.77 file/symbol
+CALLS Rust:src/answers.rs:function:guarded -> Rust:src/answers.rs:method:Shared.check type_inferred 0.81 file/symbol
+CALLS Rust:src/answers.rs:function:hidden_chain -> Rust:src/answers.rs:method:Fooish.poke type_inferred 0.78 file/symbol
+CALLS Rust:src/answers.rs:function:hidden_chain -> Rust:src/answers.rs:method:Shared.hidden exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:hidden_let -> Rust:src/answers.rs:method:Shared.hidden exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:hidden_let -> Rust:src/answers.rs:method:Shared.poke type_inferred 0.85 file/symbol
+CALLS Rust:src/answers.rs:function:opened_chain -> Rust:src/answers.rs:method:Shared.open exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:opened_let -> Rust:src/answers.rs:method:Shared.open exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:shared_chain -> Rust:src/answers.rs:method:Shared.shared exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:shared_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred 0.81 file/symbol
+CALLS Rust:src/answers.rs:function:shared_let -> Rust:src/answers.rs:method:Shared.shared exact 0.92 file/symbol
+CALLS Rust:src/answers.rs:function:shared_let -> Rust:src/answers.rs:method:Shared.touch type_inferred 0.77 file/symbol
 CALLS Rust:src/bound.rs:function:alias_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
 CALLS Rust:src/bound.rs:function:alias_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.77 file/symbol
 CALLS Rust:src/bound.rs:function:qualified_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
@@ -211,6 +258,7 @@ CALLS Rust:src/bound.rs:method:Lamp.self_let -> Rust:src/bound.rs:method:Lamp.gl
 CALLS Rust:src/generic.rs:function:future -> Rust:src/generic.rs:method:Fut.start exact 0.92 file/symbol
 CALLS Rust:src/generic.rs:function:param -> Rust:src/generic.rs:method:T.create exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.make import_resolved 0.86 module/symbol
 CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.only_item type_inferred 0.81 module/symbol
 CALLS Rust:src/lib.rs:function:macro_named -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
@@ -240,6 +288,7 @@ CALLS Rust:src/shadow.rs:function:qualified -> Rust:src/macros.rs:method:Holder.
 CALLS Rust:src/shadow.rs:function:shadowed -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
 CALLS Rust:src/workspace.rs:function:absolute -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Builder.build name_only 0.62 file/symbol
+CALLS Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Opened.len type_inferred 0.77 file/symbol
 CALLS Rust:src/workspace.rs:function:by_lib_name -> Rust:engine/src/lib.rs:method:Engine.run type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:imported_local -> Rust:widgets/src/lib.rs:method:Widget.new import_resolved 0.86 module/symbol
 CALLS Rust:src/workspace.rs:function:imported_local -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.77 module/symbol
@@ -249,10 +298,12 @@ CALLS Rust:src/workspace.rs:function:logged -> Rust:src/macros.rs:method:Holder.
 CALLS Rust:src/workspace.rs:function:qualified -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
+CALLS Rust:src/workspace.rs:function:traced -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:tried_chain -> Rust:src/workspace.rs:method:Opened.len type_inferred 0.81 file/symbol
 CALLS Rust:src/workspace.rs:function:tried_chain -> Rust:src/workspace.rs:method:Opened.open exact 0.92 file/symbol
 CALLS Rust:src/workspace.rs:function:tried_local -> Rust:src/workspace.rs:method:Opened.len type_inferred 0.77 file/symbol
 CALLS Rust:src/workspace.rs:function:tried_local -> Rust:src/workspace.rs:method:Opened.open exact 0.92 file/symbol
+CALLS Rust:src/workspace.rs:function:twin_crate -> Rust:twins/a/src/lib.rs:method:Cog.grind type_inferred 0.81 module/symbol
 CALLS Rust:src/workspace.rs:function:twin_crate -> Rust:twins/a/src/lib.rs:method:Cog.new import_resolved 0.86 module/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
@@ -277,6 +328,16 @@ CONFIGURES TOML:widgets/Cargo.toml:setting:name -> external:config:toml/name pat
 CONFIGURES TOML:widgets/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
 CONTAINS Rust:engine/src/lib.rs:struct:Engine -> Rust:engine/src/lib.rs:method:Engine.new exact 1 file/symbol
 CONTAINS Rust:engine/src/lib.rs:struct:Engine -> Rust:engine/src/lib.rs:method:Engine.run exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.boxed exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.check exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.counted exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.hidden exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.new exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.open exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.poke exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.shared exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:method:Shared.touch exact 1 file/symbol
+CONTAINS Rust:src/answers.rs:trait:Fooish -> Rust:src/answers.rs:method:Fooish.poke exact 1 file/symbol
 CONTAINS Rust:src/bound.rs:function:shadow_let -> Rust:src/bound.rs:struct:Lamp#sig:d49c2cbeee81eea5 exact 1 file/symbol
 CONTAINS Rust:src/bound.rs:struct:Conv -> Rust:src/bound.rs:method:Conv.to_b exact 1 file/symbol
 CONTAINS Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259#2 -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 exact 1 file/symbol
@@ -356,6 +417,31 @@ DEFINES file:engine/Cargo.toml -> TOML:engine/Cargo.toml:setting:version exact 1
 DEFINES file:engine/src/lib.rs -> Rust:engine/src/lib.rs:method:Engine.new exact 1 file/symbol
 DEFINES file:engine/src/lib.rs -> Rust:engine/src/lib.rs:method:Engine.run exact 1 file/symbol
 DEFINES file:engine/src/lib.rs -> Rust:engine/src/lib.rs:struct:Engine exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:boxed_chain exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:boxed_let exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:counted_chain exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:counted_let exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:guarded exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:hidden_chain exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:hidden_let exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:opened_chain exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:opened_let exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:outside_chain exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:outside_let exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:shared_chain exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:function:shared_let exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Fooish.poke exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.boxed exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.check exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.counted exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.hidden exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.new exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.open exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.poke exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.shared exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:method:Shared.touch exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:struct:Shared exact 1 file/symbol
+DEFINES file:src/answers.rs -> Rust:src/answers.rs:trait:Fooish exact 1 file/symbol
 DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:alias_chain exact 1 file/symbol
 DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:alias_let exact 1 file/symbol
 DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:qualified_chain exact 1 file/symbol
@@ -509,9 +595,12 @@ DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:method:Widget.new exa
 DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:method:Widget.spin exact 1 file/symbol
 DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:struct:Gear exact 1 file/symbol
 DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:struct:Widget exact 1 file/symbol
+IMPLEMENTS Rust:src/answers.rs:struct:Shared -> Rust:src/answers.rs:trait:Fooish exact 0.9 file/symbol
 IMPLEMENTS Rust:src/lib.rs:struct:Foo -> external:type:Clone name_only 0.8 external/external
 IMPLEMENTS Rust:src/lib.rs:struct:Maker -> Rust:src/lib.rs:trait:Make exact 0.9 file/symbol
 IMPLEMENTS Rust:src/workspace.rs:struct:Builder -> Rust:src/workspace.rs:trait:Build exact 0.9 file/symbol
+IMPORTS file:src/answers.rs -> external:import:std::rc::Rc name_only 0.8 external/external
+IMPORTS file:src/answers.rs -> external:import:std::sync::Arc name_only 0.8 external/external
 IMPORTS file:src/bound.rs -> external:import:b as other name_only 0.8 external/external
 IMPORTS file:src/bound.rs -> external:import:outside::prelude::* name_only 0.8 external/external
 IMPORTS file:src/bound.rs -> file:src/lib.rs import_resolved 0.88 module/file
@@ -525,8 +614,10 @@ IMPORTS file:src/workspace.rs -> external:import:serde::Gear name_only 0.8 exter
 IMPORTS file:src/workspace.rs -> file:src/macros.rs import_resolved 0.88 module/file
 IMPORTS file:src/workspace.rs -> file:twins/a/src/lib.rs import_resolved 0.88 module/file
 IMPORTS file:src/workspace.rs -> file:widgets/src/lib.rs import_resolved 0.88 module/file
+OVERRIDES Rust:src/answers.rs:method:Shared.poke -> Rust:src/answers.rs:method:Fooish.poke exact 0.85 module/symbol
 OVERRIDES Rust:src/lib.rs:method:Maker.make -> Rust:src/lib.rs:method:Make.make exact 0.85 module/symbol
 OVERRIDES Rust:src/workspace.rs:method:Builder.build -> Rust:src/workspace.rs:method:Build.build exact 0.85 module/symbol
+RETURNS_TYPE Rust:src/answers.rs:method:Shared.hidden -> Rust:src/answers.rs:trait:Fooish exact 0.85 file/symbol
 RETURNS_TYPE Rust:src/bound.rs:method:Conv.to_b -> Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 exact 0.85 file/symbol
 RETURNS_TYPE Rust:src/bound.rs:method:Lamp.make#sig:9617bddeea9eed57 -> Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b exact 0.85 file/symbol
 RETURNS_TYPE Rust:src/generic.rs:method:Fut.start -> Rust:src/generic.rs:struct:Fut exact 0.85 file/symbol
@@ -557,6 +648,7 @@ SIMILAR_TO Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 -> Rust:src/
 SIMILAR_TO Rust:src/workspace.rs:method:Opened.len -> Rust:src/workspace.rs:method:Product.len pattern 1 workspace/symbol
 TESTS Rust:src/bound.rs:function:test_chain -> file:src/bound.rs exact 1 module/file
 TESTS Rust:src/bound.rs:function:test_let -> file:src/bound.rs exact 1 module/file
+USES_TYPE Rust:src/answers.rs:method:Shared.hidden -> Rust:src/answers.rs:trait:Fooish exact 0.85 file/symbol
 USES_TYPE Rust:src/bound.rs:method:Conv.to_b -> Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 exact 0.85 file/symbol
 USES_TYPE Rust:src/bound.rs:method:Lamp.make#sig:9617bddeea9eed57 -> Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b exact 0.85 file/symbol
 USES_TYPE Rust:src/generic.rs:function:param -> Rust:src/lib.rs:trait:Make import_resolved 0.85 module/symbol
@@ -574,4 +666,4 @@ USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 -> Rust:src/m
 USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
 USES_TYPE Rust:src/workspace.rs:method:Build.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
 USES_TYPE Rust:src/workspace.rs:method:Builder.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
-records sha256 21d831e81f8ab1723fc891249677a8a0a6808f5c135ccfa18f3d0bc02ca980bf
+records sha256 d10ee57369cc8eea9ca071b124b2b110074967135754508897b6424aa6b8231a

@@ -472,6 +472,8 @@ pub(crate) fn resolve_masked_with_sites(
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
     let rust_facts = std::cell::RefCell::new(HashMap::new());
+    // The names the repository's `macro_rules!` macros declare.
+    let rust_macros = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -688,6 +690,7 @@ pub(crate) fn resolve_masked_with_sites(
             lexical: Default::default(),
             objc: Default::default(),
             rust_facts: &rust_facts,
+            rust_macros: &rust_macros,
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -1241,6 +1244,9 @@ struct Calls<'a> {
     rust_facts: &'a std::cell::RefCell<
         HashMap<String, Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>>>,
     >,
+    // The names the repository's `macro_rules!` macros declare, read from
+    // every Rust file's facts on first use.
+    rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
 }
 
 impl Calls<'_> {
