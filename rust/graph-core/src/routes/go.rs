@@ -2355,6 +2355,19 @@ impl<'a> Resolver<'a> {
                 stack.extend(node.children().into_iter().rev().map(WalkTask::Expr));
                 return true;
             }
+            b"call_expression"
+            | b"binary_expression"
+            | b"unary_expression"
+            | b"composite_literal"
+            | b"func_literal"
+            | b"parenthesized_expression"
+            | b"selector_expression"
+            | b"index_expression"
+            | b"slice_expression"
+            | b"type_assertion_expression"
+            | b"type_conversion_expression" => {
+                return self.step_expr(node, stack);
+            }
             _ => {}
         }
         stack.extend(node.children().into_iter().rev().map(WalkTask::Stmt));
@@ -3969,5 +3982,42 @@ func setup() {
         assert!(reg.failures.is_empty(), "unexpected {:?}", reg.failures);
         let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
         assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn call_in_condition_and_switch_taints_param() {
+        let src = r#"package p
+import "net/http"
+func h(w http.ResponseWriter, r *http.Request) {}
+func regIf(m *http.ServeMux) error { m.HandleFunc("/if-x", h); return nil }
+func regSwitch(m *http.ServeMux) int { m.HandleFunc("/sw-x", h); return 0 }
+func regCase(m *http.ServeMux) int { m.HandleFunc("/case-x", h); return 1 }
+func setup() {
+	m1 := http.NewServeMux()
+	if regIf(m1) != nil {
+	}
+	http.Handle("/a/", http.StripPrefix("/a", m1))
+
+	m2 := http.NewServeMux()
+	switch regSwitch(m2) {
+	case regCase(m2):
+	}
+	http.Handle("/b/", http.StripPrefix("/b", m2))
+}
+"#;
+        let ids = route_ids(src);
+        for want in ["external:route:/a/", "external:route:/b/"] {
+            assert!(ids.contains(&want.to_owned()), "missing {want} in {ids:?}");
+        }
+        for bad in [
+            "external:route:/if-x",
+            "external:route:/sw-x",
+            "external:route:/case-x",
+        ] {
+            assert!(
+                !ids.contains(&bad.to_owned()),
+                "unexpected {bad} in {ids:?}"
+            );
+        }
     }
 }
