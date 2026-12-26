@@ -443,9 +443,9 @@ decided from the parsed command: a graph lookup or exploration command is
 counted, and its output priced, only when it is a simple command of literal
 words and simple variables such as `$X` or `${X}`, with its own environment
 assignments and redirects, optionally piped into `head` or `tail` with a count
-or `grep` with plain options and one pattern. It must be reached at the top
-level of the script through nothing but statements separated by `;` or
-newlines and `&&` or `||` lists. Every other member of such a list must be one
+or `grep` with options that only select lines and one pattern. It must be
+reached at the top level of the script through nothing but statements
+separated by `;` or newlines and `&&` or `||` lists. Every other member of such a list must be one
 of `cd` with one unquoted literal target, `pushd`, `popd`, `echo` or `printf`
 with a redirect and no `printf` option, `true` or `:`, and the members before
 the command must be joined by `&&`. Every statement before it must be one of
@@ -465,7 +465,8 @@ That includes:
 - a quote in the words that select a graph lookup, and an unquoted glob
   character or a leading `=` in a graph lookup's words, which can stop zsh
   before it runs;
-- a word after a redirect, a brace, glob or leading `=` in a redirect target,
+- a word after a redirect, a variable, brace, glob or leading `=` in a redirect
+  target,
   a duplicate of a descriptor other than 1 or 2 or a closed one, an input
   duplicate, an input redirect of a descriptor other than 0, a here-string, a command joined inside or words after a here-document start,
   and an expansion in the body of a here-document with an unquoted delimiter;

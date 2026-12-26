@@ -237,9 +237,9 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 }
 
 // textFilters reports later pipeline stages that only reshape the text of
-// the stage before them: head or tail with a count, and grep with plain
-// options and one pattern. A filter that may read a file, run a command or
-// write is not one.
+// the stage before them: head or tail with a count, and grep with options
+// that only select lines and one pattern. A filter that may read a file,
+// run a command or write is not one.
 func textFilters(pipe []sem.ShellStage) bool {
 	for _, stage := range pipe {
 		// A redirect of the filter's own may replace the piped input.
@@ -278,7 +278,9 @@ func textFilters(pipe []sem.ShellStage) bool {
 				}
 				switch {
 				case len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
-					if strings.Trim(arg[1:], "iEFvnwxcoqshHz") != "" {
+					// Options that add or reshape bytes, such as -n or -c,
+					// would put bytes the lookup never wrote into its result.
+					if strings.Trim(arg[1:], "iEFvwxos") != "" {
 						return false
 					}
 				case strings.HasPrefix(arg, "--"):
