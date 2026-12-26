@@ -485,8 +485,8 @@ impl<'a> ScriptClasses<'a, '_> {
     }
 
     // The one reader of the leading name `A` of `A(.B)*` among members: the
-    // first member named `A` of the class `scope`, of a class enclosing it,
-    // then of a class it inherits from, nearest first. A member that
+    // first member named `A` of the class `scope` or a class it inherits
+    // from, then of each class enclosing it and its parents, nearest first. A member that
     // preloads a script names that script; any other hides every global
     // name `A` starts, as a function's variable does where the line is read.
     // Parents are named without this check, so the walk never recurses.
@@ -499,32 +499,35 @@ impl<'a> ScriptClasses<'a, '_> {
                 None => self.members.contains(&key).then_some(Lead::Hidden),
             }
         };
+        // A class's own and inherited members come before those of the
+        // classes enclosing it.
         let mut outer = Some(scope).filter(|s| !s.is_empty());
         while let Some(prefix) = outer {
             if let Some(found) = at(from, prefix) {
                 return found;
             }
-            outer = prefix.rsplit_once('.').map(|p| p.0);
-        }
-        let mut class = self.files.get(from).and_then(|f| {
-            f.symbols
-                .iter()
-                .find(|s| s.kind == "class" && s.qualified_name == scope)
-        });
-        let mut seen = HashSet::new();
-        while let Some(c) = class.filter(|c| seen.insert(c.id.as_str())) {
-            let path = c.file_path.as_str();
-            if let Some(found) = at(path, &c.qualified_name) {
-                return found;
+            let mut class = self.files.get(from).and_then(|f| {
+                f.symbols
+                    .iter()
+                    .find(|s| s.kind == "class" && s.qualified_name == prefix)
+            });
+            let mut seen = HashSet::new();
+            while let Some(c) = class.filter(|c| seen.insert(c.id.as_str())) {
+                let path = c.file_path.as_str();
+                let outer = c.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+                class = self
+                    .parents
+                    .get(&(path, c.qualified_name.as_str()))
+                    .and_then(|parent| match parent.ends_with(".gd") {
+                        true => self.class(parent, path, outer),
+                        false => self.declared(parent, path, outer),
+                    });
+                if let Some(found) = class.and_then(|p| at(p.file_path.as_str(), &p.qualified_name))
+                {
+                    return found;
+                }
             }
-            let outer = c.qualified_name.rsplit_once('.').map_or("", |p| p.0);
-            class = self
-                .parents
-                .get(&(path, c.qualified_name.as_str()))
-                .and_then(|parent| match parent.ends_with(".gd") {
-                    true => self.class(parent, path, outer),
-                    false => self.declared(parent, path, outer),
-                });
+            outer = prefix.rsplit_once('.').map(|p| p.0);
         }
         Lead::Free
     }
@@ -2502,6 +2505,38 @@ func run():
                 go("Other.ping"),
                 go("Other.ping"),
             ]
+        );
+        // A class's inherited member comes before an enclosing class's alias,
+        // a class's own alias before a member it inherits, and a member an
+        // enclosing class inherits hides the class too.
+        let order = r#"class_name Order
+extends Base
+const Factory = preload("res://other.gd")
+class Inner extends Base:
+    func go():
+        Factory.new().ping()
+class Deep:
+    func go():
+        Factory.new().hurt()
+"#;
+        let outer = r#"class_name Outer
+extends Base
+class Deep:
+    func go():
+        Factory.new().hurt()
+        Factory.hurt()
+"#;
+        let sources = [
+            ("order.gd", order),
+            ("outer.gd", outer),
+            ("base.gd", base),
+            ("factory.gd", factory),
+            ("other.gd", other),
+        ];
+        // Order's own alias comes before the member Order inherits.
+        assert_eq!(
+            gd_calls(&sources),
+            [("Order.Deep.go".to_owned(), "Other.hurt".to_owned())]
         );
     }
 
