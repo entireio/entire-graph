@@ -1,0 +1,61 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "3c702faadd9b",
+  "strategy": "manual-commit",
+  "branch": "graph/3639-csharp-nested-static-call",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3639-csharp-nested-static-call.md",
+    "internal/corpus/corpus_test.go",
+    "internal/corpus/testdata/calls.txt",
+    "internal/corpus/testdata/cases/csharp-nested-static-call.fixture",
+    "internal/corpus/testdata/cases/csharp-nested-static-call.golden",
+    "internal/corpus/testdata/corpus/case-0536.golden",
+    "internal/corpus/testdata/corpus/case-0537.golden",
+    "internal/corpus/testdata/corpus/case-0568.golden",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/csharp.rs",
+    "rust/graph-core/src/edges/full_calls/scope_chain.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/3c/702faadd9b/0/metadata.json",
+      "transcript": "/3c/702faadd9b/0/full.jsonl",
+      "compact_transcript": "/3c/702faadd9b/0/transcript.jsonl",
+      "content_hash": "/3c/702faadd9b/0/content_hash.txt",
+      "prompt": "/3c/702faadd9b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 92,
+    "cache_creation_tokens": 70466,
+    "cache_read_tokens": 10926945,
+    "output_tokens": 42044,
+    "api_call_count": 46,
+    "subagent_tokens": {
+      "input_tokens": 48,
+      "cache_creation_tokens": 90919,
+      "cache_read_tokens": 1543066,
+      "output_tokens": 22857,
+      "api_call_count": 24
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "59a414a83810ab9ee72fe304749b3d1db62782cb"
+  ]
+}
