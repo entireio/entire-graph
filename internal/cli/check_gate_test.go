@@ -18,6 +18,9 @@ type miseTask struct {
 	Run     any               `toml:"run"`
 }
 
+// loadMiseTasks builds the full-gate fixture for TestCheckRunsTheGoTestsCIRunsAndNoMore
+// and TestFullRaceSuiteStaysOptIn. Both use the original gate name "check".
+// test_go_test_tiers.py checks the local gate against the unmodified task table.
 func loadMiseTasks(t *testing.T) map[string]miseTask {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "mise.toml"))
@@ -30,6 +33,11 @@ func loadMiseTasks(t *testing.T) map[string]miseTask {
 	if err := toml.Unmarshal(raw, &cfg); err != nil {
 		t.Fatalf("parse mise.toml: %v", err)
 	}
+	if cfg.Tasks == nil {
+		t.Fatal("mise.toml has no tasks")
+	}
+	// Keep the real check:full task and all its transitive dependencies intact.
+	cfg.Tasks["check"] = miseTask{Depends: []string{"check:full"}}
 	return cfg.Tasks
 }
 
@@ -49,20 +57,8 @@ func (task miseTask) commands() []string {
 	return nil
 }
 
-// The two existing parity tests call the original gate "check". Identify
-// its new name explicitly in their failure output. The local gate has its
-// own test in test_go_test_tiers.py.
+// closure returns root and every task it depends on, transitively.
 func closure(t *testing.T, tasks map[string]miseTask, root string) []string {
-	t.Helper()
-	if root == "check" {
-		t.Log("Checking check:full. All references to check in this test mean check:full.")
-		return taskClosure(t, tasks, "check:full")
-	}
-	return taskClosure(t, tasks, root)
-}
-
-// taskClosure returns root and every task it depends on, transitively.
-func taskClosure(t *testing.T, tasks map[string]miseTask, root string) []string {
 	t.Helper()
 	seen := map[string]bool{}
 	var walk func(string)
