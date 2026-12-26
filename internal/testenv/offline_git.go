@@ -37,7 +37,10 @@ func runOfflineGit(run func() int) (int, error) {
 	if err := trace.Close(); err != nil {
 		return 1, err
 	}
+	// Trace2 localizes both the format and the rendered error matched below.
 	for key, value := range map[string]string{
+		"LC_ALL":                      "C",
+		"LANGUAGE":                    "C",
 		"GIT_ALLOW_PROTOCOL":          "file",
 		"GIT_TERMINAL_PROMPT":         "0",
 		"GIT_CONFIG_GLOBAL":           os.DevNull,
