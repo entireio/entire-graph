@@ -1,10 +1,12 @@
 package sem
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 )
 
 // DirectoryScope selects a directory in an indexed view, relative to the
@@ -42,4 +44,57 @@ func (dir DirectoryScope) keepPaths(paths []string) []string {
 		return paths
 	}
 	return slices.DeleteFunc(paths, func(path string) bool { return !dir.Contains(path) })
+}
+
+// checkIndex validates the scope before search discards files that don't
+// match the query. A listed path may have no file record (for example,
+// a Go file excluded from the default build). A record without symbols
+// still counts, as it does for neighbors.
+func (dir DirectoryScope) checkIndex(ctx context.Context, source sourceContext, opts ProviderSnapshotOptions, index *ProviderSnapshot) error {
+	if index != nil {
+		for _, file := range index.Files {
+			if dir.Contains(file.Path) {
+				return nil
+			}
+		}
+		return dir.EmptyError()
+	}
+	if len(source.paths) == 0 {
+		return dir.EmptyError()
+	}
+
+	// On a cold search, stop at the first eligible file. Use the provider's
+	// reader on the already scoped view. Only ambiguous suffixes can require
+	// a classification from the companion, which starts on the first parse.
+	parser, err := newChangeParser(ctx, time.Time{})
+	if err != nil {
+		return err
+	}
+	defer parser.abort()
+	rust := parser.binary != ""
+	spec, limit := resolveProfile(opts.Profile), resolveMaxParseBytes(opts.MaxParseBytes)
+	for i, path := range source.paths {
+		result := readProviderFile(ctx, source, spec, limit, i, path, rust)
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if result.file == nil {
+			continue
+		}
+		// The provider also submits the prefix of a skipped Pascal include.
+		if rust && (pascalInclude(path, result.language) || result.parsed && rustMayDeclineSource(path, result.language)) {
+			_, language, _, err := parser.parse(ctx, path, result.source)
+			if err != nil {
+				return err
+			}
+			if language == "" {
+				continue
+			}
+		}
+		return parser.finish()
+	}
+	if err := parser.finish(); err != nil {
+		return err
+	}
+	return dir.EmptyError()
 }

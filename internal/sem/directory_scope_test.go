@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -38,7 +39,7 @@ func TestSearchDirectoryScopeBeforeRanking(t *testing.T) {
 		{"warm", SearchOptions{CacheDir: cache, IndexAllFiles: true}},
 		{"working tree", SearchOptions{Worktree: true, DisableCache: true}},
 		{"deep", SearchOptions{Worktree: true, Deep: true, IndexAllFiles: true}},
-		{"graph", SearchOptions{CacheDir: cache, Ranking: "graph", CalleeHop: true}},
+		{"graph", SearchOptions{CacheDir: cache, Ranking: "graph"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			opts := tc.opts
@@ -66,6 +67,50 @@ func TestSearchDirectoryScopeBeforeRanking(t *testing.T) {
 	}
 	if got := search(t, SearchOptions{CacheDir: cache}); got.Results[0].FilePath != "garden-old/archive.go" {
 		t.Fatalf("unscoped search lost the exact name: %+v", got.Results)
+	}
+}
+
+func TestSearchDirectoryScopeCalleeHop(t *testing.T) {
+	t.Parallel()
+	repo := gitIDFFixture(t, map[string]string{
+		"api/gather.py": "from api import comb\nimport store\n\n\ndef CollectNectar():\n    return store.StoreNectar(comb.SealNectar())\n",
+		"api/comb.py":   "def SealNectar():\n    return 1\n",
+		"store.py":      "def StoreNectar(batch):\n    return [batch]\n",
+	})
+	// The only ranked slot belongs to the caller. Both helper names share
+	// a query term, so both qualify for cross-file expansion without --in.
+	cache := t.TempDir()
+	for _, tc := range []struct {
+		dir  DirectoryScope
+		want []string
+	}{
+		{"", []string{"api/comb.py", "store.py"}},
+		{"api", []string{"api/comb.py"}},
+	} {
+		got, err := SearchRepository(t.Context(), repo, "test", "collect nectar", SearchOptions{
+			In: tc.dir, CacheDir: cache, Profile: ProfileFull, IndexAllFiles: true,
+			TopK: 1, Ranking: "graph", CalleeHop: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := got.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Results) != 1+len(tc.want) || got.Results[0].SymbolName != "CollectNectar" || got.Stats.CalleeHopSites != len(tc.want) {
+			t.Fatalf("scope %q: expected CollectNectar and helpers %v, got %+v", tc.dir, tc.want, got.Results)
+		}
+		var helpers []string
+		for _, hit := range got.Results[1:] {
+			if !slices.Contains(hit.Signals, CalleeHopSignal) {
+				t.Errorf("scope %q: expected a callee, got %+v", tc.dir, hit)
+			}
+			helpers = append(helpers, hit.FilePath)
+		}
+		slices.Sort(helpers)
+		if !slices.Equal(helpers, tc.want) {
+			t.Errorf("scope %q: expanded to %v, want %v", tc.dir, helpers, tc.want)
+		}
 	}
 }
 

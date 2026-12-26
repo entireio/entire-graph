@@ -58,6 +58,31 @@ func TestDirectoryScopeErrorsAndViews(t *testing.T) {
 	}
 }
 
+func TestDirectoryScopeRequiresIndexedFiles(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "excluded/bloom.go", "//go:build ignore\n\npackage excluded\n\nfunc Bloom() {}\n")
+	write(t, repo, "indexed/empty.go", "package indexed\n")
+	write(t, repo, "unclassified/macro.inc", "#define Bloom 1\n")
+	commitSearchSessionFixture(t, repo, "only one directory has an indexed file")
+	env := EntireEnv{RepoRoot: repo, PluginDataDir: t.TempDir()}
+	for _, cmd := range [][]string{{"query", "--query"}, {"neighbors", "--symbol"}} {
+		t.Run(cmd[0], func(t *testing.T) {
+			for _, view := range [][]string{{"--head", "--no-cache"}, {"--no-cache"}, {"--head"}, {}} {
+				args := append([]string{cmd[0], cmd[1], "Bloom"}, view...)
+				for _, dir := range []string{"excluded", "unclassified"} {
+					var out bytes.Buffer
+					err := Run(t.Context(), Options{Env: env, Stdout: &out}, append(args, "--in", dir))
+					if ExitCode(err) != ExitError || !strings.Contains(err.Error(), `no indexed files under "`+dir+`"`) || out.Len() != 0 {
+						t.Errorf("%v --in %s: want empty scope error with no answer, got %v and %s", args, dir, err, &out)
+					}
+				}
+				// A valid file need not define a symbol or match the query.
+				runExitCodeCase(t, env, exitCodeCase{args: append(args, "--in", "indexed"), code: ExitNoMatch, json: true})
+			}
+		})
+	}
+}
+
 func TestNeighborsDirectoryScope(t *testing.T) {
 	repo := directoryScopeRepo(t)
 	cache := t.TempDir()
