@@ -204,19 +204,28 @@ its reopenings:
   `define_method`, `class_eval`, `send` with a computed name, or
   `class_attribute :limit`;
 - its body, and its `class << self`, call on the class itself, bare or on
-  `self`, as a statement or inside any expression, only the core helpers `private`, `protected`, `public`,
-  `private_constant`, `public_constant`, `attr`, `attr_reader`,
-  `attr_writer`, `attr_accessor`, `alias_method`, `include`, `extend` and
-  `prepend`, and none of these is a method that the class, its superclasses
-  or a module it mixes in defines. Any other call there, such as `has_many`,
-  `validates` or a macro the repository defines, leaves the call unbound.
+  `self`, as a statement or inside any expression, only the core helpers
+  `private`, `protected`, `public`, `private_constant`, `public_constant`,
+  `attr`, `attr_reader`,
+  `attr_writer`, `attr_accessor`, `alias_method`, `include`, `extend`,
+  `prepend`, `lambda`, `proc` and the conversions `Integer`, `Float`,
+  `String`, `Array`, `Hash`, `Rational` and `Complex`, and none of these is
+  a method that the class, its superclasses or a module it mixes in defines.
+  Any other call there, such as `has_many`, `validates` or a macro the
+  repository defines, leaves the call unbound; so does reading a local
+  variable by a bare name, except a parameter of the enclosing block or
+  lambda;
+- none of its instance methods makes a metaprogramming call on `self`, such
+  as `define_singleton_method(:class)`, `extend` or `class << self`, which may
+  change the instance's `class`.
 
 The repository's superclasses above the defining class, reopenings of
 `Object`, `BasicObject`, `Kernel`, `Module` and `Class`, and top-level code
 must not define `class` or a hook either, nor a method named like a core
-helper the chain calls. A module whose instance methods make a
-metaprogramming call on `self` counts as one that makes it on itself, since
-such a method runs on whatever class extends the module. A module from outside the repository, such as
+helper the chain calls, nor make a metaprogramming call, in a top-level
+method too. A module whose instance methods make a metaprogramming call on
+`self` counts as one that makes it on itself, since such a method runs on
+whatever extends or includes the module. A module from outside the repository, such as
 `include Comparable`, leaves the call unbound.
 
 Any Ruby file the analysis does not read in full leaves every `self.class`

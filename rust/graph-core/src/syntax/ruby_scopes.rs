@@ -195,6 +195,33 @@ struct At {
     /// The node is a bare name that may call a method: not a method name
     /// of a call or definition, a parameter or an alias operand.
     bare: bool,
+    /// Parameters of the enclosing blocks and lambdas in this body, which
+    /// a bare name reads instead of calling a method.
+    locals: Rc<Vec<String>>,
+}
+
+// The names a block's or lambda's parameter list declares, adding to
+// `outer`.
+fn with_parameters(node: Node, src: &[u8], outer: &Rc<Vec<String>>) -> Rc<Vec<String>> {
+    let Some(params) = node.field(b"parameters") else {
+        return outer.clone();
+    };
+    let mut names = (**outer).clone();
+    // `|(a, (b, c))|` nests its names.
+    let mut todo = params.children();
+    while let Some(p) = todo.pop() {
+        if p.ty() == b"destructured_parameter" {
+            todo.extend(p.children());
+            continue;
+        }
+        let name = if p.ty() == b"identifier" {
+            Some(p)
+        } else {
+            p.field(b"name").filter(|n| n.ty() == b"identifier")
+        };
+        names.extend(name.map(|n| text(n, src)));
+    }
+    Rc::new(names)
 }
 
 // Whether `child`, a name in `parent`, is one that calls no method.
@@ -396,6 +423,7 @@ pub(crate) fn facts(
         nest: Some(Nesting::default()),
         assigned: false,
         bare: false,
+        locals: Rc::default(),
     };
     let mut stack = vec![(root, top)];
     while let Some((n, at)) = stack.pop() {
@@ -463,6 +491,7 @@ pub(crate) fn facts(
                         nest: None,
                         assigned: false,
                         bare: false,
+                        locals: Rc::default(),
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
                     continue;
@@ -503,12 +532,21 @@ pub(crate) fn facts(
                     nest,
                     assigned: false,
                     bare: false,
+                    locals: Rc::default(),
                 };
             }
             b"singleton_class" => {
                 let value = n.field(b"value");
                 if value.is_some_and(|v| v.ty() == b"self") && self_is_class {
                     inner.role = Role::Singleton(at.role == Role::Body);
+                } else if value.is_some_and(|v| v.ty() == b"self")
+                    && matches!(at.role, Role::Instance(_))
+                {
+                    // `class << self` in an instance method changes the
+                    // instance, such as its `class`.
+                    add(&mut out, Fact::Meta);
+                    inner.owner = None;
+                    inner.role = Role::Other;
                 } else {
                     inner.owner = None;
                     inner.role = Role::Other;
@@ -567,7 +605,9 @@ pub(crate) fn facts(
                     }
                 }
             }
+            b"lambda" => inner.locals = with_parameters(n, src, &at.locals),
             b"block" | b"do_block" => {
+                inner.locals = with_parameters(n, src, &at.locals);
                 inner.role = match at.role {
                     Role::Body | Role::Block => Role::Block,
                     Role::Singleton(_) => Role::Singleton(false),
@@ -586,7 +626,12 @@ pub(crate) fn facts(
             // A bare name in a body, unless assigned, calls the method of
             // that name on the class, as `install()` does; a local variable
             // read so counts as a call too.
-            b"identifier" if at.bare && !at.assigned && on_class(at.role) => {
+            b"identifier"
+                if at.bare
+                    && !at.assigned
+                    && on_class(at.role)
+                    && !at.locals.iter().any(|l| l.as_bytes() == n.text(src)) =>
+            {
                 add(&mut out, Fact::Macro(text(n, src)));
                 // A bare `private` in `class << self` hides the class
                 // methods after it.
@@ -637,10 +682,11 @@ pub(crate) fn facts(
                 let receiver = n.field(b"receiver");
                 // The class or module whose methods a call on this receiver
                 // may change.
-                // In a module's instance method `self` is whatever extends
-                // or includes it, which may be a class: a call there counts
-                // as one on the module.
-                let on_self = self_is_class || (matches!(at.role, Role::Instance(_)) && !at.class);
+                // In an instance method `self` is an instance, or for a
+                // module whatever extends it, which may be a class: a call
+                // there that may change it, such as defining `class` on
+                // it, counts as one on the class or module.
+                let on_self = self_is_class || matches!(at.role, Role::Instance(_));
                 let subject = |receiver: Option<Node>| match receiver {
                     None => on_self.then(|| at.owner.clone()).flatten().map(Ok),
                     Some(r) if r.ty() == b"self" => {

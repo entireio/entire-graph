@@ -94,7 +94,8 @@ const ROOTS: &[&str] = &["Object", "BasicObject", "Kernel", "Module", "Class"];
 /// Core methods a class body may call on itself, none of which defines or
 /// replaces a class method: visibility of instance methods and constants,
 /// instance attributes and aliases, whose names `Named` facts check, and
-/// mixins, which are checked as modules. Any other call in the body, such
+/// mixins, which are checked as modules, and the conversion and block
+/// functions of `Kernel`, which make values. Any other call in the body, such
 /// as `has_many` or `install()`, may run code that does, so its class binds
 /// nothing; so does one of these when the class's ancestry redefines it.
 const HELPERS: &[&str] = &[
@@ -111,6 +112,15 @@ const HELPERS: &[&str] = &[
     "include",
     "extend",
     "prepend",
+    "lambda",
+    "proc",
+    "Integer",
+    "Float",
+    "String",
+    "Array",
+    "Hash",
+    "Rational",
+    "Complex",
 ];
 
 impl<'a> Classes<'a> {
@@ -342,7 +352,8 @@ impl<'a> Classes<'a> {
     }
 
     /// Whether the repository leaves the classes every class inherits from
-    /// alone: no reopening of a class of `ROOTS`, nor
+    /// alone: no reopening of a class of `ROOTS`, nor a metaprogramming
+    /// call there or in a top-level method, nor
     /// top-level code, defines `class` or a hook or mixes in a module that
     /// is not plain.
     fn roots_allow(&self, name: &str) -> bool {
@@ -352,7 +363,8 @@ impl<'a> Classes<'a> {
             .flat_map(|root| [self.units.get(*root), self.by_name.get(*root)])
             .flatten()
             .all(|u| {
-                !u.named.contains("class")
+                !u.meta
+                    && !u.named.contains("class")
                     && !u.methods.iter().chain(&u.singletons).any(defined)
                     && self.plain_mixins(u, name, &mut HashSet::new())
             })
@@ -985,6 +997,39 @@ end
             found(&("def main\nend\nmain\n".to_owned() + limit)),
             ["C.limit:5"]
         );
+        // An instance method that changes `class` on the instance.
+        let spoof = "class Target\n  def self.limit\n    2\n  end\nend\n";
+        for body in [
+            "  def initialize\n    define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    self.define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    singleton_class.define_method(:class) { Target }\n  end",
+            "  def initialize\n    class << self\n      def class\n        Target\n      end\n    end\n  end",
+            "  def initialize\n    send(name)\n  end",
+        ] {
+            assert!(!binds(&(spoof.to_owned() + &other(body))), "{body}");
+        }
+        let spoofer = "module Spoof\n  def class\n    Target\n  end\nend\n";
+        assert!(!binds(
+            &(spoof.to_owned() + spoofer + &other("  def initialize\n    extend Spoof\n  end"))
+        ));
+        let top = "def spoof\n  define_singleton_method(:class) { Target }\nend\n";
+        assert!(!binds(
+            &(spoof.to_owned() + top + &other("  def initialize\n    spoof\n  end"))
+        ));
+        assert!(binds(
+            &(spoof.to_owned() + &other("  def initialize\n    @x = helper(1)\n  end"))
+        ));
+        // Block and lambda parameters are locals, and conversions make
+        // values.
+        assert!(binds(&other(
+            "  NORMALIZE = ->(s) { s.strip }\n  KEYS = %w[a b].map { |k| k.upcase }.freeze\n  \
+             PAIRS = {}.each_with_object([]) do |(a, b), out|\n    out << b\n  end\n  \
+             TIMEOUT = Integer(ENV.fetch(\"T\", \"5\"))\n  RULE = lambda { |x, *rest, y: 1| x }"
+        )));
+        // A parameter of a block does not cover the name outside it.
+        assert!(!binds(&other(
+            "  [1].each { |install| install }\n  install"
+        )));
         // Controls: attributes, visibility, constants and plain methods.
         let plain = "module Plain
   def other
