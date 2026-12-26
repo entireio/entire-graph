@@ -33,18 +33,18 @@ pub(crate) fn classify(file: &mut File) {
     static CPP: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?m-u)^\s*(?:namespace|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|extern "C"|::"#).unwrap()
     });
-    if file.language == "C"
-        && file
-            .path
-            .rsplit_once('.')
-            .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"))
-    {
+    if file.language == "C" && c_header(&file.path) {
         if OBJC.is_match(&file.content) {
             file.language = "Objective-C".into();
         } else if CPP.is_match(&file.content) {
             file.language = "C++".into();
         }
     }
+}
+// A `.h` file, which the extension alone cannot assign to one C-family language.
+fn c_header(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"))
 }
 fn qualify(scope: &str, name: &str) -> String {
     if scope.is_empty() || name.is_empty() {
@@ -716,11 +716,7 @@ fn objective_c_expressions(src: &[u8]) -> bool {
 /// errors moves to Objective-C when that grammar finds Objective-C in it.
 pub(crate) fn parse_refined(file: &mut File) -> Parsed {
     let parsed = parse(file);
-    let header = file
-        .path
-        .rsplit_once('.')
-        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"));
-    if header
+    if c_header(&file.path)
         && file.language == "C"
         && parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR")
         && objective_c_expressions(&file.content)
@@ -1013,6 +1009,57 @@ mod tests {
             ),
         ] {
             assert!(!raw(language, other).failures.is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn declaration_macro_arguments_masked_only_in_type_positions() {
+        // A pointer-type argument is masked only when its parameter stands
+        // in a type position of the body's declaration, and nowhere else.
+        for (src, clean) in [
+            (
+                "#define VAR(name, t) static t *name\nVAR(count, int *);\n",
+                true,
+            ),
+            ("#define FN(name, t) void name(t)\nFN(run, char *);\n", true),
+            (
+                "#define CAST(name, t) static void *name = (t)0\nCAST(p, int *);\n",
+                false,
+            ),
+            (
+                // The tree reads `sizeof(t)` as an expression operand, not a type.
+                "#define SIZED(name, t) static char name[sizeof(t)]\nSIZED(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define INIT(name, value) int name = value\nINIT(count, int *);\n",
+                false,
+            ),
+            (
+                "#define INIT(name, value) int name = value\nINIT(count, 3);\n",
+                true,
+            ),
+            (
+                "#define ARR(name, n) static int name[n]\nARR(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define BOTH(name, t) static t name[t]\nBOTH(buf, int *);\n",
+                false,
+            ),
+            (
+                "#define UNUSED(name, t) static int name\nUNUSED(count, int *);\n",
+                false,
+            ),
+        ] {
+            for language in ["C", "Objective-C"] {
+                let parsed = raw(language, src);
+                assert_eq!(
+                    parsed.failures.is_empty(),
+                    clean,
+                    "{language}: {src}: {parsed:?}"
+                );
+            }
         }
     }
 

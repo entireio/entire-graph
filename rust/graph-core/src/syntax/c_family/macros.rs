@@ -4,6 +4,8 @@
 //! the declaration that follows. Everything here is decided from parse trees:
 //! the file's `#define` and `#undef` nodes in source order, the macro body
 //! parsed as a declaration, and each argument parsed as a parameter type.
+//! Only an argument whose parameter the body uses as a type alone is masked,
+//! so an argument that stands for a value keeps its parse error.
 use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -12,10 +14,29 @@ use std::ops::Range;
 // literal is one token, so neither can open or split an argument.
 enum Token {
     Leaf(Range<usize>),
-    // A function-like macro defined here, with the index of the parameter
-    // its body declares, when the body is a declaration.
-    Define(usize, Vec<u8>, Option<usize>),
+    // A function-like macro defined here, with the parameters its body uses
+    // only as types, when the body is a declaration.
+    Define(usize, Vec<u8>, Option<Types>),
     Undefine(usize, Vec<u8>),
+}
+
+// Per parameter, whether the body uses it only as a type. The last flag of a
+// variadic macro covers every argument from its position on.
+struct Types {
+    params: Vec<bool>,
+    variadic: bool,
+}
+
+impl Types {
+    fn masks(&self, index: usize) -> bool {
+        let last = self.params.len().saturating_sub(1);
+        let index = if self.variadic {
+            index.min(last)
+        } else {
+            index
+        };
+        self.params.get(index) == Some(&true)
+    }
 }
 
 impl Token {
@@ -42,10 +63,10 @@ fn tokens(root: Node, src: &[u8], grammar: *const c_void, directives: bool, out:
             }
             b"preproc_function_def" => {
                 if let Some(name) = n.field(b"name").filter(|_| directives) {
-                    let binding = n
+                    let types = n
                         .field(b"value")
-                        .and_then(|value| declared_parameter(n, value, src, grammar));
-                    out.push(Token::Define(n.start(), name.text(src).to_vec(), binding));
+                        .and_then(|value| type_parameters(n, value, src, grammar));
+                    out.push(Token::Define(n.start(), name.text(src).to_vec(), types));
                 }
                 continue;
             }
@@ -104,14 +125,24 @@ fn parse_clean(grammar: *const c_void, snippet: &[u8]) -> Option<Tree> {
 }
 
 // The macro body parsed alone must be one declaration whose declarator chain
-// ends at one of the macro's parameters. That parameter is the binding.
-fn declared_parameter(def: Node, value: Node, src: &[u8], grammar: *const c_void) -> Option<usize> {
+// ends at one of the macro's parameters. Each parameter is then marked when
+// every use of it in the body is a type: the type of the declaration or of a
+// parameter. A parameter used as a name or value, or not used at all, is not
+// marked; so is one used inside an initializer or array size, such as in a
+// cast or `sizeof(t)`, which with `t` undeclared parses as an expression.
+fn type_parameters(def: Node, value: Node, src: &[u8], grammar: *const c_void) -> Option<Types> {
+    // The body names the arguments of `...` as `__VA_ARGS__`.
     let params: Vec<&[u8]> = def
         .field(b"parameters")?
-        .children()
+        .all_children()
         .into_iter()
-        .map(|p| p.text(src).trim_ascii())
+        .filter_map(|p| match p.ty() {
+            b"identifier" => Some(p.text(src)),
+            b"..." => Some(&b"__VA_ARGS__"[..]),
+            _ => None,
+        })
         .collect();
+    let variadic = params.last() == Some(&&b"__VA_ARGS__"[..]);
     let snippet = [value.text(src).trim_ascii(), b";"].concat();
     let tree = parse_clean(grammar, &snippet)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -128,7 +159,11 @@ fn declared_parameter(def: Node, value: Node, src: &[u8], grammar: *const c_void
     for _ in 0..LIMIT {
         if n.ty() == b"identifier" {
             let name = n.text(&snippet);
-            return params.iter().position(|p| *p == name).filter(|_| declares);
+            params
+                .iter()
+                .position(|p| *p == name)
+                .filter(|_| declares)?;
+            break;
         }
         declares |= n.ty() != b"parenthesized_declarator";
         n = n.field(b"declarator").or_else(|| {
@@ -137,7 +172,30 @@ fn declared_parameter(def: Node, value: Node, src: &[u8], grammar: *const c_void
                 .find(|c| c.ty().ends_with(b"declarator") || c.ty() == b"identifier")
         })?;
     }
-    None
+    if n.ty() != b"identifier" {
+        return None;
+    }
+    // None: unused so far. A parameter's first non-type use settles it.
+    let mut uses: Vec<Option<bool>> = vec![None; params.len()];
+    let mut stack = vec![(root, root)];
+    while let Some((parent, n)) = stack.pop() {
+        let children = n.all_children();
+        if children.is_empty() {
+            let name = n.text(&snippet);
+            if let Some(i) = params.iter().position(|p| *p == name) {
+                let typed = n.ty() == b"type_identifier"
+                    && matches!(parent.ty(), b"declaration" | b"parameter_declaration")
+                    && parent.field(b"type").is_some_and(|t| t.id == n.id);
+                uses[i] = Some(uses[i].unwrap_or(true) && typed);
+            }
+            continue;
+        }
+        stack.extend(children.into_iter().map(|c| (n, c)));
+    }
+    Some(Types {
+        params: uses.into_iter().map(|u| u == Some(true)).collect(),
+        variadic,
+    })
 }
 
 // An argument is a pointer type when it parses as the type of an unnamed
@@ -165,9 +223,10 @@ fn pointer_type(arg: &[u8], grammar: *const c_void) -> bool {
 
 /// Byte ranges of pointer-type arguments to the file's own declaration
 /// macros, each to be replaced by one identifier. `directives` is a tree of
-/// the same bytes before masking hid the preprocessor lines, if it did. The
-/// argument the body declares keeps its spelling, so a malformed name stays
-/// an error, and a call after `#undef` is left to the grammar.
+/// the same bytes before masking hid the preprocessor lines, if it did. Only
+/// an argument whose parameter the body uses as a type alone is replaced, so
+/// a malformed name or value stays an error, and a call after `#undef` is
+/// left to the grammar.
 pub(in crate::syntax) fn type_arguments(
     root: Node,
     src: &[u8],
@@ -179,21 +238,21 @@ pub(in crate::syntax) fn type_arguments(
     tokens(directive_root, directive_src, grammar, true, &mut all);
     if !all
         .iter()
-        .any(|t| matches!(t, Token::Define(_, _, Some(_))))
+        .any(|t| matches!(t, Token::Define(_, _, Some(types)) if types.params.contains(&true)))
     {
         return Vec::new();
     }
     tokens(root, src, grammar, false, &mut all);
     all.sort_by_key(Token::start);
-    let mut active = HashMap::<&[u8], usize>::new();
+    let mut active = HashMap::<&[u8], &Types>::new();
     let mut out = Vec::new();
     let mut i = 0;
     while i < all.len() {
         match &all[i] {
-            Token::Define(_, name, binding) => {
+            Token::Define(_, name, types) => {
                 active.remove(name.as_slice());
-                if let Some(binding) = binding {
-                    active.insert(name, *binding);
+                if let Some(types) = types {
+                    active.insert(name, types);
                 }
             }
             Token::Undefine(_, name) => {
@@ -202,11 +261,11 @@ pub(in crate::syntax) fn type_arguments(
             Token::Leaf(name) => {
                 let open =
                     matches!(all.get(i + 1), Some(Token::Leaf(r)) if &src[r.clone()] == b"(");
-                if let Some(&binding) = active.get(&src[name.clone()]).filter(|_| open) {
+                if let Some(&types) = active.get(&src[name.clone()]).filter(|_| open) {
                     let (args, end) = arguments(&all, i + 2, src);
                     for (index, arg) in args.into_iter().enumerate() {
                         let Some(arg) = arg else { continue };
-                        if index != binding
+                        if types.masks(index)
                             && src[arg.clone()].contains(&b'*')
                             && pointer_type(&src[arg.clone()], grammar)
                         {
