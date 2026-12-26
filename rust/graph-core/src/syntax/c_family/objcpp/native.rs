@@ -367,7 +367,22 @@ fn call(
                 && (v.scope != BindingScope::Instance || scope.is_empty())
         })
     };
-    let member = |name: &str| Some(facts.fields.get(scope)?.get(name)?.as_deref());
+    // Only a complete search that found no field permits outer lookup.
+    // An untyped field, uncertain base or cycle hides any outer receiver.
+    let member = |name: &str| {
+        let mut owner = scope;
+        for _ in 0..=facts.bases.len() {
+            if let Some(field) = facts.fields.get(owner)?.get(name) {
+                // Resolve relative types where the field was declared.
+                return Some(field.as_deref().map(|ty| names.owner(owner, ty)));
+            }
+            let Some(base) = facts.bases.get(owner)?.as_deref() else {
+                break;
+            };
+            owner = base;
+        }
+        Some(None)
+    };
     let mut file_value = false;
     let (token, owner) = match callee.ty() {
         b"identifier" => {
@@ -413,7 +428,7 @@ fn call(
                 b"this" if !scope.is_empty() => scope.to_owned(),
                 b"field_expression" if receiver.field(b"argument")?.ty() == b"this" => {
                     let field = text(receiver.field(b"field")?, src);
-                    names.owner(scope, member(field).flatten()?)
+                    member(field)??
                 }
                 b"identifier" => {
                     let name = text(receiver, src);
@@ -425,7 +440,7 @@ fn call(
                     if let Some(local) = native.filter(|v| v.scope != BindingScope::File) {
                         local.ty.clone()?
                     } else if let Some(field) = member(name) {
-                        names.owner(scope, field?)
+                        field?
                     } else if let Some((class, true)) = objc {
                         class?.to_owned()
                     } else if let Some(value) = facts.enclosing_value(scope, name, n.start()) {
@@ -532,13 +547,20 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             n
         };
         match n.ty() {
-            b"namespace_definition" | b"class_specifier" | b"struct_specifier" => {
+            b"namespace_definition"
+            | b"class_specifier"
+            | b"struct_specifier"
+            | b"union_specifier" => {
                 end = n.end();
+                let name = n.field(b"name").map(|id| text(id, src));
                 // Namespace objects, like file-level objects, are hidden by
                 // fields. Anonymous namespaces still have internal linkage.
-                global &= n.ty() == b"namespace_definition" && n.field(b"name").is_some();
-                if let Some(name) = n.field(b"name") {
-                    let name = text(name, src);
+                global &= n.ty() == b"namespace_definition" && name.is_some();
+                // An unnamed union can define methods. Its position identifies
+                // their private scope without changing emitted symbol names.
+                let unnamed = (n.ty() == b"union_specifier" && name.is_none())
+                    .then(|| format!("<union@{}>", n.start()));
+                if let Some(name) = name.or(unnamed.as_deref()) {
                     scope = if scope.is_empty() {
                         name.into()
                     } else {

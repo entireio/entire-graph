@@ -1136,6 +1136,109 @@ struct Other : Empty { int read() { return pulse(); } };
 }
 
 #[test]
+fn inherited_receivers_use_the_field_declaring_scope() {
+    let src = r#"struct Outer { int read() { return 0; } };
+Outer sensor;
+struct Probe { int read() { return 1; } };
+namespace kit {
+struct Probe { int read() { return 2; } };
+struct Base { Probe sensor; };
+}
+struct Meter : kit::Base { int poll() { return sensor.read(); } };
+struct Panel : public Meter {
+    int direct() { return this->sensor.read(); }
+    int outside();
+    int local(Outer &sensor) { return sensor.read(); }
+};
+int Panel::outside() { return sensor.read(); }
+struct Own : Meter { Outer sensor; int poll() { return sensor.read(); } };
+struct Empty {};
+struct Other : Empty { int poll() { return sensor.read(); } };
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Meter.poll -> Probe.read",
+                "Other.poll -> Outer.read",
+                "Own.poll -> Outer.read",
+                "Panel.direct -> Probe.read",
+                "Panel.local -> Outer.read",
+                "outside -> Probe.read"
+            ]
+        );
+        // Both types print as Probe. The field uses kit::Probe on line 5.
+        assert_eq!(target_lines(&inv), [1, 1, 1, 5, 5, 5]);
+    }
+}
+
+#[test]
+fn uncertain_bases_and_untyped_fields_hide_outer_receivers() {
+    let src = r#"struct Probe { int read() { return 1; } };
+Probe sensor;
+struct Base { decltype(::sensor) sensor; };
+struct Derived : Base { int poll() { return sensor.read(); } };
+struct Empty {};
+using Alias = Empty;
+struct Indirect : Alias { int poll() { return sensor.read(); } };
+struct Both : Base, Empty { int poll() { return sensor.read(); } };
+struct Own : Alias { Probe sensor; int poll() { return sensor.read(); } };
+int outside() { return sensor.read(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            ["Own.poll -> Probe.read", "outside -> Probe.read"]
+        );
+    }
+}
+
+#[test]
+fn union_members_stay_in_their_own_scope() {
+    let src = r#"int read();
+int pulse() { return 0; }
+union Cell {
+    int read() { return 1; }
+    int pulse() { return read(); }
+    int local() { return pulse(); }
+};
+int external() { return read(); }
+int global() { return pulse(); }
+int typed(Cell &cell) { return cell.read(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Cell.local -> Cell.pulse",
+                "Cell.pulse -> Cell.read",
+                "global -> pulse",
+                "typed -> Cell.read"
+            ]
+        );
+    }
+}
+
+#[test]
+fn unnamed_union_methods_keep_their_private_scope() {
+    let src = r#"int read();
+union { int read() { return 1; } int local() { return read(); } } cell;
+int run() { return read(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["local -> read"]);
+    }
+}
+
+#[test]
 fn inherited_values_and_uncertain_bases_block_global_fallback() {
     let src = r#"int pulse() { return 0; }
 struct Callback { int (*pulse)(); };
