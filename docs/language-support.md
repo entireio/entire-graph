@@ -852,16 +852,23 @@ repository-root `res://` paths. A call on a receiver of known class binds to
 that class's method. A parameter, local, loop variable, constant or member of
 the calling class holds a class when it is declared with one (`e: Class`,
 also with `@onready` or any initializer): the annotation fixes the class for
-its whole scope, whatever is assigned. An inferred or untyped one (`var e :=
-Class.new()`) holds a class only when every assignment to it in its scope is
-`Class.new(...)` of that class, its initializer included. A built-in or
-unknown declared type gives no edge. The same rule holds for locals and
-members; a member's scope is its own script, so assignments from other
-scripts are not seen. A constant that
-preloads a script names that script's class, also inside a function, and
-`Class.new().name()` binds as well. A receiver `e` is the innermost variable
+its whole scope, whatever is assigned. Anything else is inferred from an
+initializer, and holds only for a name written once, by its declaration: no
+other assignment, compound assignment, loop or pattern variable of that name
+anywhere in the scope where it is in effect, before or after the call, in a
+nested block or in a lambda. That covers the class of `var e = Class.new()`
+or `var e := Class.new()`, the script of `var S = preload("x.gd")` and the
+class built through it (`var e = S.new()`, which needs both `S` and `e`
+written once); a name written twice holds none of them. A built-in or unknown
+declared type gives no edge. The same rule holds for locals and members; a
+member is written once only when no method of its class writes it, bare or
+through `self`. A `const` is never written. A member of another script, such
+as a parent's, names no script through a `var`, since writes in other scripts
+are not read, while its `const` does. A constant that preloads a script names
+that script's class, also inside a function, and `Class.new().name()` binds
+as well. A receiver `e` is the innermost variable
 of that name, from its statement onward in its block, also after a `;` or in
-a one-line body; an untyped one, or an inferred one reassigned, gives no
+a one-line body; an untyped one, or an inferred one written twice, gives no
 edge rather than reaching an outer one. `self.e` is always the member; one
 that holds no class binds by its name as the bare member does, so a member
 that preloads a script names that script. A receiver in a node

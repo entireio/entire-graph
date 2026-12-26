@@ -269,51 +269,45 @@ struct Record {
     // A function's variable is in effect in lines indented this far.
     indent: usize,
     name: String,
-    // A script preloaded into a function's variable.
+    // A script preloaded into a function's variable by its initializer.
     import: Option<usize>,
     // The declared class, or the class of a `Class.new()` initializer.
     class: Option<String>,
     // Whether the class is declared, which fixes it whatever is assigned.
     typed: bool,
-    // Whether every assignment seen so far is `Class.new()` of that class
-    // or of one in `also`.
-    held: bool,
-    // The other classes assigned, by name and binding, which hold the class
-    // only if each resolves to the same script.
-    also: Vec<(String, Option<usize>)>,
+    // The function's variable the class's leading name finds where this
+    // one is declared.
+    lead: Option<usize>,
+    // How often the name is written in its scope besides its declaration,
+    // before or after any use.
+    writes: usize,
 }
 
-// How many class names a receiver may be built as before its class is not
-// decided, which keeps the names each receiver carries bounded.
-const BUILT: usize = 8;
-
-// The class of a `Class.new()` value, as written where it is built: the
-// function's variable the name finds there, the script that variable's
-// preload binds the name to, or whether it hides the class.
-struct Built {
-    name: String,
-    found: Option<usize>,
-    binding: Option<usize>,
-    hidden: bool,
-}
-
-// Adds a class other than the first to the names a receiver is built as;
-// false when the class is hidden or the names are too many to decide.
-fn add_built(names: &mut Vec<(String, Option<usize>)>, built: &Built) -> bool {
-    if built.hidden {
-        return false;
+impl Record {
+    fn new(indent: usize, name: &str, class: Option<String>, typed: bool) -> Self {
+        Record {
+            indent,
+            name: name.to_owned(),
+            import: None,
+            class,
+            typed,
+            lead: None,
+            writes: 0,
+        }
     }
-    let name = (built.name.clone(), built.binding);
-    if !names.contains(&name) {
-        names.push(name);
-    }
-    names.len() < BUILT
 }
 
+// What a call's or connection's receiver is, decided once its whole scope
+// has been read.
 enum Holder {
     Local(usize),
     // A member of a class, by class and name, which may be declared later.
     Member(usize, String),
+    // A class written where it is built, `A(.B)*.new()`, with the function's
+    // variable its leading name finds there.
+    Built(String, Option<usize>),
+    // A function's variable that preloads a script, called as `S.m()`.
+    Script(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -327,12 +321,11 @@ enum Slot {
     Connection(usize),
 }
 
-// A call or connection whose receiver's class is known once every
-// assignment in the variable's scope has been read.
+// A call or connection whose receiver's class is known once every write
+// in the variable's scope has been read.
 struct Pending {
     slot: Slot,
     holder: Holder,
-    binding: Option<usize>,
     unheld: Otherwise,
     missing: Otherwise,
 }
@@ -343,9 +336,9 @@ struct Vars {
     // The function's records in effect, innermost last.
     visible: Vec<usize>,
     members: HashMap<(usize, String), usize>,
-    // Assignments to members, by class and name, with the class of a
-    // `Class.new()` value.
-    assigned: Vec<(usize, String, Option<Built>)>,
+    // Members, by class and name, written anywhere in their class besides
+    // their declaration.
+    written: HashSet<(usize, String)>,
     pending: Vec<Pending>,
     // The function's open `match` headers, innermost last.
     matches: Vec<Open>,
@@ -405,7 +398,10 @@ impl Vars {
         }
     }
 
-    fn declare(&mut self, record: Record) {
+    // Declares a function's variable; its class is what the class's name
+    // means here.
+    fn declare(&mut self, mut record: Record) {
+        record.lead = record.class.as_deref().and_then(|c| self.lead(c));
         self.visible.push(self.records.len());
         self.records.push(record);
     }
@@ -419,96 +415,86 @@ impl Vars {
             .find(|&i| self.records[i].name == name)
     }
 
-    // The one reader of a class written `A(.B)*`: the innermost variable
-    // its leading name `A` finds, declared before record `before` where
-    // given (what the name meant where that record was declared). A
-    // variable that preloads a script names that script's class when the
-    // class is `A` itself; any other parameter, local, loop, lambda or
-    // pattern variable, whatever it holds, hides every class `A` starts. A
-    // name no variable finds is left to the resolver, which reads the
-    // members that hide it.
-    fn class(&self, name: String, before: Option<usize>) -> Built {
-        let lead = name.split('.').next().unwrap_or_default();
-        let found = self
-            .visible
-            .iter()
-            .rev()
-            .copied()
-            .find(|&i| before.is_none_or(|b| i < b) && self.records[i].name == lead);
-        let binding = found
-            .and_then(|i| self.records[i].import)
-            .filter(|_| lead.len() == name.len());
-        Built {
-            hidden: found.is_some() && binding.is_none(),
-            name,
-            found,
-            binding,
-        }
+    // The innermost variable the leading name `A` of a class written
+    // `A(.B)*` finds where it is written. A name no variable finds is left
+    // to the resolver, which reads the members that hide it.
+    fn lead(&self, name: &str) -> Option<usize> {
+        self.find(name.split('.').next().unwrap_or_default())
     }
 
-    fn assign(&mut self, class: usize, target: Target, value: Option<String>) {
-        let local = match &target {
-            Target::Name(name) => self.find(name),
-            Target::Own(_) => None,
-        };
-        let value = value.map(|name| self.class(name, None));
-        // The variable the first class's name found where the local was
-        // declared; the same name means the same class only where it finds
-        // the same variable.
-        let first = local.and_then(|i| {
-            let class = self.records[i].class.clone()?;
-            self.class(class, Some(i)).found
-        });
-        match (local, target) {
-            (Some(i), _) => {
-                let r = &mut self.records[i];
-                if r.typed || !r.held {
-                    return;
+    // Counts a write to a bare name or `self.name`: an assignment, a
+    // compound assignment, or a loop or pattern variable of the name.
+    fn write(&mut self, class: usize, target: Target) {
+        match target {
+            Target::Name(name) => match self.find(&name) {
+                Some(i) => self.records[i].writes += 1,
+                None => {
+                    self.written.insert((class, name));
                 }
-                r.held = match (&r.class, &value) {
-                    (Some(class), Some(v)) => {
-                        class == &v.name && v.found == first || add_built(&mut r.also, v)
-                    }
-                    _ => false,
-                };
-            }
-            (None, Target::Name(name) | Target::Own(name)) => {
-                self.assigned.push((class, name, value));
+            },
+            Target::Own(name) => {
+                self.written.insert((class, name));
             }
         }
     }
 
-    // The class a holder keeps with the other classes it is built as, or
-    // whether a member of its name exists.
-    fn held(&self, holder: &Holder) -> Result<(String, Vec<(String, Option<usize>)>), bool> {
-        let (record, extra) = match holder {
-            Holder::Local(i) => (&self.records[*i], None),
-            Holder::Member(class, name) => {
-                let Some(&i) = self.members.get(&(*class, name.clone())) else {
-                    return Err(false);
-                };
-                (&self.records[i], Some((*class, name)))
-            }
-        };
-        let class = record.class.as_ref().filter(|_| record.held).ok_or(true)?;
-        let mut names = record.also.clone();
-        if let Some((owner, name)) = extra.filter(|_| !record.typed) {
-            for a in self
-                .assigned
-                .iter()
-                .filter(|a| a.0 == owner && &a.1 == name)
-            {
-                let held = match &a.2 {
-                    // A member's class names no function variable.
-                    Some(v) => &v.name == class && v.found.is_none() || add_built(&mut names, v),
-                    None => false,
-                };
-                if !held {
-                    return Err(true);
-                }
-            }
+    // The one rule every inferred fact goes through: a variable carries a
+    // class, a preloaded script or any other fact inferred from its
+    // initializer only if nothing but its declaration writes it anywhere
+    // in its scope. Asked once the scope has been read.
+    fn single_assignment(&self, holder: &Holder) -> bool {
+        match holder {
+            Holder::Local(i) | Holder::Script(i) => self.records[*i].writes == 0,
+            Holder::Member(class, name) => !self.written.contains(&(*class, name.clone())),
+            Holder::Built(..) => true,
         }
-        Ok((class.clone(), names))
+    }
+
+    // The script a function's variable preloads, if it is assigned once.
+    fn import(&self, i: usize) -> Option<usize> {
+        self.records[i]
+            .import
+            .filter(|_| self.single_assignment(&Holder::Local(i)))
+    }
+
+    // The script a class written `name` names, whose leading name found the
+    // variable `lead`: a variable that preloads a script names that
+    // script's class when the class is the variable itself; any other
+    // variable, or one written more than once, hides every class it
+    // starts. Err where it is hidden.
+    fn denote(&self, name: &str, lead: Option<usize>) -> Result<Option<usize>, ()> {
+        let Some(j) = lead else {
+            return Ok(None);
+        };
+        match self.import(j) {
+            Some(script) if self.records[j].name == name => Ok(Some(script)),
+            _ => Err(()),
+        }
+    }
+
+    // The class a receiver holds and the script that names it; Err(true)
+    // where it holds none known, Err(false) where no member of its name
+    // exists.
+    fn held(&self, holder: &Holder) -> Result<(Option<String>, Option<usize>), bool> {
+        let record = match holder {
+            Holder::Built(name, lead) => {
+                let binding = self.denote(name, *lead).map_err(|_| true)?;
+                return Ok((Some(name.clone()), binding));
+            }
+            Holder::Script(i) => return self.import(*i).map(|s| (None, Some(s))).ok_or(true),
+            Holder::Local(i) => &self.records[*i],
+            Holder::Member(class, name) => match self.members.get(&(*class, name.clone())) {
+                Some(&i) => &self.records[i],
+                None => return Err(false),
+            },
+        };
+        let class = record
+            .class
+            .as_ref()
+            .filter(|_| record.typed || self.single_assignment(holder))
+            .ok_or(true)?;
+        let binding = self.denote(class, record.lead).map_err(|_| true)?;
+        Ok((Some(class.clone()), binding))
     }
 }
 
@@ -895,15 +881,8 @@ fn suite(
             let scope = indent + usize::from(arm == Some(true));
             for k in a..colon {
                 if let Some(name) = b.word(k + 1).filter(|_| b.word(k) == Some("var")) {
-                    vars.declare(Record {
-                        indent: scope,
-                        name: name.to_owned(),
-                        import: None,
-                        class: None,
-                        typed: false,
-                        held: true,
-                        also: Vec::new(),
-                    });
+                    vars.write(b.class, Target::Name(name.to_owned()));
+                    vars.declare(Record::new(scope, name, None, false));
                 }
             }
             expression(b, a, colon, indent, vars, out);
@@ -933,17 +912,10 @@ fn for_loop(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out:
     if b.word(next) != Some("in") {
         return expression(b, a, end, indent, vars, out);
     }
-    let name = name.to_owned();
     expression(b, next + 1, end, indent, vars, out);
-    vars.declare(Record {
-        indent,
-        name,
-        import: None,
-        typed: class.is_some(),
-        class,
-        held: true,
-        also: Vec::new(),
-    });
+    // A loop variable writes the name it shares with a variable or member.
+    vars.write(b.class, Target::Name(name.to_owned()));
+    vars.declare(Record::new(indent, name, class.clone(), class.is_some()));
 }
 
 // A declaration `var|const name[: Class] [= value]`, the class it holds,
@@ -997,13 +969,8 @@ fn statement(
             .and_then(|t| b.imports.iter().find(|i| i.0 == t.start + 1))
             .map(|i| i.1);
         let record = Record {
-            indent,
-            name,
             import,
-            class: class.filter(|_| import.is_none()),
-            typed,
-            held: true,
-            also: Vec::new(),
+            ..Record::new(indent, &name, class.filter(|_| import.is_none()), typed)
         };
         if early {
             vars.declare(record);
@@ -1016,11 +983,7 @@ fn statement(
         expression(b, a, op, indent, vars, out);
         expression(b, op + 1, end, indent, vars, out);
         if let Some(target) = b.target(a, op) {
-            let value = b
-                .is(op, Kind::Assign)
-                .then(|| b.built(op + 1, end))
-                .flatten();
-            vars.assign(b.class, target, value);
+            vars.write(b.class, target);
         }
         return;
     }
@@ -1156,15 +1119,7 @@ fn parameters(b: &Body, open: usize, close: usize, indent: usize, vars: &mut Var
                 b.is(a + 1, Kind::Colon) && (next == end || b.is(next, Kind::Assign))
             })
             .map(|(c, _)| c);
-        vars.declare(Record {
-            indent,
-            name: name.to_owned(),
-            import: None,
-            typed: class.is_some(),
-            class,
-            held: true,
-            also: Vec::new(),
-        });
+        vars.declare(Record::new(indent, name, class.clone(), class.is_some()));
     }
 }
 
@@ -1192,11 +1147,10 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
         return;
     }
     let foreign = b.foreign(h);
-    let mut binding = None;
-    let mut class = None;
     let mut pending = None;
     match names.as_slice() {
-        // `Class.new().m()` calls the class's method.
+        // `Class.new().m()` calls the class's method; a class its leading
+        // name hides gives the call no class.
         [_] if k >= 2 && b.is(k - 1, Kind::Dot) && b.is(k - 2, Kind::Close(b')')) => {
             let made = b.open(k - 2).and_then(|open| {
                 let new = open.checked_sub(1).filter(|&n| b.word(n) == Some("new"))?;
@@ -1204,11 +1158,9 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
                 (names.len() >= 2 && !b.foreign(b.head(new)))
                     .then(|| names[..names.len() - 1].join("."))
             });
-            if let Some(built) = made.map(|made| vars.class(made, None)) {
-                if !built.hidden {
-                    binding = built.binding;
-                    class = Some(built.name);
-                }
+            if let Some(made) = made {
+                let lead = vars.lead(&made);
+                pending = Some((Holder::Built(made, lead), Otherwise::Keep, Otherwise::Keep));
             }
         }
         _ if foreign => {}
@@ -1221,52 +1173,37 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
                 Otherwise::Keep,
             ))
         }
-        [receiver, _] if !matches!(*receiver, "self" | "super") => {
-            match vars.class((*receiver).to_owned(), None) {
-                Built {
-                    binding: Some(script),
-                    ..
-                } => binding = Some(script),
-                Built { found: Some(i), .. } => {
-                    let Some(held) = vars.records[i].class.clone() else {
-                        return;
-                    };
-                    // The class is what its name meant where the receiver was
-                    // declared.
-                    let built = vars.class(held, Some(i));
-                    if built.hidden {
-                        return;
-                    }
-                    binding = built.binding;
-                    pending = Some((Holder::Local(i), Otherwise::Drop, Otherwise::Drop));
-                }
-                Built { found: None, .. } => {
-                    pending = Some((
-                        Holder::Member(b.class, (*receiver).to_owned()),
-                        Otherwise::Keep,
-                        Otherwise::Keep,
-                    ))
-                }
+        // A variable that preloads a script, or holds a class, decides;
+        // any other variable holds a value of no known class.
+        [receiver, _] if !matches!(*receiver, "self" | "super") => match vars.find(receiver) {
+            Some(i) if vars.records[i].import.is_some() => {
+                pending = Some((Holder::Script(i), Otherwise::Drop, Otherwise::Drop))
             }
-        }
+            Some(i) if vars.records[i].class.is_some() => {
+                pending = Some((Holder::Local(i), Otherwise::Drop, Otherwise::Drop))
+            }
+            Some(_) => return,
+            None => {
+                pending = Some((
+                    Holder::Member(b.class, (*receiver).to_owned()),
+                    Otherwise::Keep,
+                    Otherwise::Keep,
+                ))
+            }
+        },
         _ => {}
     }
     out.call(b.caller, &name, b.line_of(t.start));
     let index = out.references.len() - 1;
     let r = &mut out.references[index];
     r.foreign = foreign || names.len() > 2 && !matches!(names.as_slice(), ["self", _, _]);
-    match pending {
-        Some((holder, unheld, missing)) => vars.pending.push(Pending {
+    if let Some((holder, unheld, missing)) = pending {
+        vars.pending.push(Pending {
             slot: Slot::Call(index),
             holder,
-            binding,
             unheld,
             missing,
-        }),
-        None => {
-            r.binding = binding;
-            r.class = class;
-        }
+        });
     }
     if names.last() == Some(&"connect") && !foreign {
         connection(b, h, k, vars, out);
@@ -1334,7 +1271,6 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
     }
     // A receiver variable of known class declares the signal; a receiver
     // that is no variable or member may be an autoload singleton.
-    let mut binding = None;
     let pending = match &receiver {
         None => None,
         Some(Target::Own(name)) => Some((
@@ -1342,17 +1278,12 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
             Otherwise::Drop,
             Otherwise::Drop,
         )),
-        Some(Target::Name(name)) => match vars.class(name.clone(), None).found {
+        Some(Target::Name(name)) => match vars.find(name) {
             Some(i) => {
                 let r = &vars.records[i];
-                let Some(held) = r.class.clone().filter(|_| r.import.is_none()) else {
-                    return;
-                };
-                let built = vars.class(held, Some(i));
-                if built.hidden {
+                if r.class.is_none() || r.import.is_some() {
                     return;
                 }
-                binding = built.binding;
                 Some((Holder::Local(i), Otherwise::Drop, Otherwise::Drop))
             }
             None => Some((
@@ -1375,7 +1306,6 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
         },
         class: None,
         binding: None,
-        also: Vec::new(),
         signal: signal.to_owned(),
         handler,
         text: b
@@ -1390,7 +1320,6 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
         vars.pending.push(Pending {
             slot: Slot::Connection(out.connections.len() - 1),
             holder,
-            binding,
             unheld,
             missing,
         });
@@ -1433,15 +1362,7 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
                     if let Some((name, class, typed, _)) = declaration(b, k, stop) {
                         vars.members
                             .insert((b.class, name.clone()), vars.records.len());
-                        vars.records.push(Record {
-                            indent: 0,
-                            name,
-                            import: None,
-                            class,
-                            typed,
-                            held: true,
-                            also: Vec::new(),
-                        });
+                        vars.records.push(Record::new(0, &name, class, typed));
                     }
                 }
             }
@@ -1455,11 +1376,7 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
             _ => {
                 if let Some(op) = b.find(a, stop, |t| matches!(t, Kind::Assign | Kind::Update)) {
                     if let Some(target) = b.target(a, op) {
-                        let value = b
-                            .is(op, Kind::Assign)
-                            .then(|| b.built(op + 1, stop))
-                            .flatten();
-                        vars.assign(b.class, target, value);
+                        vars.write(b.class, target);
                     }
                 }
             }
@@ -1539,8 +1456,9 @@ fn read(
     i + text.starts.len()
 }
 
-// Settles each call and connection whose receiver's class depends on
-// every assignment in its scope.
+// Settles each call and connection by its receiver, once every write in
+// the receiver's scope has been read, and drops the preloads of members
+// written in their class besides their declaration.
 fn settle(vars: &Vars, out: &mut Scan) {
     let mut dropped_calls = HashSet::new();
     let mut dropped_connections = HashSet::new();
@@ -1552,26 +1470,22 @@ fn settle(vars: &Vars, out: &mut Scan) {
             Err(false) => Some(p.missing),
         };
         match (&p.slot, outcome) {
-            (&Slot::Call(i), Ok((class, also))) => {
+            (&Slot::Call(i), Ok((class, binding))) => {
                 let r = &mut out.references[i];
-                r.class = Some(class);
-                r.binding = p.binding;
-                r.keep = !also.is_empty() && matches!(p.unheld, Otherwise::Keep);
-                r.also = also;
+                r.class = class;
+                r.binding = binding;
             }
-            (&Slot::Connection(i), Ok((class, also))) => {
+            (&Slot::Connection(i), Ok((class, binding))) => {
                 let c = &mut out.connections[i];
-                c.class = Some(class);
-                c.binding = p.binding;
-                c.also = also;
+                c.class = class;
+                c.binding = binding;
                 c.receiver = None;
             }
-            (&Slot::Call(i), Err(_)) => match otherwise {
-                Some(Otherwise::Drop) => {
+            (&Slot::Call(i), Err(_)) => {
+                if matches!(otherwise, Some(Otherwise::Drop)) {
                     dropped_calls.insert(i);
                 }
-                _ => {}
-            },
+            }
             (&Slot::Connection(i), Err(_)) => {
                 if matches!(otherwise, Some(Otherwise::Drop)) {
                     dropped_connections.insert(i);
@@ -1589,6 +1503,13 @@ fn settle(vars: &Vars, out: &mut Scan) {
         index += 1;
         !dropped_connections.contains(&(index - 1))
     });
+    // A member's preload, like any fact of its initializer, holds only
+    // while nothing else writes it.
+    for (class, name) in &vars.written {
+        let key = format!("{}.{name}", out.defs[*class].name);
+        out.aliases.remove(&key);
+        out.alias_vars.remove(&key);
+    }
 }
 
 // The singletons a project file's `[autoload]` section declares, by name.
@@ -1673,15 +1594,7 @@ impl Parameters {
                                     ))
                         })
                         .map(|(c, _)| c);
-                    vars.declare(Record {
-                        indent,
-                        name: name.to_owned(),
-                        import: None,
-                        typed: class.is_some(),
-                        class,
-                        held: true,
-                        also: Vec::new(),
-                    });
+                    vars.declare(Record::new(indent, name, class.clone(), class.is_some()));
                 }
                 _ => {}
             }
@@ -1709,15 +1622,16 @@ fn preloads(
             continue;
         }
         if let Some(alias) =
-            re!(r"\b(?:const|var)\s+(\w+)[^=]*=\s*$").captures(&masked[..whole.start()])
+            re!(r"\b(const|var)\s+(\w+)[^=]*=\s*$").captures(&masked[..whole.start()])
         {
             match class {
                 None => binding.push((quoted.start(), out.imports.len())),
                 Some(class) => {
-                    out.aliases.insert(
-                        format!("{}.{}", out.defs[class].name, &alias[1]),
-                        path.into(),
-                    );
+                    let key = format!("{}.{}", out.defs[class].name, &alias[2]);
+                    if &alias[1] == "var" {
+                        out.alias_vars.insert(key.clone());
+                    }
+                    out.aliases.insert(key, path.into());
                 }
             }
         }
