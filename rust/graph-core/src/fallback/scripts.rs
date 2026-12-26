@@ -393,6 +393,19 @@ struct ScriptClasses<'a, 'm> {
     projects: &'m HashMap<&'a str, HashMap<String, String>>,
     // Class members by file and qualified name, which hide global names.
     members: &'m HashSet<(&'a str, String)>,
+    // Members that preload a script, by file and qualified name, to its path.
+    aliases: &'m HashMap<(&'a str, String), String>,
+}
+
+// What the leading name of a class name binds to where it is written.
+enum Lead<'p> {
+    // Nothing in scope: a global or inner class.
+    Free,
+    // A member, of the calling class, one enclosing it or one it inherits,
+    // that preloads the script at this path, written in this file.
+    Script(&'p str, &'p str),
+    // Any other member, which may hold any value.
+    Hidden,
 }
 
 impl<'a> ScriptClasses<'a, '_> {
@@ -422,10 +435,10 @@ impl<'a> ScriptClasses<'a, '_> {
     }
 
     // The class a name denotes in a file, seen from the class `scope`: a
-    // script path names that script's class; otherwise, unless a member
-    // hides the name, an inner class of `scope` or of a class enclosing it,
-    // then a class whose script declares `class_name`. A name must denote
-    // exactly one class.
+    // script path names that script's class; otherwise a member that its
+    // leading name finds decides (see `lead`), and else an inner class of
+    // `scope` or of a class enclosing it, then a class whose script declares
+    // `class_name`. A name must denote exactly one class.
     fn class(&self, name: &str, from: &str, scope: &str) -> Option<&'a Symbol> {
         if name.ends_with(".gd") {
             let f = self.files.get(import_path(from, name)?.as_str())?;
@@ -434,10 +447,13 @@ impl<'a> ScriptClasses<'a, '_> {
                 .first()
                 .filter(|s| f.language == "GDScript" && !f.skip && s.kind == "class");
         }
-        if self.hides(name, from, scope) {
-            return None;
+        match self.lead(name, from, scope) {
+            Lead::Free => self.declared(name, from, scope),
+            // An alias names its script's class; an inner class read
+            // through it is not decided.
+            Lead::Script(path, file) if !name.contains('.') => self.class(path, file, ""),
+            Lead::Script(..) | Lead::Hidden => None,
         }
-        self.declared(name, from, scope)
     }
 
     // The class a name that no member hides denotes: an inner class of
@@ -468,19 +484,49 @@ impl<'a> ScriptClasses<'a, '_> {
         }))
     }
 
-    // Whether a member of the class `scope` or of a class enclosing it has
-    // the leading name `A` of `A(.B)*`: it hides every global name that
-    // name starts, as a function's variable does where the line is read.
-    fn hides(&self, name: &str, from: &str, scope: &str) -> bool {
+    // The one reader of the leading name `A` of `A(.B)*` among members: the
+    // first member named `A` of the class `scope`, of a class enclosing it,
+    // then of a class it inherits from, nearest first. A member that
+    // preloads a script names that script; any other hides every global
+    // name `A` starts, as a function's variable does where the line is read.
+    // Parents are named without this check, so the walk never recurses.
+    fn lead(&self, name: &str, from: &'a str, scope: &str) -> Lead<'_> {
         let lead = name.split('.').next().unwrap_or_default();
+        let at = |file: &'a str, class: &str| {
+            let key = (file, format!("{class}.{lead}"));
+            match self.aliases.get(&key) {
+                Some(path) => Some(Lead::Script(path.as_str(), file)),
+                None => self.members.contains(&key).then_some(Lead::Hidden),
+            }
+        };
         let mut outer = Some(scope).filter(|s| !s.is_empty());
         while let Some(prefix) = outer {
-            if self.members.contains(&(from, format!("{prefix}.{lead}"))) {
-                return true;
+            if let Some(found) = at(from, prefix) {
+                return found;
             }
             outer = prefix.rsplit_once('.').map(|p| p.0);
         }
-        false
+        let mut class = self.files.get(from).and_then(|f| {
+            f.symbols
+                .iter()
+                .find(|s| s.kind == "class" && s.qualified_name == scope)
+        });
+        let mut seen = HashSet::new();
+        while let Some(c) = class.filter(|c| seen.insert(c.id.as_str())) {
+            let path = c.file_path.as_str();
+            if let Some(found) = at(path, &c.qualified_name) {
+                return found;
+            }
+            let outer = c.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            class = self
+                .parents
+                .get(&(path, c.qualified_name.as_str()))
+                .and_then(|parent| match parent.ends_with(".gd") {
+                    true => self.class(parent, path, outer),
+                    false => self.declared(parent, path, outer),
+                });
+        }
+        Lead::Free
     }
 
     // A method of a class, inherited from the nearest parent that declares
@@ -526,7 +572,7 @@ impl<'a> ScriptClasses<'a, '_> {
     // project gives none. A class that GDScript code could name the same
     // way, a member the calling class declares or inherits from a parent
     // script, or an alias hides the singleton.
-    fn autoload(&self, name: &str, scan: &Scan, from: &str, scope: &str) -> Option<&'a Symbol> {
+    fn autoload(&self, name: &str, from: &str, scope: &str) -> Option<&'a Symbol> {
         if self.projects.is_empty()
             || name.is_empty()
             || name.contains('.')
@@ -534,36 +580,10 @@ impl<'a> ScriptClasses<'a, '_> {
         {
             return None;
         }
-        if self.hides(name, from, scope) {
+        // A member or alias of the calling class, one enclosing it or one it
+        // inherits hides the name.
+        if !matches!(self.lead(name, from, scope), Lead::Free) {
             return None;
-        }
-        let mut outer = Some(scope).filter(|s| !s.is_empty());
-        while let Some(prefix) = outer {
-            if scan.aliases.contains_key(&format!("{prefix}.{name}")) {
-                return None;
-            }
-            outer = prefix.rsplit_once('.').map(|p| p.0);
-        }
-        // A member the calling class inherits hides the name too.
-        let mut class = self.files.get(from).and_then(|f| {
-            f.symbols
-                .iter()
-                .find(|s| s.kind == "class" && s.qualified_name == scope)
-        });
-        let mut seen = HashSet::new();
-        while let Some(c) = class.filter(|c| seen.insert(c.id.as_str())) {
-            let path = c.file_path.as_str();
-            if self
-                .members
-                .contains(&(path, format!("{}.{name}", c.qualified_name)))
-            {
-                return None;
-            }
-            let outer = c.qualified_name.rsplit_once('.').map_or("", |p| p.0);
-            class = self
-                .parents
-                .get(&(path, c.qualified_name.as_str()))
-                .and_then(|parent| self.class(parent, path, outer));
         }
         let classes = self.index.get(&("GDScript", name.to_owned()));
         if classes.is_some_and(|options| {
@@ -625,6 +645,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let mut gd_named = HashSet::new();
     let mut gd_signals = HashMap::<&str, Vec<&Symbol>>::new();
     let mut gd_members = HashSet::new();
+    let mut gd_aliases = HashMap::new();
     for file in scripts() {
         if file.language == "GDScript" {
             let path = file.path.as_str();
@@ -643,6 +664,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
             for member in &parsed.members {
                 gd_members.insert((path, member.clone()));
+            }
+            for (member, script) in &parsed.aliases {
+                gd_aliases.insert((path, member.clone()), script.clone());
             }
             for s in file.symbols.iter().filter(|s| s.kind == "signal") {
                 gd_signals.entry(s.name.as_str()).or_default().push(s);
@@ -709,6 +733,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         signals: &gd_signals,
         projects: &gd_projects,
         members: &gd_members,
+        aliases: &gd_aliases,
     };
     for file in scripts() {
         let lang = file.language.as_str();
@@ -819,16 +844,27 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 // stem, and binds only to that class or its parents.
                 gd.built(owner, r.binding, &r.also, &scan, &file.path, caller_owner)
                     .and_then(|class| gd.method(class, name))
-            } else if lang == "GDScript"
-                && (r.foreign
-                    || alias.is_none()
-                        && gd.hides(owner, &file.path, caller_owner)
-                        && gd.declared(owner, &file.path, caller_owner).is_some())
-            {
+            } else if lang == "GDScript" && r.foreign {
                 // A node path or a field of another value names no
-                // declaration by the receiver's name, nor does a member, of
-                // no known class, that hides the class its name denotes.
+                // declaration by the receiver's name.
                 None
+            } else if let Some(lead) = (lang == "GDScript" && alias.is_none() && !owner.is_empty())
+                .then(|| gd.lead(owner, &file.path, caller_owner))
+                .filter(|lead| !matches!(lead, Lead::Free))
+            {
+                // A member of the receiver's name decides: an alias, in an
+                // enclosing or parent class, names its script; any other
+                // member hides the class its name denotes, and binds by its
+                // name only where the name denotes no class.
+                match lead {
+                    Lead::Script(..) => gd
+                        .class(owner, &file.path, caller_owner)
+                        .and_then(|class| gd.method(class, name)),
+                    _ if gd.declared(owner, &file.path, caller_owner).is_some() => None,
+                    _ => index.get(&(lang, key(lang, name))).and_then(|options| {
+                        scope.select(options, r, caller_owner, owner, alias, parent)
+                    }),
+                }
             } else {
                 index
                     .get(&(lang, key(lang, name)))
@@ -854,7 +890,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             if alias.is_some() {
                                 return None;
                             }
-                            gd.autoload(owner, &scan, &file.path, caller_owner)
+                            gd.autoload(owner, &file.path, caller_owner)
                         })
                         .and_then(|class| gd.method(class, name))
                     })
@@ -941,7 +977,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let emitter = if let Some(class) = &c.class {
                 gd.built(class, c.binding, &c.also, &scan, &file.path, caller_owner)
             } else if let Some(receiver) = &c.receiver {
-                gd.autoload(receiver, &scan, &file.path, caller_owner)
+                gd.autoload(receiver, &file.path, caller_owner)
             } else {
                 own
             };
@@ -2424,6 +2460,47 @@ func alias():
             [
                 ("Boss.local".to_owned(), "Factory.hurt".to_owned()),
                 ("Boss.alias".to_owned(), "Factory.hurt".to_owned()),
+            ]
+        );
+        // An alias of an enclosing class names its script in an inner class,
+        // also where a global class has the alias's name; a member inherited
+        // from a parent script hides the global class as one declared does.
+        let other = "class_name Other\nstatic func hurt():\n    pass\nfunc ping():\n    pass\n";
+        let base = "class_name Base\nvar Factory = null\n";
+        let boss = r#"class_name Boss
+extends Base
+const Factory = preload("res://other.gd")
+func inherited_hidden():
+    Factory.new().ping()
+class Inner:
+    func go(f: Factory):
+        Factory.hurt()
+        Factory.new().ping()
+        f.ping()
+"#;
+        let kid = r#"class_name Kid
+extends Base
+func run():
+    Factory.new().hurt()
+    Factory.hurt()
+    var h: Factory
+    h.hurt()
+"#;
+        let sources = [
+            ("boss.gd", boss),
+            ("kid.gd", kid),
+            ("base.gd", base),
+            ("factory.gd", factory),
+            ("other.gd", other),
+        ];
+        let go = |to: &str| ("Boss.Inner.go".to_owned(), to.to_owned());
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                ("Boss.inherited_hidden".to_owned(), "Other.ping".to_owned()),
+                go("Other.hurt"),
+                go("Other.ping"),
+                go("Other.ping"),
             ]
         );
     }
