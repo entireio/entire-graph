@@ -279,11 +279,12 @@ The interactive query family (`query`, `def`, `explain`, `neighbors`, and
 `impact`) reads the working tree by default. The installed agent guide explicitly
 uses `--head` to query the committed tree. Drop that flag when uncommitted
 edits affect the answer. Bulk streams
-(`snapshot`, `symbols`, `edges`) and ref-based analysis (`diff`, `commit`)
-default to committed state.
+(`snapshot`, `symbols`, `edges`) and ref-based analysis (`diff`, `commit`,
+`checkpoint`, `risk`) default to committed state.
 
-Range commands (`diff`, its alias `analyze`, `commit`, and `checkpoint`) require
-`--repo` to name the checkout root, including the root of a linked worktree.
+Range commands (`diff`, its alias `analyze`, `commit`, `checkpoint`,
+`relation-diff`, and `risk`) require `--repo` to name the checkout root,
+including the root of a linked worktree.
 They reject subdirectories rather than silently analyzing the entire checkout.
 To narrow a diff, use root-relative path filters, for example
 `entire graph diff --repo /path/to/checkout --base main --head HEAD -- src/`.
