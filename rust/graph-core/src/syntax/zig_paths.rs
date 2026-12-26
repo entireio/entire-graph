@@ -56,6 +56,8 @@ pub(crate) struct Facts {
     /// The scope (block, container or file) of every `const` declaration,
     /// by name, with the declaration's first byte.
     pub(crate) constants: HashMap<String, Vec<(usize, Range<usize>)>>,
+    /// The block, container or file holding each `usingnamespace`.
+    pub(crate) usings: Vec<Range<usize>>,
     /// Every test declaration, also those inside a container.
     pub(crate) tests: Vec<Range<usize>>,
     /// The types each function declaration's signature names, by the bytes
@@ -98,30 +100,41 @@ fn text(n: Node, src: &[u8]) -> String {
 
 /// The path a name, field access or `@import`/`@This` expression spells.
 fn path(n: Node, src: &[u8]) -> Option<Path> {
-    match n.ty() {
-        b"identifier" => Some(Path {
-            root: Root::Name(text(n, src)),
-            members: vec![],
-            at: n.start(),
-        }),
-        b"field_expression" => {
-            let mut path = path(n.field(b"object")?, src)?;
-            let member = n.field(b"member")?;
-            if member.ty() != b"identifier" {
-                return None;
-            }
-            path.members.push(text(member, src));
-            Some(path)
+    spell(n, src).ok()
+}
+
+/// Like `path`, with `Err(true)` for a chain of more than `LIMIT` members,
+/// which spells no path, and `Err(false)` for any other expression.
+fn spell(n: Node, src: &[u8]) -> Result<Path, bool> {
+    // Walk from the outermost member down to the root, without recursion.
+    let mut members = vec![];
+    let mut n = n;
+    while n.ty() == b"field_expression" {
+        if members.len() >= LIMIT as usize {
+            return Err(true);
         }
+        let member = n.field(b"member").ok_or(false)?;
+        if member.ty() != b"identifier" {
+            return Err(false);
+        }
+        members.push(text(member, src));
+        n = n.field(b"object").ok_or(false)?;
+    }
+    members.reverse();
+    let root = match n.ty() {
+        b"identifier" => Root::Name(text(n, src)),
         b"builtin_function" => {
             let kids = n.children();
-            let name = kids.iter().find(|c| c.ty() == b"builtin_identifier")?;
+            let name = kids
+                .iter()
+                .find(|c| c.ty() == b"builtin_identifier")
+                .ok_or(false)?;
             let args: Vec<_> = kids
                 .iter()
                 .find(|c| c.ty() == b"arguments")
                 .map(|a| a.children())
                 .unwrap_or_default();
-            let root = match (name.text(src), args.as_slice()) {
+            match (name.text(src), args.as_slice()) {
                 (b"@This", []) => Root::This,
                 (b"@import", [arg]) if arg.ty() == b"string" => Root::Import(
                     arg.children()
@@ -130,33 +143,41 @@ fn path(n: Node, src: &[u8]) -> Option<Path> {
                         .map(|c| text(c, src))
                         .unwrap_or_default(),
                 ),
-                _ => return None,
-            };
-            Some(Path {
-                root,
-                members: vec![],
-                at: n.start(),
-            })
+                _ => return Err(false),
+            }
         }
-        _ => None,
-    }
+        _ => return Err(false),
+    };
+    Ok(Path {
+        root,
+        members,
+        at: n.start(),
+    })
 }
 
 /// The outermost paths in a type expression, such as `std.mem.Allocator`
-/// and `Inner` in `?*const std.ArrayList(Inner)`.
+/// and `Inner` in `?*const std.ArrayList(Inner)`. A chain of more than
+/// `LIMIT` members names no type, nor does anything inside it.
 fn type_paths(n: Node, src: &[u8], returned: bool, out: &mut Vec<TypeUse>) {
-    let mut stack = vec![n];
-    while let Some(n) = stack.pop() {
+    let mut stack = vec![(n, 0u32)];
+    while let Some((n, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
+        }
         if matches!(
             n.ty(),
             b"identifier" | b"field_expression" | b"builtin_function"
         ) {
-            if let Some(path) = path(n, src) {
-                out.push(TypeUse { path, returned });
-                continue;
+            match spell(n, src) {
+                Ok(path) => {
+                    out.push(TypeUse { path, returned });
+                    continue;
+                }
+                Err(true) => continue,
+                Err(false) => {}
             }
         }
-        stack.extend(n.children().into_iter().rev());
+        stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1)));
     }
 }
 
@@ -166,9 +187,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
     let tree = parser.parse(src)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut facts = Facts::default();
-    let mut stack = vec![(root, 0..src.len(), 0usize)];
+    let mut stack = vec![(root, 0..src.len(), 0u32)];
     while let Some((n, scope, depth)) = stack.pop() {
-        if depth > 256 {
+        if depth >= LIMIT {
             continue;
         }
         match n.ty() {
@@ -208,6 +229,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                 }
             }
             b"test_declaration" => facts.tests.push(n.start()..n.end()),
+            b"using_namespace_declaration" => facts.usings.push(scope.clone()),
             b"function_declaration" => {
                 let mut uses = vec![];
                 if let Some(params) = n.children().into_iter().find(|c| c.ty() == b"parameters") {
@@ -272,6 +294,7 @@ pub fn run(a: std.mem.Allocator, b: ?*Inner) A.Inner {
 }
 const A = struct {
     test "t" { const T = struct {}; _ = T; }
+    pub usingnamespace @import("more.zig");
 };
 "#;
         let facts = read(src.as_bytes()).unwrap();
@@ -338,6 +361,35 @@ const A = struct {
             ]
         );
         let test = src.find("test \"t\"").unwrap();
-        assert_eq!(facts.tests, [test..src.find("}\n};").unwrap() + 1]);
+        let close = src.find("; }\n").unwrap() + 3;
+        assert_eq!(facts.tests, [test..close]);
+        // A's body holds the `usingnamespace`.
+        let body = src.find("struct {\n    test").unwrap();
+        assert_eq!(facts.usings, [body..src.len() - 2]);
+    }
+
+    #[test]
+    fn a_chain_past_the_walk_limit_spells_no_path() {
+        // One chain to a source, so each parse stays well inside its time
+        // budget.
+        let limit = LIMIT as usize;
+        for (members, spelled) in [(limit, true), (limit + 1, false), (100_000, false)] {
+            let chain = format!("a{}", ".b".repeat(members));
+            let read = |src: String| read(src.as_bytes()).unwrap();
+            let facts = read(format!("const c = {chain};\n"));
+            let alias = facts.aliases.iter().find(|a| a.name == "c");
+            assert_eq!(alias.is_some(), spelled, "{members}");
+            if let Some(alias) = alias {
+                assert_eq!(alias.value.members.len(), members);
+            }
+            let facts = read(format!("fn f() void {{ _ = {chain}(); }}\n"));
+            let call = facts.calls.values().next().unwrap();
+            assert_eq!(call.is_some(), spelled, "{members}");
+            let facts = read(format!("fn f(x: {chain}) void {{ _ = x; }}\n"));
+            let [(_, uses)] = facts.signatures.as_slice() else {
+                panic!("{members}")
+            };
+            assert_eq!(uses.len(), usize::from(spelled), "{members}");
+        }
     }
 }

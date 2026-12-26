@@ -525,11 +525,11 @@ impl Calls<'_> {
                 Some(_) => false,
             },
         );
-        for (to, at) in zig_paths::targets(from, zig) {
+        for (to, offsets) in zig_paths::targets(from, zig) {
             let mut r = self.zig_relation(from, to);
             self.call_site(&mut r, from, &to.name);
             if let Some(output) = self.sites {
-                output.token(&r, &to.name, offset + at);
+                output.record_offsets(&r, &to.name, offset, offsets);
             }
             emit(r);
         }

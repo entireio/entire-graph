@@ -531,10 +531,12 @@ declaration in the innermost scope that encloses the use and declares that
 name, then outwards to the file level. Two structs that each declare a nested
 `Inner` therefore keep their `Inner.init` calls and type relations apart. A
 same-file type declared only in a scope that does not enclose the use is out
-of scope there and gets no edge. Where scopes cannot tell candidates apart
-(the file declares the name once, or in equally deep scopes such as two
-sibling blocks of one function), and for a name the file does not declare,
-the general lookup decides as before.
+of scope there and gets no edge. A call `T.m()` through a type that two
+sibling blocks of one function each declare binds to the `m` of the block
+that encloses the call. Where scopes cannot tell candidates apart (the file
+declares the name once, or a signature names a type that equally deep scopes
+declare), and for a name the file does not declare, the general lookup
+decides as before.
 
 A call or a signature type through a path binds only to what the path names,
 read from the syntax tree, in every profile that resolves it:
@@ -549,13 +551,16 @@ read from the syntax tree, in every profile that resolves it:
   `const mem = std.mem;` is `std.mem.eql()`, and `@This()` is the container
   that encloses it, or the file at file level.
 
-A path rooted in `@import("std")`, `@import("builtin")` or `@import("root")`
+A path rooted in `@import("std")` or `@import("builtin")`
 names nothing in the repository and gives no edge,
 so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never bind to a
 local `eql`, `init` or `ArenaAllocator`, and a parameter of type
 `std.mem.Allocator` never to a local `Allocator`. A member no container or
-file declares gives no edge either. A module imported by a name the build
-declares (`@import("mylib")`) may be in the repository, so a path from it,
+file declares gives no edge either, unless that container or file has a
+`usingnamespace`, which may bring the name in: then the general rules decide.
+A module imported by a name the build declares (`@import("mylib")`, or
+`@import("root")`, the build's root source file) may be in the repository, so
+a path from it,
 like a path through a field or variable a container declares, keeps the
 general rules. A bare call such as `eql(...)` still binds
 to the local `eql`, and a call through a value (a variable, parameter or

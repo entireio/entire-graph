@@ -40,21 +40,26 @@ fn join(from: &str, spec: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-/// The callables among `found`, each with the first byte offset that calls
-/// it, once each, in order, without `from` itself.
+/// The callables among `found`, once each in the order of their first
+/// call, each with every byte offset that calls it, without `from` itself.
 pub(super) fn targets<'s>(
     from: Option<&Symbol>,
     found: Vec<(&'s Symbol, usize)>,
-) -> Vec<(&'s Symbol, usize)> {
-    let mut seen = HashSet::new();
-    found
-        .into_iter()
-        .filter(|(to, _)| {
-            matches!(to.kind.as_str(), "function" | "method")
-                && from.is_none_or(|s| s.id != to.id)
-                && seen.insert(to.id.as_str())
-        })
-        .collect()
+) -> Vec<(&'s Symbol, Vec<usize>)> {
+    let mut out: Vec<(&'s Symbol, Vec<usize>)> = vec![];
+    let mut seen = HashMap::new();
+    for (to, at) in found {
+        if !matches!(to.kind.as_str(), "function" | "method") || from.is_some_and(|s| s.id == to.id)
+        {
+            continue;
+        }
+        let i = *seen.entry(to.id.as_str()).or_insert_with(|| {
+            out.push((to, vec![]));
+            out.len() - 1
+        });
+        out[i].1.push(at);
+    }
+    out
 }
 
 pub(super) struct Paths<'a, 's> {
@@ -72,15 +77,27 @@ impl<'s> Paths<'_, 's> {
     }
 
     /// What a call through `path` in `file` names: like `named`, except
-    /// that `T.m()` through a same-file container `T` is a `Member`.
+    /// that `T.m()` through a same-file container `T` is a `Member`. The
+    /// receiver pass tells types apart only by the declaration enclosing
+    /// them, so where another `T` shares that declaration, as in sibling
+    /// blocks of one function, the path decides by its block.
     pub(super) fn call(&self, file: &'s File, path: &Path) -> Named<'s> {
         if let (Root::Name(name), [_]) = (&path.root, path.members.as_slice()) {
             let aliased = self
                 .types
                 .zig(&file.path)
                 .is_some_and(|f| f.alias(name, path.at).is_some());
-            if !aliased && matches!(self.container(file, name, path.at), Some(Some(_))) {
-                return Named::Member;
+            if let (false, Some(Some(ty))) = (aliased, self.container(file, name, path.at)) {
+                let owner = self.types.zig_owner(ty);
+                let shared = self.all.get(name.as_str()).into_iter().flatten().any(|s| {
+                    s.id != ty.id
+                        && is_type(s)
+                        && s.file_path == file.path
+                        && self.types.zig_owner(s) == owner
+                });
+                if !shared {
+                    return Named::Member;
+                }
             }
         }
         self.named(file, path)
@@ -99,16 +116,15 @@ impl<'s> Paths<'_, 's> {
             return Named::Nothing;
         }
         match root {
-            // A file path names that file; `std`, `builtin` and `root` are
-            // the compiler's. Any other name is a module the build declares,
-            // which may be in the repository: the general rules decide.
+            // A file path names that file; `std` and `builtin` are the
+            // compiler's. Any other name, `root` (the build's root source
+            // file) among them, is a module the build declares, which may be
+            // in the repository: the general rules decide.
             Root::Import(spec) if spec.ends_with(".zig") => match join(&file.path, spec) {
                 Some(target) => self.inside(&target, None, members, depth),
                 None => Named::Nothing,
             },
-            Root::Import(spec) if matches!(spec.as_str(), "std" | "builtin" | "root") => {
-                Named::Nothing
-            }
+            Root::Import(spec) if matches!(spec.as_str(), "std" | "builtin") => Named::Nothing,
             Root::Import(_) => Named::Value,
             Root::This => {
                 let container = file
@@ -217,27 +233,32 @@ impl<'s> Paths<'_, 's> {
                     let Some((file, facts)) = self.types.zig_file(path) else {
                         return Named::Nothing;
                     };
+                    // Whether the scope `scope` is the body of `owner`.
+                    let directly = |scope: &std::ops::Range<usize>| match owner {
+                        Some(o) => file
+                            .symbols
+                            .iter()
+                            .filter(|s| {
+                                (is_type(s)
+                                    || matches!(s.kind.as_str(), "function" | "method" | "test"))
+                                    && s.source_start_byte <= scope.start
+                                    && scope.end <= s.source_end_byte
+                            })
+                            .min_by_key(|s| s.source_end_byte - s.source_start_byte)
+                            .is_some_and(|s| s.id == o.id),
+                        None => scope.start == 0,
+                    };
                     // The alias must be declared directly in `owner`.
-                    let Some(alias) = facts.aliases.iter().find(|a| {
-                        a.name == *name
-                            && match owner {
-                                Some(o) => file
-                                    .symbols
-                                    .iter()
-                                    .filter(|s| {
-                                        (is_type(s)
-                                            || matches!(
-                                                s.kind.as_str(),
-                                                "function" | "method" | "test"
-                                            ))
-                                            && s.source_start_byte <= a.scope.start
-                                            && a.scope.end <= s.source_end_byte
-                                    })
-                                    .min_by_key(|s| s.source_end_byte - s.source_start_byte)
-                                    .is_some_and(|s| s.id == o.id),
-                                None => a.scope.start == 0,
-                            }
-                    }) else {
+                    let Some(alias) = facts
+                        .aliases
+                        .iter()
+                        .find(|a| a.name == *name && directly(&a.scope))
+                    else {
+                        // `usingnamespace` there may bring the name in: the
+                        // general rules decide.
+                        if facts.usings.iter().any(directly) {
+                            return Named::Value;
+                        }
                         return Named::Nothing;
                     };
                     let mut rest = alias.value.members.clone();

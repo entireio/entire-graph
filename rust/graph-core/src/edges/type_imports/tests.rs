@@ -3733,6 +3733,19 @@ fn blocks(x: bool) void { // blocks
         T.q();
     }
 }
+fn twins(x: bool) void { // twins
+    if (x) {
+        const T = struct {
+            fn p() void {} // twins.first.p
+        };
+        T.p();
+    } else {
+        const T = struct {
+            fn p() void {} // twins.second.p
+        };
+        T.p();
+    }
+}
 const Solo = struct {
     fn init() Solo { return .{}; } // Solo.init
 };
@@ -3839,12 +3852,19 @@ fn outside() void { // outside
     assert_eq!(of("other.Box.init"), sorted(typed("other.Box").to_vec()));
     assert_eq!(of("first"), [call("type_inferred", "first.S.a")]);
     assert_eq!(of("second"), [call("type_inferred", "second.S.b")]);
-    // Sibling blocks are equally deep: the general lookup decides, and each
-    // call still reaches its own block's method.
+    // Sibling blocks of one function each declare their own T: each call
+    // reaches its own block's method, also when both have the same name.
     let mut blocks: Vec<_> = of("blocks").into_iter().map(|(_, _, to)| to).collect();
     blocks.sort_unstable();
     blocks.dedup();
     assert_eq!(blocks, [line("blocks.T.p"), line("blocks.T.q")]);
+    assert_eq!(
+        of("twins"),
+        [
+            call("exact", "twins.first.p"),
+            call("exact", "twins.second.p")
+        ]
+    );
     // The only same-file declaration keeps the general lookup, with its
     // same-file qualified method edge.
     let solo = of("solo");
@@ -3920,6 +3940,12 @@ const mylib = @import("mylib");
 fn package() u8 { // package
     return mylib.parse();
 }
+const root = @import("root");
+const more = @import("more.zig");
+fn reexported() u8 { // reexported
+    _ = more.extra();
+    return root.handler();
+}
 "#;
     let util = r#"pub const Box = @import("box.zig");
 pub fn eql(a: u8, b: u8) bool { // util.eql
@@ -3932,12 +3958,18 @@ test "eql" {
     let parse = "pub fn parse() u8 { // mylib.parse\n    return 3;\n}\n";
     let boxed = "pub fn open() u8 { // box.open\n    return 0;\n}\n";
     let sub = "pub fn run() u8 { // sub.run\n    return 2;\n}\n";
+    let more = "pub usingnamespace @import(\"extra.zig\");\n";
+    let extra = "pub fn extra() u8 { // extra.extra\n    return 4;\n}\n";
+    let handler = "pub fn handler() u8 { // handler\n    return 5;\n}\n";
     let files = [
         ("main.zig", main),
         ("util.zig", util),
         ("box.zig", boxed),
         ("lib/sub.zig", sub),
         ("mylib/root.zig", parse),
+        ("more.zig", more),
+        ("extra.zig", extra),
+        ("app/root.zig", handler),
     ];
     // The file and line holding the marker comment `// <mark>`.
     let mark = |mark: &str| {
@@ -4022,6 +4054,15 @@ test "eql" {
         // A module the build declares may be in the repository: the general
         // rules decide, as for any other name.
         assert_eq!(of("package"), [call("name_only", "mylib.parse")]);
+        // `@import("root")` is the build's root source file, and a member a
+        // file brings in through `usingnamespace` may be there: the general
+        // rules decide both.
+        let reexported: Vec<_> = of("reexported").into_iter().map(|(_, _, to)| to).collect();
+        assert_eq!(
+            reexported,
+            [mark("handler"), mark("extra.extra")],
+            "{reexported:?}"
+        );
         // `@This()` in a container is that container.
         let again = of("A.again");
         assert!(again.contains(&call("exact", "A.make")), "{again:?}");
@@ -4093,4 +4134,78 @@ fn run() void { // run
             .all(|&call| call == (line("run"), line("Inner.init"))),
         "{calls:?}"
     );
+}
+
+// A Zig file with a very long member chain, or very deeply nested
+// containers, indexes without exhausting the stack. The paths are read with
+// loops and bounded walks, so a chain past the walk limit names nothing, and
+// the calls in the other files still resolve. The nesting is indexed once:
+// walking it is slow in every profile.
+#[test]
+fn zig_deep_paths_and_nesting_index_without_a_crash() {
+    // One chain to a file, so each parse stays well inside its time budget;
+    // the calls that must still resolve are in a file of their own.
+    let chain = format!("a{}", ".b".repeat(100_000));
+    let call = format!("fn chained() void {{ _ = {chain}(); }}\n");
+    let alias = format!("const deep = {chain};\n");
+    let param = format!("fn take(x: {chain}) void {{ _ = x; }}\n");
+    let ok = "const Inner = struct {\n    fn init() void {}\n};\nfn run() void { Inner.init(); }\n"
+        .to_string();
+    let nested = format!(
+        "{}fn init() void {{}}\nfn go() void {{ S.init(); }}\n{}fn top() void {{}}\nfn call() void {{ top(); }}\n",
+        "const S = struct {\n".repeat(10_000),
+        "};\n".repeat(10_000)
+    );
+    for full in [true, false] {
+        let mut inv = Inventory {
+            full,
+            ..Default::default()
+        };
+        let mut files = vec![
+            ("call.zig", &call),
+            ("alias.zig", &alias),
+            ("param.zig", &param),
+            ("ok.zig", &ok),
+        ];
+        if full {
+            files.push(("nested.zig", &nested));
+        }
+        for (path, source) in files {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "Zig".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        if full {
+            signature::resolve(&inv, &mut |r| edges.push(r));
+        }
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .filter_map(|r| Some((*symbols.get(&r.from_id)?, *symbols.get(&r.to_id)?)))
+            .collect();
+        // The receiver call binds only in the full profile, as before.
+        let expected: &[_] = if full {
+            &[("call", "top"), ("run", "Inner.init")]
+        } else {
+            &[]
+        };
+        // The caller deduplicates relations, so compare distinct pairs.
+        let mut found = calls.clone();
+        found.sort_unstable();
+        found.dedup();
+        assert_eq!(found, expected, "full={full} {:?}", inv.failures);
+    }
 }

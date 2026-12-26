@@ -1005,6 +1005,11 @@ impl<'a> Index<'a> {
         !self.owners.contains_key(ty.id.as_str())
     }
 
+    // The declaration span that encloses a Zig type, `None` at file level.
+    pub(super) fn zig_owner(&self, ty: &Symbol) -> Option<&std::ops::Range<usize>> {
+        self.owners.get(ty.id.as_str())
+    }
+
     // Whether a Zig type is in scope at byte `at` of its file.
     pub(super) fn zig_visible(&self, ty: &Symbol, at: usize) -> bool {
         self.owners
