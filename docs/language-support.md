@@ -254,6 +254,8 @@ declare (such as a derived `default()`), a crate that two packages of the
 repository are named, a prelude name, a name declared twice (as under
 `#[cfg]`), a name two glob imports may supply and one a glob the module
 cannot follow may supply. `extern crate a as b;` makes `b::` a path into `a`.
+A method a `Box`, `Rc`, `Arc` or `Pin` answers itself, such as `clone` on a
+function returning `Arc<Self>`, is Unknown in the chained form.
 A bare macro name, or one through `crate::`, counts as the repository's
 `macro_rules!` macro only when the invoking crate defines one of that name. `Self` in a trait or in a
 function item nested in a body names nothing. A call inside a nested function
