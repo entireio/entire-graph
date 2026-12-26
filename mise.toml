@@ -19,6 +19,19 @@ depends = ["build:rust"]
 env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./..."
 
+# Builds the engine four times as a release from copies of the working tree,
+# each with one more identity revision raised, through scripts/release.sh and
+# stamped as the release workflow stamps, and checks on one cache directory
+# that a bump discards only what it covers. Not part of check: it takes tens
+# of minutes. The release scoping workflow runs it on changes to what it
+# covers. It reads the workflows with PyYAML (ENTIRE_GRAPH_RELEASE_SCOPING_PYTHON
+# names an interpreter that has it); ENTIRE_GRAPH_RELEASE_SCOPING_DIR keeps
+# the builds.
+[tasks."test:release-scoping"]
+description = "Prove with real release builds that a revision bump discards only the caches it covers"
+env = { ENTIRE_GRAPH_RELEASE_SCOPING = "1" }
+run = "go test -count=1 -v -timeout 120m ./tools/releasescoping"
+
 [tasks."test:focus"]
 description = "Check exact Go test names in one package and retain a local log"
 depends = ["build:rust"]

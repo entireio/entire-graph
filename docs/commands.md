@@ -77,7 +77,7 @@ above a Markdown heading of the same name.
 | `setup` | Writes `.entire/agent-guide.md` and managed blocks in `AGENTS.md`/`CLAUDE.md`. Registers a Claude Code `SubagentStart` hook by default and offers an optional status line. See [agent activation](agents.md). |
 | `agent-guide` | Prints the operating guide `setup` installs, for inspection or piping elsewhere. |
 | `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). `--strict` exits 4 on any structural failure, after caching the partial graph. |
-| `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON. Feature-detect with this before relying on a relation family. |
+| `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON, plus `identity_revisions`: the core identity revision and each language's own, from which `identity_revision` is derived. Feature-detect with this before relying on a relation family. |
 
 ## Inspect
 

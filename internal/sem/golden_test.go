@@ -785,8 +785,8 @@ func goldenSnapshotRecords(t *testing.T, snapshot string, live bool) string {
 	if !ok || json.Unmarshal([]byte(header), &meta) != nil || meta.Revision == "" {
 		t.Fatal("missing snapshot identity revision")
 	}
-	if live && meta.Revision != IdentityRevision {
-		t.Fatalf("snapshot identity %q, want %q", meta.Revision, IdentityRevision)
+	if live && meta.Revision != IdentityRevision() {
+		t.Fatalf("snapshot identity %q, want %q", meta.Revision, IdentityRevision())
 	}
 	value, err := json.Marshal(meta.Revision)
 	if err != nil {
