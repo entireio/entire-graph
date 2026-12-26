@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "4dc81dbf0282",
+  "strategy": "manual-commit",
+  "branch": "codex/3408-codex-stats",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/operations.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/4d/c81dbf0282/0/metadata.json",
+      "transcript": "/4d/c81dbf0282/0/full.jsonl",
+      "compact_transcript": "/4d/c81dbf0282/0/transcript.jsonl",
+      "content_hash": "/4d/c81dbf0282/0/content_hash.txt",
+      "prompt": "/4d/c81dbf0282/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 6,
+    "cache_creation_tokens": 3973,
+    "cache_read_tokens": 1024593,
+    "output_tokens": 2085,
+    "api_call_count": 3
+  },
+  "redaction": {
+    "replacements": 16,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 16,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "46aaba87e6562bfbba8b877869b0cd973c4f7a31"
+  ]
+}
