@@ -721,6 +721,8 @@ pub(super) fn eval_go_string(
     eval_go_string_depth(node, src, locals, pkg_consts, 0)
 }
 
+const MAX_GO_STRING_BYTES: usize = 2048;
+
 fn eval_go_string_depth(
     node: Node,
     src: &str,
@@ -734,7 +736,9 @@ fn eval_go_string_depth(
     let text = |n: Node| &src[n.start()..n.end()];
     let node = unparen(node);
     match node.ty() {
-        b"interpreted_string_literal" | b"raw_string_literal" => unquote_go_string(text(node)),
+        b"interpreted_string_literal" | b"raw_string_literal" => {
+            unquote_go_string(text(node)).filter(|s| s.len() <= MAX_GO_STRING_BYTES)
+        }
         b"binary_expression" => {
             let op = node.field(b"operator")?;
             if text(op) != "+" {
@@ -745,6 +749,9 @@ fn eval_go_string_depth(
             };
             let mut l = eval_go_string_depth(left, src, locals, pkg_consts, depth + 1)?;
             let r = eval_go_string_depth(right, src, locals, pkg_consts, depth + 1)?;
+            if l.len().saturating_add(r.len()) > MAX_GO_STRING_BYTES {
+                return None;
+            }
             l.push_str(&r);
             Some(l)
         }
@@ -1045,7 +1052,9 @@ impl<'a> StripHelpers<'a> {
         let text = |n: Node| &src[n.start()..n.end()];
         let fun = unparen(call.field(b"function")?);
         match fun.ty() {
-            b"identifier" => self.fn_params.get(text(fun)).map(Vec::as_slice),
+            b"identifier" => (!is_local(text(fun)))
+                .then(|| self.fn_params.get(text(fun)).map(Vec::as_slice))
+                .flatten(),
             b"selector_expression" => {
                 let (Some(recv), Some(sel)) = (fun.field(b"operand"), fun.field(b"field")) else {
                     return None;
@@ -2825,5 +2834,124 @@ func reg() {
         ] {
             assert!(ids.contains(&want), "missing {want} in {ids:?}");
         }
+    }
+
+    #[test]
+    fn local_closure_shadows_pkg_strip_helper() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import "net/http"
+func wrap(h http.Handler) http.Handler {
+	return http.StripPrefix("/api", h)
+}
+func okH(w http.ResponseWriter, r *http.Request) {}
+func setup() {
+	wrap := func(h http.Handler) http.Handler { return h }
+	m := http.NewServeMux()
+	m.HandleFunc("/ok", okH)
+	http.ListenAndServe(":80", wrap(m))
+}
+"#
+            .to_owned(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert!(
+            ids.contains(&"external:route:/ok"),
+            "missing /ok in {ids:?}"
+        );
+    }
+
+    #[test]
+    fn pkg_const_concat_cap_prevents_blowup() {
+        let mut src = String::from(
+            "package p\nimport \"github.com/go-chi/chi/v5\"\nconst ok = \"/ok\"\nconst a0 = \"/xxxxxxx\"\n",
+        );
+        for i in 1..=40 {
+            src.push_str(&format!("const a{i} = a{} + a{}\n", i - 1, i - 1));
+        }
+        src.push_str("func h() {}\nfunc reg() {\n\tr := chi.NewRouter()\n\tr.Get(ok, h)\n\tr.Get(a40, h)\n}\n");
+        let (_, rows) = resolve_source(src);
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/ok"]);
+    }
+
+    #[test]
+    fn embedded_router_receiver_keeps_route() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import "github.com/gin-gonic/gin"
+type Router struct { *gin.Engine }
+func h() {}
+func (r *Router) register() {
+	r.GET("/x", h)
+}
+"#
+            .to_owned(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/x"]);
+    }
+
+    #[test]
+    fn qualified_non_root_param_shadows_pkg_router() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import "github.com/gin-gonic/gin"
+var router = gin.Default()
+func h() {}
+func reg(router *gin.RouterGroup) {
+	router.GET("/users", h)
+	g := router.Group("/sub")
+	g.GET("/items", h)
+}
+"#
+            .to_owned(),
+        );
+        assert!(rows.is_empty(), "expected no routes, got {rows:?}");
+    }
+
+    #[test]
+    fn var_spec_non_router_shadows_and_alias_keeps_mount() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import (
+	"github.com/gin-gonic/gin"
+	"github.com/go-chi/chi/v5"
+	"example.com/other"
+)
+var r = gin.Default()
+func setup() any { return nil }
+func h() {}
+func reg() {
+	var r = setup()
+	r.GET("/bad1", h)
+	var r2 *other.T
+	r2.GET("/bad2", h)
+	{
+		var r *other.T
+		r.GET("/bad3", h)
+	}
+	root := chi.NewRouter()
+	api := chi.NewRouter()
+	api.Get("/ok", h)
+	var alias = api
+	root.Mount("/v1", alias)
+	alias.Get("/mounted", h)
+}
+"#
+            .to_owned(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        for bad in [
+            "external:route:/bad1",
+            "external:route:/bad2",
+            "external:route:/bad3",
+        ] {
+            assert!(!ids.contains(&bad), "unexpected {bad} in {ids:?}");
+        }
+        assert!(
+            ids.contains(&"external:route:/v1/mounted"),
+            "missing /v1/mounted in {ids:?}"
+        );
     }
 }
