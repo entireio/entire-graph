@@ -1,0 +1,8 @@
+<task-notification>
+<task-id>b15zdxusn</task-id>
+<tool-use-id>toolu_01VEcN4Es48Y4MM2gUv7L2Wi</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/cf9f9ac8-8523-458c-a547-9e9a6aea784b/tasks/b15zdxusn.output</output-file>
+<status>killed</status>
+<summary>Background command "Run mutation check through the lock" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped. The user can raise the longest `timeout` allowed with BASH_MAX_TIMEOUT_MS in Claude Code's environment or settings; exporting it in a shell command has no effect.</note>
+</task-notification>
