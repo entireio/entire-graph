@@ -401,6 +401,25 @@ func TestRestampProviderRecordsIdentityRevision(t *testing.T) {
 	}
 }
 
+func TestRestampProviderRecordsRepoRoot(t *testing.T) {
+	stored := []byte("{\"repo_root\":\"/src/a\",\"tree\":\"t\"}\n{\"kind\":\"symbol\",\"repo_root\":\"/src/a\"}\n")
+	original := append([]byte(nil), stored...)
+	got, ok := restampProviderRecordsRepoRoot(stored, "/src/a", "/src/b")
+	if !ok {
+		t.Fatal("restamp refused a header holding the recorded root once")
+	}
+	want := "{\"repo_root\":\"/src/b\",\"tree\":\"t\"}\n{\"kind\":\"symbol\",\"repo_root\":\"/src/a\"}\n"
+	if string(got) != want {
+		t.Fatalf("restamped %q, want %q", got, want)
+	}
+	if string(stored) != string(original) {
+		t.Fatal("restamp modified the stored stream")
+	}
+	if _, ok := restampProviderRecordsRepoRoot([]byte("{\"repo_root\":\"/src/a\"}"), "/src/a", "/src/b"); ok {
+		t.Fatal("a stream without a header line was restamped")
+	}
+}
+
 // missingTestTree is a well-formed tree id no test repository holds, so
 // listing it fails.
 var missingTestTree = strings.Repeat("ab", 20)

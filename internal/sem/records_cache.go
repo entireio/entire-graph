@@ -413,6 +413,9 @@ const PortableRepoRootFeature = "portable_repo_root"
 // same literal way restampProviderRecordsRepoRoot rewrites repo_root. A header
 // that recorded no revision holds none to restamp and replays as stored; a
 // header line without exactly one field holding the recorded one is a miss.
+//
+// The result grows by append rather than from a capacity summed from input
+// lengths: code scanning flags a length sum used as an allocation size.
 func restampProviderRecordsIdentityRevision(records []byte, from, to string) ([]byte, bool) {
 	if from == "" || from == to {
 		return records, true
@@ -433,9 +436,7 @@ func restampProviderRecordsIdentityRevision(records []byte, from, to string) ([]
 		return nil, false
 	}
 	header := bytes.Replace(records[:end], oldField, newField, 1)
-	restamped := make([]byte, 0, len(header)+len(records)-end)
-	restamped = append(restamped, header...)
-	return append(restamped, records[end:]...), true
+	return append(append([]byte(nil), header...), records[end:]...), true
 }
 
 // restampProviderRecordsRepoRoot rewrites the header line's repo_root from the
@@ -448,6 +449,9 @@ func restampProviderRecordsIdentityRevision(records []byte, from, to string) ([]
 // escaping). Anything short of exactly one match in that line is a miss rather
 // than a guess, which also covers a root whose encoding the terminal-safety
 // wrapper altered.
+//
+// The result grows by append rather than from a capacity summed from input
+// lengths: code scanning flags a length sum used as an allocation size.
 func restampProviderRecordsRepoRoot(records []byte, from, to string) ([]byte, bool) {
 	if from == to {
 		return records, true
@@ -469,9 +473,7 @@ func restampProviderRecordsRepoRoot(records []byte, from, to string) ([]byte, bo
 		return nil, false
 	}
 	header := bytes.Replace(records[:end], oldField, newField, 1)
-	restamped := make([]byte, 0, len(header)+len(records)-end)
-	restamped = append(restamped, header...)
-	return append(restamped, records[end:]...), true
+	return append(append([]byte(nil), header...), records[end:]...), true
 }
 
 func providerRecordsRepoRootField(root string) []byte {
