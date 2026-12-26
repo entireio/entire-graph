@@ -515,15 +515,20 @@ jobs:
   #     `go test -timeout 30m ./...`. On Linux and macOS a hung test is reported
   #     by the test binary itself, with its goroutine dump, after 30 minutes; the
   #     job timeout of 35 leaves room for setup and the packages that ran first.
-  #   - A Windows shard job takes about five and a half minutes (median of 384
-  #     passing jobs; the slowest took nine and a half), so it is cut at 11, twice
-  #     the median. Within that, run_shard.py watches every launch: a test that
-  #     runs over five minutes (the slowest passing test takes under four), a
-  #     launch silent outside any test for as long, or a shard still running ten
-  #     minutes after its job started is stopped, and the shard fails with the
-  #     test names, their last output and the process tree in the log. A job cut
-  #     by its timeout keeps neither its log nor its evidence, so the watchdog has
-  #     to fire first: the last minute is for the report and the evidence upload.
+  #   - A Windows shard job takes about five minutes (median 309s over 640
+  #     passing jobs of 40 green main runs; p99 516s, the slowest 705s).
+  #     run_shard.py watches every launch: a test that runs over five minutes
+  #     (the slowest passing test takes under four), or a launch silent outside
+  #     any test for as long, is stopped then, so a hang that starts by a
+  #     shard's usual end is stopped within about twice its usual time. A shard
+  #     still running 13 minutes after its job started is stopped too (the
+  #     budget clears the slowest passing shard by over a minute). The shard
+  #     fails with the test names, their last output and the process tree in
+  #     the log. A job cut by its timeout keeps neither its log nor its
+  #     evidence, so the job timeout is only the backstop and states the gap:
+  #     budget 13m + stop deadline 1m (report, process listing, kill, all in
+  #     one deadline, which run_shard.py derives from --job-timeout) + 1m for
+  #     the evidence upload = 15m.
   #   - The non-heavy job runs `go test` with the same 30-minute budget for
   #     packages that take under a minute, so it gets the same 35.
   #   - compile-and-plan and vet have no package budget; 15 and 10 minutes are
@@ -624,7 +629,7 @@ jobs:
     name: test (windows-latest) / shard ${{ matrix.shard }}
     needs: [windows-test-prepare, windows-test-core]
     runs-on: windows-latest
-    timeout-minutes: 11
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       max-parallel: 16
@@ -673,8 +678,9 @@ jobs:
             --output $output `
             --shard-index '${{ matrix.shard }}' `
             --test-timeout 5m `
-            --shard-budget 10m `
+            --shard-budget 13m `
             --budget-start $env:SHARD_JOB_STARTED `
+            --job-timeout 15m `
             --expected-repository-sha '${{ github.sha }}'
           exit $LASTEXITCODE
       - name: Upload shard evidence

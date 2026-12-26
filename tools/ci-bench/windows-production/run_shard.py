@@ -24,6 +24,11 @@ PLAN_SCHEMA = "entire-graph.windows-ci.shard-plan.v1"
 RUN_SCHEMA = "entire-graph.windows-ci.shard-run.v1"
 TARGET_ENVIRONMENT = targets.DEFAULT.environment
 HEARTBEAT_INTERVAL_SECONDS = 60.0
+# What a watched shard leaves, after a watchdog stop, for its postconditions,
+# the evidence upload and the job's post steps before the job timeout.
+UPLOAD_ALLOWANCE_SECONDS = 60.0
+# A stop deadline shorter than this cannot report, list and kill reliably.
+MINIMUM_STOP_SECONDS = 30.0
 
 
 def read_json(path: Path) -> Any:
@@ -281,7 +286,33 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--budget-start",
         help="Unix time in seconds the shard budget counts from (default: when this runner starts)",
     )
+    parser.add_argument(
+        "--job-timeout",
+        help=(
+            "the job's own timeout (<n>s or <n>m), counted from --budget-start; a watchdog stop "
+            f"then has until it, less {UPLOAD_ALLOWANCE_SECONDS:g}s for the evidence upload"
+        ),
+    )
     return parser.parse_args(argv)
+
+
+def stop_deadline(shard_budget: float | None, job_timeout_text: str | None) -> float:
+    """Seconds a watchdog stop may take: the gap between the budget and the job timeout.
+
+    budget + stop + UPLOAD_ALLOWANCE_SECONDS == job timeout, so a stop that
+    fires at the budget still reports, kills and uploads before the job is cut.
+    """
+    if job_timeout_text is None:
+        return watchdog.STOP_SECONDS
+    if shard_budget is None:
+        raise ValueError("--job-timeout needs --shard-budget")
+    stop = watchdog.parse_duration(job_timeout_text) - shard_budget - UPLOAD_ALLOWANCE_SECONDS
+    if stop < MINIMUM_STOP_SECONDS:
+        raise ValueError(
+            f"--job-timeout {job_timeout_text} leaves {stop:g}s to stop a launch after the shard budget "
+            f"and {UPLOAD_ALLOWANCE_SECONDS:g}s for the upload; at least {MINIMUM_STOP_SECONDS:g}s is needed"
+        )
+    return stop
 
 
 def run(
@@ -299,6 +330,8 @@ def run(
     budget_start_text = getattr(args, "budget_start", None)
     if budget_start_text is not None and shard_budget is None:
         raise ValueError("--budget-start needs --shard-budget")
+    job_timeout_text = getattr(args, "job_timeout", None)
+    stop_seconds = stop_deadline(shard_budget, job_timeout_text)
     deadline = None
     if shard_budget is not None:
         deadline = run_started + shard_budget
@@ -388,6 +421,8 @@ def run(
         metadata["testTimeout"] = test_timeout_text
         metadata["shardBudget"] = shard_budget_text
         metadata["budgetStart"] = None if budget_start_text is None else int(budget_start_text)
+        metadata["jobTimeout"] = job_timeout_text
+        metadata["stopSeconds"] = stop_seconds
     combined_events = output / "shard-events.jsonl"
     combined_events.write_bytes(b"")
     final_exit = 0
@@ -473,19 +508,31 @@ def run(
             print(f"{prefix} start {detail}", file=sys.stderr, flush=True)
             started = time.monotonic()
             if watched:
-                result = watchdog.run(
-                    [go, *command_arguments],
-                    cwd=package_directory,
-                    env=direct_environment,
-                    stdout_path=stdout_path,
-                    stderr_path=stderr_path,
-                    label=prefix,
-                    detail=detail,
-                    started=started,
-                    test_timeout=test_timeout,
-                    deadline=deadline,
-                    heartbeat_interval=heartbeat_interval,
-                )
+                try:
+                    result = watchdog.run(
+                        [go, *command_arguments],
+                        cwd=package_directory,
+                        env=direct_environment,
+                        stdout_path=stdout_path,
+                        stderr_path=stderr_path,
+                        label=prefix,
+                        detail=detail,
+                        started=started,
+                        test_timeout=test_timeout,
+                        deadline=deadline,
+                        heartbeat_interval=heartbeat_interval,
+                        stop_seconds=stop_seconds,
+                    )
+                except BaseException as error:
+                    # As the unwatched launch does: the class only, and a terminal line.
+                    # watchdog.run has already killed what it launched.
+                    print(
+                        f"{prefix} end {detail} elapsed={time.monotonic() - started:.3f}s "
+                        f"exit=exception:{type(error).__name__}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    raise
                 duration = time.monotonic() - started
                 completed = subprocess.CompletedProcess([go, *command_arguments], result.returncode)
                 heartbeat_stopped = True

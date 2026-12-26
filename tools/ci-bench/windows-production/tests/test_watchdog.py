@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -80,6 +81,16 @@ CHILD = textwrap.dedent(
         event("run", "TestSpawns")
         event("pass", "TestSpawns")
         grandchild(stdout=sys.stdout)
+    elif scenario == "pipe-held-late-write":
+        event("run", "TestSpawns")
+        event("pass", "TestSpawns")
+        grandchild_script = (
+            "import sys, time; time.sleep(4); "
+            "sys.stdout.write('written after the stop\\n'); sys.stdout.flush()"
+        )
+        child = subprocess.Popen([sys.executable, "-c", grandchild_script], stdout=sys.stdout)
+        with open(pid_file, "w") as handle:
+            handle.write(str(child.pid))
     elif scenario == "slow-but-busy":
         event("run", "TestLong")
         time.sleep(0.6)
@@ -112,7 +123,7 @@ class WatchdogLaunchTests(unittest.TestCase):
                 except OSError:
                     pass
 
-    def launch(self, scenario, test_timeout=1.0, deadline_after=None, heartbeat=60.0):
+    def launch(self, scenario, test_timeout=1.0, deadline_after=None, heartbeat=60.0, **extra):
         console = io.StringIO()
         started = time.monotonic()
         result = watchdog.run(
@@ -129,8 +140,116 @@ class WatchdogLaunchTests(unittest.TestCase):
             heartbeat_interval=heartbeat,
             console=console,
             poll=0.05,
+            **extra,
         )
         return result, console.getvalue(), time.monotonic() - started
+
+    def slow_listing(self, seen=None, console=None):
+        """A process listing that blocks: a real command that never answers."""
+
+        def listing(timeout):
+            if seen is not None:
+                seen.append((timeout, console.getvalue() if console else None))
+            watchdog.bounded_output([sys.executable, "-c", "import time; time.sleep(600)"], timeout)
+            return []
+
+        return listing
+
+    def test_a_slow_process_listing_cannot_outlast_the_stop_deadline(self):
+        seen = []
+        console = io.StringIO()
+        started = time.monotonic()
+        result = watchdog.run(
+            [sys.executable, "-I", str(self.child), "hang", str(self.pid_file)],
+            cwd=self.root,
+            env=dict(os.environ),
+            stdout_path=self.root / "out.jsonl",
+            stderr_path=self.root / "out.stderr.log",
+            label="shard 3 assignment 1/2",
+            detail='package="example/pkg" roots=2',
+            started=started,
+            test_timeout=1.0,
+            deadline=None,
+            heartbeat_interval=60.0,
+            stop_seconds=4.0,
+            console=console,
+            poll=0.05,
+            processes=self.slow_listing(seen, console),
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(result.fired.reason, "test-timeout")
+        # The hang fired after about a second; the whole stop took at most its deadline.
+        self.assertLess(elapsed, 1.0 + 4.0 + 1.5)
+        # The listing got a short share of the deadline, and the error annotation
+        # and the running tests were printed before it began.
+        (timeout, printed), = seen
+        self.assertLessEqual(timeout, 2.0)
+        self.assertIn("::error title=Per-test timeout::", printed)
+        self.assertIn('watchdog running "TestDeliberateHang"', printed)
+        self.assertEqual(result.report["processListingError"], "TimeoutExpired")
+        self.assertIn("process listing failed: TimeoutExpired", console.getvalue())
+        # Without a tree the launch itself is still killed and the stop is a failure.
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_a_stop_after_the_budget_ends_within_the_budget_plus_the_stop_deadline(self):
+        # The budget passed longer ago than the stop deadline, for instance while
+        # an earlier launch was being stopped: this launch is killed at once.
+        result, console, elapsed = self.launch(
+            "hang", test_timeout=None, deadline_after=-30.0, stop_seconds=5.0,
+            processes=self.slow_listing(),
+        )
+        self.assertEqual(result.fired.reason, "shard-budget")
+        self.assertLess(elapsed, 3.0)
+        self.assertEqual(result.report["processListingError"], "no time left in the stop deadline")
+        self.assertIn("::error title=Per-test timeout::", console)
+        self.assertEqual(result.returncode, watchdog.WATCHDOG_EXIT)
+
+    def test_output_after_a_detached_reader_is_dropped_without_an_error(self):
+        errors = []
+        previous = threading.excepthook
+        threading.excepthook = lambda hook: errors.append(hook.exc_type.__name__)
+        self.addCleanup(setattr, threading, "excepthook", previous)
+        result, _, _ = self.launch("pipe-held-late-write", test_timeout=1.0, stop_seconds=2.0)
+        self.assertTrue(result.reader_detached)
+        self.assertEqual(result.fired.reason, "silent-outside-tests")
+        written = (self.root / "out.jsonl").read_bytes()
+        # The process outside the tree writes once run has returned, then exits;
+        # the reader drains and drops that line, and ends with the pipe.
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline and any(
+            thread.name == "run-shard-watchdog-reader" for thread in threading.enumerate()
+        ):
+            time.sleep(0.1)
+        self.assertFalse(any(thread.name == "run-shard-watchdog-reader" for thread in threading.enumerate()))
+        self.assertEqual(errors, [])
+        self.assertEqual((self.root / "out.jsonl").read_bytes(), written)
+        self.assertNotIn(b"written after the stop", written)
+        self.assertIn(b'"TestSpawns"', written)
+
+    def test_a_failing_watch_kills_the_launch_and_raises(self):
+        calls = []
+
+        def clock():
+            calls.append(None)
+            if len(calls) > 40:
+                raise KeyboardInterrupt
+            return time.monotonic()
+
+        with self.assertRaises(KeyboardInterrupt):
+            self.launch("hang", test_timeout=600.0, clock=clock)
+        grandchild = int(self.pid_file.read_text())
+        deadline = time.monotonic() + 10
+        while alive(grandchild) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(alive(grandchild), "the launch outlived its failed watch")
+        # The evidence file is closed and keeps what arrived.
+        self.assertIn(b'"TestDeliberateHang"', (self.root / "out.jsonl").read_bytes())
+
+    def test_a_process_listing_that_never_answers_is_bounded(self):
+        started = time.monotonic()
+        with self.assertRaises(subprocess.TimeoutExpired):
+            watchdog.bounded_output([sys.executable, "-c", "import time; time.sleep(600)"], 1.0)
+        self.assertLess(time.monotonic() - started, 4.0)
 
     def test_a_deliberately_hanging_test_fails_by_name_within_the_timeout(self):
         result, console, elapsed = self.launch("hang", test_timeout=1.0)

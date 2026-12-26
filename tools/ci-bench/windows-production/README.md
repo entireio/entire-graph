@@ -174,22 +174,29 @@ macOS shard, or a non-heavy job, is cut at 35 minutes, so a hung test is
 normally reported by the test binary's own timeout and goroutine dump, and a
 hang cannot hold a required check much longer than that.
 
-Windows shards are cut at 11 minutes, twice their median job time. A job cut by
-its timeout keeps neither its log nor its evidence, and on Windows nothing
-outside a test binary can make it print its goroutines, so `run_shard.py`
-watches each launch itself (`watchdog.py`, enabled by `--test-timeout 5m
---shard-budget 10m --budget-start <job start>` in the workflow). It reads the
+Windows shards are cut at 15 minutes. A job cut by its timeout keeps neither
+its log nor its evidence, and on Windows nothing outside a test binary can
+make it print its goroutines, so `run_shard.py` watches each launch itself
+(`watchdog.py`, enabled by `--test-timeout 5m --shard-budget 13m
+--budget-start <job start> --job-timeout 15m` in the workflow). It reads the
 test2json stream as it arrives and stops the launch when one test has run over
 the per-test timeout (time paused for `t.Parallel` does not count), when no
-test is running and the stream has been silent that long, or ten minutes after
-the job started, which leaves the last minute for the report and the evidence
-upload even when setup was slow. It
-then reports the overdue tests by name as a workflow error, dumps every
-running test with its last output lines and the launch's process tree (with
-workflow commands suspended), writes the same report to
-`<launch>.watchdog.json` in the shard evidence, kills the tree, and fails the
-shard. A spent shard budget also skips the shard's remaining launches. The
-heartbeat line names the longest-running test. Without those two options the
+test is running and the stream has been silent that long, or 13 minutes after
+the job started. A passing Windows shard takes about five minutes (309s median,
+705s the slowest over 640 passing jobs), so a hang is stopped five minutes
+after it starts and the budget only bounds a shard that is slow throughout. It
+then reports the overdue tests by name as a workflow error and dumps every
+running test with its last output lines (with workflow commands suspended)
+before it lists the launch's process tree, then prints that tree, writes the
+same report to `<launch>.watchdog.json` in the shard evidence, kills the tree,
+and fails the shard. The stop has one deadline, `--job-timeout` less the
+budget less a minute for the evidence upload (one minute here): the process
+listing gets at most a short share of it, the kill happens even when the
+listing fails, and a stop that fires after the budget still ends by budget
+plus that deadline. The workflow contract test checks that budget, stop
+deadline and upload minute fit the job timeout. A spent shard budget also
+skips the shard's remaining launches. The heartbeat line names the
+longest-running test. Without those options the
 runner launches exactly as before, which is how Linux and macOS shards run.
 
 ## Semantics

@@ -30,6 +30,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import workflow_yaml  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import run_shard  # noqa: E402
+import watchdog  # noqa: E402
+
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 WORKFLOW = REPOSITORY / ".github" / "workflows" / "test.yml"
@@ -72,11 +76,17 @@ TARGETS = {
         "cachePlatform": "Windows-x64",
         "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
-        # Twice the median Windows shard job; run_shard.py's watchdog stops a
-        # hung test (5m) or the whole shard (10m after the job started) before
-        # the job is cut.
-        "shardTimeout": 11,
-        "watchdog": ["--test-timeout 5m", "--shard-budget 10m", "--budget-start $env:SHARD_JOB_STARTED"],
+        # run_shard.py's watchdog stops a hung test (5m) or the whole shard
+        # (13m after the job started) before the job is cut; the job timeout
+        # is passed to it so its stop sequence fits the gap
+        # (watchdog_budget_failures).
+        "shardTimeout": 15,
+        "watchdog": [
+            "--test-timeout 5m",
+            "--shard-budget 13m",
+            "--budget-start $env:SHARD_JOB_STARTED",
+            "--job-timeout 15m",
+        ],
     },
     "linux": {
         "check": "test (ubuntu-latest)",
@@ -582,6 +592,47 @@ EXPECTED_MUTATION_CHECK_JOB = {
 }
 
 
+def watchdog_budget_failures(jobs):
+    """A watched shard job states budget + stop deadline + upload allowance <= its timeout.
+
+    Read from the workflow itself, so a change that moves the model and the
+    workflow together still cannot leave the watchdog's report and the
+    evidence upload outside the job.
+    """
+    failures = []
+    for prefix, target in TARGETS.items():
+        job = jobs.get(f"{prefix}-test-shards")
+        if not target["watchdog"] or not isinstance(job, dict):
+            continue
+        where = f"jobs.{prefix}-test-shards"
+        steps = [step for step in job.get("steps", []) if step.get("name") == "Execute the assigned compiled roots"]
+        if len(steps) != 1:
+            failures.append(f"{where}: no single shard launch step")
+            continue
+        tokens = steps[0].get("run", "").split()
+        values = {}
+        for flag in ("--shard-budget", "--job-timeout"):
+            if tokens.count(flag) != 1 or tokens.index(flag) + 1 >= len(tokens):
+                failures.append(f"{where}: the launch does not pass {flag} exactly once")
+                continue
+            values[flag] = tokens[tokens.index(flag) + 1]
+        if len(values) != 2:
+            continue
+        timeout = job.get("timeout-minutes")
+        try:
+            budget = watchdog.parse_duration(values["--shard-budget"])
+            job_timeout = watchdog.parse_duration(values["--job-timeout"])
+            stop = run_shard.stop_deadline(budget, values["--job-timeout"])
+        except ValueError as error:
+            failures.append(f"{where}: {error}")
+            continue
+        if not isinstance(timeout, int) or job_timeout != timeout * 60:
+            failures.append(f"{where}: --job-timeout {values['--job-timeout']} is not timeout-minutes {timeout!r}")
+        elif budget + stop + run_shard.UPLOAD_ALLOWANCE_SECONDS > timeout * 60:
+            failures.append(f"{where}: budget {budget:g}s + stop {stop:g}s + upload exceeds the job timeout")
+    return failures
+
+
 def contract_failures(text):
     """Every way the workflow text departs from the contract; empty when it holds."""
     try:
@@ -627,6 +678,7 @@ def contract_failures(text):
             failures.append(f"{target['settings']}: package timeout must match the local full suite")
         if settings["shardCount"] != target["shardCount"]:
             failures.append(f"{target['settings']}: shardCount {settings['shardCount']} is not pinned")
+    failures += watchdog_budget_failures(jobs)
     return failures
 
 
@@ -815,10 +867,16 @@ def workflow_mutations():
             "windows-test-shards", "            --test-timeout 5m `\n", "            --test-timeout 30m `\n"
         )),
         ("windows shard budget dropped", replace_in_job(
-            "windows-test-shards", "            --shard-budget 10m `\n", ""
+            "windows-test-shards", "            --shard-budget 13m `\n", ""
         )),
         ("windows shard budget counts from the runner, not the job", replace_in_job(
             "windows-test-shards", "            --budget-start $env:SHARD_JOB_STARTED `\n", ""
+        )),
+        ("windows shard stop deadline not derived from the job timeout", replace_in_job(
+            "windows-test-shards", "            --job-timeout 15m `\n", ""
+        )),
+        ("windows shard job timeout leaves no room to stop and upload", replace_in_job(
+            "windows-test-shards", "    timeout-minutes: 15\n", "    timeout-minutes: 14\n"
         )),
         ("windows shard exit code discarded", replace_in_job("windows-test-shards", "          exit $LASTEXITCODE\n", "          exit 0\n")),
         ("windows prepare exit code unchecked", replace_in_job(
@@ -900,6 +958,27 @@ class WorkflowContractTests(unittest.TestCase):
                 mutated = mutate(self.text)
                 self.assertNotEqual(mutated, self.text)
                 self.assertNotEqual(contract_failures(mutated), [], f"{label}: not reported")
+
+    def test_the_watchdog_stops_and_uploads_inside_the_job_timeout(self):
+        jobs = workflow_yaml.load(self.text)["jobs"]
+        self.assertEqual(watchdog_budget_failures(jobs), [])
+        job = jobs["windows-test-shards"]
+        launch = next(step for step in job["steps"] if step.get("name") == "Execute the assigned compiled roots")
+        self.assertEqual(job["timeout-minutes"] * 60, 13 * 60 + run_shard.stop_deadline(780.0, "15m") + 60)
+        original = launch["run"]
+        # The model and the workflow moved together still cannot squeeze the gap.
+        for label, old, new, timeout in (
+            ("budget eats the stop deadline", "--shard-budget 13m", "--shard-budget 14m", 15),
+            ("job timeout and its flag disagree", "--job-timeout 15m", "--job-timeout 15m", 16),
+            ("job timeout not passed", "--job-timeout 15m", "", 15),
+        ):
+            with self.subTest(label):
+                self.assertIn(old, original)
+                launch["run"] = original.replace(old, new)
+                job["timeout-minutes"] = timeout
+                self.assertNotEqual(watchdog_budget_failures(jobs), [], label)
+        launch["run"], job["timeout-minutes"] = original, 15
+        self.assertEqual(watchdog_budget_failures(jobs), [])
 
     def test_action_version_bumps_are_not_contract_changes(self):
         for label, mutate in ACCEPTED_ACTION_BUMPS:
