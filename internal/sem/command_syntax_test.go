@@ -25,11 +25,17 @@ func TestWrappedShellScriptsDeclarations(t *testing.T) {
 	t.Parallel()
 	call := "; text((await tools.exec_command({cmd:'rg x'})).output)"
 	for prefix, unattributed := range map[string]bool{
-		"const n = 1, s = 'a', t = `b`; let u; var o = {a: [1, \"x\", null, true], 'b': false}": false,
-		"const t = `${x}`":   true,
-		"const f = () => 1":  true,
-		"const o = {[k]: 1}": true,
-		"const o = {a}":      true,
+		"const n = 1, s = 'a', t = `b`; var o = {a: [1, \"x\", null, true], 'b': false}": false,
+		"let u":                  true,
+		"const n = 1; let n = 2": true,
+		"const tools = null":     true,
+		"let text = 1":           true,
+		"const {a} = null":       true,
+		"const [a] = 1":          true,
+		"const t = `${x}`":       true,
+		"const f = () => 1":      true,
+		"const o = {[k]: 1}":     true,
+		"const o = {a}":          true,
 		"const r = await tools.exec_command({cmd:'cat y'})": true,
 		"function f() {}": true,
 		"class A {}":      true,

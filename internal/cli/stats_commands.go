@@ -334,10 +334,12 @@ func textFilters(pipe []sem.ShellStage) bool {
 }
 
 // commandTool is the tool a command name runs: the name itself, or the last
-// component of a literal path. A name with a quote or an expansion, or a
-// path through .., names no tool.
+// component of a literal absolute path. A name with a quote or an expansion,
+// a relative path, which may name any script, a path through .. and one
+// ending in / name no tool.
 func commandTool(name string) (string, bool) {
-	if name == "" || strings.ContainsAny(name, "'\"\\$`*?[{~=") || slices.Contains(strings.Split(name, "/"), "..") {
+	if name == "" || strings.ContainsAny(name, "'\"\\$`*?[{~=") || strings.HasSuffix(name, "/") ||
+		strings.Contains(name, "/") && (!strings.HasPrefix(name, "/") || slices.Contains(strings.Split(name, "/"), "..")) {
 		return "", false
 	}
 	return path.Base(name), true

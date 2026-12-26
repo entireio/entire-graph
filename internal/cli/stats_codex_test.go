@@ -372,6 +372,7 @@ func TestStatsCodexArgumentList(t *testing.T) {
 		{[]string{"entire", "graph", "query; rg x"}, nil},
 		{[]string{"FOO=1", "rg", "x"}, nil},
 		{[]string{"../bin/rg", "x"}, nil},
+		{[]string{"bash/", "-c", "entire graph query --query x"}, nil},
 		{[]string{"rg", "$HOME", "*.go"}, []string{"rg '$HOME' '*.go'"}},
 	} {
 		input, err := json.Marshal(map[string][]string{"command": tt.words})
@@ -384,14 +385,17 @@ func TestStatsCodexArgumentList(t *testing.T) {
 	}
 }
 
-// A command named by a literal path is that tool; a path through .., an
-// expansion in it or a name that only resembles the tool is not.
+// A command named by a literal absolute path is that tool; a relative path,
+// a path through .., an expansion in it or a name that only resembles the
+// tool is not.
 func TestStatsCodexCommandPath(t *testing.T) {
 	t.Parallel()
 	for cmd, want := range map[string][]string{
 		"/usr/bin/rg foo .":                           {"/usr/bin/rg foo ."},
 		"/usr/local/bin/entire-graph query --query x": {"/usr/local/bin/entire-graph query --query x"},
-		"bin/entire graph query --query x":            {"bin/entire graph query --query x"},
+		"bin/entire graph query --query x":            nil,
+		"rg x | ./head -5":                            nil,
+		"/usr/bin/rg/ foo":                            nil,
 		"rg x | /usr/bin/head -5":                     {"rg x"},
 		"../bin/entire graph query --query x":         nil,
 		"bin/../entire graph query --query x":         nil,

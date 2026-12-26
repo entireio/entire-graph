@@ -640,17 +640,24 @@ type WrappedScript struct {
 // WrappedShellScripts extracts literal exec_command inputs from JavaScript
 // wrappers and flags outputs that cannot be attributed to one command.
 func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedScript, ambiguous bool) {
-	outputs, stops := 0, false
+	outputs, stops, declared := 0, false, map[string]bool{}
 	commandSyntax(ctx, script, javascript.GetLanguage(), func(n *sitter.Node, src []byte) bool {
 		if parent := n.Parent(); parent != nil && parent.Type() == "program" {
 			switch n.Type() {
 			case "expression_statement", "comment", "empty_statement":
 			case "lexical_declaration", "variable_declaration":
-				// An initialiser other than a literal may run code.
+				// An initialiser other than a literal may run code, a pattern
+				// may throw, a repeated name is a syntax error and a wrapper
+				// name, such as tools or text, replaces what the calls use.
 				for i := 0; i < int(n.NamedChildCount()); i++ {
-					if value := n.NamedChild(i).ChildByFieldName("value"); value != nil && !literalValue(value) {
+					decl := n.NamedChild(i)
+					name, value := decl.ChildByFieldName("name"), decl.ChildByFieldName("value")
+					if name == nil || name.Type() != "identifier" || value == nil || !literalValue(value) ||
+						declared[name.Content(src)] || wrapperNames[name.Content(src)] {
 						stops, ambiguous = true, true
+						continue
 					}
+					declared[name.Content(src)] = true
 				}
 			default:
 				stops, ambiguous = true, true
@@ -697,6 +704,9 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 	}
 	return scripts, ambiguous
 }
+
+// wrapperNames are the names a wrapper's calls and displays go through.
+var wrapperNames = map[string]bool{"tools": true, "functions": true, "exec_command": true, "text": true, "notify": true, "Promise": true}
 
 // literalValue reports a string, number, boolean, null, a template without
 // substitutions, or an array or object of such values.

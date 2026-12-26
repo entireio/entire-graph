@@ -476,16 +476,18 @@ That includes:
 - a glob or brace word in a filter or a `cd` target, an assignment on a
   filter, and a pipe into any other filter;
 - a wrapper such as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the
-  command, a quoted command name, or a path with `..`, a quote or an expansion
-  in it; a literal path such as `/usr/bin/rg` names the command by its last
-  component;
+  command, a quoted command name, a relative path, or a path ending in `/` or
+  with `..`, a quote or an expansion in it; a literal absolute path such as
+  `/usr/bin/rg` names the command by its last component;
 - a nested shell started with options other than `-c` or `-lc`, or whose
   script the outer shell expands;
 - in a JavaScript wrapper, any top-level statement other than an expression,
-  a comment or a `const`, `let` or `var` declaration whose initialisers are
-  literals (a string, number, boolean, `null`, a template without
+  a comment or a `const`, `let` or `var` declaration that gives each new plain
+  name a literal (a string, number, boolean, `null`, a template without
   substitutions, or an array or object of such values), such as a function or
-  class declaration, a computed initialiser, a `throw`, a `return` or a branch.
+  class declaration, a computed initialiser, a pattern, a repeated name or a
+  name the wrapper calls through such as `tools` or `text`, a `throw`, a
+  `return` or a branch.
 
 So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
 count no call, while `cd sub && entire graph query` and
