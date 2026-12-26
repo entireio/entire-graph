@@ -4,24 +4,26 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A new push to a pull request cancels that pull request's superseded run; its
-# checks belong to the old head commit, so they can never read as passing on the
-# new one. Every other run (a push to main, a manual dispatch) gets a group of
-# its own and always completes: a shared group would let a newer run on main
-# replace an older one that is still waiting.
+# A new head or a return to draft cancels this PR's previous run.
+# Main pushes and manual runs each have a group of their own.
 concurrency:
   group: test-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Gate roots and jobs with status functions. Other jobs require successful
+# dependencies. The required aggregates must still run after any component
+# fails or is skipped on a ready PR. Non-PR events have no draft flag.
 jobs:
   # Compile in parallel with the Go test inventory. Every consumer gets
   # the companion for this run, even on a cold Actions cache.
   linux-test-core:
+    if: ${{ !github.event.pull_request.draft }}
     name: Rust companion (linux)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -45,6 +47,7 @@ jobs:
           retention-days: 1
 
   windows-test-core:
+    if: ${{ !github.event.pull_request.draft }}
     name: Rust companion (windows)
     runs-on: windows-latest
     timeout-minutes: 15
@@ -68,6 +71,7 @@ jobs:
           retention-days: 1
 
   macos-test-core:
+    if: ${{ !github.event.pull_request.draft }}
     name: Rust companion (macos)
     runs-on: macos-latest
     timeout-minutes: 15
@@ -91,6 +95,7 @@ jobs:
           retention-days: 1
 
   rust-tests:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +108,7 @@ jobs:
 
   locate-benchmark-guards:
     needs: linux-test-core
-    if: always() && !cancelled()
+    if: always() && !cancelled() && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     env:
       GIT_CONFIG_GLOBAL: /dev/null
@@ -136,7 +141,7 @@ jobs:
 
   lint:
     needs: linux-test-core
-    if: always() && !cancelled()
+    if: always() && !cancelled() && !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -173,6 +178,7 @@ jobs:
   # the vendored license files and the resolved module graph and fails on any
   # drift.
   notices:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,6 +189,7 @@ jobs:
       - run: sh scripts/gen-notices.sh --check
 
   build:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
@@ -208,6 +215,7 @@ jobs:
   # Linux uses the same compile-once plan and coverage verifier as macOS.
   # Seed the first plan with macOS timings until Linux measurements are available.
   linux-test-prepare:
+    if: ${{ !github.event.pull_request.draft }}
     name: test (ubuntu-latest) / compile and plan
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -414,7 +422,7 @@ jobs:
     name: test (ubuntu-latest)
     needs:
       [linux-test-prepare, linux-test-core, linux-test-shards, linux-test-other]
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -484,7 +492,7 @@ jobs:
   # the test job has no -race). It runs alone here so its time is visible.
   equivalence-guard-race:
     needs: linux-test-core
-    if: always() && !cancelled()
+    if: always() && !cancelled() && !github.event.pull_request.draft
     name: equivalence guard (-race)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -540,6 +548,7 @@ jobs:
   #   - compile-and-plan and vet have no package budget; 15 and 10 minutes are
   #     several times their cold-cache worst case (about four and three).
   windows-test-prepare:
+    if: ${{ !github.event.pull_request.draft }}
     name: test (windows-latest) / compile and plan
     runs-on: windows-latest
     timeout-minutes: 15
@@ -752,6 +761,7 @@ jobs:
           retention-days: 3
 
   windows-test-vet:
+    if: ${{ !github.event.pull_request.draft }}
     name: test (windows-latest) / vet
     runs-on: windows-latest
     timeout-minutes: 10
@@ -773,7 +783,7 @@ jobs:
     name: test (windows-latest)
     needs:
       [windows-test-prepare, windows-test-core, windows-test-shards, windows-test-other, windows-test-vet]
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -850,6 +860,7 @@ jobs:
   # tools/ci-bench/windows-production/settings.darwin-arm64.json alongside
   # max-parallel below and compare queue times under concurrent PR load.
   macos-test-prepare:
+    if: ${{ !github.event.pull_request.draft }}
     name: test (macos-latest) / compile and plan
     runs-on: macos-latest
     timeout-minutes: 15
@@ -1061,7 +1072,7 @@ jobs:
     name: test (macos-latest)
     needs:
       [macos-test-prepare, macos-test-core, macos-test-shards, macos-test-other]
-    if: always()
+    if: always() && !github.event.pull_request.draft
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1132,6 +1143,7 @@ jobs:
   # harness unit tests to fail, so a guarantee cannot silently lose its test. It
   # takes about a minute and nothing waits for it.
   harness-mutation-check:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1144,6 +1156,7 @@ jobs:
       - run: python -B tools/ci-bench/windows-production/mutation_check.py
 
   bm25-adapter:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1158,6 +1171,7 @@ jobs:
   # The LoCoMo nightly's scoreability gate is Python and carries its own suite;
   # `go test` never runs it, so nothing exercised it until this job.
   locomo-summary-gate:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1171,6 +1185,7 @@ jobs:
   # The status line's compatibility shim is a POSIX shell script with its own shell suite, run
   # against fake binaries; `go test` never runs it. No windows-latest: the script targets /bin/sh.
   statusline:
+    if: ${{ !github.event.pull_request.draft }}
     strategy:
       # Let both platforms finish so a failure preserves independent diagnostics.
       fail-fast: false
@@ -1196,7 +1211,7 @@ jobs:
   # python3 ships on both runners, so no setup-python.
   prompt-context-hook:
     needs: [linux-test-core, macos-test-core]
-    if: always() && !cancelled()
+    if: always() && !cancelled() && !github.event.pull_request.draft
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]

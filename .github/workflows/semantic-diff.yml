@@ -3,6 +3,7 @@ name: semantic diff
 # Keep one advisory changeset report per same-repository pull request.
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
@@ -13,7 +14,7 @@ concurrency:
 
 jobs:
   analyze:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     outputs:
       report: ${{ steps.risk.outputs.report }}
@@ -60,7 +61,7 @@ jobs:
   # Only this job can post comments. It never checks out or runs PR code.
   comment:
     needs: analyze
-    if: "!cancelled() && github.event.pull_request.head.repo.full_name == github.repository"
+    if: ${{ !cancelled() && !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
     permissions:
       pull-requests: write
@@ -105,10 +106,10 @@ jobs:
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and ((.body // \"\") | startswith(\"$MARKER\"))) | .id")
           id=${ids%%$'\n'*}
 
-          # An old run can be retried after a newer commit has landed.
-          current=$(gh api "$repo/pulls/$PR_NUMBER" --jq .head.sha)
+          # A retry can outlive the head or the PR's return to draft.
+          current=$(gh api "$repo/pulls/$PR_NUMBER" --jq 'select(.draft == false) | .head.sha')
           if [[ "$current" != "$HEAD_SHA" ]]; then
-            echo "Skipping report for a superseded commit."
+            echo "Skipping report for a draft or superseded commit."
           elif [[ -n "$id" ]]; then
             gh api --silent --method PATCH "$repo/issues/comments/$id" -F "body=@$comment"
           else

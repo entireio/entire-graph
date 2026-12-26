@@ -30,6 +30,7 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.summary = os.path.join(self.tmp.name, "summary.md")
         self.env = dict(os.environ, **GIT_ENV)
         self.env.pop("GITHUB_STEP_SUMMARY", None)
+        self.env.pop("GITHUB_EVENT_NAME", None)
         os.mkdir(self.repo)
         self.git("init", "-q", "-b", "main")
         self.write("shared.txt", "one\ntwo\nthree\n")
@@ -162,9 +163,9 @@ class MergeConflictCheckTest(unittest.TestCase):
 
         self.assertEqual(status, 1, out)
         self.assertIn("cannot be merged into main cleanly: 3 files conflict", out)
-        self.assertIn("no test has run on this commit", out)
+        self.assertIn("GitHub skips new pull request test runs", out)
         self.assertIn("Merge main into this branch", out)
-        self.assertIn("the test workflow still needs a push", out)
+        self.assertIn("mark a draft ready to start the tests", out)
         self.assertIn("  - shared.txt (contents)\n", out)
         self.assertIn("  - gone.txt (modify/delete)\n", out)
         self.assertIn("  - dir, with: comma/notes.txt (contents)\n", out)
@@ -223,11 +224,11 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.assertIn("::error file=zeta.txt,title=Conflicts with main::", out)
         self.assertIn("  - caf\\xe9.txt (contents)\n", out)
         self.assertIn("  - zeta.txt (contents)\n", out)
-        self.assertIn("the test workflow still needs a push", out.splitlines()[-1])
+        self.assertIn("mark a draft ready to start the tests", out.splitlines()[-1])
         summary = self.read_summary()
         self.assertIn("- <code>caf\\xe9.txt</code> (contents)", summary)
         self.assertIn("- <code>zeta.txt</code> (contents)", summary)
-        self.assertIn("the test workflow still needs a push", summary)
+        self.assertIn("mark a draft ready to start the tests", summary)
 
     def test_conflict_without_summary_file_still_reports(self):
         self.branch_pr()
@@ -269,6 +270,7 @@ class MergeConflictCheckTest(unittest.TestCase):
 
 
     def test_no_open_pull_request_checks_the_default_branch(self):
+        self.env["GITHUB_EVENT_NAME"] = "push"
         head = self.branches()
 
         status, out = self.run_check(None, head, branch="pr")
@@ -280,6 +282,27 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.assertIn("No pull request is open from pr: checking against the default branch main", out)
         self.assertIn("This branch cannot be merged into main cleanly: 1 file conflicts", out)
 
+    def test_pull_request_checks_only_ready_bases(self):
+        self.env["GITHUB_EVENT_NAME"] = "pull_request"
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr", open_bases="release\n")
+
+        self.assertEqual(status, 0, out)
+        self.assertEqual(self.gh_args()[-2:], ["--jq", ".[] | select(.draft == false) | .base.ref"])
+        self.assertIn("Merges into release without conflicts", out)
+        self.assertNotIn("main", out)
+
+    def test_return_to_draft_does_not_check_the_default_branch(self):
+        self.env["GITHUB_EVENT_NAME"] = "pull_request"
+        head = self.branches()
+
+        status, out = self.run_check(None, head, branch="pr")
+
+        self.assertEqual(status, 0, out)
+        self.assertIn("No open pull request from pr is ready for review", out)
+        self.assertNotIn("main", out)
+
     def test_one_open_pull_request_is_checked_against_its_base_only(self):
         head = self.branches()
 
@@ -290,6 +313,7 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.assertNotIn("main", out)
 
     def test_several_bases_are_each_checked_and_one_conflict_fails(self):
+        self.env["GITHUB_EVENT_NAME"] = "pull_request"
         head = self.branches()
 
         status, out = self.run_check(None, head, branch="pr", open_bases="release\nmain\n")
