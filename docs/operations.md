@@ -449,7 +449,7 @@ separated by `;` or newlines and `&&` or `||` lists. Every other member of such 
 of `cd` with one unquoted literal target, `pushd`, `popd`, `echo` or `printf`
 with a redirect and no `printf` option, `true` or `:`, and the members before
 the command must be joined by `&&`. Every statement before it must be one of
-those, `export NAME=literal` for a name other than `CDPATH`, or itself a
+those, `export NAME=literal` for a name other than `CDPATH` or `GREP_OPTIONS`, or itself a
 counted command in an allowed shape.
 
 Everything else leaves the command unconfirmed, without a list of its own.
@@ -473,8 +473,8 @@ That includes:
   a duplicate of a descriptor other than 1 or 2 or a closed one, an input
   duplicate, an input redirect of a descriptor other than 0, a here-string, a command joined inside or words after a here-document start,
   and an expansion in the body of a here-document with an unquoted delimiter;
-- a glob or brace word in a filter or a `cd` target, and a pipe into any other
-  filter;
+- a glob or brace word in a filter or a `cd` target, an assignment on a
+  filter, and a pipe into any other filter;
 - a wrapper such as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the
   command, or a quoted command name;
 - a nested shell started with options other than `-c` or `-lc`, or whose

@@ -148,11 +148,12 @@ func attributedStatement(n *sitter.Node, src []byte, visit func(ShellStage) bool
 	case "declaration_command":
 		ok = n.ChildCount() > 1 && n.Child(0).Type() == "export"
 		for i := 0; i < int(n.NamedChildCount()) && ok; i++ {
-			// CDPATH changes where a later cd goes and makes it print.
+			// CDPATH changes where a later cd goes and makes it print, and
+			// GREP_OPTIONS what a grep filter writes.
 			assignment := n.NamedChild(i)
 			name := assignment.ChildByFieldName("name")
 			ok = assignment.Type() == "variable_assignment" && plainWords(assignment, src) &&
-				name != nil && name.Content(src) != "CDPATH"
+				name != nil && name.Content(src) != "CDPATH" && name.Content(src) != "GREP_OPTIONS"
 		}
 		return ok, ok
 	case "list":

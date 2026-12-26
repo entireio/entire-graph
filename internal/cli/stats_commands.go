@@ -245,7 +245,8 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 func textFilters(pipe []sem.ShellStage) bool {
 	for _, stage := range pipe {
 		// A redirect of the filter's own may replace the piped input.
-		if stage.Redirected || stage.Name != shellCommandWord(stage.Command) {
+		// An assignment such as GREP_OPTIONS=-n changes what the filter does.
+		if stage.Redirected || stage.Name != shellCommandWord(stage.Command) || !strings.HasPrefix(stage.Command, stage.Name) {
 			return false
 		}
 		switch stage.Name {
