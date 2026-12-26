@@ -1,0 +1,2 @@
+C++ function prototypes do not create file-level invocations
+- file:ui/text.hpp -> C++:ui/text.cpp:function:text_size

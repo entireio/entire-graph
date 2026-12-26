@@ -332,8 +332,8 @@ It builds the merge base with `origin/main` and the working tree, replays the
 fixture corpus through both in every profile, and fails on a symbol or
 relation the merge base records and the working tree drops. CI runs the same
 check as `merge-base compare` on every pull request. A removal you intend goes
-into `tools/mergebasecompare/intended-removals.txt` with its reason, in the
-same change; see `tools/mergebasecompare/README.md`.
+into a new file of `tools/mergebasecompare/intended-removals/` with its
+reason, in the same change; see `tools/mergebasecompare/README.md`.
 
 Select by behavior. Go tests cover CLI output, caching, Git and the maintained
 Rust engine as well as explicit Go rollback. For a language change, include

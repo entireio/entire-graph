@@ -30,6 +30,8 @@ pub(crate) mod verilog;
 mod vue;
 mod wrapper;
 use parameters::{parameter_names, signature_types};
+mod csharp_paths;
+pub(crate) use csharp_paths::{path_key, same_name, same_path, spellings, UsingKind, UsingLevel};
 pub(crate) mod csharp_patterns;
 pub(crate) mod field_types;
 pub(crate) mod java_scopes;

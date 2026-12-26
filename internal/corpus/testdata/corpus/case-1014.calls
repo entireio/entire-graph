@@ -1,0 +1,5 @@
+Python resolves relative imports separately in a function and a nested function
+- Python:pkg/mod.py:function:caller -> Python:pkg/mod.py:function:target
+- Python:pkg/mod.py:function:inner -> Python:pkg/mod.py:function:target
++ Python:pkg/mod.py:function:caller -> Python:pkg/helper.py:function:target
++ Python:pkg/mod.py:function:other_caller -> Python:pkg/mod.py:function:target

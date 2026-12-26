@@ -1,0 +1,5 @@
+Python associates each call to inner with the declaration in that test
++ Python:m.py:function:test_gamma_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a
++ Python:m.py:function:test_delta_direct -> Python:m.py:function:inner#sig:68c5435bfa75fc0a#2
++ Python:m.py:function:test_alpha_scope -> Python:m.py:function:run_with_guard
++ Python:m.py:function:test_beta_scope -> Python:m.py:function:run_with_guard
