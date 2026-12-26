@@ -1266,7 +1266,19 @@ fn read(
     out: &mut Scan,
 ) -> usize {
     let text = logical(raws, code, i, from);
-    let b = Body::new(&text, i + 1, owner);
+    // In a function, the preloads of the following lines joined into this
+    // one bind where they stand in the joined text, as the first line's do.
+    let (caller, class, first) = owner;
+    let mut imports = first.to_vec();
+    if indent.is_some() {
+        for (k, &start) in text.starts.iter().enumerate().skip(1) {
+            let line = (raws[i + k], code[i + k].as_str(), i + k + 1);
+            for (pos, import) in preloads(line, 0, None, out) {
+                imports.push((start + pos, import));
+            }
+        }
+    }
+    let b = Body::new(&text, i + 1, (caller, class, &imports));
     let end = text.tokens.len();
     match indent {
         Some(indent) => suite(&b, 0, end, indent, vars, out),
@@ -1487,6 +1499,8 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let mut function: Option<(usize, usize, usize)> = None;
     // The last line already read as part of a logical line.
     let mut joined = 0;
+    // The last line already read as part of a function's logical line.
+    let mut body_joined = 0;
     let raws: Vec<_> = src.lines().collect();
     for (i, (raw, masked)) in raws.iter().zip(code.iter()).enumerate() {
         let line = i + 1;
@@ -1510,6 +1524,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 let binding = preloads((raw, masked, line), from, None, out);
                 let at = (idx, owner, &binding[..]);
                 joined = read(&raws, &code, i, from, Some(col + 1), at, &mut vars, out);
+                body_joined = joined;
             }
             continue;
         }
@@ -1553,7 +1568,13 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         let declared = re!(r"^(?:static\s+)?(func|signal)\s+(\w+)").captures(s);
         let opens = declared.as_ref().is_some_and(|c| &c[1] == "func");
         let alias_class = (function.is_none() && !opens).then_some(class);
-        let binding = preloads((raw, masked, line), 0, alias_class, out);
+        // A line joined into a function's earlier one had its preloads read
+        // with it.
+        let binding = if line <= body_joined {
+            Vec::new()
+        } else {
+            preloads((raw, masked, line), 0, alias_class, out)
+        };
         if function.is_none() && !continued {
             let at = (root, class, &[][..]);
             joined = read(&raws, &code, i, 0, None, at, &mut vars, out);
@@ -1569,6 +1590,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                     let from = indent + s.len() - body.len();
                     let at = (idx, class, &binding[..]);
                     joined = read(&raws, &code, i, from, Some(indent + 1), at, &mut vars, out);
+                    body_joined = joined;
                 }
             }
         } else if let Some((_, idx, owner)) = function {
@@ -1576,6 +1598,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             if !continued {
                 let at = (idx, owner, &binding[..]);
                 joined = read(&raws, &code, i, 0, Some(indent), at, &mut vars, out);
+                body_joined = joined;
             }
         } else if s.starts_with("func ") || s == "func" || s == "class_name" {
             out.error = Some(format!("invalid declaration at line {line}"));

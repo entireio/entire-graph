@@ -2156,7 +2156,8 @@ class Inner:
     }
 
     // A block inside a lambda written across the lines of an argument
-    // ends where its indentation does, and its variables with it.
+    // ends where its indentation does, and its variables with it; a script
+    // the lambda preloads on a following line binds there.
     #[test]
     fn gdscript_lambda_argument_blocks_end_with_their_indentation() {
         let tool = "class_name Tool\nstatic func smash():\n    pass\n";
@@ -2179,12 +2180,23 @@ func same_level():
         var E = null
         E.smash()
     )
+func preloaded():
+    run(func():
+        const T = preload("res://tool.gd")
+        T.smash()
+    )
+func preloaded_header(): run(func():
+        const T = preload("res://tool.gd")
+        T.smash()
+    )
 func run(f):
     pass
 "#;
         let calls = gd_calls(&[("boss.gd", boss), ("tool.gd", tool)]);
         let call = |from: &str| (format!("Boss.{from}"), "Tool.smash".to_owned());
         assert!(calls.contains(&call("after_block")), "{calls:?}");
+        assert!(calls.contains(&call("preloaded")), "{calls:?}");
+        assert!(calls.contains(&call("preloaded_header")), "{calls:?}");
         assert!(!calls.contains(&call("inside_block")), "{calls:?}");
         assert!(!calls.contains(&call("same_level")), "{calls:?}");
     }
