@@ -157,7 +157,7 @@ func newRangeReproRepo(t *testing.T) string {
 // TestRangeCommandsRepoSpellings is the single table-driven test for range
 // command checkout-root enforcement across explicit --repo, ENTIRE_REPO_ROOT,
 // implicit cwd discovery, and checkout layouts (ordinary, linked worktree,
-// and symlinked root).
+// symlinked root, and submodule).
 func TestRangeCommandsRepoSpellings(t *testing.T) {
 	repo := newRangeReproRepo(t)
 	if err := requireRangeRepoRoot(t.Context(), repo, "diff"); err != nil {
