@@ -2155,6 +2155,40 @@ class Inner:
         }
     }
 
+    // A block inside a lambda written across the lines of an argument
+    // ends where its indentation does, and its variables with it.
+    #[test]
+    fn gdscript_lambda_argument_blocks_end_with_their_indentation() {
+        let tool = "class_name Tool\nstatic func smash():\n    pass\n";
+        let boss = r#"class_name Boss
+const E = preload("res://tool.gd")
+func after_block():
+    run(func():
+        if true:
+            var E = null
+        E.smash()
+    )
+func inside_block():
+    run(func():
+        if true:
+            var E = null
+            E.smash()
+    )
+func same_level():
+    run(func():
+        var E = null
+        E.smash()
+    )
+func run(f):
+    pass
+"#;
+        let calls = gd_calls(&[("boss.gd", boss), ("tool.gd", tool)]);
+        let call = |from: &str| (format!("Boss.{from}"), "Tool.smash".to_owned());
+        assert!(calls.contains(&call("after_block")), "{calls:?}");
+        assert!(!calls.contains(&call("inside_block")), "{calls:?}");
+        assert!(!calls.contains(&call("same_level")), "{calls:?}");
+    }
+
     // Lambdas nest on one line up to the limit; one more stops the line
     // with a partial failure, and the rest of the file keeps its edges.
     #[test]

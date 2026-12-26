@@ -462,6 +462,16 @@ impl<'t> Body<'t> {
         self.line + self.text.starts.partition_point(|&s| s <= pos) - 1
     }
 
+    // How far the line of token `k` is indented, when `k` starts a line
+    // after the first.
+    fn column(&self, k: usize) -> Option<usize> {
+        let start = self.token(k)?.start;
+        let line = self.text.starts.partition_point(|&s| s <= start) - 1;
+        let from = *self.text.starts.get(line).filter(|_| line > 0)?;
+        let before = self.text.masked.get(from..start)?;
+        before.trim_start().is_empty().then_some(start - from)
+    }
+
     // Whether token `k` touches the token before it.
     fn touches(&self, k: usize) -> bool {
         k > 0
@@ -883,7 +893,9 @@ fn lambda_body(
     if colon + 1 == end {
         return end;
     }
-    // Each line of a body inside the logical line is a suite of its own.
+    // Each line of a body inside the logical line is a suite of its own,
+    // indented as written: a block's variables end where it does.
+    let declared = vars.visible.len();
     let mut a = colon + 1;
     while a < stop && !b.spent.get() {
         let mut e = a + 1;
@@ -902,7 +914,19 @@ fn lambda_body(
             }
             e += 1;
         }
-        suite(b, a, e, indent + 1, vars, out);
+        let line = match b.column(a) {
+            Some(column) => {
+                let records = &vars.records;
+                let mut k = 0;
+                vars.visible.retain(|&r| {
+                    k += 1;
+                    k <= declared || records[r].indent <= column
+                });
+                column
+            }
+            None => indent + 1,
+        };
+        suite(b, a, e, line, vars, out);
         a = e;
     }
     vars.visible.truncate(scope);
