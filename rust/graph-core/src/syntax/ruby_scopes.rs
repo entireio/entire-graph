@@ -225,6 +225,20 @@ const HOOK_CALLS: &[&[u8]] = &[
     b"public_send",
 ];
 
+// Module-body calls known to define no instance method under a new name.
+const MODULE_PLAIN: &[&[u8]] = &[
+    b"module_function",
+    b"autoload",
+    b"freeze",
+    b"puts",
+    b"warn",
+    b"raise",
+    b"private_class_method",
+    b"public_class_method",
+    b"remove_method",
+    b"undef_method",
+];
+
 const ATTRS: &[&[u8]] = &[b"attr", b"attr_reader", b"attr_writer", b"attr_accessor"];
 
 // A receiver without parentheses around it.
@@ -489,8 +503,16 @@ fn first_parameter(params: Option<Node>, src: &[u8]) -> Option<Option<&[u8]>> {
     })
 }
 
-// Calls that reach the hook's local variables by name at run time.
-const REFLECTS: &[&[u8]] = &[b"eval", b"binding", b"local_variable_get"];
+// Calls that reach the hook's local variables by name at run time, or run
+// a method the call does not spell out.
+const REFLECTS: &[&[u8]] = &[
+    b"eval",
+    b"binding",
+    b"local_variable_get",
+    b"send",
+    b"__send__",
+    b"public_send",
+];
 
 // Whether a hook body may add or replace class methods of the class that
 // mixes the module in: it uses the hook's parameter, which is that class,
@@ -513,7 +535,7 @@ fn hook_mutates(body: Vec<Node>, param: Option<&[u8]>, on_self: bool, src: &[u8]
             b"call" => {
                 let method = n.field(b"method").map_or(&b""[..], |m| m.text(src));
                 let bare = n.field(b"receiver").is_none();
-                method == b"singleton_class" || (bare && (on_self || REFLECTS.contains(&method)))
+                method == b"singleton_class" || REFLECTS.contains(&method) || (bare && on_self)
             }
             _ => false,
         };
@@ -850,7 +872,16 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 {
                     // `Other.class_attribute :limit` may define the class
                     // method it names, wherever it runs.
-                    for name in literal_names(n, src) {
+                    let names = literal_names(n, src);
+                    // `Wrap.define_method(name)` defines a method whose
+                    // name the tree does not spell out.
+                    let computed = matches!(method, b"define_method" | b"alias_method")
+                        && names.is_empty()
+                        || ATTRS.contains(&method) && names.len() < arguments(n).len();
+                    if computed {
+                        out.unknown.push((site.clone(), None));
+                    }
+                    for name in names {
                         out.unknown.push((site.clone(), Some(name)));
                     }
                 }
@@ -968,7 +999,11 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                                 _ if ATTRS.contains(&method) => names.len() < arguments(n).len(),
                                 b"include" | b"prepend" | b"included" | b"extended"
                                 | b"prepended" => false,
-                                _ => !PLAIN.contains(&method) && !HOOK_CALLS.contains(&method),
+                                _ => {
+                                    !PLAIN.contains(&method)
+                                        && !HOOK_CALLS.contains(&method)
+                                        && !MODULE_PLAIN.contains(&method)
+                                }
                             };
                             entry.defines.extend(names);
                             match method {
@@ -1310,6 +1345,8 @@ mod tests {
             "module M\n  def self.included(...)\n    Setup.call(...)\n  end\nend\n",
             "module M\n  def self.included(base)\n    eval(\"base.extend(Limits)\")\n  end\nend\n",
             "module M\n  def self.included(base)\n    singleton_class().prepend(Wrap)\n  end\nend\n",
+            "module M\n  def self.included(base)\n    Kernel.eval(\"base.extend(Limits)\")\n  end\nend\n",
+            "module M\n  def self.included(base)\n    send(:eval, \"base.extend(Limits)\")\n  end\nend\n",
             "module M\n  extend Concern\nend\n",
             "module M\n  included do\n    scope :x\n  end\nend\n",
             "module M\n  class_methods do\n    def limit; end\n  end\nend\n",
@@ -1338,6 +1375,12 @@ mod tests {
             "module M\n  def method_missing(name, *args); end\nend\n",
         ] {
             assert!(facts(src.as_bytes()).classes[0].opaque, "{src}");
+        }
+        for src in [
+            "module M\n  module_function\n  def limit; end\nend\n",
+            "module M\n  autoload :Helper, \"m/helper\"\n  freeze\nend\n",
+        ] {
+            assert!(!facts(src.as_bytes()).classes[0].opaque, "{src}");
         }
         let plain = "module M\n  include Other\n  def self.helper; end\n  class << self\n    attr_accessor :config\n  end\n  \
                      def limit; end\nend\n";

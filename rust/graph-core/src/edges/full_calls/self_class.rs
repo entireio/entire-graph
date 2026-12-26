@@ -521,7 +521,8 @@ impl<'a> Classes<'a> {
         let Some(module) = self.modules.get(path) else {
             return true;
         };
-        if self.unknown.contains(leaf(path)) {
+        // Changed outside its body, or in a file that does not parse.
+        if self.uncertain(path, name) {
             return true;
         }
         module.opaque
@@ -1300,6 +1301,23 @@ end
         assert!(!binds(
             &(wrap.to_owned() + &class("  singleton_class().prepend(Wrap)", ""))
         ));
+        // A module given methods from outside its body.
+        for change in [
+            "%i[limit].each { |m| Wrap.define_method(m) { 2 } }\n",
+            "Wrap.attr_reader(*NAMES)\n",
+            "Wrap.module_eval { }\n",
+            "Wrap.define_method(:limit) { 2 }\n",
+        ] {
+            let code = format!(
+                "module Wrap\nend\n{change}{}",
+                class("  singleton_class.prepend(Wrap)", "")
+            );
+            assert!(!binds(&code), "{code}");
+        }
+        assert!(binds(&format!(
+            "module Wrap\nend\nWrap.define_method(:other) {{ 2 }}\n{}",
+            class("  singleton_class.prepend(Wrap)", "")
+        )));
         // A hook that passes an anonymous parameter on.
         for hook in [
             "def self.included(*)\n    Setup.call(*)\n  end",
