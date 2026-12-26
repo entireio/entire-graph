@@ -331,7 +331,7 @@ pub(crate) fn scope(
             stack.push((c, 0, Some(n), parent));
         }
     }
-    let reads = (lang != Lang::Python).then_some(reads);
+    let reads = Some(reads);
     Some(Scope { hidden: out, reads })
 }
 
@@ -611,7 +611,7 @@ impl Lang {
                     _ => true,
                 }
             }
-            Self::Python => true,
+            Self::Python => !matches!(parent.ty(), b"global_statement" | b"nonlocal_statement"),
         }
     }
 

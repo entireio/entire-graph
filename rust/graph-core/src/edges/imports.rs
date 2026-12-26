@@ -61,6 +61,13 @@ impl Binding<'_> {
         if self.module != attribute.is_some() {
             return None;
         }
+        // An unaliased dotted import binds the root package. An alias
+        // or a from-import of a submodule binds the submodule itself.
+        let module = if self.module {
+            self.python_modules.first()?
+        } else {
+            module
+        };
         let member = attribute
             .unwrap_or_else(|| self.python_aliases.first().map_or(local, |(_, name)| name));
         Some((module, member))

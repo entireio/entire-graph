@@ -2082,6 +2082,51 @@ def method(): Client.open()
     }
 
     #[test]
+    fn python_constant_scope_declarations_and_dotted_imports() {
+        let inv = inventory(
+            &[
+                ("pkg/__init__.py", "VALUE = 1"),
+                ("pkg/base.py", "VALUE = 2"),
+                (
+                    "use.py",
+                    r#"import pkg.base
+import pkg.base as sub
+VALUE = 3
+def package(): return pkg.VALUE
+def child(): return sub.VALUE
+def reset():
+    global VALUE
+    VALUE = 0
+def read():
+    global VALUE
+    return VALUE
+"#,
+                ),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        rows.retain(|r| r.kind == "READS_FIELD");
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        for (from, file) in [
+            (":package", "pkg/__init__.py"),
+            (":child", "pkg/base.py"),
+            (":read", "use.py"),
+        ] {
+            assert!(
+                has_edge(
+                    &rows,
+                    "READS_FIELD",
+                    from,
+                    &format!("{file}:variable:VALUE")
+                ),
+                "{rows:?}"
+            );
+        }
+    }
+
+    #[test]
     fn python_constant_comprehensions_and_dict_keys() {
         let inv = inventory(
             &[(
