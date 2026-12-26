@@ -44,6 +44,12 @@ pub(crate) fn same_path(a: &str, b: &str) -> bool {
         && a.split('.').zip(b.split('.')).all(|(a, b)| same_name(a, b))
 }
 
+/// A dotted C# path with the `@` of every segment dropped: equal for two
+/// paths exactly when `same_path` holds, for keys and sorting.
+pub(crate) fn path_key(path: &str) -> String {
+    path.split('.').map(bare).collect::<Vec<_>>().join(".")
+}
+
 /// The two names a symbol declared as the C# name `name` can carry, plain
 /// and verbatim, so a lookup by name finds it either way.
 pub(crate) fn spellings(name: &str) -> [String; 2] {

@@ -21,6 +21,8 @@ pub(crate) struct Container {
     pub(crate) bases: Vec<BaseName>,
     /// Whether a C# type is declared `file`: visible only in its own file.
     pub(crate) file_local: bool,
+    /// How many type parameters a C# type declares.
+    pub(crate) arity: usize,
     /// What a C# type declares directly, of every member kind a simple
     /// name can denote: methods, properties, fields and constants, events
     /// (field-like and with accessors), delegates and nested types.
@@ -41,6 +43,8 @@ pub(crate) struct BaseName {
     pub(crate) segments: Vec<String>,
     /// What the first segment is looked up in.
     pub(crate) rooted: Rooted,
+    /// How many type arguments the last segment has.
+    pub(crate) arity: usize,
     /// Where the name starts, the position it is looked up from.
     pub(crate) at: usize,
 }
@@ -77,6 +81,8 @@ pub(crate) struct Declared {
     pub(crate) is_static: bool,
     pub(crate) extension: bool,
     pub(crate) explicit: bool,
+    /// How many type parameters a nested type declares.
+    pub(crate) arity: usize,
 }
 
 /// The accessibility of a C# member or nested type, as its modifiers
@@ -352,6 +358,33 @@ fn csharp_member_names(member: Node) -> Vec<Node> {
     }
 }
 
+// How many type parameters a C# declaration declares.
+fn csharp_arity(declaration: Node) -> usize {
+    declaration
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() == b"type_parameter_list")
+        .flat_map(|list| list.children())
+        .filter(|p| p.ty() == b"type_parameter")
+        .count()
+}
+
+// How many type arguments the last segment of a C# type name has.
+fn csharp_type_arguments(name: Node) -> usize {
+    let last = match name.ty() {
+        b"qualified_name" | b"alias_qualified_name" => name.field(b"name"),
+        _ => Some(name),
+    };
+    last.filter(|n| n.ty() == b"generic_name").map_or(0, |n| {
+        n.children()
+            .into_iter()
+            .filter(|c| c.ty() == b"type_argument_list")
+            .flat_map(|list| list.children())
+            .filter(|a| unsafe { super::ts_node_is_named(*a) })
+            .count()
+    })
+}
+
 // The segments of a C# base type name, root first, into `out`, and where
 // its first segment is looked up; None for a node that is no name at all
 // (a predefined type, say).
@@ -426,6 +459,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                     Some(BaseName {
                         segments,
                         rooted,
+                        arity: csharp_type_arguments(base),
                         at: base.start(),
                     })
                 })
@@ -452,6 +486,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                         .children()
                         .iter()
                         .any(|c| c.ty() == b"explicit_interface_specifier");
+                    let arity = csharp_arity(member);
                     let nested = matches!(
                         member.ty(),
                         b"class_declaration"
@@ -471,6 +506,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                             is_static: is_static || nested,
                             extension,
                             explicit,
+                            arity,
                         })
                 })
                 .collect();
@@ -492,6 +528,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                     name: name(type_name),
                     bases,
                     file_local: csharp_modifiers(n).any(|m| m == b"file"),
+                    arity: csharp_arity(n),
                     members,
                     properties,
                     module: false,
@@ -622,6 +659,7 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                     name: rust_name(text(name)),
                     bases: vec![],
                     file_local: false,
+                    arity: 0,
                     members: vec![],
                     properties: vec![],
                     module: true,

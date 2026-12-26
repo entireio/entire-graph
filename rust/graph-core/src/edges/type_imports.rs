@@ -11,6 +11,8 @@ pub(super) struct Index<'a> {
     python: HashMap<&'a str, PythonModule<'a>>,
     // Full paths of C# types, for nested types that hide a using alias.
     csharp_types: HashSet<String>,
+    // Every namespace a C# file declares, with its parents.
+    csharp_namespaces: HashSet<String>,
 }
 
 struct PythonModule<'a> {
@@ -877,8 +879,14 @@ impl<'a> Index<'a> {
         }
         if csharp {
             this.csharp_types = this.names.values().cloned().collect();
+            this.csharp_namespaces = namespaces;
         }
         this
+    }
+
+    /// C#: whether some file declares the namespace `path`.
+    pub(super) fn csharp_namespace(&self, path: &str) -> bool {
+        self.csharp_namespaces.contains(path)
     }
 
     pub(super) fn partial_class<'s>(
