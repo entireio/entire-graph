@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_016JxaXci1PT4Jayf1Q2gnrN",
+  "agent_id": "aa9e0183e5c0c2ace",
+  "subagent_type": "general-purpose",
+  "task_description": "Cold check of trail 3638 diff",
+  "token_usage": {
+    "input_tokens": 32,
+    "cache_creation_tokens": 83167,
+    "cache_read_tokens": 921548,
+    "output_tokens": 22365,
+    "api_call_count": 16
+  },
+  "started_at": "2026-12-25T23:08:04.552986-08:00",
+  "completed_at": "2026-12-25T23:11:59.552059-08:00"
+}
