@@ -1,0 +1,222 @@
+package cli
+
+import (
+	"bytes"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-graph/internal/agentsetup"
+)
+
+func hostTree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	files := make(map[string]string)
+	tree := os.DirFS(root)
+	err := fs.WalkDir(tree, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			files[name+"/"] = ""
+			return nil
+		}
+		data, err := fs.ReadFile(tree, name)
+		files[name] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestSetupCodexFixtureRoundTrip(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	if err := os.CopyFS(repo, os.DirFS("testdata/setup-codex")); err != nil {
+		t.Fatal(err)
+	}
+	// A host install should not even parse another host's local settings.
+	writeFileForTest(t, filepath.Join(repo, ".claude", "settings.local.json"), "unfinished {")
+	before := hostTree(t, repo)
+	run := func(action string, extra ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		args := append([]string{"setup", action, "codex", "--repo=" + repo}, extra...)
+		err := Run(t.Context(), Options{Stdout: &out, Stderr: &out}, args)
+		if err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, &out)
+		}
+		return out.String()
+	}
+	plan := run("install", "--dry-run")
+	if !strings.Contains(plan, filepath.Join(repo, ".entire")+string(filepath.Separator)+"\n") {
+		t.Fatalf("missing directory in dry run: %s", plan)
+	}
+	for _, name := range []string{"AGENTS.md", agentsetup.Path} {
+		if !strings.Contains(plan, filepath.Join(repo, name)) {
+			t.Errorf("plan omitted %s: %s", name, plan)
+		}
+	}
+	if !maps.Equal(before, hostTree(t, repo)) {
+		t.Fatal("install preview wrote to the fixture")
+	}
+	run("install")
+	installed := hostTree(t, repo)
+	if wired, missing := agentsetup.AgentsWired(repo); !wired {
+		t.Fatalf("installation is missing %v", missing)
+	}
+	if !strings.HasPrefix(installed["AGENTS.md"], before["AGENTS.md"]) ||
+		!strings.Contains(installed["AGENTS.md"], "@.entire/agent-guide.md") ||
+		!strings.Contains(installed[agentsetup.Path], "entire graph query") {
+		t.Fatal("missing live instructions or changed the example block")
+	}
+	for _, name := range []string{".codex/config.toml", "CLAUDE.md", ".claude/settings.local.json"} {
+		if installed[name] != before[name] {
+			t.Errorf("%s changed during install", name)
+		}
+	}
+	if out := run("install"); !strings.Contains(out, "no changes") {
+		t.Fatalf("repeat install: %s", out)
+	}
+	if out := run("uninstall", "--dry-run"); !strings.Contains(out, "remove "+filepath.Join(repo, agentsetup.Path)) ||
+		!maps.Equal(installed, hostTree(t, repo)) {
+		t.Fatalf("unexpected uninstall preview: %s", out)
+	}
+	run("uninstall")
+	if wired, _ := agentsetup.AgentsWired(repo); wired {
+		t.Fatal("fixture still reported as installed")
+	}
+	if out := run("uninstall"); !strings.Contains(out, "no changes") {
+		t.Fatalf("repeat uninstall: %s", out)
+	}
+	if !maps.Equal(before, hostTree(t, repo)) {
+		t.Fatal("install followed by uninstall did not restore every path and byte")
+	}
+}
+
+func TestSetupDetectHosts(t *testing.T) {
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	detect := func(want string) {
+		t.Helper()
+		var out bytes.Buffer
+		err := Run(t.Context(), Options{Stdout: &out}, []string{"setup", "detect"})
+		if err != nil || !strings.Contains(out.String(), "codex: "+want+"\n") {
+			t.Fatalf("detect: %q, %v", out.String(), err)
+		}
+	}
+	detect("not found on PATH")
+	name := "codex"
+	sentinel := filepath.Join(bin, "invoked")
+	t.Setenv("HOST_DETECT_SENTINEL", sentinel)
+	program := "#!/bin/sh\n: > \"$HOST_DETECT_SENTINEL\"\n"
+	if runtime.GOOS == "windows" {
+		name += ".cmd"
+		t.Setenv("PATHEXT", ".CMD")
+		program = "@echo invoked > \"%HOST_DETECT_SENTINEL%\"\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(program), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	detect("found on PATH")
+	if _, err := os.Stat(sentinel); !os.IsNotExist(err) {
+		t.Fatalf("discovery ran the host: %v", err)
+	}
+}
+
+func TestSetupHostRejectsInvalidRequests(t *testing.T) {
+	repo := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"detect", "extra"}, "usage: entire graph setup detect"},
+		{[]string{"install"}, "usage: entire graph setup install"},
+		{[]string{"uninstall", "other"}, "usage: entire graph setup uninstall"},
+		{[]string{"install", "codex", "--statusline"}, "flag provided but not defined: -statusline"},
+		{[]string{"uninstall", "codex", "--strict"}, "flag provided but not defined: -strict"},
+		{[]string{"install", "codex", "--repo", repo, "--repo", repo}, "given more than once"},
+	} {
+		err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}}, append([]string{"setup"}, tc.args...))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%v: got %v, want %q", tc.args, err, tc.want)
+		}
+	}
+	for _, action := range []string{"install", "uninstall"} {
+		err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: home}}, []string{"setup", action, "codex"})
+		if err == nil || !strings.Contains(err.Error(), "home folder") {
+			t.Errorf("implicit home %s: %v", action, err)
+		}
+	}
+	if len(hostTree(t, repo)) != 1 || len(hostTree(t, home)) != 1 {
+		t.Fatal("a refused request wrote files")
+	}
+}
+
+func TestSetupHostMixedRepoSpellings(t *testing.T) {
+	t.Parallel()
+	a, b := t.TempDir(), t.TempDir()
+	for _, repo := range []string{a, b} {
+		if err := Run(t.Context(), Options{}, []string{"setup", "install", "codex", "--repo", repo}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := hostTree(t, a), hostTree(t, b)
+	for _, flags := range [][]string{{"--repo", a, "-repo", b}, {"-repo=" + a, "--repo=" + b}} {
+		err := Run(t.Context(), Options{}, append([]string{"setup", "uninstall", "codex"}, flags...))
+		if err == nil || !strings.Contains(err.Error(), "only once") ||
+			!maps.Equal(first, hostTree(t, a)) || !maps.Equal(second, hostTree(t, b)) {
+			t.Fatalf("ambiguous repo %q: %v", flags, err)
+		}
+	}
+}
+
+func TestSetupHostExplicitEmptyRepo(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	opts := Options{Env: EntireEnv{RepoRoot: repo}}
+	for _, action := range []string{"install", "uninstall"} {
+		if action == "uninstall" {
+			if err := Run(t.Context(), opts, []string{"setup", "install", "codex", "--repo", repo}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := hostTree(t, repo)
+		for _, extra := range [][]string{{"--repo="}, {"--repo", ""}, {"--repo= "}} {
+			err := Run(t.Context(), opts, append([]string{"setup", action, "codex"}, extra...))
+			if err == nil || !strings.Contains(err.Error(), "non-empty project root") || !maps.Equal(before, hostTree(t, repo)) {
+				t.Fatalf("%s %q fell back to the implicit root", action, extra)
+			}
+		}
+	}
+}
+
+func TestSetupHostNestedDryRun(t *testing.T) {
+	outer := t.TempDir()
+	inner := filepath.Join(outer, "inner")
+	for _, root := range []string{outer, inner} {
+		if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outer))
+	before := hostTree(t, outer)
+	for _, action := range []string{"install", "uninstall"} {
+		var warning bytes.Buffer
+		opts := Options{Env: EntireEnv{RepoRoot: inner}, Stderr: &warning}
+		err := Run(t.Context(), opts, []string{"setup", action, "codex", "--dry-run"})
+		want := "entire graph setup " + action + " codex --dry-run --repo " + shellQuotedRepoDir(outer)
+		if err != nil || !strings.Contains(warning.String(), want) || !maps.Equal(before, hostTree(t, outer)) {
+			t.Fatalf("unsafe nested preview: %v, %s", err, &warning)
+		}
+	}
+}

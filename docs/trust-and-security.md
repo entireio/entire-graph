@@ -265,7 +265,14 @@ these rules existed misses instead of re-emitting the paths it named.
   the same redirect and identity checks as snapshot cache writes; reads,
   atomic writes and cleanup operate through held directory handles. A refused
   cache leaves the status line rendering without persistence.
-- `setup` writes through three primary repository paths, disclosed in
+- The [named Codex installer](agents.md#codex) confines writes and removals
+  to `AGENTS.md`, `.entire/agent-guide.md` and the guide's directory. It
+  rejects linked targets. The ownership comment in the live block carries
+  no paths or user text. A checksum detects accidental edits to the comment.
+  Removing a guide also requires matching both the generated content and
+  the recorded digest after normalizing CRLF to LF. Directory removal is
+  non-recursive. `setup detect` checks `PATH` without executing any host.
+- Standard `setup` writes through three primary repository paths, disclosed in
   [agent activation](agents.md): `.entire/agent-guide.md` and managed blocks
   in `AGENTS.md` and `CLAUDE.md`. It also merges one Claude Code hook entry
   (skipped with `--no-claude-hook`) and, only when the user chooses it at the
