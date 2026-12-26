@@ -5,10 +5,10 @@ boxing, array component types and empty varargs. A `null` argument can
 select the most specific reference type. Classes inherit abstract interface
 overloads alongside default methods. An implementation of a generic
 interface keeps calls to its override even when the argument is `null`
-or its type is unknown. The resolver preserves all array
-dimensions after a name. Missing type information can still leave one
-possible overload. When it could change the winner, the engine leaves
-the call unresolved.
+or its type is unknown. The resolver counts all array dimensions after
+each name, including fields declared together. Missing type information
+can still leave one possible overload. When it could change the winner,
+the engine leaves the call unresolved.
 Pattern variables hide same-named fields on paths that
 require a match, including after a loop that exits only on a match.
-Java identity revision 7 refreshes cached calls for these targets.
+Java identity revision 8 refreshes cached calls for these targets.

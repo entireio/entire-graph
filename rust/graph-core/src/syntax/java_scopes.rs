@@ -16,7 +16,9 @@ pub(crate) struct Facts {
     pub(crate) imports: HashMap<String, String>,
     pub(crate) parameters: Vec<Parameter>,
     pub(crate) methods: HashMap<usize, Method>,
-    pub(crate) fields: HashMap<usize, String>,
+    // Field symbols share the declaration's offset, but each name can
+    // have its own array dimensions, as in String row[], grid[][].
+    pub(crate) fields: HashMap<usize, HashMap<String, String>>,
     pub(crate) supertypes: HashMap<usize, Vec<Supertype>>,
 }
 
@@ -791,8 +793,11 @@ pub(crate) fn read(
                         };
                         let ty = with_dimensions(*d, ty.clone());
                         if n.ty() == b"field_declaration" {
-                            facts.fields.insert(d.start(), ty.clone());
-                            facts.fields.entry(n.start()).or_insert(ty);
+                            facts
+                                .fields
+                                .entry(n.start())
+                                .or_default()
+                                .insert(text(name, source).into(), ty);
                         } else {
                             let (ty, kind) = if ty == "var" {
                                 bindings.initializer(*d, source)

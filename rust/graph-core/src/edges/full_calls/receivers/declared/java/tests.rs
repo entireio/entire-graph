@@ -1637,6 +1637,75 @@ class Matrices {
 }
 
 #[test]
+fn java_receivers_distinguish_arguments_from_the_same_field_declaration() {
+    check(
+        &[(
+            "Fields.java",
+            r#"
+class Sink {
+    void send(Object[] row) {}
+    void send(Object[][] grid) {}
+}
+class Fields {
+    String one[], matrix[][];
+    String grid[][], row[];
+    String[][] separate;
+    void first(Sink[] sinks) { for (Sink s : sinks) s.send(one); }
+    void second(Sink[] sinks) { for (Sink s : sinks) s.send(matrix); }
+    void explicit(Sink[] sinks) { for (Sink s : sinks) s.send(this.matrix); }
+    void reversed(Sink[] sinks) { for (Sink s : sinks) s.send(row); }
+    void control(Sink[] sinks) { for (Sink s : sinks) s.send(separate); }
+}
+"#,
+        )],
+        &[
+            "Fields.first -> Fields.java:Sink.send | void send(Object[] row)",
+            "Fields.second -> Fields.java:Sink.send | void send(Object[][] grid)",
+            "Fields.explicit -> Fields.java:Sink.send | void send(Object[][] grid)",
+            "Fields.reversed -> Fields.java:Sink.send | void send(Object[] row)",
+            "Fields.control -> Fields.java:Sink.send | void send(Object[][] grid)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_use_each_inherited_field_type_for_receivers_and_arguments() {
+    check(
+        &[
+            (
+                "Batches.java",
+                r#"
+class Sink {
+    void send(Object[] row) {}
+    void send(Object[][] grid) {}
+}
+class Batches {
+    Sink first, batch[];
+    Sink others[], spare;
+    String[] row, matrix[];
+}
+"#,
+            ),
+            (
+                "Outbox.java",
+                r#"
+class Outbox extends Batches {
+    void loop() { for (var s : this.batch) s.send(matrix); }
+    void direct() { this.spare.send(row); }
+    void shadow(String[] matrix) { for (var s : batch) s.send(matrix); }
+}
+"#,
+            ),
+        ],
+        &[
+            "Outbox.loop -> Batches.java:Sink.send | void send(Object[][] grid)",
+            "Outbox.direct -> Batches.java:Sink.send | void send(Object[] row)",
+            "Outbox.shadow -> Batches.java:Sink.send | void send(Object[] row)",
+        ],
+    );
+}
+
+#[test]
 fn java_receivers_require_a_match_on_every_exit_to_the_next_statement() {
     check(
         &[(

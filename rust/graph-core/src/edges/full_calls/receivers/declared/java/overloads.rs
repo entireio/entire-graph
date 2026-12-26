@@ -229,8 +229,7 @@ impl<'a> Resolver<'_, 'a> {
                 }
             }
             Argument::Field(name) => {
-                let field = self.idx.field_declaration(&self.from.container_id, name)?;
-                let ty = self.facts(field)?.fields.get(&field.source_start_byte)?;
+                let (field, ty) = self.field_type(name)?;
                 self.identity(field, ty)
             }
             Argument::Factory(name, arity) => {

@@ -111,6 +111,12 @@ impl<'ctx, 'a> Resolver<'ctx, 'a> {
         self.facts(symbol)?.methods.get(&symbol.source_start_byte)
     }
 
+    fn field_type(&self, name: &str) -> Option<(&'a Symbol, &str)> {
+        let field = self.idx.field_declaration(&self.from.container_id, name)?;
+        let fields = self.facts(field)?.fields.get(&field.source_start_byte)?;
+        Some((field, fields.get(name)?))
+    }
+
     fn named_methods<'s>(
         &'s self,
         owner: &'s str,
@@ -211,14 +217,6 @@ impl<'a> Calls<'a> {
             from,
         };
         let caller = resolver.method(from)?;
-        let field_type = |label: &str| {
-            let field = idx.field_declaration(&from.container_id, label)?;
-            let ty = resolver
-                .facts(field)?
-                .fields
-                .get(&field.source_start_byte)?;
-            Some((field, ty))
-        };
         let mut masked = None;
         // Each selected method supplies its declared return type to later
         // calls on the result, including a local initialized with that call.
@@ -267,7 +265,8 @@ impl<'a> Calls<'a> {
                 }
                 Receiver::Inferred(ty) | Receiver::Element(ty) => (self.java_type(from, ty), true),
                 Receiver::FieldElement(field) => (
-                    field_type(field)
+                    resolver
+                        .field_type(field)
                         .and_then(|(origin, ty)| self.java_type(origin, ty.strip_suffix("[]")?)),
                     true,
                 ),
@@ -286,7 +285,7 @@ impl<'a> Calls<'a> {
                     (owner, claimed)
                 }
                 Receiver::Field | Receiver::Name => {
-                    let owner = if let Some((field, ty)) = field_type(&call.label) {
+                    let owner = if let Some((field, ty)) = resolver.field_type(&call.label) {
                         self.java_type(field, ty)
                     } else if matches!(call.receiver, Receiver::Name) {
                         static_call = true;
