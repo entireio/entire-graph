@@ -3,11 +3,13 @@
 Run: python3 -m unittest discover -s action -p '*_test.py'
 """
 
+import json
 import os
 import sys
 import tempfile
 import unittest
 import urllib.error
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "testdata"))
@@ -35,6 +37,55 @@ class UpsertTest(unittest.TestCase):
         self.assertEqual(len(self.state.comments), 1)
         self.assertEqual(self.state.comments[0]["body"], comment.marker("default") + "\nsecond push")
         self.assertEqual(self.methods(), ["GET", "POST", "GET", "GET", "PATCH"])
+
+    def test_mock_keeps_previous_state_readable_during_save(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = mock_github.State("test-token", os.path.join(directory, "state.json"))
+            state.save()
+            state.requests.append({"method": "GET", "path": "/repos/o/r/issues/7/comments"})
+            dump = json.dump
+            observed = []
+
+            # Read after the writer opens its destination, before it writes any JSON.
+            def observe_write(*args, **kwargs):
+                with open(state.path, encoding="utf-8") as reader:
+                    observed.append(reader.read())
+                dump(*args, **kwargs)
+
+            with mock.patch.object(json, "dump", observe_write):
+                state.save()
+            self.assertEqual([json.loads(text) for text in observed], [{"comments": [], "requests": []}])
+            with open(state.path, encoding="utf-8") as reader:
+                self.assertEqual(json.load(reader), {"comments": [], "requests": state.requests})
+
+    def test_mock_publishes_state_before_each_response(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        state = mock_github.State("test-token", os.path.join(directory.name, "state.json"))
+        state.save()
+        server, url = mock_github.serve(state)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        published = []
+
+        # Observe the file just before headers leave the server. Reading it
+        # after the client returns would race a late save and usually pass.
+        class ObserveReply(server.RequestHandlerClass):
+            def end_headers(self):
+                with open(state.path, encoding="utf-8") as handle:
+                    published.append(json.load(handle))
+                super().end_headers()
+
+        server.RequestHandlerClass = ObserveReply
+        github = comment.GitHub(url, "test-token")
+        created = github.request("POST", "/repos/o/r/issues/7/comments", {"body": "first"})
+        github.request("GET", "/repos/o/r/issues/7/comments")
+        path = f"/repos/o/r/issues/comments/{created['id']}"
+        github.request("PATCH", path, {"body": "second"})
+        github.request("DELETE", path)
+        self.assertEqual([s["requests"] for s in published], [state.requests[:i] for i in range(1, 5)])
+        self.assertEqual([[c["body"] for c in s["comments"]] for s in published],
+                         [["first"], ["first"], ["second"], []])
 
     def test_overlapping_runs_leave_one_comment(self):
         # Run B created a comment while run A was between its lookup and its

@@ -46,6 +46,7 @@ mod proto;
 pub(crate) mod python_scopes;
 mod recovery;
 pub(crate) mod references;
+pub(crate) mod ruby_scopes;
 pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
@@ -194,6 +195,7 @@ fn receiver_tree(
             "C#" => (tree_sitter_c_sharp(), None),
             "Rust" => (tree_sitter_rust(), None),
             "Objective-C" => (tree_sitter_objc(), Some(mask::objc(source.as_bytes()))),
+            "Ruby" => (tree_sitter_ruby(), None),
             _ => unreachable!(),
         }
     };

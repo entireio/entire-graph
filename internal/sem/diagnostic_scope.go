@@ -82,6 +82,7 @@ var snapshotScopedDiagnosticCodes = map[string]bool{
 	"W_SKIP_REPORT_UNAVAILABLE":           true,
 	SnapshotNotCachedCode:                 true,
 	TSConfigParseCode:                     true,
+	RubySelfClassUnboundCode:              true,
 	TSConfigPatternLimitCode:              true,
 	"W_VALUE_REFERENCES_UNMODELLED":       true,
 	"W_WALK_MOUNT_SKIPPED":                true,
