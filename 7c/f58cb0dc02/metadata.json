@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "7cf58cb0dc02",
+  "strategy": "manual-commit",
+  "branch": "graph/3485-host-ownership",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "README.md",
+    "docs/agent-coordination.md",
+    "docs/agents.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/7c/f58cb0dc02/0/metadata.json",
+      "transcript": "/7c/f58cb0dc02/0/full.jsonl",
+      "compact_transcript": "/7c/f58cb0dc02/0/transcript.jsonl",
+      "content_hash": "/7c/f58cb0dc02/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 42519,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 6384133,
+    "output_tokens": 11233,
+    "api_call_count": 47
+  },
+  "redaction": {
+    "replacements": 61,
+    "layers": {
+      "betterleaks": 98,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 2,
+      "credentialed_uri": 24,
+      "entropy": 33,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "20c11255efff6e154855c7fa672443f35c43c224"
+  ]
+}
