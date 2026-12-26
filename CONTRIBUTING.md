@@ -132,6 +132,12 @@ covers its comment script locally).
   review split from behavior changes.
 - Describe how you verified the change, including the command you ran. A claim
   with no command behind it will be asked for one.
+- GitHub does not run the test workflow for a pull request that conflicts with
+  its base branch. The `merge-conflict` workflow's check "Merges cleanly into
+  the base branch" fails in that case and names the conflicting files. Merge
+  the base branch, resolve and push: only a push starts the test run. If the
+  base branch changes so that the conflict disappears on its own, re-running
+  the failed check turns it green, but the tests still need a push.
 - Report security-relevant findings through
   [GitHub Issues](https://github.com/entireio/entire-graph/issues) if they are
   already public, and privately to the maintainers if they are not.
