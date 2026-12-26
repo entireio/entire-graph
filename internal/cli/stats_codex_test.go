@@ -227,6 +227,9 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query --repo=~/proj", []string{"pushd; entire graph query --repo=~/proj"}},
 		{"export Q=--repo=/other; entire graph query $Q --query x", []string{"pushd; entire graph query $Q --query x"}},
 		{"export Y=' /etc/passwd'; entire graph query --query x | grep a$Y", nil},
+		{"echo $'\\'; entire graph query y #'", nil},
+		{"echo a\\; rg y", nil},
+		{"timeout 1 entire graph query x", nil},
 		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire graph query --repo $R"}},
 		{"entire graph query --repo ~/proj", []string{"pushd; entire graph query --repo ~/proj"}},
 		// Allowed shapes.

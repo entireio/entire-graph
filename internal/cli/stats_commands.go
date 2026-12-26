@@ -107,11 +107,11 @@ func (b *codexBatch) shellBatch(ctx context.Context, script string, depth int) {
 func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string) {
 	ambiguous := sem.WalkShellStages(ctx, script, func(cmd sem.ShellStage) bool {
 		stage := cmd.Source
-		// A wrapper such as time, env or sudo may print, move or not run
+		// A wrapper such as time, env, sudo or timeout may print, move or not run
 		// the command it wraps.
 		// The text classifiers below must read the command the shell runs:
 		// a quoted or optional name, or one they skip, is not counted.
-		if !cmd.Attributed || commandPrefixes[cmd.Name] || cmd.Name != shellCommandWord(cmd.Command) ||
+		if !cmd.Attributed || commandPrefixes[cmd.Name] || cmd.Name == "timeout" || cmd.Name != shellCommandWord(cmd.Command) ||
 			strings.HasPrefix(cmd.Name, "-") || !textFilters(cmd.Pipe) {
 			// The command may not have run, or not as written. Keep the
 			// output visible without counting a call or pricing a result.

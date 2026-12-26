@@ -141,7 +141,7 @@ func attributedStatement(n *sitter.Node, src []byte, visit func(ShellStage) bool
 			// CDPATH changes where a later cd goes and makes it print.
 			assignment := n.NamedChild(i)
 			name := assignment.ChildByFieldName("name")
-			ok = assignment.Type() == "variable_assignment" && plainWords(assignment) &&
+			ok = assignment.Type() == "variable_assignment" && plainWords(assignment, src) &&
 				name != nil && name.Content(src) != "CDPATH"
 		}
 		return ok, ok
@@ -241,7 +241,7 @@ func simpleStage(n *sitter.Node, src []byte) (ShellStage, bool) {
 		if c.Type() == "redirected_statement" {
 			c = c.ChildByFieldName("body")
 		}
-		if c == nil || c.Type() != "command" || !plainWords(statement) || leadingRedirect(c) {
+		if c == nil || c.Type() != "command" || !plainWords(statement, src) || leadingRedirect(c) {
 			return ShellStage{}, false
 		}
 		stages = append(stages, shellStage(c, src))
@@ -272,22 +272,23 @@ func leadingRedirect(c *sitter.Node) bool {
 // plainWords accepts a command with its own redirects made of literals,
 // simple variables and redirects only: nothing that runs or computes, no
 // substitution, arithmetic, parameter operator or command joined inside a
-// here-document redirect.
-func plainWords(statement *sitter.Node) bool {
+// here-document redirect, and no escape the text classifiers may read
+// differently: an ANSI-C string or an unquoted backslash.
+func plainWords(statement *sitter.Node, src []byte) bool {
 	for i := 0; i < int(statement.NamedChildCount()); i++ {
 		child := statement.NamedChild(i)
 		if statement.Type() == "redirected_statement" && child.Type() == "command" && child.StartByte() == statement.StartByte() {
-			if !plainWords(child) {
+			if !plainWords(child, src) {
 				return false
 			}
-		} else if !plainWord(child) {
+		} else if !plainWord(child, src) {
 			return false
 		}
 	}
 	return true
 }
 
-func plainWord(n *sitter.Node) bool {
+func plainWord(n *sitter.Node, src []byte) bool {
 	switch n.Type() {
 	case "heredoc_redirect":
 		// A redirect inside it would hide where the output goes.
@@ -299,8 +300,13 @@ func plainWord(n *sitter.Node) bool {
 		name := n.NamedChild(0)
 		return n.NamedChildCount() == 1 && strings.HasSuffix(name.Type(), "variable_name") &&
 			n.EndByte()-n.StartByte() == name.EndByte()-name.StartByte()+3
-	case "command_name", "word", "number", "raw_string", "string", "string_content",
-		"ansi_c_string", "concatenation", "simple_expansion", "variable_name",
+	case "word":
+		// An unquoted backslash may escape a separator the text classifiers
+		// would split at.
+		if strings.ContainsRune(n.Content(src), '\\') {
+			return false
+		}
+	case "command_name", "number", "raw_string", "string", "string_content", "concatenation", "simple_expansion", "variable_name",
 		"special_variable_name", "variable_assignment", "file_redirect", "file_descriptor",
 		"heredoc_start", "heredoc_body", "heredoc_content", "heredoc_end",
 		"herestring_redirect":
@@ -308,7 +314,7 @@ func plainWord(n *sitter.Node) bool {
 		return false
 	}
 	for i := 0; i < int(n.NamedChildCount()); i++ {
-		if !plainWord(n.NamedChild(i)) {
+		if !plainWord(n.NamedChild(i), src) {
 			return false
 		}
 	}

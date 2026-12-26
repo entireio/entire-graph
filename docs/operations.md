@@ -457,10 +457,11 @@ function definition, `set`, `trap`, `exec`, `eval`, `source` or `.`, `exit`,
 `return`, `alias`, `shopt` or a coprocess anywhere in the script; a branch,
 loop, `case`, group, subshell, background job, negation, command or process
 substitution around the command; an expansion other than a literal or a simple
-variable in its words, such as `${X:?}`; a command joined inside a
+variable in its words, such as `${X:?}`, an ANSI-C string or an unquoted
+backslash; a command joined inside a
 here-document redirect; a glob or brace word in a filter or a `cd` target;
 a nested shell started with options other than `-c` or `-lc`; a wrapper such
-as `time`, `env`, `sudo` or `xargs` in front of the command, or a quoted
+as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the command, or a quoted
 command name; a pipe into
 any other filter; any other command before
 it; and a script that does not parse. So `die() { exit 1; }; entire graph query` and `set -e; entire graph
