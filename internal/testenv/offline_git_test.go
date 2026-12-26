@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -18,12 +19,16 @@ func TestMain(m *testing.M) { os.Exit(OfflineGit(m.Run)) }
 func TestOfflineGitGuard(t *testing.T) {
 	t.Setenv("LC_ALL", "de_DE.UTF-8")
 	t.Setenv("LANGUAGE", "de")
+	oldCatalog := os.Getenv("GIT_TEXTDOMAINDIR")
 	// No host or credential lookup even if the protocol restriction regresses.
 	// The synthetic transport has no helper and the target is a local path.
 	code, err := runOfflineGit(func() int {
-		// Assert this even on machines without translations installed.
-		if os.Getenv("LC_ALL") != "C" || os.Getenv("LANGUAGE") != "C" {
-			t.Fatal("Git diagnostics must use the C locale")
+		if os.Getenv("LC_ALL") != "de_DE.UTF-8" || os.Getenv("LANGUAGE") != "de" {
+			t.Fatal("guard changed the test process locale")
+		}
+		// Check the isolation even on machines without translations installed.
+		if dir := os.Getenv("GIT_TEXTDOMAINDIR"); dir == "" || dir != filepath.Dir(os.Getenv("GIT_TRACE2_EVENT")) {
+			t.Fatal("Git diagnostics must use the private directory without translations")
 		}
 		if os.Getenv("GIT_ALLOW_PROTOCOL") != "file" || os.Getenv("GIT_TERMINAL_PROMPT") != "0" {
 			t.Fatal("test Git must allow only files and disable terminal prompts")
@@ -42,6 +47,34 @@ func TestOfflineGitGuard(t *testing.T) {
 	if os.Getenv("LC_ALL") != "de_DE.UTF-8" || os.Getenv("LANGUAGE") != "de" {
 		t.Fatal("guard did not restore the caller's locale")
 	}
+	if os.Getenv("GIT_TEXTDOMAINDIR") != oldCatalog {
+		t.Fatal("guard did not restore the caller's Git translation directory")
+	}
+}
+
+func TestCheckGitTransports(t *testing.T) {
+	const file = `{"event":"error","fmt":"transport '%s' not allowed","msg":"transport 'file' not allowed"}`
+	const remote = `{"event":"error","fmt":"transport '%s' not allowed","msg":"transport 'ssh' not allowed"}`
+	for _, tc := range []struct {
+		name, trace string
+		want        error
+	}{
+		{"denied local fetch", file, nil},
+		{"remote after local denial", file + "\n" + remote, errRemoteGit},
+		{"unrelated error", `{"event":"error","fmt":"missing ref"}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := checkGitTransports(strings.NewReader(tc.trace)); !errors.Is(err, tc.want) {
+				t.Fatalf("checkGitTransports returned %v, want %v", err, tc.want)
+			}
+		})
+	}
+	t.Run("malformed error record", func(t *testing.T) {
+		var syntax *json.SyntaxError
+		if err := checkGitTransports(strings.NewReader(`{"event":"error",`)); !errors.As(err, &syntax) {
+			t.Fatalf("checkGitTransports returned %v, want a JSON syntax error", err)
+		}
+	})
 }
 
 // A new package can start Git indirectly. Require the guard in every active

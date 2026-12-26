@@ -257,12 +257,16 @@ func TestRefreshRejectsUnsafeNames(t *testing.T) {
 func TestRefreshTreatsDashURLAsRepository(t *testing.T) {
 	root := t.TempDir()
 	marker := filepath.Join(root, "ran")
-	err := refresh(options{Lang: "demo", Ref: "v1", URL: "--upload-pack=touch " + marker, ManifestPath: filepath.Join(root, "grammars.json"), GrammarsDir: root})
-	if err == nil {
-		t.Fatal("want fetch error")
+	// A Windows drive colon inside the URL makes Git try SSH. Only the
+	// upload-pack command should expand the path, if parsed as an option.
+	t.Setenv("GRAPH_TEST_MARKER", filepath.ToSlash(marker))
+	const url = `--upload-pack=touch "$GRAPH_TEST_MARKER"`
+	err := refresh(options{Lang: "demo", Ref: "v1", URL: url, ManifestPath: filepath.Join(root, "grammars.json"), GrammarsDir: root})
+	if err == nil || !strings.Contains(err.Error(), "fetch "+url+" v1:") {
+		t.Fatalf("want fetch error for the dash-prefixed repository, got %v", err)
 	}
-	if _, statErr := os.Stat(marker); statErr == nil {
-		t.Fatal("a URL starting with - was parsed as a git option")
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Fatalf("a URL starting with - must not execute as a git option, marker stat error = %v", statErr)
 	}
 }
 

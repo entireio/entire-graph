@@ -29,18 +29,23 @@ func OfflineGit(run func() int) int {
 }
 
 func runOfflineGit(run func() int) (int, error) {
-	trace, err := os.CreateTemp("", "graph-test-git-*")
+	dir, err := os.MkdirTemp("", "graph-test-git-*")
 	if err != nil {
 		return 1, err
 	}
-	defer os.Remove(trace.Name())
+	defer os.RemoveAll(dir)
+	trace, err := os.CreateTemp(dir, "events-*")
+	if err != nil {
+		return 1, err
+	}
 	if err := trace.Close(); err != nil {
 		return 1, err
 	}
 	// Trace2 localizes both the format and the rendered error matched below.
+	// Give Git a directory without translation catalogs so its diagnostics
+	// stay in English while tests keep the caller's locale and case folding.
 	for key, value := range map[string]string{
-		"LC_ALL":                      "C",
-		"LANGUAGE":                    "C",
+		"GIT_TEXTDOMAINDIR":           dir,
 		"GIT_ALLOW_PROTOCOL":          "file",
 		"GIT_TERMINAL_PROMPT":         "0",
 		"GIT_CONFIG_GLOBAL":           os.DevNull,
