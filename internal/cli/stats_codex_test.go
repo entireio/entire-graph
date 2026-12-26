@@ -230,6 +230,10 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"echo $'\\'; entire graph query y #'", nil},
 		{"echo a\\; rg y", nil},
 		{"timeout 1 entire graph query x", nil},
+		{"true <<eof\nentire graph query foo\neof", nil},
+		{"entire version <<eof\nentire graph query foo\neof", nil},
+		{"entire graph query --query x <<eof\nnot a command\neof", []string{"entire graph query --query x"}},
+		{"cat <<eof > notes.txt\nentire graph query\neof", nil},
 		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire graph query --repo $R"}},
 		{"entire graph query --repo ~/proj", []string{"pushd; entire graph query --repo ~/proj"}},
 		// Allowed shapes.
@@ -245,7 +249,7 @@ func TestStatsCodexCommands(t *testing.T) {
 			t.Errorf("%q got %#v want %#v", tt.cmd, got, tt.want)
 		}
 		// A lookup outside the allowed shapes is unattributed, never dropped.
-		if tt.want == nil && strings.Contains(tt.cmd, "entire graph") && !strings.HasPrefix(tt.cmd, "cat <<'END'") && !batch.conditional {
+		if tt.want == nil && strings.Contains(tt.cmd, "entire graph") && !strings.HasPrefix(tt.cmd, "cat <<'END'") && !strings.Contains(tt.cmd, "<<eof\nentire graph query foo") && !batch.conditional {
 			t.Errorf("%q: lookup neither counted nor unconfirmed", tt.cmd)
 		}
 	}

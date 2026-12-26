@@ -159,6 +159,11 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			}
 			return true
 		}
+		if cmd.Heredoc {
+			// The text classifiers cannot tell a here-document body from
+			// commands, so they read the command without it.
+			stage, words = cmd.Command, shellArgWords(cmd.Command)
+		}
 		if nested := shellScriptArg(words); nested != "" && depth < maxSubstitutionDepth {
 			if cmd.StdoutRedirected {
 				b.ambiguous = true

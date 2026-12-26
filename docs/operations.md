@@ -474,7 +474,8 @@ the earlier model of the shell gave way to this rule: 45 from counted to
 unconfirmed, 6 from not counted to unconfirmed and 1, `cd sub && entire graph
 query`, from unconfirmed to counted.
 
-Redirects are read from the parsed command, so a here-document body is data. A
+Redirects are read from the parsed command, so a here-document body is data
+and never read as commands. A
 command whose standard output goes to a file is counted, but the delivered
 output is unattributed because none of it is that command's result. If any
 other command could print, including `echo` or `printf`, the delivered output
