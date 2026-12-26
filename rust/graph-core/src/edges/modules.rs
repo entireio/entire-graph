@@ -818,6 +818,30 @@ impl<'a> Modules<'a> {
         }
     }
 
+    // A wildcard can expose a renamed constant from any module along
+    // the chain. Collect candidate spellings once per file. python_export
+    // still checks visibility, ambiguity and binding order at each use.
+    pub(super) fn python_constant_aliases(&self, path: &str) -> HashSet<String> {
+        let mut aliases = HashSet::new();
+        let mut seen = HashSet::new();
+        let mut pending = Vec::from_iter(self.local.file(path));
+        while let Some(i) = pending.pop() {
+            if !seen.insert(i) {
+                continue;
+            }
+            let Some(exports) = self.python_bindings(i) else {
+                continue;
+            };
+            for (name, (_, binding)) in &exports.names {
+                if matches!(binding, PythonBinding::Forward(..)) {
+                    aliases.insert(name.clone());
+                }
+            }
+            pending.extend(exports.stars.iter().map(|&(_, target)| target));
+        }
+        aliases
+    }
+
     // The import scanner identifies the module, but a later assignment
     // or declaration may have replaced the receiver in the module frame.
     pub(super) fn python_receiver_rebound(&self, path: &str, name: &str) -> bool {

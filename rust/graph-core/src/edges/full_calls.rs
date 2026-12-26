@@ -2082,6 +2082,29 @@ def method(): Client.open()
     }
 
     #[test]
+    fn python_constant_wildcard_aliases() {
+        let inv = inventory(
+            &[
+                ("pkg/base.py", "VALUE = 1"),
+                ("pkg/mid.py", "from .base import VALUE as LIMIT, VALUE as HIDDEN\n__all__ = ['LIMIT']"),
+                ("pkg/bridge.py", "from .mid import *"),
+                ("pkg/use.py", "from .bridge import *\ndef read(): return LIMIT\ndef excluded(): return HIDDEN"),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        rows.retain(|r| r.kind == "READS_FIELD");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(has_edge(
+            &rows,
+            "READS_FIELD",
+            ":read",
+            "pkg/base.py:variable:VALUE"
+        ));
+    }
+
+    #[test]
     fn python_constant_rebound_module_receiver() {
         let inv = inventory(
             &[

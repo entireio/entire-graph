@@ -1267,11 +1267,11 @@ impl<'p, 'a> Pass<'p, 'a> {
         // Local names that import a constant under another name.
         let constants = self.constants;
         let aliases: HashSet<String> = if lang == "Python" {
-            self.bindings()
-                .iter()
-                .filter(|(_, b)| !b.module)
-                .map(|(name, _)| name.clone())
-                .collect()
+            if self.text.contains("import") {
+                self.modules.python_constant_aliases(&self.f.path)
+            } else {
+                HashSet::new()
+            }
         } else if js(&lang) {
             self.bindings()
                 .iter()
@@ -1291,9 +1291,9 @@ impl<'p, 'a> Pass<'p, 'a> {
         for m in re!(r"\$?[A-Za-z_]\w*").find_iter(&masked) {
             let name = m.as_str();
             if name.starts_with('$')
-                || !self.constants.contains_key(name)
-                    && !aliases.contains(name)
-                    && !(lang == "Python" && masked[..m.start()].trim_end().ends_with('.'))
+                || !(self.constants.contains_key(name)
+                    || aliases.contains(name)
+                    || lang == "Python" && masked[..m.start()].trim_end().ends_with('.'))
             {
                 continue;
             }
