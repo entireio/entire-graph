@@ -528,10 +528,16 @@ A Zig container (`struct`, `enum`, `union`), a function body and a test body,
 also a test inside a container, are scopes. In the full profile a bare type
 name, as in `Inner.init()` or a parameter or return type `Inner`, binds to the
 declaration in the innermost scope that encloses the use and declares that
-name, then outwards to the file level. Two structs that each declare a nested
-`Inner` therefore keep their `Inner.init` calls and type relations apart. A
-same-file type declared only in a scope that does not enclose the use is out
-of scope there and gets no edge. A container declared in a function body or
+name, then outwards to the file level. The first scope that declares the name
+decides, whatever the declaration is: a container's own `Inner` hides a
+file-level `const Inner = @import("helper.zig");`, which still decides outside
+that container. Two declarations of the name in one scope leave it unknown.
+Two structs that each declare a nested `Inner` therefore keep their
+`Inner.init` calls and type relations apart. A same-file type declared only in
+a scope that does not enclose the use is out of scope there: a type relation
+gets no edge, and a call through it is unknown, so the general rules decide
+as before. So does a call through a value, such as a parameter `x: Inner` in
+`x.init()`. A container declared in a function body or
 block is visible from its declaration to the end of that block, as a local
 constant is: `L.m()` after `const L = struct { ... };` in the same body binds
 to that `L`'s `m`, also where the file declares another `L`, and gives no edge

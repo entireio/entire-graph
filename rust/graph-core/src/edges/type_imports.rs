@@ -17,6 +17,9 @@ pub(super) struct Index<'a> {
     // whether one names a module by anything but a string literal.
     zig_modules: HashSet<String>,
     zig_any_module: bool,
+    // The signature of each Zig declaration, by symbol id: its index in the
+    // `signatures` of its file's name paths.
+    zig_signatures: HashMap<&'a str, usize>,
 }
 
 struct PythonModule<'a> {
@@ -987,10 +990,25 @@ impl<'a> Index<'a> {
             open.push(span);
         }
         if let Some(facts) = facts {
+            let mut spans: Vec<_> = file
+                .symbols
+                .iter()
+                .map(|s| (s.id.as_str(), s.source_start_byte..s.source_end_byte))
+                .collect();
+            spans.sort_by_key(|(_, span)| span.start);
+            self.zig_signatures
+                .extend(facts.signature_table(&spans, &mut 0));
             self.zig_modules.extend(facts.modules.iter().cloned());
             self.zig_any_module |= facts.any_module;
             self.zig.insert(&file.path, (file, facts));
         }
+    }
+
+    // The types the signature of the Zig declaration `s` names.
+    pub(super) fn zig_signature(&self, s: &Symbol) -> Option<&[crate::syntax::zig_paths::TypeUse]> {
+        let i = *self.zig_signatures.get(s.id.as_str())?;
+        let (_, uses) = self.zig(&s.file_path)?.signatures.get(i)?;
+        Some(uses)
     }
 
     // Whether a Zig build step of the workspace may declare a module `name`.

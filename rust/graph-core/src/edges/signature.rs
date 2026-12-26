@@ -361,9 +361,7 @@ fn zig_types<'a>(
 ) -> Option<ZigTypes<'a>> {
     use crate::syntax::zig_paths::{Path, Root};
     use zig_paths::Named;
-    let uses = types
-        .zig(&f.path)?
-        .signature(s.source_start_byte..s.source_end_byte)?;
+    let uses = types.zig_signature(s)?;
     let paths = zig_paths::Paths::new(types, all);
     let mut out = ZigTypes {
         found: vec![],

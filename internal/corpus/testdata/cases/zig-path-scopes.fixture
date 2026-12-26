@@ -1,0 +1,61 @@
+fixture-archive v1
+file "gen.zig" 242
+fn Gen(comptime T: type) type {
+    _ = T;
+    return struct {
+        const Inner = struct {
+            fn init() void {}
+        };
+    };
+}
+fn b() void {
+    Gen(u8).Inner.init();
+}
+const G = Gen(u8);
+fn b2() void {
+    G.Inner.init();
+}
+
+file "gen2.zig" 250
+const Wrap = struct {
+    fn Gen(comptime T: type) type {
+        _ = T;
+        return struct {
+            const Inner = struct {
+                fn start() void {}
+            };
+        };
+    }
+};
+fn c() void {
+    Wrap.Gen(u8).Inner.start();
+}
+
+file "helper.zig" 22
+pub fn init() void {}
+
+file "shadowfile.zig" 204
+const Inner = @import("helper.zig");
+const B = struct {
+    const Inner = struct {
+        fn init() void {}
+    };
+    fn make() void {
+        Inner.init();
+    }
+};
+fn top() void {
+    Inner.init();
+}
+
+file "shadowstd.zig" 161
+const Inner = @import("std");
+const B = struct {
+    const Inner = struct {
+        fn init() void {}
+    };
+    fn make() void {
+        Inner.init();
+    }
+};
+

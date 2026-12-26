@@ -3848,9 +3848,11 @@ fn outside() void { // outside
     mixed.extend(typed("struct A"));
     let mixed = sorted(mixed);
     assert_eq!(of("E.mixed"), mixed);
-    // A type declared in a container's test belongs to that test: a sibling
-    // method does not see it, though another container declares the name.
-    assert_eq!(of("F.use"), []);
+    // A type declared in a container's test belongs to that test, and a
+    // sibling method sees no declaration of the name in any enclosing scope:
+    // the path is unknown, so the general rules decide, as without the
+    // lookup.
+    assert_eq!(of("F.use"), [call("type_inferred", "F.Hidden.init")]);
     // A type declared in a function or test body belongs to that body.
     assert_eq!(of("local"), [call("type_inferred", "local.Box.init")]);
     assert_eq!(of("other"), [call("type_inferred", "other.Box.init")]);
@@ -3879,8 +3881,9 @@ fn outside() void { // outside
         solo.iter().all(|&(_, _, to)| to == line("Solo.init")),
         "{solo:?}"
     );
-    // D.Hidden is not visible at file level.
-    assert_eq!(of("outside"), []);
+    // D.Hidden is not visible at file level, where no scope declares the
+    // name either: unknown, left to the general rules.
+    assert_eq!(of("outside"), [call("type_inferred", "F.Hidden.init")]);
 }
 
 // A Zig call through a path binds only to what the path names: a member of a
@@ -4278,6 +4281,125 @@ fn zig_edges_of(inv: Inventory) -> impl Fn(&str, usize) -> Vec<(String, String, 
         found.sort_unstable();
         found.dedup();
         found
+    }
+}
+
+// A name is looked up from the innermost scope enclosing the use outwards,
+// whatever its declaration: a container's own `Inner` hides a file-level
+// `@import` alias of that name, of a repository file or of `std`, and the
+// alias still decides where no nearer scope declares the name. A call
+// through a generic type path (`Gen(u8).Inner`, a constant initialised by
+// such a call, `Wrap.Gen(u8).Inner`) is unknown: the general rules give
+// their edges, as without the lookup.
+#[test]
+fn zig_names_resolve_from_the_innermost_declaring_scope() {
+    let helper = "pub fn init() void {}\n";
+    let file = r#"const Inner = @import("helper.zig");
+const B = struct {
+    const Inner = struct {
+        fn init() void {} // [B.Inner.init]
+    };
+    fn make() void { // [B.make]
+        Inner.init();
+    }
+};
+fn top() void { // [top]
+    Inner.init();
+}
+"#;
+    let std = file
+        .replace("@import(\"helper.zig\")", "@import(\"std\")")
+        .replace("fn top() void { // [top]\n    Inner.init();\n}\n", "");
+    let gen = r#"fn Gen(comptime T: type) type { // [Gen]
+    _ = T;
+    return struct {
+        const Inner = struct {
+            fn init() void {} // [Gen.Inner.init]
+        };
+    };
+}
+fn b() void { // [b]
+    Gen(u8).Inner.init();
+}
+const G = Gen(u8);
+fn b2() void { // [b2]
+    G.Inner.init();
+}
+"#;
+    let wrap = r#"const Wrap = struct {
+    fn Gen(comptime T: type) type { // [Wrap.Gen]
+        _ = T;
+        return struct {
+            const Inner = struct {
+                fn start() void {} // [Wrap.Inner.start]
+            };
+        };
+    }
+};
+fn c() void { // [c]
+    Wrap.Gen(u8).Inner.start();
+}
+"#;
+    for full in [false, true] {
+        let edges = zig_edges(
+            full,
+            &[
+                ("helper.zig", helper),
+                ("shadowfile.zig", file),
+                ("shadowstd.zig", &std),
+                ("gen.zig", gen),
+                ("gen2.zig", wrap),
+            ],
+        );
+        let calls = |path: &str, source: &str, mark: &str| -> Vec<_> {
+            edges(path, line_of(source, &format!("// [{mark}]")))
+                .into_iter()
+                .filter(|(kind, _, _)| kind == "CALLS")
+                .map(|(_, _, to)| to)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        };
+        let to = |path: &str, source: &str, mark: &str| {
+            (path.to_string(), line_of(source, &format!("// [{mark}]")))
+        };
+        // The receiver pass, which binds `B.Inner`, runs in full only. The
+        // resolutions are checked by the corpus case zig-path-scopes.
+        let only_full = |v: Vec<_>| if full { v } else { vec![] };
+        assert_eq!(
+            calls("shadowfile.zig", file, "B.make"),
+            only_full(vec![to("shadowfile.zig", file, "B.Inner.init")]),
+            "full={full}"
+        );
+        assert_eq!(
+            calls("shadowfile.zig", file, "top"),
+            [("helper.zig".to_string(), 1)],
+            "full={full}"
+        );
+        assert_eq!(
+            calls("shadowstd.zig", &std, "B.make"),
+            only_full(vec![to("shadowstd.zig", &std, "B.Inner.init")]),
+            "full={full}"
+        );
+        // In full, the general rules also give the bare-name edge to the
+        // only free function `init`.
+        let helper_init = ("helper.zig".to_string(), 1);
+        let mut b = vec![to("gen.zig", gen, "Gen")];
+        if full {
+            b.push(to("gen.zig", gen, "Gen.Inner.init"));
+            b.push(helper_init.clone());
+        }
+        assert_eq!(calls("gen.zig", gen, "b"), b, "full={full}");
+        assert_eq!(
+            calls("gen.zig", gen, "b2"),
+            only_full(vec![to("gen.zig", gen, "Gen.Inner.init"), helper_init]),
+            "full={full}"
+        );
+        let c = only_full(vec![
+            to("gen2.zig", wrap, "Wrap.Gen"),
+            to("gen2.zig", wrap, "Wrap.Inner.start"),
+        ]);
+        assert_eq!(calls("gen2.zig", wrap, "c"), c, "full={full}");
     }
 }
 

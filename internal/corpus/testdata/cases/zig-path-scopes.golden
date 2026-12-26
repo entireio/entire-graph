@@ -1,0 +1,71 @@
+stats files=5 parsed=5 symbols=20 relations=43 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "gen.zig" Zig
+file "gen2.zig" Zig
+file "helper.zig" Zig
+file "shadowfile.zig" Zig
+file "shadowstd.zig" Zig
+symbol Zig:gen.zig:function:Gen 1-8 "fn Gen(comptime T: type) type"
+symbol Zig:gen.zig:struct:Inner 4-6 "const Inner = struct { fn init() void {} }" in Zig:gen.zig:function:Gen
+symbol Zig:gen.zig:method:Inner.init 5-5 "fn init() void" qualified "Inner.init" in Zig:gen.zig:struct:Inner
+symbol Zig:gen.zig:function:b 9-11 "fn b() void"
+symbol Zig:gen.zig:function:b2 13-15 "fn b2() void"
+symbol Zig:gen2.zig:struct:Wrap 1-10 "const Wrap = struct { fn Gen(comptime T: type) type { _ = T; return struct { const Inner = struct { fn start() void {} }; }; } }"
+symbol Zig:gen2.zig:method:Wrap.Gen 2-9 "fn Gen(comptime T: type) type" qualified "Wrap.Gen" in Zig:gen2.zig:struct:Wrap
+symbol Zig:gen2.zig:struct:Inner 5-7 "const Inner = struct { fn start() void {} }" in Zig:gen2.zig:method:Wrap.Gen
+symbol Zig:gen2.zig:method:Inner.start 6-6 "fn start() void" qualified "Inner.start" in Zig:gen2.zig:struct:Inner
+symbol Zig:gen2.zig:function:c 11-13 "fn c() void"
+symbol Zig:helper.zig:function:init 1-1 "pub fn init() void"
+symbol Zig:shadowfile.zig:struct:B 2-9 "const B = struct { const Inner = struct { fn init() void {} }; fn make() void { Inner.init(); } }"
+symbol Zig:shadowfile.zig:struct:Inner 3-5 "const Inner = struct { fn init() void {} }" in Zig:shadowfile.zig:struct:B
+symbol Zig:shadowfile.zig:method:Inner.init 4-4 "fn init() void" qualified "Inner.init" in Zig:shadowfile.zig:struct:Inner
+symbol Zig:shadowfile.zig:method:B.make 6-8 "fn make() void" qualified "B.make" in Zig:shadowfile.zig:struct:B
+symbol Zig:shadowfile.zig:function:top 10-12 "fn top() void"
+symbol Zig:shadowstd.zig:struct:B 2-9 "const B = struct { const Inner = struct { fn init() void {} }; fn make() void { Inner.init(); } }"
+symbol Zig:shadowstd.zig:struct:Inner 3-5 "const Inner = struct { fn init() void {} }" in Zig:shadowstd.zig:struct:B
+symbol Zig:shadowstd.zig:method:Inner.init 4-4 "fn init() void" qualified "Inner.init" in Zig:shadowstd.zig:struct:Inner
+symbol Zig:shadowstd.zig:method:B.make 6-8 "fn make() void" qualified "B.make" in Zig:shadowstd.zig:struct:B
+CALLS Zig:gen.zig:function:b2 -> Zig:gen.zig:method:Inner.init exact 0.82 file/symbol
+CALLS Zig:gen.zig:function:b2 -> Zig:helper.zig:function:init name_only 0.68 workspace/symbol
+CALLS Zig:gen.zig:function:b -> Zig:gen.zig:function:Gen exact 0.92 file/symbol
+CALLS Zig:gen.zig:function:b -> Zig:gen.zig:method:Inner.init exact 0.82 file/symbol
+CALLS Zig:gen.zig:function:b -> Zig:helper.zig:function:init name_only 0.68 workspace/symbol
+CALLS Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Inner.start exact 0.82 file/symbol
+CALLS Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Wrap.Gen exact 0.82 file/symbol
+CALLS Zig:shadowfile.zig:function:top -> Zig:helper.zig:function:init import_resolved 0.86 module/symbol
+CALLS Zig:shadowfile.zig:method:B.make -> Zig:shadowfile.zig:method:Inner.init exact 0.82 file/symbol
+CALLS Zig:shadowstd.zig:method:B.make -> Zig:shadowstd.zig:method:Inner.init exact 0.82 file/symbol
+CALLS file:gen.zig -> Zig:gen.zig:function:Gen exact 0.8 file/symbol
+CONTAINS Zig:gen.zig:function:Gen -> Zig:gen.zig:struct:Inner exact 1 file/symbol
+CONTAINS Zig:gen.zig:struct:Inner -> Zig:gen.zig:method:Inner.init exact 1 file/symbol
+CONTAINS Zig:gen2.zig:method:Wrap.Gen -> Zig:gen2.zig:struct:Inner exact 1 file/symbol
+CONTAINS Zig:gen2.zig:struct:Inner -> Zig:gen2.zig:method:Inner.start exact 1 file/symbol
+CONTAINS Zig:gen2.zig:struct:Wrap -> Zig:gen2.zig:method:Wrap.Gen exact 1 file/symbol
+CONTAINS Zig:shadowfile.zig:struct:B -> Zig:shadowfile.zig:method:B.make exact 1 file/symbol
+CONTAINS Zig:shadowfile.zig:struct:B -> Zig:shadowfile.zig:struct:Inner exact 1 file/symbol
+CONTAINS Zig:shadowfile.zig:struct:Inner -> Zig:shadowfile.zig:method:Inner.init exact 1 file/symbol
+CONTAINS Zig:shadowstd.zig:struct:B -> Zig:shadowstd.zig:method:B.make exact 1 file/symbol
+CONTAINS Zig:shadowstd.zig:struct:B -> Zig:shadowstd.zig:struct:Inner exact 1 file/symbol
+CONTAINS Zig:shadowstd.zig:struct:Inner -> Zig:shadowstd.zig:method:Inner.init exact 1 file/symbol
+DEFINES file:gen.zig -> Zig:gen.zig:function:Gen exact 1 file/symbol
+DEFINES file:gen.zig -> Zig:gen.zig:function:b exact 1 file/symbol
+DEFINES file:gen.zig -> Zig:gen.zig:function:b2 exact 1 file/symbol
+DEFINES file:gen.zig -> Zig:gen.zig:method:Inner.init exact 1 file/symbol
+DEFINES file:gen.zig -> Zig:gen.zig:struct:Inner exact 1 file/symbol
+DEFINES file:gen2.zig -> Zig:gen2.zig:function:c exact 1 file/symbol
+DEFINES file:gen2.zig -> Zig:gen2.zig:method:Inner.start exact 1 file/symbol
+DEFINES file:gen2.zig -> Zig:gen2.zig:method:Wrap.Gen exact 1 file/symbol
+DEFINES file:gen2.zig -> Zig:gen2.zig:struct:Inner exact 1 file/symbol
+DEFINES file:gen2.zig -> Zig:gen2.zig:struct:Wrap exact 1 file/symbol
+DEFINES file:helper.zig -> Zig:helper.zig:function:init exact 1 file/symbol
+DEFINES file:shadowfile.zig -> Zig:shadowfile.zig:function:top exact 1 file/symbol
+DEFINES file:shadowfile.zig -> Zig:shadowfile.zig:method:B.make exact 1 file/symbol
+DEFINES file:shadowfile.zig -> Zig:shadowfile.zig:method:Inner.init exact 1 file/symbol
+DEFINES file:shadowfile.zig -> Zig:shadowfile.zig:struct:B exact 1 file/symbol
+DEFINES file:shadowfile.zig -> Zig:shadowfile.zig:struct:Inner exact 1 file/symbol
+DEFINES file:shadowstd.zig -> Zig:shadowstd.zig:method:B.make exact 1 file/symbol
+DEFINES file:shadowstd.zig -> Zig:shadowstd.zig:method:Inner.init exact 1 file/symbol
+DEFINES file:shadowstd.zig -> Zig:shadowstd.zig:struct:B exact 1 file/symbol
+DEFINES file:shadowstd.zig -> Zig:shadowstd.zig:struct:Inner exact 1 file/symbol
+SIMILAR_TO Zig:shadowfile.zig:method:B.make -> Zig:shadowstd.zig:method:B.make pattern 1 workspace/symbol
+records sha256 9c944d1166879a01bebe08cc956cef35deb6bcba04cb7b7dae4670b02125192f

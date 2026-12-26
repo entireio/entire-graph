@@ -103,14 +103,6 @@ pub(crate) struct Facts {
 }
 
 impl Facts {
-    /// The innermost alias named `name` whose scope encloses `at`.
-    pub(crate) fn alias(&self, name: &str, at: usize) -> Option<&Alias> {
-        self.aliases
-            .iter()
-            .filter(|a| a.name == name && a.scope.contains(&at))
-            .min_by_key(|a| a.scope.len())
-    }
-
     /// The `const` declaration of `name` that starts in `span`, the bytes
     /// of its symbol.
     pub(crate) fn constant(&self, name: &str, span: Range<usize>) -> Option<&Constant> {
@@ -120,13 +112,39 @@ impl Facts {
             .find(|c| span.contains(&c.at))
     }
 
-    /// The types named by the signature of the function declared at
-    /// `span`, the bytes of its symbol.
-    pub(crate) fn signature(&self, span: Range<usize>) -> Option<&[TypeUse]> {
-        self.signatures
-            .iter()
-            .find(|(decl, _)| span.contains(&decl.start) && decl.end <= span.end)
-            .map(|(_, uses)| uses.as_slice())
+    /// The index in `signatures` of the function declared at each of
+    /// `symbols`, the bytes of each symbol by its id, in order of their first
+    /// byte: the first function that starts in those bytes and ends within
+    /// them. Both are in source order, so one pass over them finds every
+    /// one; `steps` counts the functions it looks at.
+    pub(crate) fn signature_table<'k>(
+        &self,
+        symbols: &[(&'k str, Range<usize>)],
+        steps: &mut usize,
+    ) -> HashMap<&'k str, usize> {
+        let mut table = HashMap::new();
+        let mut first = 0;
+        for (id, span) in symbols {
+            while self
+                .signatures
+                .get(first)
+                .is_some_and(|(decl, _)| decl.start < span.start)
+            {
+                *steps += 1;
+                first += 1;
+            }
+            for (i, (decl, _)) in self.signatures.iter().enumerate().skip(first) {
+                *steps += 1;
+                if decl.start >= span.end {
+                    break;
+                }
+                if decl.end <= span.end {
+                    table.insert(*id, i);
+                    break;
+                }
+            }
+        }
+        table
     }
 }
 
@@ -582,8 +600,9 @@ const A = struct {
         );
         // `local` is visible only in the body that declares it.
         let body = src.find("const local").unwrap();
-        assert!(facts.alias("local", body + 40).is_some());
-        assert!(facts.alias("local", 3).is_none());
+        let local = facts.aliases.iter().find(|a| a.name == "local").unwrap();
+        assert!(local.scope.contains(&(body + 40)));
+        assert!(!local.scope.contains(&3));
         let [(span, uses)] = facts.signatures.as_slice() else {
             panic!("{:?}", facts.signatures)
         };
@@ -793,5 +812,43 @@ pub fn named(b: *B, name: []const u8) void {
                 );
             }
         }
+    }
+
+    // The signature table looks at each function a bounded number of times,
+    // however many the file holds: twice the functions cost at most twice
+    // the steps. Each declaration, also one nested in another's body, finds
+    // its own signature, and a container finds the first function in it.
+    #[test]
+    fn the_signature_table_is_one_pass_over_the_file() {
+        let steps = |n: usize| {
+            let src: String = (0..n)
+                .map(|i| {
+                    format!("fn f{i}(a: T, b: T) T {{ const S = struct {{ fn g{i}() void {{}} }}; _ = S; return a; }}\n")
+                })
+                .collect();
+            let facts = read(src.as_bytes()).unwrap();
+            assert_eq!(facts.signatures.len(), 2 * n);
+            let ids: Vec<String> = (0..n)
+                .flat_map(|i| [format!("f{i}"), format!("S{i}"), format!("g{i}")])
+                .collect();
+            let mut symbols = vec![];
+            for (i, pair) in facts.signatures.chunks(2).enumerate() {
+                let (outer, inner) = (&pair[0].0, &pair[1].0);
+                let s = src[outer.clone()].find("struct").unwrap() + outer.start;
+                symbols.push((ids[3 * i].as_str(), outer.clone()));
+                symbols.push((ids[3 * i + 1].as_str(), s..inner.end + 2));
+                symbols.push((ids[3 * i + 2].as_str(), inner.clone()));
+            }
+            let mut steps = 0;
+            let table = facts.signature_table(&symbols, &mut steps);
+            for i in 0..n {
+                assert_eq!(table[ids[3 * i].as_str()], 2 * i);
+                assert_eq!(table[ids[3 * i + 1].as_str()], 2 * i + 1);
+                assert_eq!(table[ids[3 * i + 2].as_str()], 2 * i + 1);
+            }
+            steps
+        };
+        let (small, large) = (steps(2_000), steps(4_000));
+        assert!(large <= 2 * small + 2, "{small} {large}");
     }
 }

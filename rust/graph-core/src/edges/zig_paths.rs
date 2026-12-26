@@ -18,7 +18,7 @@
 //! The paths and the aliases come from the syntax tree
 //! (`crate::syntax::zig_paths`).
 use super::*;
-use crate::syntax::zig_paths::{Facts, Path, Root};
+use crate::syntax::zig_paths::{Alias, Facts, Path, Root};
 
 pub(super) enum Named<'s> {
     /// Unknown: the general rules decide.
@@ -37,14 +37,19 @@ pub(super) enum Named<'s> {
     File(&'s str),
 }
 
-// What a name means at a byte of its file, as a same-file type.
-enum Scoped<'s> {
-    /// The type declared in the innermost scope enclosing the byte.
+// What a name means at a byte of its file: the declaration of the name in
+// the innermost block, container or file that encloses the byte and
+// declares it, whatever its kind.
+enum Declared<'f, 's> {
+    /// A `const` whose value is a path.
+    Alias(&'f Alias),
+    /// A same-file type.
     Type(&'s Symbol),
-    /// Several types of that name, equally near.
-    Tied,
-    /// Only types declared later in an enclosing block, which are not
-    /// visible there.
+    /// A value (a `var`, a field, a `const` whose value is neither a path
+    /// nor a type), or several declarations of the name in that scope.
+    Unknown,
+    /// Only declarations later in an enclosing block, which are not visible
+    /// there.
     Later,
 }
 
@@ -138,13 +143,12 @@ impl<'a, 's> Paths<'a, 's> {
     /// decides. So it does where `T` lacks `m` and a `usingnamespace` in `T`
     /// may bring it in.
     pub(super) fn call(&self, file: &'s File, path: &Path) -> Named<'s> {
-        if let (Root::Name(name), [member]) = (&path.root, path.members.as_slice()) {
-            let aliased = self
-                .types
-                .zig(&file.path)
-                .is_some_and(|f| f.alias(name, path.at).is_some());
-            if let (false, Some(Scoped::Type(ty))) = (aliased, self.container(file, name, path.at))
-            {
+        if let (Root::Name(name), [member], Some(facts)) = (
+            &path.root,
+            path.members.as_slice(),
+            self.types.zig(&file.path),
+        ) {
+            if let Some(Declared::Type(ty)) = self.declared(file, facts, name, path.at) {
                 let owner = self.types.zig_owner(ty);
                 let shared = self.all.get(name.as_str()).into_iter().flatten().any(|s| {
                     s.id != ty.id
@@ -218,65 +222,102 @@ impl<'a, 's> Paths<'a, 's> {
                     .min_by_key(|s| s.source_end_byte - s.source_start_byte);
                 self.inside(&file.path, container, members, depth)
             }
-            Root::Name(name) => {
-                if let Some(alias) = facts.alias(name, at) {
+            Root::Name(name) => match self.declared(file, facts, name, at) {
+                Some(Declared::Alias(alias)) => {
                     let mut path = alias.value.members.clone();
                     path.extend_from_slice(members);
-                    return self.walk(
+                    self.walk(
                         file,
                         facts,
                         &alias.value.root,
                         alias.value.at,
                         &path,
                         depth + 1,
-                    );
+                    )
                 }
-                match self.container(file, name, at) {
-                    Some(Scoped::Type(ty)) => self.inside(&file.path, Some(ty), members, depth),
-                    // Zig allows no use before a declaration in a block,
-                    // nor shadowing: such a name names nothing.
-                    Some(Scoped::Later) => Named::Absent,
-                    Some(Scoped::Tied) | None => Named::Unknown,
-                }
-            }
+                Some(Declared::Type(ty)) => self.inside(&file.path, Some(ty), members, depth),
+                // Zig allows no use before a declaration in a block, nor
+                // shadowing: such a name names nothing.
+                Some(Declared::Later) => Named::Absent,
+                Some(Declared::Unknown) | None => Named::Unknown,
+            },
         }
     }
 
-    // The same-file type `name` names at byte `at`: the one declared in the
-    // innermost block, container or file that encloses `at`, where a
-    // declaration in a block is visible only after it. `None` when no type
-    // of that name is declared there.
-    fn container(&self, file: &File, name: &str, at: usize) -> Option<Scoped<'s>> {
-        let facts = self.types.zig(&file.path)?;
-        let mut best: Option<(usize, &'s Symbol)> = None;
-        let mut tied = false;
+    // What `name` names at byte `at` of `file`. The scopes enclosing `at`
+    // are looked in from the innermost outwards: the blocks, the containers,
+    // then the file level, where an `@import` alias is one declaration like
+    // any other. The first scope that declares the name decides, whatever
+    // the declaration is; a declaration in a block is visible only after it.
+    // `None` when no enclosing scope declares the name.
+    fn declared<'f>(
+        &self,
+        file: &File,
+        facts: &'f Facts,
+        name: &str,
+        at: usize,
+    ) -> Option<Declared<'f, 's>> {
+        // Each visible declaration, by the size of its scope.
+        let mut found: Vec<(usize, Declared<'f, 's>)> = vec![];
         let mut later = false;
-        for s in self.all.get(name)?.iter().copied() {
-            if !is_type(s) || s.file_path != file.path || !self.types.zig_visible(s, at) {
+        let types = || {
+            self.all
+                .get(name)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|s| is_type(s) && s.file_path == file.path)
+        };
+        for c in facts.constants.get(name).into_iter().flatten() {
+            if !c.scope.contains(&at) {
                 continue;
             }
-            let span = match facts.constant(name, s.source_start_byte..s.source_end_byte) {
-                Some(c) if !c.scope.contains(&at) => continue,
-                Some(c) if c.ordered && at < c.at => {
-                    later = true;
-                    continue;
-                }
-                Some(c) => c.scope.len(),
-                None => usize::MAX,
+            if c.ordered && at < c.at {
+                later = true;
+                continue;
+            }
+            let alias = facts
+                .aliases
+                .iter()
+                .find(|a| a.name == name && a.scope == c.scope);
+            let ty = types().find(|s| {
+                facts
+                    .constant(name, s.source_start_byte..s.source_end_byte)
+                    .is_some_and(|d| d.at == c.at)
+            });
+            // A `const` whose value is a path is an alias, also where its
+            // name is a type symbol too.
+            let declared = match (alias, ty) {
+                (Some(alias), _) => Declared::Alias(alias),
+                (None, Some(ty)) => Declared::Type(ty),
+                (None, None) => Declared::Unknown,
             };
-            match best {
-                Some((inner, _)) if inner < span => {}
-                Some((inner, _)) if inner == span => tied = true,
-                _ => {
-                    best = Some((span, s));
-                    tied = false;
-                }
+            found.push((c.scope.len(), declared));
+        }
+        for scope in facts.values.get(name).into_iter().flatten() {
+            if scope.contains(&at) {
+                found.push((scope.len(), Declared::Unknown));
             }
         }
-        let Some((_, ty)) = best else {
-            return later.then_some(Scoped::Later);
+        // A type the tree has no `const` declaration for counts as declared
+        // outside every scope.
+        for s in types() {
+            if self.types.zig_visible(s, at)
+                && facts
+                    .constant(name, s.source_start_byte..s.source_end_byte)
+                    .is_none()
+            {
+                found.push((usize::MAX, Declared::Type(s)));
+            }
+        }
+        let Some(inner) = found.iter().map(|(span, _)| *span).min() else {
+            return later.then_some(Declared::Later);
         };
-        Some(if tied { Scoped::Tied } else { Scoped::Type(ty) })
+        let mut nearest = found.into_iter().filter(|(span, _)| *span == inner);
+        match (nearest.next(), nearest.next()) {
+            (Some((_, declared)), None) => Some(declared),
+            _ => Some(Declared::Unknown),
+        }
     }
 
     // The member `members` names in the container `owner` of the file at
