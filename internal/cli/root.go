@@ -131,6 +131,8 @@ func (e *SignalError) Unwrap() error { return e.Err }
 // runUnderSignals, split out so it is testable without going through real
 // command dispatch.
 func Execute(version string, args []string) error {
+	// The stamped version decides whether the caches are keyed as a release's.
+	sem.SetBuildVersion(version)
 	return runUnderSignals(func(ctx context.Context) error {
 		return Run(ctx, Options{
 			Version:           version,
@@ -437,7 +439,7 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 			return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(map[string]string{
 				"provider":          sem.ProviderName,
 				"version":           opts.Version,
-				"identity_revision": sem.IdentityRevision,
+				"identity_revision": sem.IdentityRevision(),
 			})
 		}
 		fmt.Fprintln(opts.Stdout, opts.Version)
@@ -1356,11 +1358,11 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 			if i >= len(args) {
 				return flags, nil, errors.New("--relation requires a value")
 			}
-			for _, part := range strings.Split(args[i], ",") {
-				if part = strings.ToUpper(strings.TrimSpace(part)); part != "" {
-					flags.Relation = append(flags.Relation, part)
-				}
+			relations, err := appendRelationFilter(flags.Relation, args[i])
+			if err != nil {
+				return flags, nil, err
 			}
+			flags.Relation = relations
 		case "--min-confidence", "--confidence-below":
 			name := args[i]
 			i++

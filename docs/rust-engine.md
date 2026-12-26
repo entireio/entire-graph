@@ -13,8 +13,9 @@ through private local pipes. No runtime downloads are needed.
 The Entire index installer extracts only the CLI from the archive.
 Release builds and `scripts/install-local.sh` embed a Zstandard-compressed copy
 of the companion and the SHA-256 digest of the uncompressed executable.
-The status line and cache lookups use that digest
-without extracting the worker. Before execution, the CLI verifies the
+The status line and cache lookups never extract the worker: a release keys
+them on the engine's name, and a local install stamped with a development
+version on that digest. Before execution, the CLI verifies the
 worker against it. If a sibling is absent or stale, the CLI writes a
 private `standalone-graph-<digest>` executable beside the installed CLI.
 It decompresses only on installation or repair, limits the decoder window
@@ -64,11 +65,16 @@ constructors and TypeScript mixin classes. The Go fallback retains its
 previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
 records in the Rust stream.
 
-The provider uses one identity revision for both engines. Revision 23
-changed method ownership. Revision 24 also qualifies Perl subroutines
-by package and Dart methods by owner. Each change invalidates existing
-snapshots and search caches.
-The selected engine also forms part of the cache key.
+Both engines read the same identity revisions: one per language and one
+core revision in `internal/identity/revisions`, which `build.rs` turns into
+constants for the companion. Before they were split, global revision 23
+changed method ownership and revision 24 qualified Perl subroutines by
+package and Dart methods by owner; each invalidated every snapshot and search
+cache. Now a bump invalidates only the caches of the language it names.
+The selected engine also forms part of the cache key. A released engine's
+output for a language may change only together with that language's
+revision or the core revision, because a release does not key its caches
+on the companion's bytes (see `writeCacheEngine` and AGENTS.md).
 
 ## Syntax recovery
 
@@ -276,9 +282,13 @@ to select the frozen Go implementation explicitly. It works without a
 companion and receives no new graph features. Unset the variable to return
 to Rust.
 
-The engines use separate cache keys, including for SQLite stores. Rust
-keys include a digest of the executable. Changing engines or replacing
-the companion with different bytes can cause a cold lookup. Rebuild the
+The engines use separate cache keys, including for SQLite stores: every
+key names the engine that wrote it. A release running the companion it
+bundles keys on that name and the identity revisions alone, so upgrading
+keeps the caches no moved revision covers. Development builds and an
+`ENTIRE_GRAPH_RUST_BINARY` companion also key on a digest of the
+executable, so replacing it with different bytes causes a cold lookup.
+Changing engines always does. Rebuild the
 selected engine's committed index before using `store` or `context`.
 Switching back requires no deletion or migration.
 

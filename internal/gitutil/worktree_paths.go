@@ -139,6 +139,72 @@ func BoundedTreeNestedIgnorePaths(ctx context.Context, repo, treeish string, lim
 	return boundedNestedIgnorePaths(ctx, repo, args, limit, nil, nil)
 }
 
+// VisitTreePaths streams the path of every blob in tree, relative to the tree
+// root whatever directory repo names, to visit. Only tree objects are read, so
+// no blob is touched, and submodule links are skipped. Each record is bounded
+// like the nested-ignore listings.
+func VisitTreePaths(ctx context.Context, repo, tree string, visit func(string)) error {
+	cmd := newCmd(ctx, repo, "git", "ls-tree", "-r", "-z", "--full-tree", tree)
+	var malformed bool
+	err := visitBoundedNULPaths(cmd, func(record string) bool {
+		// "<mode> SP <type> SP <object> TAB <path>"
+		meta, path, ok := strings.Cut(record, "\t")
+		fields := strings.Fields(meta)
+		if !ok || path == "" || len(fields) != 3 {
+			malformed = true
+			return false
+		}
+		if fields[1] == "blob" {
+			visit(path)
+		}
+		return true
+	})
+	if err == nil && malformed {
+		err = errors.New("git ls-tree returned a malformed record")
+	}
+	return err
+}
+
+// VisitTreeBlobChanges streams each path whose blob entry differs between the
+// trees from and to, telling visit whether from and to each hold a blob
+// (VisitTreePaths' records: file or symlink, not a submodule link) at that
+// path. Applying the calls to from's paths gives to's, so a caller can derive
+// what it computed from a listing of from for to with one comparison instead
+// of listing to again. Only tree objects are read; rename detection is off.
+func VisitTreeBlobChanges(ctx context.Context, repo, from, to string, visit func(path string, inFrom, inTo bool)) error {
+	if !isObjectName(from) || !isObjectName(to) {
+		return fmt.Errorf("tree comparison needs full tree object names, got %q and %q", from, to)
+	}
+	cmd := newCmd(ctx, repo, "git", "diff-tree", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none",
+		"--no-relative", "--end-of-options", from, to)
+	blob := func(mode string) bool { return mode != "000000" && mode != "160000" }
+	var meta []string
+	var malformed bool
+	err := visitBoundedNULPaths(cmd, func(record string) bool {
+		if meta == nil {
+			// ":<old mode> SP <new mode> SP <old object> SP <new object> SP <status>"
+			fields := strings.Fields(strings.TrimPrefix(record, ":"))
+			if !strings.HasPrefix(record, ":") || len(fields) != 5 {
+				malformed = true
+				return false
+			}
+			meta = fields
+			return true
+		}
+		if record == "" {
+			malformed = true
+			return false
+		}
+		visit(record, blob(meta[0]), blob(meta[1]))
+		meta = nil
+		return true
+	})
+	if err == nil && (malformed || meta != nil) {
+		err = errors.New("git diff-tree returned a malformed record")
+	}
+	return err
+}
+
 // An explicit scan root can lie below a directory ignored by its parent.
 // Reopen only the literal directory chain, preserving Git's exclusions for
 // files within the scope. The policy and source listings need identical flags.
