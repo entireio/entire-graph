@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "609e4a2dd707",
+  "strategy": "manual-commit",
+  "branch": "graph/3659-windows-shard-hangs",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/test.yml",
+    "tools/ci-bench/windows-production/README.md",
+    "tools/ci-bench/windows-production/mutation_check.py",
+    "tools/ci-bench/windows-production/run_shard.py",
+    "tools/ci-bench/windows-production/tests/test_run_shard_progress.py",
+    "tools/ci-bench/windows-production/tests/test_watchdog.py",
+    "tools/ci-bench/windows-production/tests/test_workflow_contract.py",
+    "tools/ci-bench/windows-production/watchdog.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/60/9e4a2dd707/0/metadata.json",
+      "transcript": "/60/9e4a2dd707/0/full.jsonl",
+      "compact_transcript": "/60/9e4a2dd707/0/transcript.jsonl",
+      "content_hash": "/60/9e4a2dd707/0/content_hash.txt",
+      "prompt": "/60/9e4a2dd707/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 120,
+    "cache_creation_tokens": 163425,
+    "cache_read_tokens": 7581212,
+    "output_tokens": 47096,
+    "api_call_count": 59
+  },
+  "redaction": {
+    "replacements": 14,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 14,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
