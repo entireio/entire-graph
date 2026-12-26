@@ -493,35 +493,12 @@ impl<'a> Calls<'a> {
             statics: vec![],
             unreadable: level.unreadable,
         };
-        // A target taken as written whose first segment an outer level's
-        // alias, import or static import, or a `global using` of the
-        // compilation unit, may answer, as C# reads it, is one the engine
-        // does not follow: None.
+        // A target whose first segment an outer level's alias, import or
+        // static import, or a `global using` of the compilation unit, may
+        // answer before a namespace member does, as C# reads it, is one the
+        // engine does not follow: None.
         let resolve = |target: &str, absolute: bool, types: bool| {
-            let found = self.csharp_relative(&level.namespace, target, absolute, types)?;
-            if absolute || found != target {
-                return Some(found);
-            }
-            let first = target.split('.').next().unwrap_or(target);
-            let answered = outer.iter().any(|o| {
-                o.directives
-                    .iter()
-                    .any(|d| match (&d.kind, d.target.as_deref()) {
-                        (UsingKind::Alias(alias), _) => same_name(alias, first),
-                        (UsingKind::Open, Some(t)) => {
-                            let Some(opened) =
-                                self.csharp_relative(&o.namespace, t, d.absolute, false)
-                            else {
-                                return true;
-                            };
-                            let path = format!("{opened}.{first}");
-                            self.csharp_namespace(&path) || self.type_imports.csharp_type(&path)
-                        }
-                        (UsingKind::Open, None) => true,
-                        (UsingKind::Static, _) => types,
-                    })
-            }) || !outer.is_empty() && self.csharp_facts().global_usings;
-            (!answered).then_some(found)
+            self.csharp_relative(&level.namespace, target, absolute, types, outer)
         };
         for directive in &level.directives {
             let types = !matches!(directive.kind, UsingKind::Open);
@@ -554,20 +531,34 @@ impl<'a> Calls<'a> {
 
     // A using target looked up from `namespace` outward before it is taken
     // as written: one a directive opens names a namespace, any other
-    // (`types`) a namespace or a type. The first level where its first
-    // segment names a namespace or a type roots it; when the whole target
-    // is no declared namespace or type there, such as a nested type
-    // inherited from a base, the engine does not follow it: None.
+    // (`types`) a namespace or a type. Each namespace in turn is asked for
+    // a member named like its first segment, then, for one of the levels
+    // `outer` (the declarations around the directive's own, innermost
+    // first), its directives; the compilation unit's last, with every
+    // file's `global using`. The first namespace whose member answers roots
+    // the target; when the whole target is no declared namespace or type
+    // there, such as a nested type inherited from a base, the engine does
+    // not follow it, nor a target an outer directive may answer: None.
     fn csharp_relative(
         &self,
         namespace: &str,
         target: &str,
         absolute: bool,
         types: bool,
+        outer: &[&UsingLevel],
     ) -> Option<String> {
+        if absolute {
+            return Some(target.to_owned());
+        }
         let first = target.split('.').next().unwrap_or(target);
+        let answered = |namespace: &str| {
+            outer
+                .iter()
+                .filter(|o| o.namespace == namespace)
+                .any(|o| self.csharp_answers(o, first, types))
+        };
         let mut namespace = namespace;
-        while !absolute && !namespace.is_empty() {
+        while !namespace.is_empty() {
             let root = format!("{namespace}.{first}");
             if self.csharp_namespace(&root) || self.type_imports.csharp_type(&root) {
                 let path = format!("{namespace}.{target}");
@@ -575,9 +566,35 @@ impl<'a> Calls<'a> {
                     || types && self.type_imports.csharp_type(&path))
                 .then_some(path);
             }
+            if answered(namespace) {
+                return None;
+            }
             namespace = parent_namespace(namespace);
         }
-        Some(target.to_owned())
+        let global = !outer.is_empty() && self.csharp_facts().global_usings;
+        (!global && !answered("")).then(|| target.to_owned())
+    }
+
+    // Whether a directive of the outer level `o` may answer `first`, the
+    // first segment of a using target (`types` when the target may name a
+    // type).
+    fn csharp_answers(&self, o: &UsingLevel, first: &str, types: bool) -> bool {
+        o.directives
+            .iter()
+            .any(|d| match (&d.kind, d.target.as_deref()) {
+                (UsingKind::Alias(alias), _) => same_name(alias, first),
+                (UsingKind::Open, Some(t)) => {
+                    let Some(opened) =
+                        self.csharp_relative(&o.namespace, t, d.absolute, false, &[])
+                    else {
+                        return true;
+                    };
+                    let path = format!("{opened}.{first}");
+                    self.csharp_namespace(&path) || self.type_imports.csharp_type(&path)
+                }
+                (UsingKind::Open, None) => true,
+                (UsingKind::Static, _) => types,
+            })
     }
 
     // What `name`, with `arity` type arguments, names at file byte `at` of
@@ -2717,6 +2734,28 @@ mod tests {
             ["Global.cs:Leaf.Ping"],
             "{edges:?}"
         );
+    }
+
+    #[test]
+    fn a_nearer_alias_answers_before_an_outer_namespace() {
+        // In A.B.C, `X` of `using T = X.Outer;` is the alias `X = Other` of
+        // A.B, which C# asks before the namespace A.X of A.
+        let decls = "namespace A.X { public class Outer { public class Inner { \
+                     public static void Ping() {} } } }";
+        let other = "namespace Other { public class Outer { public class Inner { \
+                     public static void Ping() {} } } }";
+        let caller = "namespace A.B { using X = Other; namespace C { using T = X.Outer; \
+                      class K { void M() { T.Inner.Ping(); } } } }";
+        let edges = calls(&[("AX.cs", decls), ("Other.cs", other), ("C.cs", caller)]);
+        assert!(
+            !targets(&edges, "K.M").contains(&"AX.cs:Inner.Ping"),
+            "{edges:?}"
+        );
+        // Without the alias, A.X roots the target.
+        let caller = "namespace A.B { namespace C { using T = X.Outer; \
+                      class K { void M() { T.Inner.Ping(); } } } }";
+        let edges = calls(&[("AX.cs", decls), ("Other.cs", other), ("C.cs", caller)]);
+        assert_eq!(targets(&edges, "K.M"), ["AX.cs:Inner.Ping"], "{edges:?}");
     }
 
     #[test]
