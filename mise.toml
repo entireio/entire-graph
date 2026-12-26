@@ -33,6 +33,15 @@ depends = ["build:rust"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./internal/corpus"
 
+# Replays the fixture corpus through a build of the merge base with origin/main
+# and a build of the working tree, in every profile, and fails when a symbol or
+# relation the merge base records is gone and not listed as intended. The same
+# comparison CI's merge-base compare workflow runs; see
+# tools/mergebasecompare/README.md. Arguments after -- go to the script.
+[tasks."compare:merge-base"]
+description = "Compare the fixture corpus records of the working tree against its merge base"
+run = "python3 scripts/merge-base-compare.py"
+
 # Rewrite the worker-order stream expectations: the files under
 # internal/sem/testdata/streams and the three representative streams
 # internal/sem/testdata/rust-{provider,mixed,vue-helpdesk}.ndjson.golden.

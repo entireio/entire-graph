@@ -1,9 +1,29 @@
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-pub fn hash(s: &str) -> String {
-    format!("{:x}", Sha256::digest(s.as_bytes()))[..16].into()
+pub(crate) fn digest_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        encoded.push(HEX[(byte >> 4) as usize] as char);
+        encoded.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    encoded
 }
+
+pub fn hash(s: &str) -> String {
+    digest_hex(&Sha256::digest(s.as_bytes())[..8])
+}
+
+#[test]
+fn sha256_blob_and_id_formats_are_stable() {
+    assert_eq!(
+        digest_hex(&Sha256::digest(b"abc")),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(hash("abc"), "ba7816bf8f01cfea");
+}
+
 pub fn normalize(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }

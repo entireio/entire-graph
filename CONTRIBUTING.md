@@ -58,6 +58,12 @@ cache. CI additionally runs the POSIX shell suite
 fixture pull request (`python3 -I -m unittest discover -s action -p '*_test.py'`
 covers its comment script locally).
 
+The `merge-base compare` workflow builds your pull request's merge base and
+head and fails when a symbol or relation the merge base records on the fixture
+corpus is gone at the head, unless you list it with a reason in
+`tools/mergebasecompare/intended-removals.txt`. Run it before pushing with
+`mise run compare:merge-base` (see `tools/mergebasecompare/README.md`).
+
 ## Changes that need more than code
 
 - **A new vendored grammar or a new Go dependency** changes what is statically
