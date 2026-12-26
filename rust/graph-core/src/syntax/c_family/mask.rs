@@ -385,12 +385,15 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
     }
     let mut lines = result.split_mut(|&b| b == b'\n').collect::<Vec<_>>();
     let mut branches = Vec::new();
+    let mut saw_brace = false;
     let mut i = 0;
     while i < lines.len() {
         let t = lines[i].trim_ascii();
         if let Some(directive) = t.strip_prefix(b"#") {
-            // Let the C++ grammar retain literal include paths and offsets.
-            // Other directives and inactive branches stay masked as before.
+            // Before the first brace, let the grammar read includes directly.
+            // Later includes might be inside an enum or initializer, where
+            // a directive would damage the tree. A comment preserves both
+            // offsets and the actual enclosing node for cpp_sites.
             if cpp
                 && !branches.contains(&true)
                 && directive
@@ -398,6 +401,10 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
                     .strip_prefix(b"include")
                     .is_some_and(|arg| matches!(arg.trim_ascii_start().first(), Some(b'"' | b'<')))
             {
+                if saw_brace {
+                    let start = lines[i].len() - lines[i].trim_ascii_start().len();
+                    lines[i][start..start + 2].copy_from_slice(b"//");
+                }
                 i += 1;
                 continue;
             }
@@ -450,7 +457,11 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
             if libcxx {
                 libcxx_line(lines[i]);
             }
+            let start = i;
             i = cpp_line(&mut lines, i);
+            if !saw_brace {
+                saw_brace = lines[start..=i].iter().any(|line| line.contains(&b'{'));
+            }
         }
         i += 1;
     }

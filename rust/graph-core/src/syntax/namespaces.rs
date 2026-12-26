@@ -25,6 +25,9 @@ pub(super) fn path(node: Node, src: &[u8]) -> Option<String> {
             | b"qualified_identifier" => {
                 pending.extend(n.children().into_iter().rev());
             }
+            // A C++ template-id contributes its base to the qualified
+            // path. Its arguments are type references, never path segments.
+            b"template_type" => pending.push(n.field(b"name")?),
             b"namespace_identifier"
             | b"name"
             | b"identifier"
@@ -107,7 +110,6 @@ pub(crate) struct Section {
 pub(crate) struct Include {
     pub at: usize,
     pub path: String,
-    pub quoted: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -449,38 +451,54 @@ impl Sites {
     }
 }
 
+// Only trust a literal path supplied by the C++ grammar. For a directive
+// masked as a comment, its parent in the complete tree establishes file
+// scope. Parse just the original directive to recover the path.
+fn cpp_include(node: Node, src: &[u8], parser: &mut Option<Parser>) -> Option<Include> {
+    if node.ty() == b"comment" && !node.text(src).starts_with(b"#") {
+        return None;
+    }
+    if node.parent()?.ty() != b"translation_unit" {
+        return None;
+    }
+    let tree;
+    let (include, text) = if node.ty() == b"comment" {
+        // The comment token ends before the newline the directive consumes.
+        let line = &src[node.start()..(node.end() + 1).min(src.len())];
+        let parser =
+            parser.get_or_insert_with(|| Parser::new(unsafe { c_family::tree_sitter_cpp() }));
+        tree = parser.parse(line)?;
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        (*root.children().first()?, line)
+    } else {
+        (node, src)
+    };
+    if include.ty() != b"preproc_include" || include.has_error() {
+        return None;
+    }
+    let path = include.field(b"path")?;
+    if !matches!(path.ty(), b"string_literal" | b"system_lib_string") {
+        return None;
+    }
+    let raw = std::str::from_utf8(path.text(text)).ok()?;
+    let name = raw.get(1..raw.len().saturating_sub(1))?;
+    (!name.is_empty() && !name.starts_with('/')).then(|| Include {
+        at: node.end(),
+        path: name.to_owned(),
+    })
+}
+
 pub(super) fn cpp_sites(root: Node, src: &[u8]) -> Sites {
     let mut sites = Sites::default();
+    let mut include_parser = None;
     let mut pending = vec![root];
     while let Some(n) = pending.pop() {
         match n.ty() {
             b"namespace_definition" if cpp_name(n, src).is_some() => sites.named = true,
-            b"preproc_include"
-                if !n.has_error() && n.parent().is_some_and(|p| p.ty() == b"translation_unit") =>
-            {
-                // An include within a block can change the lexical owners of
-                // all its declarations. Only project file-scope includes.
-                let Some(path) = n.field(b"path") else {
-                    continue;
-                };
-                let quoted = match path.ty() {
-                    b"string_literal" => true,
-                    b"system_lib_string" => false,
-                    _ => continue,
-                };
-                let Ok(raw) = std::str::from_utf8(path.text(src)) else {
-                    continue;
-                };
-                if let Some(name) = raw
-                    .get(1..raw.len().saturating_sub(1))
-                    .filter(|s| !s.is_empty() && !s.starts_with('/'))
-                {
-                    sites.includes.push(Include {
-                        at: n.end(),
-                        path: name.to_owned(),
-                        quoted,
-                    });
-                }
+            b"preproc_include" | b"comment" => {
+                sites
+                    .includes
+                    .extend(cpp_include(n, src, &mut include_parser));
                 continue;
             }
             b"alias_declaration" | b"type_definition"

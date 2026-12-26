@@ -1081,6 +1081,64 @@ mod tests {
     }
 
     #[test]
+    fn cpp_nested_includes_leave_the_first_parse_and_nearby_members_intact() {
+        let src = br#"
+class Lathe {
+#include "levers.inc"
+public:
+    int pull() { return 7; }
+};
+struct Cabin {
+#include <controls.inc>
+    int press() { return 4; }
+};
+enum Toggle {
+#include "modes.def"
+    Up, Down
+};
+int prices[] = {
+#include "prices.inc"
+};
+// {
+const char* brace = "{";
+const char* banner = R"txt(
+{
+#include "not-a-directive.hpp"
+)txt";
+#if 0
+namespace inactive {
+#include "inactive.hpp"
+#endif
+#include "public.hpp"
+int speed() { return 2; }
+"#;
+        let code = masked(src);
+        assert_eq!(code.len(), src.len());
+        let Some(tree) = Parser::new(unsafe { tree_sitter_cpp() }).parse(&code) else {
+            panic!("C++ parse timed out");
+        };
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        assert!(!root.has_error(), "{}", String::from_utf8_lossy(&code));
+        let sites = namespaces::cpp_sites(root, src);
+        assert_eq!(sites.includes.len(), 1);
+        assert_eq!(sites.includes[0].path, "public.hpp");
+        let file = File {
+            language: "C++".into(),
+            path: "controls.cpp".into(),
+            content: src.to_vec(),
+            ..Default::default()
+        };
+        let parsed = parse(&file);
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        for name in ["Lathe.pull", "Cabin.press", "Toggle", "speed"] {
+            assert!(
+                parsed.entities.iter().any(|e| e.name == name),
+                "{name}: {parsed:?}"
+            );
+        }
+    }
+
+    #[test]
     fn cpp_cached_sites_reuse_the_declaration_macro_retry() {
         let file = File {
             language: "C++".into(),

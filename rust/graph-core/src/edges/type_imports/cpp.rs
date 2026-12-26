@@ -1,12 +1,15 @@
 //! Select C++ declarations by their lexical owner and visible using
 //! declarations. A constrained name never falls through to proximity.
-use super::{directory, modules, Choice, File, HashMap, HashSet, Symbol};
+use super::{structure, Choice, File, HashMap, HashSet, Symbol};
 use crate::syntax::namespaces;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Default)]
 pub(in crate::edges) struct Files<'a> {
     by_path: HashMap<&'a str, Unit<'a>>,
+    namespaces: HashSet<&'a str>,
+    files: &'a [File],
+    paths: Arc<structure::Index>,
 }
 
 struct Unit<'a> {
@@ -16,6 +19,12 @@ struct Unit<'a> {
 
 impl<'a> Files<'a> {
     pub(super) fn insert(&mut self, file: &'a File) {
+        self.namespaces.extend(
+            file.symbols
+                .iter()
+                .filter(|s| s.kind == "namespace")
+                .map(|s| s.qualified_name.as_str()),
+        );
         self.by_path.insert(
             &file.path,
             Unit {
@@ -29,18 +38,31 @@ impl<'a> Files<'a> {
         self.by_path.get(path).map(|unit| unit.file)
     }
 
+    pub(in crate::edges) fn set_paths(&mut self, files: &'a [File], paths: Arc<structure::Index>) {
+        self.files = files;
+        self.paths = paths;
+    }
+
     fn header(&self, file: &File, include: &namespaces::Include) -> Option<&'a File> {
-        let spec = &include.path;
-        if include.quoted {
-            let near = modules::clean(directory(&file.path), spec);
-            if let Some(local) = self.get(&near) {
-                return Some(local);
-            }
-            if spec.starts_with("./") || spec.starts_with("../") {
-                return None;
-            }
+        let index = self.paths.import(&file.path, &include.path)?;
+        self.files.get(index).filter(|f| f.language == "C++")
+    }
+
+    // Resolve the namespace itself before looking for a member. A nearer
+    // namespace without that member must not open an outer namesake.
+    fn opened(&self, using: &namespaces::Using) -> Option<&'a str> {
+        if let Some(absolute) = using.path.strip_prefix('.') {
+            return self.namespaces.get(absolute).copied();
         }
-        self.get(&modules::clean("", spec))
+        let mut scope = using.owner.as_str();
+        while !scope.is_empty() {
+            let path = format!("{scope}.{}", using.path);
+            if let Some(&target) = self.namespaces.get(path.as_str()) {
+                return Some(target);
+            }
+            scope = parent(scope);
+        }
+        self.namespaces.get(using.path.as_str()).copied()
     }
 
     // Follow parsed includes once per translation unit. The first include
@@ -86,6 +108,23 @@ impl<'a> Files<'a> {
 
 fn parent(name: &str) -> &str {
     name.rsplit_once('.').map_or("", |(owner, _)| owner)
+}
+
+fn encloses(outer: &str, inner: &str) -> bool {
+    outer.is_empty()
+        || outer == inner
+        || inner
+            .strip_prefix(outer)
+            .is_some_and(|tail| tail.starts_with('.'))
+}
+
+// At a single lookup level, repeated paths to the same declaration are
+// harmless. Distinct declarations leave the reference ambiguous.
+fn combine<'a>(a: Choice<'a>, b: Choice<'a>) -> Choice<'a> {
+    match (a, b) {
+        (Choice::Bound(x), Choice::Bound(y)) if x.id == y.id => Choice::Bound(x),
+        _ => Choice::Blocked,
+    }
 }
 
 fn relative<'a>(
@@ -224,52 +263,72 @@ pub(in crate::edges) fn choose<'a>(
             .max_by_key(|s| s.qualified_name.len())
             .map_or("", |s| s.qualified_name.as_str())
     };
-    let encloses = |u: &namespaces::Using| {
-        u.owner.is_empty()
-            || scope == u.owner
-            || scope
-                .strip_prefix(&u.owner)
-                .is_some_and(|rest| rest.starts_with('.'))
-    };
     let local = sites.using.iter().filter(|u| {
-        u.span.contains(&at) || u.block_start.is_none() && at >= u.span.start && encloses(u)
+        u.span.contains(&at)
+            || u.block_start.is_none() && at >= u.span.start && encloses(&u.owner, scope)
     });
     let imported = files
         .imports(file)
         .iter()
-        .filter_map(|(start, u)| (*start <= at && encloses(u)).then_some(u));
-    let visible = local.chain(imported);
-    // A nested declaration hides outer imports. Bind a relative path in
-    // the declaring namespace, even when the use is in a nested scope.
+        .filter_map(|(start, u)| (*start <= at && encloses(&u.owner, scope)).then_some(u));
     let root = name.split_once('.').map_or(name, |(first, _)| first);
-    let explicit = visible
-        .clone()
-        .filter(|u| !u.open && u.path.rsplit('.').next() == Some(root));
-    // The closest block wins. For namespace-level directives prefer
-    // the longest enclosing path, including all its reopened blocks.
-    let level = |u: &namespaces::Using| (u.block_start, u.owner.len());
-    if let Some(start) = explicit.clone().map(level).max() {
-        let mut selected: Option<&Symbol> = None;
-        for u in explicit.filter(|u| level(u) == start) {
-            // Before reaching an enclosing import, look for a declaration
-            // in a nearer namespace or class.
-            if u.block_start.is_none() && scope != u.owner {
-                if let Some(local) = relative(scope, name, candidates.clone(), Some(&u.owner)) {
-                    return local;
-                }
+    let mut nearest = None;
+    let mut best = (None, 0, false);
+    for u in local.chain(imported).filter(|_| !root.is_empty()) {
+        let (block, owner, choice) = if u.open {
+            // A using-directive contributes names at the nearest namespace
+            // enclosing both the directive and the nominated namespace.
+            let Some(target) = files.opened(u) else {
+                continue;
+            };
+            let mut owner = u.owner.as_str();
+            while !encloses(owner, target) {
+                owner = parent(owner);
+            }
+            let path = format!("{target}.{name}");
+            let Some(choice) = relative("", &path, candidates.clone(), None) else {
+                continue;
+            };
+            (None, owner, choice)
+        } else {
+            if u.path.rsplit('.').next() != Some(root) {
+                continue;
             }
             let path = format!("{}{}", u.path, &name[root.len()..]);
-            let Some(Bound(s)) = relative(&u.owner, &path, candidates.clone(), None) else {
-                return Blocked;
-            };
-            if selected
-                .replace(s)
-                .is_some_and(|previous| previous.id != s.id)
-            {
-                return Blocked;
-            }
+            let choice = relative(&u.owner, &path, candidates.clone(), None).unwrap_or(Blocked);
+            (u.block_start, u.owner.as_str(), choice)
+        };
+        // A block-local declaration wins over a namespace. Within a
+        // namespace an explicit using names a particular declaration.
+        let level = (block, owner.len(), !u.open);
+        if level < best {
+            continue;
         }
-        return selected.map_or(Blocked, Bound);
+        let choice = match nearest {
+            Some((_, previous)) if level == best => combine(previous, choice),
+            _ => choice,
+        };
+        best = level;
+        nearest = Some((owner, choice));
+    }
+    if let Some((owner, choice)) = nearest {
+        let (block, _, explicit) = best;
+        if block.is_some() {
+            return choice;
+        }
+        if let Some(closer) = relative(scope, name, candidates.clone(), Some(owner)) {
+            return closer;
+        }
+        if explicit {
+            return choice;
+        }
+        // Include direct declarations at the same level, but never
+        // continue up to a more distant namesake.
+        let stop = (!owner.is_empty()).then(|| parent(owner));
+        return match relative(owner, name, candidates, stop) {
+            Some(direct) => combine(direct, choice),
+            None => choice,
+        };
     }
     if !name.contains('.') && !candidates.clone().any(|s| s.qualified_name.contains('.')) {
         return Unconstrained;
@@ -283,18 +342,6 @@ pub(in crate::edges) fn choose<'a>(
                 return Bound(s);
             }
         }
-        if name.starts_with('.') {
-            return Blocked;
-        }
     }
-    let mut selected: Option<&Symbol> = None;
-    for u in visible.filter(|u| u.open) {
-        let path = format!("{}.{name}", u.path);
-        match relative(&u.owner, &path, candidates.clone(), None) {
-            Some(Bound(s)) if selected.is_none_or(|other| other.id == s.id) => selected = Some(s),
-            Some(_) => return Blocked,
-            None => {}
-        }
-    }
-    selected.map_or(Blocked, Bound)
+    Blocked
 }

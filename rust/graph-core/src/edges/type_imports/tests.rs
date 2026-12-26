@@ -3782,6 +3782,113 @@ fn php_only_imports_preceding_the_use_are_visible() {
 }
 
 #[test]
+fn cpp_includes_and_using_declarations_share_the_import_target() {
+    for (spec, target) in [
+        ("<near.hpp>", "src/near.hpp"),
+        ("\"public.hpp\"", "include/public.hpp"),
+        ("<kit/tools.hpp>", "vendor/kit/tools.hpp"),
+        ("\"support.hpp\"", "test/support.hpp"),
+        ("\"link.hpp\"", "actual.hpp"),
+    ] {
+        let mut inv = inventory(
+            true,
+            &[
+                (target, "C++", "namespace kit { struct Gauge { int read() {return 1;} }; } using kit::Gauge;"),
+                ("near.hpp", "C++", "namespace other { struct Gauge { int read() {return 0;} }; } using other::Gauge;"),
+                ("unrelated.cpp", "C++", "struct Gauge { int read() {return 5;} };"),
+                ("src/app.cpp", "C++", &format!("#include {spec}\nint run(Gauge& g) {{ return g.read(); }}")),
+            ],
+        );
+        inv.aliases.insert("src/link.hpp".into(), target.into());
+        let mut rows = vec![];
+        super::super::resolve(&inv, &mut |r| rows.push(r));
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        targets(
+            &rows,
+            "file:src/app.cpp",
+            "IMPORTS",
+            &format!("file:{target}"),
+        );
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, ":function:run", kind, ":struct:kit.Gauge");
+        }
+        targets(&rows, ":function:run", "CALLS", ":method:kit.Gauge.read");
+    }
+}
+
+#[test]
+fn cpp_open_namespaces_participate_at_the_common_enclosing_scope() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+struct Dial { int read() {return 0;} };
+namespace cabin {
+    namespace panel { struct Dial { int read() {return 1;} }; }
+    using namespace panel;
+    int speed(Dial& d) { return d.read(); }
+    namespace seat {
+        struct Dial { int read() {return 2;} };
+        int local(Dial& d) { return d.read(); }
+    }
+    namespace rear { struct Dial { int read() {return 3;} }; }
+    using namespace rear;
+    int ambiguous(Dial& d) { return d.read(); }
+}
+namespace deck {
+    struct Dial { int read() {return 4;} };
+    namespace bridge {
+        using namespace ::cabin::panel;
+        int outer(Dial& d) { return d.read(); }
+    }
+}
+"#,
+        )],
+    );
+    for (caller, owner) in [
+        ("cabin.speed", "cabin.panel.Dial"),
+        ("cabin.seat.local", "cabin.seat.Dial"),
+        ("deck.bridge.outer", "deck.Dial"),
+    ] {
+        let from = format!(":function:{caller}");
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, &from, kind, &format!(":struct:{owner}"));
+        }
+        targets(&rows, &from, "CALLS", &format!(":method:{owner}.read"));
+    }
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:cabin.ambiguous")
+            && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE" | "CALLS")));
+}
+
+#[test]
+fn cpp_qualified_template_types_keep_their_namespace_and_skip_arguments() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace other { template<class T> struct Box { int size() {return 1;} }; }
+namespace n { template<class T> struct Box { int size() {return 2;} }; }
+void consume(n::Box<int> b) {}
+::n::Box<int> keep(::n::Box<int>& b) { b.size(); return b; }
+"#,
+        )],
+    );
+    for caller in [":function:consume", ":function:keep"] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:n.Box");
+        }
+    }
+    targets(&rows, ":function:keep", "RETURNS_TYPE", ":struct:n.Box");
+    targets(&rows, ":function:keep", "CALLS", ":method:n.Box.size");
+}
+
+#[test]
 fn cpp_included_usings_bind_signatures_construction_and_calls_in_source_order() {
     let rows = fixture(
         true,
