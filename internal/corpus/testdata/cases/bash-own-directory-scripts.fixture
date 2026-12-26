@@ -8,6 +8,12 @@ console.log("app");
 file "scripts/b.sh" 7
 echo b
 
+file "scripts/branch-own.sh" 62
+if [ -n "$1" ]; then
+  here=$(dirname "$0")
+  "$here/b.sh"
+fi
+
 file "scripts/cd-pwd.sh" 49
 here=$(cd "$(dirname "$0")" && pwd)
 "$here/b.sh"
@@ -24,6 +30,34 @@ bash "$here/b.sh"
 
 file "scripts/lib.sh" 17
 ping() { true; }
+
+file "scripts/neg-branch.sh" 60
+if [ -n "$1" ]; then
+  here=$(dirname "$0")
+fi
+"$here/b.sh"
+
+file "scripts/neg-dynamic.sh" 83
+here=$(dirname "$0")
+run() { "$here/b.sh"; }
+main() { local here=/opt; run; }
+main
+
+file "scripts/neg-eval.sh" 51
+here=$(dirname "$0")
+eval "here=/opt"
+"$here/b.sh"
+
+file "scripts/neg-global.sh" 66
+here=$(dirname "$0")
+f() { declare -g here=/opt; }
+f
+"$here/b.sh"
+
+file "scripts/neg-let.sh" 45
+here=$(dirname "$0")
+let here=1
+"$here/b.sh"
 
 file "scripts/negatives.sh" 281
 here=$(dirname "$0")

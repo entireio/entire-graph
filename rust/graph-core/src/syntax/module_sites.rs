@@ -1,7 +1,10 @@
 //! Collect static module references before the native tree is released.
 //! Byte ranges keep call ownership precise even on shared lines.
 use super::*;
-use std::{collections::HashMap, ops::Range};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 #[derive(Debug, Default)]
 pub(crate) struct Sites {
@@ -71,14 +74,13 @@ enum Value {
     Dir,
     // `local here` with no value: empty until its function assigns it.
     Declared,
-    // Anything else, including a removal or a loop variable.
-    Other,
 }
 
 // One write to a shell variable: where it happens, the range it reaches,
 // the function it is in, and what it stores. A write reaches the whole file
 // unless a subshell, a pipeline stage or a command substitution holds it,
-// or it is `local` (or `declare`, `typeset`) to its function.
+// it is `local` (or `declare`, `typeset`) to its function, or it sits in a
+// branch of a conditional, a loop or a `case`, which may not run.
 struct Write {
     at: usize,
     scope: Range<usize>,
@@ -88,10 +90,20 @@ struct Write {
 
 // The shell variables of one file that hold the script's own directory,
 // such as `here=$(cd "$(dirname "$0")" && pwd)`, and the function bodies.
+// A variable qualifies only when every place the file names it is a read
+// or such an assignment. Any other mention, by any command, leaves it
+// unknown for the whole file, so the commands that write a variable they
+// name need no list. Only a write to a computed name, which names no
+// variable, is recognised by its builtin.
 #[derive(Default)]
 struct OwnDirs {
     writes: HashMap<String, Vec<Write>>,
     functions: Vec<Range<usize>>,
+    // Names the file mentions other than by a read or an own-directory
+    // assignment.
+    unknown: HashSet<String>,
+    // `eval`, or a write to a computed name: any variable may change.
+    opaque: bool,
 }
 
 // The narrower of two nested ranges.
@@ -102,14 +114,83 @@ fn narrower(a: Option<Range<usize>>, b: Option<Range<usize>>) -> Option<Range<us
     }
 }
 
+// A word with no expansion in it: plain text, a number, a single-quoted
+// string or a double-quoted one holding only text.
+fn fixed(node: Node) -> bool {
+    match node.ty() {
+        b"word" | b"number" | b"raw_string" | b"string_content" => true,
+        b"string" => node.children().iter().all(|c| c.ty() == b"string_content"),
+        _ => false,
+    }
+}
+
+// The variable a command's word names, as in `here`, `here=1`, `here+=1`
+// or `here[0]=1`. The grammar leaves a command's arguments as opaque
+// words, so this reads the one word, never the surrounding source.
+fn named(word: &str) -> Option<&str> {
+    let end = word
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(word.len());
+    let (name, rest) = word.split_at(end);
+    let name_like = name.chars().next().is_some_and(|c| !c.is_ascii_digit());
+    let target = rest.is_empty() || rest.starts_with(['=', '[']) || rest.starts_with("+=");
+    (name_like && target).then_some(name)
+}
+
+// The part of `n` that its `child` runs in when that part may not run:
+// a branch of `if`, `case`, `&&` or `||`, or anything in a loop.
+fn branch(n: Node, child: Node) -> Option<Range<usize>> {
+    match n.ty() {
+        b"if_statement" | b"elif_clause" => {
+            if matches!(child.ty(), b"elif_clause" | b"else_clause") {
+                return Some(child.start()..child.end());
+            }
+            let all = n.all_children();
+            let then = all.iter().find(|c| c.ty() == b"then")?.end();
+            // The condition runs whenever the statement does.
+            if child.start() < then {
+                return None;
+            }
+            let end = all
+                .iter()
+                .find(|c| {
+                    c.start() >= then && matches!(c.ty(), b"elif_clause" | b"else_clause" | b"fi")
+                })
+                .map_or(n.end(), |c| c.start());
+            Some(then..end)
+        }
+        b"case_statement" if child.ty() == b"case_item" => Some(child.start()..child.end()),
+        b"while_statement" | b"for_statement" | b"c_style_for_statement" => {
+            Some(n.start()..n.end())
+        }
+        b"list" => {
+            let all = n.all_children();
+            let [_, op, right] = all.as_slice() else {
+                return None;
+            };
+            (matches!(op.ty(), b"&&" | b"||") && right.start() == child.start())
+                .then(|| child.start()..child.end())
+        }
+        _ => None,
+    }
+}
+
 impl OwnDirs {
     fn collect(root: Node, src: &str) -> Self {
         let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
         let mut dirs = Self::default();
         // Names declared `local` so far, by the start of their function.
-        let mut locals = std::collections::HashSet::<(usize, String)>::new();
-        let mut stack = vec![(root, root, None::<Range<usize>>, None::<Range<usize>>, 0)];
-        while let Some((n, parent, function, confine, depth)) = stack.pop() {
+        let mut locals = HashSet::<(usize, String)>::new();
+        // Variable names, by position, that a read or an own-directory
+        // assignment mentions.
+        let mut known = HashSet::<usize>::new();
+        // The assignments of a `local`, `declare`, `typeset` or `readonly`
+        // without options, by position, and whether each is local to its
+        // function.
+        let mut declared = HashMap::<usize, bool>::new();
+        type Span = Option<Range<usize>>;
+        let mut stack = vec![(root, root, Span::None, Span::None, Span::None, 0)];
+        while let Some((n, parent, function, confine, within, depth)) = stack.pop() {
             if depth >= LIMIT {
                 continue;
             }
@@ -132,76 +213,187 @@ impl OwnDirs {
                 } else {
                     confine.clone()
                 };
-                stack.push((child, n, function.clone(), confine, depth + 1));
+                let within = narrower(within.clone(), branch(n, child));
+                stack.push((child, n, function.clone(), confine, within, depth + 1));
             }
-            let declaration = parent.ty() == b"declaration_command"
-                && matches!(
-                    parent.all_children().first().map(|k| k.ty()),
-                    Some(b"local" | b"declare" | b"typeset")
-                );
-            let mut write = |name: &str, value: Value, local: bool| {
-                let local = function.is_some()
-                    && (local
-                        || locals
-                            .contains(&(function.as_ref().map_or(0, |f| f.start), name.into())));
-                let scope = narrower(confine.clone(), function.clone().filter(|_| local))
-                    .unwrap_or(0..src.len());
-                dirs.writes.entry(name.into()).or_default().push(Write {
-                    at: n.start(),
-                    scope,
-                    function: function.clone(),
-                    value,
-                });
+            let in_function = |name: &str| {
+                function
+                    .as_ref()
+                    .is_some_and(|f| locals.contains(&(f.start, name.into())))
             };
             match n.ty() {
-                // A prefix such as `here=x cmd` sets the variable for that
-                // command only, not for the shell.
-                b"variable_assignment" if parent.ty() == b"command" => {}
-                b"variable_assignment" => {
-                    // An element assignment such as `a[0]=x` writes an
-                    // array, which no path here reads.
-                    if let Some(name) = n.field(b"name").filter(|v| v.ty() == b"variable_name") {
-                        let dir = n.field(b"value").is_some_and(|v| own_dir(v, src));
-                        let value = if dir { Value::Dir } else { Value::Other };
-                        write(text(name), value, declaration);
-                        if declaration {
-                            if let Some(f) = &function {
-                                locals.insert((f.start, text(name).into()));
-                            }
+                b"variable_name" if !known.contains(&n.start()) => {
+                    dirs.unknown.insert(text(n).into());
+                }
+                b"word" | b"string_content" | b"raw_string" => {
+                    let word = text(n);
+                    let word = match n.ty() {
+                        b"raw_string" => word.trim_matches('\''),
+                        _ => word,
+                    };
+                    if word == "eval" {
+                        dirs.opaque = true;
+                    }
+                    if let Some(name) = named(word) {
+                        dirs.unknown.insert(name.into());
+                    }
+                }
+                b"simple_expansion" => known.extend(plain_variable(n).map(|v| v.start())),
+                // A read, unless it assigns a default as `${here:=x}` does.
+                b"expansion" => {
+                    if !n
+                        .all_children()
+                        .iter()
+                        .any(|c| matches!(c.ty(), b"=" | b":="))
+                    {
+                        for c in n.children() {
+                            let c = match c.ty() {
+                                b"subscript" => c.field(b"name"),
+                                _ => Some(c),
+                            };
+                            known.extend(
+                                c.filter(|c| c.ty() == b"variable_name").map(|c| c.start()),
+                            );
                         }
                     }
                 }
-                // `local here` without a value starts an empty variable in
-                // its function. `export here` keeps the value it had.
-                b"variable_name" if declaration && function.is_some() => {
-                    write(text(n), Value::Declared, true);
-                    if let Some(f) = &function {
-                        locals.insert((f.start, text(n).into()));
+                b"declaration_command" => {
+                    let keyword = n.all_children().first().map(|k| k.ty()).unwrap_or_default();
+                    let local = matches!(keyword, b"local" | b"declare" | b"typeset");
+                    let mut options = false;
+                    for c in n.children() {
+                        match c.ty() {
+                            b"word" if text(c).starts_with(['-', '+']) => {
+                                options = true;
+                                // A nameref writes whatever variable it names.
+                                if local && text(c).contains('n') {
+                                    dirs.opaque = true;
+                                }
+                            }
+                            b"variable_name" | b"variable_assignment" | b"word" => {}
+                            // `declare "$name=x"` writes a computed name.
+                            _ => dirs.opaque = true,
+                        }
+                    }
+                    let plain = !options
+                        && (local || keyword == b"readonly")
+                        && (keyword != b"local" || function.is_some());
+                    if !plain {
+                        continue;
+                    }
+                    let local = local && function.is_some();
+                    for c in n.children() {
+                        match c.ty() {
+                            b"variable_assignment" => {
+                                declared.insert(c.start(), local);
+                            }
+                            // `local here` without a value starts an empty
+                            // variable in its function.
+                            b"variable_name" if local => {
+                                known.insert(c.start());
+                                let scope = narrower(confine.clone(), function.clone());
+                                dirs.writes.entry(text(c).into()).or_default().push(Write {
+                                    at: c.start(),
+                                    scope: scope.unwrap_or(0..src.len()),
+                                    function: function.clone(),
+                                    value: Value::Declared,
+                                });
+                                if let Some(f) = &function {
+                                    locals.insert((f.start, text(c).into()));
+                                }
+                            }
+                            _ => {}
+                        }
                     }
                 }
-                b"unset_command" => {
-                    for name in n.children() {
-                        write(text(name), Value::Other, false);
-                    }
-                }
-                b"for_statement" => {
-                    if let Some(name) = n.field(b"variable") {
-                        write(text(name), Value::Other, false)
-                    }
-                }
-                b"command" => {
-                    let Some(name) = n.field(b"name").map(text) else {
+                b"variable_assignment" => {
+                    let Some(name) = n.field(b"name") else {
                         continue;
                     };
-                    // Commands that write or remove the variables they name.
-                    if matches!(
-                        name,
-                        "read" | "getopts" | "printf" | "mapfile" | "readarray"
-                    ) {
-                        for arg in arguments(n).into_iter().filter(|a| a.ty() == b"word") {
-                            write(text(arg), Value::Other, false);
+                    // An element assignment such as `a[0]=x` writes an array,
+                    // which no path here reads; any other name is computed.
+                    if name.ty() != b"variable_name" {
+                        dirs.opaque |= name.ty() != b"subscript";
+                        continue;
+                    }
+                    let local = match parent.ty() {
+                        b"declaration_command" => declared.get(&n.start()).copied(),
+                        // A prefix such as `here=x cmd` sets the variable
+                        // for that command only.
+                        b"command" => None,
+                        _ => Some(false),
+                    };
+                    let plain = n.all_children().iter().any(|c| c.ty() == b"=");
+                    let dir = n.field(b"value").is_some_and(|v| own_dir(v, src));
+                    let Some(local) = local.filter(|_| plain && dir) else {
+                        continue;
+                    };
+                    known.insert(name.start());
+                    let local = local || in_function(text(name));
+                    let scope = narrower(
+                        narrower(confine.clone(), function.clone().filter(|_| local)),
+                        within.clone(),
+                    );
+                    dirs.writes
+                        .entry(text(name).into())
+                        .or_default()
+                        .push(Write {
+                            at: n.start(),
+                            scope: scope.unwrap_or(0..src.len()),
+                            function: function.clone(),
+                            value: Value::Dir,
+                        });
+                    if local {
+                        if let Some(f) = &function {
+                            locals.insert((f.start, text(name).into()));
                         }
                     }
+                }
+                // `unset "$name"` removes a computed name.
+                b"unset_command" => {
+                    dirs.opaque |= n
+                        .children()
+                        .iter()
+                        .any(|c| c.ty() != b"variable_name" && !fixed(*c));
+                }
+                // `(( $name = 1 ))` assigns to the name a variable holds.
+                b"binary_expression" | b"postfix_expression" | b"unary_expression" => {
+                    let assigns = n.all_children().iter().any(|c| {
+                        matches!(
+                            c.ty(),
+                            b"=" | b"+="
+                                | b"-="
+                                | b"*="
+                                | b"/="
+                                | b"%="
+                                | b"<<="
+                                | b">>="
+                                | b"&="
+                                | b"^="
+                                | b"|="
+                                | b"++"
+                                | b"--"
+                        )
+                    });
+                    let target = n.field(b"left").or_else(|| n.children().into_iter().next());
+                    dirs.opaque |= assigns
+                        && target
+                            .is_some_and(|t| !matches!(t.ty(), b"variable_name" | b"subscript"));
+                }
+                // The builtins that store into a variable named by an
+                // operand, when that operand is computed.
+                b"command" => {
+                    let name = n.field(b"name").map(text).unwrap_or_default();
+                    let args = arguments(n);
+                    dirs.opaque |= match name {
+                        "read" | "mapfile" | "readarray" | "getopts" => {
+                            args.iter().any(|a| !fixed(*a))
+                        }
+                        "printf" => args.windows(2).any(|p| text(p[0]) == "-v" && !fixed(p[1])),
+                        // `let "$name=1"`.
+                        "let" => args.iter().any(|a| !fixed(*a)),
+                        _ => false,
+                    };
                 }
                 _ => {}
             }
@@ -210,13 +402,17 @@ impl OwnDirs {
     }
 
     // Whether `name` holds the script's own directory where it is read at
-    // `at`. No write that reaches the read may store anything else, and a
-    // directory write must come first: earlier in the same function, or
-    // earlier at the top level, or anywhere at the top level for a read in a
-    // function, which is assumed to run after the top-level assignments. A
-    // write in another function is not known to have run. A `local here`
-    // with no value hides the directory until its function assigns it.
+    // `at`. A directory write that reaches the read must come first: earlier
+    // in the same function, or earlier at the top level, or anywhere at the
+    // top level for a read in a function, which is assumed to run after the
+    // top-level assignments. A write in another function is not known to
+    // have run. A `local here` with no value hides the directory until its
+    // function assigns it, and from every other function, which its own may
+    // call.
     fn holds(&self, name: &str, at: usize) -> bool {
+        if self.opaque || self.unknown.contains(name) {
+            return false;
+        }
         let Some(writes) = self.writes.get(name) else {
             return false;
         };
@@ -225,10 +421,14 @@ impl OwnDirs {
             .iter()
             .filter(|f| f.contains(&at))
             .max_by_key(|f| f.start);
-        let visible: Vec<_> = writes.iter().filter(|w| w.scope.contains(&at)).collect();
-        if visible.iter().any(|w| w.value == Value::Other) {
+        if function.is_some()
+            && writes
+                .iter()
+                .any(|w| w.value == Value::Declared && w.function.as_ref() != function)
+        {
             return false;
         }
+        let visible: Vec<_> = writes.iter().filter(|w| w.scope.contains(&at)).collect();
         let dirs = || visible.iter().filter(|w| w.value == Value::Dir);
         let declared = visible
             .iter()

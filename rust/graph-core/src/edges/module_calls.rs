@@ -739,13 +739,89 @@ mod tests {
                 "(here=$(dirname \"$0\"); \"$here/b.sh\")\n\"$here/c.sh\"\n",
                 &[("CALLS", "scripts/b.sh")],
             ),
-            // `export` keeps the value the variable has.
+            // Declarations that keep the directory, in their own scope.
             (
-                "here=$(dirname \"$0\")\nexport here\n\"$here/b.sh\"\n",
+                "readonly here=$(dirname \"$0\")\n\"$here/b.sh\"\n",
                 &[("CALLS", "scripts/b.sh")],
             ),
-            // Any other variable, or one that is not the directory everywhere.
+            (
+                "declare here=$(dirname \"$0\")\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "f() { local here=$(dirname \"$0\"); \"$here/b.sh\"; }\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "f() { typeset here; here=$(dirname \"$0\"); \"$here/b.sh\"; }\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // A `local` holding the same directory hides nothing.
+            (
+                "here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\nmain() { local here=$(dirname \"$0\"); run; }\nmain\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // A branch's own read sees its write.
+            (
+                "if true; then here=$(dirname \"$0\"); \"$here/b.sh\"; fi\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "if here=$(dirname \"$0\"); then \"$here/b.sh\"; fi\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // Text that only looks like the name is no mention of it.
+            (
+                "here=$(dirname \"$0\")\necho \"here we go\" 'here, again'\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // Any other variable, or one that is not the directory everywhere:
+            // every mention that is neither a read nor an own-directory
+            // assignment, whatever command makes it.
             ("here=$(dirname \"$0\")\nread -r here\n\"$here/b.sh\"\n", &[]),
+            // Writes through `let` and `eval`, and a global write or a `local`
+            // seen by a function its function calls.
+            ("here=$(dirname \"$0\")\nlet here=1\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\neval \"here=/opt\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nf() { declare -g here=/opt; }\nf\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\nmain() { local here=/opt; run; }\nmain\n", &[]),
+            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\nmain() { local here; run; }\nmain\n", &[]),
+            // Every other command that names the variable.
+            ("here=$(dirname \"$0\")\nprintf -v here x\n\"$here/b.sh\"\n", &[]),
+            ("declare -g here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nexport here\n\"$here/b.sh\"\n", &[]),
+            ("export here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nmapfile -t here < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngetopts ab here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nselect here in a; do break; done\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare -n ref=here\nref=/opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n(( here = 1 ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx=$(( here + 1 ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nfrobnicate here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nhere+=/x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n: \"${here:=/opt}\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet \"here=1\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap 'here=/opt' DEBUG\n\"$here/b.sh\"\n", &[]),
+            // `eval` or a computed target: no variable holds the directory.
+            ("here=$(dirname \"$0\")\neval \"x=1\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ncommand eval \"$cmd\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare \"$name=/opt\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare -n ref=\"$name\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nprintf -v \"$name\" x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -r \"$name\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet \"$name=1\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nunset \"$name\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n(( $name = 1 ))\n\"$here/b.sh\"\n", &[]),
+            // A write in a branch does not reach a read outside it.
+            ("if true; then here=$(dirname \"$0\"); fi\n\"$here/b.sh\"\n", &[]),
+            ("if true; then here=$(dirname \"$0\"); else \"$here/b.sh\"; fi\n", &[]),
+            ("if a; then :; elif b; then here=$(dirname \"$0\"); fi\n\"$here/b.sh\"\n", &[]),
+            ("case x in a) here=$(dirname \"$0\");; esac\n\"$here/b.sh\"\n", &[]),
+            ("while a; do here=$(dirname \"$0\"); done\n\"$here/b.sh\"\n", &[]),
+            ("until a; do here=$(dirname \"$0\"); done\n\"$here/b.sh\"\n", &[]),
+            ("for f in a; do here=$(dirname \"$0\"); done\n\"$here/b.sh\"\n", &[]),
+            ("[ -n \"$x\" ] && here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("[ -n \"$x\" ] || here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\n", &[]),
             // Writes that never reach the shell that reads them.
             ("here=$(dirname \"$0\") ./setup.sh\n\"$here/b.sh\"\n", &[]),
             ("echo | here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),

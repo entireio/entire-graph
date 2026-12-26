@@ -229,17 +229,28 @@ nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and
 commands, `source` and `.`, and interpreter arguments. Its evidence reads
 `$(dirname "$0")/b.sh` whichever spelling the script used.
 
-A variable counts as the script's directory only if no write that reaches
-the read stores anything else, and a directory write comes first: earlier in
-the same function or at the top level, or anywhere at the top level for a
-read inside a function, which is assumed to run after the top-level
-assignments. A write in a subshell, a pipeline stage or a command
-substitution stays there; a `local` one (also when declared apart from its
-assignment) stays in its function; a prefix such as `here=... cmd` sets
-nothing; a write in another function is not known to have run. Any other
-variable, or a path to a file that does not exist there, gives no edge. In a
-file that is itself sourced, `$0` names the script that sourced it, so
-`BASH_SOURCE` is the exact form there.
+A variable counts as the script's directory only when every place the file
+names it is a read (`$here`, `${here}`) or an assignment of the directory:
+plain, or through `local`, `declare`, `typeset` or `readonly` without options,
+including `local here` declared apart from its assignment. Any other mention
+of the name by any command (`let`, `read`, `printf -v`, `export`, `unset`,
+`declare -g`, a `for` or `select` loop, an arithmetic expression, a default
+such as `${here:=x}`, a nameref, or a command the engine does not know) gives
+it no edge anywhere in the file. A file that runs `eval`, or writes a variable
+whose name it computes (`declare "$name=x"`, `read "$name"`, `printf -v
+"$name"`, `let "$name=1"`, `unset "$name"`), gives no such edge at all.
+
+A directory write must also reach the read and come first: earlier in the
+same function or at the top level, or anywhere at the top level for a read
+inside a function, which is assumed to run after the top-level assignments.
+A write in a subshell, a pipeline stage or a command substitution stays
+there; a `local` one stays in its function; one in a branch of `if`, `case`,
+`&&` or `||`, or in a loop, reaches only reads in that branch; a prefix such
+as `here=... cmd` sets nothing; a write in another function is not known to
+have run. A `local here` without a value hides the directory from every other
+function, which its own may call. A path to a file that does not exist there
+gives no edge. In a file that is itself sourced, `$0` names the script that
+sourced it, so `BASH_SOURCE` is the exact form there.
 
 `python`, `python2`, `python3`, `node`, `nodejs`, `ruby`, `bash` and `sh`
 followed by a script path as their first argument are a `CALLS` edge to that
