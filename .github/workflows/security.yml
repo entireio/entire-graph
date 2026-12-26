@@ -1,0 +1,64 @@
+name: security
+
+# Supply-chain and robustness checks for the Rust engine and the workflows
+# themselves. The weekly run catches advisories published after a merge.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  cargo-deny:
+    name: cargo deny (advisories, licences, sources)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Check the engine's dependencies
+        run: cargo deny --locked --manifest-path rust/graph-core/Cargo.toml --config rust/graph-core/deny.toml check
+      # A pass above only counts if the same policy fails on a seeded
+      # advisory and a seeded licence.
+      - name: Check that the policy fails on seeded problems
+        run: python3 -B scripts/cargo-deny-canary.py
+
+  unwrap-allowlist:
+    name: No new unwrap in the engine
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the engine against its unwrap allow-list
+        run: |
+          python3 -B scripts/unwrap-allowlist_test.py
+          python3 -B scripts/unwrap-allowlist.py check
+
+  action-pins:
+    name: Actions pinned by commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check every uses is pinned to a commit SHA
+        run: |
+          # The runner's system Python carries PyYAML (python3-yaml).
+          /usr/bin/python3 -B scripts/check-action-pins-test.py
+          /usr/bin/python3 -B scripts/check-action-pins.py .github/workflows/*.yml .github/actions/*/action.yml action.yml

@@ -288,7 +288,7 @@ mise run test:focus -- ./internal/sem TestRev2FinderLanguages   # one package an
 mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run check   # fmt + vet + the Go tests CI runs + Rust tests + build
+mise run check   # fmt + vet + the Go tests CI runs + Rust tests and lints + build
 mise run compare:merge-base   # corpus records of the working tree vs its merge base with origin/main
 ```
 
