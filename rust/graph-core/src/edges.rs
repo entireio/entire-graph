@@ -412,6 +412,9 @@ pub(crate) fn resolve_masked_with_sites(
 
     // Files whose module facts could not be parsed, reported in path order.
     let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    // Each JavaScript or TypeScript file's module facts, among them where
+    // it declares global names, parsed once for the hierarchy and calls.
+    let js_scripts = std::cell::RefCell::new(HashMap::new());
     let mut extra = inv.full.then(|| {
         full_calls::Index::new(
             inv,
@@ -419,6 +422,7 @@ pub(crate) fn resolve_masked_with_sites(
             &modules,
             &mut failures,
             &scope_failures,
+            &js_scripts,
             |path| {
                 prepared
                     .get(path)
@@ -472,8 +476,6 @@ pub(crate) fn resolve_masked_with_sites(
         .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    // Where each JavaScript or TypeScript file declares global names.
-    let js_scripts = std::cell::RefCell::new(HashMap::new());
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
     let mut pending = flows::Pending::new(inv);

@@ -318,6 +318,7 @@ impl<'a> Index<'a> {
         modules: &modules::Modules<'a>,
         failures: &mut Vec<Diagnostic>,
         scope_failures: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+        facts: &js_calls::FactsCache,
         bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
         let type_imports = &modules.type_imports;
@@ -328,7 +329,7 @@ impl<'a> Index<'a> {
             modules,
             budget: inv.scope_timeout.as_ref(),
             reported: scope_failures,
-            cache: HashMap::new(),
+            cache: facts,
             bindings: HashMap::new(),
         };
         let mut types: ByName<'a> = HashMap::new();

@@ -930,26 +930,13 @@ impl Calls<'_> {
         cache: &'c mut HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>,
         path: &str,
     ) -> Option<&'c crate::syntax::js_scopes::ModuleFacts> {
-        cache
-            .entry(path.to_owned())
-            .or_insert_with(|| {
-                let file = self.modules.file(path)?;
-                if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
-                    return None;
-                }
-                let mut failures = Vec::new();
-                let facts = crate::syntax::js_scopes::Scan::module_facts(
-                    file,
-                    self.scope_timeout,
-                    &mut failures,
-                );
-                let mut reported = self.scope_failures.borrow_mut();
-                for d in failures {
-                    reported.entry(path.to_owned()).or_insert(d);
-                }
-                facts
-            })
-            .as_ref()
+        js_calls::module_facts(
+            self.modules,
+            self.scope_timeout,
+            self.scope_failures,
+            cache,
+            path,
+        )
     }
 
     /// Modules whose names reach this Python file through `from m import *`,

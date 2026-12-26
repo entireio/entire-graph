@@ -235,51 +235,87 @@ fn chain<'a>(
     None
 }
 
-/// Module facts parsed for extends clauses before call resolution, once
-/// per file. Call resolution parses with its own cache; both keep a file's
-/// first parse failure in `reported`, so it is reported once.
+/// Each JavaScript, TypeScript or Vue file's module facts, keyed by path
+/// and shared by the hierarchy pass and call resolution of one snapshot.
+pub(super) type FactsCache = std::cell::RefCell<HashMap<String, Option<ModuleFacts>>>;
+
+#[cfg(test)]
+thread_local! {
+    // How many times each path was parsed for its module facts.
+    pub(super) static FACT_PARSES: std::cell::RefCell<HashMap<String, usize>> =
+        Default::default();
+}
+
+/// A file's module facts from `cache`, parsed on first use. A parse
+/// failure is kept once per file in `reported`, and the file is never
+/// parsed again for this snapshot.
+pub(super) fn module_facts<'c>(
+    modules: &modules::Modules<'_>,
+    budget: Option<&(u64, String)>,
+    reported: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
+    cache: &'c mut HashMap<String, Option<ModuleFacts>>,
+    path: &str,
+) -> Option<&'c ModuleFacts> {
+    cache
+        .entry(path.to_owned())
+        .or_insert_with(|| {
+            let file = modules.file(path)?;
+            if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
+                return None;
+            }
+            #[cfg(test)]
+            FACT_PARSES.with(|p| *p.borrow_mut().entry(path.to_owned()).or_default() += 1);
+            let mut found = Vec::new();
+            let facts = Scan::module_facts(file, budget, &mut found);
+            let mut reported = reported.borrow_mut();
+            for d in found {
+                reported.entry(path.to_owned()).or_insert(d);
+            }
+            facts
+        })
+        .as_ref()
+}
+
+/// What the hierarchy pass, which runs before call resolution, asks of
+/// const aliases. It reads the module facts call resolution reads.
 pub(super) struct BaseFacts<'m, 'a> {
     pub(super) modules: &'m modules::Modules<'a>,
     pub(super) budget: Option<&'m (u64, String)>,
     pub(super) reported: &'m std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
-    pub(super) cache: HashMap<String, Option<ModuleFacts>>,
+    pub(super) cache: &'m FactsCache,
     // Import bindings of JavaScript files, which the hierarchy pass does
     // not keep, read once per file.
     pub(super) bindings: HashMap<String, imports::Bindings<'a>>,
 }
 
 impl<'a> BaseFacts<'_, 'a> {
-    fn get(&mut self, path: &str) -> Option<&ModuleFacts> {
-        let (modules, budget, reported) = (self.modules, self.budget, self.reported);
-        self.cache
-            .entry(path.to_owned())
-            .or_insert_with(|| {
-                let file = modules.file(path)?;
-                if !matches!(file.language.as_str(), "JavaScript" | "TypeScript" | "Vue") {
-                    return None;
-                }
-                let mut found = Vec::new();
-                let facts = Scan::module_facts(file, budget, &mut found);
-                let mut reported = reported.borrow_mut();
-                for d in found {
-                    reported.entry(path.to_owned()).or_insert(d);
-                }
-                facts
-            })
-            .as_ref()
+    // Read the facts of `path` without keeping the cache borrowed.
+    fn with<T>(&self, path: &str, read: impl FnOnce(&ModuleFacts) -> Option<T>) -> Option<T> {
+        let mut cache = self.cache.borrow_mut();
+        read(module_facts(
+            self.modules,
+            self.budget,
+            self.reported,
+            &mut cache,
+            path,
+        )?)
     }
 
-    fn alias(&mut self, path: &str, name: &str) -> Option<ConstAlias> {
+    fn alias(&self, path: &str, name: &str) -> Option<ConstAlias> {
         let file = self.modules.file(path)?;
-        if !may_alias(file, name) || !self.cache.contains_key(path) && !has_const(file) {
+        if !may_alias(file, name) || !self.cache.borrow().contains_key(path) && !has_const(file) {
             return None;
         }
-        self.get(path)?.aliases.get(name).cloned()
+        self.with(path, |facts| facts.aliases.get(name).cloned())
     }
 
     /// The class an extends clause names through a `const Name = Base`
     /// alias: imported through `binding`, or declared at the top level of
-    /// the class's own file and not hidden by a nested binding.
+    /// the class's own file and not hidden by a nested binding. An alias
+    /// is a value, so only a class's own `extends` clause naming `spelling`
+    /// as a bare value consults it; `implements`, an interface's `extends`
+    /// and a call such as a mixin application are type positions or other
+    /// values, left to the ordinary resolution.
     pub(super) fn base(
         &mut self,
         file: &File,
@@ -288,6 +324,7 @@ impl<'a> BaseFacts<'_, 'a> {
         binding: Option<&imports::Binding<'_>>,
     ) -> Option<&'a Symbol> {
         if spelling.contains('.')
+            || from.kind != "class"
             || !matches!(from.language.as_str(), "JavaScript" | "TypeScript" | "Vue")
         {
             return None;
@@ -310,13 +347,38 @@ impl<'a> BaseFacts<'_, 'a> {
             import.target(modules, &mut |p, n| self.alias(p, n))?
         } else {
             self.alias(&file.path, spelling)?;
-            if !alias_visible(self.get(&file.path)?, spelling, from.source_start_byte) {
+            if !self.with(&file.path, |facts| {
+                Some(alias_visible(facts, spelling, from.source_start_byte))
+            })? {
                 return None;
             }
             let file = modules.file(&file.path)?;
             alias_target(modules, &mut |p, n| self.alias(p, n), file, spelling)?
         };
-        (to.kind == "class" && to.id != from.id).then_some(to)
+        if to.kind != "class" || to.id == from.id {
+            return None;
+        }
+        // The class node of `from` is the outermost one in its range; a
+        // class nested in its body has a heritage of its own.
+        let value = self.with(&file.path, |facts| {
+            let own = |(range, _): &&(std::ops::Range<usize>, String)| {
+                from.source_start_byte <= range.start && range.end <= from.source_end_byte
+            };
+            let outer = facts
+                .class_extends
+                .iter()
+                .filter(own)
+                .map(|(r, _)| r.start)
+                .min()?;
+            Some(
+                facts
+                    .class_extends
+                    .iter()
+                    .filter(own)
+                    .any(|(range, name)| range.start == outer && name == spelling),
+            )
+        });
+        value.unwrap_or(false).then_some(to)
     }
 }
 
@@ -1006,10 +1068,229 @@ mod tests {
         }
     }
 
+    // Relations of `kinds` in the full profile, each endpoint with its
+    // kind, so a const and a type of one name stay apart.
+    fn typed(files: &[(&str, &str)], kinds: &[&str]) -> Vec<String> {
+        let inv = inventory(files, true);
+        let name = |id: &str| {
+            inv.files
+                .iter()
+                .flat_map(|f| f.symbols.iter().map(move |s| (f, s)))
+                .find(|(_, s)| s.id == id)
+                .map_or_else(
+                    || id.trim_start_matches("local/unit:").to_owned(),
+                    |(f, s)| format!("{}:{}[{}]", f.path, s.qualified_name, s.kind),
+                )
+        };
+        let mut rows = Vec::new();
+        resolve(&inv, &mut |r| {
+            if kinds.contains(&r.kind.as_str()) {
+                rows.push(format!(
+                    "{} {} -> {} {} {}",
+                    r.kind,
+                    name(&r.from_id),
+                    name(&r.to_id),
+                    r.resolution,
+                    r.confidence
+                ));
+            }
+        });
+        rows.sort();
+        rows.dedup();
+        rows
+    }
+
+    const HERITAGE: &[&str] = &["EXTENDS", "IMPLEMENTS", "INHERITS"];
+
+    // The rows of `rows` whose relation leaves a symbol of `path`.
+    fn leaving<'r>(rows: &'r [String], path: &str) -> Vec<&'r str> {
+        let from = format!(" {path}:");
+        rows.iter()
+            .filter(|r| r.contains(&from) && r.find(&from) < r.find(" -> "))
+            .map(String::as_str)
+            .collect()
+    }
+
+    #[test]
+    fn type_positions_never_bind_through_a_const_alias() {
+        // A const and a type share each name. Only a class's `extends`
+        // clause names the value; an interface's `extends` and an
+        // `implements` clause name the type.
+        let merge = "import { BaseStore } from \"./base\";\n\
+            export const MStore = BaseStore;\n\
+            export interface MStore { kind: string }\n\
+            export interface Local extends MStore {}\n";
+        let user = "import { MStore } from \"./merge\";\n\
+            export interface Viewer extends MStore {}\n\
+            export class Impl implements MStore { kind = \"x\"; }\n\
+            export class Sub extends MStore {}\n";
+        let typed_merge = "import { BaseStore } from \"./base\";\n\
+            export const TStore = BaseStore;\n\
+            export type TStore = { kind: string };\n\
+            export interface IFace extends TStore {}\n";
+        let typed_user = "import { TStore } from \"./typed\";\n\
+            export class Impl2 implements TStore { kind = \"x\"; }\n\
+            export class Sub2 extends TStore {}\n";
+        let rows = typed(
+            &[
+                ("base.ts", BASE),
+                ("merge.ts", merge),
+                ("use.ts", user),
+                ("typed.ts", typed_merge),
+                ("typed_use.ts", typed_user),
+            ],
+            HERITAGE,
+        );
+        let mut expected = vec![
+            "EXTENDS merge.ts:Local[interface] -> merge.ts:MStore[interface] exact 0.9",
+            "EXTENDS typed.ts:IFace[interface] -> typed.ts:TStore[type] exact 0.9",
+            "EXTENDS typed_use.ts:Sub2[class] -> base.ts:BaseStore[class] name_only 0.85",
+            "EXTENDS use.ts:Sub[class] -> base.ts:BaseStore[class] name_only 0.85",
+            "EXTENDS use.ts:Viewer[interface] -> merge.ts:MStore[interface] name_only 0.85",
+            "IMPLEMENTS typed_use.ts:Impl2[class] -> typed.ts:TStore[type] name_only 0.85",
+            "IMPLEMENTS use.ts:Impl[class] -> merge.ts:MStore[interface] name_only 0.85",
+            "INHERITS merge.ts:Local[interface] -> merge.ts:MStore[interface] exact 0.9",
+            "INHERITS typed.ts:IFace[interface] -> typed.ts:TStore[type] exact 0.9",
+            "INHERITS typed_use.ts:Sub2[class] -> base.ts:BaseStore[class] name_only 0.85",
+            "INHERITS use.ts:Sub[class] -> base.ts:BaseStore[class] name_only 0.85",
+            "INHERITS use.ts:Viewer[interface] -> merge.ts:MStore[interface] name_only 0.85",
+        ];
+        expected.sort_unstable();
+        assert_eq!(rows, expected);
+    }
+
+    #[test]
+    fn an_alias_alone_binds_only_where_a_value_is_named() {
+        let base = "export class BaseStore {\n  static create(): BaseStore {\n    \
+            return new BaseStore();\n  }\n}\n";
+        let alone = "import { BaseStore } from \"./base\";\n\
+            export const Store = BaseStore;\n\
+            export class Paren extends (Store) {}\n\
+            export class Mixed extends mixin(Store) {}\n\
+            export interface I extends Store {}\n\
+            let x: Store;\n\
+            export function f(s: Store): void {}\n\
+            export function g(): void { new Store<number>(); }\n\
+            export function h(): void { Store.create(); }\n\
+            function mixin<T>(b: T): T { return b; }\n";
+        let ns_alias = "import { BaseStore } from \"./base\";\nexport const Store = BaseStore;\n";
+        let ns = "import * as ns from \"./nsalias\";\nexport class NsSub extends ns.Store {}\n";
+        let view = "import { Store } from \"./alone\";\n\
+            export function View() { return <Store />; }\n";
+        let rows = typed(
+            &[
+                ("base.ts", base),
+                ("alone.ts", alone),
+                ("nsalias.ts", ns_alias),
+                ("ns.ts", ns),
+                ("view.tsx", view),
+            ],
+            &[
+                "EXTENDS",
+                "IMPLEMENTS",
+                "INHERITS",
+                "CALLS",
+                "CONSTRUCTS",
+                "USES_TYPE",
+                "PARAM_TYPE",
+            ],
+        );
+        // A parenthesized base and a construction name the value. The
+        // mixin call's argument, an interface's `extends`, the annotations
+        // and `ns.Store` keep what they have without the alias: the
+        // unresolved name. `Store.create()` reaches no static method and
+        // `<Store />` renders nothing through the alias: neither has an edge.
+        let mut expected = vec![
+            "CONSTRUCTS alone.ts:g[function] -> base.ts:BaseStore[class] import_resolved 0.86",
+            "EXTENDS alone.ts:I[interface] -> external:type:Store name_only 0.8",
+            "EXTENDS alone.ts:Mixed[class] -> external:type:Store name_only 0.8",
+            "EXTENDS alone.ts:Mixed[class] -> external:type:mixin name_only 0.8",
+            "EXTENDS alone.ts:Paren[class] -> base.ts:BaseStore[class] name_only 0.85",
+            "INHERITS alone.ts:I[interface] -> external:type:Store name_only 0.8",
+            "INHERITS alone.ts:Mixed[class] -> external:type:Store name_only 0.8",
+            "INHERITS alone.ts:Mixed[class] -> external:type:mixin name_only 0.8",
+            "INHERITS alone.ts:Paren[class] -> base.ts:BaseStore[class] name_only 0.85",
+        ];
+        expected.sort_unstable();
+        assert_eq!(leaving(&rows, "alone.ts"), expected);
+        assert_eq!(
+            leaving(&rows, "ns.ts"),
+            [
+                "EXTENDS ns.ts:NsSub[class] -> external:type:Store name_only 0.8",
+                "INHERITS ns.ts:NsSub[class] -> external:type:Store name_only 0.8",
+            ]
+        );
+        assert_eq!(leaving(&rows, "view.tsx"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn decorated_abstract_and_enclosing_classes_extend_the_alias_value() {
+        // A class nested in a method has its own heritage; the enclosing
+        // class's clause is the one that names the alias.
+        let source = "import { BaseStore } from \"./base\";\n\
+            const Store = BaseStore;\n\
+            function dec(c: any) { return c; }\n\
+            @dec\nexport class Deco extends Store {}\n\
+            export abstract class Abs extends Store {}\n\
+            export class Outer extends Store {\n  \
+            make() { return class Inner extends Other {}; }\n}\n\
+            class Other {}\n";
+        let rows = relations(&[("base.ts", BASE), ("deco.ts", source)], true);
+        assert_rows(
+            &rows,
+            &[
+                "EXTENDS deco.ts:Deco -> base.ts:BaseStore name_only",
+                "EXTENDS deco.ts:Abs -> base.ts:BaseStore name_only",
+                "EXTENDS deco.ts:Outer -> base.ts:BaseStore name_only",
+                "EXTENDS deco.ts:Inner -> deco.ts:Other exact",
+            ],
+        );
+    }
+
+    #[test]
+    fn a_class_expression_extending_an_alias_gets_no_alias_edge() {
+        // An anonymous class expression contributes no base of its own.
+        let expr = "import { BaseStore } from \"./base\";\n\
+            const Store = BaseStore;\nexport const C = class extends Store {};\n";
+        let rows = typed(&[("base.ts", BASE), ("expr.ts", expr)], HERITAGE);
+        assert_eq!(leaving(&rows, "expr.ts"), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn each_file_is_parsed_once_for_its_module_facts() {
+        // The inheritance pass and call resolution both read the module
+        // facts of these files: the aliases, the extends clause and calls.
+        FACT_PARSES.with(|p| p.borrow_mut().clear());
+        let alias = "import { baseRun, BaseStore } from \"./base\";\n\
+            export const Store = BaseStore;\nexport const run = baseRun;\n\
+            export class Local extends Store {}\n\
+            export function caller(): void {\n  run();\n}\n";
+        let user = "import { Store, run } from \"./alias\";\n\
+            export class Remote extends Store {}\n\
+            export function call(): void {\n  run();\n  new Store();\n}\n";
+        let rows = relations(
+            &[("base.ts", BASE), ("alias.ts", alias), ("use.ts", user)],
+            true,
+        );
+        assert_rows(
+            &rows,
+            &[
+                "EXTENDS alias.ts:Local -> base.ts:BaseStore name_only",
+                "EXTENDS use.ts:Remote -> base.ts:BaseStore name_only",
+                "CALLS alias.ts:caller -> base.ts:baseRun import_resolved",
+                "CALLS use.ts:call -> base.ts:baseRun import_resolved",
+            ],
+        );
+        let parses = FACT_PARSES.with(|p| p.borrow().clone());
+        assert_eq!(parses.get("alias.ts"), Some(&1), "{parses:?}");
+        assert!(parses.values().all(|&n| n == 1), "{parses:?}");
+    }
+
     #[test]
     fn a_timed_out_alias_file_is_reported_once() {
-        // The inheritance pass and call resolution both parse this file for
-        // its module facts. Other scope walks report their own timeouts.
+        // The inheritance pass and call resolution share one parse of this
+        // file for its module facts. Other scope walks report their own
+        // timeouts.
         let source = format!(
             "import {{ baseRun, BaseStore }} from \"./base\";\n\
              const Store = BaseStore;\nconst run = baseRun;\n\

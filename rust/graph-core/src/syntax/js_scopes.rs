@@ -416,6 +416,11 @@ pub(crate) struct ModuleFacts {
     pub aliases: HashMap<String, ConstAlias>,
     /// The module scope, where those declarations bind.
     pub program: std::ops::Range<usize>,
+    /// Each class declaration or expression with a bare name, or a
+    /// parenthesized one, in its `extends` clause: the class node's byte
+    /// range and that name. These are the value positions of a heritage;
+    /// `implements`, an interface's `extends` and a call are not among them.
+    pub class_extends: Vec<(std::ops::Range<usize>, String)>,
 }
 
 #[derive(Clone)]
@@ -514,6 +519,37 @@ fn const_aliases(root: Node, src: &[u8]) -> HashMap<String, ConstAlias> {
         }
     }
     aliases
+}
+
+/// The bare names a class node's `extends` clause evaluates: in
+/// TypeScript the values of its `extends_clause`, in JavaScript the
+/// heritage expression itself, with parentheses removed.
+fn class_extends(class: Node, src: &[u8], out: &mut Vec<(std::ops::Range<usize>, String)>) {
+    let range = class.start()..class.end();
+    let mut add = |mut value: Node| {
+        while value.ty() == b"parenthesized_expression" {
+            let inner = value.children();
+            let [only] = inner.as_slice() else {
+                return;
+            };
+            value = *only;
+        }
+        if value.ty() == b"identifier" {
+            out.push((range.clone(), text(src, value).to_owned()));
+        }
+    };
+    for heritage in class.children() {
+        if heritage.ty() != b"class_heritage" {
+            continue;
+        }
+        for part in heritage.children() {
+            match part.ty() {
+                b"extends_clause" => part.children().into_iter().for_each(&mut add),
+                b"implements_clause" => {}
+                _ => add(part),
+            }
+        }
+    }
 }
 
 impl ModuleFacts {
@@ -1923,6 +1959,12 @@ impl Scan {
             } else {
                 block.clone()
             };
+            if matches!(
+                node.ty(),
+                b"class_declaration" | b"abstract_class_declaration" | b"class"
+            ) {
+                class_extends(node, src, &mut facts.class_extends);
+            }
             match node.ty() {
                 b"ambient_declaration" => {
                     for child in node.children() {
