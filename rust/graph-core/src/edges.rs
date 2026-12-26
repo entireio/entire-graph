@@ -305,7 +305,7 @@ pub(crate) fn resolve_masked_with_sites(
             && source.contains("this")
             && (re!(r"\bconst\s+[\w$]+\s*(?::\s*[\w$]+\s*)?=\s*this\s*(?:[;,}/\n]|$)")
                 .is_match(source)
-                || source.contains("class") && source.contains("function"));
+                || source.contains("class"));
         // Components are resolved against byte-preserving script masks,
         // including separate views for module and instance code in Svelte.
         let mut validation = (site_sink.is_some()

@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=10 relations=20 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "t.ts" TypeScript
 symbol TypeScript:t.ts:class:RepoA 1-1 "class RepoA"
@@ -11,6 +11,8 @@ symbol TypeScript:t.ts:field:A.repo 3-3 "repo : RepoA" qualified "A.repo" in Typ
 symbol TypeScript:t.ts:class:B 4-4 "class B"
 symbol TypeScript:t.ts:method:B.go 4-4 "go()" qualified "B.go" in TypeScript:t.ts:class:B
 symbol TypeScript:t.ts:field:B.repo 4-4 "repo : RepoB" qualified "B.repo" in TypeScript:t.ts:class:B
+CALLS TypeScript:t.ts:method:A.go -> TypeScript:t.ts:method:RepoA.save type_inferred 0.8 file/symbol
+CALLS TypeScript:t.ts:method:B.go -> TypeScript:t.ts:method:RepoB.find type_inferred 0.8 file/symbol
 CONTAINS TypeScript:t.ts:class:A -> TypeScript:t.ts:field:A.repo exact 1 file/symbol
 CONTAINS TypeScript:t.ts:class:A -> TypeScript:t.ts:method:A.go exact 1 file/symbol
 CONTAINS TypeScript:t.ts:class:B -> TypeScript:t.ts:field:B.repo exact 1 file/symbol
@@ -31,4 +33,4 @@ READS_FIELD TypeScript:t.ts:method:A.go -> TypeScript:t.ts:field:A.repo type_inf
 READS_FIELD TypeScript:t.ts:method:B.go -> TypeScript:t.ts:field:B.repo type_inferred 0.9 file/symbol
 USES_TYPE TypeScript:t.ts:class:A -> TypeScript:t.ts:class:RepoA exact 0.85 file/symbol
 USES_TYPE TypeScript:t.ts:class:B -> TypeScript:t.ts:class:RepoB exact 0.85 file/symbol
-records sha256 c95469181bdf9da2fefccc35f39da8e7bf09ccbf282b80c7c9b5c97b66c2a3b2
+records sha256 c76e276a2f6eaef26289ee989cc8ff770208d74594860a14747b711231a9ae6d

@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=20 relations=54 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=20 relations=55 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "dep.ts" TypeScript
 file "runner.ts" TypeScript
@@ -22,6 +22,7 @@ symbol TypeScript:runner.ts:class:Other 15-15 "class Other"
 symbol TypeScript:runner.ts:field:Other.broadcaster 15-15 "broadcaster : Lib" qualified "Other.broadcaster" in TypeScript:runner.ts:class:Other
 symbol TypeScript:runner.ts:method:Other.x 15-15 "x()" qualified "Other.x" in TypeScript:runner.ts:class:Other
 symbol TypeScript:runner.ts:method:Other.x.broadcast 15-15 "broadcast()" qualified "Other.x.broadcast" in TypeScript:runner.ts:method:Other.x
+CALLS TypeScript:runner.ts:method:Runner.a -> TypeScript:dep.ts:method:Broadcaster.broadcast type_inferred 0.8 module/symbol
 CALLS TypeScript:runner.ts:method:Runner.c -> TypeScript:dep.ts:method:Lib.clear type_inferred 0.8 module/symbol
 CALLS TypeScript:runner.ts:method:Runner.d -> TypeScript:dep.ts:method:Lib.clear type_inferred 0.8 module/symbol
 CONSTRUCTS TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Broadcaster import_resolved 0.86 module/symbol
@@ -76,4 +77,4 @@ USES_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:cl
 USES_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:runner.ts:method:Runner.localInstance -> TypeScript:dep.ts:interface:LoggerService import_resolved 0.85 module/symbol
 WRITES_FIELD TypeScript:runner.ts:method:Runner.constructor -> TypeScript:runner.ts:field:Runner.broadcaster type_inferred 0.9 file/symbol
-records sha256 76175338acf791b535074a1e8266d291d329fa97426c8bd6761d567bce95b613
+records sha256 156c812c20dcd9467c7c286fd844d47a705deba6cf5d97cb152ed7a029b065bf

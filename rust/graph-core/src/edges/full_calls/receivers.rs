@@ -1,5 +1,7 @@
 use super::*;
 mod declared;
+#[cfg(test)]
+mod js_property_tests;
 mod positions;
 pub(super) use declared::Declarations;
 mod dynamic;
@@ -699,6 +701,7 @@ impl<'a> Calls<'a> {
         };
         let mut calls = Vec::new();
         let mut object_calls = Vec::new();
+        let mut property_calls = Vec::new();
         // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
         // a qualified name or member, never the local binding it spells.
         let mut dotted = HashSet::new();
@@ -740,33 +743,40 @@ impl<'a> Calls<'a> {
         for c in pattern.captures_iter(&stripped) {
             let raw = c.get(1).unwrap();
             if javascript || from.language == "TypeScript" {
-                // The TS property scanner also sees the suffix in
-                // this.field.method(). Consult the owner of the same this.
-                let this = if raw.as_str() == "this" {
-                    Some(raw.start())
-                } else {
-                    stripped[..raw.start()]
-                        .trim_end()
-                        .strip_suffix('.')
-                        .and_then(|prefix| {
-                            prefix
-                                .strip_suffix('?')
-                                .unwrap_or(prefix)
-                                .trim_end()
-                                .strip_suffix("this")
-                        })
-                        .map(str::len)
-                };
-                if this.is_some_and(|pos| {
-                    self.js.get(from.file_path.as_str()).is_some_and(|scan| {
-                        scan.dynamic_this.contains(&(from.source_start_byte + pos))
-                    })
-                }) {
+                let scan = self.js.get(from.file_path.as_str());
+                if let Some(ty) = scan.and_then(|s| s.property_types.get(&(offset + raw.start()))) {
+                    let ty = ty.as_deref().or_else(|| {
+                        // Resolve an inherited declaration only in this file:
+                        // an imported base may use a different type binding.
+                        let field = idx.field_declaration(&from.container_id, raw.as_str())?;
+                        if field.file_path != from.file_path
+                            || field.container_id == from.container_id
+                            || field.signature.split_whitespace().any(|s| s == "static")
+                        {
+                            return None;
+                        }
+                        Some(field.signature.split_once(':')?.1.trim())
+                    });
+                    let Some(ty) = ty else { continue };
+                    property_calls.push((
+                        Site {
+                            receiver: raw.as_str(),
+                            method: c.get(2).unwrap().as_str(),
+                            arg_open: Some(c.get(0).unwrap().end() - 1),
+                            resolved: false,
+                        },
+                        ty,
+                    ));
+                    continue;
+                }
+                if raw.as_str() == "this"
+                    && scan.is_some_and(|s| s.dynamic_this.contains(&(offset + raw.start())))
+                    || this_prefix(raw.start())
+                {
                     continue;
                 }
             }
-            // TypeScript also resolves this.field.method() through typed properties.
-            // Keep those local receivers while excluding import-name suffixes.
+
             if (javascript
                 || matches!(from.language.as_str(), "TypeScript" | "Vue" | "Python")
                     && self.bindings.contains_key(raw.as_str()))
@@ -1108,7 +1118,13 @@ impl<'a> Calls<'a> {
                     properties.get(name).map(|t| (t.as_str(), Source::Property))
                 })
         };
-        for call in &mut calls {
+        // Property sites take only the typed path, never the qualified or
+        // import fallbacks for a bare receiver of the same spelling.
+        for (call, js_property) in calls
+            .iter_mut()
+            .map(|c| (c, None))
+            .chain(property_calls.iter_mut().map(|(c, ty)| (c, Some(*ty))))
+        {
             let name = call.receiver;
             let mut protocol = false;
             let base = matches!(
@@ -1124,7 +1140,7 @@ impl<'a> Calls<'a> {
                     0.88,
                     "base call resolved to the declared parent type",
                 )
-            } else if matches!(name, "this" | "self") {
+            } else if js_property.is_none() && matches!(name, "this" | "self") {
                 if from.container_id.is_empty() {
                     continue;
                 }
@@ -1133,15 +1149,19 @@ impl<'a> Calls<'a> {
                     0.9,
                     "method call on this/self resolved to the enclosing type",
                 )
-            } else if let Some((ty, source)) = match call.arg_open {
-                Some(pos) if this_dotted.contains(&pos) => property(name),
-                // Only a property can be the member a dotted receiver names.
-                Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
-                    .filter(|(_, source)| matches!(source, Source::Property)),
-                open => open
-                    .and_then(|pos| vars.shadow_at(name, pos))
-                    .or_else(|| variable(name, call.arg_open)),
-            } {
+            } else if let Some((ty, source)) =
+                js_property
+                    .map(|ty| (ty, Source::Property))
+                    .or_else(|| match call.arg_open {
+                        Some(pos) if this_dotted.contains(&pos) => property(name),
+                        // Only a property can be the member a dotted receiver names.
+                        Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
+                            .filter(|(_, source)| matches!(source, Source::Property)),
+                        open => open
+                            .and_then(|pos| vars.shadow_at(name, pos))
+                            .or_else(|| variable(name, call.arg_open)),
+                    })
+            {
                 let origin = if matches!(source, Source::Property)
                     && matches!(from.language.as_str(), "C#" | "Kotlin")
                 {

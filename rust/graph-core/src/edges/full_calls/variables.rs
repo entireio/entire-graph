@@ -34,45 +34,6 @@ impl Annotations {
         self.inferred
     }
 }
-pub(super) fn properties(file: &File) -> HashMap<String, String> {
-    let stripped = resolver::masked(&String::from_utf8_lossy(&file.content));
-    let offsets: Vec<_> = std::iter::once(0)
-        .chain(stripped.match_indices('\n').map(|(i, _)| i + 1))
-        .collect();
-    let mut out = Annotations::default();
-    for field in file.symbols.iter().filter(|s| s.kind == "field") {
-        if let Some((_, ty)) = field.signature.split_once(':') {
-            out.record(&field.name, ty)
-        }
-        let Some(&start) = offsets.get(field.start_line.saturating_sub(1)) else {
-            continue;
-        };
-        let end = offsets
-            .get(field.end_line)
-            .map_or(stripped.len(), |i| i - 1);
-        let Some(block) = stripped.get(start..end) else {
-            continue;
-        };
-        for pattern in [
-            re!(
-                r"\b([A-Za-z_$][\w$]*)\s*[!?]?\s*:\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?(?:<[^>\n]*>)?)"
-            ),
-            re!(
-                r"\b([A-Za-z_$][\w$]*)\s*[!?]?\s*=\s*inject\s*(?:<[^>\n]*>)?\(\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?)\b"
-            ),
-            re!(r"\b([A-Za-z_$][\w$]*)\s*[!?]?\s*=\s*new\s+([A-Z][A-Za-z0-9_$]*)\s*\("),
-        ] {
-            if let Some(c) = pattern.captures_iter(block).find(|c| c[1] == field.name) {
-                out.record(&field.name, &c[2])
-            }
-        }
-    }
-    for c in re!(r"\b(?:(?:public|protected|private|readonly|override)\s+)+([A-Za-z_$][\w$]*)\s*[!?]?\s*:\s*([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)?(?:<[^>\n]*>)?)").captures_iter(&stripped){
-        out.record(&c[1],&c[2]);
-    }
-    out.finish()
-}
-
 #[derive(Clone, Copy)]
 pub(in crate::edges) enum Source {
     Parameter,
@@ -101,7 +62,7 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
             }
         }
         for (i,pattern) in [
-            re!(r"^\s*([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\b"),
+            re!(r"^\s*(?:(?:private|protected|public|override|readonly)\s+)*([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\b"),
             re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
             re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\s+(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\b")
         ].into_iter().enumerate(){
@@ -233,6 +194,7 @@ impl Variables {
         }
         if let Some(returns) = index.returns.get(from.file_path.as_str()) {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
+                if member_assignment(from,block,&c) {continue;}
                 let name=receiver_name(&from.language, &c[1]);
                 let factory=receiver_name(&from.language, &c[2]);
                 if factory=="new"||factory.starts_with(char::is_uppercase){continue}
@@ -271,6 +233,12 @@ pub(super) fn receiver_name<'a>(language: &str, name: &'a str) -> &'a str {
     }
 }
 
+// The assignment scans also match the suffix of `this.Repo = new Other()`.
+// Such writes provide no evidence for a bare local named Repo.
+fn member_assignment(from: &Symbol, block: &str, c: &regex::Captures<'_>) -> bool {
+    js(&from.language) && block[..c.get(1).unwrap().start()].trim_end().ends_with('.')
+}
+
 pub(in crate::edges) fn field_types(
     from: &Symbol,
     block: &str,
@@ -286,6 +254,9 @@ pub(in crate::edges) fn field_types(
         re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*(?:\.[A-Z]\w*)*)")
     };
     for c in constructor.captures_iter(block) {
+        if member_assignment(from, block, &c) {
+            continue;
+        }
         local.insert(
             receiver_name(&from.language, &c[1]).to_owned(),
             c[2].to_owned(),
@@ -297,6 +268,9 @@ pub(in crate::edges) fn field_types(
         for c in
             re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block)
         {
+            if member_assignment(from, block, &c) {
+                continue;
+            }
             local
                 .entry(receiver_name(&from.language, &c[1]).to_owned())
                 .or_insert_with(|| c[2].to_owned());
