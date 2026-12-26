@@ -23,7 +23,9 @@ Brain from the checkout, puts an `entire` command on PATH that forwards
   the field is renamed; this stage is what fails then.
 
 Brain's live tests skip when they find no provider, so a skip here fails the
-run, as does a failure or a named test that did not run.
+run, as does a failure or a named test that did not run. Every package names
+the tests it relies on (INTEGRATION_TESTS, LIVE_TESTS), so a Brain test renamed
+or removed fails the run instead of passing.
 TestRealProductsPreserveSharedAgentInstructions compares the agent-guide text the
 two products write, not provider output; it runs and is reported but does not
 fail the run (NOT_GATING). The summary names the
@@ -41,6 +43,9 @@ import time
 
 INTEGRATION = "./tools/integration"
 LIVE = "./internal/cli"
+# The ./tools/integration test that drives a real Graph snapshot through Brain.
+# The package runs whole; naming it here makes a rename or removal fail the run.
+INTEGRATION_TESTS = ["TestRealGraphIndexAndBrainInspection"]
 # Brain's internal/cli tests that call a real `entire graph`; every other test
 # in that package uses recorded or scripted provider output.
 LIVE_TESTS = ["TestLiveEntityIndexBackfillAndHistory", "TestProviderRepoKeyMatchesInstalledEntireGraph"]
@@ -203,7 +208,7 @@ def main():
 
     rows, problems = [], []
     for package, package_env, extra, required in (
-        (INTEGRATION, integration_env, [], None),
+        (INTEGRATION, integration_env, [], INTEGRATION_TESTS),
         (LIVE, env, ["-run", "^(" + "|".join(LIVE_TESTS) + ")$"], LIVE_TESTS),
     ):
         code, results, output = go_test(brain, package, package_env, extra)
@@ -212,7 +217,7 @@ def main():
             rows.append((package, test, action + (f" (not gating: {reason})" if reason else "")))
             if action != "pass" and not reason:
                 problems.append(f"{package} {test}: {action}")
-        for test in required or []:
+        for test in required:
             if test not in results:
                 problems.append(f"{package} {test}: did not run")
         if not results:
