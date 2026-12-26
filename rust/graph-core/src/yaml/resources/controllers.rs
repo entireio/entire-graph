@@ -234,7 +234,8 @@ impl Expression<'_> {
         let found = labels.get(self.key);
         match self.operator.to_ascii_lowercase().as_str() {
             "in" => found.is_some_and(|v| self.values.contains(v)),
-            "notin" => found.is_none_or(|v| !self.values.contains(v)),
+            // A templated label value is unknown until rendered.
+            "notin" => found.is_none_or(|v| !templated(v) && !self.values.contains(v)),
             "exists" => found.is_some(),
             "doesnotexist" => found.is_none(),
             _ => false,
@@ -250,6 +251,15 @@ pub(super) struct Selector<'a> {
 }
 
 impl<'a> Selector<'a> {
+    /// Whether a label or expression value holds a template expression.
+    pub fn templated(&self) -> bool {
+        self.labels.values().any(|v| templated(v))
+            || self
+                .tests
+                .iter()
+                .any(|t| t.values.iter().any(|v| templated(v)))
+    }
+
     pub fn matches(&self, labels: &Labels) -> bool {
         self.labels.iter().all(|(k, v)| labels.get(k) == Some(v))
             && self.tests.iter().all(|t| t.matches(labels))

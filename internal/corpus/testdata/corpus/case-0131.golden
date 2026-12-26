@@ -1,0 +1,102 @@
+stats files=11 parsed=11 symbols=28 relations=59 partial_failures=0 completeness=ok
+languages Dart=semantic JavaScript=semantic Python=semantic TypeScript=semantic
+file "Z/util.js" JavaScript
+file "_x/m.py" Python
+file "a/a.dart" Dart
+file "a/barrel.ts" TypeScript
+file "a/control.dart" Dart
+file "a/control.ts" TypeScript
+file "a/types.ts" TypeScript
+file "a/use.ts" TypeScript
+file "b/__init__.py" Python
+file "b/a.py" Python
+file "b/exc.py" Python
+external external:type:Exception type "Exception"
+symbol JavaScript:Z/util.js:function:helperJs 1-1 "function helperJs()"
+symbol JavaScript:Z/util.js:function:controlCaller 2-2 "function controlCaller()"
+symbol Python:_x/m.py:function:run_with_guard 1-2 "def run_with_guard(fn)"
+symbol Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 4-5 "def read_then_mutate()"
+symbol Python:_x/m.py:function:test_alpha_scope 7-10 "def test_alpha_scope()"
+symbol Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 8-9 "def read_then_mutate()" in Python:_x/m.py:function:test_alpha_scope
+symbol Python:_x/m.py:function:test_beta_scope 12-15 "def test_beta_scope()"
+symbol Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 13-14 "def read_then_mutate()" in Python:_x/m.py:function:test_beta_scope
+symbol Python:_x/m.py:function:test_gamma_direct 17-20 "def test_gamma_direct()"
+symbol Python:_x/m.py:function:inner#sig:68c5435bfa75fc0a 18-19 "def inner()" in Python:_x/m.py:function:test_gamma_direct
+symbol Python:_x/m.py:function:test_delta_direct 22-25 "def test_delta_direct()"
+symbol Python:_x/m.py:function:inner#sig:68c5435bfa75fc0a#2 23-24 "def inner()" in Python:_x/m.py:function:test_delta_direct
+symbol Dart:a/a.dart:function:sep 1-1 "String sep()"
+symbol Dart:a/a.dart:function:helper 2-2 "int helper()"
+symbol Dart:a/a.dart:function:caller 3-3 "int caller()"
+symbol TypeScript:a/barrel.ts:function:afterBarrel 3-3 "function afterBarrel(): number"
+symbol Dart:a/control.dart:function:sep2 1-1 "String sep2()"
+symbol Dart:a/control.dart:function:helper2 2-2 "int helper2()"
+symbol Dart:a/control.dart:function:caller2 3-3 "int caller2()"
+symbol TypeScript:a/control.ts:function:afterControl 2-2 "function afterControl(): number"
+symbol TypeScript:a/types.ts:interface:User 1-1 "interface User"
+symbol TypeScript:a/types.ts:field:User.id 1-1 "id : number" qualified "User.id" in TypeScript:a/types.ts:interface:User
+symbol TypeScript:a/types.ts:function:makeUser 2-2 "function makeUser(): User"
+symbol TypeScript:a/use.ts:function:consume 3-3 "function consume(u: User): number"
+symbol Python:b/a.py:function:run 2-4 "def run()"
+symbol Python:b/a.py:class:Sub 5-6 "class Sub(BadData)"
+symbol Python:b/exc.py:class:BadData 1-2 "class BadData(Exception)"
+symbol Python:b/exc.py:function:helper 3-4 "def helper()"
+CALLS Dart:a/a.dart:function:caller -> Dart:a/a.dart:function:helper exact 0.92 file/symbol
+CALLS Dart:a/control.dart:function:caller2 -> Dart:a/control.dart:function:helper2 exact 0.92 file/symbol
+CALLS JavaScript:Z/util.js:function:controlCaller -> JavaScript:Z/util.js:function:helperJs exact 0.92 file/symbol
+CALLS Python:_x/m.py:function:test_alpha_scope -> Python:_x/m.py:function:run_with_guard exact 0.92 file/symbol
+CALLS Python:_x/m.py:function:test_beta_scope -> Python:_x/m.py:function:run_with_guard exact 0.92 file/symbol
+CALLS Python:b/a.py:function:run -> Python:b/exc.py:function:helper import_resolved 0.86 module/symbol
+CALLS TypeScript:a/use.ts:function:consume -> TypeScript:a/barrel.ts:function:afterBarrel import_resolved 0.86 module/symbol
+CONSTRUCTS Python:b/a.py:function:run -> Python:b/exc.py:class:BadData import_resolved 0.86 module/symbol
+CONTAINS Python:_x/m.py:function:test_alpha_scope -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
+CONTAINS Python:_x/m.py:function:test_beta_scope -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
+CONTAINS Python:_x/m.py:function:test_delta_direct -> Python:_x/m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 1 file/symbol
+CONTAINS Python:_x/m.py:function:test_gamma_direct -> Python:_x/m.py:function:inner#sig:68c5435bfa75fc0a exact 1 file/symbol
+CONTAINS TypeScript:a/types.ts:interface:User -> TypeScript:a/types.ts:field:User.id exact 1 file/symbol
+DATA_FLOWS Dart:a/a.dart:function:helper -> Dart:a/a.dart:function:caller exact 0.75 file/symbol
+DATA_FLOWS Dart:a/control.dart:function:helper2 -> Dart:a/control.dart:function:caller2 exact 0.75 file/symbol
+DATA_FLOWS JavaScript:Z/util.js:function:helperJs -> JavaScript:Z/util.js:function:controlCaller exact 0.75 file/symbol
+DATA_FLOWS Python:_x/m.py:function:run_with_guard -> Python:_x/m.py:function:test_alpha_scope exact 0.75 file/symbol
+DATA_FLOWS Python:_x/m.py:function:run_with_guard -> Python:_x/m.py:function:test_beta_scope exact 0.75 file/symbol
+DATA_FLOWS TypeScript:a/barrel.ts:function:afterBarrel -> TypeScript:a/use.ts:function:consume import_resolved 0.75 module/symbol
+DEFINES file:Z/util.js -> JavaScript:Z/util.js:function:controlCaller exact 1 file/symbol
+DEFINES file:Z/util.js -> JavaScript:Z/util.js:function:helperJs exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:inner#sig:68c5435bfa75fc0a exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:inner#sig:68c5435bfa75fc0a#2 exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#3 exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:run_with_guard exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:test_alpha_scope exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:test_beta_scope exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:test_delta_direct exact 1 file/symbol
+DEFINES file:_x/m.py -> Python:_x/m.py:function:test_gamma_direct exact 1 file/symbol
+DEFINES file:a/a.dart -> Dart:a/a.dart:function:caller exact 1 file/symbol
+DEFINES file:a/a.dart -> Dart:a/a.dart:function:helper exact 1 file/symbol
+DEFINES file:a/a.dart -> Dart:a/a.dart:function:sep exact 1 file/symbol
+DEFINES file:a/barrel.ts -> TypeScript:a/barrel.ts:function:afterBarrel exact 1 file/symbol
+DEFINES file:a/control.dart -> Dart:a/control.dart:function:caller2 exact 1 file/symbol
+DEFINES file:a/control.dart -> Dart:a/control.dart:function:helper2 exact 1 file/symbol
+DEFINES file:a/control.dart -> Dart:a/control.dart:function:sep2 exact 1 file/symbol
+DEFINES file:a/control.ts -> TypeScript:a/control.ts:function:afterControl exact 1 file/symbol
+DEFINES file:a/types.ts -> TypeScript:a/types.ts:field:User.id exact 1 file/symbol
+DEFINES file:a/types.ts -> TypeScript:a/types.ts:function:makeUser exact 1 file/symbol
+DEFINES file:a/types.ts -> TypeScript:a/types.ts:interface:User exact 1 file/symbol
+DEFINES file:a/use.ts -> TypeScript:a/use.ts:function:consume exact 1 file/symbol
+DEFINES file:b/a.py -> Python:b/a.py:class:Sub exact 1 file/symbol
+DEFINES file:b/a.py -> Python:b/a.py:function:run exact 1 file/symbol
+DEFINES file:b/exc.py -> Python:b/exc.py:class:BadData exact 1 file/symbol
+DEFINES file:b/exc.py -> Python:b/exc.py:function:helper exact 1 file/symbol
+EXTENDS Python:b/a.py:class:Sub -> Python:b/exc.py:class:BadData name_only 0.85 module/symbol
+EXTENDS Python:b/exc.py:class:BadData -> external:type:Exception name_only 0.8 external/external
+IMPORTS file:a/barrel.ts -> file:a/types.ts import_resolved 0.95 module/file
+IMPORTS file:a/control.ts -> file:a/types.ts import_resolved 0.95 module/file
+IMPORTS file:a/use.ts -> file:a/barrel.ts import_resolved 0.95 module/file
+IMPORTS file:b/a.py -> file:b/exc.py import_resolved 0.95 module/file
+INHERITS Python:b/a.py:class:Sub -> Python:b/exc.py:class:BadData name_only 0.85 module/symbol
+INHERITS Python:b/exc.py:class:BadData -> external:type:Exception name_only 0.8 external/external
+PARAM_TYPE TypeScript:a/use.ts:function:consume -> TypeScript:a/types.ts:interface:User import_resolved 0.85 module/symbol
+RETURNS_TYPE TypeScript:a/types.ts:function:makeUser -> TypeScript:a/types.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:a/types.ts:function:makeUser -> TypeScript:a/types.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:a/use.ts:function:consume -> TypeScript:a/types.ts:interface:User import_resolved 0.85 module/symbol
+records sha256 8b05047a8c25f17ef146d4b953d619c15f41123896a509c5a2d35588e44b5500

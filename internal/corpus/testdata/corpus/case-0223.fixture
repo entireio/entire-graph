@@ -1,0 +1,29 @@
+fixture-archive v1
+file "a.cs" 526
+namespace App {
+    public interface IFoo {
+        void Bar();
+    }
+    public class Foo : IFoo {
+        public void Bar() {}
+    }
+    public static class FooExt {
+        extension(IFoo spec) {
+            public void Twice() {
+                spec.Bar();
+            }
+        }
+        public static void Old(this IFoo f) {
+            f.Bar();
+        }
+    }
+    public class User {
+        public void F(Foo x) {
+            x.Old();
+        }
+        public void G(Foo x) {
+            x.Twice();
+        }
+    }
+}
+

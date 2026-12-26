@@ -1,0 +1,17 @@
+fixture-archive v1
+file ".github/scripts/release.py" 24
+def rel():
+    return 1
+
+file ".graphignore" 13
+.*
+!.github/
+
+file ".hidden/h.py" 24
+def hid():
+    return 1
+
+file "app.py" 24
+def app():
+    return 1
+

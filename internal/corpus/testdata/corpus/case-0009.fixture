@@ -1,0 +1,12 @@
+fixture-archive v1
+file "one.sh" 118
+#!/bin/bash
+setup() { echo s; }
+function setup2 { echo s2; }
+main() {
+  setup
+  setup2
+  local x=$(setup)
+}
+main "$@"
+

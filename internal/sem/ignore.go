@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 type ignoreMatcher struct {
@@ -38,9 +40,17 @@ type ignoreRule struct {
 	// builtinSecretFileOnlyPatterns).
 	fileOnly     bool
 	basenameOnly bool
-	pattern      string
-	origin       ignoreOrigin
-	expression   *regexp.Regexp
+	// composed marks a graph-owned rule (.graphignore, --ignore-file,
+	// --include-file) that names non-ASCII text. Its pattern is compiled in
+	// Unicode normal form C and every path is brought to that form before it is
+	// matched, because macOS hands out decomposed (NFD) names while most editors
+	// write composed ones. Rules Git reads (.gitignore, .git/info/exclude) keep
+	// Git's byte comparison, and directory scopes stay raw, so two directories
+	// that differ only in normal form keep their own nested policies.
+	composed   bool
+	pattern    string
+	origin     ignoreOrigin
+	expression *regexp.Regexp
 }
 
 // ignoreOrigin records WHO controls a rule, which is the whole difference between
@@ -146,6 +156,23 @@ func (m ignoreMatcher) withoutLocalExcludes() ignoreMatcher {
 			continue
 		}
 		kept = append(kept, rule)
+	}
+	out := m
+	out.rules = kept
+	return out
+}
+
+// withoutGitAppliedRules drops every rule Git applies itself: the root
+// .gitignore and the checkout's info/exclude. Git never hides a tracked file for
+// them and has already removed the untracked files they cover from its listing,
+// so a path Git listed is decided by the remaining rules alone, exactly as the
+// committed-tree listing, which never loads them, decides it.
+func (m ignoreMatcher) withoutGitAppliedRules() ignoreMatcher {
+	kept := make([]ignoreRule, 0, len(m.rules))
+	for _, rule := range m.rules {
+		if rule.origin.gitInvisible {
+			kept = append(kept, rule)
+		}
 	}
 	out := m
 	out.rules = kept
@@ -1461,6 +1488,17 @@ func (m *ignoreMatcher) loadReaderWithBudget(
 			return err
 		}
 	}
+	// Git reads exclude files as bytes, so .gitignore and .git/info/exclude keep
+	// that tolerance. The rules Git never sees (.graphignore, --ignore-file,
+	// --include-file) are UTF-8 text: a UTF-16 file decoded as bytes yields
+	// rules that match nothing, and the files it was written to hide were
+	// indexed with no word anywhere. Refuse such a file instead.
+	requireUTF8 := origin.gitInvisible
+	if head, _ := reader.Peek(2); requireUTF8 && len(head) == 2 &&
+		((head[0] == 0xff && head[1] == 0xfe) || (head[0] == 0xfe && head[1] == 0xff)) {
+		return errors.New("ignore file is UTF-16; save it as UTF-8")
+	}
+	lineNumber := 0
 	totalBytes := 0
 	charged := 0
 	defer func() {
@@ -1477,10 +1515,15 @@ func (m *ignoreMatcher) loadReaderWithBudget(
 		if errors.Is(readErr, bufio.ErrBufferFull) {
 			return fmt.Errorf("ignore rule line exceeds %d bytes", maxIgnoreRuleBytes)
 		}
+		lineNumber++
 		if len(line) > 0 {
 			line = bytes.TrimSuffix(line, []byte{'\n'})
 			if len(line) > maxIgnoreRuleBytes {
 				return fmt.Errorf("ignore rule line exceeds %d bytes", maxIgnoreRuleBytes)
+			}
+			// A NUL never occurs in a path; it is how UTF-16 without a byte-order mark arrives.
+			if requireUTF8 && (!utf8.Valid(line) || bytes.IndexByte(line, 0) >= 0) {
+				return fmt.Errorf("ignore file line %d is not valid UTF-8 text", lineNumber)
 			}
 			rule, ok := parseIgnoreRule(string(line), includeMode, origin)
 			if ok {
@@ -1662,6 +1705,10 @@ func trimIgnoreRule(line string) string {
 
 func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignoreRule, bool) {
 	line = strings.TrimRight(line, "\r")
+	composed := origin.gitInvisible && !isASCII(line)
+	if composed {
+		line = norm.NFC.String(line)
+	}
 	line = trimIgnoreRule(line)
 	if line == "" || strings.HasPrefix(line, "#") {
 		return ignoreRule{}, false
@@ -1698,6 +1745,7 @@ func parseIgnoreRule(line string, includeMode bool, origin ignoreOrigin) (ignore
 		includeFile:  includeMode,
 		directory:    directory,
 		basenameOnly: basenameOnly,
+		composed:     composed,
 		pattern:      line,
 		origin:       origin,
 		expression:   regexp.MustCompile(globPatternExpression(line)),
@@ -1736,9 +1784,57 @@ func (m ignoreMatcher) decideRule(rel string, isDir bool) (ignoreRule, bool) {
 // respect a nested negation when rechecking a root .gitignore exclusion.
 // A filesystem walk must apply the exclusions itself. Nested .graphignore
 // applies in both views, below caller policy and the built-in secret rules.
+//
+// Git never looks inside an excluded directory, so no rule can re-include a
+// path below one: with `gen/` then `!gen/keep.py`, gen/keep.py stays excluded
+// (`git check-ignore --no-index` agrees, git 2.54.0). Each ancestor directory is
+// therefore decided on its own first, by the rules that name that directory, and
+// the first excluded one decides every path beneath it. An explicit include
+// file is the one exception: it exists to reopen what other rules excluded, so
+// a path it re-includes keeps the per-path verdict.
 func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly bool) (ignoreRule, bool) {
 	rel = cleanIgnorePath(rel)
-	winner, matched := m.localRule(rel, isDir)
+	if len(levels) == 0 && len(m.nested) == 0 && !m.hasReinclusion() {
+		// With every rule an exclusion, a rule naming an ancestor already
+		// excludes the path in the per-path verdict, so the ancestor pass could
+		// only repeat it. This is the common case: the built-in rules negate
+		// nothing.
+		return m.levelRule(rel, isDir, levels, walk, gitOnly, false)
+	}
+	for i := 0; i < len(rel); i++ {
+		if rel[i] != '/' {
+			continue
+		}
+		if rule, ok := m.levelRule(rel[:i], true, levels, walk, gitOnly, true); ok && rule.ignore {
+			if m.Reincluded(rel, isDir) {
+				break
+			}
+			return rule, true
+		}
+	}
+	return m.levelRule(rel, isDir, levels, walk, gitOnly, false)
+}
+
+// hasReinclusion reports whether any root rule re-includes: a `!` negation, or
+// an include-file line.
+func (m ignoreMatcher) hasReinclusion() bool {
+	for _, rule := range m.rules {
+		if !rule.ignore {
+			return true
+		}
+	}
+	return false
+}
+
+// levelRule combines the root rules with the nested ignore files for one path.
+// With selfOnly, only rules naming the path itself count, which is how Git
+// decides a directory before it descends into it.
+func (m ignoreMatcher) levelRule(rel string, isDir bool, levels []nestedIgnoreLevel, walk, gitOnly, selfOnly bool) (ignoreRule, bool) {
+	local := ignoreMatcher.localRule
+	if selfOnly {
+		local = ignoreMatcher.localSelfRule
+	}
+	winner, matched := local(m, rel, isDir)
 	if (len(levels) == 0 && len(m.nested) == 0) || (matched && winner.origin.callerControlled && !winner.origin.localExclude) {
 		return winner, matched
 	}
@@ -1752,7 +1848,7 @@ func (m ignoreMatcher) scopedRule(rel string, isDir bool, levels []nestedIgnoreL
 		if !ok {
 			return
 		}
-		rule, ok := level.matcher.localRule(sub, isDir)
+		rule, ok := local(level.matcher, sub, isDir)
 		if !ok {
 			return
 		}
@@ -1859,14 +1955,18 @@ func (m ignoreMatcher) decideSelf(rel string, isDir bool) (bool, bool) {
 // decideSelfRule is decideSelf's single source of truth, so the verdict and the
 // attribution of that verdict cannot come from different rules.
 func (m ignoreMatcher) decideSelfRule(rel string, isDir bool) (ignoreRule, bool) {
-	rel = cleanIgnorePath(rel)
+	return m.localSelfRule(cleanIgnorePath(rel), isDir)
+}
+
+// localSelfRule is the last rule naming rel itself, for an already clean rel.
+func (m ignoreMatcher) localSelfRule(rel string, isDir bool) (ignoreRule, bool) {
 	if rel == "" {
 		return ignoreRule{}, false
 	}
 	var winner ignoreRule
 	matched := false
 	for _, rule := range m.rules {
-		if rule.matchKind(rel, isDir) == ignoreSelfMatch {
+		if rule.matchesSelf(rel, isDir) {
 			matched = true
 			winner = rule
 		}
@@ -2944,6 +3044,18 @@ func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
 	}
 	dir = cleanIgnorePath(dir)
 	for _, rule := range m.rules {
+		// Root-level rules the negation-prefix test below cannot place: an
+		// include rule, and a directory negation such as `!vendor/`.
+		// Each must name rel itself or something below it, never a parent.
+		if dir == "" && rule.namesDirectories() {
+			if rule.basenameOnly && rule.matchKind(rel, true) == ignoreSelfMatch {
+				return true
+			}
+			if prefix := literalPatternPrefix(rule.pattern); !rule.basenameOnly &&
+				(prefix == rel || strings.HasPrefix(prefix, rel+"/")) {
+				return true
+			}
+		}
 		if rule.ignore || rule.includeFile {
 			continue
 		}
@@ -2951,7 +3063,12 @@ func (m ignoreMatcher) reincludesDescendantUnder(dir, rel string) bool {
 		if !ok {
 			continue
 		}
-		if prefix == rel || strings.HasPrefix(prefix, rel+"/") {
+		candidate := rel
+		if sub, under := pathUnder(dir, rel); rule.composed && under {
+			// The pattern part is composed; dir keeps its raw bytes.
+			candidate = strings.TrimPrefix(dir+"/", "/") + norm.NFC.String(sub)
+		}
+		if prefix == candidate || strings.HasPrefix(prefix, candidate+"/") {
 			return true
 		}
 	}
@@ -2992,7 +3109,15 @@ func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
 		return false
 	}
 	for _, rule := range m.rules {
-		if rule.ignore || rule.includeFile || (rule.basenameOnly && dir == "") {
+		if rule.ignore {
+			continue
+		}
+		if rule.includeFile || (rule.basenameOnly && dir == "") {
+			// Include rules and root directory negations spare only the
+			// directories they name, never every file a glob matches.
+			if dir == "" && rule.namesDirectories() && rule.namesAncestorOf(sub) {
+				return true
+			}
 			continue
 		}
 		// A listed path is a file: a directory-only negation can only reach it
@@ -3002,6 +3127,43 @@ func (m ignoreMatcher) reincludesPathUnder(dir, rel string) bool {
 		}
 	}
 	return false
+}
+
+// namesAncestorOf reports whether rule matches the vendored directory that
+// contains rel, or a directory below it: `vendor/` and `vendor/pkg/` do for
+// vendor/pkg/v.go, while `*.go`, and a parent such as `src/` for
+// src/vendor/x.go, do not.
+func (r ignoreRule) namesAncestorOf(rel string) bool {
+	vendored := false
+	for i := strings.IndexByte(rel, '/'); i >= 0; {
+		dir := rel[:i]
+		if !vendored {
+			name := dir[strings.LastIndexByte(dir, '/')+1:]
+			vendored = vendoredScanDirName(dir, name, func(string) bool { return false })
+		}
+		if vendored && r.matchKind(dir, true) == ignoreSelfMatch {
+			return true
+		}
+		next := strings.IndexByte(rel[i+1:], '/')
+		if next < 0 {
+			break
+		}
+		i += next + 1
+	}
+	return false
+}
+
+// namesDirectories reports whether a root-level rule can spare a directory
+// from the built-in vendored-directory rule: an include rule (`vendor/`) or a
+// directory negation (`!vendor/`) whose pattern starts with a literal name. A
+// pathless negation such as `!.keep` names nowhere, and a wildcard-led rule
+// such as `*.go`, `**/*.ts` or the whitelist idiom `!*/` names no particular
+// directory, so none of them brings a dependency tree back.
+func (r ignoreRule) namesDirectories() bool {
+	if r.ignore || literalPatternPrefix(r.pattern) == "" {
+		return false
+	}
+	return r.includeFile || (r.basenameOnly && r.directory)
 }
 
 // negationPathScope returns the repository-relative path a negation rule speaks
@@ -3037,6 +3199,9 @@ func negationPathScope(rule ignoreRule, dir string) (string, bool) {
 }
 
 func (r ignoreRule) matchKind(rel string, isDir bool) ignoreMatchKind {
+	if r.composed {
+		rel = norm.NFC.String(rel)
+	}
 	if r.fileOnly {
 		return r.matchFileOnly(rel, isDir)
 	}
@@ -3044,6 +3209,24 @@ func (r ignoreRule) matchKind(rel string, isDir bool) ignoreMatchKind {
 		return r.matchBasename(rel, isDir)
 	}
 	return r.matchPath(rel, isDir)
+}
+
+// matchesSelf is matchKind(rel, isDir) == ignoreSelfMatch without trying every
+// ancestor of rel, which a caller deciding each ancestor in turn does itself.
+func (r ignoreRule) matchesSelf(rel string, isDir bool) bool {
+	if r.composed {
+		rel = norm.NFC.String(rel)
+	}
+	if r.fileOnly {
+		return r.matchFileOnly(rel, isDir) == ignoreSelfMatch
+	}
+	if r.directory && !isDir {
+		return false
+	}
+	if r.basenameOnly {
+		rel = rel[strings.LastIndex(rel, "/")+1:]
+	}
+	return r.matchesCandidate(rel)
 }
 
 // matchFileOnly decides a rule that names a file and nothing else. Basename-only
@@ -3082,12 +3265,14 @@ func (r *ignoreRule) matchesCandidate(candidate string) bool {
 }
 
 func (r ignoreRule) matchBasename(rel string, isDir bool) ignoreMatchKind {
+	// The path's own name first: a rule such as `*` names both the file and its
+	// directories, and naming the file is the match that decides it.
+	if r.matchesSelf(rel, isDir) {
+		return ignoreSelfMatch
+	}
 	for {
 		segment, rest, more := strings.Cut(rel, "/")
 		if !more {
-			if (!r.directory || isDir) && r.matchesCandidate(segment) {
-				return ignoreSelfMatch
-			}
 			return ignoreNoMatch
 		}
 		if r.matchesCandidate(segment) {
@@ -3113,12 +3298,24 @@ func (r ignoreRule) mayMatchDescendant(rel string) bool {
 	if r.basenameOnly {
 		return true
 	}
+	if r.composed {
+		rel = norm.NFC.String(rel)
+	}
 	prefix := literalPatternPrefix(r.pattern)
 	// A wildcard may start in the middle of a component, as in gen[12]/x.
 	if prefix == "" || (strings.ContainsAny(r.pattern, "*?[") && strings.HasPrefix(rel, prefix)) {
 		return true
 	}
 	return prefix == rel || strings.HasPrefix(prefix, rel+"/") || strings.HasPrefix(rel, prefix+"/")
+}
+
+func isASCII(value string) bool {
+	for i := 0; i < len(value); i++ {
+		if value[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func cleanIgnorePath(value string) string {

@@ -1,0 +1,89 @@
+stats files=3 parsed=3 symbols=25 relations=57 partial_failures=0 completeness=ok
+languages C++=semantic
+file "entity.h" C++
+file "physics.cpp" C++
+file "physics.h" C++
+external external:import:vector import "vector"
+symbol C++:entity.h:class:Base 2-2 "class Base"
+symbol C++:entity.h:method:Base.tick#sig:7eb56777e0bdf2f0 2-2 "virtual void tick()" qualified "Base.tick" in C++:entity.h:class:Base
+symbol C++:entity.h:class:Entity 2-2 "class Entity : public Base"
+symbol C++:physics.cpp:function:update 3-3 "void update(float dt)"
+symbol C++:physics.cpp:function:step 4-4 "float Physics::step(float dt)"
+symbol C++:physics.cpp:function:Physics 5-5 "Physics::~Physics()"
+symbol C++:physics.cpp:function:operator== 6-6 "bool Physics::operator==(const Physics& o) const"
+symbol C++:physics.cpp:function:secret 7-7 "int Physics::secret()"
+symbol C++:physics.cpp:function:prot 8-8 "int Physics::prot()"
+symbol C++:physics.cpp:function:helper 9-9 "int helper()"
+symbol C++:physics.cpp:function:len 10-10 "float Vec::len() const"
+symbol C++:physics.h:class:Entity 5-5 "class Entity"
+symbol C++:physics.h:class:Pool 7-7 "class Pool"
+symbol C++:physics.h:method:Pool.take#sig:bbc4292490f3f148 7-7 "T* take()" qualified "Pool.take" in C++:physics.h:class:Pool
+symbol C++:physics.h:class:Physics 8-18 "class Physics : public Base"
+symbol C++:physics.h:method:Physics.step#sig:cf36ee325d63540f 10-10 "float step(float dt)" qualified "Physics.step" in C++:physics.h:class:Physics
+symbol C++:physics.h:method:Physics.~Physics#sig:74377167454d900c 11-11 "~Physics()" qualified "Physics.~Physics" in C++:physics.h:class:Physics
+symbol C++:physics.h:method:Physics.operator==#sig:5663d17bc3348436 12-12 "bool operator==(const Physics& o) const" qualified "Physics.operator==" in C++:physics.h:class:Physics
+symbol C++:physics.h:method:Physics.fast 13-13 "inline int fast()" qualified "Physics.fast" in C++:physics.h:class:Physics
+symbol C++:physics.h:method:Physics.secret#sig:d5418a9c0b0ada3e 15-15 "int secret()" qualified "Physics.secret" in C++:physics.h:class:Physics
+symbol C++:physics.h:method:Physics.prot#sig:ecc6b1ca4899f219 17-17 "int prot()" qualified "Physics.prot" in C++:physics.h:class:Physics
+symbol C++:physics.h:struct:Vec 19-19 "struct Vec"
+symbol C++:physics.h:method:Vec.len#sig:3b327214be8d8087 19-19 "float len() const" qualified "Vec.len" in C++:physics.h:struct:Vec
+symbol C++:physics.h:field:Vec.x 19-19 "x float" qualified "Vec.x" in C++:physics.h:struct:Vec
+symbol C++:physics.h:enum:Mode 20-20 "enum class Mode"
+CALLS C++:physics.cpp:function:prot -> C++:physics.cpp:function:helper exact 0.92 file/symbol
+CALLS C++:physics.cpp:function:step -> C++:physics.cpp:function:secret exact 0.92 file/symbol
+CALLS C++:physics.cpp:function:update -> C++:physics.cpp:function:step type_inferred 0.85 file/symbol
+CALLS file:physics.h -> C++:physics.cpp:function:update name_only 0.68 workspace/symbol
+CONSTRUCTS C++:physics.h:method:Physics.~Physics#sig:74377167454d900c -> C++:physics.h:class:Physics exact 0.92 file/symbol
+CONTAINS C++:entity.h:class:Base -> C++:entity.h:method:Base.tick#sig:7eb56777e0bdf2f0 exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.fast exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.operator==#sig:5663d17bc3348436 exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.prot#sig:ecc6b1ca4899f219 exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.secret#sig:d5418a9c0b0ada3e exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.step#sig:cf36ee325d63540f exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.~Physics#sig:74377167454d900c exact 1 file/symbol
+CONTAINS C++:physics.h:class:Pool -> C++:physics.h:method:Pool.take#sig:bbc4292490f3f148 exact 1 file/symbol
+CONTAINS C++:physics.h:struct:Vec -> C++:physics.h:field:Vec.x exact 1 file/symbol
+CONTAINS C++:physics.h:struct:Vec -> C++:physics.h:method:Vec.len#sig:3b327214be8d8087 exact 1 file/symbol
+DATA_FLOWS C++:physics.cpp:function:secret -> C++:physics.cpp:function:step exact 0.75 file/symbol
+DEFINES file:entity.h -> C++:entity.h:class:Base exact 1 file/symbol
+DEFINES file:entity.h -> C++:entity.h:class:Entity exact 1 file/symbol
+DEFINES file:entity.h -> C++:entity.h:method:Base.tick#sig:7eb56777e0bdf2f0 exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:Physics exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:helper exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:len exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:operator== exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:prot exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:secret exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:step exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:update exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:class:Entity exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:class:Physics exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:class:Pool exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:enum:Mode exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:field:Vec.x exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.fast exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.operator==#sig:5663d17bc3348436 exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.prot#sig:ecc6b1ca4899f219 exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.secret#sig:d5418a9c0b0ada3e exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.step#sig:cf36ee325d63540f exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.~Physics#sig:74377167454d900c exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Pool.take#sig:bbc4292490f3f148 exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Vec.len#sig:3b327214be8d8087 exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:struct:Vec exact 1 file/symbol
+EXTENDS C++:entity.h:class:Entity -> C++:entity.h:class:Base exact 0.9 file/symbol
+EXTENDS C++:physics.h:class:Physics -> C++:entity.h:class:Base name_only 0.85 module/symbol
+IMPORTS file:physics.cpp -> file:physics.h import_resolved 0.95 module/file
+IMPORTS file:physics.h -> external:import:vector name_only 0.8 external/external
+IMPORTS file:physics.h -> file:entity.h import_resolved 0.95 module/file
+INHERITS C++:entity.h:class:Entity -> C++:entity.h:class:Base exact 0.9 file/symbol
+INHERITS C++:physics.h:class:Physics -> C++:entity.h:class:Base name_only 0.85 module/symbol
+PARAM_TYPE C++:physics.cpp:function:operator== -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+PARAM_TYPE C++:physics.h:method:Physics.operator==#sig:5663d17bc3348436 -> C++:physics.h:class:Physics exact 0.85 file/symbol
+USES_TYPE C++:physics.cpp:function:len -> C++:physics.h:struct:Vec name_only 0.75 module/symbol
+USES_TYPE C++:physics.cpp:function:operator== -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+USES_TYPE C++:physics.cpp:function:prot -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+USES_TYPE C++:physics.cpp:function:secret -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+USES_TYPE C++:physics.cpp:function:step -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+USES_TYPE C++:physics.h:method:Physics.operator==#sig:5663d17bc3348436 -> C++:physics.h:class:Physics exact 0.85 file/symbol
+USES_TYPE C++:physics.h:method:Physics.~Physics#sig:74377167454d900c -> C++:physics.h:class:Physics exact 0.85 file/symbol
+records sha256 278124762496ce78da8263643c7e326e18ae0a527a9cb2044f5e18eae8c306ce

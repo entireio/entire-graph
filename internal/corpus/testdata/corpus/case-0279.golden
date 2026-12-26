@@ -1,0 +1,40 @@
+stats files=1 parsed=1 symbols=11 relations=25 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "KStatus.kt" Kotlin
+symbol Kotlin:KStatus.kt:class:KBuilder 1-5 "class KBuilder"
+symbol Kotlin:KStatus.kt:method:KBuilder.build 2-4 "fun build(): String" qualified "KBuilder.build" in Kotlin:KStatus.kt:class:KBuilder
+symbol Kotlin:KStatus.kt:class:OtherBuilder 7-11 "class OtherBuilder"
+symbol Kotlin:KStatus.kt:method:OtherBuilder.build 8-10 "fun build(): String" qualified "OtherBuilder.build" in Kotlin:KStatus.kt:class:OtherBuilder
+symbol Kotlin:KStatus.kt:enum:KStatus 13-19 "enum class KStatus { OK, ERR; fun builder(): KBuilder { return KBuilder() } }"
+symbol Kotlin:KStatus.kt:field:KStatus.ERR 14-14 "ERR" qualified "KStatus.ERR" in Kotlin:KStatus.kt:enum:KStatus
+symbol Kotlin:KStatus.kt:field:KStatus.OK 14-14 "OK" qualified "KStatus.OK" in Kotlin:KStatus.kt:enum:KStatus
+symbol Kotlin:KStatus.kt:method:KStatus.builder 16-18 "fun builder(): KBuilder" qualified "KStatus.builder" in Kotlin:KStatus.kt:enum:KStatus
+symbol Kotlin:KStatus.kt:class:User 21-29 "class User"
+symbol Kotlin:KStatus.kt:method:User.run 22-24 "fun run(): String" qualified "User.run" in Kotlin:KStatus.kt:class:User
+symbol Kotlin:KStatus.kt:method:User.direct 26-28 "fun direct(): KBuilder" qualified "User.direct" in Kotlin:KStatus.kt:class:User
+CALLS Kotlin:KStatus.kt:method:User.run -> Kotlin:KStatus.kt:method:KBuilder.build type_inferred 0.78 file/symbol
+CONSTRUCTS Kotlin:KStatus.kt:method:KStatus.builder -> Kotlin:KStatus.kt:class:KBuilder exact 0.92 file/symbol
+CONTAINS Kotlin:KStatus.kt:class:KBuilder -> Kotlin:KStatus.kt:method:KBuilder.build exact 1 file/symbol
+CONTAINS Kotlin:KStatus.kt:class:OtherBuilder -> Kotlin:KStatus.kt:method:OtherBuilder.build exact 1 file/symbol
+CONTAINS Kotlin:KStatus.kt:class:User -> Kotlin:KStatus.kt:method:User.direct exact 1 file/symbol
+CONTAINS Kotlin:KStatus.kt:class:User -> Kotlin:KStatus.kt:method:User.run exact 1 file/symbol
+CONTAINS Kotlin:KStatus.kt:enum:KStatus -> Kotlin:KStatus.kt:field:KStatus.ERR exact 1 file/symbol
+CONTAINS Kotlin:KStatus.kt:enum:KStatus -> Kotlin:KStatus.kt:field:KStatus.OK exact 1 file/symbol
+CONTAINS Kotlin:KStatus.kt:enum:KStatus -> Kotlin:KStatus.kt:method:KStatus.builder exact 1 file/symbol
+DATA_FLOWS Kotlin:KStatus.kt:class:KBuilder -> Kotlin:KStatus.kt:method:KStatus.builder exact 0.75 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:class:KBuilder exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:class:OtherBuilder exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:class:User exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:enum:KStatus exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:field:KStatus.ERR exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:field:KStatus.OK exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:method:KBuilder.build exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:method:KStatus.builder exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:method:OtherBuilder.build exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:method:User.direct exact 1 file/symbol
+DEFINES file:KStatus.kt -> Kotlin:KStatus.kt:method:User.run exact 1 file/symbol
+RETURNS_TYPE Kotlin:KStatus.kt:method:KStatus.builder -> Kotlin:KStatus.kt:class:KBuilder exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:KStatus.kt:method:User.direct -> Kotlin:KStatus.kt:class:KBuilder exact 0.85 file/symbol
+USES_TYPE Kotlin:KStatus.kt:method:KStatus.builder -> Kotlin:KStatus.kt:class:KBuilder exact 0.85 file/symbol
+USES_TYPE Kotlin:KStatus.kt:method:User.direct -> Kotlin:KStatus.kt:class:KBuilder exact 0.85 file/symbol
+records sha256 1e6f9bac6eb37772e5d2c57a5d67e2807e6d0be2ed8d9e4cb4ee1617a26cd183

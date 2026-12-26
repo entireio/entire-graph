@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "config.py" Python
+symbol Python:app.py:function:local_shadow 4-6 "def local_shadow()"
+symbol Python:app.py:function:loop_shadow 9-11 "def loop_shadow(items)"
+symbol Python:app.py:function:real 14-15 "def real()"
+symbol Python:config.py:function:get 1-2 "def get(key)"
+CALLS Python:app.py:function:real -> Python:config.py:function:get import_resolved 0.84 module/symbol
+DEFINES file:app.py -> Python:app.py:function:local_shadow exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:loop_shadow exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:real exact 1 file/symbol
+DEFINES file:config.py -> Python:config.py:function:get exact 1 file/symbol
+IMPORTS file:app.py -> file:config.py import_resolved 0.88 module/file
+records sha256 a5af0bebfda8b3ec3c9c555bb4a4acbb403a9b00e21daf83eee9de70fd94c1c5

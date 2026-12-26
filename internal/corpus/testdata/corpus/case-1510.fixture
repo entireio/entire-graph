@@ -1,0 +1,15 @@
+fixture-archive v1
+file "main.ts" 416
+import { transform, other as o2, third } from './util';
+export function run(a: number[]) { return a.map(transform); }
+export function viaAlias(a: number[]) { return a.map(o2); }
+export const handlers = { t: transform };
+export function shadow() { const transform = (x: number) => x + 1; return [1].map(transform); }
+export function timer() { setTimeout(third, 1); }
+export function direct() { return transform(1); }
+
+file "util.ts" 125
+export function transform(x: number) { return x; }
+export function other(x: number) { return x; }
+export function third() {}
+

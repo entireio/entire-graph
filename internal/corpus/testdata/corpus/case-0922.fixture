@@ -1,0 +1,16 @@
+fixture-archive v1
+file "Enums.h" 300
+#import <Foundation/Foundation.h>
+enum Color { Red, Green };
+typedef enum { Small, Large } Size;
+typedef NS_ENUM(NSInteger, State) {
+  StateOpen,
+  StateIdle,
+};
+typedef NS_CLOSED_ENUM(NSInteger, Mode) {
+  ModeOld API_AVAILABLE(ios(13.0)) = 1,
+  ModeCurrent = 2,
+};
+@interface Holder : NSObject
+@end
+

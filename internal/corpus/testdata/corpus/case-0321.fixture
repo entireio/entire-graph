@@ -1,0 +1,20 @@
+fixture-archive v1
+file "package.json" 59
+{"name":"root","private":true,"workspaces":["packages/*"]}
+
+file "packages/app/package.json" 82
+{"name":"@acme/app","version":"1.0.0","dependencies":{"@acme/lib":"workspace:*"}}
+
+file "packages/app/src/main.ts" 76
+import { root } from "@acme/lib";
+export function main() { return root(); }
+
+file "packages/lib/code/index.ts" 37
+export function root() { return 0; }
+
+file "packages/lib/package.json" 84
+{"name":"@acme/lib","version":"1.0.0","exports":{".":{"import":"./code/index.ts"}}}
+
+file "tsconfig.json" 87
+{"compilerOptions":{"moduleResolution":"bundler","customConditions":["@acme/source"]}}
+

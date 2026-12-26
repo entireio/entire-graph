@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/auth.py" Python
+file "tests/test_auth.py" Python
+symbol Python:src/auth.py:function:validate_token 1-5 "def validate_token(token)"
+symbol Python:src/auth.py:function:check_signature 7-8 "def check_signature(token)"
+symbol Python:tests/test_auth.py:function:test_validate_token_valid 3-5 "def test_validate_token_valid(): # validate token validate token validate token"
+symbol Python:tests/test_auth.py:function:test_validate_token_invalid 7-8 "def test_validate_token_invalid()"
+symbol Python:tests/test_auth.py:function:test_validate_token_empty 10-11 "def test_validate_token_empty()"
+CALLS Python:src/auth.py:function:validate_token -> Python:src/auth.py:function:check_signature exact 0.92 file/symbol
+CALLS Python:tests/test_auth.py:function:test_validate_token_empty -> Python:src/auth.py:function:validate_token import_resolved 0.86 module/symbol
+CALLS Python:tests/test_auth.py:function:test_validate_token_invalid -> Python:src/auth.py:function:validate_token import_resolved 0.86 module/symbol
+CALLS Python:tests/test_auth.py:function:test_validate_token_valid -> Python:src/auth.py:function:validate_token import_resolved 0.86 module/symbol
+DATA_FLOWS Python:src/auth.py:function:check_signature -> Python:src/auth.py:function:validate_token exact 0.75 file/symbol
+DATA_FLOWS Python:src/auth.py:function:validate_token -> Python:src/auth.py:function:check_signature exact 0.7 file/symbol
+DEFINES file:src/auth.py -> Python:src/auth.py:function:check_signature exact 1 file/symbol
+DEFINES file:src/auth.py -> Python:src/auth.py:function:validate_token exact 1 file/symbol
+DEFINES file:tests/test_auth.py -> Python:tests/test_auth.py:function:test_validate_token_empty exact 1 file/symbol
+DEFINES file:tests/test_auth.py -> Python:tests/test_auth.py:function:test_validate_token_invalid exact 1 file/symbol
+DEFINES file:tests/test_auth.py -> Python:tests/test_auth.py:function:test_validate_token_valid exact 1 file/symbol
+IMPORTS file:tests/test_auth.py -> file:src/auth.py import_resolved 0.88 module/file
+records sha256 35eba66279076925e3aee0cce48b7e24c940dcd5cbb8ea220867b1b43268070e

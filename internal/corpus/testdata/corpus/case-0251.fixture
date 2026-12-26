@@ -1,0 +1,6 @@
+fixture-archive v1
+file "m.ts" 190
+function fact(n: number): number { return n < 2 ? 1 : n * fact(n - 1); }
+export function entry() { return fact(3); }
+class T { walk(n: number): number { return n ? this.walk(n - 1) : 0; } }
+

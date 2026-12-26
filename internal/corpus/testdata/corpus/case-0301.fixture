@@ -1,0 +1,13 @@
+fixture-archive v1
+file "widget.js" 322
+function track() { return 1; }
+window.a1 = () => { return track(); };
+window.a2 = function () { return track(); };
+globalThis.a3 = () => track();
+self.a4 = async () => track();
+const obj = {};
+obj.a5 = () => track();
+obj.a6 = function () { return track(); };
+exports.a7 = () => track();
+module.exports.a8 = () => track();
+

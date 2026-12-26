@@ -1,0 +1,13 @@
+fixture-archive v1
+file "doc/modul.py" 61
+def privet():
+    return 1
+
+def vyzov():
+    return privet()
+
+file "main.py" 59
+from doc.modul import privet
+def go():
+    return privet()
+

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.kt" 328
+package p
+fun isOk(x: Int): Boolean = true
+fun ctlFn(x: Int): Boolean = true
+class D { fun m(x: Int) = true }
+class C {
+    fun own(x: Int): Boolean = true
+    fun run(xs: List<Int>) = xs.filter(::isOk)
+    fun run2(xs: List<Int>) = xs.filter(::own)
+    fun ctl(xs: List<Int>) = xs.filter { ctlFn(it) }
+    fun k() = D::class
+}
+

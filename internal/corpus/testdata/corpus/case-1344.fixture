@@ -1,0 +1,28 @@
+fixture-archive v1
+file "app/src/main/java/com/x/MainActivity.kt" 503
+package com.x
+
+import dagger.hilt.android.AndroidEntryPoint
+import dagger.hilt.android.HiltAndroidApp
+
+@AndroidEntryPoint
+class MainActivity : BaseActivity() {
+    override fun onCreate() { UserService().load() }
+}
+
+open class BaseActivity {
+    open fun onCreate() {}
+}
+
+@HiltAndroidApp
+class App : android.app.Application()
+
+class UserService {
+    fun load(): Int = 1
+}
+
+abstract class Shape { abstract fun area(): Int }
+sealed class Result
+data class P(val x: Int)
+object Singleton { fun go() = 1 }
+

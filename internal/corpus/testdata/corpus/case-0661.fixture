@@ -1,0 +1,22 @@
+fixture-archive v1
+file "A.TS" 88
+export interface Shape { area(): number }
+export function upper(): number { return 1; }
+
+file "C.PY" 23
+def up():
+    return 1
+
+file "D.Java" 31
+public class D { void m() {} }
+
+file "E.TSX" 42
+export function Comp() { return <div/>; }
+
+file "F.JS" 36
+export function fjs() { return 1; }
+
+file "b.ts" 89
+export interface Shape2 { area(): number }
+export function lower(): number { return 1; }
+

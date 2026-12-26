@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages C=semantic
+file "a.c" C
+symbol C:a.c:function:helper 1-1 "void helper(void)"
+symbol C:a.c:function:g 2-2 "void g(void)"
+symbol C:a.c:function:f 3-9 "void f( #ifdef FEATURE int x #else void #endif )"
+symbol C:a.c:function:h 10-17 "int h(int a)"
+symbol C:a.c:function:after 18-18 "void after(void)"
+CALLS C:a.c:function:after -> C:a.c:function:g exact 0.92 file/symbol
+CALLS C:a.c:function:f -> C:a.c:function:helper exact 0.92 file/symbol
+CALLS C:a.c:function:g -> C:a.c:function:helper exact 0.92 file/symbol
+CALLS C:a.c:function:h -> C:a.c:function:g exact 0.92 file/symbol
+CALLS C:a.c:function:h -> C:a.c:function:helper exact 0.92 file/symbol
+DEFINES file:a.c -> C:a.c:function:after exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:f exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:g exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:h exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:helper exact 1 file/symbol
+records sha256 315683d9128189ab285c0d787c6f9d01357a7031e1c998c963da02ad96c19319

@@ -1,0 +1,108 @@
+stats files=5 parsed=5 symbols=31 relations=68 partial_failures=0 completeness=ok
+languages C++=semantic Go=semantic Julia=semantic Objective-C=semantic Swift=semantic
+file "Inh.m" Objective-C
+file "emb.go" Go
+file "inh.cpp" C++
+file "inh.jl" Julia
+file "inh.swift" Swift
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Inh.m:interface:OcP 2-4 "@protocol OcP - (void)f; @end"
+symbol Objective-C:Inh.m:class:OcB#sig:34bdd506fe9d7f7a 5-6 "@interface OcB : NSObject @end"
+symbol Objective-C:Inh.m:class:OcD#sig:5d919825b3ba49ea 7-8 "@interface OcD : OcB <OcP> @end"
+symbol Objective-C:Inh.m:class:OcB#sig:40b572d4b27938e8 9-10 "@implementation OcB @end"
+symbol Objective-C:Inh.m:class:OcD#sig:eaae27e97523f61f 11-13 "@implementation OcD - (void)f { } @end"
+symbol Objective-C:Inh.m:method:OcD.f 12-12 "- (void)f" qualified "OcD.f" in Objective-C:Inh.m:class:OcD#sig:eaae27e97523f61f
+symbol Go:emb.go:type:EBase 3-3 "EBase struct{ ID int }"
+symbol Go:emb.go:field:EBase.ID 3-3 "ID int" qualified "EBase.ID" in Go:emb.go:type:EBase
+symbol Go:emb.go:method:EBase.Hello 5-5 "func (b EBase) Hello()" qualified "EBase.Hello" in Go:emb.go:type:EBase
+symbol Go:emb.go:type:EChild 7-10 "EChild struct { EBase Name string }"
+symbol Go:emb.go:field:EChild.Name 9-9 "Name string" qualified "EChild.Name" in Go:emb.go:type:EChild
+symbol Go:emb.go:type:ER 11-11 "ER interface{ Read() }"
+symbol Go:emb.go:method:ER.Read 11-11 "Read()" qualified "ER.Read" in Go:emb.go:type:ER
+symbol Go:emb.go:type:ERW 12-15 "ERW interface { ER Write() }"
+symbol Go:emb.go:method:ERW.Write 14-14 "Write()" qualified "ERW.Write" in Go:emb.go:type:ERW
+symbol Go:emb.go:function:use 17-17 "func use(c EChild)"
+symbol C++:inh.cpp:class:CpBase 1-1 "class CpBase"
+symbol C++:inh.cpp:method:CpBase.go 1-1 "virtual void go()" qualified "CpBase.go" in C++:inh.cpp:class:CpBase
+symbol C++:inh.cpp:class:CpDerived 2-2 "class CpDerived : public CpBase"
+symbol C++:inh.cpp:method:CpDerived.go 2-2 "void go() override" qualified "CpDerived.go" in C++:inh.cpp:class:CpDerived
+symbol C++:inh.cpp:struct:CpS 3-3 "struct CpS : CpBase"
+symbol Julia:inh.jl:type:JlA 1-1 "abstract type JlA end"
+symbol Julia:inh.jl:struct:JlB 2-4 "struct JlB <: JlA"
+symbol Swift:inh.swift:protocol:SwP 1-1 "protocol SwP"
+symbol Swift:inh.swift:method:SwP.f 1-1 "func f()" qualified "SwP.f" in Swift:inh.swift:protocol:SwP
+symbol Swift:inh.swift:class:SwB 2-2 "class SwB"
+symbol Swift:inh.swift:class:SwD 3-3 "class SwD: SwB"
+symbol Swift:inh.swift:class:SwC 4-4 "class SwC: SwP"
+symbol Swift:inh.swift:method:SwC.f 4-4 "func f()" qualified "SwC.f" in Swift:inh.swift:class:SwC
+symbol Swift:inh.swift:struct:SwS 5-5 "struct SwS: SwP"
+symbol Swift:inh.swift:method:SwS.f 5-5 "func f()" qualified "SwS.f" in Swift:inh.swift:struct:SwS
+CALLS Go:emb.go:function:use -> Go:emb.go:method:EBase.Hello type_inferred 0.85 file/symbol
+CONTAINS C++:inh.cpp:class:CpBase -> C++:inh.cpp:method:CpBase.go exact 1 file/symbol
+CONTAINS C++:inh.cpp:class:CpDerived -> C++:inh.cpp:method:CpDerived.go exact 1 file/symbol
+CONTAINS Go:emb.go:type:EBase -> Go:emb.go:field:EBase.ID exact 1 file/symbol
+CONTAINS Go:emb.go:type:EBase -> Go:emb.go:method:EBase.Hello exact 1 file/symbol
+CONTAINS Go:emb.go:type:EChild -> Go:emb.go:field:EChild.Name exact 1 file/symbol
+CONTAINS Go:emb.go:type:ERW -> Go:emb.go:method:ERW.Write exact 1 file/symbol
+CONTAINS Go:emb.go:type:ER -> Go:emb.go:method:ER.Read exact 1 file/symbol
+CONTAINS Objective-C:Inh.m:class:OcD#sig:eaae27e97523f61f -> Objective-C:Inh.m:method:OcD.f exact 1 file/symbol
+CONTAINS Swift:inh.swift:class:SwC -> Swift:inh.swift:method:SwC.f exact 1 file/symbol
+CONTAINS Swift:inh.swift:protocol:SwP -> Swift:inh.swift:method:SwP.f exact 1 file/symbol
+CONTAINS Swift:inh.swift:struct:SwS -> Swift:inh.swift:method:SwS.f exact 1 file/symbol
+DEFINES file:Inh.m -> Objective-C:Inh.m:class:OcB#sig:34bdd506fe9d7f7a exact 1 file/symbol
+DEFINES file:Inh.m -> Objective-C:Inh.m:class:OcB#sig:40b572d4b27938e8 exact 1 file/symbol
+DEFINES file:Inh.m -> Objective-C:Inh.m:class:OcD#sig:5d919825b3ba49ea exact 1 file/symbol
+DEFINES file:Inh.m -> Objective-C:Inh.m:class:OcD#sig:eaae27e97523f61f exact 1 file/symbol
+DEFINES file:Inh.m -> Objective-C:Inh.m:interface:OcP exact 1 file/symbol
+DEFINES file:Inh.m -> Objective-C:Inh.m:method:OcD.f exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:field:EBase.ID exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:field:EChild.Name exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:function:use exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:method:EBase.Hello exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:method:ER.Read exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:method:ERW.Write exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:type:EBase exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:type:EChild exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:type:ER exact 1 file/symbol
+DEFINES file:emb.go -> Go:emb.go:type:ERW exact 1 file/symbol
+DEFINES file:inh.cpp -> C++:inh.cpp:class:CpBase exact 1 file/symbol
+DEFINES file:inh.cpp -> C++:inh.cpp:class:CpDerived exact 1 file/symbol
+DEFINES file:inh.cpp -> C++:inh.cpp:method:CpBase.go exact 1 file/symbol
+DEFINES file:inh.cpp -> C++:inh.cpp:method:CpDerived.go exact 1 file/symbol
+DEFINES file:inh.cpp -> C++:inh.cpp:struct:CpS exact 1 file/symbol
+DEFINES file:inh.jl -> Julia:inh.jl:struct:JlB exact 1 file/symbol
+DEFINES file:inh.jl -> Julia:inh.jl:type:JlA exact 1 file/symbol
+DEFINES file:inh.swift -> Swift:inh.swift:class:SwB exact 1 file/symbol
+DEFINES file:inh.swift -> Swift:inh.swift:class:SwC exact 1 file/symbol
+DEFINES file:inh.swift -> Swift:inh.swift:class:SwD exact 1 file/symbol
+DEFINES file:inh.swift -> Swift:inh.swift:method:SwC.f exact 1 file/symbol
+DEFINES file:inh.swift -> Swift:inh.swift:method:SwP.f exact 1 file/symbol
+DEFINES file:inh.swift -> Swift:inh.swift:method:SwS.f exact 1 file/symbol
+DEFINES file:inh.swift -> Swift:inh.swift:protocol:SwP exact 1 file/symbol
+DEFINES file:inh.swift -> Swift:inh.swift:struct:SwS exact 1 file/symbol
+EXTENDS C++:inh.cpp:class:CpDerived -> C++:inh.cpp:class:CpBase exact 0.9 file/symbol
+EXTENDS C++:inh.cpp:struct:CpS -> C++:inh.cpp:class:CpBase exact 0.9 file/symbol
+EXTENDS Go:emb.go:type:EChild -> Go:emb.go:type:EBase exact 0.9 file/symbol
+EXTENDS Go:emb.go:type:ERW -> Go:emb.go:type:ER exact 0.9 file/symbol
+EXTENDS Julia:inh.jl:struct:JlB -> Julia:inh.jl:type:JlA exact 0.9 file/symbol
+EXTENDS Objective-C:Inh.m:class:OcB#sig:34bdd506fe9d7f7a -> external:type:NSObject name_only 0.8 external/external
+EXTENDS Objective-C:Inh.m:class:OcD#sig:5d919825b3ba49ea -> Objective-C:Inh.m:class:OcB#sig:34bdd506fe9d7f7a exact 0.9 file/symbol
+EXTENDS Swift:inh.swift:class:SwD -> Swift:inh.swift:class:SwB exact 0.9 file/symbol
+IMPLEMENTS Objective-C:Inh.m:class:OcD#sig:5d919825b3ba49ea -> Objective-C:Inh.m:interface:OcP exact 0.9 file/symbol
+IMPLEMENTS Swift:inh.swift:class:SwC -> Swift:inh.swift:protocol:SwP exact 0.9 file/symbol
+IMPLEMENTS Swift:inh.swift:struct:SwS -> Swift:inh.swift:protocol:SwP exact 0.9 file/symbol
+INHERITS C++:inh.cpp:class:CpDerived -> C++:inh.cpp:class:CpBase exact 0.9 file/symbol
+INHERITS C++:inh.cpp:struct:CpS -> C++:inh.cpp:class:CpBase exact 0.9 file/symbol
+INHERITS Go:emb.go:type:EChild -> Go:emb.go:type:EBase exact 0.9 file/symbol
+INHERITS Go:emb.go:type:ERW -> Go:emb.go:type:ER exact 0.9 file/symbol
+INHERITS Julia:inh.jl:struct:JlB -> Julia:inh.jl:type:JlA exact 0.9 file/symbol
+INHERITS Objective-C:Inh.m:class:OcB#sig:34bdd506fe9d7f7a -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Inh.m:class:OcD#sig:5d919825b3ba49ea -> Objective-C:Inh.m:class:OcB#sig:34bdd506fe9d7f7a exact 0.9 file/symbol
+INHERITS Swift:inh.swift:class:SwD -> Swift:inh.swift:class:SwB exact 0.9 file/symbol
+OVERRIDES C++:inh.cpp:method:CpDerived.go -> C++:inh.cpp:method:CpBase.go exact 0.85 module/symbol
+OVERRIDES Swift:inh.swift:method:SwC.f -> Swift:inh.swift:method:SwP.f exact 0.85 module/symbol
+OVERRIDES Swift:inh.swift:method:SwS.f -> Swift:inh.swift:method:SwP.f exact 0.85 module/symbol
+PARAM_TYPE Go:emb.go:function:use -> Go:emb.go:type:EChild exact 0.85 file/symbol
+USES_TYPE Go:emb.go:function:use -> Go:emb.go:type:EChild exact 0.85 file/symbol
+USES_TYPE Go:emb.go:method:EBase.Hello -> Go:emb.go:type:EBase exact 0.85 file/symbol
+records sha256 06f3363a0c88d4293ea56679832805f80f0f778abf808d0d70907bb0c201b9f6

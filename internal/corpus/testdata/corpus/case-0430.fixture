@@ -1,0 +1,32 @@
+fixture-archive v1
+file "Use.swift" 148
+func build() -> Widget {
+    let w = Widget(id: 1)
+    w.render()
+    w.more()
+    return w
+}
+func look(_ x: Catalog.Item.ID, _ y: Catalog.Item) {}
+
+file "Widget+More.swift" 40
+extension Widget {
+    func more() {}
+}
+
+file "Widget.swift" 211
+struct Widget {
+    let id: Int
+    init(id: Int) { self.id = id }
+}
+extension Widget {
+    func render() {}
+}
+struct Catalog {
+    struct Item {
+        struct ID {}
+    }
+}
+struct Other {
+    struct Item {}
+}
+

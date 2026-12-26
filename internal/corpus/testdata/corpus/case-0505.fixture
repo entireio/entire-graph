@@ -1,0 +1,27 @@
+fixture-archive v1
+file "a.cpp" 243
+int f() { return 1; }
+int g() { return 2; }
+struct Foo {
+    int a, b, c;
+    Foo();
+    void later();
+};
+Foo::Foo() : a(1),
+#if defined(X)
+    b(f()),
+#else
+    b(g()),
+#endif
+    c(2) {}
+void Foo::later() { f(); }
+int tail() { return f(); }
+
+file "control.cpp" 94
+int f2() { return 1; }
+struct Bar {
+    int a, b;
+    Bar();
+};
+Bar::Bar() : a(1), b(f2()) {}
+

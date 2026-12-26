@@ -1,0 +1,48 @@
+fixture-archive v1
+file "src/notify.py" 727
+from datetime import timedelta
+
+
+def compute_fire_date(cycle_start, cycle_day, hour):
+    base = cycle_start + timedelta(days=cycle_day - 1)
+    if hour < 0 or hour > 23:
+        raise ValueError("hour")
+    fire = base.replace(hour=hour, minute=0, second=0)
+    if fire < cycle_start:
+        fire = fire + timedelta(days=1)
+    return fire
+
+
+def schedule_notification_for_cycle_day(center, cycle_start, cycle_day, hour):
+    fire = compute_fire_date(cycle_start, cycle_day, hour)
+    request = {"id": "cycle-%d" % cycle_day, "fire": fire}
+    center.add(request)
+    return request
+
+
+def schedule_default_cycle_day_notification(center, cycle_start):
+    return schedule_notification_for_cycle_day(center, cycle_start, 14, 9)
+
+file "tests/test_notify.py" 623
+from src.notify import schedule_notification_for_cycle_day, schedule_default_cycle_day_notification, compute_fire_date
+
+
+def test_schedule_notification_for_cycle_day_fire_date():
+    assert schedule_notification_for_cycle_day(C(), S, 3, 9)["fire"]
+
+
+def test_schedule_notification_cycle_day_default():
+    assert schedule_default_cycle_day_notification(C(), S)
+
+
+def test_fire_date_computed_for_cycle_day():
+    assert compute_fire_date(S, 1, 9)
+
+
+def test_notification_cycle_day_bad_hour():
+    assert compute_fire_date(S, 1, 9)
+
+
+def test_schedule_notification_fire_date_next_day():
+    assert compute_fire_date(S, 1, 9)
+

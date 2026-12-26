@@ -1,0 +1,17 @@
+fixture-archive v1
+file "app/models/other.rb" 149
+class Other
+  def work = ActiveRecord::Base.transaction { save! }
+  def more = ActiveJob::Base.default_queue_name
+  def ok = Thing::Base.call(1)
+end
+
+file "app/services/thing.rb" 127
+class Thing
+  class Base
+    def self.call(x) = x
+    def self.transaction; end
+    def self.default_queue_name; end
+  end
+end
+

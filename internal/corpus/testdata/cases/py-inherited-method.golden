@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "shapes.py" Python
+symbol Python:shapes.py:class:Base 1-3 "class Base"
+symbol Python:shapes.py:method:Base.run 2-3 "def run(self)" qualified "Base.run" in Python:shapes.py:class:Base
+symbol Python:shapes.py:class:Child 6-7 "class Child(Base)"
+symbol Python:shapes.py:function:use_child 10-11 "def use_child()"
+CONSTRUCTS Python:shapes.py:function:use_child -> Python:shapes.py:class:Child exact 0.92 file/symbol
+CONTAINS Python:shapes.py:class:Base -> Python:shapes.py:method:Base.run exact 1 file/symbol
+DATA_FLOWS Python:shapes.py:class:Child -> Python:shapes.py:function:use_child exact 0.75 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:class:Base exact 1 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:class:Child exact 1 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:function:use_child exact 1 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:method:Base.run exact 1 file/symbol
+EXTENDS Python:shapes.py:class:Child -> Python:shapes.py:class:Base exact 0.9 file/symbol
+INHERITS Python:shapes.py:class:Child -> Python:shapes.py:class:Base exact 0.9 file/symbol
+records sha256 742e46d6c9a5c47cb5f7fec8a9d25090c93ad58818af0be88ee288331218b6d8

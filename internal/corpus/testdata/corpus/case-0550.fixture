@@ -1,0 +1,29 @@
+fixture-archive v1
+file "A.cs" 483
+using System.Collections.Generic;
+public class Agent {
+    public void Refresh() {
+    }
+}
+public class Other {
+    public void Refresh() {
+    }
+}
+public class U {
+    private List<Agent> _spawned;
+    private Agent _one;
+    public void A() {
+        foreach (var e in _spawned) {
+            e.Refresh();
+        }
+    }
+    public void B() {
+        foreach (Agent a in _spawned) {
+            a.Refresh();
+        }
+    }
+    public void Ctl() {
+        _one.Refresh();
+    }
+}
+

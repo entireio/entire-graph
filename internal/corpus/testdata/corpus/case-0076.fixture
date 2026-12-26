@@ -1,0 +1,14 @@
+fixture-archive v1
+file "m.go" 118
+package m
+
+func helper(x int) int { return x }
+
+func caller() int {
+	a := helper(1)
+
+
+	b := helper(2)
+	return a + b
+}
+

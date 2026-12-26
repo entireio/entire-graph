@@ -1,0 +1,30 @@
+stats files=3 parsed=3 symbols=9 relations=15 partial_failures=0 completeness=ok
+languages C++=semantic Python=semantic
+file "a.cpp" C++
+file "b.cpp" C++
+file "c.py" Python
+symbol C++:a.cpp:function:size 1-1 "int size()"
+symbol C++:a.cpp:function:user 2-4 "int user()"
+symbol C++:a.cpp:function:other 5-7 "int other(int size)"
+symbol C++:b.cpp:function:count 1-1 "int count()"
+symbol C++:b.cpp:function:user2 2-4 "int user2()"
+symbol C++:b.cpp:function:other2 5-8 "int other2(int n)"
+symbol Python:c.py:function:size 1-2 "def size()"
+symbol Python:c.py:function:user 3-4 "def user()"
+symbol Python:c.py:function:other 5-6 "def other(size)"
+CALLS C++:a.cpp:function:user -> C++:a.cpp:function:size exact 0.92 file/symbol
+CALLS C++:b.cpp:function:user2 -> C++:b.cpp:function:count exact 0.92 file/symbol
+CALLS Python:c.py:function:user -> Python:c.py:function:size exact 0.92 file/symbol
+DATA_FLOWS C++:a.cpp:function:size -> C++:a.cpp:function:user exact 0.75 file/symbol
+DATA_FLOWS C++:b.cpp:function:count -> C++:b.cpp:function:user2 exact 0.75 file/symbol
+DATA_FLOWS Python:c.py:function:size -> Python:c.py:function:user exact 0.75 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:other exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:size exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:user exact 1 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:count exact 1 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:other2 exact 1 file/symbol
+DEFINES file:b.cpp -> C++:b.cpp:function:user2 exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:other exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:size exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:user exact 1 file/symbol
+records sha256 de30a94901ff2dfd7fe982b794085a1e38251fa950f764b9b37ba482297818e0

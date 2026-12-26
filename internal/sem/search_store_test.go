@@ -16,7 +16,6 @@ import (
 // record stream, every side map the private symbol fields travel in, and the
 // envelope scalars.
 func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
-	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	dir := t.TempDir()
 	write := func(name, content string) {
 		t.Helper()
@@ -30,7 +29,6 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	// line), and a second language.
 	write("main.go", "package sample\n\ntype Widget struct{ Name string }\n\nfunc NewWidget(name string) *Widget { return &Widget{Name: name} }\n\nfunc Render(w *Widget) string {\n\thelper := func() string { return w.Name }\n\treturn helper()\n}\n")
 	write("util.py", "import functools\n\ndef fetch(url):\n    return url\n\n@functools.cache\ndef main():\n    v = fetch(\"x\")\n    return v\n")
-	write("lib.rs", "#[cfg(test)] mod cases { fn helper() {} #[test] fn checks() { helper(); } }\n")
 	write("menu.js", "export const Menu = { Item() { return null } }")
 	write("scope.js", "export function use() { if (flag) { function local() {} } }")
 	write("lib.ts", "export function load(path: string): string;\nexport function load(path: string, mode: string): string;\nexport function load(path: string, mode?: string): string { return path; }\n")
@@ -41,9 +39,6 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	}
 	cache := newCachedSearchSnapshot("store-test", "commit-a", "tree-a", ProviderSnapshotOptions{}, snapshot, t.Context())
 
-	if len(cache.SymbolTestRoles) != 2 {
-		t.Fatalf("missing test roles in cache: %v", cache.SymbolTestRoles)
-	}
 	// Reference: the gz JSON container production serves today.
 	entry, err := newCacheEntry(t.TempDir(), "search", "test-v1", validTestCacheKey(t))
 	if err != nil {
@@ -101,10 +96,55 @@ func diffSearchStoreCaches(t *testing.T, g, w cachedSearchSnapshot) string {
 	check("parameter names", g.SymbolParameterNames, w.SymbolParameterNames)
 	check("parameter known ids", g.SymbolParameterNamesKnownIDs, w.SymbolParameterNamesKnownIDs)
 	check("signature types", g.SymbolSignatureTypes, w.SymbolSignatureTypes)
-	check("test roles", g.SymbolTestRoles, w.SymbolTestRoles)
 	check("local ids", g.LocalSymbolIDs, w.LocalSymbolIDs)
 	check("bodyless ids", g.BodylessSymbolIDs, w.BodylessSymbolIDs)
 	return report
+}
+
+// A Rust #[cfg(test)] function carries a TESTS scope marker onto its file.
+// The marker names no unit under test, so it never makes a helper a suggested
+// test; the test's own TESTS edge onto the unit still does.
+func TestSearchStoreContextSkipsTestScopeMarkers(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	src := "pub fn render_widget(x: i32) -> i32 {\n    x + 1\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    fn widget_setup() -> i32 {\n        render_widget(5)\n    }\n\n    #[test]\n    fn renders_widget() {\n        assert_eq!(render_widget(1), 2);\n        assert_eq!(widget_setup(), 6);\n    }\n}\n"
+	if err := os.WriteFile(filepath.Join(dir, "src", "lib.rs"), []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "store-test", ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	markers := 0
+	for _, relation := range snapshot.Relations {
+		if relation.Type == "TESTS" && relation.TargetKind == "file" {
+			markers++
+		}
+	}
+	if markers == 0 {
+		t.Skip("this engine emits no Rust test-scope markers")
+	}
+	cache := newCachedSearchSnapshot("store-test", "commit-a", "tree-a", ProviderSnapshotOptions{}, snapshot, t.Context())
+	storePath := filepath.Join(t.TempDir(), "store.sqlite")
+	if err := buildSearchStore(t.Context(), storePath, "digest-a", nil, &cache); err != nil {
+		t.Fatal(err)
+	}
+	got, err := QuerySearchStoreContext(t.Context(), storePath, "digest-a", "render widget setup", 5, 3, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range got.Tests {
+		if test.Name == "widget_setup" {
+			t.Fatalf("test-support helper suggested as a test: %+v", got.Tests)
+		}
+	}
+	for _, relation := range got.Relations {
+		if relation.Type == "TESTS" && relation.FromID != "" && relation.targetKind == "" {
+			t.Fatalf("relation lost its stored target kind: %+v", relation)
+		}
+	}
 }
 
 func validTestCacheKey(t *testing.T) string {

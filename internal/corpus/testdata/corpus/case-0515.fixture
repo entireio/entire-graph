@@ -1,0 +1,15 @@
+fixture-archive v1
+file "A.cs" 319
+using System.Collections.Generic;
+namespace Demo;
+public class Widget { public void Run() {} }
+public class Owner {
+    public Widget Main { get; set; }
+    public List<Widget> Items { get; set; }
+    private Widget _w;
+}
+public class Ctl {
+    public Widget Make() { return null; }
+    public void Take(Widget w) {}
+}
+

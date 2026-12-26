@@ -18,6 +18,10 @@ class ReviewGuards(unittest.TestCase):
     def test_failed_query_is_refused(self):
         with patch.object(D.subprocess, "run", return_value=SimpleNamespace(returncode=-9, stdout=b"partial", stderr=b"")):
             with self.assertRaises(SystemExit): D.run("binary", "/repo", "query", 100)
+    def test_no_match_exit_is_scored_not_refused(self):
+        payload=b"No search results.\n"
+        with patch.object(D.subprocess, "run", return_value=SimpleNamespace(returncode=2, stdout=payload, stderr=b"query: no results")):
+            self.assertEqual(D.run("binary", "/repo", "query", 100), ([], len(payload)))
     def test_query_cost_counts_utf8_bytes(self):
         payload="caf\u00e9".encode()
         with patch.object(D.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=payload, stderr=b"")):

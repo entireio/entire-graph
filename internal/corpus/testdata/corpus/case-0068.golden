@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:a.cs:type:Handler 3-3 "public delegate int Handler(string input)"
+symbol C#:a.cs:class:Widget 4-4 "public class Widget"
+symbol C#:a.cs:class:Holder 5-10 "public class Holder"
+symbol C#:a.cs:field:Holder._registry 6-6 "_registry Dictionary<Widget, string>" qualified "Holder._registry" in C#:a.cs:class:Holder
+symbol C#:a.cs:field:Holder._plain 7-7 "_plain Widget" qualified "Holder._plain" in C#:a.cs:class:Holder
+symbol C#:a.cs:field:Holder._h 8-8 "_h Handler" qualified "Holder._h" in C#:a.cs:class:Holder
+symbol C#:a.cs:method:Holder.Use 9-9 "public void Use(Handler h)" qualified "Holder.Use" in C#:a.cs:class:Holder
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._h exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._plain exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._registry exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:method:Holder.Use exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Holder exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Widget exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder._h exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder._plain exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder._registry exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Holder.Use exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:type:Handler exact 1 file/symbol
+IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+PARAM_TYPE C#:a.cs:method:Holder.Use -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Holder.Use -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
+records sha256 2f3c71002bb0c8f893d5a93e3fd6f858135166154417727c205808b84573dd0e

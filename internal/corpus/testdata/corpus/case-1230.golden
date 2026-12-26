@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Package.swift" Swift
+file "Sources/CoreKit/Core.swift" Swift
+file "Sources/FeatureKit/Feature.swift" Swift
+external external:import:CoreKit import "CoreKit"
+external external:import:Foundation import "Foundation"
+external external:import:PackageDescription import "PackageDescription"
+symbol Swift:Sources/CoreKit/Core.swift:struct:CoreThing 1-4 "public struct CoreThing"
+symbol Swift:Sources/CoreKit/Core.swift:method:CoreThing.init 2-2 "public init()" qualified "CoreThing.init" in Swift:Sources/CoreKit/Core.swift:struct:CoreThing
+symbol Swift:Sources/CoreKit/Core.swift:method:CoreThing.ping 3-3 "public func ping() -> Int" qualified "CoreThing.ping" in Swift:Sources/CoreKit/Core.swift:struct:CoreThing
+symbol Swift:Sources/CoreKit/Core.swift:function:coreHelper 5-5 "public func coreHelper() -> Int"
+symbol Swift:Sources/FeatureKit/Feature.swift:function:feature 4-7 "public func feature() -> Int"
+CALLS Swift:Sources/FeatureKit/Feature.swift:function:feature -> Swift:Sources/CoreKit/Core.swift:function:coreHelper name_only 0.68 workspace/symbol
+CALLS Swift:Sources/FeatureKit/Feature.swift:function:feature -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.ping type_inferred 0.85 module/symbol
+CONSTRUCTS Swift:Sources/FeatureKit/Feature.swift:function:feature -> Swift:Sources/CoreKit/Core.swift:struct:CoreThing import_resolved 0.86 module/symbol
+CONTAINS Swift:Sources/CoreKit/Core.swift:struct:CoreThing -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.init exact 1 file/symbol
+CONTAINS Swift:Sources/CoreKit/Core.swift:struct:CoreThing -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.ping exact 1 file/symbol
+DEFINES file:Sources/CoreKit/Core.swift -> Swift:Sources/CoreKit/Core.swift:function:coreHelper exact 1 file/symbol
+DEFINES file:Sources/CoreKit/Core.swift -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.init exact 1 file/symbol
+DEFINES file:Sources/CoreKit/Core.swift -> Swift:Sources/CoreKit/Core.swift:method:CoreThing.ping exact 1 file/symbol
+DEFINES file:Sources/CoreKit/Core.swift -> Swift:Sources/CoreKit/Core.swift:struct:CoreThing exact 1 file/symbol
+DEFINES file:Sources/FeatureKit/Feature.swift -> Swift:Sources/FeatureKit/Feature.swift:function:feature exact 1 file/symbol
+IMPORTS file:Package.swift -> external:import:PackageDescription name_only 0.8 external/external
+IMPORTS file:Sources/FeatureKit/Feature.swift -> external:import:CoreKit name_only 0.8 external/external
+IMPORTS file:Sources/FeatureKit/Feature.swift -> external:import:Foundation name_only 0.8 external/external
+records sha256 dbae2e22ca55eeeee0b9cfa12e0e635db13ac846f8660dea0c014630d7e2c2c0

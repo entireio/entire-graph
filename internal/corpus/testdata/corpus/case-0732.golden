@@ -1,0 +1,36 @@
+stats files=1 parsed=1 symbols=9 relations=23 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Perms.php" PHP
+symbol PHP:Perms.php:enum:Role 2-2 "enum Role"
+symbol PHP:Perms.php:field:Role.Admin 2-2 "Admin" qualified "Role.Admin" in PHP:Perms.php:enum:Role
+symbol PHP:Perms.php:field:Role.Viewer 2-2 "Viewer" qualified "Role.Viewer" in PHP:Perms.php:enum:Role
+symbol PHP:Perms.php:class:Status 3-3 "class Status"
+symbol PHP:Perms.php:variable:Status.ACTIVE 3-3 "ACTIVE = 1" qualified "Status.ACTIVE" in PHP:Perms.php:class:Status
+symbol PHP:Perms.php:class:Perms 4-9 "class Perms"
+symbol PHP:Perms.php:variable:Perms.MAP 5-5 "MAP = ['posts.read' => Role::Viewer, 's' => Status::ACTIVE]" qualified "Perms.MAP" in PHP:Perms.php:class:Perms
+symbol PHP:Perms.php:method:Perms.__construct 7-7 "public function __construct(private Role $default = Role::Viewer)" qualified "Perms.__construct" in PHP:Perms.php:class:Perms
+symbol PHP:Perms.php:method:Perms.body 8-8 "public function body()" qualified "Perms.body" in PHP:Perms.php:class:Perms
+CONTAINS PHP:Perms.php:class:Perms -> PHP:Perms.php:method:Perms.__construct exact 1 file/symbol
+CONTAINS PHP:Perms.php:class:Perms -> PHP:Perms.php:method:Perms.body exact 1 file/symbol
+CONTAINS PHP:Perms.php:class:Perms -> PHP:Perms.php:variable:Perms.MAP exact 1 file/symbol
+CONTAINS PHP:Perms.php:class:Status -> PHP:Perms.php:variable:Status.ACTIVE exact 1 file/symbol
+CONTAINS PHP:Perms.php:enum:Role -> PHP:Perms.php:field:Role.Admin exact 1 file/symbol
+CONTAINS PHP:Perms.php:enum:Role -> PHP:Perms.php:field:Role.Viewer exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:class:Perms exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:class:Status exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:enum:Role exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:field:Role.Admin exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:field:Role.Viewer exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:method:Perms.__construct exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:method:Perms.body exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:variable:Perms.MAP exact 1 file/symbol
+DEFINES file:Perms.php -> PHP:Perms.php:variable:Status.ACTIVE exact 1 file/symbol
+PARAM_TYPE PHP:Perms.php:method:Perms.__construct -> PHP:Perms.php:enum:Role import_resolved 0.85 module/symbol
+READS_FIELD PHP:Perms.php:method:Perms.body -> PHP:Perms.php:variable:Status.ACTIVE import_resolved 0.85 module/symbol
+READS_FIELD PHP:Perms.php:variable:Perms.MAP -> PHP:Perms.php:variable:Status.ACTIVE import_resolved 0.85 module/symbol
+USES_TYPE PHP:Perms.php:class:Perms -> PHP:Perms.php:enum:Role import_resolved 0.85 module/symbol
+USES_TYPE PHP:Perms.php:method:Perms.__construct -> PHP:Perms.php:enum:Role import_resolved 0.85 module/symbol
+USES_TYPE PHP:Perms.php:method:Perms.body -> PHP:Perms.php:class:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:Perms.php:variable:Perms.MAP -> PHP:Perms.php:class:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:Perms.php:variable:Perms.MAP -> PHP:Perms.php:enum:Role import_resolved 0.85 module/symbol
+records sha256 1c55463ab3047e22a70670b9cf06904404105499730fd55d014fb529d3f9e790

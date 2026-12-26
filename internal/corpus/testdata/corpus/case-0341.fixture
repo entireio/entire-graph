@@ -1,0 +1,10 @@
+fixture-archive v1
+file "thing.js" 38
+export function thing() { return 1; }
+
+file "use.js" 77
+import {
+  thing
+} from "./thing";
+export function use() { return thing(); }
+

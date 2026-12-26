@@ -1,0 +1,45 @@
+fixture-archive v1
+file "alt.go" 94
+package main
+
+import ut "example.com/app/pkg/util"
+
+func alt() string {
+	return ut.Format()
+}
+
+file "go.mod" 32
+module example.com/app
+
+go 1.22
+
+file "main.go" 105
+package main
+
+import (
+	"fmt"
+
+	"example.com/app/pkg/util"
+)
+
+func run() {
+	fmt.Println(util.Helper())
+}
+
+file "pkg/other/other.go" 83
+package other
+
+func Helper() int { return 2 }
+
+func Format() string { return "y" }
+
+file "pkg/util/format.go" 50
+package util
+
+func Format() string { return "x" }
+
+file "pkg/util/helper.go" 45
+package util
+
+func Helper() int { return 1 }
+

@@ -1,0 +1,52 @@
+stats files=3 parsed=3 symbols=13 relations=25 partial_failures=0 completeness=ok
+languages XML=inventory-only
+file "api/pom.xml" XML
+file "core/pom.xml" XML
+file "parent/pom.xml" XML
+external external:config:xml/artifactId config "xml/artifactId"
+external external:config:xml/dependencies config "xml/dependencies"
+external external:config:xml/dependency config "xml/dependency"
+external external:config:xml/dependencyManagement config "xml/dependencyManagement"
+external external:config:xml/groupId config "xml/groupId"
+external external:config:xml/modules config "xml/modules"
+external external:config:xml/parent config "xml/parent"
+external external:config:xml/project config "xml/project"
+symbol XML:api/pom.xml:dependency:acme-core 4-4 "dependencies: ${project.groupId}:acme-core"
+symbol XML:api/pom.xml:element:project 1-1 "xml element project"
+symbol XML:api/pom.xml:element:parent 2-2 "xml element parent"
+symbol XML:api/pom.xml:element:artifactId 3-3 "xml element artifactId"
+symbol XML:api/pom.xml:element:dependencies 4-4 "xml element dependencies"
+symbol XML:core/pom.xml:element:project 1-1 "xml element project"
+symbol XML:core/pom.xml:element:parent 2-2 "xml element parent"
+symbol XML:core/pom.xml:element:artifactId 3-3 "xml element artifactId"
+symbol XML:parent/pom.xml:element:project 1-1 "xml element project"
+symbol XML:parent/pom.xml:element:groupId 2-2 "xml element groupId"
+symbol XML:parent/pom.xml:element:modules 3-3 "xml element modules"
+symbol XML:parent/pom.xml:element:dependencyManagement 4-4 "xml element dependencyManagement"
+symbol XML:parent/pom.xml:element:dependency 5-5 "xml element dependency"
+CONFIGURES XML:api/pom.xml:element:artifactId -> external:config:xml/artifactId pattern 0.65 external/config
+CONFIGURES XML:api/pom.xml:element:dependencies -> external:config:xml/dependencies pattern 0.65 external/config
+CONFIGURES XML:api/pom.xml:element:parent -> external:config:xml/parent pattern 0.65 external/config
+CONFIGURES XML:api/pom.xml:element:project -> external:config:xml/project pattern 0.65 external/config
+CONFIGURES XML:core/pom.xml:element:artifactId -> external:config:xml/artifactId pattern 0.65 external/config
+CONFIGURES XML:core/pom.xml:element:parent -> external:config:xml/parent pattern 0.65 external/config
+CONFIGURES XML:core/pom.xml:element:project -> external:config:xml/project pattern 0.65 external/config
+CONFIGURES XML:parent/pom.xml:element:dependencyManagement -> external:config:xml/dependencyManagement pattern 0.65 external/config
+CONFIGURES XML:parent/pom.xml:element:dependency -> external:config:xml/dependency pattern 0.65 external/config
+CONFIGURES XML:parent/pom.xml:element:groupId -> external:config:xml/groupId pattern 0.65 external/config
+CONFIGURES XML:parent/pom.xml:element:modules -> external:config:xml/modules pattern 0.65 external/config
+CONFIGURES XML:parent/pom.xml:element:project -> external:config:xml/project pattern 0.65 external/config
+DEFINES file:api/pom.xml -> XML:api/pom.xml:dependency:acme-core exact 1 file/symbol
+DEFINES file:api/pom.xml -> XML:api/pom.xml:element:artifactId exact 1 file/symbol
+DEFINES file:api/pom.xml -> XML:api/pom.xml:element:dependencies exact 1 file/symbol
+DEFINES file:api/pom.xml -> XML:api/pom.xml:element:parent exact 1 file/symbol
+DEFINES file:api/pom.xml -> XML:api/pom.xml:element:project exact 1 file/symbol
+DEFINES file:core/pom.xml -> XML:core/pom.xml:element:artifactId exact 1 file/symbol
+DEFINES file:core/pom.xml -> XML:core/pom.xml:element:parent exact 1 file/symbol
+DEFINES file:core/pom.xml -> XML:core/pom.xml:element:project exact 1 file/symbol
+DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:dependency exact 1 file/symbol
+DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:dependencyManagement exact 1 file/symbol
+DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:groupId exact 1 file/symbol
+DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:modules exact 1 file/symbol
+DEFINES file:parent/pom.xml -> XML:parent/pom.xml:element:project exact 1 file/symbol
+records sha256 de067be315c3a44fa0d020720fab7dbd3ca58f3499220eb4bc70b14310904cc2

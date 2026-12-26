@@ -1,0 +1,37 @@
+fixture-archive v1
+file "src/ctrl.lua" 169
+local M = {}
+function M.add(a, b)
+  return a + b
+end
+local function helper(v)
+  return v
+end
+function M.run(p)
+  local n = helper(p.x)
+  return M.add(n, 1)
+end
+return M
+
+file "src/mod.luau" 406
+--!strict
+export type Point = { x: number, y: number }
+local M = {}
+function M.add(a: number, b: number): number
+  return a + b
+end
+local function helper<T>(v: T): T
+  return v
+end
+function M.run(p: Point): number
+  local s = `sum {p.x}`
+  local n = helper(p.x) :: number
+  n += 1
+  for i = 1, 3 do
+    if i == 2 then continue end
+  end
+  local z = if n > 1 then n else 0
+  return M.add(n, z)
+end
+return M
+

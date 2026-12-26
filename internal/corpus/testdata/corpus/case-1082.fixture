@@ -1,0 +1,42 @@
+fixture-archive v1
+file "a.ts" 54
+import { b } from "./b";
+export function a() { b(); }
+
+file "b.ts" 34
+export function b() { return 1; }
+
+file "sub/c.ts" 54
+import { d } from "./d";
+export function c() { d(); }
+
+file "sub/d.ts" 34
+export function d() { return 1; }
+
+file "sub/tsconfig.json" 5
+null
+
+file "sub2/c.ts" 55
+import { d } from "./d";
+export function c2() { d(); }
+
+file "sub2/d.ts" 34
+export function d() { return 1; }
+
+file "sub2/tsconfig.json" 54
+{"compilerOptions": {"baseUrl": null, "paths": null}}
+
+file "sub3/c.ts" 86
+import { d } from "./d";
+import { q } from "@x/q";
+export function c3() { d(); q(); }
+
+file "sub3/d.ts" 34
+export function d() { return 1; }
+
+file "sub3/tsconfig.json" 66
+{"compilerOptions": {"paths": {"@x/*": null, "@y/*": [null, 3]}}}
+
+file "tsconfig.json" 26
+{"compilerOptions": null}
+

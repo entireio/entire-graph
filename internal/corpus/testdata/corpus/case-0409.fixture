@@ -1,0 +1,10 @@
+fixture-archive v1
+file "t.sql" 149
+CREATE TABLE dbo.Customer (
+    Id INT NOT NULL PRIMARY KEY,
+    Name NVARCHAR(100)
+);
+CREATE TABLE dbo.Invoice (
+    Id INT NOT NULL PRIMARY KEY
+);
+

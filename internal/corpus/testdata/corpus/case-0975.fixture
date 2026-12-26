@@ -1,0 +1,11 @@
+fixture-archive v1
+file "wrappers.py" 163
+from werkzeug.wrappers import Request as RequestBase
+from werkzeug.wrappers import Response
+
+class Request(RequestBase):
+    pass
+
+def mk():
+    return Response()
+

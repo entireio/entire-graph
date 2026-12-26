@@ -1,0 +1,68 @@
+stats files=10 parsed=10 symbols=13 relations=42 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "package.json" JSON
+file "src/consumer.ts" TypeScript
+file "src/consumer2.ts" TypeScript
+file "src/consumer3.ts" TypeScript
+file "src/direct.ts" TypeScript
+file "src/index.ts" TypeScript
+file "src/lib/index.ts" TypeScript
+file "src/lib/target.ts" TypeScript
+file "test/consumer.test.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:src/consumer.ts:function:checkout 2-2 "function checkout(n: number)"
+symbol TypeScript:src/consumer2.ts:function:a 2-2 "function a(n: number)"
+symbol TypeScript:src/consumer2.ts:function:b 3-3 "function b(n: number)"
+symbol TypeScript:src/consumer3.ts:class:Sub 2-2 "class Sub extends Ledger"
+symbol TypeScript:src/consumer3.ts:function:mk 3-3 "function mk(s: Shape): Ledger"
+symbol TypeScript:src/consumer3.ts:function:lim 4-4 "function lim()"
+symbol TypeScript:src/direct.ts:function:direct 2-2 "function direct(n: number)"
+symbol TypeScript:src/lib/target.ts:function:computeTotal 1-1 "function computeTotal(a: number): number"
+symbol TypeScript:src/lib/target.ts:class:Ledger 2-2 "class Ledger"
+symbol TypeScript:src/lib/target.ts:method:Ledger.add 2-2 "add(x: number)" qualified "Ledger.add" in TypeScript:src/lib/target.ts:class:Ledger
+symbol TypeScript:src/lib/target.ts:variable:LIMIT 3-3 "LIMIT = 5"
+symbol TypeScript:src/lib/target.ts:interface:Shape 4-4 "interface Shape"
+symbol TypeScript:src/lib/target.ts:field:Shape.w 4-4 "w : number" qualified "Shape.w" in TypeScript:src/lib/target.ts:interface:Shape
+CALLS TypeScript:src/consumer.ts:function:checkout -> TypeScript:src/lib/target.ts:function:computeTotal import_resolved 0.86 module/symbol
+CALLS TypeScript:src/consumer2.ts:function:a -> TypeScript:src/lib/target.ts:function:computeTotal import_resolved 0.86 module/symbol
+CALLS TypeScript:src/consumer2.ts:function:b -> TypeScript:src/lib/target.ts:function:computeTotal import_resolved 0.84 module/symbol
+CALLS TypeScript:src/direct.ts:function:direct -> TypeScript:src/lib/target.ts:function:computeTotal import_resolved 0.86 module/symbol
+CALLS file:test/consumer.test.ts -> TypeScript:src/consumer.ts:function:checkout import_resolved 0.8 module/symbol
+CONSTRUCTS TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:class:Ledger import_resolved 0.86 module/symbol
+CONTAINS TypeScript:src/lib/target.ts:class:Ledger -> TypeScript:src/lib/target.ts:method:Ledger.add exact 1 file/symbol
+CONTAINS TypeScript:src/lib/target.ts:interface:Shape -> TypeScript:src/lib/target.ts:field:Shape.w exact 1 file/symbol
+DATA_FLOWS TypeScript:src/consumer.ts:function:checkout -> TypeScript:src/lib/target.ts:function:computeTotal import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:src/consumer2.ts:function:a -> TypeScript:src/lib/target.ts:function:computeTotal import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:src/direct.ts:function:direct -> TypeScript:src/lib/target.ts:function:computeTotal import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:src/lib/target.ts:function:computeTotal -> TypeScript:src/consumer.ts:function:checkout import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib/target.ts:function:computeTotal -> TypeScript:src/consumer2.ts:function:a import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib/target.ts:function:computeTotal -> TypeScript:src/direct.ts:function:direct import_resolved 0.75 module/symbol
+DEFINES file:src/consumer.ts -> TypeScript:src/consumer.ts:function:checkout exact 1 file/symbol
+DEFINES file:src/consumer2.ts -> TypeScript:src/consumer2.ts:function:a exact 1 file/symbol
+DEFINES file:src/consumer2.ts -> TypeScript:src/consumer2.ts:function:b exact 1 file/symbol
+DEFINES file:src/consumer3.ts -> TypeScript:src/consumer3.ts:class:Sub exact 1 file/symbol
+DEFINES file:src/consumer3.ts -> TypeScript:src/consumer3.ts:function:lim exact 1 file/symbol
+DEFINES file:src/consumer3.ts -> TypeScript:src/consumer3.ts:function:mk exact 1 file/symbol
+DEFINES file:src/direct.ts -> TypeScript:src/direct.ts:function:direct exact 1 file/symbol
+DEFINES file:src/lib/target.ts -> TypeScript:src/lib/target.ts:class:Ledger exact 1 file/symbol
+DEFINES file:src/lib/target.ts -> TypeScript:src/lib/target.ts:field:Shape.w exact 1 file/symbol
+DEFINES file:src/lib/target.ts -> TypeScript:src/lib/target.ts:function:computeTotal exact 1 file/symbol
+DEFINES file:src/lib/target.ts -> TypeScript:src/lib/target.ts:interface:Shape exact 1 file/symbol
+DEFINES file:src/lib/target.ts -> TypeScript:src/lib/target.ts:method:Ledger.add exact 1 file/symbol
+DEFINES file:src/lib/target.ts -> TypeScript:src/lib/target.ts:variable:LIMIT exact 1 file/symbol
+EXTENDS TypeScript:src/consumer3.ts:class:Sub -> TypeScript:src/lib/target.ts:class:Ledger name_only 0.85 module/symbol
+IMPORTS file:src/consumer.ts -> file:src/lib/index.ts import_resolved 0.95 module/file
+IMPORTS file:src/consumer2.ts -> file:src/index.ts import_resolved 0.95 module/file
+IMPORTS file:src/consumer3.ts -> file:src/lib/index.ts import_resolved 0.95 module/file
+IMPORTS file:src/direct.ts -> file:src/lib/target.ts import_resolved 0.95 module/file
+IMPORTS file:src/index.ts -> file:src/lib/index.ts import_resolved 0.95 module/file
+IMPORTS file:src/lib/index.ts -> file:src/lib/target.ts import_resolved 0.95 module/file
+IMPORTS file:test/consumer.test.ts -> file:src/consumer.ts import_resolved 0.95 module/file
+INHERITS TypeScript:src/consumer3.ts:class:Sub -> TypeScript:src/lib/target.ts:class:Ledger name_only 0.85 module/symbol
+PARAM_TYPE TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:interface:Shape import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:src/consumer3.ts:function:lim -> TypeScript:src/lib/target.ts:variable:LIMIT import_resolved 0.85 module/symbol
+RETURNS_TYPE TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:class:Ledger import_resolved 0.85 module/symbol
+TESTS file:test/consumer.test.ts -> TypeScript:src/consumer.ts:function:checkout import_resolved 0.9 module/symbol
+USES_TYPE TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:class:Ledger import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:src/consumer3.ts:function:mk -> TypeScript:src/lib/target.ts:interface:Shape import_resolved 0.85 module/symbol
+records sha256 71b9ad1a1fd2298076c94e26d69ac0a9a2159b3b0bb82c351225319d49046d78

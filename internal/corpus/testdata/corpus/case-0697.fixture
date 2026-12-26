@@ -1,0 +1,11 @@
+fixture-archive v1
+file "Ctx.scala" 169
+trait Ordering2[A]
+class Item
+object Sorter {
+  def sort[A: Ordering2](xs: List[A]): List[A] = xs
+  def plain(x: Item): Item = x
+  def generic[T](x: T): T = x
+}
+class T
+

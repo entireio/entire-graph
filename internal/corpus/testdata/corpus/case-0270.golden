@@ -1,0 +1,69 @@
+stats files=3 parsed=3 symbols=18 relations=35 partial_failures=0 completeness=ok
+languages XML=inventory-only
+file "core/pom.xml" XML
+file "pom.xml" XML
+file "server/pom.xml" XML
+external external:config:xml/artifactId config "xml/artifactId"
+external external:config:xml/dependencies config "xml/dependencies"
+external external:config:xml/groupId config "xml/groupId"
+external external:config:xml/modelVersion config "xml/modelVersion"
+external external:config:xml/modules config "xml/modules"
+external external:config:xml/packaging config "xml/packaging"
+external external:config:xml/parent config "xml/parent"
+external external:config:xml/project config "xml/project"
+external external:config:xml/properties config "xml/properties"
+external external:config:xml/version config "xml/version"
+symbol XML:core/pom.xml:element:project 1-1 "xml element project"
+symbol XML:core/pom.xml:element:modelVersion 2-2 "xml element modelVersion"
+symbol XML:core/pom.xml:element:parent 3-3 "xml element parent"
+symbol XML:core/pom.xml:element:artifactId 4-4 "xml element artifactId"
+symbol XML:pom.xml:element:project 1-1 "xml element project"
+symbol XML:pom.xml:element:modelVersion 2-2 "xml element modelVersion"
+symbol XML:pom.xml:element:groupId 3-3 "xml element groupId"
+symbol XML:pom.xml:element:artifactId 4-4 "xml element artifactId"
+symbol XML:pom.xml:element:version 5-5 "xml element version"
+symbol XML:pom.xml:element:packaging 6-6 "xml element packaging"
+symbol XML:pom.xml:element:properties 7-7 "xml element properties"
+symbol XML:pom.xml:element:modules 8-8 "xml element modules"
+symbol XML:server/pom.xml:dependency:core_${scala.binary.version} 5-5 "dependencies: org.x:core_${scala.binary.version} 1.0"
+symbol XML:server/pom.xml:element:project 1-1 "xml element project"
+symbol XML:server/pom.xml:element:modelVersion 2-2 "xml element modelVersion"
+symbol XML:server/pom.xml:element:parent 3-3 "xml element parent"
+symbol XML:server/pom.xml:element:artifactId 4-4 "xml element artifactId"
+symbol XML:server/pom.xml:element:dependencies 5-5 "xml element dependencies"
+CONFIGURES XML:core/pom.xml:element:artifactId -> external:config:xml/artifactId pattern 0.65 external/config
+CONFIGURES XML:core/pom.xml:element:modelVersion -> external:config:xml/modelVersion pattern 0.65 external/config
+CONFIGURES XML:core/pom.xml:element:parent -> external:config:xml/parent pattern 0.65 external/config
+CONFIGURES XML:core/pom.xml:element:project -> external:config:xml/project pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:artifactId -> external:config:xml/artifactId pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:groupId -> external:config:xml/groupId pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:modelVersion -> external:config:xml/modelVersion pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:modules -> external:config:xml/modules pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:packaging -> external:config:xml/packaging pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:project -> external:config:xml/project pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:properties -> external:config:xml/properties pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:version -> external:config:xml/version pattern 0.65 external/config
+CONFIGURES XML:server/pom.xml:element:artifactId -> external:config:xml/artifactId pattern 0.65 external/config
+CONFIGURES XML:server/pom.xml:element:dependencies -> external:config:xml/dependencies pattern 0.65 external/config
+CONFIGURES XML:server/pom.xml:element:modelVersion -> external:config:xml/modelVersion pattern 0.65 external/config
+CONFIGURES XML:server/pom.xml:element:parent -> external:config:xml/parent pattern 0.65 external/config
+CONFIGURES XML:server/pom.xml:element:project -> external:config:xml/project pattern 0.65 external/config
+DEFINES file:core/pom.xml -> XML:core/pom.xml:element:artifactId exact 1 file/symbol
+DEFINES file:core/pom.xml -> XML:core/pom.xml:element:modelVersion exact 1 file/symbol
+DEFINES file:core/pom.xml -> XML:core/pom.xml:element:parent exact 1 file/symbol
+DEFINES file:core/pom.xml -> XML:core/pom.xml:element:project exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:artifactId exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:groupId exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:modelVersion exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:modules exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:packaging exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:project exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:properties exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:version exact 1 file/symbol
+DEFINES file:server/pom.xml -> XML:server/pom.xml:dependency:core_${scala.binary.version} exact 1 file/symbol
+DEFINES file:server/pom.xml -> XML:server/pom.xml:element:artifactId exact 1 file/symbol
+DEFINES file:server/pom.xml -> XML:server/pom.xml:element:dependencies exact 1 file/symbol
+DEFINES file:server/pom.xml -> XML:server/pom.xml:element:modelVersion exact 1 file/symbol
+DEFINES file:server/pom.xml -> XML:server/pom.xml:element:parent exact 1 file/symbol
+DEFINES file:server/pom.xml -> XML:server/pom.xml:element:project exact 1 file/symbol
+records sha256 6221fa80cfab63202dcd5f71e9c628e1b71639de5e8197f10e781e2d603fba52

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "s.sql" 158
+CREATE TABLE emp (id INT);
+CREATE OR REPLACE PROCEDURE hr_p IS
+BEGIN
+  NULL;
+END;
+/
+CREATE OR REPLACE FUNCTION hr_f RETURN NUMBER IS
+BEGIN
+  RETURN 1;
+END;
+/
+

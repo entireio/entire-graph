@@ -1,0 +1,28 @@
+fixture-archive v1
+file "Cargo.toml" 39
+[package]
+name = "x"
+version = "0.1.0"
+
+file "src/foo.rs" 117
+pub struct Foo;
+
+impl Foo {
+    pub fn a(&self) {
+        self.b();
+        self.c();
+    }
+    pub fn c(&self) {}
+}
+
+file "src/foo_b.rs" 58
+use crate::foo::Foo;
+
+impl Foo {
+    pub fn b(&self) {}
+}
+
+file "src/lib.rs" 28
+pub mod foo;
+pub mod foo_b;
+

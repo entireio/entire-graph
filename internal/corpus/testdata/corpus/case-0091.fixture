@@ -1,0 +1,16 @@
+fixture-archive v1
+file "a.py" 149
+def helper(x):
+    return x
+
+def user():
+    cb = helper
+    helper(1)
+    return cb
+
+class Box:
+    pass
+
+def make(b: Box) -> Box:
+    return Box()
+

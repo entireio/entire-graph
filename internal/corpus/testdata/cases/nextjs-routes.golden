@@ -1,0 +1,46 @@
+stats files=8 parsed=8 symbols=11 relations=24 partial_failures=0 completeness=ok
+languages JSON=inventory-only Svelte=semantic TypeScript=semantic
+file "app/api/checkout/route.ts" TypeScript
+file "app/checkout/page.tsx" TypeScript
+file "lib/pay.ts" TypeScript
+file "package.json" JSON
+file "pages/api/legacy.ts" TypeScript
+file "pages/pricing.tsx" TypeScript
+file "src/routes/pricing/+page.svelte" Svelte
+file "src/routes/pricing/+server.ts" TypeScript
+symbol TypeScript:app/api/checkout/route.ts:function:POST 2-2 "async function POST(req: Request)"
+symbol TypeScript:app/checkout/page.tsx:function:CheckoutPage 2-2 "function CheckoutPage()"
+symbol TypeScript:lib/pay.ts:function:charge 1-1 "function charge()"
+symbol JSON:package.json:dependency:next 1-1 "dependencies: next 15.0.0"
+symbol JSON:package.json:dependency:react 1-1 "dependencies: react 19"
+symbol TypeScript:pages/api/legacy.ts:function:handler 2-2 "function handler(req, res)"
+symbol TypeScript:pages/pricing.tsx:function:Pricing 1-1 "function Pricing()"
+symbol Svelte:src/routes/pricing/+page.svelte:component:page 1-6 "Svelte component +page"
+symbol Svelte:src/routes/pricing/+page.svelte:route:/pricing 1-1 "route /pricing"
+symbol TypeScript:src/routes/pricing/+server.ts:function:GET 2-2 "async function GET()"
+symbol TypeScript:src/routes/pricing/+server.ts:route:/pricing 2-2 "route /pricing" in TypeScript:src/routes/pricing/+server.ts:function:GET
+CALLS Svelte:src/routes/pricing/+page.svelte:component:page -> TypeScript:lib/pay.ts:function:charge import_resolved 0.8 module/symbol
+CALLS TypeScript:app/api/checkout/route.ts:function:POST -> TypeScript:lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CALLS TypeScript:app/checkout/page.tsx:function:CheckoutPage -> TypeScript:lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CALLS TypeScript:pages/api/legacy.ts:function:handler -> TypeScript:lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/pricing/+server.ts:function:GET -> TypeScript:lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/pricing/+server.ts:route:/pricing -> TypeScript:lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/pricing/+server.ts:route:/pricing -> TypeScript:src/routes/pricing/+server.ts:function:GET exact 0.92 file/symbol
+CONTAINS TypeScript:src/routes/pricing/+server.ts:function:GET -> TypeScript:src/routes/pricing/+server.ts:route:/pricing exact 1 file/symbol
+DEFINES file:app/api/checkout/route.ts -> TypeScript:app/api/checkout/route.ts:function:POST exact 1 file/symbol
+DEFINES file:app/checkout/page.tsx -> TypeScript:app/checkout/page.tsx:function:CheckoutPage exact 1 file/symbol
+DEFINES file:lib/pay.ts -> TypeScript:lib/pay.ts:function:charge exact 1 file/symbol
+DEFINES file:package.json -> JSON:package.json:dependency:next exact 1 file/symbol
+DEFINES file:package.json -> JSON:package.json:dependency:react exact 1 file/symbol
+DEFINES file:pages/api/legacy.ts -> TypeScript:pages/api/legacy.ts:function:handler exact 1 file/symbol
+DEFINES file:pages/pricing.tsx -> TypeScript:pages/pricing.tsx:function:Pricing exact 1 file/symbol
+DEFINES file:src/routes/pricing/+page.svelte -> Svelte:src/routes/pricing/+page.svelte:component:page exact 1 file/symbol
+DEFINES file:src/routes/pricing/+page.svelte -> Svelte:src/routes/pricing/+page.svelte:route:/pricing exact 1 file/symbol
+DEFINES file:src/routes/pricing/+server.ts -> TypeScript:src/routes/pricing/+server.ts:function:GET exact 1 file/symbol
+DEFINES file:src/routes/pricing/+server.ts -> TypeScript:src/routes/pricing/+server.ts:route:/pricing exact 1 file/symbol
+IMPORTS file:app/api/checkout/route.ts -> file:lib/pay.ts import_resolved 0.95 module/file
+IMPORTS file:app/checkout/page.tsx -> file:lib/pay.ts import_resolved 0.95 module/file
+IMPORTS file:pages/api/legacy.ts -> file:lib/pay.ts import_resolved 0.95 module/file
+IMPORTS file:src/routes/pricing/+page.svelte -> file:lib/pay.ts import_resolved 0.95 module/file
+IMPORTS file:src/routes/pricing/+server.ts -> file:lib/pay.ts import_resolved 0.95 module/file
+records sha256 a1b2ede4e715ecf269b21c21ff6e3a69e62f1f1364e8cba4c743f8b29be29bb4

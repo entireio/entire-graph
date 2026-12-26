@@ -1,0 +1,18 @@
+fixture-archive v1
+file "A.cs" 465
+public class T {
+    public void Action() { _Action(); }
+    private void _Action() { Leaf(); }
+    public void Load() {}
+    public void load() { Leaf(); }
+    public int Size { get; set; }
+    private int _Size;
+    void Leaf() {}
+}
+public class Pair { public void M() {} }
+public class _Pair { public void M() {} }
+public class Z : _Pair {}
+public class BaseP { public void _Put() {} }
+public class Mid : BaseP {}
+public class GrandBase { public void Put() {} }
+

@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Base.h" Objective-C
+file "Base.m" Objective-C
+file "Caller.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Base.h:class:Base 1-3 "@interface Base : NSObject + (void)useIt; @end"
+symbol Objective-C:Base.m:class:Base 2-4 "@implementation Base + (void)useIt {} @end"
+symbol Objective-C:Base.m:method:Base.useIt 3-3 "+ (void)useIt" qualified "Base.useIt" in Objective-C:Base.m:class:Base
+symbol Objective-C:Caller.m:class:Caller 2-4 "@implementation Caller - (void)go { [Base useIt]; } @end"
+symbol Objective-C:Caller.m:method:Caller.go 3-3 "- (void)go" qualified "Caller.go" in Objective-C:Caller.m:class:Caller
+CALLS Objective-C:Caller.m:method:Caller.go -> Objective-C:Base.m:method:Base.useIt type_inferred 0.82 module/symbol
+CONTAINS Objective-C:Base.m:class:Base -> Objective-C:Base.m:method:Base.useIt exact 1 file/symbol
+CONTAINS Objective-C:Caller.m:class:Caller -> Objective-C:Caller.m:method:Caller.go exact 1 file/symbol
+DEFINES file:Base.h -> Objective-C:Base.h:class:Base exact 1 file/symbol
+DEFINES file:Base.m -> Objective-C:Base.m:class:Base exact 1 file/symbol
+DEFINES file:Base.m -> Objective-C:Base.m:method:Base.useIt exact 1 file/symbol
+DEFINES file:Caller.m -> Objective-C:Caller.m:class:Caller exact 1 file/symbol
+DEFINES file:Caller.m -> Objective-C:Caller.m:method:Caller.go exact 1 file/symbol
+EXTENDS Objective-C:Base.h:class:Base -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Base.h:class:Base -> external:type:NSObject name_only 0.8 external/external
+records sha256 8d075b4b7f2cf5f4c4ac5091143d3146cc85d2b92ad4ecf07086eb295e62647a

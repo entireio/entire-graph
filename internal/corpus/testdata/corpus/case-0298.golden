@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "main.ts" TypeScript
+file "mod.ts" TypeScript
+symbol TypeScript:main.ts:function:f 1-6 "async function f(a: number, b: number)"
+symbol TypeScript:main.ts:function:g 7-7 "function g<T>(x: T)"
+symbol TypeScript:main.ts:type:Foo 8-8 "type Foo = ReturnType<typeof import(\"./mod\").m>"
+symbol TypeScript:main.ts:variable:v 9-9 "v = g<import(\"./mod\").m>(null as any)"
+symbol TypeScript:mod.ts:function:m 1-1 "function m()"
+CALLS TypeScript:main.ts:function:f -> TypeScript:mod.ts:function:m import_resolved 0.84 module/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:f exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:g exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:type:Foo exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:variable:v exact 1 file/symbol
+DEFINES file:mod.ts -> TypeScript:mod.ts:function:m exact 1 file/symbol
+IMPORTS file:main.ts -> file:mod.ts import_resolved 0.95 module/file
+records sha256 d5b07b4a6d77daf5cd0a1c24ab880a4acd20c8e7c7e14bb723e53e3a1580c4f8

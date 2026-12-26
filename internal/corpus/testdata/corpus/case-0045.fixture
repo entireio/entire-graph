@@ -1,0 +1,36 @@
+fixture-archive v1
+file "lib/lib.dart" 251
+library demo;
+
+part 'src/part_a.dart';
+
+// class CommentedOut {}
+/* class BlockCommented { void gone() {} } */
+const url = 'https://example.com//path'; // trailing
+typedef IntMapper = int Function(int);
+
+class Repo {
+  int load() => helperInPart();
+}
+
+file "lib/src/part_a.dart" 221
+part of '../lib.dart';
+
+int helperInPart() => 1;
+
+mixin Logging {
+  void log(String m) {}
+}
+
+class Service with Logging {
+  final Repo repo;
+  Service(this.repo);
+  int run() {
+    log('x');
+    return repo.load();
+  }
+}
+
+file "pubspec.yaml" 11
+name: demo
+

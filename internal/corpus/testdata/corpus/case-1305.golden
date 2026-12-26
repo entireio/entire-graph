@@ -1,0 +1,27 @@
+stats files=2 parsed=2 symbols=7 relations=14 partial_failures=1 completeness=unsafe
+languages TypeScript=semantic
+failure E_PARSE_ERROR "x.ts"  "tree-sitter syntax error nodes present: error ERROR at line 4 column 4 near \"(\"; error ERROR at line 4 column 11 near \".toMany())\""
+file "orm.ts" TypeScript
+file "x.ts" TypeScript
+symbol TypeScript:orm.ts:function:Link 1-1 "function Link()"
+symbol TypeScript:orm.ts:method:toMany 1-1 "toMany()"
+symbol TypeScript:orm.ts:function:Entity 2-2 "function Entity()"
+symbol TypeScript:x.ts:class:C 3-8 "class C"
+symbol TypeScript:x.ts:field:C.items 4-5 "items : string[]" qualified "C.items" in TypeScript:x.ts:class:C
+symbol TypeScript:x.ts:method:C.name 7-7 "name(): string" qualified "C.name" in TypeScript:x.ts:class:C
+symbol TypeScript:x.ts:function:after 9-9 "function after()"
+CALLS TypeScript:x.ts:class:C -> TypeScript:orm.ts:function:Entity import_resolved 0.85 module/symbol
+CALLS TypeScript:x.ts:field:C.items -> TypeScript:orm.ts:function:Link import_resolved 0.86 module/symbol
+CALLS file:x.ts -> TypeScript:orm.ts:function:Entity import_resolved 0.8 module/symbol
+CONTAINS TypeScript:x.ts:class:C -> TypeScript:x.ts:field:C.items exact 1 file/symbol
+CONTAINS TypeScript:x.ts:class:C -> TypeScript:x.ts:method:C.name exact 1 file/symbol
+DEFINES file:orm.ts -> TypeScript:orm.ts:function:Entity exact 1 file/symbol
+DEFINES file:orm.ts -> TypeScript:orm.ts:function:Link exact 1 file/symbol
+DEFINES file:orm.ts -> TypeScript:orm.ts:method:toMany exact 1 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:class:C exact 1 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:field:C.items exact 1 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:function:after exact 1 file/symbol
+DEFINES file:x.ts -> TypeScript:x.ts:method:C.name exact 1 file/symbol
+IMPORTS file:x.ts -> file:orm.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:orm.ts:function:Link -> TypeScript:orm.ts:method:toMany pattern 1 workspace/symbol
+records sha256 aef0512605f801b4b830297751da61102b5f411090c5d2e3ceec88e9f043b795

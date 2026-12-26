@@ -1,0 +1,61 @@
+fixture-archive v1
+file "src/bodyonly.ts" 167
+export function handler(x: number): number {
+  // retries the websocket handshake with exponential backoff
+  const table = { quasar: 1 };
+  return x + table.quasar;
+}
+
+file "src/control.ts" 83
+export function oneShot(a: string): string {
+  // ledger csv nightly
+  return a;
+}
+
+file "src/f1.ts" 48
+export function filler1(): number { return 1; }
+
+file "src/f2.ts" 48
+export function filler2(): number { return 2; }
+
+file "src/f3.ts" 48
+export function filler3(): number { return 3; }
+
+file "src/f4.ts" 48
+export function filler4(): number { return 4; }
+
+file "src/f5.ts" 48
+export function filler5(): number { return 5; }
+
+file "src/f6.ts" 48
+export function filler6(): number { return 6; }
+
+file "src/single.ts" 116
+export function ledgerLedgerSummary(ledger: number[]): number {
+  // ledger ledger ledger
+  return ledger.length;
+}
+
+file "src/single2.ts" 85
+export function csvCsvHeader(csv: string): string {
+  // csv csv csv
+  return csv;
+}
+
+file "src/single3.ts" 105
+export function nightlyNightlyBanner(nightly: string): string {
+  // nightly nightly
+  return nightly;
+}
+
+file "src/split.ts" 254
+export function reconcileLedger(rows: number[]): number {
+  return rows.reduce((a, b) => a + b, 0);
+}
+export function writeCsv(lines: string[]): string {
+  return lines.join("\n");
+}
+export function scheduleNightly(job: string): string {
+  return job;
+}
+

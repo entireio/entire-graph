@@ -1,0 +1,17 @@
+fixture-archive v1
+file "s.sh" 161
+#!/bin/bash
+single() { helper2; }
+double() { helper2; helper2; }
+helper2() {
+  echo 1
+}
+pipe() {
+  helper2 | cat
+}
+cond() {
+  if helper2; then
+    echo y
+  fi
+}
+

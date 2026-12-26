@@ -1,0 +1,12 @@
+fixture-archive v1
+file "src/logger.js" 53
+class Logger { info(m) {} }
+module.exports = Logger;
+
+file "src/use.js" 100
+const Logger = require('./logger');
+function make() {
+  const l = new Logger('w');
+  l.info('x');
+}
+

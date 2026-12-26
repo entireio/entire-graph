@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Solidity=semantic
+file "a.sol" Solidity
+symbol Solidity:a.sol:function:halve 2-2 "function halve(uint x) pure returns (uint)"
+symbol Solidity:a.sol:function:quarter 3-3 "function quarter(uint x) pure returns (uint)"
+symbol Solidity:a.sol:contract:C 4-4 "contract C"
+symbol Solidity:a.sol:method:C.f 4-4 "function f() public pure returns (uint)" qualified "C.f" in Solidity:a.sol:contract:C
+CALLS Solidity:a.sol:function:quarter -> Solidity:a.sol:function:halve exact 0.9 file/symbol
+CALLS Solidity:a.sol:method:C.f -> Solidity:a.sol:function:quarter exact 0.9 file/symbol
+CONTAINS Solidity:a.sol:contract:C -> Solidity:a.sol:method:C.f exact 1 file/symbol
+DATA_FLOWS Solidity:a.sol:function:halve -> Solidity:a.sol:function:quarter exact 0.75 file/symbol
+DATA_FLOWS Solidity:a.sol:function:quarter -> Solidity:a.sol:contract:C exact 0.75 file/symbol
+DATA_FLOWS Solidity:a.sol:function:quarter -> Solidity:a.sol:method:C.f exact 0.75 file/symbol
+DEFINES file:a.sol -> Solidity:a.sol:contract:C exact 1 file/symbol
+DEFINES file:a.sol -> Solidity:a.sol:function:halve exact 1 file/symbol
+DEFINES file:a.sol -> Solidity:a.sol:function:quarter exact 1 file/symbol
+DEFINES file:a.sol -> Solidity:a.sol:method:C.f exact 1 file/symbol
+records sha256 eb2ff466e9099dce90e07937bd016802b344e6e076393033f1fff3ddccf6a6a8

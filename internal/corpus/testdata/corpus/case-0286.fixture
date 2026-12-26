@@ -1,0 +1,15 @@
+fixture-archive v1
+file "src/components/Button.ts" 39
+export function Button() { return 1; }
+
+file "src/pages/home.ts" 132
+import { Button } from "@components/Button";
+import { fmt } from "@/utils/fmt";
+export function home() { return Button() + fmt(); }
+
+file "src/utils/fmt.ts" 36
+export function fmt() { return 2; }
+
+file "tsconfig.json" 99
+{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"],"@components/*":["src/components/*"]}}}
+

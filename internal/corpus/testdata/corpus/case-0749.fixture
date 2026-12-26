@@ -1,0 +1,41 @@
+fixture-archive v1
+file "a/a.go" 238
+package a
+
+import (
+	"errors"
+	"testing"
+	maker "example.com/m/b"
+)
+
+func New() int { return 1 }
+func T() int { return 2 }
+
+func Use() error {
+	maker.New()
+	return errors.New("x")
+}
+
+func Tst(t *testing.T) {}
+
+func Typ(w maker.Widget) {}
+
+file "b/b.go" 61
+package b
+
+type Widget struct{}
+
+func New() int { return 3 }
+
+file "c/c.go" 61
+package c
+
+type Widget struct{}
+
+func New() int { return 4 }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+

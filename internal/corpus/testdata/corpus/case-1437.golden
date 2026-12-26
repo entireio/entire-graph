@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/home.ts" TypeScript
+file "src/service.test.ts" TypeScript
+file "src/service.ts" TypeScript
+symbol TypeScript:src/home.ts:class:Home 3-9 "class Home"
+symbol TypeScript:src/home.ts:field:Home.auth 4-4 "auth : AuthService" qualified "Home.auth" in TypeScript:src/home.ts:class:Home
+symbol TypeScript:src/home.ts:method:Home.title 6-6 "title(): string" qualified "Home.title" in TypeScript:src/home.ts:class:Home
+symbol TypeScript:src/home.ts:method:Home.ready 8-8 "ready(): boolean" qualified "Home.ready" in TypeScript:src/home.ts:class:Home
+symbol TypeScript:src/service.ts:class:AuthService 1-3 "class AuthService"
+symbol TypeScript:src/service.ts:method:AuthService.signedIn 2-2 "signedIn(): boolean" qualified "AuthService.signedIn" in TypeScript:src/service.ts:class:AuthService
+symbol TypeScript:src/service.ts:function:formatName 5-5 "function formatName(name: string): string"
+CALLS TypeScript:src/home.ts:method:Home.ready -> TypeScript:src/service.ts:method:AuthService.signedIn type_inferred 0.8 module/symbol
+CALLS TypeScript:src/home.ts:method:Home.title -> TypeScript:src/service.ts:function:formatName import_resolved 0.86 module/symbol
+CALLS file:src/service.test.ts -> TypeScript:src/service.ts:function:formatName import_resolved 0.8 module/symbol
+CONSTRUCTS TypeScript:src/home.ts:field:Home.auth -> TypeScript:src/service.ts:class:AuthService import_resolved 0.86 module/symbol
+CONTAINS TypeScript:src/home.ts:class:Home -> TypeScript:src/home.ts:field:Home.auth exact 1 file/symbol
+CONTAINS TypeScript:src/home.ts:class:Home -> TypeScript:src/home.ts:method:Home.ready exact 1 file/symbol
+CONTAINS TypeScript:src/home.ts:class:Home -> TypeScript:src/home.ts:method:Home.title exact 1 file/symbol
+CONTAINS TypeScript:src/service.ts:class:AuthService -> TypeScript:src/service.ts:method:AuthService.signedIn exact 1 file/symbol
+DATA_FLOWS TypeScript:src/service.ts:function:formatName -> TypeScript:src/home.ts:method:Home.title import_resolved 0.75 module/symbol
+DEFINES file:src/home.ts -> TypeScript:src/home.ts:class:Home exact 1 file/symbol
+DEFINES file:src/home.ts -> TypeScript:src/home.ts:field:Home.auth exact 1 file/symbol
+DEFINES file:src/home.ts -> TypeScript:src/home.ts:method:Home.ready exact 1 file/symbol
+DEFINES file:src/home.ts -> TypeScript:src/home.ts:method:Home.title exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:class:AuthService exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:function:formatName exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:method:AuthService.signedIn exact 1 file/symbol
+IMPORTS file:src/home.ts -> file:src/service.ts import_resolved 0.95 module/file
+IMPORTS file:src/service.test.ts -> file:src/service.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:src/home.ts:method:Home.ready -> TypeScript:src/home.ts:field:Home.auth type_inferred 0.9 file/symbol
+TESTS file:src/service.test.ts -> TypeScript:src/service.ts:function:formatName import_resolved 0.9 module/symbol
+USES_TYPE TypeScript:src/home.ts:class:Home -> TypeScript:src/service.ts:class:AuthService import_resolved 0.85 module/symbol
+records sha256 f687229c6494072146c79556b1013aa5fafc128dc48af5e02c7b10712b4833cf

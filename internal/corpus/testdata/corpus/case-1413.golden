@@ -1,0 +1,34 @@
+stats files=4 parsed=4 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages Python=semantic
+file "apps/__init__.py" Python
+file "apps/svc.py" Python
+file "apps/user.py" Python
+file "apps/zother.py" Python
+symbol Python:apps/svc.py:class:SearchIndexService 1-12 "class SearchIndexService"
+symbol Python:apps/svc.py:method:SearchIndexService.variables_manquantes 2-4 "def variables_manquantes(cls, x)" qualified "SearchIndexService.variables_manquantes" in Python:apps/svc.py:class:SearchIndexService
+symbol Python:apps/svc.py:method:SearchIndexService.run 6-8 "def run(cls)" qualified "SearchIndexService.run" in Python:apps/svc.py:class:SearchIndexService
+symbol Python:apps/svc.py:method:SearchIndexService.stat 10-12 "def stat(y)" qualified "SearchIndexService.stat" in Python:apps/svc.py:class:SearchIndexService
+symbol Python:apps/user.py:function:external_one 4-5 "def external_one()"
+symbol Python:apps/user.py:function:external_two 8-9 "def external_two()"
+symbol Python:apps/zother.py:class:OtherService 1-8 "class OtherService"
+symbol Python:apps/zother.py:method:OtherService.stat 2-4 "def stat(y)" qualified "OtherService.stat" in Python:apps/zother.py:class:OtherService
+symbol Python:apps/zother.py:method:OtherService.variables_manquantes 6-8 "def variables_manquantes(cls, x)" qualified "OtherService.variables_manquantes" in Python:apps/zother.py:class:OtherService
+CALLS Python:apps/user.py:function:external_one -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes type_inferred 0.82 module/symbol
+CALLS Python:apps/user.py:function:external_two -> Python:apps/svc.py:method:SearchIndexService.stat type_inferred 0.82 module/symbol
+CONTAINS Python:apps/svc.py:class:SearchIndexService -> Python:apps/svc.py:method:SearchIndexService.run exact 1 file/symbol
+CONTAINS Python:apps/svc.py:class:SearchIndexService -> Python:apps/svc.py:method:SearchIndexService.stat exact 1 file/symbol
+CONTAINS Python:apps/svc.py:class:SearchIndexService -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes exact 1 file/symbol
+CONTAINS Python:apps/zother.py:class:OtherService -> Python:apps/zother.py:method:OtherService.stat exact 1 file/symbol
+CONTAINS Python:apps/zother.py:class:OtherService -> Python:apps/zother.py:method:OtherService.variables_manquantes exact 1 file/symbol
+DEFINES file:apps/svc.py -> Python:apps/svc.py:class:SearchIndexService exact 1 file/symbol
+DEFINES file:apps/svc.py -> Python:apps/svc.py:method:SearchIndexService.run exact 1 file/symbol
+DEFINES file:apps/svc.py -> Python:apps/svc.py:method:SearchIndexService.stat exact 1 file/symbol
+DEFINES file:apps/svc.py -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes exact 1 file/symbol
+DEFINES file:apps/user.py -> Python:apps/user.py:function:external_one exact 1 file/symbol
+DEFINES file:apps/user.py -> Python:apps/user.py:function:external_two exact 1 file/symbol
+DEFINES file:apps/zother.py -> Python:apps/zother.py:class:OtherService exact 1 file/symbol
+DEFINES file:apps/zother.py -> Python:apps/zother.py:method:OtherService.stat exact 1 file/symbol
+DEFINES file:apps/zother.py -> Python:apps/zother.py:method:OtherService.variables_manquantes exact 1 file/symbol
+IMPORTS file:apps/user.py -> file:apps/svc.py import_resolved 0.88 module/file
+SIMILAR_TO Python:apps/svc.py:method:SearchIndexService.variables_manquantes -> Python:apps/zother.py:method:OtherService.variables_manquantes pattern 0.84 workspace/symbol
+records sha256 0f47ca474bc563a699ae8906b9f6236c339fcfef721cf5fa028da31e63c5f88b

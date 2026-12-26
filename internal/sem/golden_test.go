@@ -611,6 +611,10 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			got := buildFixtureNDJSON(t, name)
 			goldenPath := filepath.Join("testdata", "fixtures", name+".ndjson.golden")
+			if name == "multilang-relations" {
+				checkSessionDeclaration(t, got, true)
+				goldenPath = filepath.Join("testdata", "rust-multilang-relations.ndjson.golden")
+			}
 			if *updateGolden {
 				if err := os.WriteFile(goldenPath, []byte(got), 0o644); err != nil {
 					t.Fatal(err)
@@ -625,6 +629,49 @@ func TestProviderGoldenSnapshots(t *testing.T) {
 				t.Fatalf("snapshot for %s does not match golden; run:\n\tgo test ./internal/sem -run TestProviderGoldenSnapshots -update\n\n--- got ---\n%s", name, got)
 			}
 		})
+	}
+}
+
+// Keep the declaration and its false call distinct even during -update.
+func checkSessionDeclaration(t *testing.T, stream string, rust bool) {
+	t.Helper()
+	const prefix = "local/multilang-relations:Kotlin:Session.kt:"
+	constructors, calls := 0, 0
+	for line := range strings.Lines(stream) {
+		var row struct {
+			ID   string `json:"id"`
+			Type string `json:"type"`
+			From string `json:"from_id"`
+			To   string `json:"to_id"`
+		}
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
+			t.Fatal(err)
+		}
+		if row.ID == prefix+"method:Session.constructor" {
+			constructors++
+		}
+		if row.Type == "CONSTRUCTS" && row.From == prefix+"field:Session.token" && row.To == prefix+"class:Session" {
+			calls++
+		}
+	}
+	if rust && (constructors != 1 || calls != 0) || !rust && (constructors != 0 || calls != 1) {
+		t.Fatalf("Rust=%t: got %d Session constructor declarations and %d constructions from Session.token", rust, constructors, calls)
+	}
+}
+
+// The Kotlin primary constructor contributes extra records in Rust.
+// Keep checking the complete frozen Go stream against its own fixture.
+func TestGoMultilangDeclarations(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	const name = "multilang-relations"
+	want, err := os.ReadFile(filepath.Join("testdata", "fixtures", name+".ndjson.golden"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := buildFixtureNDJSON(t, name)
+	checkSessionDeclaration(t, got, false)
+	if goldenSnapshotRecords(t, got, true) != goldenSnapshotRecords(t, string(want), false) {
+		t.Fatalf("Go fallback differs from the multilang declaration fixture:\n%s", got)
 	}
 }
 

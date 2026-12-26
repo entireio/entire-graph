@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "s.go" Go
+symbol Go Module:go.mod:module:ex 1-1 "module ex"
+symbol Go:s.go:type:Store 3-5 "Store struct { n int }"
+symbol Go:s.go:field:Store.n 4-4 "n int" qualified "Store.n" in Go:s.go:type:Store
+symbol Go:s.go:type:Opts 7-9 "Opts struct { v int }"
+symbol Go:s.go:field:Opts.v 8-8 "v int" qualified "Opts.v" in Go:s.go:type:Opts
+symbol Go:s.go:function:NewStore 11-13 "func NewStore() *Store"
+symbol Go:s.go:function:Lit 15-20 "func Lit() int"
+CONTAINS Go:s.go:type:Opts -> Go:s.go:field:Opts.v exact 1 file/symbol
+CONTAINS Go:s.go:type:Store -> Go:s.go:field:Store.n exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:field:Opts.v exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:field:Store.n exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:Lit exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:NewStore exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Opts exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Store exact 1 file/symbol
+READS_FIELD Go:s.go:function:Lit -> Go:s.go:field:Opts.v type_inferred 0.85 file/symbol
+READS_FIELD Go:s.go:function:Lit -> Go:s.go:field:Store.n type_inferred 0.85 file/symbol
+RETURNS_TYPE Go:s.go:function:NewStore -> Go:s.go:type:Store exact 0.85 file/symbol
+USES_TYPE Go:s.go:function:NewStore -> Go:s.go:type:Store exact 0.85 file/symbol
+records sha256 fbdd9b07ae3898dd26ecfeb1913ad45baaa0c8acb3f1cfa882fb20c71abf5ba0

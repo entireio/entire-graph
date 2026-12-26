@@ -1,0 +1,42 @@
+stats files=2 parsed=2 symbols=13 relations=24 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "a.py" Python
+file "b.ts" TypeScript
+symbol Python:a.py:function:log_call 1-2 "def log_call(fn)"
+symbol Python:a.py:function:retry 4-7 "def retry(times)"
+symbol Python:a.py:function:deco 5-6 "def deco(fn)" in Python:a.py:function:retry
+symbol Python:a.py:class:Svc 9-16 "class Svc"
+symbol Python:a.py:method:Svc.plain 10-12 "def plain(self)" qualified "Svc.plain" in Python:a.py:class:Svc
+symbol Python:a.py:method:Svc.flaky 14-16 "def flaky(self)" qualified "Svc.flaky" in Python:a.py:class:Svc
+symbol Python:a.py:function:free 18-20 "def free()"
+symbol TypeScript:b.ts:function:Log 1-1 "function Log(t: any, k?: any, d?: any): any"
+symbol TypeScript:b.ts:function:Auth 2-2 "function Auth(role: string)"
+symbol TypeScript:b.ts:function:Entity 3-3 "function Entity(c: any): any"
+symbol TypeScript:b.ts:class:TSvc 5-8 "class TSvc"
+symbol TypeScript:b.ts:method:TSvc.other 6-6 "other()" qualified "TSvc.other" in TypeScript:b.ts:class:TSvc
+symbol TypeScript:b.ts:method:TSvc.doIt 7-7 "doIt()" qualified "TSvc.doIt" in TypeScript:b.ts:class:TSvc
+CALLS Python:a.py:class:Svc -> Python:a.py:function:retry exact 0.92 file/symbol
+CALLS Python:a.py:function:free -> Python:a.py:function:log_call exact 0.85 file/symbol
+CALLS Python:a.py:method:Svc.plain -> Python:a.py:function:log_call exact 0.85 file/symbol
+CALLS TypeScript:b.ts:class:TSvc -> TypeScript:b.ts:function:Entity exact 0.85 file/symbol
+CALLS TypeScript:b.ts:method:TSvc.doIt -> TypeScript:b.ts:function:Auth exact 0.85 file/symbol
+CALLS TypeScript:b.ts:method:TSvc.other -> TypeScript:b.ts:function:Log exact 0.85 file/symbol
+CONTAINS Python:a.py:class:Svc -> Python:a.py:method:Svc.flaky exact 1 file/symbol
+CONTAINS Python:a.py:class:Svc -> Python:a.py:method:Svc.plain exact 1 file/symbol
+CONTAINS Python:a.py:function:retry -> Python:a.py:function:deco exact 1 file/symbol
+CONTAINS TypeScript:b.ts:class:TSvc -> TypeScript:b.ts:method:TSvc.doIt exact 1 file/symbol
+CONTAINS TypeScript:b.ts:class:TSvc -> TypeScript:b.ts:method:TSvc.other exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Svc exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:deco exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:free exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:log_call exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:retry exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Svc.flaky exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Svc.plain exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:class:TSvc exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:Auth exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:Entity exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:Log exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:method:TSvc.doIt exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:method:TSvc.other exact 1 file/symbol
+records sha256 55bd40e1ec45358265f996ea82717f57f57d6919b18ebbaa8db7c5c3c3f19425

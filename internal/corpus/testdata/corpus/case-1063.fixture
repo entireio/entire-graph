@@ -1,0 +1,22 @@
+fixture-archive v1
+file "src/lib.rs" 61
+pub mod util;
+pub mod more;
+pub mod nested;
+pub mod selfgrp;
+
+file "src/more.rs" 18
+pub fn extra() {}
+
+file "src/nested.rs" 94
+use crate::{util::{parse, render}, more::extra};
+pub fn go3() { parse(); render(); extra(); }
+
+file "src/selfgrp.rs" 74
+use crate::util::{self, parse};
+pub fn go4() { parse(); util::render(); }
+
+file "src/util.rs" 37
+pub fn parse() {}
+pub fn render() {}
+

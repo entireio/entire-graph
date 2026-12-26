@@ -1,0 +1,18 @@
+fixture-archive v1
+file "lib/entry.dart" 70
+part 'runtime.dart';
+class Entry {
+  void start() {
+    boot();
+  }
+}
+
+file "lib/runtime.dart" 74
+part of 'entry.dart';
+void boot() {
+}
+class Runtime {
+  void go() {
+  }
+}
+

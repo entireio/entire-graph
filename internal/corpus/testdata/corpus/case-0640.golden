@@ -1,0 +1,55 @@
+stats files=8 parsed=8 symbols=15 relations=28 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/Box.java" Java
+file "src/CheckoutService.java" Java
+file "src/Money.java" Java
+file "src/Order.java" Java
+file "src/Payload.java" Java
+file "src/Rec.java" Java
+file "src/T.java" Java
+file "src/TypeDeclarations.java" Java
+external external:import:java.util.List import "java.util.List"
+symbol Java:src/Box.java:class:Box 2-5 "public class Box<T extends Money>"
+symbol Java:src/Box.java:field:Box.value 3-3 "value T" qualified "Box.value" in Java:src/Box.java:class:Box
+symbol Java:src/Box.java:method:Box.convert 4-4 "<Payload> Payload convert(Payload p)" qualified "Box.convert" in Java:src/Box.java:class:Box
+symbol Java:src/CheckoutService.java:class:CheckoutService 2-5 "@Audited(Money.class) public class CheckoutService"
+symbol Java:src/CheckoutService.java:method:CheckoutService.pay 4-4 "@Audited void pay()" qualified "CheckoutService.pay" in Java:src/CheckoutService.java:class:CheckoutService
+symbol Java:src/Money.java:class:Money 2-2 "public class Money"
+symbol Java:src/Order.java:class:Order 2-6 "public class Order"
+symbol Java:src/Order.java:field:Order.status 3-3 "status PaymentStatus" qualified "Order.status" in Java:src/Order.java:class:Order
+symbol Java:src/Order.java:field:Order.total 4-4 "total Money" qualified "Order.total" in Java:src/Order.java:class:Order
+symbol Java:src/Order.java:method:Order.done 5-5 "boolean done()" qualified "Order.done" in Java:src/Order.java:class:Order
+symbol Java:src/Payload.java:class:Payload 2-2 "public class Payload"
+symbol Java:src/Rec.java:class:Rec 3-3 "public record Rec(Money gateway, List<Order> items)"
+symbol Java:src/T.java:class:T 2-2 "public class T"
+symbol Java:src/TypeDeclarations.java:enum:PaymentStatus 2-2 "public enum PaymentStatus"
+symbol Java:src/TypeDeclarations.java:annotation:Audited 3-3 "@interface Audited"
+CONTAINS Java:src/Box.java:class:Box -> Java:src/Box.java:field:Box.value exact 1 file/symbol
+CONTAINS Java:src/Box.java:class:Box -> Java:src/Box.java:method:Box.convert exact 1 file/symbol
+CONTAINS Java:src/CheckoutService.java:class:CheckoutService -> Java:src/CheckoutService.java:method:CheckoutService.pay exact 1 file/symbol
+CONTAINS Java:src/Order.java:class:Order -> Java:src/Order.java:field:Order.status exact 1 file/symbol
+CONTAINS Java:src/Order.java:class:Order -> Java:src/Order.java:field:Order.total exact 1 file/symbol
+CONTAINS Java:src/Order.java:class:Order -> Java:src/Order.java:method:Order.done exact 1 file/symbol
+DEFINES file:src/Box.java -> Java:src/Box.java:class:Box exact 1 file/symbol
+DEFINES file:src/Box.java -> Java:src/Box.java:field:Box.value exact 1 file/symbol
+DEFINES file:src/Box.java -> Java:src/Box.java:method:Box.convert exact 1 file/symbol
+DEFINES file:src/CheckoutService.java -> Java:src/CheckoutService.java:class:CheckoutService exact 1 file/symbol
+DEFINES file:src/CheckoutService.java -> Java:src/CheckoutService.java:method:CheckoutService.pay exact 1 file/symbol
+DEFINES file:src/Money.java -> Java:src/Money.java:class:Money exact 1 file/symbol
+DEFINES file:src/Order.java -> Java:src/Order.java:class:Order exact 1 file/symbol
+DEFINES file:src/Order.java -> Java:src/Order.java:field:Order.status exact 1 file/symbol
+DEFINES file:src/Order.java -> Java:src/Order.java:field:Order.total exact 1 file/symbol
+DEFINES file:src/Order.java -> Java:src/Order.java:method:Order.done exact 1 file/symbol
+DEFINES file:src/Payload.java -> Java:src/Payload.java:class:Payload exact 1 file/symbol
+DEFINES file:src/Rec.java -> Java:src/Rec.java:class:Rec exact 1 file/symbol
+DEFINES file:src/T.java -> Java:src/T.java:class:T exact 1 file/symbol
+DEFINES file:src/TypeDeclarations.java -> Java:src/TypeDeclarations.java:annotation:Audited exact 1 file/symbol
+DEFINES file:src/TypeDeclarations.java -> Java:src/TypeDeclarations.java:enum:PaymentStatus exact 1 file/symbol
+IMPORTS file:src/Rec.java -> external:import:java.util.List name_only 0.8 external/external
+USES_TYPE Java:src/CheckoutService.java:class:CheckoutService -> Java:src/Money.java:class:Money import_resolved 0.85 module/symbol
+USES_TYPE Java:src/CheckoutService.java:class:CheckoutService -> Java:src/TypeDeclarations.java:annotation:Audited import_resolved 0.85 module/symbol
+USES_TYPE Java:src/CheckoutService.java:method:CheckoutService.pay -> Java:src/TypeDeclarations.java:annotation:Audited import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Order.java:class:Order -> Java:src/Money.java:class:Money import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Order.java:class:Order -> Java:src/TypeDeclarations.java:enum:PaymentStatus import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Rec.java:class:Rec -> Java:src/Order.java:class:Order import_resolved 0.85 module/symbol
+records sha256 a0bb098852fd11b52a33750df7e0ed9385e8522836c26552db540f5a1d94a781

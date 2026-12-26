@@ -1,0 +1,19 @@
+fixture-archive v1
+file "lazy.js" 89
+function f() {
+  const { go } = require('./x');
+  return go();
+}
+module.exports = { f };
+
+file "top.js" 91
+const { go } = require('./x');
+function ctl() {
+  return go();
+}
+module.exports = { ctl };
+
+file "x.js" 53
+function go() { return 1; }
+module.exports = { go };
+

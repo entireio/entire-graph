@@ -1,0 +1,20 @@
+fixture-archive v1
+file "svc.py" 51
+class Service:
+    def run(self):
+        return 1
+
+file "use.py" 160
+from svc import Service
+import svc
+
+def a():
+    return Service().run()
+
+def b():
+    return svc.Service().run()
+
+def c():
+    s = Service()
+    return s.run()
+

@@ -1,0 +1,52 @@
+stats files=4 parsed=4 symbols=14 relations=31 partial_failures=0 completeness=ok
+languages Go=semantic Java=semantic JavaScript=semantic
+file "Svc.java" Java
+file "app.js" JavaScript
+file "svc.go" Go
+file "svc.js" JavaScript
+symbol Java:Svc.java:class:ServiceJ 1-3 "class ServiceJ"
+symbol Java:Svc.java:method:ServiceJ.run 2-2 "void run()" qualified "ServiceJ.run" in Java:Svc.java:class:ServiceJ
+symbol Java:Svc.java:class:AppJ 4-7 "class AppJ"
+symbol Java:Svc.java:field:AppJ.SERVICE 5-5 "SERVICE ServiceJ" qualified "AppJ.SERVICE" in Java:Svc.java:class:AppJ
+symbol Java:Svc.java:method:AppJ.handler 6-6 "void handler()" qualified "AppJ.handler" in Java:Svc.java:class:AppJ
+symbol JavaScript:app.js:function:handler 3-5 "function handler()"
+symbol Go:svc.go:type:Service 2-2 "Service struct{}"
+symbol Go:svc.go:method:Service.Run 3-3 "func (s *Service) Run() int" qualified "Service.Run" in Go:svc.go:type:Service
+symbol Go:svc.go:variable:service 4-4 "service = &Service{}"
+symbol Go:svc.go:variable:svc2 5-5 "svc2 = NewService()"
+symbol Go:svc.go:function:NewService 6-6 "func NewService() *Service"
+symbol Go:svc.go:function:handler 7-7 "func handler() int"
+symbol JavaScript:svc.js:class:Service 1-3 "class Service"
+symbol JavaScript:svc.js:method:Service.run 2-2 "run()" qualified "Service.run" in JavaScript:svc.js:class:Service
+CALLS Go:svc.go:function:handler -> Go:svc.go:method:Service.Run type_inferred 0.77 file/symbol
+CALLS Java:Svc.java:method:AppJ.handler -> Java:Svc.java:method:ServiceJ.run type_inferred 0.8 file/symbol
+CALLS file:svc.go -> Go:svc.go:function:NewService exact 0.8 file/symbol
+CONSTRUCTS Java:Svc.java:field:AppJ.SERVICE -> Java:Svc.java:class:ServiceJ exact 0.92 file/symbol
+CONSTRUCTS file:app.js -> JavaScript:svc.js:class:Service import_resolved 0.8 module/symbol
+CONTAINS Go:svc.go:type:Service -> Go:svc.go:method:Service.Run exact 1 file/symbol
+CONTAINS Java:Svc.java:class:AppJ -> Java:Svc.java:field:AppJ.SERVICE exact 1 file/symbol
+CONTAINS Java:Svc.java:class:AppJ -> Java:Svc.java:method:AppJ.handler exact 1 file/symbol
+CONTAINS Java:Svc.java:class:ServiceJ -> Java:Svc.java:method:ServiceJ.run exact 1 file/symbol
+CONTAINS JavaScript:svc.js:class:Service -> JavaScript:svc.js:method:Service.run exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:class:AppJ exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:class:ServiceJ exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:field:AppJ.SERVICE exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:AppJ.handler exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:ServiceJ.run exact 1 file/symbol
+DEFINES file:app.js -> JavaScript:app.js:function:handler exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:function:NewService exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:function:handler exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:method:Service.Run exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:type:Service exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:variable:service exact 1 file/symbol
+DEFINES file:svc.go -> Go:svc.go:variable:svc2 exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:class:Service exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:method:Service.run exact 1 file/symbol
+IMPORTS file:app.js -> file:svc.js import_resolved 0.95 module/file
+READS_FIELD Java:Svc.java:method:AppJ.handler -> Java:Svc.java:field:AppJ.SERVICE exact 0.85 file/symbol
+RETURNS_TYPE Go:svc.go:function:NewService -> Go:svc.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:svc.go:function:NewService -> Go:svc.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:svc.go:method:Service.Run -> Go:svc.go:type:Service exact 0.85 file/symbol
+USES_TYPE Java:Svc.java:class:AppJ -> Java:Svc.java:class:ServiceJ exact 0.85 file/symbol
+USES_TYPE file:svc.go -> Go:svc.go:type:Service exact 0.9 file/symbol
+records sha256 e21d4d2811bfae5c8344f2b7ce8589cede2c3b634335f5543c060ec3a0dd6bdd

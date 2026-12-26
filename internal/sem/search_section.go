@@ -86,8 +86,11 @@ func NonProgramTextPath(path string) bool {
 // inverted once from the extension/filename tables so the lookup is O(1) per edge.
 var inventoryOnlyLanguages = func() map[string]bool {
 	names := make(map[string]bool, len(inventoryLanguageExtensions))
+	for _, language := range rustContentLanguages {
+		names[language] = true
+	}
 	for _, table := range []map[string]languageSpec{
-		inventoryLanguageExtensions, inventoryLanguageFilenames,
+		inventoryLanguageExtensions, inventoryLanguageFilenames, rustLanguageExtensions,
 	} {
 		for _, spec := range table {
 			if spec.inventoryOnly {
@@ -102,7 +105,24 @@ var inventoryOnlyLanguages = func() map[string]bool {
 // contributes file records but no semantic relations. A name-only "call" attributed to such
 // a file was matched lexically, never resolved.
 func InventoryOnlyLanguage(language string) bool {
-	return language != "" && inventoryOnlyLanguages[language]
+	if language == "" || !inventoryOnlyLanguages[language] {
+		return false
+	}
+	_, promoted := rustSemanticSupport[language]
+	return !((promoted || rustTemplateLanguage(language)) && RustEngineEnabled())
+}
+
+// InventoryOnlyLanguage uses the snapshot's coverage for languages whose
+// semantic support depends on the engine that produced it.
+func (h *SnapshotHeader) InventoryOnlyLanguage(language string) bool {
+	// Other inventory-tier formats such as Dockerfile still emit CONFIGURES
+	// edges, so their tier alone cannot identify a lexical mention.
+	if _, engineSpecific := rustSemanticSupport[language]; engineSpecific || rustTemplateLanguage(language) {
+		if tier := h.LanguageTiers[language]; tier != "" {
+			return tier == "inventory-only"
+		}
+	}
+	return InventoryOnlyLanguage(language)
 }
 
 // searchRelatedSignalPrefix carries WHY a related site is related in the result's signals, so
@@ -150,7 +170,7 @@ func searchDocsSectionClass(class searchFileClass) bool {
 // the gate is "the prior demoted this class" rather than a second, independently drifting
 // list of intent words.
 func searchDocsSectionPath(q searchQuery, filePath string) bool {
-	class := classifySearchFile(filePath)
+	class := searchFileClassForQuery(q, filePath)
 	if !searchDocsSectionClass(class) {
 		return false
 	}

@@ -7,7 +7,7 @@ pub(crate) fn declaration_text(signature: &str) -> std::borrow::Cow<'_, str> {
     if !signature.contains("/*") && !signature.contains("--") {
         return signature.into();
     }
-    String::from_utf8(scan(signature.as_bytes(), false))
+    String::from_utf8(scan(signature.as_bytes(), Mask::Comments))
         .expect("masking preserves UTF-8")
         .into()
 }
@@ -28,7 +28,7 @@ fn project_routine(block: &mut [u8]) {
     });
     static LANGUAGE: LazyLock<regex::bytes::Regex> =
         LazyLock::new(|| regex::bytes::Regex::new(r#"(?i)\blanguage\s+["']?(\w+)"#).unwrap());
-    let visible = scan(block, true);
+    let visible = scan(block, Mask::Literals);
     let Some(body) = BODY.captures(&visible) else {
         return;
     };
@@ -113,7 +113,12 @@ pub(crate) fn references(f: &File, mut visit: impl FnMut(Site)) -> Result<(), Di
         }
     }
     let mut parser = Parser::new(unsafe { tree_sitter_sql() });
-    let Some(tree) = parser.parse(&src) else {
+    // Parse the identifier-masked copy; names are read from src.
+    let mut masked = src.clone();
+    if !masked.is_ascii() {
+        crate::syntax::mask::identifiers(&mut masked, crate::syntax::mask::Names::Sql);
+    }
+    let Some(tree) = parser.parse(&masked) else {
         return Err(reference_timeout(&f.path));
     };
     let root = unsafe { ts_tree_root_node(tree.0) };

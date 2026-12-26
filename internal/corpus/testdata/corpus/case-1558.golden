@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:trait:Loggable 2-4 "trait Loggable"
+symbol PHP:a.php:method:Loggable.log 3-3 "public function log(string $m): void" qualified "Loggable.log" in PHP:a.php:trait:Loggable
+symbol PHP:a.php:class:Service 5-9 "class Service"
+symbol PHP:a.php:method:Service.run 7-7 "public function run(): void" qualified "Service.run" in PHP:a.php:class:Service
+symbol PHP:a.php:method:Service.own 8-8 "public function own(): void" qualified "Service.own" in PHP:a.php:class:Service
+symbol PHP:a.php:class:Other 10-12 "class Other"
+symbol PHP:a.php:method:Other.log 11-11 "public function log(string $m): void" qualified "Other.log" in PHP:a.php:class:Other
+CALLS PHP:a.php:method:Service.run -> PHP:a.php:method:Loggable.log type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:Service.run -> PHP:a.php:method:Service.own type_inferred 0.9 file/symbol
+CONTAINS PHP:a.php:class:Other -> PHP:a.php:method:Other.log exact 1 file/symbol
+CONTAINS PHP:a.php:class:Service -> PHP:a.php:method:Service.own exact 1 file/symbol
+CONTAINS PHP:a.php:class:Service -> PHP:a.php:method:Service.run exact 1 file/symbol
+CONTAINS PHP:a.php:trait:Loggable -> PHP:a.php:method:Loggable.log exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Other exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Service exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Loggable.log exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Other.log exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Service.own exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Service.run exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:Loggable exact 1 file/symbol
+INHERITS PHP:a.php:class:Service -> PHP:a.php:trait:Loggable exact 0.85 file/symbol
+records sha256 ea623a7d6bf3f6e58d70f5bd6e205af44e68fae926f922fedd695f9159c73278

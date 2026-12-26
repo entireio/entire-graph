@@ -1,0 +1,11 @@
+fixture-archive v1
+file "m.ml" 146
+module A = struct
+  let f () = ()
+end
+module B = struct
+  let g () = ()
+end
+class a = object method m1 = 1 end
+class b = object method m2 = 2 end
+

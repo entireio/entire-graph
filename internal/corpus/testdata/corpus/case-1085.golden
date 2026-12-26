@@ -1,0 +1,19 @@
+stats files=3 parsed=3 symbols=6 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "frontier_cache.py" Python
+file "graph-first-guard.py" Python
+file "other.py" Python
+symbol Python:frontier_cache.py:class:FrontierCache 1-4 "class FrontierCache"
+symbol Python:frontier_cache.py:method:FrontierCache.invalidate 3-4 "def invalidate(self, key)" qualified "FrontierCache.invalidate" in Python:frontier_cache.py:class:FrontierCache
+symbol Python:frontier_cache.py:function:how_much_pension 6-7 "def how_much_pension(the_value)"
+symbol Python:frontier_cache.py:function:working_order 9-10 "def working_order(does)"
+symbol Python:graph-first-guard.py:function:enforce_policy 1-3 "def enforce_policy(event)"
+symbol Python:other.py:function:unrelated_thing 1-2 "def unrelated_thing()"
+CONTAINS Python:frontier_cache.py:class:FrontierCache -> Python:frontier_cache.py:method:FrontierCache.invalidate exact 1 file/symbol
+DEFINES file:frontier_cache.py -> Python:frontier_cache.py:class:FrontierCache exact 1 file/symbol
+DEFINES file:frontier_cache.py -> Python:frontier_cache.py:function:how_much_pension exact 1 file/symbol
+DEFINES file:frontier_cache.py -> Python:frontier_cache.py:function:working_order exact 1 file/symbol
+DEFINES file:frontier_cache.py -> Python:frontier_cache.py:method:FrontierCache.invalidate exact 1 file/symbol
+DEFINES file:graph-first-guard.py -> Python:graph-first-guard.py:function:enforce_policy exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:function:unrelated_thing exact 1 file/symbol
+records sha256 dbbc9560c85b07801e0372c8a1bd5de192598d585e0e05f598777349e728a4c7

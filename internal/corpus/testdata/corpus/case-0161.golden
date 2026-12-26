@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "doc/modul.py" Python
+file "main.py" Python
+symbol Python:doc/modul.py:function:privet 1-2 "def privet()"
+symbol Python:doc/modul.py:function:vyzov 4-5 "def vyzov()"
+symbol Python:main.py:function:go 2-3 "def go()"
+CALLS Python:doc/modul.py:function:vyzov -> Python:doc/modul.py:function:privet exact 0.92 file/symbol
+CALLS Python:main.py:function:go -> Python:doc/modul.py:function:privet import_resolved 0.86 module/symbol
+DATA_FLOWS Python:doc/modul.py:function:privet -> Python:doc/modul.py:function:vyzov exact 0.75 file/symbol
+DATA_FLOWS Python:doc/modul.py:function:privet -> Python:main.py:function:go import_resolved 0.75 module/symbol
+DEFINES file:doc/modul.py -> Python:doc/modul.py:function:privet exact 1 file/symbol
+DEFINES file:doc/modul.py -> Python:doc/modul.py:function:vyzov exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+IMPORTS file:main.py -> file:doc/modul.py import_resolved 0.88 module/file
+records sha256 a743bd3c8b3a2301e20a39a84d4c870f59d02bd0c4394a171e1fb9987954dc42

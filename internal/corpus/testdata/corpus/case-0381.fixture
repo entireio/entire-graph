@@ -1,0 +1,23 @@
+fixture-archive v1
+file "app.py" 235
+from pkg import util
+from pkg.util import helper
+
+
+class Machine:
+    def method_qualified(self):
+        return util.helper(1)
+
+    def method_bare(self):
+        return helper(1)
+
+
+def function_qualified():
+    return util.helper(1)
+
+file "pkg/__init__.py" 0
+
+file "pkg/util.py" 32
+def helper(x):
+    return x + 1
+

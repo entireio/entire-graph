@@ -1,0 +1,18 @@
+fixture-archive v1
+file "p.sql" 292
+CREATE TABLE dbo.Staging (Id INT, BatchId INT);
+GO
+CREATE PROCEDURE [dbo].[usp_Load]
+    @BatchId INT
+AS
+BEGIN
+    INSERT INTO dbo.Target (Id) SELECT Id FROM dbo.Staging WHERE BatchId = @BatchId;
+END
+GO
+CREATE PROCEDURE dbo.usp_Run @x INT
+AS
+BEGIN
+    EXEC dbo.usp_Load @BatchId = @x;
+END
+GO
+

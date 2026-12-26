@@ -1,0 +1,9 @@
+fixture-archive v1
+file "s.sql" 273
+CREATE TABLE foo (
+  id INT PRIMARY KEY,
+  created_at TIMESTAMP NOT NULL DEFAULT current_timestamp(),
+  updated_at TIMESTAMP NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp()
+);
+CREATE TABLE after_table (id INT PRIMARY KEY, foo_id INT REFERENCES foo(id));
+

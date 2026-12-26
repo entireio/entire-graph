@@ -1,0 +1,14 @@
+fixture-archive v1
+file "c.py" 17
+# only a comment
+
+file "i.py" 10
+import os
+
+file "notes.xyz" 6
+hello
+
+file "pkg/__init__.py" 0
+
+file "pkg__init__.py" 0
+

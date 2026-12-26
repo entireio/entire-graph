@@ -1,0 +1,15 @@
+fixture-archive v1
+file "go.mod" 17
+module x
+go 1.21
+
+file "w.go" 93
+package x
+
+type Widget struct{ n int }
+
+func build() Widget {
+	w := Widget{n: 1}
+	return w
+}
+

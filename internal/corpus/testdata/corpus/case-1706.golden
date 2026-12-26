@@ -1,0 +1,40 @@
+stats files=9 parsed=9 symbols=7 relations=20 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "generated/g.ts" TypeScript
+file "src/app/bare.ts" TypeScript
+file "src/app/main.ts" TypeScript
+file "src/app/x.impl.ts" TypeScript
+file "src/core/index.ts" TypeScript
+file "src/utils/deep/d.ts" TypeScript
+file "src/utils/u.ts" TypeScript
+file "tsconfig.base.json" JSON
+file "tsconfig.json" JSON
+external external:import:react import "react"
+symbol TypeScript:generated/g.ts:function:genFn 1-1 "function genFn()"
+symbol TypeScript:src/app/bare.ts:function:baseOnly 1-1 "function baseOnly()"
+symbol TypeScript:src/app/main.ts:function:main 9-9 "function main()"
+symbol TypeScript:src/app/x.impl.ts:function:implFn 1-1 "function implFn()"
+symbol TypeScript:src/core/index.ts:function:coreFn 1-1 "function coreFn()"
+symbol TypeScript:src/utils/deep/d.ts:function:deepFn 1-1 "function deepFn()"
+symbol TypeScript:src/utils/u.ts:function:utilFn 1-1 "function utilFn()"
+CALLS TypeScript:src/app/main.ts:function:main -> TypeScript:generated/g.ts:function:genFn import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/main.ts:function:main -> TypeScript:src/app/bare.ts:function:baseOnly import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/main.ts:function:main -> TypeScript:src/app/x.impl.ts:function:implFn import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/main.ts:function:main -> TypeScript:src/core/index.ts:function:coreFn import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/main.ts:function:main -> TypeScript:src/utils/deep/d.ts:function:deepFn import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/main.ts:function:main -> TypeScript:src/utils/u.ts:function:utilFn import_resolved 0.86 module/symbol
+DEFINES file:generated/g.ts -> TypeScript:generated/g.ts:function:genFn exact 1 file/symbol
+DEFINES file:src/app/bare.ts -> TypeScript:src/app/bare.ts:function:baseOnly exact 1 file/symbol
+DEFINES file:src/app/main.ts -> TypeScript:src/app/main.ts:function:main exact 1 file/symbol
+DEFINES file:src/app/x.impl.ts -> TypeScript:src/app/x.impl.ts:function:implFn exact 1 file/symbol
+DEFINES file:src/core/index.ts -> TypeScript:src/core/index.ts:function:coreFn exact 1 file/symbol
+DEFINES file:src/utils/deep/d.ts -> TypeScript:src/utils/deep/d.ts:function:deepFn exact 1 file/symbol
+DEFINES file:src/utils/u.ts -> TypeScript:src/utils/u.ts:function:utilFn exact 1 file/symbol
+IMPORTS file:src/app/main.ts -> external:import:react name_only 0.8 external/external
+IMPORTS file:src/app/main.ts -> file:generated/g.ts import_resolved 0.9 module/file
+IMPORTS file:src/app/main.ts -> file:src/app/bare.ts import_resolved 0.88 module/file
+IMPORTS file:src/app/main.ts -> file:src/app/x.impl.ts import_resolved 0.9 module/file
+IMPORTS file:src/app/main.ts -> file:src/core/index.ts import_resolved 0.9 module/file
+IMPORTS file:src/app/main.ts -> file:src/utils/deep/d.ts import_resolved 0.9 module/file
+IMPORTS file:src/app/main.ts -> file:src/utils/u.ts import_resolved 0.9 module/file
+records sha256 507a45af2274d6098e197a6edae5ab86881380ae4b4bd721af37ab529928b0a6

@@ -1,0 +1,23 @@
+fixture-archive v1
+file "main.tf" 93
+variable "cidr" {}
+variable "rootonly" {}
+resource "aws_vpc" "v" {
+  cidr_block = var.cidr
+}
+
+file "modules/db/main.tf" 82
+variable "cidr" {}
+resource "aws_db" "d" {
+  x = var.cidr
+  y = aws_subnet.s.id
+}
+
+file "modules/net/main.tf" 124
+variable "cidr" {}
+variable "netonly" {}
+resource "aws_subnet" "s" {
+  cidr_block = var.cidr
+  tags = { n = var.netonly }
+}
+

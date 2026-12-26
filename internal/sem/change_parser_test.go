@@ -40,6 +40,8 @@ func TestChangeParseProtocol(t *testing.T) {
 	}
 }
 
+// A header Go sends as C moves to Objective-C when the companion's C grammar
+// rejects it and the Objective-C grammar reads an @ literal in it.
 func TestRustChangeParserObjectiveCHeader(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	ctx := context.Background()
@@ -48,8 +50,7 @@ func TestRustChangeParserObjectiveCHeader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.abort()
-	src := `static id value(void) { return @"ok"; }`
-	got, lang, status, err := p.parse(ctx, "sample.h", src)
+	got, lang, status, err := p.parse(ctx, "sample.h", `static id value(void) { return @"ok"; }`)
 	if err != nil || status.ParseError || lang != "Objective-C" || len(got) != 1 || got[0].Name != "value" {
 		t.Fatalf("got %v, %s, %+v, %v", got, lang, status, err)
 	}
@@ -143,7 +144,57 @@ func TestRustChangeParserVerilog(t *testing.T) {
 			t.Fatalf("got %q err=%v want %q", language, err, tc.want)
 		}
 	}
+	if _, language, status, err := p.parse(t.Context(), "broken.V", "module chip(input clk);"); err != nil || language != "Verilog" || !status.ParseError || status.Code != "E_PARSE_ERROR" {
+		t.Fatalf("incomplete module: language=%s status=%+v err=%v", language, status, err)
+	}
 	if err := p.finish(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRustChangeParserSharedExtensions(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	for _, tc := range []struct{ path, src, want string }{
+		{"foo.m", "function y = foo(x)\n  y = x;\nend\n", "MATLAB"},
+		{"ctrl.m", "@implementation Foo\n- (int)bar { return 1; }\n@end\n", "Objective-C"},
+		{"shader.fs", "#version 330\nvoid main() {}\n", "GLSL"},
+		{"forth.fs", ": square ( n -- n ) dup * ;\n", "Forth"},
+		{"a.fs", "module M\nlet f x = x + 1\n", "F#"},
+	} {
+		_, language, status, err := p.parse(t.Context(), tc.path, tc.src)
+		if err != nil || language != tc.want || status.ParseError {
+			t.Fatalf("%s: language=%q status=%+v err=%v want %q", tc.path, language, status, err, tc.want)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRustRefinedLanguageIsBoundToExtension(t *testing.T) {
+	for _, tc := range []struct {
+		path, requested, replied string
+		want                     bool
+	}{
+		{"a.go", "Go", "Go", true},
+		{"chip.V", "V", "Verilog", true},
+		{"a.pp", "Puppet", "Pascal", true},
+		{"foo.M", "Objective-C", "MATLAB", true},
+		{"a.fs", "F#", "GLSL", true},
+		{"a.fs", "F#", "Forth", true},
+		{"a.h", "Objective-C", "MATLAB", false},
+		{"a.fsx", "F#", "GLSL", false},
+		{"a.m", "Objective-C", "GLSL", false},
+		{"a.fs", "F#", "MATLAB", false},
+		{"a.go", "Go", "Rust", false},
+	} {
+		if got := rustRefinedLanguage(tc.path, tc.requested, tc.replied); got != tc.want {
+			t.Errorf("rustRefinedLanguage(%q, %q, %q) = %v, want %v", tc.path, tc.requested, tc.replied, got, tc.want)
+		}
 	}
 }

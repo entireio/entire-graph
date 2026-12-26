@@ -1,0 +1,17 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/a.py" 106
+from .exc import BadData, helper
+def run():
+    helper()
+    raise BadData()
+class Sub(BadData):
+    pass
+
+file "pkg/exc.py" 62
+class BadData(Exception):
+    pass
+def helper():
+    return 1
+

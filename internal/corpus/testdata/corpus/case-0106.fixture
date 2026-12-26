@@ -1,0 +1,23 @@
+fixture-archive v1
+file "a.go" 126
+package a
+
+// Frobnicate reticulates splines before upload.
+func Frobnicate() int { return 1 }
+
+func Other() int { return 2 }
+
+file "b.dart" 103
+/// Quuxifier marshals zebras overnight.
+class Quux {
+  void run() {}
+}
+class Plain {
+  void go() {}
+}
+
+file "c.java" 102
+/** Wibbler defragments penguins hourly. */
+class Wib { void run() {} }
+class Plain2 { void go() {} }
+

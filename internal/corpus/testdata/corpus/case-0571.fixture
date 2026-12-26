@@ -1,0 +1,32 @@
+fixture-archive v1
+file "liba/src/clock.cc" 148
+#include <chrono>
+struct Clock {
+    using duration = std::chrono::milliseconds;
+};
+struct W {
+    Clock::duration d;
+    Clock::duration get();
+};
+
+file "liba/src/helpers.cc" 100
+namespace stub {
+struct duration {
+    int v;
+};
+}
+namespace other {
+struct Conn {
+    int fd;
+};
+}
+
+file "liba/src/net.cc" 98
+namespace net {
+struct Conn {
+    int fd;
+};
+}
+net::Conn open_conn();
+void use_conn(net::Conn c);
+

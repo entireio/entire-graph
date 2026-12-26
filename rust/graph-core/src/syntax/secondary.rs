@@ -25,56 +25,11 @@ fn impl_type(n: Node, src: &[u8]) -> Option<&[u8]> {
     None
 }
 
-const TEST_ONLY: u32 = 8;
-const TEST_ENTRY: u32 = 16;
-
-pub(super) fn test_role(flags: u32) -> Option<TestRole> {
-    if flags & TEST_ENTRY != 0 {
-        Some(TestRole::Entry)
-    } else if flags & TEST_ONLY != 0 {
-        Some(TestRole::Helper)
-    } else {
-        None
-    }
-}
-
-// Rust outer attributes are siblings of the item they decorate. Read only
-// the contiguous attributes and comments directly before a declaration.
-// A nested declaration inherits the test-only scope, never the entry point.
-fn rust_test_flags(item: Node, previous: &[Node], src: &[u8], inherited: u32) -> u32 {
-    let mut flags = inherited & TEST_ONLY;
-    if !item.ty().ends_with(b"_item") || item.ty() == b"attribute_item" {
-        return flags;
-    }
-    for sibling in previous.iter().rev() {
-        match sibling.ty() {
-            b"line_comment" | b"block_comment" => continue,
-            b"attribute_item" => {
-                let attr: Vec<_> = sibling
-                    .text(src)
-                    .iter()
-                    .copied()
-                    .filter(|b| !b.is_ascii_whitespace())
-                    .collect();
-                match attr.as_slice() {
-                    b"#[test]" if item.ty() == b"function_item" => return TEST_ONLY | TEST_ENTRY,
-                    b"#[cfg(test)]" => flags |= TEST_ONLY,
-                    _ => {}
-                }
-            }
-            _ => break,
-        }
-    }
-    flags
-}
-
 pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
     let mut out = Declarations::default();
     let mut scopes = Vec::<Vec<u8>>::new();
-    let mut stack = vec![(root, 0, None::<usize>, false, false, false, 0)];
-    while let Some((n, depth, mut scope, mut callable, mut local, overload, test_flags)) =
-        stack.pop()
-    {
+    let mut stack = vec![(root, 0, None::<usize>, false, false, false)];
+    while let Some((n, depth, mut scope, mut callable, mut local, overload)) = stack.pop() {
         if depth >= LIMIT {
             out.exceeded = true;
             continue;
@@ -99,26 +54,17 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             b"struct_item" => Some(Kind::Struct),
             b"enum_item" => Some(Kind::Enum),
             b"trait_item" => Some(Kind::Trait),
-            // A typedef name can precede multiple fields or a function pointer.
-            // Emit each declarator instead of mistaking the type for the field.
-            b"field_declaration" if lang == Language::ObjectiveC => {
-                if let Some(owner) = scope {
-                    for d in c_family::declarators(n) {
-                        let name = d.first_name(src, LIMIT);
-                        if !name.is_empty() {
-                            let full = [scopes[owner].as_slice(), b".", name].concat();
-                            let id = out.emit(n, Kind::Field, None, &full, 0);
-                            out.rows[id].unqualified = name.len();
-                        }
-                    }
-                }
-                None
-            }
             b"field_declaration" if scope.is_some() => Some(Kind::Field),
             _ => None,
         };
         if let Some(mut kind) = kind {
+            let selector;
             let name = match n.ty() {
+                // An Objective-C method is named by its full selector.
+                b"method_definition" if lang == Language::ObjectiveC => {
+                    selector = objc::method_selector(n, src);
+                    &selector[..]
+                }
                 b"method_definition" => children
                     .iter()
                     .find(|c| c.ty() == b"identifier")
@@ -134,6 +80,17 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                     .rev()
                     .find(|c| c.ty() == b"type_identifier" || c.ty().ends_with(b"declarator"))
                     .map_or_else(|| n.name(src, LIMIT), |c| c.first_name(src, LIMIT)),
+                // An Objective-C class, implementation or protocol is named
+                // by its own identifier. A leading __attribute__((...)) is
+                // part of the node and must not lend its argument as a name.
+                b"class_interface" | b"class_implementation" | b"protocol_declaration"
+                    if lang == Language::ObjectiveC =>
+                {
+                    children
+                        .iter()
+                        .find(|c| c.ty() == b"identifier")
+                        .map_or(&b""[..], |c| trim(c.text(src)))
+                }
                 b"struct_specifier" | b"enum_specifier" if lang == Language::ObjectiveC => n
                     .field(b"name")
                     .map_or(&b""[..], |name| trim(name.text(src))),
@@ -141,7 +98,7 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             };
             if !name.is_empty() {
                 let is_fn = matches!(kind, Kind::Function | Kind::Method);
-                let flags = test_flags | if is_fn && local { LOCAL } else { 0 };
+                let flags = if is_fn && local { LOCAL } else { 0 };
                 if is_fn && scope.is_some() && !callable && lang != Language::Perl {
                     kind = Kind::Method
                 }
@@ -184,15 +141,30 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 callable = false;
             }
         }
-        let overload = n.ty() == b"decorated_definition" && overloaded(&children, src);
-        for (i, &child) in children.iter().enumerate().rev() {
-            let flags = if lang == Language::Rust {
-                rust_test_flags(child, &children[..i], src, test_flags)
-            } else {
-                0
-            };
-            stack.push((child, depth + 1, scope, callable, local, overload, flags));
+        // A semicolon package declaration governs subsequent siblings up
+        // to the next package or the end of this lexical block. A braced
+        // package only owns its own children and does not change siblings.
+        if lang == Language::Perl && children.iter().any(|c| c.ty() == b"package_statement") {
+            let begin = stack.len();
+            for child in children {
+                stack.push((child, depth + 1, scope, callable, local, false));
+                if child.ty() == b"package_statement" && child.text(src).ends_with(b";") {
+                    if let Some(name) = child.field(b"name") {
+                        scope = Some(scopes.len());
+                        scopes.push(name.text(src).to_vec());
+                    }
+                }
+            }
+            stack[begin..].reverse();
+            continue;
         }
+        let overload = n.ty() == b"decorated_definition" && overloaded(&children, src);
+        stack.extend(
+            children
+                .into_iter()
+                .rev()
+                .map(|child| (child, depth + 1, scope, callable, local, overload)),
+        );
     }
     out
 }

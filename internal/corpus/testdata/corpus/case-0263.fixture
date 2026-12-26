@@ -1,0 +1,18 @@
+fixture-archive v1
+file "svc/go.mod" 32
+module example.com/svc
+
+go 1.21
+
+file "svc/main.go" 69
+package main
+
+import "example.com/svc/pkg"
+
+func main() { pkg.Do() }
+
+file "svc/pkg/pkg.go" 26
+package pkg
+
+func Do() {}
+

@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:before_do 2-2 "CREATE TABLE before_do (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:after_do 7-7 "CREATE TABLE after_do (id INT PRIMARY KEY)"
+DEFINES file:s.sql -> SQL:s.sql:table:after_do exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:before_do exact 1 file/symbol
+records sha256 1a0c94b3616012323e8183562ea199ed98cc09e302f17a102e1ed0188dbd73ef

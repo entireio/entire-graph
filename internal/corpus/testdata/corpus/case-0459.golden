@@ -1,0 +1,14 @@
+stats files=6 parsed=6 symbols=1 relations=4 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "bin/control.sh" Bash
+file "bin/envroot.sh" Bash
+file "bin/inline.sh" Bash
+file "bin/suffix.sh" Bash
+file "lib/env.sh" Bash
+file "lib/greet.sh" Bash
+symbol Bash:lib/greet.sh:function:greet 1-1 "greet()"
+CALLS file:bin/control.sh -> Bash:lib/greet.sh:function:greet import_resolved 0.9 module/symbol
+CALLS file:bin/inline.sh -> Bash:lib/greet.sh:function:greet name_only 0.68 workspace/symbol
+DEFINES file:lib/greet.sh -> Bash:lib/greet.sh:function:greet exact 1 file/symbol
+IMPORTS file:bin/control.sh -> file:lib/greet.sh import_resolved 0.9 module/file
+records sha256 de4404c21f0abf70255bb3261f9e51782c1af64d74a7a16e4ae194abca7bace5

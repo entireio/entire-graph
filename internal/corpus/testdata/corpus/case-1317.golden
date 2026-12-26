@@ -1,0 +1,9 @@
+stats files=4 parsed=4 symbols=0 relations=1 partial_failures=0 completeness=degraded
+languages Python=semantic
+file "c.py" Python
+file "i.py" Python
+file "pkg/__init__.py" Python
+file "pkg__init__.py" Python
+external external:import:os import "os"
+IMPORTS file:i.py -> external:import:os name_only 0.8 external/external
+records sha256 84561942dbe1f08e6c1eb638e07676ef4651fd943f97accecaab746eaf807c0e

@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages C++=semantic
+file "shape.cpp" C++
+file "shape.hpp" C++
+symbol C++:shape.cpp:function:draw 2-2 "void Shape::draw()"
+symbol C++:shape.cpp:function:run 3-3 "int Shape::run()"
+symbol C++:shape.cpp:function:use 4-4 "int use(Shape* s)"
+symbol C++:shape.hpp:class:Shape 1-7 "class Shape"
+symbol C++:shape.hpp:method:Shape.area 3-3 "virtual double area() = 0" qualified "Shape.area" in C++:shape.hpp:class:Shape
+symbol C++:shape.hpp:method:Shape.draw#sig:02856b395485c02e 4-4 "virtual void draw()" qualified "Shape.draw" in C++:shape.hpp:class:Shape
+symbol C++:shape.hpp:method:Shape.run#sig:f379569fc88e5551 5-5 "int run()" qualified "Shape.run" in C++:shape.hpp:class:Shape
+symbol C++:shape.hpp:field:Shape.count 6-6 "count int" qualified "Shape.count" in C++:shape.hpp:class:Shape
+CALLS C++:shape.cpp:function:run -> C++:shape.cpp:function:draw exact 0.92 file/symbol
+CALLS C++:shape.cpp:function:use -> C++:shape.cpp:function:run type_inferred 0.83 file/symbol
+CALLS C++:shape.cpp:function:use -> C++:shape.hpp:method:Shape.area type_inferred 0.83 module/symbol
+CONTAINS C++:shape.hpp:class:Shape -> C++:shape.hpp:field:Shape.count exact 1 file/symbol
+CONTAINS C++:shape.hpp:class:Shape -> C++:shape.hpp:method:Shape.area exact 1 file/symbol
+CONTAINS C++:shape.hpp:class:Shape -> C++:shape.hpp:method:Shape.draw#sig:02856b395485c02e exact 1 file/symbol
+CONTAINS C++:shape.hpp:class:Shape -> C++:shape.hpp:method:Shape.run#sig:f379569fc88e5551 exact 1 file/symbol
+DEFINES file:shape.cpp -> C++:shape.cpp:function:draw exact 1 file/symbol
+DEFINES file:shape.cpp -> C++:shape.cpp:function:run exact 1 file/symbol
+DEFINES file:shape.cpp -> C++:shape.cpp:function:use exact 1 file/symbol
+DEFINES file:shape.hpp -> C++:shape.hpp:class:Shape exact 1 file/symbol
+DEFINES file:shape.hpp -> C++:shape.hpp:field:Shape.count exact 1 file/symbol
+DEFINES file:shape.hpp -> C++:shape.hpp:method:Shape.area exact 1 file/symbol
+DEFINES file:shape.hpp -> C++:shape.hpp:method:Shape.draw#sig:02856b395485c02e exact 1 file/symbol
+DEFINES file:shape.hpp -> C++:shape.hpp:method:Shape.run#sig:f379569fc88e5551 exact 1 file/symbol
+IMPORTS file:shape.cpp -> file:shape.hpp import_resolved 0.95 module/file
+PARAM_TYPE C++:shape.cpp:function:use -> C++:shape.hpp:class:Shape name_only 0.75 module/symbol
+USES_TYPE C++:shape.cpp:function:draw -> C++:shape.hpp:class:Shape name_only 0.75 module/symbol
+USES_TYPE C++:shape.cpp:function:run -> C++:shape.hpp:class:Shape name_only 0.75 module/symbol
+USES_TYPE C++:shape.cpp:function:use -> C++:shape.hpp:class:Shape name_only 0.75 module/symbol
+records sha256 ee8796f403b9d011f75aeebcf044501743f42b374eee7f71d5cf651b8f296905

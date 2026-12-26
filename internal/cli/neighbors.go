@@ -56,7 +56,14 @@ type neighborEndpoint struct {
 	EndLine  int    `json:"end_line,omitempty"`
 	Language string `json:"language,omitempty"`
 	External bool   `json:"external,omitempty"`
-	TestRole string `json:"test_role,omitempty"`
+	// Test marks test code: a conventional test path, or a symbol a test-scope
+	// TESTS relation marks (a Rust #[cfg(test)] module). Callers that are tests
+	// are listed apart from production callers and dropped by --exclude-tests.
+	Test bool `json:"test,omitempty"`
+	// TestSupport marks test code that is not itself a test, such as a helper
+	// in a Rust #[cfg(test)] module: listed with the tests, never recommended
+	// as one to run.
+	TestSupport bool `json:"test_support,omitempty"`
 }
 
 type neighborEdge struct {
@@ -93,6 +100,10 @@ type neighborFocus struct {
 	Incoming []neighborEdge   `json:"incoming"`
 	Outgoing []neighborEdge   `json:"outgoing"`
 	Paths    []neighborPath   `json:"paths,omitempty"`
+	// IncomingTotal and OutgoingTotal count every matching edge when --limit
+	// cut the list above it; absent when the list is whole.
+	IncomingTotal int `json:"incoming_total,omitempty"`
+	OutgoingTotal int `json:"outgoing_total,omitempty"`
 }
 
 type neighborResponse struct {
@@ -127,14 +138,19 @@ type neighborResponse struct {
 	FuzzyMatchKind string `json:"fuzzy_match_kind,omitempty"`
 	// MatchBodies carries source for the first few matched definitions, so an ambiguous or fuzzy
 	// answer removes the follow-up read instead of prescribing one.
-	MatchBodies            []symbolMatchBody      `json:"match_bodies,omitempty"`
-	FocusMatchesTruncated  bool                   `json:"focus_matches_truncated"`
-	DisambiguationRequired bool                   `json:"disambiguation_required"`
-	Matches                []neighborFocus        `json:"matches"`
-	Warnings               []sem.ProviderWarning  `json:"warnings,omitempty"`
-	PartialFailures        []sem.PartialFailure   `json:"partial_failures"`
-	Stats                  sem.ProviderStats      `json:"stats"`
-	Completeness           sem.CompletenessReport `json:"completeness"`
+	MatchBodies            []symbolMatchBody     `json:"match_bodies,omitempty"`
+	FocusMatchesTruncated  bool                  `json:"focus_matches_truncated"`
+	DisambiguationRequired bool                  `json:"disambiguation_required"`
+	Matches                []neighborFocus       `json:"matches"`
+	Warnings               []sem.ProviderWarning `json:"warnings,omitempty"`
+	PartialFailures        []sem.PartialFailure  `json:"partial_failures"`
+	Stats                  sem.ProviderStats     `json:"stats"`
+	// SkippedMentions names skipped files that contain the asked-for name
+	// when no symbol matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
+	SkippedMentionsTotal int                    `json:"skipped_mentions_total,omitempty"`
+	Completeness         sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	// The full lists stay untouched; this says which of them can matter here.
 	CompletenessScope completenessScope `json:"completeness_scope"`
@@ -148,6 +164,8 @@ type neighborResponse struct {
 	// verification path a reader should follow instead of trusting the edges above as
 	// complete. Empty whenever EvidenceState is not requires_verification.
 	EvidenceNote string `json:"evidence_note,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 
 	// endpointTruncated distinguishes a bounded neighbor list from the JSON-only
 	// explicit path expansion. Agent output can express the full Cartesian path
@@ -168,7 +186,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
 	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
@@ -186,7 +204,8 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
+	rewrites := &quotedRewrites{}
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -195,6 +214,10 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// reader as fuzzy and ambiguous bodies. It runs after the graph query and is
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
+	if len(response.Matches) == 0 {
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+	}
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
@@ -202,18 +225,32 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	response.IndexLatencyMS = indexLatency.Milliseconds()
 	response.QueryLatencyMS = queryLatency.Milliseconds()
 	response.TotalLatencyMS = time.Since(totalStarted).Milliseconds()
+	// The rewrite warning is decided against the answer as rendered: only a
+	// file whose rewritten lines it shows is named.
 	switch flags.Format {
 	case "json":
+		response.NextSteps = neighborNextSteps(response, flags)
+		response.Warnings = rewrites.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(response)
+		err = encoder.Encode(response)
 	case "agent":
-		return writeAgentNeighborsBounded(opts.Stdout, response, flags.MaxContextBytes)
+		response.Warnings = rewrites.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeAgentNeighborsBounded(out, response, flags.MaxContextBytes)
+		}), false)
+		err = writeAgentNeighborsBounded(opts.Stdout, response, flags.MaxContextBytes)
 	case "text":
-		return writeAgentNeighbors(opts.Stdout, response)
+		response.Warnings = rewrites.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeAgentNeighbors(out, response)
+		}), false)
+		err = writeAgentNeighbors(opts.Stdout, response)
 	default:
 		return fmt.Errorf("neighbors --format must be json, text, or agent, got %q", flags.Format)
 	}
+	if err != nil {
+		return err
+	}
+	return symbolLookupOutcome("neighbors", response.Query, response.FocusMatchesTotal, response.FuzzyMatch)
 }
 
 func parseNeighborFlags(args []string) (neighborFlags, error) {
@@ -367,6 +404,7 @@ func buildNeighborResponseFromReader(
 	for _, external := range snapshot.Externals {
 		endpoints[external.ID] = endpointForExternal(external)
 	}
+	markTestScopedEndpoints(endpoints, snapshot.Relations)
 	ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, snapshot.Header.RepoRoot, snapshotFilePaths(snapshot))
 	// FIX B: an exact miss degrades to the fuzzy ladder rather than returning nothing. See
 	// resolveFocusSymbolsOrFuzzy for the measured cost of the empty answer.
@@ -487,10 +525,12 @@ func buildNeighborResponseFromReader(
 		if incomingTotals[focus.ID] > len(entry.Incoming) {
 			response.Truncated = true
 			response.endpointTruncated = true
+			entry.IncomingTotal = incomingTotals[focus.ID]
 		}
 		if outgoingTotals[focus.ID] > len(entry.Outgoing) {
 			response.Truncated = true
 			response.endpointTruncated = true
+			entry.OutgoingTotal = outgoingTotals[focus.ID]
 		}
 		if flags.Depth == 2 && flags.Direction == "both" {
 		paths:
@@ -516,7 +556,7 @@ func buildNeighborResponseFromReader(
 		response.Warnings = withValueReferenceDisclosure(response.Warnings, endpointForSymbol(focuses[0]))
 		response.Warnings = withInventoryMentionDisclosure(response.Warnings, snapshot, endpointForSymbol(focuses[0]), readSource)
 	}
-	finalizeNeighborEvidence(&response, focuses)
+	finalizeNeighborEvidence(&response, focuses, &snapshot.Header)
 	return response
 }
 
@@ -525,19 +565,22 @@ func buildNeighborResponseFromReader(
 // language the graph only inventories. It runs once, on the finished response, for the same
 // reason impact's twin does (see impact.go's "EVIDENCE STATE" note): text and JSON must never
 // disagree about how much this answer can be trusted.
-func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRecord) {
+func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRecord, header *sem.SnapshotHeader) {
 	states := make([]sem.EvidenceState, 0, len(response.Matches)*2)
-	for _, match := range response.Matches {
-		for _, edge := range match.Incoming {
-			states = append(states, edge.EvidenceState)
-		}
-		for _, edge := range match.Outgoing {
-			states = append(states, edge.EvidenceState)
+	flagged := flaggedSourceFiles(header.PartialFailures)
+	for m := range response.Matches {
+		match := &response.Matches[m]
+		for _, edges := range [][]neighborEdge{match.Incoming, match.Outgoing} {
+			for i := range edges {
+				edges[i].EvidenceState = capEdgeEvidence(edges[i].EvidenceState, flagged, match.Symbol.FilePath, edges[i].Endpoint.FilePath)
+				states = append(states, edges[i].EvidenceState)
+			}
 		}
 	}
 	worst := sem.WorstEvidenceState(states...)
+	worst = sem.WorstEvidenceState(worst, completenessEvidenceCap(response.CompletenessScope))
 	for _, focus := range focuses {
-		worst = sem.WorstEvidenceState(worst, sem.LanguageEvidenceState(focus.Language))
+		worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(focus.Language))
 	}
 	response.EvidenceState = worst
 	if worst == sem.EvidenceRequiresVerification {
@@ -547,7 +590,17 @@ func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRe
 				name = display
 			}
 		}
-		response.EvidenceNote = sem.EvidenceVerificationNote(name)
+		var flaggedAt []string
+		for _, match := range response.Matches {
+			for _, edges := range [][]neighborEdge{match.Incoming, match.Outgoing} {
+				for _, edge := range edges {
+					if edge.EvidenceState == sem.EvidenceRequiresVerification {
+						flaggedAt = append(flaggedAt, endpointLocation(edge.Endpoint, edge.CallSite))
+					}
+				}
+			}
+		}
+		response.EvidenceNote = verificationNote(name, response.CompletenessScope, flaggedAt)
 	}
 }
 
@@ -555,15 +608,46 @@ func endpointForSymbol(symbol sem.SymbolRecord) neighborEndpoint {
 	return neighborEndpoint{
 		ID: symbol.ID, Name: symbol.Name, QualifiedName: symbol.QualifiedName,
 		Kind: symbol.Kind, FilePath: symbol.FilePath, StartLine: symbol.StartLine,
-		EndLine: symbol.EndLine, Language: symbol.Language, TestRole: symbol.TestRole,
+		EndLine: symbol.EndLine, Language: symbol.Language, Test: isConventionalTestPath(symbol.FilePath),
 	}
 }
 
 func endpointForFile(file sem.FileRecord) neighborEndpoint {
 	return neighborEndpoint{
 		ID: file.ID, Name: filepath.Base(file.Path), Kind: "file", FilePath: file.Path,
-		Language: file.Language,
+		Language: file.Language, Test: isConventionalTestPath(file.Path),
 	}
+}
+
+// markTestScopedEndpoints flags symbols that are test code by scope, which a
+// path check cannot see, and which of them are test support rather than tests.
+// See sem.TestScopedSymbolIDs.
+func markTestScopedEndpoints(endpoints map[string]neighborEndpoint, relations []sem.RelationRecord) {
+	for id, test := range sem.TestScopedSymbolIDs(relations) {
+		if endpoint, ok := endpoints[id]; ok {
+			endpoint.Test = true
+			endpoint.TestSupport = !test
+			endpoints[id] = endpoint
+		}
+	}
+}
+
+// endpointIsTest is the one test classifier for relation answers.
+func endpointIsTest(endpoint neighborEndpoint) bool {
+	return endpoint.Test || isConventionalTestPath(endpoint.FilePath)
+}
+
+// splitTestEdges separates test callers from production callers, keeping order.
+func splitTestEdges(edges []neighborEdge) (production, tests []neighborEdge) {
+	production = make([]neighborEdge, 0, len(edges))
+	for _, edge := range edges {
+		if endpointIsTest(edge.Endpoint) {
+			tests = append(tests, edge)
+		} else {
+			production = append(production, edge)
+		}
+	}
+	return production, tests
 }
 
 // focusQueryLanguage is the language a relation answer is about: the language of
@@ -638,15 +722,11 @@ func isCallRelation(relationType string) bool {
 // symbolRef, so the path spellings a caller might type have to normalize identically for all
 // three rather than only for the verb that grew the fix.
 
-func (endpoint neighborEndpoint) testOnly() bool {
-	return endpoint.TestRole != "" || isConventionalTestPath(endpoint.FilePath)
-}
-
 func neighborEndpointAllowed(endpoint neighborEndpoint, flags neighborFlags) bool {
 	if flags.InternalOnly && endpoint.External {
 		return false
 	}
-	return !flags.ExcludeTests || !endpoint.testOnly()
+	return !flags.ExcludeTests || !endpointIsTest(endpoint)
 }
 
 func isConventionalTestPath(path string) bool {
@@ -753,7 +833,7 @@ func neighborEndpointTier(endpoint neighborEndpoint) int {
 	if endpoint.External {
 		return 2
 	}
-	if endpoint.testOnly() {
+	if endpointIsTest(endpoint) {
 		return 1
 	}
 	return 0
@@ -808,6 +888,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 	writeAgentNeighborCompleteness(out, response)
 	if len(response.Matches) == 0 {
 		writeNoFocusMatch(out, response.Query, response.File, response.Line)
+		writeSkippedMentions(out, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		return nil
 	}
 	if response.EvidenceState == sem.EvidenceRequiresVerification && response.EvidenceNote != "" {
@@ -848,7 +929,11 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		// result: "Callees: none" for a --direction in query is a false
 		// statement about the graph, and the reader has no way to tell.
 		if neighborDirectionQueried(response.Direction, "in") {
-			writeNeighborEdgeList(out, "Callers", match.Incoming, budget)
+			production, tests := splitTestEdges(match.Incoming)
+			writeNeighborEdgeList(out, "Callers", production, budget)
+			if len(tests) > 0 {
+				writeNeighborEdgeList(out, "Test callers", tests, budget)
+			}
 			if note := valueReferenceNote(response.Warnings, match.Symbol.Name); note != "" {
 				fmt.Fprintln(out, note)
 			}
@@ -868,7 +953,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		}
 	}
 	if response.endpointTruncated {
-		fmt.Fprintln(out, "Neighbor lists truncated; increase --limit for more callers or callees.")
+		fmt.Fprintf(out, "Neighbor lists truncated (%s); increase --limit for more callers or callees.\n", neighborTruncationCounts(response))
 	}
 	return nil
 }
@@ -915,6 +1000,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 			fmt.Sprintf("No symbols matched %q; check the name with `search`.\n", response.Query),
 			fmt.Sprintf("No match: %s\n", response.Query),
 		)
+		var mentions strings.Builder
+		writeSkippedMentions(&mentions, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
+		appendVariant(mentions.String())
 	} else if response.DisambiguationRequired {
 		appendVariant(
 			fmt.Sprintf("Ambiguous %q: %d definitions; rerun with the selector shown.\n", response.Query, response.FocusMatchesTotal),
@@ -959,7 +1047,8 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		}
 	}
 	if response.endpointTruncated {
-		appendVariant("!neighbor-list-truncated; raise --limit\n", "!neighbors-truncated\n")
+		appendVariant("!neighbor-list-truncated ("+neighborTruncationCounts(response)+"); raise --limit\n",
+			"!neighbor-list-truncated; raise --limit\n", "!neighbors-truncated\n")
 	}
 	cacheState := indexCacheState(response.IndexCacheHit)
 	latency := renderLatencyRung("I:%s/%d Q:%d T:%d\n", cacheState, response.IndexLatencyMS, response.QueryLatencyMS, response.TotalLatencyMS)
@@ -985,7 +1074,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		if note := inventoryMentionNote(response.Warnings); note != "" && neighborDirectionQueried(response.Direction, "in") {
 			appendVariant(note+"\n", "!unparsed-mentions\n")
 		}
-		for _, edge := range match.Incoming {
+		// Production callers first, as in the full form's "Test callers" split.
+		production, tests := splitTestEdges(match.Incoming)
+		for _, edge := range append(production, tests...) {
 			appendVariant(compactNeighborEdge("<", edge))
 		}
 		for _, edge := range match.Outgoing {
@@ -1017,6 +1108,10 @@ func compactNeighborEdge(direction string, edge neighborEdge) string {
 	// human/test check earns a visible flag, even at this tightest byte budget.
 	if edge.EvidenceState == sem.EvidenceRequiresVerification {
 		annotation += " [requires_verification]"
+	}
+	// There is no "Test callers" header here, so each test caller is marked.
+	if direction == "<" && endpointIsTest(edge.Endpoint) {
+		annotation += " [test]"
 	}
 	// The call site is the location a reader needs; the definition line is
 	// still reported so the caller can be found as a symbol.
@@ -1091,8 +1186,7 @@ func writeNeighborEdgeList(out io.Writer, label string, edges []neighborEdge, bu
 			annotations = append(annotations, edge.Relation)
 		}
 		if edge.CallSite != nil && edge.CallSite.AdditionalSites > 0 {
-			annotations = append(annotations,
-				fmt.Sprintf("+%d more call site%s", edge.CallSite.AdditionalSites, pluralSuffix(edge.CallSite.AdditionalSites)))
+			annotations = append(annotations, additionalSitesLabel(edge.CallSite))
 		}
 		if edge.Resolution != "" {
 			annotations = append(annotations, edge.Resolution)
@@ -1175,4 +1269,20 @@ func endpointDisplayName(endpoint neighborEndpoint) string {
 		return endpoint.QualifiedName
 	}
 	return endpoint.Name
+}
+
+// neighborTruncationCounts says how many of each truncated list are shown:
+// "showing 5 of 12 callers of Foo, 5 of 9 callees of Foo".
+func neighborTruncationCounts(response neighborResponse) string {
+	var parts []string
+	for _, match := range response.Matches {
+		name := endpointDisplayName(match.Symbol)
+		if match.IncomingTotal > len(match.Incoming) {
+			parts = append(parts, fmt.Sprintf("%d of %d callers of %s", len(match.Incoming), match.IncomingTotal, name))
+		}
+		if match.OutgoingTotal > len(match.Outgoing) {
+			parts = append(parts, fmt.Sprintf("%d of %d callees of %s", len(match.Outgoing), match.OutgoingTotal, name))
+		}
+	}
+	return "showing " + strings.Join(parts, ", ")
 }

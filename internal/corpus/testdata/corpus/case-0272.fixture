@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Main.java" 306
+import pkg.Status;
+public class Main {
+    public void valid() { pkg.Status.OK.log(); }
+    public void imported() { Status.OK.log(); }
+    public void viaLocal() { Status s = Status.ERR; s.log(); }
+    public void badConst() { pkg.Status.NOPE.log(); }
+    public void badPkg() { nope.Status.OK.log(); }
+}
+
+file "other/Level.java" 75
+package other;
+public enum Level {
+    OK, ERR;
+    public void log() {}
+}
+
+file "pkg/Status.java" 74
+package pkg;
+public enum Status {
+    OK, ERR;
+    public void log() {}
+}
+

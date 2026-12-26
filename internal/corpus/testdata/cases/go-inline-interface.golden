@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=8 relations=10 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "a.go" Go
+file "go.mod" Go Module
+symbol Go:a.go:type:Named 3-5 "Named interface { Close() int }"
+symbol Go:a.go:method:Named.Close 4-4 "Close() int" qualified "Named.Close" in Go:a.go:type:Named
+symbol Go:a.go:type:Inline 7-9 "Inline struct { r interface{ Read() int } }"
+symbol Go:a.go:field:Inline.r 8-8 "r interface{ Read() int }" qualified "Inline.r" in Go:a.go:type:Inline
+symbol Go:a.go:function:take 11-11 "func take(r interface{ Close() int }) int"
+symbol Go:a.go:function:Read 13-13 "func Read() int"
+symbol Go:a.go:function:Close 14-14 "func Close() int"
+symbol Go Module:go.mod:module:example.com/w 1-1 "module example.com/w"
+CONTAINS Go:a.go:type:Inline -> Go:a.go:field:Inline.r exact 1 file/symbol
+CONTAINS Go:a.go:type:Named -> Go:a.go:method:Named.Close exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:field:Inline.r exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:Close exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:Read exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:take exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:method:Named.Close exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:Inline exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:Named exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/w exact 1 file/symbol
+records sha256 31ed79d8788b284fb2b2cd3d9e93e0371683cbbe642498a9a51949a498bc9c34

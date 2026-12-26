@@ -95,7 +95,7 @@ func runContext(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	started := time.Now()
 	storeOptions := sem.ProviderSnapshotOptions{
 		NoNetwork:    true,

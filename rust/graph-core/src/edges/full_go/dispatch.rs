@@ -8,10 +8,16 @@ impl<'a> Index<'a> {
         inv: &'a Inventory,
         masks: &HashMap<String, Vec<(usize, usize)>>,
         emit: &mut dyn FnMut(Relation),
+        site_sink: Option<&scip::Sink<'_>>,
     ) {
         let mut types = HashMap::new();
         let mut ordered = vec![];
-        if !self.names.values().flatten().any(|m| m.kind == "method") {
+        if !self
+            .names
+            .values()
+            .flatten()
+            .any(|m| matches!(m.kind.as_str(), "method" | "type"))
+        {
             return;
         }
         let files: Vec<_> = inv
@@ -29,7 +35,20 @@ impl<'a> Index<'a> {
                     scope.spawn(move || {
                         let mut part = Dispatch::default();
                         for f in group {
-                            part.scan(f, masks.get(&f.path).map_or(&[], Vec::as_slice))
+                            let spans = masks.get(&f.path).map_or(&[][..], Vec::as_slice);
+                            if let Some(state) = &f.resolution {
+                                let mut slot = state.dispatch.lock().unwrap();
+                                if let Some(saved) = slot.take() {
+                                    part.merge(saved);
+                                } else {
+                                    let mut local = Dispatch::default();
+                                    local.scan(f, spans);
+                                    *slot = Some(local.clone());
+                                    part.merge(local);
+                                }
+                            } else {
+                                part.scan(f, spans);
+                            }
                         }
                         part
                     })
@@ -44,7 +63,7 @@ impl<'a> Index<'a> {
                 let Some(plan) = self.dispatch.plans.get_mut(&s.id) else {
                     continue;
                 };
-                for (site, _, detail, flat) in &mut plan.sites {
+                for (site, _, detail, selector) in &mut plan.sites {
                     // Package globals may be declared in a different file.
                     if let Some((base, member)) = site.root.split_once('.').filter(|(base, _)| {
                         site.factory
@@ -70,12 +89,49 @@ impl<'a> Index<'a> {
                             self.dispatch.packages[&f.path].clone(),
                             site.root.clone(),
                         ));
-                    if *flat && !package_global {
+                    if selector.flat && !package_global {
                         plan.flat.insert(detail.clone());
                     }
                 }
             }
             for s in f.symbols.iter().filter(|s| is_type(s) && !s.local) {
+                let entries = self
+                    .dispatch
+                    .embedded
+                    .get(&s.id)
+                    .or_else(|| self.dispatch.generic_bases.get(&s.id))
+                    .or_else(|| self.dispatch.interface_bases.get(&s.id));
+                for entry in entries.into_iter().flatten() {
+                    let name = entry.trim_start_matches('*');
+                    let Some(base) = self.lookup(&f.path, name, false) else {
+                        continue;
+                    };
+                    if base.id == s.id
+                        || self.dispatch.interface_bases.contains_key(&s.id)
+                            && !self.dispatch.interface_bases.contains_key(&base.id)
+                    {
+                        continue;
+                    }
+                    for kind in ["EXTENDS", "INHERITS"] {
+                        let mut r = resolved_call(
+                            s,
+                            base,
+                            0.9,
+                            "Go embedded type",
+                            scope(s, base),
+                            "exact",
+                        );
+                        r.kind = kind.into();
+                        if let Some(sink) = site_sink {
+                            scip::declared_type(f, s, base, &r, sink, |alias| {
+                                alias == name.rsplit_once('.').map(|(module, _)| module)
+                            });
+                        }
+                        r.evidence
+                            .push(Evidence::symbol("type_declaration", s, name));
+                        emit(r);
+                    }
+                }
                 types.insert(s.id.as_str(), s);
                 ordered.push(s);
             }
@@ -157,7 +213,7 @@ impl<'a> Index<'a> {
             && self.dispatch.packages.get(a) == self.dispatch.packages.get(b)
     }
 
-    fn lookup(&self, file: &str, qualified: &str, factory: bool) -> Option<&'a Symbol> {
+    pub(super) fn lookup(&self, file: &str, qualified: &str, factory: bool) -> Option<&'a Symbol> {
         let qualified = qualified
             .split_once('[')
             .map_or(qualified, |(name, _)| name.trim());
@@ -330,13 +386,17 @@ impl<'a> Index<'a> {
         }
         None
     }
-    pub(super) fn dispatch_hits(&self, from: &Symbol) -> Vec<Hit<'a>> {
+    pub(super) fn dispatch_hits(
+        &self,
+        from: &Symbol,
+        mut positions: Option<&mut Vec<Option<std::num::NonZeroU32>>>,
+    ) -> Vec<Hit<'a>> {
         let Some(plan) = self.dispatch.plans.get(&from.id) else {
             return vec![];
         };
         plan.sites
             .iter()
-            .filter_map(|(site, method, detail, _)| {
+            .filter_map(|(site, method, detail, selector)| {
                 let (to, factory) = self.receiver_target(from, site, method)?;
                 let (confidence, reason) =
                     if !factory && site.steps.is_empty() && site.stored_at == 1 {
@@ -344,7 +404,13 @@ impl<'a> Index<'a> {
                     } else {
                         (0.77, "method call resolved via Go receiver type")
                     };
-                (from.id != to.id).then(|| Hit {
+                if from.id == to.id {
+                    return None;
+                }
+                if let Some(positions) = &mut positions {
+                    positions.push(selector.offset);
+                }
+                Some(Hit {
                     to,
                     confidence,
                     reason,

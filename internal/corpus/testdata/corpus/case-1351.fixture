@@ -1,0 +1,109 @@
+fixture-archive v1
+file "Cargo.toml" 99
+[package]
+name = "shop"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+sqlx = "0.7"
+tokio = "1"
+
+file "src/app/inner.rs" 29
+pub fn helper() -> u32 { 1 }
+
+file "src/app/mod.rs" 77
+mod inner;
+pub use inner::helper;
+pub fn create_project(x: u32) -> u32 { x }
+
+file "src/db.rs" 161
+pub async fn load(pool: u32, v: Vec<u32>) {
+    let q = sqlx::query("select 1").bind(1);
+    let w = v.clone();
+    let o: Option<u32> = None;
+    o.unwrap();
+}
+
+file "src/jobs.rs" 36
+pub fn enqueue(a: u32) -> u32 { a }
+
+file "src/lib.rs" 117
+pub mod jobs;
+pub mod other;
+pub mod app;
+pub mod money;
+pub mod worker;
+pub mod provider;
+pub mod db;
+pub mod wrap;
+
+file "src/money.rs" 163
+pub fn round_cents(x: f64) -> f64 { x }
+pub fn format_money(x: f64) -> String { String::new() }
+pub fn verify_webhook_signature(b: &str, s: &str) -> bool { true }
+
+file "src/other.rs" 311
+pub fn enqueue(a: u32) -> u32 { a + 1 }
+pub fn query(s: &str) -> u32 { 0 }
+pub fn bind(x: u32) -> u32 { x }
+pub fn clone(x: u32) -> u32 { x }
+pub fn unwrap(x: u32) -> u32 { x }
+pub fn create_project(x: u32) -> u32 { x }
+pub fn round_cents(x: f64) -> f64 { x }
+pub async fn run() {}
+pub fn helper() -> u32 { 2 }
+
+file "src/provider/billing.rs" 764
+use super::Provider;
+use crate::money::{format_money, verify_webhook_signature};
+use crate::{jobs, money, worker};
+impl Provider {
+    fn checkout_owner(&self) -> u32 { 1 }
+    fn total(&self) -> f64 { 1.0 }
+    pub fn billing_history(&self) -> u32 {
+        self.checkout_owner()
+    }
+    pub fn path_calls(&self) {
+        jobs::enqueue(1);
+        crate::app::create_project(1);
+        crate::app::helper();
+        Provider::new();
+    }
+    pub fn macro_calls(&self, body: &str, sig: &str, x: f64) {
+        assert!(verify_webhook_signature(body, sig));
+        assert_eq!(self.total(), money::round_cents(2.0));
+        println!("{}", format_money(x));
+    }
+    pub fn spawn_call(&self) {
+        tokio::spawn(async move { worker::run().await });
+    }
+}
+
+file "src/provider/mod.rs" 117
+pub mod billing;
+pub struct Provider { pub n: u32 }
+impl Provider {
+    pub fn new() -> Self { Provider { n: 0 } }
+}
+
+file "src/worker.rs" 22
+pub async fn run() {}
+
+file "src/wrap.rs" 136
+pub struct Wrapper<T>(pub T);
+impl<T> Wrapper<T> {
+    pub fn make() -> u32 { 1 }
+}
+pub fn use_wrap() -> u32 { Wrapper::<u32>::make() }
+
+file "tests/mock.rs" 197
+struct Provider;
+impl Provider {
+    fn checkout_owner(&self) -> u32 { 2 }
+}
+#[test]
+fn crate_prefix() {
+    shop::jobs::enqueue(3);
+    assert!(shop::money::verify_webhook_signature("a", "b"));
+}
+

@@ -1,0 +1,37 @@
+stats files=1 parsed=1 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "screen.dart" Dart
+symbol Dart:screen.dart:class:Controller 1-3 "class Controller"
+symbol Dart:screen.dart:method:Controller.dispose 2-2 "void dispose()" qualified "Controller.dispose" in Dart:screen.dart:class:Controller
+symbol Dart:screen.dart:class:Header 5-7 "class Header"
+symbol Dart:screen.dart:method:Header.Header 6-6 "const Header()" qualified "Header.Header" in Dart:screen.dart:class:Header
+symbol Dart:screen.dart:function:helper 9-9 "int helper(int x)"
+symbol Dart:screen.dart:class:LoadingView 11-29 "class LoadingView"
+symbol Dart:screen.dart:method:LoadingView.dispose 14-16 "void dispose()" qualified "LoadingView.dispose" in Dart:screen.dart:class:LoadingView
+symbol Dart:screen.dart:method:LoadingView.compute 18-20 "int compute()" qualified "LoadingView.compute" in Dart:screen.dart:class:LoadingView
+symbol Dart:screen.dart:method:LoadingView.build 22-26 "Object build()" qualified "LoadingView.build" in Dart:screen.dart:class:LoadingView
+symbol Dart:screen.dart:method:LoadingView._refresh 28-28 "void _refresh()" qualified "LoadingView._refresh" in Dart:screen.dart:class:LoadingView
+CALLS Dart:screen.dart:method:LoadingView.build -> Dart:screen.dart:method:LoadingView._refresh exact 0.92 file/symbol
+CALLS Dart:screen.dart:method:LoadingView.build -> Dart:screen.dart:method:LoadingView.compute type_inferred 0.9 file/symbol
+CALLS Dart:screen.dart:method:LoadingView.compute -> Dart:screen.dart:function:helper exact 0.92 file/symbol
+CONSTRUCTS Dart:screen.dart:method:LoadingView.build -> Dart:screen.dart:class:Header exact 0.92 file/symbol
+CONSTRUCTS file:screen.dart -> Dart:screen.dart:class:Controller exact 0.92 file/symbol
+CONTAINS Dart:screen.dart:class:Controller -> Dart:screen.dart:method:Controller.dispose exact 1 file/symbol
+CONTAINS Dart:screen.dart:class:Header -> Dart:screen.dart:method:Header.Header exact 1 file/symbol
+CONTAINS Dart:screen.dart:class:LoadingView -> Dart:screen.dart:method:LoadingView._refresh exact 1 file/symbol
+CONTAINS Dart:screen.dart:class:LoadingView -> Dart:screen.dart:method:LoadingView.build exact 1 file/symbol
+CONTAINS Dart:screen.dart:class:LoadingView -> Dart:screen.dart:method:LoadingView.compute exact 1 file/symbol
+CONTAINS Dart:screen.dart:class:LoadingView -> Dart:screen.dart:method:LoadingView.dispose exact 1 file/symbol
+DATA_FLOWS Dart:screen.dart:function:helper -> Dart:screen.dart:method:LoadingView.compute exact 0.75 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:class:Controller exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:class:Header exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:class:LoadingView exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:function:helper exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:method:Controller.dispose exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:method:Header.Header exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:method:LoadingView._refresh exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:method:LoadingView.build exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:method:LoadingView.compute exact 1 file/symbol
+DEFINES file:screen.dart -> Dart:screen.dart:method:LoadingView.dispose exact 1 file/symbol
+USES_TYPE Dart:screen.dart:class:LoadingView -> Dart:screen.dart:class:Controller exact 0.85 file/symbol
+records sha256 02505f0b6e410a046f58c01b6c0a272de7f9f4ae3d56485d7b6b95c69f7815ac

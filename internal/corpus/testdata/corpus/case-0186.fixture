@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.js" 170
+class K {
+  direct() { this.h(); }
+  alias() { const self = this; self.h(); }
+  cb() { const that = this; setTimeout(function () { that.g(); }, 1); }
+  h() {}
+  g() {}
+}
+
+file "b.ts" 114
+export class T {
+  direct(): void { this.h(); }
+  alias(): void { const self = this; self.h(); }
+  h(): void {}
+}
+

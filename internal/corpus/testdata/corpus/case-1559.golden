@@ -1,0 +1,49 @@
+stats files=6 parsed=6 symbols=11 relations=28 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Base.java" Java
+file "Child.java" Java
+file "Gen.java" Java
+file "Item.java" Java
+file "Outer.java" Java
+file "Q.java" Java
+external external:type:Comparable type "Comparable"
+symbol Java:Base.java:class:Base 1-1 "public class Base<T>"
+symbol Java:Base.java:method:Base.ok 1-1 "public void ok()" qualified "Base.ok" in Java:Base.java:class:Base
+symbol Java:Child.java:class:Child 1-4 "public class Child extends Base<Item> implements Comparable<Item>"
+symbol Java:Child.java:method:Child.compareTo 2-2 "public int compareTo(Item o)" qualified "Child.compareTo" in Java:Child.java:class:Child
+symbol Java:Child.java:method:Child.use 3-3 "void use(Child c)" qualified "Child.use" in Java:Child.java:class:Child
+symbol Java:Gen.java:class:Gen 1-1 "public class Gen<T extends Item> extends Base<T>"
+symbol Java:Item.java:class:Item 1-1 "public class Item"
+symbol Java:Item.java:method:Item.poison 1-1 "public void poison()" qualified "Item.poison" in Java:Item.java:class:Item
+symbol Java:Outer.java:class:Inner 1-1 "public static class Inner"
+symbol Java:Outer.java:class:Outer 1-1 "public class Outer"
+symbol Java:Q.java:class:Q 1-1 "public class Q extends Outer.Inner"
+CALLS Java:Child.java:method:Child.use -> Java:Base.java:method:Base.ok type_inferred 0.82 module/symbol
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.ok exact 1 file/symbol
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.compareTo exact 1 file/symbol
+CONTAINS Java:Child.java:class:Child -> Java:Child.java:method:Child.use exact 1 file/symbol
+CONTAINS Java:Item.java:class:Item -> Java:Item.java:method:Item.poison exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:class:Base exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.ok exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:class:Child exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:method:Child.compareTo exact 1 file/symbol
+DEFINES file:Child.java -> Java:Child.java:method:Child.use exact 1 file/symbol
+DEFINES file:Gen.java -> Java:Gen.java:class:Gen exact 1 file/symbol
+DEFINES file:Item.java -> Java:Item.java:class:Item exact 1 file/symbol
+DEFINES file:Item.java -> Java:Item.java:method:Item.poison exact 1 file/symbol
+DEFINES file:Outer.java -> Java:Outer.java:class:Inner exact 1 file/symbol
+DEFINES file:Outer.java -> Java:Outer.java:class:Outer exact 1 file/symbol
+DEFINES file:Q.java -> Java:Q.java:class:Q exact 1 file/symbol
+EXTENDS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
+EXTENDS Java:Gen.java:class:Gen -> Java:Base.java:class:Base name_only 0.85 module/symbol
+EXTENDS Java:Q.java:class:Q -> Java:Outer.java:class:Inner name_only 0.85 module/symbol
+IMPLEMENTS Java:Child.java:class:Child -> external:type:Comparable name_only 0.8 external/external
+INHERITS Java:Child.java:class:Child -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS Java:Gen.java:class:Gen -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS Java:Q.java:class:Q -> Java:Outer.java:class:Inner name_only 0.85 module/symbol
+PARAM_TYPE Java:Child.java:method:Child.compareTo -> Java:Item.java:class:Item name_only 0.75 module/symbol
+PARAM_TYPE Java:Child.java:method:Child.use -> Java:Child.java:class:Child exact 0.85 file/symbol
+USES_TYPE Java:Child.java:class:Child -> Java:Item.java:class:Item name_only 0.75 module/symbol
+USES_TYPE Java:Child.java:method:Child.compareTo -> Java:Item.java:class:Item name_only 0.75 module/symbol
+USES_TYPE Java:Child.java:method:Child.use -> Java:Child.java:class:Child exact 0.85 file/symbol
+records sha256 b9ad8744836b70a4dc4fbd86b21660e8311ecf70c9fe048511a22f4ed041713b

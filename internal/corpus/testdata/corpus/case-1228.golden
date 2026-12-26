@@ -1,0 +1,47 @@
+stats files=7 parsed=7 symbols=13 relations=24 partial_failures=0 completeness=ok
+languages C#=semantic MSBuild Project=semantic Razor=semantic XAML=semantic
+file "App.sln" MSBuild Project
+file "Core/Core.csproj" MSBuild Project
+file "Core/Thing.cs" C#
+file "Web/Page.razor" Razor
+file "Web/View.xaml" XAML
+file "Web/View.xaml.cs" C#
+file "Web/Web.csproj" MSBuild Project
+symbol MSBuild Project:App.sln:document:App 1-6 "msbuild project document App"
+symbol MSBuild Project:App.sln:solution:App 1-6 "solution App"
+symbol MSBuild Project:Core/Core.csproj:document:Core 1-4 "msbuild project document Core"
+symbol MSBuild Project:Core/Core.csproj:project:Core 1-4 "project Core"
+symbol C#:Core/Thing.cs:class:Thing 1-1 "public class Thing"
+symbol C#:Core/Thing.cs:method:Thing.Go 1-1 "public int Go()" qualified "Thing.Go" in C#:Core/Thing.cs:class:Thing
+symbol Razor:Web/Page.razor:document:Page 1-8 "razor document Page"
+symbol Razor:Web/Page.razor:method:Page.Count 6-6 "private int Count()" qualified "Page.Count" in Razor:Web/Page.razor:document:Page
+symbol XAML:Web/View.xaml:document:View 1-4 "xaml document View"
+symbol C#:Web/View.xaml.cs:class:MainWindow 1-1 "public partial class MainWindow"
+symbol C#:Web/View.xaml.cs:method:MainWindow.OnOk 1-1 "private void OnOk(object s, object e)" qualified "MainWindow.OnOk" in C#:Web/View.xaml.cs:class:MainWindow
+symbol MSBuild Project:Web/Web.csproj:document:Web 1-8 "msbuild project document Web"
+symbol MSBuild Project:Web/Web.csproj:project:Web 1-8 "project Web"
+CALLS Razor:Web/Page.razor:method:Page.Count -> C#:Core/Thing.cs:method:Thing.Go type_inferred 0.85 module/symbol
+CALLS XAML:Web/View.xaml:document:View -> C#:Web/View.xaml.cs:method:MainWindow.OnOk exact 0.9 module/symbol
+CONTAINS C#:Core/Thing.cs:class:Thing -> C#:Core/Thing.cs:method:Thing.Go exact 1 file/symbol
+CONTAINS C#:Web/View.xaml.cs:class:MainWindow -> C#:Web/View.xaml.cs:method:MainWindow.OnOk exact 1 file/symbol
+CONTAINS Razor:Web/Page.razor:document:Page -> Razor:Web/Page.razor:method:Page.Count exact 1 file/symbol
+DEFINES file:App.sln -> MSBuild Project:App.sln:document:App exact 1 file/symbol
+DEFINES file:App.sln -> MSBuild Project:App.sln:solution:App exact 1 file/symbol
+DEFINES file:Core/Core.csproj -> MSBuild Project:Core/Core.csproj:document:Core exact 1 file/symbol
+DEFINES file:Core/Core.csproj -> MSBuild Project:Core/Core.csproj:project:Core exact 1 file/symbol
+DEFINES file:Core/Thing.cs -> C#:Core/Thing.cs:class:Thing exact 1 file/symbol
+DEFINES file:Core/Thing.cs -> C#:Core/Thing.cs:method:Thing.Go exact 1 file/symbol
+DEFINES file:Web/Page.razor -> Razor:Web/Page.razor:document:Page exact 1 file/symbol
+DEFINES file:Web/Page.razor -> Razor:Web/Page.razor:method:Page.Count exact 1 file/symbol
+DEFINES file:Web/View.xaml.cs -> C#:Web/View.xaml.cs:class:MainWindow exact 1 file/symbol
+DEFINES file:Web/View.xaml.cs -> C#:Web/View.xaml.cs:method:MainWindow.OnOk exact 1 file/symbol
+DEFINES file:Web/View.xaml -> XAML:Web/View.xaml:document:View exact 1 file/symbol
+DEFINES file:Web/Web.csproj -> MSBuild Project:Web/Web.csproj:document:Web exact 1 file/symbol
+DEFINES file:Web/Web.csproj -> MSBuild Project:Web/Web.csproj:project:Web exact 1 file/symbol
+IMPORTS MSBuild Project:App.sln:solution:App -> MSBuild Project:Core/Core.csproj:project:Core import_resolved 0.9 module/symbol
+IMPORTS MSBuild Project:App.sln:solution:App -> MSBuild Project:Web/Web.csproj:project:Web import_resolved 0.9 module/symbol
+IMPORTS MSBuild Project:Web/Web.csproj:project:Web -> MSBuild Project:Core/Core.csproj:project:Core import_resolved 0.9 module/symbol
+IMPORTS file:Web/Page.razor -> file:Core/Thing.cs import_resolved 0.86 module/file
+USES_TYPE Razor:Web/Page.razor:document:Page -> C#:Core/Thing.cs:class:Thing name_only 0.75 module/symbol
+USES_TYPE XAML:Web/View.xaml:document:View -> C#:Web/View.xaml.cs:class:MainWindow exact 0.9 module/symbol
+records sha256 0573ae1615274a11b794437099e734ae69b9feba3bf032f7b45a083450ddb217

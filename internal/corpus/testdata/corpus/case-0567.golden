@@ -1,0 +1,43 @@
+stats files=3 parsed=3 symbols=12 relations=25 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Audio.cs" C#
+file "O.cs" C#
+file "U.cs" C#
+symbol C#:Audio.cs:class:Audio 1-1 "public class Audio"
+symbol C#:Audio.cs:method:Audio.Click 1-1 "public void Click()" qualified "Audio.Click" in C#:Audio.cs:class:Audio
+symbol C#:Audio.cs:field:Audio.Instance 1-1 "Instance Audio" qualified "Audio.Instance" in C#:Audio.cs:class:Audio
+symbol C#:Audio.cs:method:Audio.Reset 1-1 "public static void Reset()" qualified "Audio.Reset" in C#:Audio.cs:class:Audio
+symbol C#:O.cs:class:Other 1-1 "public class Other"
+symbol C#:O.cs:method:Other.Click 1-1 "public void Click()" qualified "Other.Click" in C#:O.cs:class:Other
+symbol C#:U.cs:class:U 2-8 "public class U"
+symbol C#:U.cs:field:U.audio 3-3 "audio Audio" qualified "U.audio" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.A 4-4 "public void A()" qualified "U.A" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.B 5-5 "public void B()" qualified "U.B" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.C 6-6 "public void C()" qualified "U.C" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.Ctl 7-7 "public void Ctl()" qualified "U.Ctl" in C#:U.cs:class:U
+CALLS C#:U.cs:method:U.Ctl -> C#:Audio.cs:method:Audio.Click type_inferred 0.8 module/symbol
+CALLS C#:U.cs:method:U.Ctl -> C#:Audio.cs:method:Audio.Reset type_inferred 0.82 module/symbol
+CONTAINS C#:Audio.cs:class:Audio -> C#:Audio.cs:field:Audio.Instance exact 1 file/symbol
+CONTAINS C#:Audio.cs:class:Audio -> C#:Audio.cs:method:Audio.Click exact 1 file/symbol
+CONTAINS C#:Audio.cs:class:Audio -> C#:Audio.cs:method:Audio.Reset exact 1 file/symbol
+CONTAINS C#:O.cs:class:Other -> C#:O.cs:method:Other.Click exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:field:U.audio exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.A exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.B exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.C exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.Ctl exact 1 file/symbol
+DEFINES file:Audio.cs -> C#:Audio.cs:class:Audio exact 1 file/symbol
+DEFINES file:Audio.cs -> C#:Audio.cs:field:Audio.Instance exact 1 file/symbol
+DEFINES file:Audio.cs -> C#:Audio.cs:method:Audio.Click exact 1 file/symbol
+DEFINES file:Audio.cs -> C#:Audio.cs:method:Audio.Reset exact 1 file/symbol
+DEFINES file:O.cs -> C#:O.cs:class:Other exact 1 file/symbol
+DEFINES file:O.cs -> C#:O.cs:method:Other.Click exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:class:U exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:field:U.audio exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.A exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.B exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.C exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.Ctl exact 1 file/symbol
+SIMILAR_TO C#:Audio.cs:method:Audio.Click -> C#:Audio.cs:method:Audio.Reset pattern 1 workspace/symbol
+USES_TYPE C#:U.cs:class:U -> C#:Audio.cs:class:Audio import_resolved 0.85 module/symbol
+records sha256 23127ea318bc754c5638cfc96d851d3a5136ecd368cbdfb705547584333d185c

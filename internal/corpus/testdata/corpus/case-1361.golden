@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=4 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/decide.test.ts" TypeScript
+file "src/decide.ts" TypeScript
+symbol TypeScript:src/decide.ts:function:decide 1-1 "function decide(n: number)"
+symbol TypeScript:src/decide.ts:function:setup 2-2 "function setup()"
+symbol TypeScript:src/decide.ts:function:namedHelper 3-3 "function namedHelper()"
+symbol TypeScript:src/decide.ts:function:run 4-4 "function run()"
+CALLS TypeScript:src/decide.ts:function:namedHelper -> TypeScript:src/decide.ts:function:decide exact 0.92 file/symbol
+CALLS TypeScript:src/decide.ts:function:run -> TypeScript:src/decide.ts:function:decide exact 0.92 file/symbol
+CALLS file:src/decide.test.ts -> TypeScript:src/decide.ts:function:decide import_resolved 0.8 module/symbol
+CALLS file:src/decide.test.ts -> TypeScript:src/decide.ts:function:setup import_resolved 0.8 module/symbol
+DATA_FLOWS TypeScript:src/decide.ts:function:decide -> TypeScript:src/decide.ts:function:namedHelper exact 0.75 file/symbol
+DATA_FLOWS TypeScript:src/decide.ts:function:decide -> TypeScript:src/decide.ts:function:run exact 0.75 file/symbol
+DEFINES file:src/decide.ts -> TypeScript:src/decide.ts:function:decide exact 1 file/symbol
+DEFINES file:src/decide.ts -> TypeScript:src/decide.ts:function:namedHelper exact 1 file/symbol
+DEFINES file:src/decide.ts -> TypeScript:src/decide.ts:function:run exact 1 file/symbol
+DEFINES file:src/decide.ts -> TypeScript:src/decide.ts:function:setup exact 1 file/symbol
+IMPORTS file:src/decide.test.ts -> file:src/decide.ts import_resolved 0.95 module/file
+TESTS file:src/decide.test.ts -> TypeScript:src/decide.ts:function:decide import_resolved 0.9 module/symbol
+records sha256 11c95745cba5aadca5e675df3062f9805b392862a42c34e3763eaa1772daa560

@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=12 relations=17 partial_failures=0 completeness=ok
+languages C++=semantic
+file "types.hpp" C++
+file "use.cpp" C++
+symbol C++:types.hpp:macro:TYPES_HPP 2-2 "#define TYPES_HPP"
+symbol C++:types.hpp:type:Handle 4-4 "using Handle = int;"
+symbol C++:types.hpp:type:Ticks 5-5 "typedef int Ticks, *TicksPtr"
+symbol C++:types.hpp:type:TicksPtr 5-5 "typedef int Ticks, *TicksPtr"
+symbol C++:types.hpp:type:Fn 6-6 "typedef int (*Fn)(int)"
+symbol C++:types.hpp:type:Ptr 7-7 "template <class T> using Ptr = T*;"
+symbol C++:types.hpp:struct:Real 8-8 "struct Real"
+symbol C++:types.hpp:field:Real.v 8-8 "v int" qualified "Real.v" in C++:types.hpp:struct:Real
+symbol C++:use.cpp:struct:Holder 2-2 "struct Holder"
+symbol C++:use.cpp:field:Holder.h 2-2 "h app::Handle" qualified "Holder.h" in C++:use.cpp:struct:Holder
+symbol C++:use.cpp:field:Holder.r 2-2 "r app::Real" qualified "Holder.r" in C++:use.cpp:struct:Holder
+symbol C++:use.cpp:field:Holder.t 2-2 "t app::Ticks" qualified "Holder.t" in C++:use.cpp:struct:Holder
+CONTAINS C++:types.hpp:struct:Real -> C++:types.hpp:field:Real.v exact 1 file/symbol
+CONTAINS C++:use.cpp:struct:Holder -> C++:use.cpp:field:Holder.h exact 1 file/symbol
+CONTAINS C++:use.cpp:struct:Holder -> C++:use.cpp:field:Holder.r exact 1 file/symbol
+CONTAINS C++:use.cpp:struct:Holder -> C++:use.cpp:field:Holder.t exact 1 file/symbol
+DEFINES file:types.hpp -> C++:types.hpp:field:Real.v exact 1 file/symbol
+DEFINES file:types.hpp -> C++:types.hpp:macro:TYPES_HPP exact 1 file/symbol
+DEFINES file:types.hpp -> C++:types.hpp:struct:Real exact 1 file/symbol
+DEFINES file:types.hpp -> C++:types.hpp:type:Fn exact 1 file/symbol
+DEFINES file:types.hpp -> C++:types.hpp:type:Handle exact 1 file/symbol
+DEFINES file:types.hpp -> C++:types.hpp:type:Ptr exact 1 file/symbol
+DEFINES file:types.hpp -> C++:types.hpp:type:Ticks exact 1 file/symbol
+DEFINES file:types.hpp -> C++:types.hpp:type:TicksPtr exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:field:Holder.h exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:field:Holder.r exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:field:Holder.t exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:struct:Holder exact 1 file/symbol
+IMPORTS file:use.cpp -> file:types.hpp import_resolved 0.95 module/file
+records sha256 90f93bc6685f85ab6a825a59f96d3474b5bca8664699d1af2f187b6f91fdbc97

@@ -1,0 +1,9 @@
+fixture-archive v1
+file "widget.js" 198
+function track() { return 1; }
+window.onWidgetOk = () => { return track(); };
+globalThis.onWidgetFail = function () { return track(); };
+export function setup() {
+  window.onLate = () => track();
+}
+

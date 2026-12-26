@@ -1,0 +1,52 @@
+stats files=8 parsed=8 symbols=12 relations=28 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/Base.java" Java
+file "src/Dependency.java" Java
+file "src/Event.java" Java
+file "src/Handler.java" Java
+file "src/Marker.java" Java
+file "src/Plain.java" Java
+file "src/PlainH.java" Java
+file "src/Service.java" Java
+external external:type:Runnable type "Runnable"
+symbol Java:src/Base.java:class:Base 2-2 "public class Base<T>"
+symbol Java:src/Base.java:method:Base.go 2-2 "public void go()" qualified "Base.go" in Java:src/Base.java:class:Base
+symbol Java:src/Dependency.java:class:Dependency 2-2 "public class Dependency"
+symbol Java:src/Event.java:class:Event 2-2 "public class Event"
+symbol Java:src/Handler.java:interface:Handler 2-2 "public interface Handler<E>"
+symbol Java:src/Handler.java:method:Handler.handle 2-2 "void handle(E e)" qualified "Handler.handle" in Java:src/Handler.java:interface:Handler
+symbol Java:src/Marker.java:interface:Marker 2-2 "public interface Marker"
+symbol Java:src/Plain.java:class:Plain 2-4 "public class Plain extends Dependency implements Runnable"
+symbol Java:src/Plain.java:method:Plain.run 3-3 "public void run()" qualified "Plain.run" in Java:src/Plain.java:class:Plain
+symbol Java:src/PlainH.java:class:PlainH 2-3 "public class PlainH implements Marker"
+symbol Java:src/Service.java:class:Service 2-4 "public class Service extends Base<Dependency> implements Handler<Event>"
+symbol Java:src/Service.java:method:Service.handle 3-3 "public void handle(Event e)" qualified "Service.handle" in Java:src/Service.java:class:Service
+CONTAINS Java:src/Base.java:class:Base -> Java:src/Base.java:method:Base.go exact 1 file/symbol
+CONTAINS Java:src/Handler.java:interface:Handler -> Java:src/Handler.java:method:Handler.handle exact 1 file/symbol
+CONTAINS Java:src/Plain.java:class:Plain -> Java:src/Plain.java:method:Plain.run exact 1 file/symbol
+CONTAINS Java:src/Service.java:class:Service -> Java:src/Service.java:method:Service.handle exact 1 file/symbol
+DEFINES file:src/Base.java -> Java:src/Base.java:class:Base exact 1 file/symbol
+DEFINES file:src/Base.java -> Java:src/Base.java:method:Base.go exact 1 file/symbol
+DEFINES file:src/Dependency.java -> Java:src/Dependency.java:class:Dependency exact 1 file/symbol
+DEFINES file:src/Event.java -> Java:src/Event.java:class:Event exact 1 file/symbol
+DEFINES file:src/Handler.java -> Java:src/Handler.java:interface:Handler exact 1 file/symbol
+DEFINES file:src/Handler.java -> Java:src/Handler.java:method:Handler.handle exact 1 file/symbol
+DEFINES file:src/Marker.java -> Java:src/Marker.java:interface:Marker exact 1 file/symbol
+DEFINES file:src/Plain.java -> Java:src/Plain.java:class:Plain exact 1 file/symbol
+DEFINES file:src/Plain.java -> Java:src/Plain.java:method:Plain.run exact 1 file/symbol
+DEFINES file:src/PlainH.java -> Java:src/PlainH.java:class:PlainH exact 1 file/symbol
+DEFINES file:src/Service.java -> Java:src/Service.java:class:Service exact 1 file/symbol
+DEFINES file:src/Service.java -> Java:src/Service.java:method:Service.handle exact 1 file/symbol
+EXTENDS Java:src/Plain.java:class:Plain -> Java:src/Dependency.java:class:Dependency name_only 0.85 module/symbol
+EXTENDS Java:src/Service.java:class:Service -> Java:src/Base.java:class:Base name_only 0.85 module/symbol
+IMPLEMENTS Java:src/Plain.java:class:Plain -> external:type:Runnable name_only 0.8 external/external
+IMPLEMENTS Java:src/PlainH.java:class:PlainH -> Java:src/Marker.java:interface:Marker name_only 0.85 module/symbol
+IMPLEMENTS Java:src/Service.java:class:Service -> Java:src/Handler.java:interface:Handler name_only 0.85 module/symbol
+INHERITS Java:src/Plain.java:class:Plain -> Java:src/Dependency.java:class:Dependency name_only 0.85 module/symbol
+INHERITS Java:src/Service.java:class:Service -> Java:src/Base.java:class:Base name_only 0.85 module/symbol
+OVERRIDES Java:src/Service.java:method:Service.handle -> Java:src/Handler.java:method:Handler.handle exact 0.85 module/symbol
+PARAM_TYPE Java:src/Service.java:method:Service.handle -> Java:src/Event.java:class:Event import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Service.java:class:Service -> Java:src/Dependency.java:class:Dependency import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Service.java:class:Service -> Java:src/Event.java:class:Event import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Service.java:method:Service.handle -> Java:src/Event.java:class:Event import_resolved 0.85 module/symbol
+records sha256 419e3f53abbad064bd7388b42efb8d01dd9e300a0ca8c0bc556638b21d24db2b

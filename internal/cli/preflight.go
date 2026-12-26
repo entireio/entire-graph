@@ -170,6 +170,12 @@ func checkPreflight(version, spec string) error {
 		return fmt.Errorf("--assert cannot check %q: this binary can check %s",
 			command, strings.Join(preflightCommands(), ", "))
 	}
+	// The same argument conventions Run applies (--flag=value, single-value flags given once, the
+	// --json alias), so the preflight approves exactly what the real call accepts.
+	args, err = normalizeCommandArgs(command, args)
+	if err != nil {
+		return fmt.Errorf("--assert %q: %w", spec, err)
+	}
 	if err := parse(version, args); err != nil {
 		return fmt.Errorf("--assert %q: %w", spec, err)
 	}

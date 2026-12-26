@@ -1,0 +1,13 @@
+fixture-archive v1
+file "poc.php" 338
+<?php
+interface Runnable { public function run(): int; }
+class Base {}
+class Named extends Base implements Runnable {
+    public function run(): int { return 1; }
+}
+function make(): Runnable {
+    $x = new class { public function run(): int { return 2; } public function other(): int { return $this->run(); } };
+    return new Named();
+}
+

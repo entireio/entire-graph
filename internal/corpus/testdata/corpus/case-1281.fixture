@@ -1,0 +1,27 @@
+fixture-archive v1
+file "Helper.cpp" 124
+#include "Helper.h"
+AHelper* AHelper::FindNearest(UWorld* World)
+{
+    return nullptr;
+}
+int AHelper::Count() { return 1; }
+
+file "Helper.h" 151
+#pragma once
+UCLASS()
+class AHelper : public AActor
+{
+    GENERATED_BODY()
+public:
+    static AHelper* FindNearest(UWorld* World);
+    int Count();
+};
+
+file "User.cpp" 88
+#include "Helper.h"
+void UseIt(UWorld* W)
+{
+    AHelper* H = AHelper::FindNearest(W);
+}
+

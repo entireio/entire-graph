@@ -1,0 +1,28 @@
+stats files=5 parsed=5 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "convert.py" Python
+file "legacy_money.py" Python
+file "money.py" Python
+file "orders.py" Python
+file "report.py" Python
+external external:import:convert.to_minor import "convert.to_minor"
+external external:import:money.money_to_minor_units import "money.money_to_minor_units"
+symbol Python:convert.py:function:to_minor 1-2 "def to_minor(amount)"
+symbol Python:legacy_money.py:function:money_to_minor_units 1-2 "def money_to_minor_units(amount, currency)"
+symbol Python:money.py:function:money_to_minor_units 1-2 "def money_to_minor_units(amount, currency)"
+symbol Python:orders.py:function:total_cents 4-5 "def total_cents(items)"
+symbol Python:report.py:function:summary 4-5 "def summary(amount)"
+CALLS Python:orders.py:function:total_cents -> Python:money.py:function:money_to_minor_units import_resolved 0.86 module/symbol
+CALLS Python:report.py:function:summary -> Python:convert.py:function:to_minor import_resolved 0.86 module/symbol
+DATA_FLOWS Python:convert.py:function:to_minor -> Python:report.py:function:summary import_resolved 0.75 module/symbol
+DATA_FLOWS Python:report.py:function:summary -> Python:convert.py:function:to_minor import_resolved 0.7 module/symbol
+DEFINES file:convert.py -> Python:convert.py:function:to_minor exact 1 file/symbol
+DEFINES file:legacy_money.py -> Python:legacy_money.py:function:money_to_minor_units exact 1 file/symbol
+DEFINES file:money.py -> Python:money.py:function:money_to_minor_units exact 1 file/symbol
+DEFINES file:orders.py -> Python:orders.py:function:total_cents exact 1 file/symbol
+DEFINES file:report.py -> Python:report.py:function:summary exact 1 file/symbol
+IMPORTS file:orders.py -> external:import:money.money_to_minor_units name_only 0.8 external/external
+IMPORTS file:orders.py -> file:money.py import_resolved 0.88 module/file
+IMPORTS file:report.py -> external:import:convert.to_minor name_only 0.8 external/external
+IMPORTS file:report.py -> file:convert.py import_resolved 0.88 module/file
+records sha256 ff8319645987cac6aba2d1f5ee51a0e432261fcef145e95dc32d0568cd607aab

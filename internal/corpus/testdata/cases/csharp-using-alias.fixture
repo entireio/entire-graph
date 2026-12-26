@@ -1,0 +1,30 @@
+fixture-archive v1
+file "A.cs" 240
+using System;
+using static Acme.Util.MathX;
+using W = Acme.Util.Widget;
+namespace Acme.App {
+  public class User {
+    public int Go() {
+      return Twice(2);
+    }
+    public void Mk() {
+      var w = new W();
+      w.Spin();
+    }
+  }
+}
+
+file "B.cs" 180
+namespace Acme.Util {
+  public static class MathX {
+    public static int Twice(int x) {
+      return x * 2;
+    }
+  }
+  public class Widget {
+    public void Spin() {
+    }
+  }
+}
+

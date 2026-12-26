@@ -1,0 +1,17 @@
+stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "packages/a/src/index.py" Python
+file "packages/b/src/index.py" Python
+symbol Python:packages/a/src/index.py:function:run_a 1-2 "def run_a()"
+symbol Python:packages/a/src/index.py:function:helper 4-5 "def helper()"
+symbol Python:packages/b/src/index.py:function:run_b 1-2 "def run_b()"
+symbol Python:packages/b/src/index.py:function:helper 4-5 "def helper()"
+CALLS Python:packages/a/src/index.py:function:run_a -> Python:packages/a/src/index.py:function:helper exact 0.92 file/symbol
+CALLS Python:packages/b/src/index.py:function:run_b -> Python:packages/b/src/index.py:function:helper exact 0.92 file/symbol
+DATA_FLOWS Python:packages/a/src/index.py:function:helper -> Python:packages/a/src/index.py:function:run_a exact 0.75 file/symbol
+DATA_FLOWS Python:packages/b/src/index.py:function:helper -> Python:packages/b/src/index.py:function:run_b exact 0.75 file/symbol
+DEFINES file:packages/a/src/index.py -> Python:packages/a/src/index.py:function:helper exact 1 file/symbol
+DEFINES file:packages/a/src/index.py -> Python:packages/a/src/index.py:function:run_a exact 1 file/symbol
+DEFINES file:packages/b/src/index.py -> Python:packages/b/src/index.py:function:helper exact 1 file/symbol
+DEFINES file:packages/b/src/index.py -> Python:packages/b/src/index.py:function:run_b exact 1 file/symbol
+records sha256 a15c8118a817622db00052bf3940942a367c2104f4b8cae5ab7f7c202e436d7d

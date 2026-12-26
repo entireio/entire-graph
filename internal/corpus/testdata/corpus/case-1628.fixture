@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.py" 314
+def эвристика_оболочки(x):
+    """Евристика для JS shell. 中文检索系统 的 实现."""
+    return x
+
+def cafe_resume():
+    """Résumé parser for café orders."""
+    return 1
+
+def validate_auth_token():
+    """ASCII control."""
+    return эвристика_оболочки(1)
+

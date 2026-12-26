@@ -1,0 +1,42 @@
+fixture-archive v1
+file "NOTES.md" 702
+# Graph report
+
+- Repository: `local/pr2159`
+- Commit: `0191cdf8d009b48255488ae413cb5a293972dfba`
+- Tree: `a3c0021f8a963277761cbe10db9a639c8dd62dc1`
+- Provider: `entire-graph` dev, schema `1.6`, profile `full`
+- Completeness: **ok** (2 of 2 files parsed, 0 partial failures)
+- Graph: **2 symbols**, **2 relations**
+
+## Languages
+
+| Language | Tier | Files | Symbols |
+| --- | --- | --- | --- |
+| Markdown | inventory-only | 1 | 1 |
+| Python | semantic | 1 | 1 |
+
+## Symbol kinds
+
+| Kind | Count |
+| --- | --- |
+| function | 1 |
+| section | 1 |
+
+## Relations
+
+| Relation | Count |
+| --- | --- |
+| DEFINES | 2 |
+
+## Top files by symbol count
+
+| File | Count |
+| --- | --- |
+| NOTES.md | 1 |
+| a.py | 1 |
+
+file "a.py" 22
+def f():
+    return 1
+

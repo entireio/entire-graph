@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "a.sh" Bash
+symbol Bash:a.sh:function:foo 2-4 "foo()"
+symbol Bash:a.sh:function:bar 5-7 "function bar"
+CALLS Bash:a.sh:function:bar -> Bash:a.sh:function:foo exact 0.92 file/symbol
+CALLS file:a.sh -> Bash:a.sh:function:bar exact 0.92 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:bar exact 1 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:foo exact 1 file/symbol
+records sha256 a7112398b8452bc607cf0662fc3e9952ddb41ca0b0ee37dbde3ce50bf2e93ce3

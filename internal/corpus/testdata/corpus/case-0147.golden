@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:incidence_algebra 1-2 "def incidence_algebra(x)"
+symbol Python:a.py:function:incidence 4-6 "def incidence(x)"
+symbol Python:a.py:function:algebra 8-10 "def algebra(x)"
+symbol Python:a.py:function:zeta_function 12-14 "def zeta_function(x)"
+CALLS Python:a.py:function:zeta_function -> Python:a.py:function:algebra exact 0.92 file/symbol
+CALLS Python:a.py:function:zeta_function -> Python:a.py:function:incidence exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:incidence -> Python:a.py:function:zeta_function exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:zeta_function -> Python:a.py:function:algebra exact 0.7 file/symbol
+DEFINES file:a.py -> Python:a.py:function:algebra exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:incidence exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:incidence_algebra exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:zeta_function exact 1 file/symbol
+records sha256 24176157cb39a57b1a90bf22103a45e97b89951a8e9f122da0ea3ebc0cc5f640

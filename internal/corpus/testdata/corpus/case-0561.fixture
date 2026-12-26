@@ -1,0 +1,13 @@
+fixture-archive v1
+file "A.cs" 417
+public class _Pair { public void Swap() {} public static void Make() {} }
+public class pair { public void Flip() {} public static void Create() {} }
+public class Other { public void Swap() {} public void Flip() {} }
+public class U {
+    private _Pair _field;
+    private pair _lower;
+    public void A() { _field.Swap(); }
+    public void B() { _lower.Flip(); }
+    public void C() { _Pair.Make(); pair.Create(); }
+}
+

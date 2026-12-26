@@ -1,0 +1,8 @@
+fixture-archive v1
+file "a.py" 37
+def render_territory():
+    return 1
+
+file "golden.png" 62 base64
+iVBORw0KGgoAAAANSUhEUiByZW5kZXJfdGVycml0b3J5IGdvbGRlbiByZW5kZXIgdGVycml0b3J5
+IAAA//4=

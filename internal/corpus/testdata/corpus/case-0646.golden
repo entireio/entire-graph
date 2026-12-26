@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/lib/foo.ts" TypeScript
+file "src/lib/index.ts" TypeScript
+file "src/routes/page.ts" TypeScript
+symbol TypeScript:src/lib/foo.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:src/routes/page.ts:function:page 3-3 "function page()"
+symbol TypeScript:src/routes/page.ts:function:page2 4-4 "function page2()"
+CALLS TypeScript:src/routes/page.ts:function:page2 -> TypeScript:src/lib/foo.ts:function:foo import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/page.ts:function:page -> TypeScript:src/lib/foo.ts:function:foo import_resolved 0.84 module/symbol
+DATA_FLOWS TypeScript:src/lib/foo.ts:function:foo -> TypeScript:src/routes/page.ts:function:page2 import_resolved 0.75 module/symbol
+DEFINES file:src/lib/foo.ts -> TypeScript:src/lib/foo.ts:function:foo exact 1 file/symbol
+DEFINES file:src/routes/page.ts -> TypeScript:src/routes/page.ts:function:page exact 1 file/symbol
+DEFINES file:src/routes/page.ts -> TypeScript:src/routes/page.ts:function:page2 exact 1 file/symbol
+IMPORTS file:src/lib/index.ts -> file:src/lib/foo.ts import_resolved 0.95 module/file
+IMPORTS file:src/routes/page.ts -> file:src/lib/index.ts import_resolved 0.95 module/file
+records sha256 0490a60494b4ae2ec807e49c3a52de5f6bd584b45de5175d3d7f43dd6b1c9c20

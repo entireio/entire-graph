@@ -1,0 +1,44 @@
+stats files=9 parsed=9 symbols=9 relations=21 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "other/helper2.ts" TypeScript
+file "src/alias.ts" TypeScript
+file "src/barrel.ts" TypeScript
+file "src/direct.ts" TypeScript
+file "src/lib.ts" TypeScript
+file "src/page.ts" TypeScript
+file "src/shadow.ts" TypeScript
+file "src/viabarrel.ts" TypeScript
+file "test/mocks.ts" TypeScript
+external external:import:next/navigation import "next/navigation"
+external external:symbol:next/navigation.useRouter symbol "next/navigation.useRouter"
+symbol TypeScript:other/helper2.ts:function:helper 1-1 "function helper()"
+symbol TypeScript:src/alias.ts:function:k 2-2 "function k()"
+symbol TypeScript:src/direct.ts:function:d 2-2 "function d()"
+symbol TypeScript:src/lib.ts:function:helper 1-1 "function helper()"
+symbol TypeScript:src/page.ts:function:Page 2-2 "function Page()"
+symbol TypeScript:src/shadow.ts:function:helper 2-2 "helper = () =>"
+symbol TypeScript:src/shadow.ts:function:s 2-2 "function s()"
+symbol TypeScript:src/viabarrel.ts:function:vb 2-2 "function vb()"
+symbol TypeScript:test/mocks.ts:function:useRouter 1-1 "function useRouter()"
+CALLS TypeScript:src/alias.ts:function:k -> TypeScript:src/lib.ts:function:helper import_resolved 0.86 module/symbol
+CALLS TypeScript:src/direct.ts:function:d -> TypeScript:src/lib.ts:function:helper import_resolved 0.86 module/symbol
+CALLS TypeScript:src/page.ts:function:Page -> external:symbol:next/navigation.useRouter import_external 0.78 external/external
+CALLS TypeScript:src/shadow.ts:function:s -> TypeScript:src/shadow.ts:function:helper exact 0.92 file/symbol
+CALLS TypeScript:src/viabarrel.ts:function:vb -> TypeScript:src/lib.ts:function:helper import_resolved 0.86 module/symbol
+DEFINES file:other/helper2.ts -> TypeScript:other/helper2.ts:function:helper exact 1 file/symbol
+DEFINES file:src/alias.ts -> TypeScript:src/alias.ts:function:k exact 1 file/symbol
+DEFINES file:src/direct.ts -> TypeScript:src/direct.ts:function:d exact 1 file/symbol
+DEFINES file:src/lib.ts -> TypeScript:src/lib.ts:function:helper exact 1 file/symbol
+DEFINES file:src/page.ts -> TypeScript:src/page.ts:function:Page exact 1 file/symbol
+DEFINES file:src/shadow.ts -> TypeScript:src/shadow.ts:function:helper exact 1 file/symbol
+DEFINES file:src/shadow.ts -> TypeScript:src/shadow.ts:function:s exact 1 file/symbol
+DEFINES file:src/viabarrel.ts -> TypeScript:src/viabarrel.ts:function:vb exact 1 file/symbol
+DEFINES file:test/mocks.ts -> TypeScript:test/mocks.ts:function:useRouter exact 1 file/symbol
+IMPORTS file:src/alias.ts -> file:src/lib.ts import_resolved 0.95 module/file
+IMPORTS file:src/barrel.ts -> file:src/lib.ts import_resolved 0.95 module/file
+IMPORTS file:src/direct.ts -> file:src/lib.ts import_resolved 0.95 module/file
+IMPORTS file:src/page.ts -> external:import:next/navigation name_only 0.8 external/external
+IMPORTS file:src/shadow.ts -> file:src/lib.ts import_resolved 0.95 module/file
+IMPORTS file:src/viabarrel.ts -> file:src/barrel.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:src/shadow.ts:function:helper -> TypeScript:src/shadow.ts:function:s pattern 1 workspace/symbol
+records sha256 519d3f3f803ddf2a1a6965fbcdce36a541f8c683a624d3420f63e0dd6edc3538

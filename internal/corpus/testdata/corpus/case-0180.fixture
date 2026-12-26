@@ -1,0 +1,6 @@
+fixture-archive v1
+file "a.c" 112
+void helper(void) {}
+struct S { unsigned a : 3; unsigned : 1; unsigned b : 4; };
+void after(void) { helper(); }
+

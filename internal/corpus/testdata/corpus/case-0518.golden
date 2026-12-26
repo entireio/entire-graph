@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:interface:IBar 1-1 "public interface IBar"
+symbol C#:A.cs:method:IBar.Baz 1-1 "void Baz()" qualified "IBar.Baz" in C#:A.cs:interface:IBar
+symbol C#:A.cs:class:Foo 2-4 "public class Foo(IBar bar)"
+symbol C#:A.cs:method:Foo.Go 3-3 "public void Go()" qualified "Foo.Go" in C#:A.cs:class:Foo
+symbol C#:A.cs:class:Rec 5-5 "public record Rec(IBar Dep)"
+symbol C#:A.cs:class:Ctl 6-10 "public class Ctl"
+symbol C#:A.cs:field:Ctl._bar 7-7 "_bar IBar" qualified "Ctl._bar" in C#:A.cs:class:Ctl
+symbol C#:A.cs:method:Ctl.Ctl 8-8 "public Ctl(IBar bar)" qualified "Ctl.Ctl" in C#:A.cs:class:Ctl
+symbol C#:A.cs:method:Ctl.Go 9-9 "public void Go()" qualified "Ctl.Go" in C#:A.cs:class:Ctl
+CALLS C#:A.cs:method:Ctl.Go -> C#:A.cs:method:IBar.Baz type_inferred 0.8 file/symbol
+CONTAINS C#:A.cs:class:Ctl -> C#:A.cs:field:Ctl._bar exact 1 file/symbol
+CONTAINS C#:A.cs:class:Ctl -> C#:A.cs:method:Ctl.Ctl exact 1 file/symbol
+CONTAINS C#:A.cs:class:Ctl -> C#:A.cs:method:Ctl.Go exact 1 file/symbol
+CONTAINS C#:A.cs:class:Foo -> C#:A.cs:method:Foo.Go exact 1 file/symbol
+CONTAINS C#:A.cs:interface:IBar -> C#:A.cs:method:IBar.Baz exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Foo exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Rec exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Ctl._bar exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:interface:IBar exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Ctl.Ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Ctl.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Foo.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:IBar.Baz exact 1 file/symbol
+PARAM_TYPE C#:A.cs:method:Ctl.Ctl -> C#:A.cs:interface:IBar exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:Ctl -> C#:A.cs:interface:IBar exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:Ctl.Ctl -> C#:A.cs:interface:IBar exact 0.85 file/symbol
+records sha256 10711f2372231dd26271e43984a3afc372879a666065b185d0fa4805e01de440

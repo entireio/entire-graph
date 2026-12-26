@@ -1,0 +1,22 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "p/p.go" 254
+package p
+
+type InputA struct{}
+type Out struct{}
+
+type Shape interface {
+	Area() float64
+	Perimeter(in InputA) (*Out, error)
+}
+
+type Sq struct{}
+
+func (s Sq) Area() float64 { return 1 }
+func (s Sq) Perimeter(in InputA) (*Out, error) { return nil, nil }
+

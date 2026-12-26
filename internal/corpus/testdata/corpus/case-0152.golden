@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "code.js" JavaScript
+file "data.js" JavaScript
+symbol JavaScript:code.js:function:f 1-1 "function f()"
+symbol JavaScript:data.js:variable:TABLE 1-1 "TABLE = { a: 1, b: 2, c: [1,2,3] }"
+DEFINES file:code.js -> JavaScript:code.js:function:f exact 1 file/symbol
+DEFINES file:data.js -> JavaScript:data.js:variable:TABLE exact 1 file/symbol
+records sha256 e20adfbef8ee77c643749b11ed4f76e4b5d54590629226e53c8ae90eb46a7de9

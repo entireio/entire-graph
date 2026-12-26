@@ -1,0 +1,39 @@
+stats files=1 parsed=1 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+external external:import:kotlin.reflect.KClass import "kotlin.reflect.KClass"
+symbol Kotlin:a.kt:class:ManyToOne 3-3 "annotation class ManyToOne(val targetEntity: KClass<*>)"
+symbol Kotlin:a.kt:method:ManyToOne.constructor 3-3 "(val targetEntity: KClass<*>)" qualified "ManyToOne.constructor" in Kotlin:a.kt:class:ManyToOne
+symbol Kotlin:a.kt:field:ManyToOne.targetEntity 3-3 "targetEntity KClass<*>" qualified "ManyToOne.targetEntity" in Kotlin:a.kt:class:ManyToOne
+symbol Kotlin:a.kt:class:Customer 4-4 "class Customer"
+symbol Kotlin:a.kt:class:Vendor 5-5 "class Vendor"
+symbol Kotlin:a.kt:class:Order 6-7 "@ManyToOne(targetEntity = Customer::class) class Order"
+symbol Kotlin:a.kt:class:Bill 8-9 "@ManyToOne(targetEntity = p.Vendor::class) class Bill"
+symbol Kotlin:a.kt:class:Builtin 10-11 "@ManyToOne(targetEntity = String::class) class Builtin"
+symbol Kotlin:a.kt:class:Ctl 12-19 "class Ctl"
+symbol Kotlin:a.kt:method:Ctl.k 13-15 "fun k(): Any" qualified "Ctl.k" in Kotlin:a.kt:class:Ctl
+symbol Kotlin:a.kt:method:Ctl.ctl2 16-18 "fun ctl2(): Any" qualified "Ctl.ctl2" in Kotlin:a.kt:class:Ctl
+CONSTRUCTS Kotlin:a.kt:method:Ctl.ctl2 -> Kotlin:a.kt:class:Customer exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:class:Ctl -> Kotlin:a.kt:method:Ctl.ctl2 exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Ctl -> Kotlin:a.kt:method:Ctl.k exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:ManyToOne -> Kotlin:a.kt:field:ManyToOne.targetEntity exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:ManyToOne -> Kotlin:a.kt:method:ManyToOne.constructor exact 1 file/symbol
+DATA_FLOWS Kotlin:a.kt:class:Customer -> Kotlin:a.kt:method:Ctl.ctl2 exact 0.75 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Bill exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Builtin exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Ctl exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Customer exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:ManyToOne exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Order exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Vendor exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:field:ManyToOne.targetEntity exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Ctl.ctl2 exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Ctl.k exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:ManyToOne.constructor exact 1 file/symbol
+IMPORTS file:a.kt -> external:import:kotlin.reflect.KClass name_only 0.8 external/external
+USES_TYPE Kotlin:a.kt:class:Bill -> Kotlin:a.kt:class:ManyToOne exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:Builtin -> Kotlin:a.kt:class:ManyToOne exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:Order -> Kotlin:a.kt:class:Customer exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:Order -> Kotlin:a.kt:class:ManyToOne exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:Ctl.k -> Kotlin:a.kt:class:Customer exact 0.85 file/symbol
+records sha256 4d8a4c222fdc88727541a441000a2b8598fae28dd75b8a8f2753764f53da4c3b

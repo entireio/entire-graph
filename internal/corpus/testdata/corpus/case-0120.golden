@@ -1,0 +1,46 @@
+stats files=2 parsed=2 symbols=13 relations=28 partial_failures=0 completeness=ok
+languages F#=semantic
+file "Main.fs" F#
+file "Util.fs" F#
+symbol F#:Main.fs:module:App.Main 1-18 "module App.Main" qualified "App.Main"
+symbol F#:Main.fs:type:IShape 5-6 "type IShape" in F#:Main.fs:module:App.Main
+symbol F#:Main.fs:method:IShape.Area 6-6 "abstract Area : unit -> float" qualified "IShape.Area" in F#:Main.fs:type:IShape
+symbol F#:Main.fs:type:Base 8-9 "type Base()" in F#:Main.fs:module:App.Main
+symbol F#:Main.fs:method:Base.Name 9-9 "member _.Name" qualified "Base.Name" in F#:Main.fs:type:Base
+symbol F#:Main.fs:type:Circle 11-14 "type Circle(r: float)" in F#:Main.fs:module:App.Main
+symbol F#:Main.fs:method:Circle.Area 14-14 "member _.Area()" qualified "Circle.Area" in F#:Main.fs:type:Circle
+symbol F#:Main.fs:function:run 16-16 "let run v =" in F#:Main.fs:module:App.Main
+symbol F#:Main.fs:variable:run2 17-17 "let run2 =" in F#:Main.fs:module:App.Main
+symbol F#:Main.fs:function:run3 18-18 "let run3 v =" in F#:Main.fs:module:App.Main
+symbol F#:Util.fs:module:App.Util 1-4 "module App.Util" qualified "App.Util"
+symbol F#:Util.fs:function:double 3-3 "let double x =" in F#:Util.fs:module:App.Util
+symbol F#:Util.fs:function:inc 4-4 "let inc x =" in F#:Util.fs:module:App.Util
+CALLS F#:Main.fs:function:run3 -> F#:Util.fs:function:double name_only 0.68 workspace/symbol
+CALLS F#:Main.fs:function:run3 -> F#:Util.fs:function:inc name_only 0.68 workspace/symbol
+CALLS F#:Main.fs:function:run -> F#:Util.fs:function:double name_only 0.68 workspace/symbol
+CALLS F#:Main.fs:function:run -> F#:Util.fs:function:inc name_only 0.68 workspace/symbol
+CONTAINS F#:Main.fs:module:App.Main -> F#:Main.fs:function:run exact 1 file/symbol
+CONTAINS F#:Main.fs:module:App.Main -> F#:Main.fs:function:run3 exact 1 file/symbol
+CONTAINS F#:Main.fs:module:App.Main -> F#:Main.fs:type:Base exact 1 file/symbol
+CONTAINS F#:Main.fs:module:App.Main -> F#:Main.fs:type:Circle exact 1 file/symbol
+CONTAINS F#:Main.fs:module:App.Main -> F#:Main.fs:type:IShape exact 1 file/symbol
+CONTAINS F#:Main.fs:module:App.Main -> F#:Main.fs:variable:run2 exact 1 file/symbol
+CONTAINS F#:Main.fs:type:Base -> F#:Main.fs:method:Base.Name exact 1 file/symbol
+CONTAINS F#:Main.fs:type:Circle -> F#:Main.fs:method:Circle.Area exact 1 file/symbol
+CONTAINS F#:Main.fs:type:IShape -> F#:Main.fs:method:IShape.Area exact 1 file/symbol
+CONTAINS F#:Util.fs:module:App.Util -> F#:Util.fs:function:double exact 1 file/symbol
+CONTAINS F#:Util.fs:module:App.Util -> F#:Util.fs:function:inc exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:function:run exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:function:run3 exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:method:Base.Name exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:method:Circle.Area exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:method:IShape.Area exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:module:App.Main exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:type:Base exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:type:Circle exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:type:IShape exact 1 file/symbol
+DEFINES file:Main.fs -> F#:Main.fs:variable:run2 exact 1 file/symbol
+DEFINES file:Util.fs -> F#:Util.fs:function:double exact 1 file/symbol
+DEFINES file:Util.fs -> F#:Util.fs:function:inc exact 1 file/symbol
+DEFINES file:Util.fs -> F#:Util.fs:module:App.Util exact 1 file/symbol
+records sha256 c790a14340b4c89fa8058df0e841fef70ac89a8caffc3bb94163212e2b06a860

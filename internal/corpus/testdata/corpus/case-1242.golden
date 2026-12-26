@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages DreamMaker=semantic
+file "code.dm" DreamMaker
+external external:type:/datum type "/datum"
+symbol DreamMaker:code.dm:type:/datum/object 1-2 "/datum/object"
+symbol DreamMaker:code.dm:proc:/datum/object.bar 3-4 "/datum/object/proc/bar()" qualified "/datum/object.bar" in DreamMaker:code.dm:type:/datum/object
+symbol DreamMaker:code.dm:proc:main 5-7 "/proc/main()"
+CONTAINS DreamMaker:code.dm:type:/datum/object -> DreamMaker:code.dm:proc:/datum/object.bar exact 1 file/symbol
+DEFINES file:code.dm -> DreamMaker:code.dm:proc:/datum/object.bar exact 1 file/symbol
+DEFINES file:code.dm -> DreamMaker:code.dm:proc:main exact 1 file/symbol
+DEFINES file:code.dm -> DreamMaker:code.dm:type:/datum/object exact 1 file/symbol
+EXTENDS DreamMaker:code.dm:type:/datum/object -> external:type:/datum name_only 0.75 external/external
+INHERITS DreamMaker:code.dm:type:/datum/object -> external:type:/datum name_only 0.75 external/external
+records sha256 95874e80f415bfddc7936a1fada3ec2e13f7a36b9098ec04d6096030e47e4c72

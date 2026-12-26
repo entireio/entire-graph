@@ -17,6 +17,13 @@ cargo build --manifest-path rust/graph-core/Cargo.toml --release --locked
 cargo test --manifest-path rust/graph-core/Cargo.toml --release --locked
 ```
 
+`tests/grammar_pin.rs` indexes every file in `tests/testdata/grammar-pin`, one
+corpus of valid constructs per grammar-backed language. Each file must index
+without a partial failure and keep every declaration named by a
+`pin: <kind> <qualified name>` comment, because a grammar can also drop a
+declaration without an error node. Add a construct and its pins there when a
+grammar or mask change must keep it.
+
 Without a Go installation, set `TREE_SITTER_DIR` to the unpacked pinned
 module directory containing `api.h`. Cargo also accepts `--offline` when its
 dependencies are cached. Leave the default `standalone` feature enabled.

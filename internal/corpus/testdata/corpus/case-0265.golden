@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Logger.scala" Scala
+symbol Scala:Logger.scala:trait:Logger 1-6 "trait Logger"
+symbol Scala:Logger.scala:method:Logger.prefix 2-2 "def prefix(): String =" qualified "Logger.prefix" in Scala:Logger.scala:trait:Logger
+symbol Scala:Logger.scala:method:Logger.log 3-5 "def log(msg: String): Unit =" qualified "Logger.log" in Scala:Logger.scala:trait:Logger
+symbol Scala:Logger.scala:class:Service 8-12 "class Service extends Logger"
+symbol Scala:Logger.scala:method:Service.run 9-11 "def run(): Unit =" qualified "Service.run" in Scala:Logger.scala:class:Service
+CALLS Scala:Logger.scala:method:Logger.log -> Scala:Logger.scala:method:Logger.prefix exact 0.92 file/symbol
+CALLS Scala:Logger.scala:method:Service.run -> Scala:Logger.scala:method:Logger.log exact 0.92 file/symbol
+CONTAINS Scala:Logger.scala:class:Service -> Scala:Logger.scala:method:Service.run exact 1 file/symbol
+CONTAINS Scala:Logger.scala:trait:Logger -> Scala:Logger.scala:method:Logger.log exact 1 file/symbol
+CONTAINS Scala:Logger.scala:trait:Logger -> Scala:Logger.scala:method:Logger.prefix exact 1 file/symbol
+DEFINES file:Logger.scala -> Scala:Logger.scala:class:Service exact 1 file/symbol
+DEFINES file:Logger.scala -> Scala:Logger.scala:method:Logger.log exact 1 file/symbol
+DEFINES file:Logger.scala -> Scala:Logger.scala:method:Logger.prefix exact 1 file/symbol
+DEFINES file:Logger.scala -> Scala:Logger.scala:method:Service.run exact 1 file/symbol
+DEFINES file:Logger.scala -> Scala:Logger.scala:trait:Logger exact 1 file/symbol
+IMPLEMENTS Scala:Logger.scala:class:Service -> Scala:Logger.scala:trait:Logger exact 0.9 file/symbol
+records sha256 8e04e5c613537de2a594f0ac0f40116e1fbbff97c797b9c461af78abc3944594

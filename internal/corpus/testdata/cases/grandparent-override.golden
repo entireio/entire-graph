@@ -1,0 +1,38 @@
+stats files=1 parsed=1 symbols=9 relations=25 partial_failures=0 completeness=ok
+languages Python=semantic
+file "inheritance.py" Python
+symbol Python:inheritance.py:class:Base 8-13 "class Base"
+symbol Python:inheritance.py:method:Base.compute 9-10 "def compute(self, n: int) -> int" qualified "Base.compute" in Python:inheritance.py:class:Base
+symbol Python:inheritance.py:method:Base.shared 12-13 "def shared(self) -> str" qualified "Base.shared" in Python:inheritance.py:class:Base
+symbol Python:inheritance.py:class:Middle 16-18 "class Middle(Base)"
+symbol Python:inheritance.py:method:Middle.compute 17-18 "def compute(self, n: int) -> int" qualified "Middle.compute" in Python:inheritance.py:class:Middle
+symbol Python:inheritance.py:class:Derived 21-23 "class Derived(Middle)"
+symbol Python:inheritance.py:method:Derived.shared 22-23 "def shared(self) -> str" qualified "Derived.shared" in Python:inheritance.py:class:Derived
+symbol Python:inheritance.py:class:Leaf 26-30 "class Leaf(Derived)"
+symbol Python:inheritance.py:method:Leaf.run 29-30 "def run(self, n: int) -> int" qualified "Leaf.run" in Python:inheritance.py:class:Leaf
+CALLS Python:inheritance.py:method:Leaf.run -> Python:inheritance.py:method:Derived.shared type_inferred 0.82 file/symbol
+CALLS Python:inheritance.py:method:Leaf.run -> Python:inheritance.py:method:Middle.compute type_inferred 0.82 file/symbol
+CONTAINS Python:inheritance.py:class:Base -> Python:inheritance.py:method:Base.compute exact 1 file/symbol
+CONTAINS Python:inheritance.py:class:Base -> Python:inheritance.py:method:Base.shared exact 1 file/symbol
+CONTAINS Python:inheritance.py:class:Derived -> Python:inheritance.py:method:Derived.shared exact 1 file/symbol
+CONTAINS Python:inheritance.py:class:Leaf -> Python:inheritance.py:method:Leaf.run exact 1 file/symbol
+CONTAINS Python:inheritance.py:class:Middle -> Python:inheritance.py:method:Middle.compute exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:class:Base exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:class:Derived exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:class:Leaf exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:class:Middle exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:method:Base.compute exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:method:Base.shared exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:method:Derived.shared exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:method:Leaf.run exact 1 file/symbol
+DEFINES file:inheritance.py -> Python:inheritance.py:method:Middle.compute exact 1 file/symbol
+EXTENDS Python:inheritance.py:class:Derived -> Python:inheritance.py:class:Middle exact 0.9 file/symbol
+EXTENDS Python:inheritance.py:class:Leaf -> Python:inheritance.py:class:Derived exact 0.9 file/symbol
+EXTENDS Python:inheritance.py:class:Middle -> Python:inheritance.py:class:Base exact 0.9 file/symbol
+INHERITS Python:inheritance.py:class:Derived -> Python:inheritance.py:class:Middle exact 0.9 file/symbol
+INHERITS Python:inheritance.py:class:Leaf -> Python:inheritance.py:class:Derived exact 0.9 file/symbol
+INHERITS Python:inheritance.py:class:Middle -> Python:inheritance.py:class:Base exact 0.9 file/symbol
+OVERRIDES Python:inheritance.py:method:Derived.shared -> Python:inheritance.py:method:Base.shared exact 0.8 module/symbol
+OVERRIDES Python:inheritance.py:method:Middle.compute -> Python:inheritance.py:method:Base.compute exact 0.85 module/symbol
+SIMILAR_TO Python:inheritance.py:method:Base.shared -> Python:inheritance.py:method:Derived.shared pattern 1 workspace/symbol
+records sha256 f4fc2d9e24044d3b097bebe94e4dd8c84b7418f8c45c2031aa98f9bb973009b9

@@ -1,0 +1,18 @@
+stats files=3 parsed=3 symbols=2 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/contracting.py" Python
+file "pkg/other.py" Python
+external external:import:builtins import "builtins"
+external external:import:contracting import "contracting"
+external external:symbol:contracting.Contract symbol "contracting.Contract"
+symbol Python:pkg/contracting.py:function:build 4-5 "def build()"
+symbol Python:pkg/other.py:function:other 3-4 "def other()"
+CALLS Python:pkg/contracting.py:function:build -> external:symbol:contracting.Contract import_external 0.78 external/external
+CALLS Python:pkg/other.py:function:other -> external:symbol:contracting.Contract import_external 0.78 external/external
+DEFINES file:pkg/contracting.py -> Python:pkg/contracting.py:function:build exact 1 file/symbol
+DEFINES file:pkg/other.py -> Python:pkg/other.py:function:other exact 1 file/symbol
+IMPORTS file:pkg/contracting.py -> external:import:builtins name_only 0.8 external/external
+IMPORTS file:pkg/contracting.py -> external:import:contracting name_only 0.8 external/external
+IMPORTS file:pkg/other.py -> external:import:contracting name_only 0.8 external/external
+records sha256 9f76d5c8a09e7577d5ae4c5dcbc48c5caa1b77ad39367849c2cbf5ba9c6a6792

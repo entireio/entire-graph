@@ -1,0 +1,15 @@
+fixture-archive v1
+file "A.cs" 405
+public interface IA { int Get(); }
+public interface IB { int Get(); }
+public class C : IA, IB {
+    int IA.Get() { return LeafA(); }
+    int IB.Get() { return LeafB(); }
+    public int Get() { return LeafP(); }
+    int LeafA() { return 1; }
+    int LeafB() { return 2; }
+    int LeafP() { return 3; }
+    public int Use() { return this.Get(); }
+}
+public class U { public int Go(C c) { return c.Get(); } }
+

@@ -1,0 +1,44 @@
+stats files=5 parsed=5 symbols=11 relations=25 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/app/Base.java" Java
+file "src/app/Direct.java" Java
+file "src/app/Gateway.java" Java
+file "src/app/Other.java" Java
+file "src/app/Sub.java" Java
+symbol Java:src/app/Base.java:class:Base 2-4 "public class Base"
+symbol Java:src/app/Base.java:field:Base.gw 3-3 "gw Gateway" qualified "Base.gw" in Java:src/app/Base.java:class:Base
+symbol Java:src/app/Direct.java:class:Direct 2-7 "public class Direct"
+symbol Java:src/app/Direct.java:field:Direct.gw 3-3 "gw Gateway" qualified "Direct.gw" in Java:src/app/Direct.java:class:Direct
+symbol Java:src/app/Direct.java:method:Direct.run 4-6 "public void run()" qualified "Direct.run" in Java:src/app/Direct.java:class:Direct
+symbol Java:src/app/Gateway.java:class:Gateway 2-4 "public class Gateway"
+symbol Java:src/app/Gateway.java:method:Gateway.charge 3-3 "public void charge()" qualified "Gateway.charge" in Java:src/app/Gateway.java:class:Gateway
+symbol Java:src/app/Other.java:class:Other 2-4 "public class Other"
+symbol Java:src/app/Other.java:method:Other.charge 3-3 "public void charge()" qualified "Other.charge" in Java:src/app/Other.java:class:Other
+symbol Java:src/app/Sub.java:class:Sub 2-6 "public class Sub extends Base"
+symbol Java:src/app/Sub.java:method:Sub.run 3-5 "public void run()" qualified "Sub.run" in Java:src/app/Sub.java:class:Sub
+CALLS Java:src/app/Direct.java:method:Direct.run -> Java:src/app/Gateway.java:method:Gateway.charge type_inferred 0.81 module/symbol
+CALLS Java:src/app/Sub.java:method:Sub.run -> Java:src/app/Gateway.java:method:Gateway.charge type_inferred 0.81 module/symbol
+CONTAINS Java:src/app/Base.java:class:Base -> Java:src/app/Base.java:field:Base.gw exact 1 file/symbol
+CONTAINS Java:src/app/Direct.java:class:Direct -> Java:src/app/Direct.java:field:Direct.gw exact 1 file/symbol
+CONTAINS Java:src/app/Direct.java:class:Direct -> Java:src/app/Direct.java:method:Direct.run exact 1 file/symbol
+CONTAINS Java:src/app/Gateway.java:class:Gateway -> Java:src/app/Gateway.java:method:Gateway.charge exact 1 file/symbol
+CONTAINS Java:src/app/Other.java:class:Other -> Java:src/app/Other.java:method:Other.charge exact 1 file/symbol
+CONTAINS Java:src/app/Sub.java:class:Sub -> Java:src/app/Sub.java:method:Sub.run exact 1 file/symbol
+DEFINES file:src/app/Base.java -> Java:src/app/Base.java:class:Base exact 1 file/symbol
+DEFINES file:src/app/Base.java -> Java:src/app/Base.java:field:Base.gw exact 1 file/symbol
+DEFINES file:src/app/Direct.java -> Java:src/app/Direct.java:class:Direct exact 1 file/symbol
+DEFINES file:src/app/Direct.java -> Java:src/app/Direct.java:field:Direct.gw exact 1 file/symbol
+DEFINES file:src/app/Direct.java -> Java:src/app/Direct.java:method:Direct.run exact 1 file/symbol
+DEFINES file:src/app/Gateway.java -> Java:src/app/Gateway.java:class:Gateway exact 1 file/symbol
+DEFINES file:src/app/Gateway.java -> Java:src/app/Gateway.java:method:Gateway.charge exact 1 file/symbol
+DEFINES file:src/app/Other.java -> Java:src/app/Other.java:class:Other exact 1 file/symbol
+DEFINES file:src/app/Other.java -> Java:src/app/Other.java:method:Other.charge exact 1 file/symbol
+DEFINES file:src/app/Sub.java -> Java:src/app/Sub.java:class:Sub exact 1 file/symbol
+DEFINES file:src/app/Sub.java -> Java:src/app/Sub.java:method:Sub.run exact 1 file/symbol
+EXTENDS Java:src/app/Sub.java:class:Sub -> Java:src/app/Base.java:class:Base name_only 0.85 module/symbol
+INHERITS Java:src/app/Sub.java:class:Sub -> Java:src/app/Base.java:class:Base name_only 0.85 module/symbol
+READS_FIELD Java:src/app/Direct.java:method:Direct.run -> Java:src/app/Direct.java:field:Direct.gw type_inferred 0.9 file/symbol
+SIMILAR_TO Java:src/app/Direct.java:method:Direct.run -> Java:src/app/Sub.java:method:Sub.run pattern 1 workspace/symbol
+USES_TYPE Java:src/app/Base.java:class:Base -> Java:src/app/Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+USES_TYPE Java:src/app/Direct.java:class:Direct -> Java:src/app/Gateway.java:class:Gateway import_resolved 0.85 module/symbol
+records sha256 9e64c319423241112b52daebc978908c9ac1419bbe2e59ae966ede6ed7ef9e5f

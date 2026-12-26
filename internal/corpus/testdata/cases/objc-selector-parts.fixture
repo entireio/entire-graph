@@ -1,0 +1,17 @@
+fixture-archive v1
+file "C.m" 453
+#import <Foundation/Foundation.h>
+@interface Cache : NSObject
+@end
+@implementation Cache
+- (void)refresh { }
++ (void)refresh { }
+- (void)moveLayout:(int)a intoGroupType:(int)b {}
+- (void)moveLayout:(int)a intoOther:(int)b {}
+- (void)rec { [self rec]; }
+@end
+void classSend(void) { [Cache refresh]; }
+void instSend(Cache *c) { [c refresh]; }
+void selA(Cache *c) { [c moveLayout:1 intoGroupType:2]; }
+void selB(Cache *c) { [c moveLayout:1 intoOther:2]; }
+

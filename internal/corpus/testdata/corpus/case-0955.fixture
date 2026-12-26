@@ -1,0 +1,21 @@
+fixture-archive v1
+file "app/main.py" 137
+import pkg
+import pkg.sub
+from pkg import top
+from pkg.sub import subf
+
+def run():
+    pkg.top()
+    pkg.sub.subf()
+    top()
+    subf()
+
+file "pkg/__init__.py" 24
+def top():
+    return 1
+
+file "pkg/sub/__init__.py" 25
+def subf():
+    return 1
+

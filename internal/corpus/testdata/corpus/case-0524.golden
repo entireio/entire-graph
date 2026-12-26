@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages Java=semantic
+file "IReport.java" Java
+file "Report.java" Java
+file "User.java" Java
+symbol Java:IReport.java:interface:IReport 1-3 "interface IReport"
+symbol Java:IReport.java:method:IReport.build 2-2 "String build()" qualified "IReport.build" in Java:IReport.java:interface:IReport
+symbol Java:Report.java:class:Report 1-8 "class Report implements IReport"
+symbol Java:Report.java:method:Report.build 2-4 "public String build()" qualified "Report.build" in Java:Report.java:class:Report
+symbol Java:Report.java:method:Report.format 5-7 "private String format()" qualified "Report.format" in Java:Report.java:class:Report
+symbol Java:User.java:class:User 1-6 "class User"
+symbol Java:User.java:field:User.r 2-2 "r IReport" qualified "User.r" in Java:User.java:class:User
+symbol Java:User.java:method:User.go 3-5 "void go()" qualified "User.go" in Java:User.java:class:User
+CALLS Java:Report.java:method:Report.build -> Java:Report.java:method:Report.format exact 0.92 file/symbol
+CALLS Java:User.java:method:User.go -> Java:IReport.java:method:IReport.build type_inferred 0.8 module/symbol
+CALLS Java:User.java:method:User.go -> Java:Report.java:method:Report.build type_inferred 0.7 module/symbol
+CONTAINS Java:IReport.java:interface:IReport -> Java:IReport.java:method:IReport.build exact 1 file/symbol
+CONTAINS Java:Report.java:class:Report -> Java:Report.java:method:Report.build exact 1 file/symbol
+CONTAINS Java:Report.java:class:Report -> Java:Report.java:method:Report.format exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:field:User.r exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.go exact 1 file/symbol
+DATA_FLOWS Java:Report.java:method:Report.format -> Java:Report.java:method:Report.build exact 0.75 file/symbol
+DEFINES file:IReport.java -> Java:IReport.java:interface:IReport exact 1 file/symbol
+DEFINES file:IReport.java -> Java:IReport.java:method:IReport.build exact 1 file/symbol
+DEFINES file:Report.java -> Java:Report.java:class:Report exact 1 file/symbol
+DEFINES file:Report.java -> Java:Report.java:method:Report.build exact 1 file/symbol
+DEFINES file:Report.java -> Java:Report.java:method:Report.format exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:class:User exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:field:User.r exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.go exact 1 file/symbol
+IMPLEMENTS Java:Report.java:class:Report -> Java:IReport.java:interface:IReport name_only 0.85 module/symbol
+OVERRIDES Java:Report.java:method:Report.build -> Java:IReport.java:method:IReport.build exact 0.85 module/symbol
+USES_TYPE Java:User.java:class:User -> Java:IReport.java:interface:IReport name_only 0.75 module/symbol
+records sha256 28d6956d75588fce9fa6f8b46cc3751a226df2eac13ebbcfcdeef4e233d2cb43

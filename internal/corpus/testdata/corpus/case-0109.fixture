@@ -1,0 +1,19 @@
+fixture-archive v1
+file "A.java" 59
+class Point { int x; }
+class Rect { Point origin; int w; }
+
+file "a.go" 77
+package a
+type Point struct{ X int }
+type Rect struct{ Origin Point; W int }
+
+file "a.rs" 82
+pub struct Point { pub x: i32 }
+pub struct Rect { pub origin: Point, pub w: i32 }
+
+file "a.ts" 120
+export class Point { x = 0 }
+export class Rect { origin: Point = new Point(); w = 0 }
+export interface Box { p: Point }
+

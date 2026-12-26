@@ -1,0 +1,21 @@
+stats files=3 parsed=3 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "fn.ts" TypeScript
+file "native.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:fn.ts:function:plainDefault 1-1 "function plainDefault()"
+symbol TypeScript:native.ts:method:toast 2-2 "toast()"
+symbol TypeScript:native.ts:method:other 3-3 "other()"
+symbol TypeScript:use.ts:function:go 3-3 "function go()"
+symbol TypeScript:use.ts:function:ctl 4-4 "function ctl()"
+CALLS TypeScript:use.ts:function:ctl -> TypeScript:fn.ts:function:plainDefault import_resolved 0.86 module/symbol
+CALLS TypeScript:use.ts:function:go -> TypeScript:native.ts:method:toast import_resolved 0.84 module/symbol
+DATA_FLOWS TypeScript:fn.ts:function:plainDefault -> TypeScript:use.ts:function:ctl import_resolved 0.75 module/symbol
+DEFINES file:fn.ts -> TypeScript:fn.ts:function:plainDefault exact 1 file/symbol
+DEFINES file:native.ts -> TypeScript:native.ts:method:other exact 1 file/symbol
+DEFINES file:native.ts -> TypeScript:native.ts:method:toast exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:ctl exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:go exact 1 file/symbol
+IMPORTS file:use.ts -> file:fn.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:native.ts import_resolved 0.95 module/file
+records sha256 53f274f37ca2bd9efba4666b544b6f642894c865b0472d74fe75d6a612feba89

@@ -1,0 +1,6 @@
+fixture-archive v1
+file "t.ts" 188
+export interface Store { run(q: string): void; n: number }
+export interface Ports { exec: Store['run']; count: Store['n']; cb: () => number }
+export function go(p: Ports) { p.exec('x'); }
+

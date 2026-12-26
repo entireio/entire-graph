@@ -1,0 +1,58 @@
+stats files=5 parsed=5 symbols=13 relations=37 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/other.ts" TypeScript
+file "src/service.ts" TypeScript
+file "src/via-field.ts" TypeScript
+file "src/via-local.ts" TypeScript
+file "src/via-param.ts" TypeScript
+symbol TypeScript:src/other.ts:class:Other 1-3 "class Other"
+symbol TypeScript:src/other.ts:method:Other.build 2-2 "build(id: string): string" qualified "Other.build" in TypeScript:src/other.ts:class:Other
+symbol TypeScript:src/service.ts:class:WidgetService 1-3 "class WidgetService"
+symbol TypeScript:src/service.ts:method:WidgetService.build 2-2 "build(id: string): string" qualified "WidgetService.build" in TypeScript:src/service.ts:class:WidgetService
+symbol TypeScript:src/via-field.ts:class:ViaField 2-6 "class ViaField"
+symbol TypeScript:src/via-field.ts:field:ViaField.widgets 3-3 "widgets : WidgetService" qualified "ViaField.widgets" in TypeScript:src/via-field.ts:class:ViaField
+symbol TypeScript:src/via-field.ts:method:ViaField.constructor 4-4 "constructor(w: WidgetService)" qualified "ViaField.constructor" in TypeScript:src/via-field.ts:class:ViaField
+symbol TypeScript:src/via-field.ts:method:ViaField.runViaField 5-5 "runViaField(): string" qualified "ViaField.runViaField" in TypeScript:src/via-field.ts:class:ViaField
+symbol TypeScript:src/via-local.ts:class:ViaLocal 2-4 "class ViaLocal"
+symbol TypeScript:src/via-local.ts:method:ViaLocal.runViaLocalParam 3-3 "runViaLocalParam(w: WidgetService): string" qualified "ViaLocal.runViaLocalParam" in TypeScript:src/via-local.ts:class:ViaLocal
+symbol TypeScript:src/via-param.ts:class:ViaParam 2-5 "class ViaParam"
+symbol TypeScript:src/via-param.ts:method:ViaParam.constructor 3-3 "constructor(private readonly widgets: WidgetService)" qualified "ViaParam.constructor" in TypeScript:src/via-param.ts:class:ViaParam
+symbol TypeScript:src/via-param.ts:method:ViaParam.runViaParam 4-4 "runViaParam(): string" qualified "ViaParam.runViaParam" in TypeScript:src/via-param.ts:class:ViaParam
+CALLS TypeScript:src/via-field.ts:method:ViaField.runViaField -> TypeScript:src/service.ts:method:WidgetService.build type_inferred 0.8 module/symbol
+CALLS TypeScript:src/via-local.ts:method:ViaLocal.runViaLocalParam -> TypeScript:src/service.ts:method:WidgetService.build type_inferred 0.83 module/symbol
+CALLS TypeScript:src/via-param.ts:method:ViaParam.runViaParam -> TypeScript:src/service.ts:method:WidgetService.build type_inferred 0.8 module/symbol
+CONTAINS TypeScript:src/other.ts:class:Other -> TypeScript:src/other.ts:method:Other.build exact 1 file/symbol
+CONTAINS TypeScript:src/service.ts:class:WidgetService -> TypeScript:src/service.ts:method:WidgetService.build exact 1 file/symbol
+CONTAINS TypeScript:src/via-field.ts:class:ViaField -> TypeScript:src/via-field.ts:field:ViaField.widgets exact 1 file/symbol
+CONTAINS TypeScript:src/via-field.ts:class:ViaField -> TypeScript:src/via-field.ts:method:ViaField.constructor exact 1 file/symbol
+CONTAINS TypeScript:src/via-field.ts:class:ViaField -> TypeScript:src/via-field.ts:method:ViaField.runViaField exact 1 file/symbol
+CONTAINS TypeScript:src/via-local.ts:class:ViaLocal -> TypeScript:src/via-local.ts:method:ViaLocal.runViaLocalParam exact 1 file/symbol
+CONTAINS TypeScript:src/via-param.ts:class:ViaParam -> TypeScript:src/via-param.ts:method:ViaParam.constructor exact 1 file/symbol
+CONTAINS TypeScript:src/via-param.ts:class:ViaParam -> TypeScript:src/via-param.ts:method:ViaParam.runViaParam exact 1 file/symbol
+DEFINES file:src/other.ts -> TypeScript:src/other.ts:class:Other exact 1 file/symbol
+DEFINES file:src/other.ts -> TypeScript:src/other.ts:method:Other.build exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:class:WidgetService exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:method:WidgetService.build exact 1 file/symbol
+DEFINES file:src/via-field.ts -> TypeScript:src/via-field.ts:class:ViaField exact 1 file/symbol
+DEFINES file:src/via-field.ts -> TypeScript:src/via-field.ts:field:ViaField.widgets exact 1 file/symbol
+DEFINES file:src/via-field.ts -> TypeScript:src/via-field.ts:method:ViaField.constructor exact 1 file/symbol
+DEFINES file:src/via-field.ts -> TypeScript:src/via-field.ts:method:ViaField.runViaField exact 1 file/symbol
+DEFINES file:src/via-local.ts -> TypeScript:src/via-local.ts:class:ViaLocal exact 1 file/symbol
+DEFINES file:src/via-local.ts -> TypeScript:src/via-local.ts:method:ViaLocal.runViaLocalParam exact 1 file/symbol
+DEFINES file:src/via-param.ts -> TypeScript:src/via-param.ts:class:ViaParam exact 1 file/symbol
+DEFINES file:src/via-param.ts -> TypeScript:src/via-param.ts:method:ViaParam.constructor exact 1 file/symbol
+DEFINES file:src/via-param.ts -> TypeScript:src/via-param.ts:method:ViaParam.runViaParam exact 1 file/symbol
+IMPORTS file:src/via-field.ts -> file:src/service.ts import_resolved 0.95 module/file
+IMPORTS file:src/via-local.ts -> file:src/service.ts import_resolved 0.95 module/file
+IMPORTS file:src/via-param.ts -> file:src/service.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:src/via-field.ts:method:ViaField.constructor -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:src/via-local.ts:method:ViaLocal.runViaLocalParam -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:src/via-param.ts:method:ViaParam.constructor -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:src/via-field.ts:method:ViaField.runViaField -> TypeScript:src/via-field.ts:field:ViaField.widgets type_inferred 0.9 file/symbol
+SIMILAR_TO TypeScript:src/via-field.ts:method:ViaField.runViaField -> TypeScript:src/via-param.ts:method:ViaParam.runViaParam pattern 0.86 workspace/symbol
+USES_TYPE TypeScript:src/via-field.ts:class:ViaField -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:src/via-field.ts:method:ViaField.constructor -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:src/via-local.ts:method:ViaLocal.runViaLocalParam -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:src/via-param.ts:method:ViaParam.constructor -> TypeScript:src/service.ts:class:WidgetService import_resolved 0.85 module/symbol
+WRITES_FIELD TypeScript:src/via-field.ts:method:ViaField.constructor -> TypeScript:src/via-field.ts:field:ViaField.widgets type_inferred 0.9 file/symbol
+records sha256 a709a16d505e24cb5274635fb961306d98e60d42644d0025def3df5cb3ab2e52

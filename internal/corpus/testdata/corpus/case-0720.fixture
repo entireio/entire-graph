@@ -1,0 +1,17 @@
+fixture-archive v1
+file "include/api.h" 154
+#ifdef __cplusplus
+extern "C" {
+#endif
+struct api_params { int n; };
+int api_init(struct api_params *p);
+void api_free(void);
+#ifdef __cplusplus
+}
+#endif
+
+file "src/api.c" 103
+#include "../include/api.h"
+int api_init(struct api_params *p) { return p->n; }
+void api_free(void) {}
+

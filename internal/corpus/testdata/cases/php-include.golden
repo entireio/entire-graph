@@ -1,0 +1,18 @@
+stats files=3 parsed=3 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "index.php" PHP
+file "lib/db.php" PHP
+file "lib/helpers.php" PHP
+symbol PHP:index.php:function:page 6-6 "function page()"
+symbol PHP:lib/db.php:function:db_connect 2-2 "function db_connect()"
+symbol PHP:lib/helpers.php:function:render_title 2-2 "function render_title($t)"
+CALLS PHP:index.php:function:page -> PHP:lib/helpers.php:function:render_title import_resolved 0.86 module/symbol
+CALLS file:index.php -> PHP:lib/db.php:function:db_connect import_resolved 0.8 module/symbol
+CALLS file:index.php -> PHP:lib/helpers.php:function:render_title import_resolved 0.8 module/symbol
+DATA_FLOWS PHP:lib/helpers.php:function:render_title -> PHP:index.php:function:page import_resolved 0.75 module/symbol
+DEFINES file:index.php -> PHP:index.php:function:page exact 1 file/symbol
+DEFINES file:lib/db.php -> PHP:lib/db.php:function:db_connect exact 1 file/symbol
+DEFINES file:lib/helpers.php -> PHP:lib/helpers.php:function:render_title exact 1 file/symbol
+IMPORTS file:index.php -> file:lib/db.php import_resolved 0.9 module/file
+IMPORTS file:index.php -> file:lib/helpers.php import_resolved 0.9 module/file
+records sha256 910257bb770186b2aa1f54c7a9a5475fc215745c58be4794d6d242a737f00204

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Bom.cs" 89
+﻿public class Svc { public int Run() { return Helper(); } int Helper() { return 1; } }
+
+file "bom.go" 71
+﻿package main
+
+func A() int { return B() }
+func B() int { return 1 }
+
+file "bom.py" 85
+﻿class Top:
+    def run(self):
+        return helper()
+
+def helper():
+    return 1
+
+file "bom.ts" 79
+﻿export function tsA() { return tsB(); }
+export function tsB() { return 1; }
+
+file "nobom.py" 85
+class Top2:
+    def run(self):
+        return helper2()
+
+def helper2():
+    return 1
+

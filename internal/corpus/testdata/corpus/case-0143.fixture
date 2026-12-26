@@ -1,0 +1,13 @@
+fixture-archive v1
+file "Cargo.toml" 38
+[workspace]
+members = ["crates/core"]
+
+file "crates/core/Cargo.toml" 42
+[package]
+name = "core"
+version = "0.1.0"
+
+file "crates/core/src/lib.rs" 24
+pub fn f() -> i32 { 1 }
+

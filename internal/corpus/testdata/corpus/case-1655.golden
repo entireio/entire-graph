@@ -1,0 +1,100 @@
+stats files=4 parsed=4 symbols=23 relations=70 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "other.go" Go
+file "remote_calls.go" Go
+file "worker.go" Go
+symbol Go Module:go.mod:module:example.com/w 1-1 "module example.com/w"
+symbol Go:other.go:type:Remote 4-6 "Remote struct { api API }"
+symbol Go:other.go:field:Remote.api 5-5 "api API" qualified "Remote.api" in Go:other.go:type:Remote
+symbol Go:remote_calls.go:method:Remote.List 3-3 "func (r Remote) List() []int" qualified "Remote.List"
+symbol Go:remote_calls.go:function:local 5-8 "func local() []int"
+symbol Go:worker.go:type:API 3-6 "API interface { Containers() []int ImageContainers() []int }"
+symbol Go:worker.go:method:API.Containers 4-4 "Containers() []int" qualified "API.Containers" in Go:worker.go:type:API
+symbol Go:worker.go:method:API.ImageContainers 5-5 "ImageContainers() []int" qualified "API.ImageContainers" in Go:worker.go:type:API
+symbol Go:worker.go:type:Client 8-8 "Client struct{}"
+symbol Go:worker.go:method:Client.Containers 10-10 "func (c Client) Containers() []int" qualified "Client.Containers" in Go:worker.go:type:Client
+symbol Go:worker.go:method:Client.ImageContainers 11-11 "func (c Client) ImageContainers() []int" qualified "Client.ImageContainers" in Go:worker.go:type:Client
+symbol Go:worker.go:type:Fake 13-13 "Fake struct{}"
+symbol Go:worker.go:method:Fake.Containers 15-15 "func (f Fake) Containers() []int" qualified "Fake.Containers" in Go:worker.go:type:Fake
+symbol Go:worker.go:method:Fake.ImageContainers 16-16 "func (f Fake) ImageContainers() []int" qualified "Fake.ImageContainers" in Go:worker.go:type:Fake
+symbol Go:worker.go:type:Worker 18-20 "Worker struct { api API }"
+symbol Go:worker.go:field:Worker.api 19-19 "api API" qualified "Worker.api" in Go:worker.go:type:Worker
+symbol Go:worker.go:method:Worker.Inventory 22-22 "func (w Worker) Inventory() []int" qualified "Worker.Inventory" in Go:worker.go:type:Worker
+symbol Go:worker.go:method:Worker.Recheck 23-23 "func (w *Worker) Recheck() []int" qualified "Worker.Recheck" in Go:worker.go:type:Worker
+symbol Go:worker.go:function:typedParam 25-25 "func typedParam(api API) []int"
+symbol Go:worker.go:type:Inline 27-29 "Inline struct { r interface{ Read() int } }"
+symbol Go:worker.go:field:Inline.r 28-28 "r interface{ Read() int }" qualified "Inline.r" in Go:worker.go:type:Inline
+symbol Go:worker.go:method:Inline.Use 31-31 "func (i Inline) Use() int" qualified "Inline.Use" in Go:worker.go:type:Inline
+symbol Go:worker.go:function:Read 33-33 "func Read() int"
+CALLS Go:remote_calls.go:function:local -> Go:worker.go:method:API.ImageContainers type_inferred 0.77 module/symbol
+CALLS Go:remote_calls.go:function:local -> Go:worker.go:method:Client.ImageContainers type_inferred 0.7 module/symbol
+CALLS Go:remote_calls.go:function:local -> Go:worker.go:method:Fake.ImageContainers type_inferred 0.7 module/symbol
+CALLS Go:remote_calls.go:method:Remote.List -> Go:worker.go:method:API.Containers type_inferred 0.77 module/symbol
+CALLS Go:remote_calls.go:method:Remote.List -> Go:worker.go:method:Client.Containers type_inferred 0.7 module/symbol
+CALLS Go:remote_calls.go:method:Remote.List -> Go:worker.go:method:Fake.Containers type_inferred 0.7 module/symbol
+CALLS Go:worker.go:function:typedParam -> Go:worker.go:method:API.Containers type_inferred 0.85 file/symbol
+CALLS Go:worker.go:function:typedParam -> Go:worker.go:method:Client.Containers type_inferred 0.7 file/symbol
+CALLS Go:worker.go:function:typedParam -> Go:worker.go:method:Fake.Containers type_inferred 0.7 file/symbol
+CALLS Go:worker.go:method:Worker.Inventory -> Go:worker.go:method:API.Containers type_inferred 0.77 file/symbol
+CALLS Go:worker.go:method:Worker.Inventory -> Go:worker.go:method:Client.Containers type_inferred 0.7 file/symbol
+CALLS Go:worker.go:method:Worker.Inventory -> Go:worker.go:method:Fake.Containers type_inferred 0.7 file/symbol
+CALLS Go:worker.go:method:Worker.Recheck -> Go:worker.go:method:API.ImageContainers type_inferred 0.77 file/symbol
+CALLS Go:worker.go:method:Worker.Recheck -> Go:worker.go:method:Client.ImageContainers type_inferred 0.7 file/symbol
+CALLS Go:worker.go:method:Worker.Recheck -> Go:worker.go:method:Fake.ImageContainers type_inferred 0.7 file/symbol
+CONTAINS Go:other.go:type:Remote -> Go:other.go:field:Remote.api exact 1 file/symbol
+CONTAINS Go:other.go:type:Remote -> Go:remote_calls.go:method:Remote.List exact 1 module/symbol
+CONTAINS Go:worker.go:type:API -> Go:worker.go:method:API.Containers exact 1 file/symbol
+CONTAINS Go:worker.go:type:API -> Go:worker.go:method:API.ImageContainers exact 1 file/symbol
+CONTAINS Go:worker.go:type:Client -> Go:worker.go:method:Client.Containers exact 1 file/symbol
+CONTAINS Go:worker.go:type:Client -> Go:worker.go:method:Client.ImageContainers exact 1 file/symbol
+CONTAINS Go:worker.go:type:Fake -> Go:worker.go:method:Fake.Containers exact 1 file/symbol
+CONTAINS Go:worker.go:type:Fake -> Go:worker.go:method:Fake.ImageContainers exact 1 file/symbol
+CONTAINS Go:worker.go:type:Inline -> Go:worker.go:field:Inline.r exact 1 file/symbol
+CONTAINS Go:worker.go:type:Inline -> Go:worker.go:method:Inline.Use exact 1 file/symbol
+CONTAINS Go:worker.go:type:Worker -> Go:worker.go:field:Worker.api exact 1 file/symbol
+CONTAINS Go:worker.go:type:Worker -> Go:worker.go:method:Worker.Inventory exact 1 file/symbol
+CONTAINS Go:worker.go:type:Worker -> Go:worker.go:method:Worker.Recheck exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/w exact 1 file/symbol
+DEFINES file:other.go -> Go:other.go:field:Remote.api exact 1 file/symbol
+DEFINES file:other.go -> Go:other.go:type:Remote exact 1 file/symbol
+DEFINES file:remote_calls.go -> Go:remote_calls.go:function:local exact 1 file/symbol
+DEFINES file:remote_calls.go -> Go:remote_calls.go:method:Remote.List exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:field:Inline.r exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:field:Worker.api exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:function:Read exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:function:typedParam exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:API.Containers exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:API.ImageContainers exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Client.Containers exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Client.ImageContainers exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Fake.Containers exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Fake.ImageContainers exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Inline.Use exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Worker.Inventory exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Worker.Recheck exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:type:API exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:type:Client exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:type:Fake exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:type:Inline exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:type:Worker exact 1 file/symbol
+IMPLEMENTS Go:worker.go:type:Client -> Go:worker.go:type:API type_inferred 0.85 file/symbol
+IMPLEMENTS Go:worker.go:type:Fake -> Go:worker.go:type:API type_inferred 0.85 file/symbol
+PARAM_TYPE Go:worker.go:function:typedParam -> Go:worker.go:type:API exact 0.85 file/symbol
+READS_FIELD Go:remote_calls.go:function:local -> Go:worker.go:field:Worker.api type_inferred 0.85 module/symbol
+READS_FIELD Go:remote_calls.go:method:Remote.List -> Go:other.go:field:Remote.api type_inferred 0.9 module/symbol
+READS_FIELD Go:worker.go:method:Inline.Use -> Go:worker.go:field:Inline.r type_inferred 0.9 file/symbol
+READS_FIELD Go:worker.go:method:Worker.Inventory -> Go:worker.go:field:Worker.api type_inferred 0.9 file/symbol
+READS_FIELD Go:worker.go:method:Worker.Recheck -> Go:worker.go:field:Worker.api type_inferred 0.9 file/symbol
+USES_TYPE Go:other.go:type:Remote -> Go:worker.go:type:API name_only 0.75 module/symbol
+USES_TYPE Go:remote_calls.go:method:Remote.List -> Go:other.go:type:Remote name_only 0.75 module/symbol
+USES_TYPE Go:worker.go:function:typedParam -> Go:worker.go:type:API exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Client.Containers -> Go:worker.go:type:Client exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Client.ImageContainers -> Go:worker.go:type:Client exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Fake.Containers -> Go:worker.go:type:Fake exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Fake.ImageContainers -> Go:worker.go:type:Fake exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Inline.Use -> Go:worker.go:type:Inline exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Worker.Inventory -> Go:worker.go:type:Worker exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Worker.Recheck -> Go:worker.go:type:Worker exact 0.85 file/symbol
+USES_TYPE Go:worker.go:type:Worker -> Go:worker.go:type:API exact 0.85 file/symbol
+records sha256 ab758e96b3a04a9ea2f0c26a0805a74d792e8c0b6f2a92c18ff4f8b689ae5a51

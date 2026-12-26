@@ -1,0 +1,26 @@
+stats files=1 parsed=1 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:struct:Point 1-1 "struct Point"
+symbol C++:a.cpp:field:Point.x 1-1 "x int" qualified "Point.x" in C++:a.cpp:struct:Point
+symbol C++:a.cpp:field:Point.y 1-1 "y int" qualified "Point.y" in C++:a.cpp:struct:Point
+symbol C++:a.cpp:struct:Rect 2-2 "struct Rect"
+symbol C++:a.cpp:field:Rect.origin 2-2 "origin Point" qualified "Rect.origin" in C++:a.cpp:struct:Rect
+symbol C++:a.cpp:field:Rect.w 2-2 "w int" qualified "Rect.w" in C++:a.cpp:struct:Rect
+symbol C++:a.cpp:function:area 3-3 "int area(Rect r)"
+CONTAINS C++:a.cpp:struct:Point -> C++:a.cpp:field:Point.x exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Point -> C++:a.cpp:field:Point.y exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Rect -> C++:a.cpp:field:Rect.origin exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Rect -> C++:a.cpp:field:Rect.w exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Point.x exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Point.y exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Rect.origin exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Rect.w exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:area exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:Point exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:Rect exact 1 file/symbol
+PARAM_TYPE C++:a.cpp:function:area -> C++:a.cpp:struct:Rect exact 0.85 file/symbol
+READS_FIELD C++:a.cpp:function:area -> C++:a.cpp:field:Rect.w type_inferred 0.83 file/symbol
+USES_TYPE C++:a.cpp:function:area -> C++:a.cpp:struct:Rect exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:struct:Rect -> C++:a.cpp:struct:Point exact 0.85 file/symbol
+records sha256 a858d78cffff5e0c51cf73a8346f22b5192b2977493212e230e96d2eaf487a62

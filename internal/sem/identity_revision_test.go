@@ -1,14 +1,20 @@
 package sem
 
 import (
+	"bufio"
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
 
 func TestParserIdentityRevisionsSnapshotAndCaches(t *testing.T) {
 	header := leanHeader(sourceContext{}, "same-release", profileSpec{})
-	if header.IdentityRevision != "23" {
+	if header.IdentityRevision != "60" {
 		t.Fatalf("identity=%q", header.IdentityRevision)
 	}
 	if !strings.HasSuffix(searchSnapshotCacheVersion, "-"+header.IdentityRevision) || !strings.HasSuffix(providerRecordsCacheVersion, "-"+header.IdentityRevision) {
@@ -284,5 +290,61 @@ func assertMarkdownEntities(t *testing.T, content string, want ...string) {
 	}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("markdown entities =\n  %s\nwant\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// TestRustStreamIdentityRevisionMatchesProvider keeps the standalone Rust
+// stream header and the Go provider on one identity revision. The Rust
+// constant is checked in source on every run; when a Rust companion is
+// available, the header it actually writes is checked too.
+func TestRustStreamIdentityRevisionMatchesProvider(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("..", "..", "rust", "graph-core", "src", "stream.rs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := regexp.MustCompile(`IDENTITY_REVISION: &str = "([^"]+)"`).FindSubmatch(source)
+	if match == nil {
+		t.Fatal("stream.rs declares no IDENTITY_REVISION constant")
+	}
+	if got := string(match[1]); got != IdentityRevision {
+		t.Fatalf("Rust stream IDENTITY_REVISION = %q, Go IdentityRevision = %q", got, IdentityRevision)
+	}
+	if strings.Count(string(source), "identity_revision: IDENTITY_REVISION") != 1 {
+		t.Fatal("the Rust stream header must take identity_revision from IDENTITY_REVISION")
+	}
+
+	binary := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
+	if binary == "" {
+		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to check the header the companion writes")
+	}
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "main.go", "package main\n\nfunc main() {}\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "initial")
+	cmd := exec.CommandContext(t.Context(), binary, "--profile", "fast", repo)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	line, err := bufio.NewReader(stdout).ReadBytes('\n')
+	if err != nil {
+		t.Fatalf("read standalone stream header: %v", err)
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	var header struct {
+		IdentityRevision string `json:"identity_revision"`
+	}
+	if err := json.Unmarshal(line, &header); err != nil {
+		t.Fatalf("parse standalone stream header %q: %v", line, err)
+	}
+	if header.IdentityRevision != IdentityRevision {
+		t.Fatalf("standalone Rust stream header identity_revision = %q, Go IdentityRevision = %q", header.IdentityRevision, IdentityRevision)
 	}
 }

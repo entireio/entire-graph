@@ -1,0 +1,65 @@
+stats files=2 parsed=2 symbols=14 relations=44 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "base.ts" TypeScript
+file "main.ts" TypeScript
+external external:type:Base type "Base"
+external external:type:Mixin type "Mixin"
+symbol TypeScript:base.ts:class:Animal 1-1 "class Animal"
+symbol TypeScript:base.ts:method:Animal.speak 1-1 "speak()" qualified "Animal.speak" in TypeScript:base.ts:class:Animal
+symbol TypeScript:base.ts:function:util 2-2 "function util()"
+symbol TypeScript:main.ts:function:make 2-7 "function make()"
+symbol TypeScript:main.ts:class:Local 3-5 "class Local extends Animal" in TypeScript:main.ts:function:make
+symbol TypeScript:main.ts:method:Local.run 4-4 "run()" qualified "Local.run" in TypeScript:main.ts:class:Local
+symbol TypeScript:main.ts:function:Mixin 8-12 "function Mixin(Base: any)"
+symbol TypeScript:main.ts:class:Mixed 9-11 "class Mixed extends Base" in TypeScript:main.ts:function:Mixin
+symbol TypeScript:main.ts:method:Mixed.extra 10-10 "extra()" qualified "Mixed.extra" in TypeScript:main.ts:class:Mixed
+symbol TypeScript:main.ts:variable:Expr 13-15 "Expr = class Named extends Animal { go() { return util(); } }"
+symbol TypeScript:main.ts:class:Named 13-15 "class Named extends Animal"
+symbol TypeScript:main.ts:method:Named.go 14-14 "go()" qualified "Named.go" in TypeScript:main.ts:class:Named
+symbol TypeScript:main.ts:class:Dog 16-18 "class Dog extends Mixin(Animal)"
+symbol TypeScript:main.ts:method:Dog.bark 17-17 "bark()" qualified "Dog.bark" in TypeScript:main.ts:class:Dog
+CALLS TypeScript:main.ts:function:Mixin -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:function:make -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:method:Local.run -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:method:Mixed.extra -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:method:Named.go -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:variable:Expr -> TypeScript:base.ts:function:util import_resolved 0.86 module/symbol
+CONTAINS TypeScript:base.ts:class:Animal -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
+CONTAINS TypeScript:main.ts:class:Dog -> TypeScript:main.ts:method:Dog.bark exact 1 file/symbol
+CONTAINS TypeScript:main.ts:class:Local -> TypeScript:main.ts:method:Local.run exact 1 file/symbol
+CONTAINS TypeScript:main.ts:class:Mixed -> TypeScript:main.ts:method:Mixed.extra exact 1 file/symbol
+CONTAINS TypeScript:main.ts:class:Named -> TypeScript:main.ts:method:Named.go exact 1 file/symbol
+CONTAINS TypeScript:main.ts:function:Mixin -> TypeScript:main.ts:class:Mixed exact 1 file/symbol
+CONTAINS TypeScript:main.ts:function:make -> TypeScript:main.ts:class:Local exact 1 file/symbol
+DATA_FLOWS TypeScript:base.ts:function:util -> TypeScript:main.ts:function:Mixin import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:base.ts:function:util -> TypeScript:main.ts:function:make import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:base.ts:function:util -> TypeScript:main.ts:method:Local.run import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:base.ts:function:util -> TypeScript:main.ts:method:Mixed.extra import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:base.ts:function:util -> TypeScript:main.ts:method:Named.go import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:base.ts:function:util -> TypeScript:main.ts:variable:Expr import_resolved 0.75 module/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Animal exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:function:util exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:class:Dog exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:class:Local exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:class:Mixed exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:class:Named exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:Mixin exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:make exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:method:Dog.bark exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:method:Local.run exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:method:Mixed.extra exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:method:Named.go exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:variable:Expr exact 1 file/symbol
+EXTENDS TypeScript:main.ts:class:Dog -> external:type:Mixin name_only 0.8 external/external
+EXTENDS TypeScript:main.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+EXTENDS TypeScript:main.ts:class:Local -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+EXTENDS TypeScript:main.ts:class:Mixed -> external:type:Base name_only 0.8 external/external
+EXTENDS TypeScript:main.ts:class:Named -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+IMPORTS file:main.ts -> file:base.ts import_resolved 0.95 module/file
+INHERITS TypeScript:main.ts:class:Dog -> external:type:Mixin name_only 0.8 external/external
+INHERITS TypeScript:main.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+INHERITS TypeScript:main.ts:class:Local -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+INHERITS TypeScript:main.ts:class:Mixed -> external:type:Base name_only 0.8 external/external
+INHERITS TypeScript:main.ts:class:Named -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+records sha256 d1f8c19df331d3565b4a485cf8d254f738871dacbebc1718a908424a86a58742

@@ -1,0 +1,23 @@
+fixture-archive v1
+file "A.java" 88
+class T {}
+class Gen { <T> T generic(T t) { return t; } T concrete(T t) { return t; } }
+
+file "a.go" 100
+package a
+type T struct{}
+func Generic[T any](t T) T { return t }
+func Concrete(t T) T { return t }
+
+file "a.py" 84
+from typing import TypeVar
+class Item: pass
+def concrete(i: Item) -> Item: return i
+
+file "a.ts" 212
+export class T {}
+export class Item {}
+export function generic<T>(t: T): T { return t; }
+export class Box<Item> { get(): Item { return null as any; } }
+export function concrete(t: T): Item { return new Item(); }
+

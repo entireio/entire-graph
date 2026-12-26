@@ -1,0 +1,40 @@
+stats files=5 parsed=5 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/a.rs" Rust
+file "src/b.rs" Rust
+file "src/c.rs" Rust
+file "src/lib.rs" Rust
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:src/a.rs:struct:Thing 1-1 "pub struct Thing"
+symbol Rust:src/a.rs:field:Thing.x 1-1 "x i32" qualified "Thing.x" in Rust:src/a.rs:struct:Thing
+symbol Rust:src/b.rs:method:Thing.make 3-3 "pub fn make() -> Thing" qualified "Thing.make"
+symbol Rust:src/b.rs:method:Thing.run 4-4 "pub fn run(&self)" qualified "Thing.run"
+symbol Rust:src/c.rs:function:user 2-5 "pub fn user(t: Thing)"
+CALLS Rust:src/c.rs:function:user -> Rust:src/b.rs:method:Thing.run type_inferred 0.83 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/a.rs:struct:Thing -> Rust:src/a.rs:field:Thing.x exact 1 file/symbol
+CONTAINS Rust:src/a.rs:struct:Thing -> Rust:src/b.rs:method:Thing.make exact 1 module/symbol
+CONTAINS Rust:src/a.rs:struct:Thing -> Rust:src/b.rs:method:Thing.run exact 1 module/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/a.rs -> Rust:src/a.rs:field:Thing.x exact 1 file/symbol
+DEFINES file:src/a.rs -> Rust:src/a.rs:struct:Thing exact 1 file/symbol
+DEFINES file:src/b.rs -> Rust:src/b.rs:method:Thing.make exact 1 file/symbol
+DEFINES file:src/b.rs -> Rust:src/b.rs:method:Thing.run exact 1 file/symbol
+DEFINES file:src/c.rs -> Rust:src/c.rs:function:user exact 1 file/symbol
+IMPORTS file:src/b.rs -> file:src/a.rs import_resolved 0.88 module/file
+IMPORTS file:src/c.rs -> file:src/a.rs import_resolved 0.88 module/file
+PARAM_TYPE Rust:src/c.rs:function:user -> Rust:src/a.rs:struct:Thing import_resolved 0.85 module/symbol
+RETURNS_TYPE Rust:src/b.rs:method:Thing.make -> Rust:src/a.rs:struct:Thing import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/b.rs:method:Thing.make -> Rust:src/a.rs:struct:Thing import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/c.rs:function:user -> Rust:src/a.rs:struct:Thing import_resolved 0.85 module/symbol
+records sha256 3ed787fc7e9836e8cabaafa05929f178e91d247a6b5ad98fa0e76f10be59eb79

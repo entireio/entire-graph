@@ -1,0 +1,32 @@
+stats files=4 parsed=4 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+file "b.php" PHP
+file "helpers.php" PHP
+file "other.php" PHP
+external external:import:const App\Helpers\LIMIT import "const App\\Helpers\\LIMIT"
+symbol PHP:a.php:function:main 5-5 "function main(): string"
+symbol PHP:b.php:function:main2 5-5 "function main2(): string"
+symbol PHP:b.php:function:main3 6-6 "function main3(): string"
+symbol PHP:helpers.php:variable:LIMIT 3-3 "LIMIT = 5"
+symbol PHP:helpers.php:function:slug 4-4 "function slug(string $s): string"
+symbol PHP:helpers.php:function:title 5-5 "function title(string $s): string"
+symbol PHP:other.php:function:slug 3-3 "function slug(string $s): string"
+CALLS PHP:a.php:function:main -> PHP:helpers.php:function:slug import_resolved 0.86 module/symbol
+CALLS PHP:b.php:function:main2 -> PHP:helpers.php:function:slug import_resolved 0.86 module/symbol
+CALLS PHP:b.php:function:main3 -> PHP:helpers.php:function:slug import_resolved 0.86 module/symbol
+DATA_FLOWS PHP:helpers.php:function:slug -> PHP:a.php:function:main import_resolved 0.75 module/symbol
+DATA_FLOWS PHP:helpers.php:function:slug -> PHP:b.php:function:main2 import_resolved 0.75 module/symbol
+DATA_FLOWS PHP:helpers.php:function:slug -> PHP:b.php:function:main3 import_resolved 0.75 module/symbol
+DEFINES file:a.php -> PHP:a.php:function:main exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:function:main2 exact 1 file/symbol
+DEFINES file:b.php -> PHP:b.php:function:main3 exact 1 file/symbol
+DEFINES file:helpers.php -> PHP:helpers.php:function:slug exact 1 file/symbol
+DEFINES file:helpers.php -> PHP:helpers.php:function:title exact 1 file/symbol
+DEFINES file:helpers.php -> PHP:helpers.php:variable:LIMIT exact 1 file/symbol
+DEFINES file:other.php -> PHP:other.php:function:slug exact 1 file/symbol
+IMPORTS file:a.php -> external:import:const App\Helpers\LIMIT name_only 0.8 external/external
+IMPORTS file:a.php -> file:helpers.php import_resolved 0.87 module/file
+IMPORTS file:b.php -> file:helpers.php import_resolved 0.87 module/file
+SIMILAR_TO PHP:helpers.php:function:slug -> PHP:other.php:function:slug pattern 1 workspace/symbol
+records sha256 976be42e0858ddf13adb90af6d4d2b8b74ed7e4f36519ecc14cd179c54678417

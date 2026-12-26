@@ -1,0 +1,14 @@
+fixture-archive v1
+file "A.kt" 116
+class ScreenExt {
+  fun width(x: Int, name: String): Boolean { return true }
+  val items: List<String> = listOf()
+}
+
+file "B.kt" 150
+class Other {
+  fun height(y: Int, label: String): Boolean { return false }
+}
+class Result<T>
+class Uses { fun r(): Result<Int> { return Result() } }
+

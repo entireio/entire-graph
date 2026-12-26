@@ -1,0 +1,39 @@
+stats files=1 parsed=1 symbols=10 relations=25 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/foo.ex" Elixir
+symbol Elixir:lib/foo.ex:module:Foo 1-38 "defmodule Foo"
+symbol Elixir:lib/foo.ex:method:Foo.get 2-4 "def get(x)" qualified "Foo.get" in Elixir:lib/foo.ex:module:Foo
+symbol Elixir:lib/foo.ex:method:Foo.get! 6-8 "def get!(x)" qualified "Foo.get!" in Elixir:lib/foo.ex:module:Foo
+symbol Elixir:lib/foo.ex:method:Foo.valid 10-12 "def valid(x)" qualified "Foo.valid" in Elixir:lib/foo.ex:module:Foo
+symbol Elixir:lib/foo.ex:method:Foo.valid? 14-16 "def valid?(x)" qualified "Foo.valid?" in Elixir:lib/foo.ex:module:Foo
+symbol Elixir:lib/foo.ex:method:Foo.bar 18-20 "def bar" qualified "Foo.bar" in Elixir:lib/foo.ex:module:Foo
+symbol Elixir:lib/foo.ex:method:Foo._bar 22-24 "def _bar" qualified "Foo._bar" in Elixir:lib/foo.ex:module:Foo
+symbol Elixir:lib/foo.ex:method:Foo.helper 26-28 "def helper(x)" qualified "Foo.helper" in Elixir:lib/foo.ex:module:Foo
+symbol Elixir:lib/foo.ex:method:Foo.other 30-32 "def other(x)" qualified "Foo.other" in Elixir:lib/foo.ex:module:Foo
+symbol Elixir:lib/foo.ex:method:Foo.caller 34-37 "def caller(x)" qualified "Foo.caller" in Elixir:lib/foo.ex:module:Foo
+CALLS Elixir:lib/foo.ex:method:Foo._bar -> Elixir:lib/foo.ex:method:Foo.other exact 0.92 file/symbol
+CALLS Elixir:lib/foo.ex:method:Foo.bar -> Elixir:lib/foo.ex:method:Foo.helper exact 0.92 file/symbol
+CALLS Elixir:lib/foo.ex:method:Foo.get! -> Elixir:lib/foo.ex:method:Foo.other exact 0.92 file/symbol
+CALLS Elixir:lib/foo.ex:method:Foo.get -> Elixir:lib/foo.ex:method:Foo.helper exact 0.92 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo._bar exact 1 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo.bar exact 1 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo.caller exact 1 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo.get exact 1 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo.get! exact 1 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo.helper exact 1 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo.other exact 1 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo.valid exact 1 file/symbol
+CONTAINS Elixir:lib/foo.ex:module:Foo -> Elixir:lib/foo.ex:method:Foo.valid? exact 1 file/symbol
+DATA_FLOWS Elixir:lib/foo.ex:method:Foo.get! -> Elixir:lib/foo.ex:method:Foo.other exact 0.7 file/symbol
+DATA_FLOWS Elixir:lib/foo.ex:method:Foo.get -> Elixir:lib/foo.ex:method:Foo.helper exact 0.7 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo._bar exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.bar exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.caller exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.get exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.get! exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.helper exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.other exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.valid exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:method:Foo.valid? exact 1 file/symbol
+DEFINES file:lib/foo.ex -> Elixir:lib/foo.ex:module:Foo exact 1 file/symbol
+records sha256 9ec211382e63e8ce6ad37a8b467e595d7bb25362057921fe38f9377020febbc0

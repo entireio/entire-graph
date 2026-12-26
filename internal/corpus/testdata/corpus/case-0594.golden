@@ -1,0 +1,1 @@
+error "read ignore file \"<repo>/.graphignore\": ignore file is UTF-16; save it as UTF-8"

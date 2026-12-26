@@ -1,0 +1,40 @@
+stats files=2 parsed=2 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Svc.java" Java
+file "User.java" Java
+external external:import:java.util.function.* import "java.util.function.*"
+symbol Java:Svc.java:class:Svc 2-6 "public class Svc"
+symbol Java:Svc.java:method:Svc.tick 3-3 "public void tick()" qualified "Svc.tick" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.stat 4-4 "public static void stat()" qualified "Svc.stat" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.direct 5-5 "public void direct()" qualified "Svc.direct" in Java:Svc.java:class:Svc
+symbol Java:User.java:class:User 3-10 "public class User"
+symbol Java:User.java:field:User.svc 4-4 "svc Svc" qualified "User.svc" in Java:User.java:class:User
+symbol Java:User.java:method:User.run 5-5 "void run()" qualified "User.run" in Java:User.java:class:User
+symbol Java:User.java:method:User.a 6-6 "public void a()" qualified "User.a" in Java:User.java:class:User
+symbol Java:User.java:method:User.b 7-7 "public void b()" qualified "User.b" in Java:User.java:class:User
+symbol Java:User.java:method:User.c 8-8 "public void c()" qualified "User.c" in Java:User.java:class:User
+symbol Java:User.java:method:User.ctl 9-9 "public void ctl()" qualified "User.ctl" in Java:User.java:class:User
+CALLS Java:User.java:method:User.ctl -> Java:Svc.java:method:Svc.direct type_inferred 0.8 module/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.direct exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.stat exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.tick exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:field:User.svc exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.a exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.b exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.c exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.ctl exact 1 file/symbol
+CONTAINS Java:User.java:class:User -> Java:User.java:method:User.run exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:class:Svc exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.direct exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.stat exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.tick exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:class:User exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:field:User.svc exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.a exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.b exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.c exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.ctl exact 1 file/symbol
+DEFINES file:User.java -> Java:User.java:method:User.run exact 1 file/symbol
+IMPORTS file:User.java -> external:import:java.util.function.* name_only 0.8 external/external
+USES_TYPE Java:User.java:class:User -> Java:Svc.java:class:Svc import_resolved 0.85 module/symbol
+records sha256 7ea37f7ec54d44a0bba5ffed76a0cb67848bdddde47a92a2e9a89b82d2cb677b

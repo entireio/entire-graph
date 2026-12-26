@@ -12,20 +12,8 @@ import (
 // UNPARSED FILES THAT MENTION THE SYMBOL
 // ======================================
 //
-// Callers come from parsed files. A Svelte component, an Astro page or an HTML
-// file with an inline script is inventory-only: it has a file record and no
-// relations, so a JavaScript or TypeScript function called only from such files
-// shows "Callers: none" and an impact of zero, stated as confidently as a real
-// zero. Vue components were in this position until their scripts were parsed;
-// the formats below still are.
-//
-// The disclosure names the inventory-only files that mention the symbol as a
-// whole word, so the reader knows where the graph cannot see. Vue templates are
-// included: a component's script is parsed, but calls written in its template
-// (`{{ formatDate(due) }}`, `@click="save"`) are not modelled yet. It is a
-// bounded text scan, not a resolution: a mention may be a comment or another
-// symbol of the same name, which is why it is disclosed rather than counted as
-// a caller.
+// Inventory-only files and component templates can call into JavaScript or
+// TypeScript. A mention is a bounded text match and cannot prove a call.
 
 // inventoryMentionDisclosureCode is the warning code. Like the value-reference
 // disclosure it is query-scoped, so the completeness banners do not count it.
@@ -34,8 +22,8 @@ const inventoryMentionDisclosureCode = "W_INVENTORY_MENTIONS_UNMODELLED"
 // inventoryMentionLanguages are inventory-only formats whose files hold code or
 // templates that can call into JavaScript and TypeScript.
 var inventoryMentionLanguages = map[string]bool{
-	"Astro": true, "CoffeeScript": true, "Elm": true, "HTML": true, "Handlebars": true,
-	"LiveScript": true, "Mint": true, "Pug": true, "Svelte": true,
+	"CoffeeScript": true, "Elm": true, "HTML": true, "Handlebars": true,
+	"LiveScript": true, "Mint": true, "Pug": true,
 }
 
 // inventoryMentionFocusLanguages are the focus languages such files can call.
@@ -52,15 +40,50 @@ const inventoryMentionShown = 5
 
 var jsIdentifierPattern = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]*$`)
 
+// The snapshot doesn't carry script byte ranges. Suppress only unambiguous
+// leading Svelte JS/TS scripts. After markup starts a script may be nested
+// browser code, so leave it visible, as well as any unrecognized script type.
+const (
+	svelteLanguage  = `(?:js|javascript|ts|typescript)`
+	svelteMIME      = `(?:module|(?:text|application)/(?:javascript|ecmascript|typescript))`
+	svelteAttribute = `(?:module|generics\s*=\s*(?:"[^"]*"|'[^']*')|context\s*=\s*(?:"module"|'module'|module)` +
+		`|lang\s*=\s*(?:"` + svelteLanguage + `"|'` + svelteLanguage + `'|` + svelteLanguage + `)` +
+		`|type\s*=\s*(?:"` + svelteMIME + `"|'` + svelteMIME + `'|` + svelteMIME + `))`
+)
+
+var (
+	svelteScript     = regexp.MustCompile(`(?s)\A\x{FEFF}?\s*<script(?:\s+` + svelteAttribute + `)*\s*>.*?</script\s*>`)
+	astroFrontMatter = regexp.MustCompile(`(?ms)\A\x{FEFF}?---[ \t]*\r?\n.*?^---[ \t]*\r?$`)
+)
+
+func componentMentionText(language string, lines []string) string {
+	source := strings.Join(lines, "\n")
+	if language == "Svelte" {
+		for {
+			script := svelteScript.FindString(source)
+			if script == "" {
+				return source
+			}
+			source = source[len(script):]
+		}
+	}
+	return astroFrontMatter.ReplaceAllString(source, "\n")
+}
+
 // inventoryMentionDisclosure returns the warning for focus, and false when no
 // file that could call it outside the graph mentions it.
 func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEndpoint, read lineReader) (sem.ProviderWarning, bool) {
-	if read == nil || focus.External || !inventoryMentionFocusLanguages[focus.Language] || !jsIdentifierPattern.MatchString(focus.Name) {
+	// Script symbols keep the component language. The snapshot tier decides
+	// whether they can be queried, even when the current engine differs.
+	componentScript := sem.RustComponentLanguage(focus.Language) &&
+		snapshot.Header.LanguageTiers[focus.Language] == "semantic" &&
+		focus.Kind != "component" && focus.Kind != "document"
+	if read == nil || focus.External || !(inventoryMentionFocusLanguages[focus.Language] || componentScript) || !jsIdentifierPattern.MatchString(focus.Name) {
 		return sem.ProviderWarning{}, false
 	}
 	var files []sem.FileRecord
 	for _, file := range snapshot.Files {
-		if file.Language == "Vue" || inventoryMentionLanguages[file.Language] && snapshot.Header.LanguageTiers[file.Language] == "inventory-only" {
+		if file.Language == "Vue" || sem.RustComponentLanguage(file.Language) || inventoryMentionLanguages[file.Language] && snapshot.Header.LanguageTiers[file.Language] == "inventory-only" {
 			files = append(files, file)
 		}
 	}
@@ -78,7 +101,9 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		}
 	}
 	unsupportedScripts := map[string]bool{}
+	partialFiles := map[string]bool{}
 	for _, failure := range snapshot.Header.PartialFailures {
+		partialFiles[failure.FilePath] = true
 		if failure.Code == "E_UNSUPPORTED_LANGUAGE" {
 			unsupportedScripts[failure.FilePath] = true
 		}
@@ -131,6 +156,9 @@ func inventoryMentionDisclosure(snapshot sem.ProviderSnapshot, focus neighborEnd
 		if file.Language == "Vue" && !unsupportedScripts[file.Path] {
 			label = "Vue template"
 			found = mention.MatchString(sem.VueTemplateBody(strings.Join(lines, "\n")))
+		} else if sem.RustComponentLanguage(file.Language) && snapshot.Header.LanguageTiers[file.Language] == "semantic" && !partialFiles[file.Path] {
+			label += " template"
+			found = mention.MatchString(componentMentionText(file.Language, lines))
 		} else {
 			for _, line := range lines {
 				if mention.MatchString(line) {

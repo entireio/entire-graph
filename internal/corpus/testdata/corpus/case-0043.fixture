@@ -1,0 +1,32 @@
+fixture-archive v1
+file "a/__init__.py" 0
+
+file "a/b/__init__.py" 0
+
+file "a/b/utils.py" 54
+def helper():
+    return 1
+
+
+class Settings:
+    pass
+
+file "c/__init__.py" 0
+
+file "c/b/__init__.py" 0
+
+file "c/b/utils.py" 54
+def helper():
+    return 2
+
+
+class Settings:
+    pass
+
+file "main.py" 61
+from a.b.utils import helper
+
+
+def go():
+    return helper()
+

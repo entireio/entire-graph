@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.kt" 185
+package p
+interface Bar {
+    fun go()
+}
+open class Base
+class Impl : Bar {
+    override fun go() {}
+}
+class Foo(b: Bar) : Bar by b
+class Ctl : Base(), Bar {
+    override fun go() {}
+}
+

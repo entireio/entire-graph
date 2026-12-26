@@ -1,0 +1,27 @@
+stats files=4 parsed=4 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "app.ts" TypeScript
+file "lib/index.ts" TypeScript
+file "lib/other.ts" TypeScript
+file "lib/thing.ts" TypeScript
+symbol TypeScript:app.ts:function:main 2-2 "function main()"
+symbol TypeScript:lib/index.ts:interface:Opts 3-3 "interface Opts"
+symbol TypeScript:lib/index.ts:field:Opts.a 3-3 "a : number" qualified "Opts.a" in TypeScript:lib/index.ts:interface:Opts
+symbol TypeScript:lib/other.ts:function:other 1-1 "function other(): number"
+symbol TypeScript:lib/thing.ts:function:thing 2-2 "function thing(o: Opts): number"
+CALLS TypeScript:app.ts:function:main -> TypeScript:lib/other.ts:function:other import_resolved 0.86 module/symbol
+CALLS TypeScript:app.ts:function:main -> TypeScript:lib/thing.ts:function:thing import_resolved 0.86 module/symbol
+CONTAINS TypeScript:lib/index.ts:interface:Opts -> TypeScript:lib/index.ts:field:Opts.a exact 1 file/symbol
+DATA_FLOWS TypeScript:lib/thing.ts:function:thing -> TypeScript:app.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:app.ts -> TypeScript:app.ts:function:main exact 1 file/symbol
+DEFINES file:lib/index.ts -> TypeScript:lib/index.ts:field:Opts.a exact 1 file/symbol
+DEFINES file:lib/index.ts -> TypeScript:lib/index.ts:interface:Opts exact 1 file/symbol
+DEFINES file:lib/other.ts -> TypeScript:lib/other.ts:function:other exact 1 file/symbol
+DEFINES file:lib/thing.ts -> TypeScript:lib/thing.ts:function:thing exact 1 file/symbol
+IMPORTS file:app.ts -> file:lib/index.ts import_resolved 0.95 module/file
+IMPORTS file:lib/index.ts -> file:lib/other.ts import_resolved 0.95 module/file
+IMPORTS file:lib/index.ts -> file:lib/thing.ts import_resolved 0.95 module/file
+IMPORTS file:lib/thing.ts -> file:lib/index.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:lib/thing.ts:function:thing -> TypeScript:lib/index.ts:interface:Opts import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:lib/thing.ts:function:thing -> TypeScript:lib/index.ts:interface:Opts import_resolved 0.85 module/symbol
+records sha256 7973de17e0392018e1e9ab0d9004fa92f07afd9785d29214f9dfb5d3318b79fa

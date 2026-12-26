@@ -1,0 +1,26 @@
+stats files=2 parsed=2 symbols=5 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic
+file "svc.py" Python
+file "use.py" Python
+external external:import:svc.Service import "svc.Service"
+symbol Python:svc.py:class:Service 1-3 "class Service"
+symbol Python:svc.py:method:Service.run 2-3 "def run(self)" qualified "Service.run" in Python:svc.py:class:Service
+symbol Python:use.py:function:a 4-5 "def a()"
+symbol Python:use.py:function:b 7-8 "def b()"
+symbol Python:use.py:function:c 10-12 "def c()"
+CALLS Python:use.py:function:a -> Python:svc.py:method:Service.run type_inferred 0.8 module/symbol
+CALLS Python:use.py:function:b -> Python:svc.py:class:Service import_resolved 0.84 module/symbol
+CALLS Python:use.py:function:b -> Python:svc.py:method:Service.run type_inferred 0.8 module/symbol
+CALLS Python:use.py:function:c -> Python:svc.py:method:Service.run type_inferred 0.85 module/symbol
+CONSTRUCTS Python:use.py:function:a -> Python:svc.py:class:Service import_resolved 0.86 module/symbol
+CONSTRUCTS Python:use.py:function:c -> Python:svc.py:class:Service import_resolved 0.86 module/symbol
+CONTAINS Python:svc.py:class:Service -> Python:svc.py:method:Service.run exact 1 file/symbol
+DATA_FLOWS Python:svc.py:class:Service -> Python:use.py:function:a import_resolved 0.75 module/symbol
+DEFINES file:svc.py -> Python:svc.py:class:Service exact 1 file/symbol
+DEFINES file:svc.py -> Python:svc.py:method:Service.run exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:a exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:b exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:c exact 1 file/symbol
+IMPORTS file:use.py -> external:import:svc.Service name_only 0.8 external/external
+IMPORTS file:use.py -> file:svc.py import_resolved 0.88 module/file
+records sha256 c4009d4f7b71aabb4413b91e429e4df8717683429a0bf9b5a0e744587b01f721

@@ -1,0 +1,6 @@
+fixture-archive v1
+file "a.zig" 134
+const ParseError = error{ BadToken, Overflow };
+const Color = enum { red };
+fn parse() ParseError!i32 { return ParseError.BadToken; }
+

@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:TimeConstant 2-5 "class TimeConstant"
+symbol PHP:a.php:variable:TimeConstant.HOUR_IN_SECONDS 3-3 "HOUR_IN_SECONDS = 3600" qualified "TimeConstant.HOUR_IN_SECONDS" in PHP:a.php:class:TimeConstant
+symbol PHP:a.php:variable:TimeConstant.DAY_IN_SECONDS 4-4 "DAY_IN_SECONDS = 86400" qualified "TimeConstant.DAY_IN_SECONDS" in PHP:a.php:class:TimeConstant
+symbol PHP:a.php:enum:Status 6-6 "enum Status"
+symbol PHP:a.php:field:Status.Active 6-6 "Active" qualified "Status.Active" in PHP:a.php:enum:Status
+symbol PHP:a.php:field:Status.Inactive 6-6 "Inactive" qualified "Status.Inactive" in PHP:a.php:enum:Status
+symbol PHP:a.php:class:CacheService 7-10 "class CacheService"
+symbol PHP:a.php:method:CacheService.ttl 8-8 "public function ttl(): int" qualified "CacheService.ttl" in PHP:a.php:class:CacheService
+symbol PHP:a.php:method:CacheService.st 9-9 "public function st()" qualified "CacheService.st" in PHP:a.php:class:CacheService
+CONTAINS PHP:a.php:class:CacheService -> PHP:a.php:method:CacheService.st exact 1 file/symbol
+CONTAINS PHP:a.php:class:CacheService -> PHP:a.php:method:CacheService.ttl exact 1 file/symbol
+CONTAINS PHP:a.php:class:TimeConstant -> PHP:a.php:variable:TimeConstant.DAY_IN_SECONDS exact 1 file/symbol
+CONTAINS PHP:a.php:class:TimeConstant -> PHP:a.php:variable:TimeConstant.HOUR_IN_SECONDS exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Status -> PHP:a.php:field:Status.Active exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Status -> PHP:a.php:field:Status.Inactive exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:CacheService exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:TimeConstant exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:enum:Status exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Status.Active exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Status.Inactive exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CacheService.st exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CacheService.ttl exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:variable:TimeConstant.DAY_IN_SECONDS exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:variable:TimeConstant.HOUR_IN_SECONDS exact 1 file/symbol
+READS_FIELD PHP:a.php:method:CacheService.ttl -> PHP:a.php:variable:TimeConstant.HOUR_IN_SECONDS import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:CacheService.st -> PHP:a.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:CacheService.ttl -> PHP:a.php:class:TimeConstant import_resolved 0.85 module/symbol
+records sha256 e7385182b9db10726b2aa32499c685f725c020e674daa0bcc4eea47cc6f253fd

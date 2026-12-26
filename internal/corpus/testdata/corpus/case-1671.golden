@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pay.py" Python
+symbol Python:pay.py:function:обработать_платеж 1-3 "def обработать_платеж(сумма)"
+symbol Python:pay.py:function:handle_refund 5-7 "def handle_refund(amount)"
+symbol Python:pay.py:function:cafe_order 9-11 "def cafe_order()"
+symbol Python:pay.py:function:plain_ascii_payment 13-14 "def plain_ascii_payment()"
+DEFINES file:pay.py -> Python:pay.py:function:cafe_order exact 1 file/symbol
+DEFINES file:pay.py -> Python:pay.py:function:handle_refund exact 1 file/symbol
+DEFINES file:pay.py -> Python:pay.py:function:plain_ascii_payment exact 1 file/symbol
+DEFINES file:pay.py -> Python:pay.py:function:обработать_платеж exact 1 file/symbol
+records sha256 5aa6212c1ee1197334f021e88de0ce27ee264593ba6e736585554a743aaf6d04

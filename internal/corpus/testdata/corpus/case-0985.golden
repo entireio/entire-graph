@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=9 relations=12 partial_failures=2 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "one.sql"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 39 near \"(\"; error ERROR at line 2 column 71 near \")\""
+failure E_PARSE_ERROR "two.sql"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 1 near \"CREATE VIEW two AS SELECT a.id FROM ((u1 a JOIN u1 b ON ((a.id = b.id))) JOIN u1...\"; error ERROR at line 2 column 37 near \"((\""
+file "ctl.sql" SQL
+file "one.sql" SQL
+file "two.sql" SQL
+symbol SQL:ctl.sql:table:c1 1-1 "CREATE TABLE c1 (id int)"
+symbol SQL:ctl.sql:view:flat 2-2 "CREATE VIEW flat AS SELECT a.id FROM c1 a JOIN c1 b ON (a.id = b.id) JOIN c1 c ON (c.id = b.id)"
+symbol SQL:ctl.sql:table:c2 3-3 "CREATE TABLE c2 (id int)"
+symbol SQL:one.sql:table:t1 1-1 "CREATE TABLE t1 (id int)"
+symbol SQL:one.sql:view:small 2-2 "CREATE VIEW small AS SELECT a.id FROM (t1 a JOIN t1 b ON (a.id = b.id)"
+symbol SQL:one.sql:table:t2 3-3 "CREATE TABLE t2 (id int)"
+symbol SQL:two.sql:table:u1 1-1 "CREATE TABLE u1 (id int)"
+symbol SQL:two.sql:view:two 2-2 "CREATE VIEW two AS SELECT a.id FROM ((u1 a JOIN u1 b ON ((a.id = b.id))"
+symbol SQL:two.sql:table:u2 3-3 "CREATE TABLE u2 (id int)"
+DEFINES file:ctl.sql -> SQL:ctl.sql:table:c1 exact 1 file/symbol
+DEFINES file:ctl.sql -> SQL:ctl.sql:table:c2 exact 1 file/symbol
+DEFINES file:ctl.sql -> SQL:ctl.sql:view:flat exact 1 file/symbol
+DEFINES file:one.sql -> SQL:one.sql:table:t1 exact 1 file/symbol
+DEFINES file:one.sql -> SQL:one.sql:table:t2 exact 1 file/symbol
+DEFINES file:one.sql -> SQL:one.sql:view:small exact 1 file/symbol
+DEFINES file:two.sql -> SQL:two.sql:table:u1 exact 1 file/symbol
+DEFINES file:two.sql -> SQL:two.sql:table:u2 exact 1 file/symbol
+DEFINES file:two.sql -> SQL:two.sql:view:two exact 1 file/symbol
+USES_TYPE SQL:ctl.sql:view:flat -> SQL:ctl.sql:table:c1 name_only 0.8 file/symbol
+USES_TYPE SQL:one.sql:view:small -> SQL:one.sql:table:t1 name_only 0.8 file/symbol
+USES_TYPE SQL:two.sql:view:two -> SQL:two.sql:table:u1 name_only 0.8 file/symbol
+records sha256 1969e2c1a53183fb35ff29c17a902feefe3709566751d0d6bf89aca629c17ab0

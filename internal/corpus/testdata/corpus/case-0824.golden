@@ -1,0 +1,26 @@
+stats files=1 parsed=1 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "svc.js" JavaScript
+symbol JavaScript:svc.js:function:helper 1-1 "function helper()"
+symbol JavaScript:svc.js:function:F 2-4 "F = function ()"
+symbol JavaScript:svc.js:method:this.load 3-3 "this.load = function () { return helper(); };" qualified "this.load"
+symbol JavaScript:svc.js:function:G 5-7 "function G()"
+symbol JavaScript:svc.js:method:this.ctl 6-6 "this.ctl = function () { return helper(); };" qualified "this.ctl"
+symbol JavaScript:svc.js:method:this.fetch 9-9 "this.fetch = function () { return helper(); };" qualified "this.fetch"
+CALLS JavaScript:svc.js:function:F -> JavaScript:svc.js:function:helper exact 0.92 file/symbol
+CALLS JavaScript:svc.js:function:G -> JavaScript:svc.js:function:helper exact 0.92 file/symbol
+CALLS JavaScript:svc.js:method:this.ctl -> JavaScript:svc.js:function:helper exact 0.92 file/symbol
+CALLS JavaScript:svc.js:method:this.fetch -> JavaScript:svc.js:function:helper exact 0.92 file/symbol
+CALLS JavaScript:svc.js:method:this.load -> JavaScript:svc.js:function:helper exact 0.92 file/symbol
+DATA_FLOWS JavaScript:svc.js:function:helper -> JavaScript:svc.js:function:F exact 0.75 file/symbol
+DATA_FLOWS JavaScript:svc.js:function:helper -> JavaScript:svc.js:function:G exact 0.75 file/symbol
+DATA_FLOWS JavaScript:svc.js:function:helper -> JavaScript:svc.js:method:this.ctl exact 0.75 file/symbol
+DATA_FLOWS JavaScript:svc.js:function:helper -> JavaScript:svc.js:method:this.fetch exact 0.75 file/symbol
+DATA_FLOWS JavaScript:svc.js:function:helper -> JavaScript:svc.js:method:this.load exact 0.75 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:function:F exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:function:G exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:function:helper exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:method:this.ctl exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:method:this.fetch exact 1 file/symbol
+DEFINES file:svc.js -> JavaScript:svc.js:method:this.load exact 1 file/symbol
+records sha256 481645c4ab6bbc509a3ef311b61e60f0894ceab1a493dd1821e05974f4ea866f

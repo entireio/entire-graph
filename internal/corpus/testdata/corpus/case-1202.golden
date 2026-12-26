@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:enum:Tag 1-1 "const Tag = enum { a, b }"
+symbol Zig:a.zig:type:Shape 2-7 "const Shape = union(enum) { circle: f64, rectangle: struct { w: f64, h: f64 }, point, pub fn area(self: Shape) f64 { return 0; } }"
+symbol Zig:a.zig:method:Shape.area 6-6 "pub fn area(self: Shape) f64" qualified "Shape.area" in Zig:a.zig:type:Shape
+symbol Zig:a.zig:type:U2 8-8 "const U2 = union(Tag) { a: i32, b: f32 }"
+symbol Zig:a.zig:type:Raw 9-9 "const Raw = union { i: i32, f: f32 }"
+CONTAINS Zig:a.zig:type:Shape -> Zig:a.zig:method:Shape.area exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:enum:Tag exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:Shape.area exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:type:Raw exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:type:Shape exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:type:U2 exact 1 file/symbol
+PARAM_TYPE Zig:a.zig:method:Shape.area -> Zig:a.zig:type:Shape exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:Shape.area -> Zig:a.zig:type:Shape exact 0.85 file/symbol
+records sha256 85e45a1cab6b7c61d974be10a882d87d9c3c00bde65dc58db0054ce1a51494e7

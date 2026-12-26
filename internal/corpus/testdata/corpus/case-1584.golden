@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/app.py" Python
+file "src/settings.py" Python
+symbol Python:src/app.py:function:main 1-2 "def main()"
+symbol Python:src/app.py:function:other 3-4 "def other()"
+CALLS Python:src/app.py:function:other -> Python:src/app.py:function:main exact 0.92 file/symbol
+DATA_FLOWS Python:src/app.py:function:main -> Python:src/app.py:function:other exact 0.75 file/symbol
+DEFINES file:src/app.py -> Python:src/app.py:function:main exact 1 file/symbol
+DEFINES file:src/app.py -> Python:src/app.py:function:other exact 1 file/symbol
+records sha256 8caf97ed596af1bed61f61cde3c182301d7f9a448a8b084a82aa3808d14b35a1

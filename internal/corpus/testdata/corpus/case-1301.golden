@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Types.h" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Types.h:type:PlainKind 2-2 "typedef enum { PlainA, PlainB } PlainKind"
+symbol Objective-C:Types.h:enum:MYColor 3-3 "enum MYColor"
+symbol Objective-C:Types.h:class:Painter 4-6 "@interface Painter : NSObject - (void)paint:(int)c; @end"
+DEFINES file:Types.h -> Objective-C:Types.h:class:Painter exact 1 file/symbol
+DEFINES file:Types.h -> Objective-C:Types.h:enum:MYColor exact 1 file/symbol
+DEFINES file:Types.h -> Objective-C:Types.h:type:PlainKind exact 1 file/symbol
+EXTENDS Objective-C:Types.h:class:Painter -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Types.h:class:Painter -> external:type:NSObject name_only 0.8 external/external
+records sha256 edb622e2502b26e0b01842f663d4199e64d32b2c21f693f9a78e0115a9fa6049

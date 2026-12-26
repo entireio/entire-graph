@@ -1,0 +1,88 @@
+// Added only by the disposable benchmark overlay, one export per process.
+package sem
+
+import (
+	"encoding/json"
+	"io"
+	"os"
+	"time"
+
+	scippb "github.com/scip-code/scip/bindings/go/scip"
+	"google.golang.org/protobuf/proto"
+)
+
+var stages = map[string]int64{}
+
+type timedInput struct{ io.Writer }
+type timedOutput struct{ io.Reader }
+type timedDecoder struct{ *json.Decoder }
+
+func (w timedInput) Write(b []byte) (int, error) {
+	start := time.Now()
+	n, err := w.Writer.Write(b)
+	stages["write_ns"] += time.Since(start).Nanoseconds()
+	stages["request_bytes"] += int64(n)
+	return n, err
+}
+
+func (r timedOutput) Read(b []byte) (int, error) {
+	start := time.Now()
+	n, err := r.Reader.Read(b)
+	stages["read_ns"] += time.Since(start).Nanoseconds()
+	stages["response_bytes"] += int64(n)
+	return n, err
+}
+
+func (d timedDecoder) Decode(v any) error {
+	wait := stages["read_ns"]
+	start := time.Now()
+	err := d.Decoder.Decode(v)
+	stages["decode_ns"] += time.Since(start).Nanoseconds() - (stages["read_ns"] - wait)
+	return err
+}
+
+func (encoder *SCIPSnapshotEncoder) marshalIndex() ([]byte, error) {
+	start := time.Now()
+	data, err := encoder.profiledIndex()
+	stages["encode_ns"] = time.Since(start).Nanoseconds()
+	if err != nil {
+		return nil, err
+	}
+	if os.Getenv("CHECK_POSITIONS") == "1" {
+		checkPositions(data)
+	}
+	out, err := json.Marshal(stages)
+	if err != nil {
+		return nil, err
+	}
+	return data, os.WriteFile(os.Getenv("PROFILE_FILE"), out, 0600)
+}
+
+// Verify the first 4096 calls remain in source order with no duplicates.
+func checkPositions(data []byte) {
+	var index scippb.Index
+	if err := proto.Unmarshal(data, &index); err != nil {
+		panic(err)
+	}
+	doc := index.Documents[0]
+	var target string
+	for _, info := range doc.Symbols {
+		if info.DisplayName == "target" {
+			target = info.Symbol
+		}
+	}
+	var n int32
+	for _, occ := range doc.Occurrences {
+		if occ.SymbolRoles&int32(scippb.SymbolRole_Definition) != 0 {
+			continue
+		}
+		r, ok := occ.SourceRange()
+		if target == "" || occ.Symbol != target || !ok ||
+			r.Start != (scippb.Position{Line: 3 + n, Character: 1}) ||
+			r.End != (scippb.Position{Line: 3 + n, Character: 7}) {
+			panic("unexpected target or range")
+		}
+		n++
+	}
+	stages["correct_positions"] = int64(n)
+}

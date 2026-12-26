@@ -1,0 +1,32 @@
+fixture-archive v1
+file "main.py" 86
+from session import Session
+
+def run():
+    s = Session()
+    s.open()
+    s.close2()
+
+file "session.py" 92
+class Session:
+    def open(self):
+        return 1
+
+    def close2(self):
+        return 2
+
+file "store.ts" 85
+export class Store {
+  set(k: string) { return k; }
+  put(k: string) { return k; }
+}
+
+file "use.ts" 112
+import { Store } from './store';
+
+export function go() {
+  const s = new Store();
+  s.set('a');
+  s.put('b');
+}
+

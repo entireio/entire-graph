@@ -1,0 +1,16 @@
+fixture-archive v1
+file "src/mypkg/__init__.py" 0
+
+file "src/mypkg/cli.py" 64
+from mypkg.engine import scan
+
+def main():
+    return scan(".")
+
+file "src/mypkg/engine.py" 60
+def scan(path):
+    return [path]
+
+def main():
+    return 0
+

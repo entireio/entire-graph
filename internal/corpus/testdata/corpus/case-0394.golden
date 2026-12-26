@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "store.py" Python
+external external:import:store.mk import "store.mk"
+symbol Python:app.py:function:build 4-5 "def build()"
+symbol Python:store.py:function:open_db 1-2 "def open_db()"
+symbol Python:store.py:function:mk 5-6 "def mk()"
+CALLS Python:app.py:function:build -> Python:store.py:function:mk import_resolved 0.86 module/symbol
+CALLS Python:store.py:function:mk -> Python:store.py:function:open_db exact 0.92 file/symbol
+DATA_FLOWS Python:store.py:function:mk -> Python:app.py:function:build import_resolved 0.75 module/symbol
+DATA_FLOWS Python:store.py:function:open_db -> Python:store.py:function:mk exact 0.75 file/symbol
+DEFINES file:app.py -> Python:app.py:function:build exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:function:mk exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:function:open_db exact 1 file/symbol
+IMPORTS file:app.py -> external:import:store.mk name_only 0.8 external/external
+IMPORTS file:app.py -> file:store.py import_resolved 0.88 module/file
+records sha256 02a28147f79c8279af7dc29407a7f9b6caa2e4cc021054c18bdb86e5eefdf97a

@@ -94,8 +94,8 @@ func RelationEvidenceState(relation RelationRecord) EvidenceState {
 // graph only inventories (file/symbol records, no relations — see InventoryOnlyLanguage) has
 // no call/reference resolution running at all, so ANY count derived from a focus in that
 // language — including zero — is a guess, not an answer.
-func LanguageEvidenceState(language string) EvidenceState {
-	if InventoryOnlyLanguage(language) {
+func (h *SnapshotHeader) LanguageEvidenceState(language string) EvidenceState {
+	if h.InventoryOnlyLanguage(language) {
 		return EvidenceRequiresVerification
 	}
 	return EvidenceConfirmed
@@ -113,8 +113,8 @@ func EvidenceVerificationNote(subject string) string {
 		"this answer includes relationships the graph could not resolve with confidence "+
 			"(dynamic dispatch past its fan-out limit, reflection, generated/vendored code, or a "+
 			"language it only inventories can all hide real callers/dependents); a low or zero count "+
-			"above is NOT proof of absence -- verify %s by reading its source at the flagged "+
-			"locations, tracing it with `entire graph neighbors --symbol %s --relation CALLS "+
+			"above is NOT proof of absence -- verify %s by reading its source, "+
+			"tracing it with `entire graph neighbors --symbol %s --relation CALLS "+
 			"--direction in`, or running the tests that cover it",
 		subject, subject,
 	)

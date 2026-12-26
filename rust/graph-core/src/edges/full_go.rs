@@ -5,6 +5,17 @@ use std::collections::BTreeSet;
 
 const INTERFACE_FANOUT_CAP: usize = 8;
 
+// Go reads an initial capital as exported, which a caseless letter never is,
+// so this resolver and its submodules widen `A-Z` to uppercase letters only.
+macro_rules! re {
+    ($pattern:literal) => {{
+        static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(&crate::unicode::go_pattern($pattern)).unwrap()
+        });
+        &*RE
+    }};
+}
+
 mod chains;
 mod dispatch;
 mod receivers;
@@ -31,27 +42,81 @@ pub(super) struct Index<'a> {
     pkg_vars: HashMap<&'a str, HashMap<String, (String, String)>>,
 }
 
+#[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct PackageFacts {
+    imports: Imports,
+    aliases: Vec<(String, String)>,
+    variables: HashMap<String, (String, String)>,
+}
+
+// Only the scan is file-local. Merge in the current package and path order.
+fn package_facts(f: &File) -> PackageFacts {
+    let source = String::from_utf8_lossy(&f.content);
+    let mut facts = PackageFacts {
+        imports: aliases(&source),
+        ..Default::default()
+    };
+    // Package-level var blocks have parentheses, while braces nest
+    // functions and literals. Strip comments and strings before counting.
+    let mut depth = 0isize;
+    for line in resolver::masked(&source).lines() {
+        if depth == 0 {
+            if let Some(cap) = re!(r"^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line) {
+                facts
+                    .aliases
+                    .push((cap[1].to_owned(), cap[2].trim().to_owned()));
+            }
+            if let Some(cap) =
+                re!(r"^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{")
+                    .captures(line)
+            {
+                facts
+                    .variables
+                    .insert(cap[1].to_owned(), (cap[2].to_owned(), cap[3].to_owned()));
+            }
+        }
+        depth = (depth + line.matches('{').count() as isize - line.matches('}').count() as isize)
+            .max(0);
+    }
+    facts
+}
+
 fn aliases(source: &str) -> Imports {
     let mut imports = Imports::new();
     let mut group = false;
     for line in source.lines().map(str::trim) {
-        if line.starts_with("import (") {
-            group = true;
-            continue;
-        }
-        if group && line.starts_with(')') {
+        let mut line = line;
+        if let Some(rest) = line.strip_prefix("import (") {
+            // A group can also open and close on one line: import (. "x").
+            match rest.split_once(')') {
+                Some((spec, _)) => line = spec.trim(),
+                None if rest.trim().is_empty() => {
+                    group = true;
+                    continue;
+                }
+                None => {
+                    group = true;
+                    line = rest.trim();
+                }
+            }
+        } else if group && line.starts_with(')') {
             group = false;
             continue;
-        }
-        let spec = if group {
-            line
         } else if let Some(spec) = line.strip_prefix("import ") {
-            spec.trim()
-        } else {
+            line = spec.trim();
+        } else if !group {
             continue;
-        };
-        if let Some(c) = re!(r#"^(?:([A-Za-z0-9_]+)\s+)?"([^"]+)""#).captures(spec) {
-            let path = &c[2];
+        }
+        let spec = line;
+        // An import path is an interpreted or a raw string literal.
+        if let Some(c) = re!(r#"^(?:([A-Za-z0-9_]+|\.)\s+)?(?:"([^"]+)"|`([^`]+)`)"#).captures(spec)
+        {
+            let path = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
+            // A dot import is keyed so that it can never be an identifier.
+            if c.get(1).is_some_and(|alias| alias.as_str() == ".") {
+                imports.insert(format!(". {path}"), path.to_owned());
+                continue;
+            }
             let key = c.get(1).map_or_else(
                 || {
                     path.trim_matches('/')
@@ -125,15 +190,7 @@ impl<'a> Index<'a> {
     }
 
     pub(super) fn new(inv: &'a Inventory) -> Self {
-        let roots: HashMap<_, _> = inv
-            .manifests
-            .iter()
-            .filter(|(p, _)| p.as_str() == "go.mod" || p.ends_with("/go.mod"))
-            .filter_map(|(p, b)| {
-                let (_, name) = crate::inventory::go_module(b)?;
-                Some((directory(p), name))
-            })
-            .collect();
+        let roots = modules::go_roots(inv);
         let mut this = Self {
             dispatch: Default::default(),
             files: HashMap::new(),
@@ -154,57 +211,27 @@ impl<'a> Index<'a> {
             this.files.insert(&f.path, f);
             let dir = directory(&f.path);
             if !this.packages.contains_key(dir) {
-                let mut root = dir;
-                loop {
-                    if let Some(module) = roots.get(root) {
-                        let sub = dir[root.len()..].trim_start_matches('/');
-                        this.packages.insert(
-                            dir,
-                            if sub.is_empty() {
-                                module.to_string()
-                            } else {
-                                format!("{module}/{sub}")
-                            },
-                        );
-                        break;
-                    }
-                    if root.is_empty() {
-                        break;
-                    }
-                    root = directory(root);
+                if let Some(package) = modules::go_package(&roots, dir) {
+                    this.packages.insert(dir, package);
                 }
             }
-            let source = String::from_utf8_lossy(&f.content);
-            this.imports.insert(&f.path, aliases(&source));
-            // Package-level var blocks have parentheses, while braces nest
-            // functions and literals. Strip comments and strings before counting.
-            let mut depth = 0isize;
-            for line in resolver::masked(&source).lines() {
-                if depth == 0 {
-                    if let Some(cap) =
-                        re!(r"(?-u)^\s*type\s+([A-Za-z_]\w*)\s*=\s*((?u:[^;]+))").captures(line)
-                    {
-                        let package = this.packages.get(dir).map_or(dir, String::as_str);
-                        let key = format!("{}.{}", package, &cap[1]);
-                        this.type_aliases
-                            .entry(key)
-                            .and_modify(|slot| *slot = None)
-                            .or_insert_with(|| Some((&f.path, cap[2].trim().to_owned())));
-                    }
-                    if let Some(cap) = re!(
-                        r"(?-u)^[ \t]*(?:var\s+)?([A-Za-z_]\w*)\s*=\s*&?([a-z]\w+)\.([A-Z]\w*)\s*\{"
-                    )
-                    .captures(line)
-                    {
-                        this.pkg_vars
-                            .entry(dir)
-                            .or_default()
-                            .insert(cap[1].to_owned(), (cap[2].to_owned(), cap[3].to_owned()));
-                    }
-                }
-                depth = (depth + line.matches('{').count() as isize
-                    - line.matches('}').count() as isize)
-                    .max(0);
+            let facts = match &f.resolution {
+                Some(state) => state.package.get_or_init(|| package_facts(f)).clone(),
+                None => package_facts(f),
+            };
+            this.imports.insert(&f.path, facts.imports);
+            for (alias, target) in facts.aliases {
+                let package = this.packages.get(dir).map_or(dir, String::as_str);
+                this.type_aliases
+                    .entry(format!("{package}.{alias}"))
+                    .and_modify(|slot| *slot = None)
+                    .or_insert(Some((&f.path, target)));
+            }
+            if !facts.variables.is_empty() {
+                this.pkg_vars
+                    .entry(dir)
+                    .or_default()
+                    .extend(facts.variables);
             }
             for s in &f.symbols {
                 if matches!(s.kind.as_str(), "function" | "method") || is_type(s) {
@@ -356,11 +383,25 @@ impl<'a> Index<'a> {
                 "package",
             )
         } else {
+            // Another package is visible only through an import. A builtin
+            // such as max, a parameter or a local never reaches one. A dot
+            // import brings that package's names into scope.
+            // Only exported names enter scope through a dot import.
+            let imports = self.imports.get(f.path.as_str());
+            let exported = name.chars().next().is_some_and(char::is_uppercase);
             (
-                unique(candidates)?,
+                unique(candidates.filter(|s| {
+                    exported
+                        && self
+                            .packages
+                            .get(directory(&s.file_path))
+                            .is_some_and(|package| {
+                                imports.is_some_and(|i| i.contains_key(&format!(". {package}")))
+                            })
+                }))?,
                 0.68,
-                "direct call expression matched globally unique symbol name".into(),
-                "workspace",
+                "direct call expression resolved through a dot import".into(),
+                "module",
                 "name_only",
             )
         };
@@ -392,17 +433,33 @@ impl<'a> Index<'a> {
         f: &File,
         from: Option<&Symbol>,
         block: &str,
-        _offset: usize,
+        offset: usize,
         emit: &mut dyn FnMut(Relation),
+        sites: Option<&scip::Sites<'_>>,
     ) {
         if from.is_some_and(is_type) {
             return;
         }
         let masked = resolver::masked(block);
-        for name in resolver::scan_names(&masked, false, false, true)
-            .keys()
-            .copied()
+        let mut tokens = sites.map(|_| scip::Tokens::default());
+        let mut names =
+            resolver::scan_names_with_sites(&masked, false, false, true, None, tokens.as_mut());
+        // The shared scanner skips names of Go builtins such as len. A
+        // package may redefine one, which then shadows the builtin; direct
+        // resolution only reaches names in scope, so a builtin itself never
+        // binds to another package's function.
+        for cap in re!(
+            r"(?:^|[^.\w])(append|cap|close|complex|copy|delete|imag|len|make|new|panic|print|println|real|recover)\s*\("
+        )
+        .captures_iter(&masked)
         {
+            let name = cap.get(1).unwrap();
+            names.entry(name.as_str()).or_insert(false);
+            if let Some(tokens) = &mut tokens {
+                tokens.push(name.as_str(), name.start());
+            }
+        }
+        for name in names.keys().copied() {
             if from.is_some_and(|s| {
                 s.name == name
                     || f.symbols
@@ -412,13 +469,23 @@ impl<'a> Index<'a> {
                 continue;
             }
             if let Some(r) = self.direct(f, from, name, false) {
+                if let (Some(sites), Some(tokens)) = (sites, &tokens) {
+                    sites.record(&r, name, offset, tokens);
+                }
                 emit(r);
             }
         }
         if let Some(s) = from {
-            let names: BTreeSet<_> = re!(r"(?-u)\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
+            let mut async_tokens = sites.map(|_| scip::Tokens::default());
+            let names: BTreeSet<_> = re!(r"\b(?:go|await)\s+([A-Za-z_]\w*)\s*\(")
                 .captures_iter(&masked)
-                .map(|cap| cap.get(1).unwrap().as_str())
+                .map(|cap| {
+                    let name = cap.get(1).unwrap();
+                    if let Some(tokens) = &mut async_tokens {
+                        tokens.push(name.as_str(), name.start());
+                    }
+                    name.as_str()
+                })
                 .collect();
             for name in names {
                 if s.name == name {
@@ -432,6 +499,9 @@ impl<'a> Index<'a> {
                     r.confidence = r.confidence.min(0.85);
                     r.reason = "async call site resolved to symbol".into();
                     r.evidence[0].kind = "async_call_site".into();
+                    if let (Some(sites), Some(tokens)) = (sites, &async_tokens) {
+                        sites.record(&r, name, offset, tokens);
+                    }
                     emit(r);
                 }
             }

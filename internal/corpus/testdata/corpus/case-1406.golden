@@ -1,0 +1,48 @@
+stats files=4 parsed=4 symbols=13 relations=28 partial_failures=0 completeness=ok
+languages OCaml=semantic Zig=semantic
+file "ml/main.ml" OCaml
+file "ml/other.ml" OCaml
+file "zig/main.zig" Zig
+file "zig/util.zig" Zig
+symbol OCaml:ml/main.ml:function:helper 1-1 "let helper x = x + 1"
+symbol OCaml:ml/main.ml:function:fact 3-3 "let rec fact n = if n <= 1 then 1 else n * fact (n - 1)"
+symbol OCaml:ml/main.ml:function:run 5-5 "let run y = helper (fact y)"
+symbol OCaml:ml/main.ml:module:Inner 7-9 "module Inner = struct let twice z = helper (helper z) end"
+symbol OCaml:ml/main.ml:method:Inner.twice 8-8 "let twice z = helper (helper z)" qualified "Inner.twice" in OCaml:ml/main.ml:module:Inner
+symbol OCaml:ml/main.ml:type:point 11-11 "type point = { x : int; y : int }"
+symbol OCaml:ml/other.ml:function:go 1-1 "let go () = Main.run 3 + Main.Inner.twice 2"
+symbol Zig:zig/main.zig:struct:Point 4-9 "const Point = struct { x: i32, pub fn norm(self: Point) i32 { return helper(self.x); } }"
+symbol Zig:zig/main.zig:method:Point.norm 6-8 "pub fn norm(self: Point) i32" qualified "Point.norm" in Zig:zig/main.zig:struct:Point
+symbol Zig:zig/main.zig:function:helper 11-13 "fn helper(v: i32) i32"
+symbol Zig:zig/main.zig:function:main 15-20 "pub fn main() void"
+symbol Zig:zig/main.zig:test:helper adds 22-24 "test \"helper adds\""
+symbol Zig:zig/util.zig:function:double 1-3 "pub fn double(v: i32) i32"
+CALLS OCaml:ml/main.ml:function:run -> OCaml:ml/main.ml:function:fact exact 0.92 file/symbol
+CALLS OCaml:ml/main.ml:function:run -> OCaml:ml/main.ml:function:helper exact 0.92 file/symbol
+CALLS OCaml:ml/main.ml:method:Inner.twice -> OCaml:ml/main.ml:function:helper exact 0.92 file/symbol
+CALLS OCaml:ml/other.ml:function:go -> OCaml:ml/main.ml:function:run exact 0.9 module/symbol
+CALLS OCaml:ml/other.ml:function:go -> OCaml:ml/main.ml:method:Inner.twice exact 0.9 module/symbol
+CALLS Zig:zig/main.zig:function:main -> Zig:zig/main.zig:function:helper exact 0.92 file/symbol
+CALLS Zig:zig/main.zig:function:main -> Zig:zig/main.zig:method:Point.norm type_inferred 0.85 file/symbol
+CALLS Zig:zig/main.zig:function:main -> Zig:zig/util.zig:function:double name_only 0.68 workspace/symbol
+CALLS Zig:zig/main.zig:method:Point.norm -> Zig:zig/main.zig:function:helper exact 0.92 file/symbol
+CALLS Zig:zig/main.zig:test:helper adds -> Zig:zig/main.zig:function:helper exact 0.92 file/symbol
+CONTAINS OCaml:ml/main.ml:module:Inner -> OCaml:ml/main.ml:method:Inner.twice exact 1 file/symbol
+CONTAINS Zig:zig/main.zig:struct:Point -> Zig:zig/main.zig:method:Point.norm exact 1 file/symbol
+DATA_FLOWS Zig:zig/main.zig:function:helper -> Zig:zig/main.zig:method:Point.norm exact 0.75 file/symbol
+DEFINES file:ml/main.ml -> OCaml:ml/main.ml:function:fact exact 1 file/symbol
+DEFINES file:ml/main.ml -> OCaml:ml/main.ml:function:helper exact 1 file/symbol
+DEFINES file:ml/main.ml -> OCaml:ml/main.ml:function:run exact 1 file/symbol
+DEFINES file:ml/main.ml -> OCaml:ml/main.ml:method:Inner.twice exact 1 file/symbol
+DEFINES file:ml/main.ml -> OCaml:ml/main.ml:module:Inner exact 1 file/symbol
+DEFINES file:ml/main.ml -> OCaml:ml/main.ml:type:point exact 1 file/symbol
+DEFINES file:ml/other.ml -> OCaml:ml/other.ml:function:go exact 1 file/symbol
+DEFINES file:zig/main.zig -> Zig:zig/main.zig:function:helper exact 1 file/symbol
+DEFINES file:zig/main.zig -> Zig:zig/main.zig:function:main exact 1 file/symbol
+DEFINES file:zig/main.zig -> Zig:zig/main.zig:method:Point.norm exact 1 file/symbol
+DEFINES file:zig/main.zig -> Zig:zig/main.zig:struct:Point exact 1 file/symbol
+DEFINES file:zig/main.zig -> Zig:zig/main.zig:test:helper adds exact 1 file/symbol
+DEFINES file:zig/util.zig -> Zig:zig/util.zig:function:double exact 1 file/symbol
+PARAM_TYPE Zig:zig/main.zig:method:Point.norm -> Zig:zig/main.zig:struct:Point exact 0.85 file/symbol
+USES_TYPE Zig:zig/main.zig:method:Point.norm -> Zig:zig/main.zig:struct:Point exact 0.85 file/symbol
+records sha256 28f2b24ddd818be6b2951078f322c42a36ede6ab49c9eb2b91a8f8fe6c9c558d

@@ -1,0 +1,63 @@
+fixture-archive v1
+file "Sources/Animal.swift" 632
+import Foundation
+
+protocol Greeter { func greet() -> String }
+
+class Animal: Greeter {
+    let legs: Int
+    init(legs: Int) { self.legs = legs }
+    func greet() -> String { return "hi" }
+    func walk() -> String { return greet() }
+    static func census() -> Int { return 0 }
+    func save(_ a: Int) {}
+    func save(_ a: Int, _ b: Int) {}
+    private func hidden() {}
+}
+
+class Dog: Animal {
+    override func greet() -> String { return super.greet() + "!" }
+    func bark() -> String { return walk() }
+}
+
+struct Point { var x: Int }
+enum Dir { case n, s }
+actor Counter { func inc() {} }
+typealias Id = Int
+let globalLimit = 3
+
+file "Sources/Ext.swift" 647
+extension Point {
+    func norm() -> Int { return x }
+    init(both v: Int) { self.init(x: v) }
+}
+
+func makeAnimal() -> Animal {
+    return Animal(legs: 4)
+}
+
+func run(p: Point) -> Int {
+    return p.norm()
+}
+
+class Vet {
+    let patient: Animal
+    var repo: Repo = Repo()
+    init(a: Animal) { patient = a }
+    func check() -> String {
+        self.repo.store()
+        repo.store()
+        _ = Animal.census()
+        patient.save(1, 2)
+        let d = Dog(legs: 4)
+        _ = d.bark()
+        return patient.walk()
+    }
+}
+class Repo { func store() {} }
+
+func cl() {
+    let v = Vet(a: makeAnimal())
+    [1].forEach { _ in _ = v.check() }
+}
+

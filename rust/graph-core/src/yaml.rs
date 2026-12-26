@@ -7,7 +7,72 @@ use std::sync::LazyLock;
 mod resources;
 mod services;
 mod workflows;
-pub use resources::resolve;
+
+/// A YAML file holding Helm-style `{{ }}` actions, such as a chart template,
+/// becomes YAML only once rendered, which the graph does not do. A file is a
+/// template when it does not parse but does once its actions are blanked out:
+/// then the syntax errors are the template's, and the file is skipped on
+/// purpose under this code. Any other parse error is reported as before. A
+/// file that parses is read as before, except that nothing is named after an
+/// expression.
+pub(crate) const TEMPLATE_CODE: &str = "E_TEMPLATE";
+fn templated(text: &str) -> bool {
+    text.contains("{{")
+}
+
+/// The source with every Helm-style action blanked, or None when it has none
+/// or one is never closed. A GitHub Actions `${{ }}` expression is YAML text,
+/// not an action, and is kept. An action alone on its lines, such as
+/// `{{- if }}`, becomes whitespace; one inside a line becomes a plain scalar.
+fn without_actions(src: &str) -> Option<String> {
+    const BLANK: u8 = 0;
+    let mut bytes = src.as_bytes().to_vec();
+    let (mut i, mut found) = (0, false);
+    while let Some(start) = src[i..].find("{{").map(|n| n + i) {
+        let close = src[start + 2..].find("}}").map(|n| n + start + 4);
+        if start > 0 && bytes[start - 1] == b'$' {
+            let Some(close) = close else { break };
+            i = close;
+            continue;
+        }
+        let close = close?;
+        for b in &mut bytes[start..close] {
+            if *b != b'\n' {
+                *b = BLANK;
+            }
+        }
+        found = true;
+        i = close;
+    }
+    if !found {
+        return None;
+    }
+    let mut out = String::with_capacity(bytes.len());
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        let alone = line.iter().all(|&b| b == BLANK || b.is_ascii_whitespace());
+        let fill = if alone { ' ' } else { 'x' };
+        for chunk in line.split_inclusive(|&b| b == BLANK) {
+            match chunk.split_last() {
+                Some((&BLANK, text)) => {
+                    out.push_str(std::str::from_utf8(text).ok()?);
+                    out.push(fill);
+                }
+                _ => out.push_str(std::str::from_utf8(chunk).ok()?),
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Relations between YAML resources and configuration. A target named with a
+/// template expression identifies nothing, so it is never emitted.
+pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+    resources::resolve(inv, &mut |r| {
+        if !templated(&r.to_id) {
+            emit(r)
+        }
+    })
+}
 
 fn workflow(path: &str) -> bool {
     path.strip_prefix(".github/workflows/").is_some_and(|name| {
@@ -315,6 +380,7 @@ fn entities(path: &str, src: &str) -> Vec<Entity> {
             )),
         }
     }
+    out.retain(|e| !templated(&e.name));
     out.sort_by(|a, b| {
         a.start_line
             .cmp(&b.start_line)
@@ -325,6 +391,32 @@ fn entities(path: &str, src: &str) -> Vec<Entity> {
 pub fn parse(path: &str, _language: &str, src: &[u8]) -> Parsed {
     let original = String::from_utf8_lossy(src);
     let mut parsed = crate::syntax::validate_yaml(path, src, mask(&original).as_bytes());
+    let template = parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR")
+        && without_actions(&original).is_some_and(|text| {
+            crate::syntax::validate_yaml(path, text.as_bytes(), mask(&text).as_bytes())
+                .failures
+                .is_empty()
+        });
+    if template {
+        // The syntax errors belong to the template, not to the YAML it
+        // renders. Even its keys may sit inside a conditional or a loop, so
+        // nothing is read from it.
+        parsed.failures.retain(|f| f.code != "E_PARSE_ERROR");
+        parsed.failures.push(Diagnostic {
+            code: TEMPLATE_CODE.into(),
+            severity: "warning".into(),
+            file_path: path.into(),
+            effect_on_semantic_completeness: "file record emitted but symbol parsing skipped"
+                .into(),
+            effect_scope: "file".into(),
+            detail: "file holds template expressions ({{ }}) and is not YAML until rendered; \
+                     not analyzed"
+                .into(),
+            ..Default::default()
+        });
+        parsed.entities.clear();
+        return parsed;
+    }
     if !parsed.failures.iter().any(|f| f.code == "E_PARSE_TIMEOUT") {
         parsed.entities = entities(path, &original);
     }
@@ -441,6 +533,11 @@ pub fn configs(file: &File, emit: &mut dyn FnMut(Relation)) {
     if file.language != "YAML" {
         return;
     }
+    let emit = &mut |r: Relation| {
+        if !templated(&r.to_id) {
+            emit(r)
+        }
+    };
     let src = String::from_utf8_lossy(&file.content);
     if compose(&file.path) {
         services::relations(file, &src, false, emit);
@@ -874,6 +971,269 @@ spec:
         assert_eq!(e[0].signature, "workflow build #1");
         assert_eq!(e[1].name, "jobs.fmt:check");
     }
+    const HELM_TEMPLATE: &str = r#"{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "chart.fullname" . }}
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          image: "{{ .Values.image }}"
+{{- end }}
+"#;
+    const PLAIN_MANIFEST: &str = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\nspec:\n  template:\n    spec:\n      containers:\n        - name: web\n          image: nginx:1\n";
+
+    fn names(parsed: &Parsed) -> Vec<String> {
+        parsed.entities.iter().map(|e| e.name.clone()).collect()
+    }
+    fn codes(parsed: &Parsed) -> Vec<&str> {
+        parsed.failures.iter().map(|f| f.code.as_str()).collect()
+    }
+    fn config_targets(file: &File) -> Vec<String> {
+        let mut out = vec![];
+        configs(file, &mut |e| out.push(e.to_id));
+        out
+    }
+
+    #[test]
+    fn unparseable_template_is_an_intentional_skip() {
+        let parsed = parse(
+            "chart/templates/deployment.yaml",
+            "YAML",
+            HELM_TEMPLATE.as_bytes(),
+        );
+        assert_eq!(codes(&parsed), [TEMPLATE_CODE]);
+        assert_eq!(parsed.failures[0].effect_scope, "file");
+        assert!(parsed.failures[0].detail.contains("template"));
+        assert!(parsed.entities.is_empty(), "{:?}", names(&parsed));
+        // Without the chart folder the expressions alone make it a template.
+        let parsed = parse("deploy/app.yaml", "YAML", HELM_TEMPLATE.as_bytes());
+        assert_eq!(codes(&parsed), [TEMPLATE_CODE]);
+    }
+
+    #[test]
+    fn plain_manifest_and_broken_yaml_are_unchanged() {
+        let parsed = parse("plain/deployment.yaml", "YAML", PLAIN_MANIFEST.as_bytes());
+        assert!(parsed.failures.is_empty(), "{:?}", codes(&parsed));
+        assert_eq!(
+            names(&parsed),
+            ["Deployment.web", "apiVersion", "kind", "metadata", "spec"]
+        );
+        let file = fixture("plain/deployment.yaml", PLAIN_MANIFEST);
+        assert!(config_targets(&file).contains(&"external:config:kubernetes/image/nginx:1".into()));
+        // A chart template without expressions renders to itself.
+        let parsed = parse(
+            "chart/templates/static.yaml",
+            "YAML",
+            PLAIN_MANIFEST.as_bytes(),
+        );
+        assert!(parsed.failures.is_empty());
+        assert!(names(&parsed).contains(&"Deployment.web".into()));
+        // Broken YAML with no expression is still a parse error.
+        let parsed = parse("broken.yaml", "YAML", b"a: [1, 2\nb: }\n");
+        assert_eq!(codes(&parsed), ["E_PARSE_ERROR"]);
+    }
+
+    #[test]
+    fn parse_errors_the_actions_do_not_explain_are_reported_as_before() {
+        for (path, src) in [
+            // GitHub Actions expressions are YAML text: a broken workflow is broken.
+            (
+                ".github/workflows/ci.yml",
+                "jobs:\n  build:\n    runs-on: ${{ matrix.os }}\n    steps: [\n",
+            ),
+            // An action in a comment does not explain the unclosed sequence.
+            (
+                "config.yaml",
+                "# rendered with {{ .Values }}\na: [1, 2\nb: c\n",
+            ),
+            // Nor does a Helm action beside an unrelated error.
+            (
+                "chart/templates/cm.yaml",
+                "kind: ConfigMap\ndata:\n  a: {{ .Values.a }}\n  b: [1, 2\n",
+            ),
+            // An action that is never closed decides nothing.
+            (
+                "chart/templates/open.yaml",
+                "{{- if .Values.on\nkind: Pod\n",
+            ),
+        ] {
+            let parsed = parse(path, "YAML", src.as_bytes());
+            assert_eq!(codes(&parsed), ["E_PARSE_ERROR"], "{path}");
+        }
+    }
+
+    #[test]
+    fn parseable_template_names_nothing_after_an_expression() {
+        let src = r#"apiVersion: v1
+kind: Pod
+metadata:
+  name: "{{ .Release.Name }}-web"
+spec:
+  serviceAccountName: bot
+  containers:
+    - name: web
+      image: "{{ .Values.image }}"
+"#;
+        let parsed = parse("chart/templates/pod.yaml", "YAML", src.as_bytes());
+        assert!(parsed.failures.is_empty(), "{:?}", codes(&parsed));
+        assert_eq!(names(&parsed), ["apiVersion", "kind", "metadata", "spec"]);
+        let file = fixture("chart/templates/pod.yaml", src);
+        let targets = config_targets(&file);
+        assert!(targets.iter().all(|t| !t.contains("{{")), "{targets:?}");
+        assert!(
+            !targets.iter().any(|t| t.contains("/image/")),
+            "{targets:?}"
+        );
+        // Literal values of the same document are still read as before.
+        let literal = src.replace("\"{{ .Release.Name }}-web\"", "client");
+        assert_eq!(
+            local_dependencies(vec![
+                fixture("chart/templates/pod.yaml", &literal),
+                fixture(
+                    "k8s/bot.yml",
+                    "kind: ServiceAccount\nmetadata: {name: bot}\n"
+                ),
+            ]),
+            [("Pod.client".to_owned(), "ServiceAccount.bot".to_owned())]
+        );
+    }
+
+    #[test]
+    fn templated_namespace_stays_its_own_scope() {
+        let account = "kind: ServiceAccount\nmetadata:\n  name: bot\n  namespace: \"{{ .Release.Namespace }}\"\n";
+        let pod = "kind: Pod\nmetadata:\n  name: client\n  namespace: blue\nspec:\n  serviceAccountName: bot\n";
+        let files = vec![
+            fixture("chart/templates/sa.yaml", account),
+            fixture("k8s/pod.yml", pod),
+        ];
+        assert!(local_dependencies(files).is_empty());
+        let mut targets = vec![];
+        resolve(
+            &Inventory {
+                files: vec![fixture("chart/templates/sa.yaml", account)],
+                ..Default::default()
+            },
+            &mut |e| targets.push(e.to_id),
+        );
+        assert!(targets.iter().all(|t| !t.contains("{{")), "{targets:?}");
+    }
+
+    #[test]
+    fn plain_manifest_with_an_expression_string_keeps_its_relations() {
+        // Prometheus alert text uses Go templates inside a quoted string.
+        let rule = "kind: PrometheusRule\nmetadata: {name: down, namespace: mon}\nspec:\n  groups:\n    - name: g\n      rules:\n        - alert: Down\n          annotations:\n            summary: \"{{ $labels.instance }} is down\"\n";
+        let parsed = parse("k8s/rule.yml", "YAML", rule.as_bytes());
+        assert!(parsed.failures.is_empty(), "{:?}", codes(&parsed));
+        assert!(names(&parsed).contains(&"PrometheusRule.down".into()));
+        let mut targets = vec![];
+        resolve(
+            &Inventory {
+                files: vec![fixture("k8s/rule.yml", rule)],
+                ..Default::default()
+            },
+            &mut |e| targets.push(e.to_id),
+        );
+        assert!(
+            targets.contains(&"external:config:kubernetes/namespace/mon".to_owned()),
+            "{targets:?}"
+        );
+    }
+
+    #[test]
+    fn templated_selector_matches_nothing() {
+        let service = "kind: Service\nmetadata:\n  name: api\nspec:\n  selector:\n    app: \"{{ .Release.Name }}\"\n    tier: web\n";
+        let pod = "kind: Pod\nmetadata:\n  name: client\n  labels: {tier: web, app: other}\n";
+        assert!(local_dependencies(vec![
+            fixture("chart/templates/service.yaml", service),
+            fixture("k8s/pod.yml", pod),
+        ])
+        .is_empty());
+        // Control: the same selector with a literal value resolves.
+        assert_eq!(
+            local_dependencies(vec![
+                fixture(
+                    "k8s/service.yml",
+                    &service.replace("\"{{ .Release.Name }}\"", "other")
+                ),
+                fixture("k8s/pod.yml", pod),
+            ]),
+            [("Service.api".to_owned(), "Pod.client".to_owned())]
+        );
+    }
+
+    #[test]
+    fn templated_match_expression_rejects_the_whole_selector() {
+        let budget = "kind: PodDisruptionBudget\nmetadata: {name: pdb}\nspec:\n  selector:\n    matchLabels: {tier: web}\n    matchExpressions:\n      - key: app\n        operator: In\n        values: [\"{{ .Release.Name }}\"]\n";
+        let pod = "kind: Pod\nmetadata:\n  name: client\n  labels: {tier: web, app: other}\n";
+        assert!(local_dependencies(vec![
+            fixture("chart/templates/pdb.yaml", budget),
+            fixture("k8s/pod.yml", pod),
+        ])
+        .is_empty());
+        // Control: with a literal value both conditions are enforced and match.
+        assert_eq!(
+            local_dependencies(vec![
+                fixture(
+                    "k8s/pdb.yml",
+                    &budget.replace("\"{{ .Release.Name }}\"", "other")
+                ),
+                fixture("k8s/pod.yml", pod),
+            ]),
+            [(
+                "PodDisruptionBudget.pdb".to_owned(),
+                "Pod.client".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn templated_label_value_is_not_known_to_be_outside_a_set() {
+        let budget = "kind: PodDisruptionBudget\nmetadata: {name: pdb}\nspec:\n  selector:\n    matchExpressions:\n      - key: app\n        operator: NotIn\n        values: [blocked]\n";
+        let pod = |app: &str| {
+            format!("kind: Pod\nmetadata:\n  name: client\n  labels:\n    app: {app}\n")
+        };
+        assert!(local_dependencies(vec![
+            fixture("k8s/pdb.yml", budget),
+            fixture("chart/templates/pod.yaml", &pod("\"{{ .Values.app }}\"")),
+        ])
+        .is_empty());
+        assert_eq!(
+            local_dependencies(vec![
+                fixture("k8s/pdb.yml", budget),
+                fixture("k8s/pod.yml", &pod("web")),
+            ]),
+            [(
+                "PodDisruptionBudget.pdb".to_owned(),
+                "Pod.client".to_owned()
+            )]
+        );
+    }
+
+    #[test]
+    fn workflow_expressions_keep_workflow_symbols() {
+        let src = "name: CI\non: push\njobs:\n  build:\n    runs-on: ${{ matrix.os }}\n    steps:\n      - uses: actions/checkout@v4\n      - uses: ./.github/actions/${{ matrix.action }}\n      - run: echo ${{ github.sha }}\n";
+        let parsed = parse(".github/workflows/ci.yml", "YAML", src.as_bytes());
+        assert!(parsed.failures.is_empty(), "{:?}", codes(&parsed));
+        assert_eq!(names(&parsed), ["ci", "on", "jobs.build"]);
+        let file = fixture(".github/workflows/ci.yml", src);
+        let mut targets = vec![];
+        resolve(
+            &Inventory {
+                files: vec![file],
+                ..Default::default()
+            },
+            &mut |e| targets.push(e.to_id),
+        );
+        assert_eq!(
+            targets,
+            ["external:config:github-actions/uses/actions/checkout@v4"]
+        );
+    }
+
     #[test]
     fn document_boundaries() {
         let yaml = "---\nkind: Pod\nmetadata:\n  name: foo\n";

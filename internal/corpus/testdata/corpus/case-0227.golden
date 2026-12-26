@@ -1,0 +1,30 @@
+stats files=1 parsed=1 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+external external:import:System.Linq import "System.Linq"
+symbol C#:a.cs:class:Relation 4-15 "public class Relation"
+symbol C#:a.cs:method:Relation.Contains 5-7 "public bool Contains(string s)" qualified "Relation.Contains" in C#:a.cs:class:Relation
+symbol C#:a.cs:method:Relation.Add 8-8 "public void Add(int x)" qualified "Relation.Add" in C#:a.cs:class:Relation
+symbol C#:a.cs:method:Relation.ToString 9-11 "public override string ToString()" qualified "Relation.ToString" in C#:a.cs:class:Relation
+symbol C#:a.cs:method:Relation.Where 12-14 "public int Where(int x)" qualified "Relation.Where" in C#:a.cs:class:Relation
+symbol C#:a.cs:class:User 16-26 "public class User"
+symbol C#:a.cs:method:User.F 17-22 "public void F(string s, List<int> xs, object o)" qualified "User.F" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.G 23-25 "public void G(dynamic d)" qualified "User.G" in C#:a.cs:class:User
+CONTAINS C#:a.cs:class:Relation -> C#:a.cs:method:Relation.Add exact 1 file/symbol
+CONTAINS C#:a.cs:class:Relation -> C#:a.cs:method:Relation.Contains exact 1 file/symbol
+CONTAINS C#:a.cs:class:Relation -> C#:a.cs:method:Relation.ToString exact 1 file/symbol
+CONTAINS C#:a.cs:class:Relation -> C#:a.cs:method:Relation.Where exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.F exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.G exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Relation exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:User exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Relation.Add exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Relation.Contains exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Relation.ToString exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Relation.Where exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.F exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.G exact 1 file/symbol
+IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+IMPORTS file:a.cs -> external:import:System.Linq name_only 0.8 external/external
+records sha256 a6219fac5788eaa4a45f9d44e710e519ea7c87d77b35fbbe2f359efe8a6c9fb7

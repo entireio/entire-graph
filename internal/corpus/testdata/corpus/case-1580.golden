@@ -1,0 +1,125 @@
+stats files=2 parsed=2 symbols=34 relations=85 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Sources/Animal.swift" Swift
+file "Sources/Ext.swift" Swift
+external external:import:Foundation import "Foundation"
+symbol Swift:Sources/Animal.swift:protocol:Greeter 3-3 "protocol Greeter"
+symbol Swift:Sources/Animal.swift:method:Greeter.greet 3-3 "func greet() -> String" qualified "Greeter.greet" in Swift:Sources/Animal.swift:protocol:Greeter
+symbol Swift:Sources/Animal.swift:class:Animal 5-14 "class Animal: Greeter"
+symbol Swift:Sources/Animal.swift:field:Animal.legs 6-6 "legs Int" qualified "Animal.legs" in Swift:Sources/Animal.swift:class:Animal
+symbol Swift:Sources/Animal.swift:method:Animal.init 7-7 "init(legs: Int)" qualified "Animal.init" in Swift:Sources/Animal.swift:class:Animal
+symbol Swift:Sources/Animal.swift:method:Animal.greet 8-8 "func greet() -> String" qualified "Animal.greet" in Swift:Sources/Animal.swift:class:Animal
+symbol Swift:Sources/Animal.swift:method:Animal.walk 9-9 "func walk() -> String" qualified "Animal.walk" in Swift:Sources/Animal.swift:class:Animal
+symbol Swift:Sources/Animal.swift:method:Animal.census 10-10 "static func census() -> Int" qualified "Animal.census" in Swift:Sources/Animal.swift:class:Animal
+symbol Swift:Sources/Animal.swift:method:Animal.save#sig:ac367db32bc4ddf3 11-11 "func save(_ a: Int)" qualified "Animal.save" in Swift:Sources/Animal.swift:class:Animal
+symbol Swift:Sources/Animal.swift:method:Animal.save#sig:98be72d12acf2b65 12-12 "func save(_ a: Int, _ b: Int)" qualified "Animal.save" in Swift:Sources/Animal.swift:class:Animal
+symbol Swift:Sources/Animal.swift:method:Animal.hidden 13-13 "private func hidden()" qualified "Animal.hidden" in Swift:Sources/Animal.swift:class:Animal
+symbol Swift:Sources/Animal.swift:class:Dog 16-19 "class Dog: Animal"
+symbol Swift:Sources/Animal.swift:method:Dog.greet 17-17 "override func greet() -> String" qualified "Dog.greet" in Swift:Sources/Animal.swift:class:Dog
+symbol Swift:Sources/Animal.swift:method:Dog.bark 18-18 "func bark() -> String" qualified "Dog.bark" in Swift:Sources/Animal.swift:class:Dog
+symbol Swift:Sources/Animal.swift:struct:Point 21-21 "struct Point"
+symbol Swift:Sources/Animal.swift:field:Point.x 21-21 "x Int" qualified "Point.x" in Swift:Sources/Animal.swift:struct:Point
+symbol Swift:Sources/Animal.swift:enum:Dir 22-22 "enum Dir"
+symbol Swift:Sources/Animal.swift:field:Dir.n 22-22 "n" qualified "Dir.n" in Swift:Sources/Animal.swift:enum:Dir
+symbol Swift:Sources/Animal.swift:field:Dir.s 22-22 "s" qualified "Dir.s" in Swift:Sources/Animal.swift:enum:Dir
+symbol Swift:Sources/Animal.swift:class:Counter 23-23 "actor Counter"
+symbol Swift:Sources/Animal.swift:method:Counter.inc 23-23 "func inc()" qualified "Counter.inc" in Swift:Sources/Animal.swift:class:Counter
+symbol Swift:Sources/Animal.swift:type:Id 24-24 "typealias Id = Int"
+symbol Swift:Sources/Ext.swift:method:Point.norm 2-2 "func norm() -> Int" qualified "Point.norm"
+symbol Swift:Sources/Ext.swift:method:Point.init 3-3 "init(both v: Int)" qualified "Point.init"
+symbol Swift:Sources/Ext.swift:function:makeAnimal 6-8 "func makeAnimal() -> Animal"
+symbol Swift:Sources/Ext.swift:function:run 10-12 "func run(p: Point) -> Int"
+symbol Swift:Sources/Ext.swift:class:Vet 14-27 "class Vet"
+symbol Swift:Sources/Ext.swift:field:Vet.patient 15-15 "patient Animal" qualified "Vet.patient" in Swift:Sources/Ext.swift:class:Vet
+symbol Swift:Sources/Ext.swift:field:Vet.repo 16-16 "repo Repo" qualified "Vet.repo" in Swift:Sources/Ext.swift:class:Vet
+symbol Swift:Sources/Ext.swift:method:Vet.init 17-17 "init(a: Animal)" qualified "Vet.init" in Swift:Sources/Ext.swift:class:Vet
+symbol Swift:Sources/Ext.swift:method:Vet.check 18-26 "func check() -> String" qualified "Vet.check" in Swift:Sources/Ext.swift:class:Vet
+symbol Swift:Sources/Ext.swift:class:Repo 28-28 "class Repo"
+symbol Swift:Sources/Ext.swift:method:Repo.store 28-28 "func store()" qualified "Repo.store" in Swift:Sources/Ext.swift:class:Repo
+symbol Swift:Sources/Ext.swift:function:cl 30-33 "func cl()"
+CALLS Swift:Sources/Animal.swift:method:Animal.walk -> Swift:Sources/Animal.swift:method:Animal.greet name_only 0.62 file/symbol
+CALLS Swift:Sources/Animal.swift:method:Dog.bark -> Swift:Sources/Animal.swift:method:Animal.walk exact 0.92 file/symbol
+CALLS Swift:Sources/Ext.swift:function:cl -> Swift:Sources/Ext.swift:function:makeAnimal exact 0.92 file/symbol
+CALLS Swift:Sources/Ext.swift:function:cl -> Swift:Sources/Ext.swift:method:Vet.check type_inferred 0.85 file/symbol
+CALLS Swift:Sources/Ext.swift:function:run -> Swift:Sources/Ext.swift:method:Point.norm type_inferred 0.83 file/symbol
+CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:method:Animal.census name_only 0.66 module/symbol
+CALLS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:method:Dog.bark type_inferred 0.85 module/symbol
+CONSTRUCTS Swift:Sources/Ext.swift:field:Vet.repo -> Swift:Sources/Ext.swift:class:Repo exact 0.92 file/symbol
+CONSTRUCTS Swift:Sources/Ext.swift:function:cl -> Swift:Sources/Ext.swift:class:Vet exact 0.92 file/symbol
+CONSTRUCTS Swift:Sources/Ext.swift:function:makeAnimal -> Swift:Sources/Animal.swift:class:Animal name_only 0.68 workspace/symbol
+CONSTRUCTS Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Animal.swift:class:Dog name_only 0.68 workspace/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:field:Animal.legs exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:method:Animal.census exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:method:Animal.greet exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:method:Animal.hidden exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:method:Animal.init exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:method:Animal.save#sig:98be72d12acf2b65 exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:method:Animal.save#sig:ac367db32bc4ddf3 exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:method:Animal.walk exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Counter -> Swift:Sources/Animal.swift:method:Counter.inc exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Dog -> Swift:Sources/Animal.swift:method:Dog.bark exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:class:Dog -> Swift:Sources/Animal.swift:method:Dog.greet exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:enum:Dir -> Swift:Sources/Animal.swift:field:Dir.n exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:enum:Dir -> Swift:Sources/Animal.swift:field:Dir.s exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:protocol:Greeter -> Swift:Sources/Animal.swift:method:Greeter.greet exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:struct:Point -> Swift:Sources/Animal.swift:field:Point.x exact 1 file/symbol
+CONTAINS Swift:Sources/Animal.swift:struct:Point -> Swift:Sources/Ext.swift:method:Point.init exact 1 module/symbol
+CONTAINS Swift:Sources/Animal.swift:struct:Point -> Swift:Sources/Ext.swift:method:Point.norm exact 1 module/symbol
+CONTAINS Swift:Sources/Ext.swift:class:Repo -> Swift:Sources/Ext.swift:method:Repo.store exact 1 file/symbol
+CONTAINS Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:field:Vet.patient exact 1 file/symbol
+CONTAINS Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:field:Vet.repo exact 1 file/symbol
+CONTAINS Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:method:Vet.check exact 1 file/symbol
+CONTAINS Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:method:Vet.init exact 1 file/symbol
+DATA_FLOWS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Ext.swift:function:makeAnimal name_only 0.68 workspace/symbol
+DATA_FLOWS Swift:Sources/Animal.swift:method:Animal.greet -> Swift:Sources/Animal.swift:method:Animal.walk name_only 0.62 file/symbol
+DATA_FLOWS Swift:Sources/Animal.swift:method:Animal.walk -> Swift:Sources/Animal.swift:method:Dog.bark exact 0.75 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:class:Animal exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:class:Counter exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:class:Dog exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:enum:Dir exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:field:Animal.legs exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:field:Dir.n exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:field:Dir.s exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:field:Point.x exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Animal.census exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Animal.greet exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Animal.hidden exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Animal.init exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Animal.save#sig:98be72d12acf2b65 exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Animal.save#sig:ac367db32bc4ddf3 exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Animal.walk exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Counter.inc exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Dog.bark exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Dog.greet exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:method:Greeter.greet exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:protocol:Greeter exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:struct:Point exact 1 file/symbol
+DEFINES file:Sources/Animal.swift -> Swift:Sources/Animal.swift:type:Id exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:class:Repo exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:class:Vet exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:field:Vet.patient exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:field:Vet.repo exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:function:cl exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:function:makeAnimal exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:function:run exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:method:Point.init exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:method:Point.norm exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:method:Repo.store exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:method:Vet.check exact 1 file/symbol
+DEFINES file:Sources/Ext.swift -> Swift:Sources/Ext.swift:method:Vet.init exact 1 file/symbol
+EXTENDS Swift:Sources/Animal.swift:class:Dog -> Swift:Sources/Animal.swift:class:Animal exact 0.9 file/symbol
+IMPLEMENTS Swift:Sources/Animal.swift:class:Animal -> Swift:Sources/Animal.swift:protocol:Greeter exact 0.9 file/symbol
+IMPORTS file:Sources/Animal.swift -> external:import:Foundation name_only 0.8 external/external
+INHERITS Swift:Sources/Animal.swift:class:Dog -> Swift:Sources/Animal.swift:class:Animal exact 0.9 file/symbol
+OVERRIDES Swift:Sources/Animal.swift:method:Animal.greet -> Swift:Sources/Animal.swift:method:Greeter.greet exact 0.85 module/symbol
+OVERRIDES Swift:Sources/Animal.swift:method:Dog.greet -> Swift:Sources/Animal.swift:method:Animal.greet exact 0.85 module/symbol
+PARAM_TYPE Swift:Sources/Ext.swift:function:run -> Swift:Sources/Animal.swift:struct:Point name_only 0.75 module/symbol
+PARAM_TYPE Swift:Sources/Ext.swift:method:Vet.init -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
+READS_FIELD Swift:Sources/Ext.swift:method:Vet.check -> Swift:Sources/Ext.swift:field:Vet.repo type_inferred 0.9 file/symbol
+USES_TYPE Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
+USES_TYPE Swift:Sources/Ext.swift:class:Vet -> Swift:Sources/Ext.swift:class:Repo exact 0.85 file/symbol
+USES_TYPE Swift:Sources/Ext.swift:function:makeAnimal -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
+USES_TYPE Swift:Sources/Ext.swift:function:run -> Swift:Sources/Animal.swift:struct:Point name_only 0.75 module/symbol
+USES_TYPE Swift:Sources/Ext.swift:method:Vet.init -> Swift:Sources/Animal.swift:class:Animal name_only 0.75 module/symbol
+WRITES_FIELD Swift:Sources/Animal.swift:method:Animal.init -> Swift:Sources/Animal.swift:field:Animal.legs type_inferred 0.9 file/symbol
+records sha256 c689609f3634aa019d3545ada7a838f70dd89929491c8d5490c53e3b53e790df

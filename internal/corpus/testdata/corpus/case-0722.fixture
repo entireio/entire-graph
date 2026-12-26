@@ -1,0 +1,7 @@
+fixture-archive v1
+file "real/app/a/page.tsx" 41
+export function PageA() { return null; }
+
+file "real/app/b/page.tsx" 41
+export function PageB() { return null; }
+

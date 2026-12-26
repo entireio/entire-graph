@@ -1,0 +1,44 @@
+stats files=7 parsed=7 symbols=12 relations=22 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/cls.ts" TypeScript
+file "src/deco.ts" TypeScript
+file "src/esm.ts" TypeScript
+file "src/gen.ts" TypeScript
+file "src/m.ts" TypeScript
+file "src/ns.ts" TypeScript
+file "src/req.ts" TypeScript
+symbol TypeScript:src/cls.ts:class:Widget 4-6 "class Widget"
+symbol TypeScript:src/cls.ts:field:Widget.name 5-5 "name : string" qualified "Widget.name" in TypeScript:src/cls.ts:class:Widget
+symbol TypeScript:src/deco.ts:function:Component 1-1 "function Component(o: any)"
+symbol TypeScript:src/deco.ts:function:Injectable 2-2 "function Injectable()"
+symbol TypeScript:src/deco.ts:function:Input 3-3 "function Input()"
+symbol TypeScript:src/esm.ts:function:r2 2-2 "function r2()"
+symbol TypeScript:src/gen.ts:function:h 2-2 "h = function*()"
+symbol TypeScript:src/gen.ts:function:useGen 3-3 "function useGen()"
+symbol TypeScript:src/m.ts:function:mfn 1-1 "function mfn()"
+symbol TypeScript:src/ns.ts:function:inner 2-2 "function inner()"
+symbol TypeScript:src/ns.ts:function:ext 4-4 "function ext(): void"
+symbol TypeScript:src/req.ts:function:r 2-2 "function r()"
+CALLS TypeScript:src/cls.ts:class:Widget -> TypeScript:src/deco.ts:function:Component import_resolved 0.85 module/symbol
+CALLS TypeScript:src/cls.ts:class:Widget -> TypeScript:src/deco.ts:function:Injectable import_resolved 0.85 module/symbol
+CALLS TypeScript:src/cls.ts:field:Widget.name -> TypeScript:src/deco.ts:function:Input import_resolved 0.86 module/symbol
+CALLS TypeScript:src/esm.ts:function:r2 -> TypeScript:src/m.ts:function:mfn import_resolved 0.84 module/symbol
+CALLS file:src/cls.ts -> TypeScript:src/deco.ts:function:Component import_resolved 0.8 module/symbol
+CALLS file:src/cls.ts -> TypeScript:src/deco.ts:function:Injectable import_resolved 0.8 module/symbol
+CONTAINS TypeScript:src/cls.ts:class:Widget -> TypeScript:src/cls.ts:field:Widget.name exact 1 file/symbol
+DEFINES file:src/cls.ts -> TypeScript:src/cls.ts:class:Widget exact 1 file/symbol
+DEFINES file:src/cls.ts -> TypeScript:src/cls.ts:field:Widget.name exact 1 file/symbol
+DEFINES file:src/deco.ts -> TypeScript:src/deco.ts:function:Component exact 1 file/symbol
+DEFINES file:src/deco.ts -> TypeScript:src/deco.ts:function:Injectable exact 1 file/symbol
+DEFINES file:src/deco.ts -> TypeScript:src/deco.ts:function:Input exact 1 file/symbol
+DEFINES file:src/esm.ts -> TypeScript:src/esm.ts:function:r2 exact 1 file/symbol
+DEFINES file:src/gen.ts -> TypeScript:src/gen.ts:function:h exact 1 file/symbol
+DEFINES file:src/gen.ts -> TypeScript:src/gen.ts:function:useGen exact 1 file/symbol
+DEFINES file:src/m.ts -> TypeScript:src/m.ts:function:mfn exact 1 file/symbol
+DEFINES file:src/ns.ts -> TypeScript:src/ns.ts:function:ext exact 1 file/symbol
+DEFINES file:src/ns.ts -> TypeScript:src/ns.ts:function:inner exact 1 file/symbol
+DEFINES file:src/req.ts -> TypeScript:src/req.ts:function:r exact 1 file/symbol
+IMPORTS file:src/cls.ts -> file:src/deco.ts import_resolved 0.95 module/file
+IMPORTS file:src/esm.ts -> file:src/m.ts import_resolved 0.95 module/file
+IMPORTS file:src/req.ts -> file:src/m.ts import_resolved 0.95 module/file
+records sha256 a16abded841aa1521433188f61ae7ca1f0dc66252e366cc4859dfbcaa8332d8b

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "Top.scala" 115
+class Config
+class Other
+val cfg: Config = null
+var oth: Other = null
+object Holder {
+  val inner: Config = null
+}
+

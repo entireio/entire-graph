@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "pkg/__init__.py" Python
+file "pkg/core.py" Python
+external external:import:pkg.run import "pkg.run"
+external external:symbol:pkg.run symbol "pkg.run"
+symbol Python:app.py:function:start 3-4 "def start()"
+symbol Python:pkg/core.py:function:run 1-2 "def run()"
+CALLS Python:app.py:function:start -> external:symbol:pkg.run import_external 0.78 external/external
+DEFINES file:app.py -> Python:app.py:function:start exact 1 file/symbol
+DEFINES file:pkg/core.py -> Python:pkg/core.py:function:run exact 1 file/symbol
+IMPORTS file:app.py -> external:import:pkg.run name_only 0.8 external/external
+IMPORTS file:app.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+records sha256 4493d7dbe6c5cd68de8f62c8bec9406247e790d042bb77ec03eaaf2b69c31134

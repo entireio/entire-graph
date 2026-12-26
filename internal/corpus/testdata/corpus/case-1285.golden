@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages HCL=semantic
+file "main.tf" HCL
+external external:config:aws_instance.web config "aws_instance.web"
+external external:config:var.region config "var.region"
+symbol HCL:main.tf:block:resource.aws_instance.web 1-7 "resource \"aws_instance\" \"web\"" qualified "resource.aws_instance.web"
+symbol HCL:main.tf:block:variable.region 8-10 "variable \"region\"" qualified "variable.region"
+CONFIGURES HCL:main.tf:block:resource.aws_instance.web -> external:config:aws_instance.web pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:variable.region -> external:config:var.region pattern 0.9 external/config
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_instance.web exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:variable.region exact 1 file/symbol
+records sha256 639a59eaf004685d72ae1ce3676c27c94fc5b401ca875a5249c5a3dda15ca397

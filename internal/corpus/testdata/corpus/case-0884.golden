@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "f.jl" Julia
+symbol Julia:f.jl:struct:Box 1-3 "struct Box{T}"
+symbol Julia:f.jl:function:helper 4-4 "helper(x)"
+CALLS file:f.jl -> Julia:f.jl:function:helper exact 0.8 file/symbol
+DEFINES file:f.jl -> Julia:f.jl:function:helper exact 1 file/symbol
+DEFINES file:f.jl -> Julia:f.jl:struct:Box exact 1 file/symbol
+records sha256 4305d9fed9269590ec474406d034eb87f888cd174cd283cd50bfceec8b1ca7b4

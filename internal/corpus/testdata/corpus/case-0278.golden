@@ -1,0 +1,32 @@
+stats files=3 parsed=3 symbols=7 relations=19 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "GrandBase.kt" Kotlin
+file "KBase.kt" Kotlin
+file "KSub.kt" Kotlin
+symbol Kotlin:GrandBase.kt:class:GrandBase 1-5 "open class GrandBase"
+symbol Kotlin:GrandBase.kt:method:GrandBase.grandOnly 2-4 "open fun grandOnly()" qualified "GrandBase.grandOnly" in Kotlin:GrandBase.kt:class:GrandBase
+symbol Kotlin:KBase.kt:class:KBase 1-9 "open class KBase : GrandBase()"
+symbol Kotlin:KBase.kt:method:KBase.init 2-4 "open fun init()" qualified "KBase.init" in Kotlin:KBase.kt:class:KBase
+symbol Kotlin:KBase.kt:method:KBase.baseOnly 6-8 "fun baseOnly()" qualified "KBase.baseOnly" in Kotlin:KBase.kt:class:KBase
+symbol Kotlin:KSub.kt:class:KSub 1-7 "class KSub : KBase()"
+symbol Kotlin:KSub.kt:method:KSub.init 2-6 "override fun init()" qualified "KSub.init" in Kotlin:KSub.kt:class:KSub
+CALLS Kotlin:KSub.kt:method:KSub.init -> Kotlin:GrandBase.kt:method:GrandBase.grandOnly type_inferred 0.82 module/symbol
+CALLS Kotlin:KSub.kt:method:KSub.init -> Kotlin:KBase.kt:method:KBase.baseOnly type_inferred 0.88 module/symbol
+CALLS Kotlin:KSub.kt:method:KSub.init -> Kotlin:KBase.kt:method:KBase.init type_inferred 0.88 module/symbol
+CONTAINS Kotlin:GrandBase.kt:class:GrandBase -> Kotlin:GrandBase.kt:method:GrandBase.grandOnly exact 1 file/symbol
+CONTAINS Kotlin:KBase.kt:class:KBase -> Kotlin:KBase.kt:method:KBase.baseOnly exact 1 file/symbol
+CONTAINS Kotlin:KBase.kt:class:KBase -> Kotlin:KBase.kt:method:KBase.init exact 1 file/symbol
+CONTAINS Kotlin:KSub.kt:class:KSub -> Kotlin:KSub.kt:method:KSub.init exact 1 file/symbol
+DEFINES file:GrandBase.kt -> Kotlin:GrandBase.kt:class:GrandBase exact 1 file/symbol
+DEFINES file:GrandBase.kt -> Kotlin:GrandBase.kt:method:GrandBase.grandOnly exact 1 file/symbol
+DEFINES file:KBase.kt -> Kotlin:KBase.kt:class:KBase exact 1 file/symbol
+DEFINES file:KBase.kt -> Kotlin:KBase.kt:method:KBase.baseOnly exact 1 file/symbol
+DEFINES file:KBase.kt -> Kotlin:KBase.kt:method:KBase.init exact 1 file/symbol
+DEFINES file:KSub.kt -> Kotlin:KSub.kt:class:KSub exact 1 file/symbol
+DEFINES file:KSub.kt -> Kotlin:KSub.kt:method:KSub.init exact 1 file/symbol
+EXTENDS Kotlin:KBase.kt:class:KBase -> Kotlin:GrandBase.kt:class:GrandBase name_only 0.85 module/symbol
+EXTENDS Kotlin:KSub.kt:class:KSub -> Kotlin:KBase.kt:class:KBase name_only 0.85 module/symbol
+INHERITS Kotlin:KBase.kt:class:KBase -> Kotlin:GrandBase.kt:class:GrandBase name_only 0.85 module/symbol
+INHERITS Kotlin:KSub.kt:class:KSub -> Kotlin:KBase.kt:class:KBase name_only 0.85 module/symbol
+OVERRIDES Kotlin:KSub.kt:method:KSub.init -> Kotlin:KBase.kt:method:KBase.init exact 0.85 module/symbol
+records sha256 639c6f76b81267d5a3ce69faef6f4122bd52301dbac4788dd61080425be503ee

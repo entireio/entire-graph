@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Base.h" 47
+@interface Base : NSObject
++ (void)useIt;
+@end
+
+file "Base.m" 60
+#import "Base.h"
+@implementation Base
++ (void)useIt {}
+@end
+
+file "Caller.m" 74
+#import "Base.h"
+@implementation Caller
+- (void)go { [Base useIt]; }
+@end
+

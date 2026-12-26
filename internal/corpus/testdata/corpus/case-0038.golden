@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Clojure=semantic
+file "src/app/a.clj" Clojure
+file "src/app/b.clj" Clojure
+file "src/app/core.clj" Clojure
+symbol Clojure:src/app/a.clj:function:helper 2-2 "(defn helper [x]"
+symbol Clojure:src/app/b.clj:function:helper 2-2 "(defn helper [x]"
+symbol Clojure:src/app/core.clj:function:run 3-3 "(defn run [x]"
+DEFINES file:src/app/a.clj -> Clojure:src/app/a.clj:function:helper exact 1 file/symbol
+DEFINES file:src/app/b.clj -> Clojure:src/app/b.clj:function:helper exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:run exact 1 file/symbol
+records sha256 1f27241951edd90289199db5ae062933a054f8d9e8dd5ad4f4ef4f080cce9469

@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/helpers.ex" Elixir
+file "lib/pair.ex" Elixir
+symbol Elixir:lib/helpers.ex:module:Helpers 1-5 "defmodule Helpers"
+symbol Elixir:lib/helpers.ex:method:Helpers.fmt 2-4 "def fmt(x)" qualified "Helpers.fmt" in Elixir:lib/helpers.ex:module:Helpers
+symbol Elixir:lib/pair.ex:module:Importer 1-13 "defmodule Importer"
+symbol Elixir:lib/pair.ex:method:Importer.show 4-6 "def show(x)" qualified "Importer.show" in Elixir:lib/pair.ex:module:Importer
+symbol Elixir:lib/pair.ex:module:Nested 8-12 "defmodule Nested" in Elixir:lib/pair.ex:module:Importer
+symbol Elixir:lib/pair.ex:method:Nested.inner 9-11 "def inner(x)" qualified "Nested.inner" in Elixir:lib/pair.ex:module:Nested
+symbol Elixir:lib/pair.ex:module:Sibling 15-19 "defmodule Sibling"
+symbol Elixir:lib/pair.ex:method:Sibling.go 16-18 "def go(x)" qualified "Sibling.go" in Elixir:lib/pair.ex:module:Sibling
+CALLS Elixir:lib/pair.ex:method:Importer.show -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
+CALLS Elixir:lib/pair.ex:method:Nested.inner -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
+CALLS Elixir:lib/pair.ex:method:Sibling.go -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
+CALLS Elixir:lib/pair.ex:module:Importer -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
+CALLS Elixir:lib/pair.ex:module:Importer -> Elixir:lib/pair.ex:method:Nested.inner exact 0.92 file/symbol
+CALLS Elixir:lib/pair.ex:module:Nested -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
+CALLS Elixir:lib/pair.ex:module:Sibling -> Elixir:lib/helpers.ex:method:Helpers.fmt name_only 0.68 workspace/symbol
+CONTAINS Elixir:lib/helpers.ex:module:Helpers -> Elixir:lib/helpers.ex:method:Helpers.fmt exact 1 file/symbol
+CONTAINS Elixir:lib/pair.ex:module:Importer -> Elixir:lib/pair.ex:method:Importer.show exact 1 file/symbol
+CONTAINS Elixir:lib/pair.ex:module:Importer -> Elixir:lib/pair.ex:module:Nested exact 1 file/symbol
+CONTAINS Elixir:lib/pair.ex:module:Nested -> Elixir:lib/pair.ex:method:Nested.inner exact 1 file/symbol
+CONTAINS Elixir:lib/pair.ex:module:Sibling -> Elixir:lib/pair.ex:method:Sibling.go exact 1 file/symbol
+DEFINES file:lib/helpers.ex -> Elixir:lib/helpers.ex:method:Helpers.fmt exact 1 file/symbol
+DEFINES file:lib/helpers.ex -> Elixir:lib/helpers.ex:module:Helpers exact 1 file/symbol
+DEFINES file:lib/pair.ex -> Elixir:lib/pair.ex:method:Importer.show exact 1 file/symbol
+DEFINES file:lib/pair.ex -> Elixir:lib/pair.ex:method:Nested.inner exact 1 file/symbol
+DEFINES file:lib/pair.ex -> Elixir:lib/pair.ex:method:Sibling.go exact 1 file/symbol
+DEFINES file:lib/pair.ex -> Elixir:lib/pair.ex:module:Importer exact 1 file/symbol
+DEFINES file:lib/pair.ex -> Elixir:lib/pair.ex:module:Nested exact 1 file/symbol
+DEFINES file:lib/pair.ex -> Elixir:lib/pair.ex:module:Sibling exact 1 file/symbol
+IMPORTS file:lib/pair.ex -> file:lib/helpers.ex import_resolved 0.9 module/file
+records sha256 3619394576a2f050798da18863090ee2d9407c62e0facd227cd89ff8bf322ad4

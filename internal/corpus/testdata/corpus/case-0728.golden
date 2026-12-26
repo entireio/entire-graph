@@ -1,0 +1,21 @@
+stats files=4 parsed=4 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "checkout.py" Python
+file "payments/__init__.py" Python
+file "payments/card.py" Python
+file "payments/cash.py" Python
+symbol Python:checkout.py:function:pay 7-9 "def pay(provider, amount)"
+symbol Python:checkout.py:function:pay2 11-13 "def pay2(provider, amount)"
+symbol Python:checkout.py:function:direct 15-16 "def direct(a)"
+symbol Python:payments/card.py:function:card_charge 1-2 "def card_charge(a)"
+symbol Python:payments/cash.py:function:cash_charge 1-2 "def cash_charge(a)"
+CALLS Python:checkout.py:function:direct -> Python:payments/card.py:function:card_charge import_resolved 0.84 module/symbol
+DEFINES file:checkout.py -> Python:checkout.py:function:direct exact 1 file/symbol
+DEFINES file:checkout.py -> Python:checkout.py:function:pay exact 1 file/symbol
+DEFINES file:checkout.py -> Python:checkout.py:function:pay2 exact 1 file/symbol
+DEFINES file:payments/card.py -> Python:payments/card.py:function:card_charge exact 1 file/symbol
+DEFINES file:payments/cash.py -> Python:payments/cash.py:function:cash_charge exact 1 file/symbol
+IMPORTS file:checkout.py -> file:payments/__init__.py import_resolved 0.88 module/file
+IMPORTS file:checkout.py -> file:payments/card.py import_resolved 0.88 module/file
+IMPORTS file:checkout.py -> file:payments/cash.py import_resolved 0.88 module/file
+records sha256 d637e8fc79437b1ee8168de450a4c795d65041a3a3fad706ab17553834fb9af3

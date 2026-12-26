@@ -1,0 +1,12 @@
+fixture-archive v1
+file "A.java" 102
+class Base {
+  void go() {}
+}
+class Kid extends Base {
+  void run() {
+    new Base();
+    go();
+  }
+}
+

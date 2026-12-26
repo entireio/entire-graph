@@ -1,0 +1,45 @@
+fixture-archive v1
+file "Attr/Deprecated.php" 112
+<?php
+namespace Poc\Attr;
+#[\Attribute]
+class Deprecated { public function __construct(public string $why) {} }
+
+file "Attr/Route.php" 139
+<?php
+namespace Poc\Attr;
+#[\Attribute]
+class Route { public function __construct(public string $path, public string $method = 'GET') {} }
+
+file "Widget.php" 336
+<?php
+namespace Poc;
+
+use Poc\Attr\Route;
+use Poc\Attr\Deprecated;
+
+#[Deprecated('use NewWidget')]
+class Widget
+{
+    #[Route('/widgets', method: 'GET')]
+    public function index(): void { $this->load(); }
+
+    #[Route('/widgets/{id}', method: 'GET')]
+    public function show(int $id): void {}
+
+    private function load(): void {}
+}
+
+file "anon.php" 203
+<?php
+namespace Poc;
+
+interface Runnable { public function run(): int; }
+
+function make(): Runnable
+{
+    return new class implements Runnable {
+        public function run(): int { return 1; }
+    };
+}
+

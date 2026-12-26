@@ -1,0 +1,10 @@
+fixture-archive v1
+file "q.ts" 207
+import { sql } from './sql';
+export function tagged() { return sql`select 1`; }
+export function generic(id: number) { return sql<number>`select ${id}`; }
+export function ctl() { return sql<number>(['x']); }
+
+file "sql.ts" 75
+export function sql<T>(s: any, ...v: unknown[]): T { return null as any; }
+

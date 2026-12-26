@@ -1,0 +1,58 @@
+stats files=3 parsed=3 symbols=16 relations=36 partial_failures=0 completeness=ok
+languages C++=semantic
+file "crlf.cpp" C++
+file "svc.cpp" C++
+file "svc.h" C++
+symbol C++:crlf.cpp:function:helper 1-1 "int helper()"
+symbol C++:crlf.cpp:function:caller 2-4 "int caller()"
+symbol C++:svc.cpp:type:SvcPtr 2-2 "using SvcPtr = Service*;"
+symbol C++:svc.cpp:type:SvcT 3-3 "typedef Service SvcT"
+symbol C++:svc.cpp:function:Run 4-4 "void Service::Run()"
+symbol C++:svc.cpp:function:Shared 5-5 "void Base::Shared()"
+symbol C++:svc.cpp:function:Go 6-6 "void Derived::Go()"
+symbol C++:svc.cpp:function:viaAlias 7-7 "void viaAlias(SvcPtr p, SvcT& q)"
+symbol C++:svc.h:class:Service 1-1 "class Service"
+symbol C++:svc.h:method:Service.Run#sig:ac3584044d4382b4 1-1 "void Run()" qualified "Service.Run" in C++:svc.h:class:Service
+symbol C++:svc.h:class:Base 2-2 "class Base"
+symbol C++:svc.h:method:Base.Shared#sig:986cb2790278a8fa 2-2 "void Shared()" qualified "Base.Shared" in C++:svc.h:class:Base
+symbol C++:svc.h:field:Base.svc_ 2-2 "svc_ Service" qualified "Base.svc_" in C++:svc.h:class:Base
+symbol C++:svc.h:class:Derived 3-3 "class Derived : public Base"
+symbol C++:svc.h:method:Derived.Go#sig:4ee0aa0ed817051f 3-3 "void Go()" qualified "Derived.Go" in C++:svc.h:class:Derived
+symbol C++:svc.h:method:Derived.Go2#sig:2e35d13636dcc126 3-3 "void Go2()" qualified "Derived.Go2" in C++:svc.h:class:Derived
+CALLS C++:crlf.cpp:function:caller -> C++:crlf.cpp:function:helper exact 0.92 file/symbol
+CALLS C++:svc.cpp:function:Go -> C++:svc.cpp:function:Shared exact 0.92 file/symbol
+CONTAINS C++:svc.h:class:Base -> C++:svc.h:field:Base.svc_ exact 1 file/symbol
+CONTAINS C++:svc.h:class:Base -> C++:svc.h:method:Base.Shared#sig:986cb2790278a8fa exact 1 file/symbol
+CONTAINS C++:svc.h:class:Derived -> C++:svc.h:method:Derived.Go#sig:4ee0aa0ed817051f exact 1 file/symbol
+CONTAINS C++:svc.h:class:Derived -> C++:svc.h:method:Derived.Go2#sig:2e35d13636dcc126 exact 1 file/symbol
+CONTAINS C++:svc.h:class:Service -> C++:svc.h:method:Service.Run#sig:ac3584044d4382b4 exact 1 file/symbol
+DATA_FLOWS C++:crlf.cpp:function:helper -> C++:crlf.cpp:function:caller exact 0.75 file/symbol
+DEFINES file:crlf.cpp -> C++:crlf.cpp:function:caller exact 1 file/symbol
+DEFINES file:crlf.cpp -> C++:crlf.cpp:function:helper exact 1 file/symbol
+DEFINES file:svc.cpp -> C++:svc.cpp:function:Go exact 1 file/symbol
+DEFINES file:svc.cpp -> C++:svc.cpp:function:Run exact 1 file/symbol
+DEFINES file:svc.cpp -> C++:svc.cpp:function:Shared exact 1 file/symbol
+DEFINES file:svc.cpp -> C++:svc.cpp:function:viaAlias exact 1 file/symbol
+DEFINES file:svc.cpp -> C++:svc.cpp:type:SvcPtr exact 1 file/symbol
+DEFINES file:svc.cpp -> C++:svc.cpp:type:SvcT exact 1 file/symbol
+DEFINES file:svc.h -> C++:svc.h:class:Base exact 1 file/symbol
+DEFINES file:svc.h -> C++:svc.h:class:Derived exact 1 file/symbol
+DEFINES file:svc.h -> C++:svc.h:class:Service exact 1 file/symbol
+DEFINES file:svc.h -> C++:svc.h:field:Base.svc_ exact 1 file/symbol
+DEFINES file:svc.h -> C++:svc.h:method:Base.Shared#sig:986cb2790278a8fa exact 1 file/symbol
+DEFINES file:svc.h -> C++:svc.h:method:Derived.Go#sig:4ee0aa0ed817051f exact 1 file/symbol
+DEFINES file:svc.h -> C++:svc.h:method:Derived.Go2#sig:2e35d13636dcc126 exact 1 file/symbol
+DEFINES file:svc.h -> C++:svc.h:method:Service.Run#sig:ac3584044d4382b4 exact 1 file/symbol
+EXTENDS C++:svc.h:class:Derived -> C++:svc.h:class:Base exact 0.9 file/symbol
+IMPORTS file:svc.cpp -> file:svc.h import_resolved 0.95 module/file
+INHERITS C++:svc.h:class:Derived -> C++:svc.h:class:Base exact 0.9 file/symbol
+PARAM_TYPE C++:svc.cpp:function:viaAlias -> C++:svc.cpp:type:SvcPtr exact 0.85 file/symbol
+PARAM_TYPE C++:svc.cpp:function:viaAlias -> C++:svc.cpp:type:SvcT exact 0.85 file/symbol
+SIMILAR_TO C++:svc.h:method:Derived.Go#sig:4ee0aa0ed817051f -> C++:svc.h:method:Derived.Go2#sig:2e35d13636dcc126 pattern 1 workspace/symbol
+USES_TYPE C++:svc.cpp:function:Go -> C++:svc.h:class:Derived name_only 0.75 module/symbol
+USES_TYPE C++:svc.cpp:function:Run -> C++:svc.h:class:Service name_only 0.75 module/symbol
+USES_TYPE C++:svc.cpp:function:Shared -> C++:svc.h:class:Base name_only 0.75 module/symbol
+USES_TYPE C++:svc.cpp:function:viaAlias -> C++:svc.cpp:type:SvcPtr exact 0.85 file/symbol
+USES_TYPE C++:svc.cpp:function:viaAlias -> C++:svc.cpp:type:SvcT exact 0.85 file/symbol
+USES_TYPE C++:svc.h:class:Base -> C++:svc.h:class:Service exact 0.85 file/symbol
+records sha256 8c03af1a103e3cf5ab093e4a8d54f5b4a7abbe3dbe9b3faf7e2f10a94037d484

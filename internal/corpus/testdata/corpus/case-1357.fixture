@@ -1,0 +1,85 @@
+fixture-archive v1
+file "Cargo.toml" 57
+[package]
+name = "rx"
+version = "0.1.0"
+edition = "2021"
+
+file "src/audit.rs" 113
+pub struct Audit;
+impl Audit {
+    pub fn run_started(&mut self, n: u32) {}
+    pub fn get(&self) -> u32 { 1 }
+}
+
+file "src/calls.rs" 1774
+use crate::draft::{Draft, prepare_draft, load_draft};
+use crate::state::{AppState, Session};
+use crate::observer::RunObserver;
+use std::sync::mpsc::Receiver;
+impl Session {
+    fn c01_self_field(&mut self) { self.state.draft.lock().unwrap().run_started(9); }
+}
+fn c02_typed_param(draft: &mut Draft) { draft.run_started(1); }
+fn c03_param_field(state: &AppState) { state.draft.lock().unwrap().run_started(2); }
+fn c04_guard(state: &AppState) { let mut guard = state.draft.lock().unwrap(); guard.run_started(3); }
+fn c05_ctor() { let mut fresh = Draft::new(); fresh.run_started(4); }
+fn c06_literal() { let mut literal = Draft { runs: 0 }; literal.run_started(5); }
+fn c07_annot() { let mut annotated: Box<Draft> = make(); annotated.run_started(6); }
+fn c08_iflet(state: &mut AppState) { if let Some(saved) = state.backup.as_mut() { saved.run_started(7); } }
+fn c09_map(state: &mut AppState) { state.drafts.get_mut(&1).unwrap().run_started(8); }
+fn c10_closure() { let handler = |d: &mut Draft| d.run_started(10); }
+fn c11_letelse(h: u32) { let Some(mut draft) = prepare_draft(h) else { return; }; draft.run_started(11); }
+fn c12_return() { let mut loaded = load_draft(); loaded.run_started(12); }
+struct Pending { receiver: Receiver<Option<Draft>> }
+impl Pending {
+    fn c13_match(self) { match self.receiver.recv() { Ok(Some(mut draft)) => draft.run_started(13), _ => {} } }
+}
+fn c14_generic<T: RunObserver>(o: &mut T, d: &mut dyn RunObserver) { o.observe(1); d.observe(2); }
+fn c15_unknown<U>(value: U) { value.run_started(14); }
+fn c16_external(client: reqwest::Client) { client.get(); }
+fn c17_option_param(d: Option<&mut Draft>) { if let Some(x) = d { x.run_started(17); } }
+fn c18_arc(d: std::sync::Arc<std::sync::Mutex<Draft>>) { d.lock().unwrap().run_started(18); }
+
+file "src/draft.rs" 244
+pub struct Draft { pub runs: u32 }
+impl Draft {
+    pub fn new() -> Draft { Draft { runs: 0 } }
+    pub fn run_started(&mut self, n: u32) {}
+}
+pub fn prepare_draft(h: u32) -> Option<Draft> { None }
+pub fn load_draft() -> Draft { Draft::new() }
+
+file "src/lib.rs" 97
+pub mod draft;
+pub mod telemetry;
+pub mod audit;
+pub mod state;
+pub mod calls;
+pub mod observer;
+
+file "src/observer.rs" 205
+pub trait RunObserver { fn observe(&mut self, n: u32); }
+pub struct A; pub struct B;
+impl RunObserver for A { fn observe(&mut self, n: u32) {} }
+impl RunObserver for B { fn observe(&mut self, n: u32) {} }
+
+file "src/state.rs" 279
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use crate::draft::Draft;
+pub struct AppState {
+    pub draft: Mutex<Draft>,
+    pub backup: Option<Box<Draft>>,
+    pub drafts: HashMap<u32, Draft>,
+    pub count: u32,
+}
+pub struct Session { pub state: Arc<AppState> }
+
+file "src/telemetry.rs" 130
+pub struct Telemetry;
+impl Telemetry {
+    pub fn new() -> Telemetry { Telemetry }
+    pub fn run_started(&mut self, n: u32) {}
+}
+

@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Repro.kt" Kotlin
+symbol Kotlin:Repro.kt:class:Mark 2-2 "annotation class Mark"
+symbol Kotlin:Repro.kt:class:Repro 3-9 "class Repro"
+symbol Kotlin:Repro.kt:field:Repro.counter 4-5 "counter" qualified "Repro.counter" in Kotlin:Repro.kt:class:Repro
+symbol Kotlin:Repro.kt:field:Repro.id 6-6 "id" qualified "Repro.id" in Kotlin:Repro.kt:class:Repro
+symbol Kotlin:Repro.kt:field:Repro.z 7-7 "z" qualified "Repro.z" in Kotlin:Repro.kt:class:Repro
+symbol Kotlin:Repro.kt:method:Repro.ping 8-8 "fun ping()" qualified "Repro.ping" in Kotlin:Repro.kt:class:Repro
+symbol Kotlin:Repro.kt:class:Ctl 10-13 "class Ctl"
+symbol Kotlin:Repro.kt:field:Ctl.id 11-11 "id Int" qualified "Ctl.id" in Kotlin:Repro.kt:class:Ctl
+symbol Kotlin:Repro.kt:method:Ctl.ping 12-12 "fun ping()" qualified "Ctl.ping" in Kotlin:Repro.kt:class:Ctl
+CONTAINS Kotlin:Repro.kt:class:Ctl -> Kotlin:Repro.kt:field:Ctl.id exact 1 file/symbol
+CONTAINS Kotlin:Repro.kt:class:Ctl -> Kotlin:Repro.kt:method:Ctl.ping exact 1 file/symbol
+CONTAINS Kotlin:Repro.kt:class:Repro -> Kotlin:Repro.kt:field:Repro.counter exact 1 file/symbol
+CONTAINS Kotlin:Repro.kt:class:Repro -> Kotlin:Repro.kt:field:Repro.id exact 1 file/symbol
+CONTAINS Kotlin:Repro.kt:class:Repro -> Kotlin:Repro.kt:field:Repro.z exact 1 file/symbol
+CONTAINS Kotlin:Repro.kt:class:Repro -> Kotlin:Repro.kt:method:Repro.ping exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:class:Ctl exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:class:Mark exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:class:Repro exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:field:Ctl.id exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:field:Repro.counter exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:field:Repro.id exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:field:Repro.z exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:method:Ctl.ping exact 1 file/symbol
+DEFINES file:Repro.kt -> Kotlin:Repro.kt:method:Repro.ping exact 1 file/symbol
+USES_TYPE Kotlin:Repro.kt:field:Ctl.id -> Kotlin:Repro.kt:class:Mark exact 0.85 file/symbol
+USES_TYPE Kotlin:Repro.kt:field:Repro.id -> Kotlin:Repro.kt:class:Mark exact 0.85 file/symbol
+USES_TYPE Kotlin:Repro.kt:field:Repro.z -> Kotlin:Repro.kt:class:Mark exact 0.85 file/symbol
+records sha256 772d99768ce0086501df3a23b85fdcf408fd031a6d7bffcc0ef3e6fc6c664bf9

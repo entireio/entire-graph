@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic
+file "Base.java" Java
+file "JSub.java" Java
+file "Sub.kt" Kotlin
+symbol Java:Base.java:class:Base 1-1 "public class Base"
+symbol Java:Base.java:method:Base.go 1-1 "public void go()" qualified "Base.go" in Java:Base.java:class:Base
+symbol Java:JSub.java:class:JSub 1-1 "public class JSub extends Base"
+symbol Kotlin:Sub.kt:class:Sub 1-3 "class Sub : Base()"
+symbol Kotlin:Sub.kt:method:Sub.x 2-2 "fun x()" qualified "Sub.x" in Kotlin:Sub.kt:class:Sub
+CALLS Kotlin:Sub.kt:method:Sub.x -> Java:Base.java:method:Base.go name_only 0.68 workspace/symbol
+CONTAINS Java:Base.java:class:Base -> Java:Base.java:method:Base.go exact 1 file/symbol
+CONTAINS Kotlin:Sub.kt:class:Sub -> Kotlin:Sub.kt:method:Sub.x exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:class:Base exact 1 file/symbol
+DEFINES file:Base.java -> Java:Base.java:method:Base.go exact 1 file/symbol
+DEFINES file:JSub.java -> Java:JSub.java:class:JSub exact 1 file/symbol
+DEFINES file:Sub.kt -> Kotlin:Sub.kt:class:Sub exact 1 file/symbol
+DEFINES file:Sub.kt -> Kotlin:Sub.kt:method:Sub.x exact 1 file/symbol
+EXTENDS Java:JSub.java:class:JSub -> Java:Base.java:class:Base name_only 0.85 module/symbol
+EXTENDS Kotlin:Sub.kt:class:Sub -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS Java:JSub.java:class:JSub -> Java:Base.java:class:Base name_only 0.85 module/symbol
+INHERITS Kotlin:Sub.kt:class:Sub -> Java:Base.java:class:Base name_only 0.85 module/symbol
+records sha256 671a4eecb6416049aef850f0272aa82abd318909beb3d1e0b44f6559e26dd275

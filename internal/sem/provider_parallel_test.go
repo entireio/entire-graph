@@ -31,7 +31,7 @@ func UseThing() string { return NewThing("ok").Value }
 	writeFile(t, repo, "broken.go", "package sample\nfunc Broken( {\n")
 	writeFile(t, repo, "odd dir/雪 test.py", "def unusual_name(value):\n    return value\n")
 	writeFile(t, repo, "big.ts", "export function huge() { return 1 }\n"+string(bytes.Repeat([]byte("// generated payload\n"), 80)))
-	writeFile(t, repo, "unsupported.f90", "subroutine unsupported\nend subroutine unsupported\n")
+	writeFile(t, repo, "unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 	return repo
 }
 

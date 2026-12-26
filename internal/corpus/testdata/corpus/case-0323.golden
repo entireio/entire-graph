@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "a.cjs" JavaScript
+file "b.cjs" JavaScript
+symbol JavaScript:a.cjs:function:run 2-2 "function run()"
+symbol JavaScript:b.cjs:function:helper 1-1 "function helper()"
+CALLS JavaScript:a.cjs:function:run -> JavaScript:b.cjs:function:helper import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:b.cjs:function:helper -> JavaScript:a.cjs:function:run import_resolved 0.75 module/symbol
+DEFINES file:a.cjs -> JavaScript:a.cjs:function:run exact 1 file/symbol
+DEFINES file:b.cjs -> JavaScript:b.cjs:function:helper exact 1 file/symbol
+IMPORTS file:a.cjs -> file:b.cjs import_resolved 0.95 module/file
+records sha256 2aed1b6429e08658fa12e34161f7410e3ec0cd9c826a9be8007f19bf6a12e27f

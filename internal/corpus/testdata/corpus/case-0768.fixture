@@ -1,0 +1,32 @@
+fixture-archive v1
+file "api/routes.go" 147
+package api
+
+import "example.com/m/routing"
+
+func (s *Server) Register() routing.Handler {
+	routing.Wrap(handler)
+	return routing.Wrap(s.Health)
+}
+
+file "api/server.go" 152
+package api
+
+type Server struct{ name string }
+
+func (s *Server) Health(name string) string { return name }
+
+func handler(n string) string { return n }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "routing/r.go" 93
+package routing
+
+type Handler func(string) string
+
+func Wrap(h Handler) Handler { return h }
+

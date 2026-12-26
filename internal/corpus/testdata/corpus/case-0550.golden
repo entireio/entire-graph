@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=10 relations=20 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:A.cs:class:Agent 2-5 "public class Agent"
+symbol C#:A.cs:method:Agent.Refresh 3-4 "public void Refresh()" qualified "Agent.Refresh" in C#:A.cs:class:Agent
+symbol C#:A.cs:class:Other 6-9 "public class Other"
+symbol C#:A.cs:method:Other.Refresh 7-8 "public void Refresh()" qualified "Other.Refresh" in C#:A.cs:class:Other
+symbol C#:A.cs:class:U 10-26 "public class U"
+symbol C#:A.cs:field:U._spawned 11-11 "_spawned List<Agent>" qualified "U._spawned" in C#:A.cs:class:U
+symbol C#:A.cs:field:U._one 12-12 "_one Agent" qualified "U._one" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.A 13-17 "public void A()" qualified "U.A" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.B 18-22 "public void B()" qualified "U.B" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.Ctl 23-25 "public void Ctl()" qualified "U.Ctl" in C#:A.cs:class:U
+CALLS C#:A.cs:method:U.Ctl -> C#:A.cs:method:Agent.Refresh type_inferred 0.8 file/symbol
+CONTAINS C#:A.cs:class:Agent -> C#:A.cs:method:Agent.Refresh exact 1 file/symbol
+CONTAINS C#:A.cs:class:Other -> C#:A.cs:method:Other.Refresh exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._one exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._spawned exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.A exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.B exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Agent exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Other exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._one exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._spawned exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Agent.Refresh exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Other.Refresh exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.A exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.B exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Ctl exact 1 file/symbol
+IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:Agent import_resolved 0.85 module/symbol
+records sha256 0f4e81856eecd54d3012e223068342667430edd8a42fea89ca993dd810fd0638

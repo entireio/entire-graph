@@ -1,0 +1,31 @@
+stats files=2 parsed=2 symbols=10 relations=16 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "p/p.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:p/p.go:type:MyInt 3-3 "MyInt int"
+symbol Go:p/p.go:type:MyFloat 4-4 "MyFloat float64"
+symbol Go:p/p.go:type:Number 5-7 "Number interface { MyInt | MyFloat }"
+symbol Go:p/p.go:type:Reader 8-8 "Reader interface{ Read() int }"
+symbol Go:p/p.go:method:Reader.Read 8-8 "Read() int" qualified "Reader.Read" in Go:p/p.go:type:Reader
+symbol Go:p/p.go:type:RL 9-12 "RL interface { Reader Log() }"
+symbol Go:p/p.go:method:RL.Log 11-11 "Log()" qualified "RL.Log" in Go:p/p.go:type:RL
+symbol Go:p/p.go:type:Base 13-13 "Base struct{}"
+symbol Go:p/p.go:type:D 14-14 "D struct{ Base }"
+CONTAINS Go:p/p.go:type:RL -> Go:p/p.go:method:RL.Log exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Reader -> Go:p/p.go:method:Reader.Read exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:RL.Log exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Reader.Read exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Base exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:D exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:MyFloat exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:MyInt exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Number exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:RL exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Reader exact 1 file/symbol
+EXTENDS Go:p/p.go:type:D -> Go:p/p.go:type:Base exact 0.9 file/symbol
+EXTENDS Go:p/p.go:type:RL -> Go:p/p.go:type:Reader exact 0.9 file/symbol
+INHERITS Go:p/p.go:type:D -> Go:p/p.go:type:Base exact 0.9 file/symbol
+INHERITS Go:p/p.go:type:RL -> Go:p/p.go:type:Reader exact 0.9 file/symbol
+records sha256 afdbb4ffd4ebe86797f43956a2db66b61c7ee6136de1690fe676e9b132e54204

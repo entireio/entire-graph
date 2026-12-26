@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Rec 1-14 "class Rec"
+symbol Ruby:a.rb:method:Rec.name#sig:3003e1f45ca0c131 2-4 "def name" qualified "Rec.name" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.name#sig:fc4b1f598c76c347 5-7 "def name=(v)" qualified "Rec.name" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.go 8-10 "def go" qualified "Rec.go" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.set 11-13 "def set" qualified "Rec.set" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:class:Other 15-21 "class Other"
+symbol Ruby:a.rb:method:Other.use 16-20 "def use(r)" qualified "Other.use" in Ruby:a.rb:class:Other
+CALLS Ruby:a.rb:method:Other.use -> Ruby:a.rb:method:Rec.name#sig:3003e1f45ca0c131 type_inferred 0.85 file/symbol
+CALLS Ruby:a.rb:method:Rec.go -> Ruby:a.rb:method:Rec.name#sig:3003e1f45ca0c131 type_inferred 0.85 file/symbol
+CONTAINS Ruby:a.rb:class:Other -> Ruby:a.rb:method:Other.use exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.go exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.name#sig:3003e1f45ca0c131 exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.name#sig:fc4b1f598c76c347 exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.set exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Other exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Rec exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Other.use exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.go exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.name#sig:3003e1f45ca0c131 exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.name#sig:fc4b1f598c76c347 exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.set exact 1 file/symbol
+records sha256 0dd31e7c94d78f00935136c1430888ea468987f9d1fd333b180de21f18e1af3b

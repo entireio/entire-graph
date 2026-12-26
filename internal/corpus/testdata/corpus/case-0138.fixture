@@ -1,0 +1,13 @@
+fixture-archive v1
+file "<script>x.py" 22
+def h():
+    return 1
+
+file "a|b.py" 27
+def f_pipe():
+    return 1
+
+file "dir[[link]]/c`d.py" 22
+def g():
+    return 1
+

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "mem.ts" 198
+import type { LockingStore } from "./store";
+export class MemStore implements LockingStore {
+  async save(id: string): Promise<void> {}
+  async lock(id: string): Promise<boolean> { return true; }
+}
+
+file "run.ts" 262
+import type { Store, LockingStore } from "./store";
+export async function persist(store: Store): Promise<void> {
+  await store.save("a");
+}
+export async function guarded(store: LockingStore): Promise<void> {
+  if (await store.lock("a")) await store.save("a");
+}
+
+file "store.ts" 148
+export interface Store {
+  save(id: string): Promise<void>;
+}
+export interface LockingStore extends Store {
+  lock(id: string): Promise<boolean>;
+}
+

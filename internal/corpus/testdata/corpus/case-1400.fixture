@@ -1,0 +1,20 @@
+fixture-archive v1
+file "Pet.java" 282
+import jakarta.persistence.*;
+@Entity
+@Table(name = "pets")
+public class Pet {
+  @ManyToOne
+  @JoinColumn(name = "type_id")
+  private PetType type;
+
+  @Column(name = "pet_name")
+  private String name;
+
+  @GetMapping("/pets/new")
+  public String initCreationForm() { return "x"; }
+}
+
+file "PetType.java" 46
+public class PetType { private String name; }
+

@@ -1,0 +1,22 @@
+fixture-archive v1
+file "app.py" 201
+import config
+
+
+def local_shadow():
+    config = {"a": 1}
+    return config.get("a")
+
+
+def loop_shadow(items):
+    for config in items:
+        config.get("a")
+
+
+def real():
+    return config.get("y")
+
+file "config.py" 29
+def get(key):
+    return key
+

@@ -1,0 +1,20 @@
+fixture-archive v1
+file "apps/other.py" 68
+class Beta:
+    @staticmethod
+    def stat(y):
+        return y * 2
+
+file "apps/svc.py" 65
+class Alpha:
+    @staticmethod
+    def stat(y):
+        return y
+
+file "apps/user.py" 68
+from apps.svc import Alpha
+
+
+def caller():
+    return Alpha.stat(3)
+

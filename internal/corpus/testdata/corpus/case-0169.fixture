@@ -1,0 +1,126 @@
+fixture-archive v1
+file "aaa_01.py" 57
+from core import save
+
+def use_01():
+    return save(01)
+
+file "aaa_02.py" 57
+from core import save
+
+def use_02():
+    return save(02)
+
+file "aaa_03.py" 57
+from core import save
+
+def use_03():
+    return save(03)
+
+file "aaa_04.py" 57
+from core import save
+
+def use_04():
+    return save(04)
+
+file "aaa_05.py" 57
+from core import save
+
+def use_05():
+    return save(05)
+
+file "aaa_06.py" 57
+from core import save
+
+def use_06():
+    return save(06)
+
+file "aaa_07.py" 57
+from core import save
+
+def use_07():
+    return save(07)
+
+file "aaa_08.py" 57
+from core import save
+
+def use_08():
+    return save(08)
+
+file "aaa_09.py" 57
+from core import save
+
+def use_09():
+    return save(09)
+
+file "aaa_10.py" 57
+from core import save
+
+def use_10():
+    return save(10)
+
+file "aaa_11.py" 57
+from core import save
+
+def use_11():
+    return save(11)
+
+file "aaa_12.py" 57
+from core import save
+
+def use_12():
+    return save(12)
+
+file "aaa_13.py" 57
+from core import save
+
+def use_13():
+    return save(13)
+
+file "aaa_14.py" 57
+from core import save
+
+def use_14():
+    return save(14)
+
+file "aaa_15.py" 57
+from core import save
+
+def use_15():
+    return save(15)
+
+file "aaa_16.py" 57
+from core import save
+
+def use_16():
+    return save(16)
+
+file "aaa_17.py" 57
+from core import save
+
+def use_17():
+    return save(17)
+
+file "aaa_18.py" 57
+from core import save
+
+def use_18():
+    return save(18)
+
+file "core.py" 26
+def save(x):
+    return x
+
+file "zzz.py" 135
+from core import save
+
+def sync():
+    save(1)
+    save(2)
+    save(3)
+    return save(4)
+
+def reset():
+    save(0)
+    return save(9)
+

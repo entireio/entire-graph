@@ -1,0 +1,15 @@
+fixture-archive v1
+file "counter.R" 263
+Counter <- R6Class("Counter",
+  public = list(
+    increment = function() self$report(),
+    report    = function() print(1)
+  ),
+  private = list(
+    log = function() private$fmt(),
+    fmt = function() 2
+  )
+)
+helper <- function() 1
+ctl <- function() helper()
+

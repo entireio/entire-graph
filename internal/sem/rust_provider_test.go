@@ -3,7 +3,6 @@ package sem
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 )
 
@@ -221,12 +219,47 @@ func TestRustMixedLanguageWorkerOrder(t *testing.T) {
 	}
 	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
 		t.Run(string(profile), func(t *testing.T) {
-			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			stream := assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+			assertRustMainDeclarations(t, profile, stream)
 		})
 	}
 }
 
-func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) {
+// Pin the package variables and embedding edges in their original order
+// in every applicable Rust profile, including those with digest fixtures.
+func assertRustMainDeclarations(t *testing.T, profile Profile, stream []byte) {
+	t.Helper()
+	var header struct {
+		Key string `json:"repo_key"`
+	}
+	if err := json.Unmarshal(bytes.SplitN(stream, []byte("\n"), 2)[0], &header); err != nil || header.Key == "" {
+		t.Fatal("missing repository key")
+	}
+	extra, err := os.ReadFile("testdata/rust-declarations.ndjson")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra = bytes.ReplaceAll(extra, []byte("<repo>:"), []byte(header.Key+":"))
+	extra = bytes.ReplaceAll(extra, []byte("\r\n"), []byte("\n"))
+	for line := range bytes.Lines(extra) {
+		var record struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		if profile != ProfileFull && (record.Type == "EXTENDS" || record.Type == "INHERITS") {
+			continue
+		}
+		_, rest, found := bytes.Cut(stream, line)
+		if !found {
+			t.Fatalf("missing or out of order Rust declaration record: %s", line)
+		}
+		stream = rest
+	}
+}
+
+func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotOptions) []byte {
 	t.Helper()
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	export := func(workers int) []byte {
@@ -245,13 +278,16 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 		}
 		t.Errorf("snapshot byte %d differs\nserial: %s\nparallel: %s", i, want[max(0, i-100):min(len(want), i+240)], got[max(0, i-100):min(len(got), i+240)])
 	}
+	return want
 }
 
-var rustGoldenMu sync.Mutex
-
-// Pin all records, including evidence, warnings and the summary. Store
-// representative streams verbatim for review and digest the rest.
-// Only the temporary checkout and Git object IDs vary between runs.
+// Pin all records, including evidence, warnings and the summary. Each
+// worker-order test and profile has its own expectation under streamsDir;
+// three representative streams also keep their record order verbatim.
+// Neither form keeps the header fields that are not output of the fixture,
+// the identity revision among them, and both replace the commit and tree with
+// a placeholder. Only the temporary checkout and Git object IDs vary between
+// runs.
 func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	t.Helper()
 	header, _, _ := bytes.Cut(raw, []byte("\n"))
@@ -262,6 +298,12 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	if err := json.Unmarshal(header, &h); err != nil {
 		t.Fatal(err)
 	}
+	// Require the live revision even when regenerating streams.
+	const key = `"identity_revision":"`
+	const live = key + IdentityRevision + `"`
+	if bytes.Count(header, []byte(key)) != 1 || !bytes.Contains(header, []byte(live)) {
+		t.Fatalf("expected identity revision %s in %s", IdentityRevision, header)
+	}
 	stream := normalizeSnapshotRoot(string(raw), repo)
 	if strings.HasPrefix(h.Key, "local/") {
 		stream = strings.ReplaceAll(stream, h.Key, "local/fixture")
@@ -271,18 +313,11 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 			stream = strings.ReplaceAll(stream, id, "<git-id>")
 		}
 	}
-	var fixture string
-	switch t.Name() {
-	case "TestRustProviderWorkerOrder/full/head":
-		fixture = "provider"
-	case "TestRustMixedLanguageWorkerOrder/full":
-		fixture = "mixed"
-	case "TestVueCorpusWorkerOrder/helpdesk/full":
-		fixture = "vue-helpdesk"
-	}
-	if fixture != "" {
-		path := filepath.Join("testdata", "rust-"+fixture+".ndjson.golden")
-		if *updateGolden {
+	if path, ok := representativeStreams[t.Name()]; ok {
+		recordStreamExpectation(path)
+		header, records, _ := strings.Cut(stream, "\n")
+		stream = streamExpectationHeader(t, header) + "\n" + records
+		if *updateGolden || *updateStreams {
 			if err := os.WriteFile(path, []byte(stream), 0644); err != nil {
 				t.Fatal(err)
 			}
@@ -294,38 +329,19 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 		}
 		want := normalizeSnapshotText(string(data))
 		if stream != want {
+			regenerate := fmt.Sprintf("go test ./internal/sem -run '%s' -update-streams", streamRunPattern(t.Name()))
+			if missing, extra := streamRecordDelta(want, stream); len(missing)+len(extra) > 0 {
+				t.Fatalf("fixture %s differs from %s; review, then record it with:\n\t%s\n\n%s", t.Name(), path, regenerate, streamRecordDiff(want, stream))
+			}
 			i := 0
 			for i < min(len(stream), len(want)) && stream[i] == want[i] {
 				i++
 			}
 			line := 1 + strings.Count(stream[:i], "\n")
-			start := max(0, i-80)
-			t.Fatalf("%s line %d differs at byte offset %d\nwant %q\n got %q", path, line, i,
-				want[start:min(len(want), i+160)], stream[start:min(len(stream), i+160)])
+			t.Fatalf("fixture %s has the records of %s in another order from line %d; review, then record it with:\n\t%s", t.Name(), path, line, regenerate)
 		}
 		return
 	}
 
-	const path = "testdata/rust-streams.golden"
-	prefix := t.Name() + "\t" + h.Profile + "\t"
-	got := fmt.Sprintf("%s%d\t%x", prefix, strings.Count(stream, "\n"), sha256.Sum256([]byte(stream)))
-	rustGoldenMu.Lock()
-	defer rustGoldenMu.Unlock()
-	data, err := os.ReadFile(path)
-	if err != nil && !(*updateGolden && os.IsNotExist(err)) {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSpace(normalizeSnapshotText(string(data))), "\n")
-	if *updateGolden {
-		lines = slices.DeleteFunc(lines, func(line string) bool { return line == "" || strings.HasPrefix(line, prefix) })
-		lines = append(lines, got)
-		slices.Sort(lines)
-		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0644); err != nil {
-			t.Fatal(err)
-		}
-		return
-	}
-	if !slices.Contains(lines, got) {
-		t.Fatalf("Rust snapshot differs from %s, got %s\n%s", path, got, stream)
-	}
+	checkStreamExpectation(t, h.Profile, stream)
 }

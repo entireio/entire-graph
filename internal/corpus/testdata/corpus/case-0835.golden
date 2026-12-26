@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "use.js" JavaScript
+file "utils.js" JavaScript
+symbol JavaScript:use.js:function:a 4-6 "function a(obj)"
+symbol JavaScript:use.js:function:b 7-9 "function b(obj)"
+symbol JavaScript:use.js:function:c 10-12 "function c(obj)"
+symbol JavaScript:use.js:function:d 13-15 "function d(obj)"
+symbol JavaScript:utils.js:function:decl 7-9 "function decl(t)"
+CALLS JavaScript:use.js:function:c -> JavaScript:utils.js:function:decl import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:use.js:function:c -> JavaScript:utils.js:function:decl import_resolved 0.7 module/symbol
+DATA_FLOWS JavaScript:utils.js:function:decl -> JavaScript:use.js:function:c import_resolved 0.75 module/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:a exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:b exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:c exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:d exact 1 file/symbol
+DEFINES file:utils.js -> JavaScript:utils.js:function:decl exact 1 file/symbol
+IMPORTS file:use.js -> file:utils.js import_resolved 0.95 module/file
+records sha256 39c60fa46b974fa0600e26a7df83fa15aa149a70b9fd0cc0f1305254246998b3

@@ -1,0 +1,21 @@
+fixture-archive v1
+file "gen.py" 192
+from tmod import Base
+
+def first[T](items: list[T]) -> T:
+    return items[0]
+
+class Box[K, V: Base]:
+    def get(self, k: K) -> V:
+        return None
+
+def ctl(b: Base) -> Base:
+    return b
+
+file "tmod.py" 40
+class T:
+    pass
+
+class Base:
+    pass
+

@@ -1,0 +1,246 @@
+stats files=14 parsed=14 symbols=57 relations=169 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app/util.py" Python
+file "hard/__init__.py" Python
+file "hard/aliased.py" Python
+file "hard/conditional.py" Python
+file "hard/decorated.py" Python
+file "hard/deep_chain.py" Python
+file "hard/inheritance.py" Python
+file "hard/reexport_base.py" Python
+file "hard/reexport_leaf.py" Python
+file "hard/reexport_mid.py" Python
+file "hard/self_recursive.py" Python
+file "hard/shadow_other.py" Python
+file "hard/shadowed.py" Python
+file "hard/stdlib_shadow.py" Python
+external external:import:functools import "functools"
+external external:symbol:functools.wraps symbol "functools.wraps"
+external external:symbol:hard.reexport_mid.original_function symbol "hard.reexport_mid.original_function"
+symbol Python:app/util.py:function:count 1-2 "def count(xs)"
+symbol Python:app/util.py:function:read 4-5 "def read(p)"
+symbol Python:hard/aliased.py:function:via_alias 7-8 "def via_alias(n: int) -> int"
+symbol Python:hard/aliased.py:function:via_module_alias 11-12 "def via_module_alias(n: int) -> int"
+symbol Python:hard/conditional.py:function:maybe 11-14 "def maybe(n: int) -> int"
+symbol Python:hard/conditional.py:function:function_local_import 17-19 "def function_local_import(n: int) -> int"
+symbol Python:hard/decorated.py:function:retrying 6-18 "def retrying(times: int)"
+symbol Python:hard/decorated.py:function:deco 7-17 "def deco(fn)" in Python:hard/decorated.py:function:retrying
+symbol Python:hard/decorated.py:function:wrapper 8-16 "def wrapper(*a, **kw)" in Python:hard/decorated.py:function:deco
+symbol Python:hard/decorated.py:function:flaky 21-25 "def flaky(n: int) -> int"
+symbol Python:hard/decorated.py:function:calls_decorated 28-29 "def calls_decorated(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_00 7-8 "def step_00(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_01 10-11 "def step_01(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_02 13-14 "def step_02(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_03 16-17 "def step_03(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_04 19-20 "def step_04(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_05 22-23 "def step_05(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_06 25-26 "def step_06(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_07 28-29 "def step_07(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_08 31-32 "def step_08(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_09 34-35 "def step_09(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_10 37-38 "def step_10(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_11 40-41 "def step_11(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_12 43-44 "def step_12(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_13 46-47 "def step_13(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_14 49-50 "def step_14(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_15 52-53 "def step_15(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_16 55-56 "def step_16(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_17 58-59 "def step_17(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_18 61-62 "def step_18(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:step_19 64-65 "def step_19(n: int) -> int"
+symbol Python:hard/deep_chain.py:function:entry_deep 68-69 "def entry_deep(n: int) -> int"
+symbol Python:hard/inheritance.py:class:Base 8-13 "class Base"
+symbol Python:hard/inheritance.py:method:Base.compute 9-10 "def compute(self, n: int) -> int" qualified "Base.compute" in Python:hard/inheritance.py:class:Base
+symbol Python:hard/inheritance.py:method:Base.shared 12-13 "def shared(self) -> str" qualified "Base.shared" in Python:hard/inheritance.py:class:Base
+symbol Python:hard/inheritance.py:class:Middle 16-18 "class Middle(Base)"
+symbol Python:hard/inheritance.py:method:Middle.compute 17-18 "def compute(self, n: int) -> int" qualified "Middle.compute" in Python:hard/inheritance.py:class:Middle
+symbol Python:hard/inheritance.py:class:Derived 21-23 "class Derived(Middle)"
+symbol Python:hard/inheritance.py:method:Derived.shared 22-23 "def shared(self) -> str" qualified "Derived.shared" in Python:hard/inheritance.py:class:Derived
+symbol Python:hard/inheritance.py:class:Leaf 26-30 "class Leaf(Derived)"
+symbol Python:hard/inheritance.py:method:Leaf.run 29-30 "def run(self, n: int) -> int" qualified "Leaf.run" in Python:hard/inheritance.py:class:Leaf
+symbol Python:hard/reexport_base.py:function:original_function 4-5 "def original_function(x: int) -> int"
+symbol Python:hard/reexport_leaf.py:function:uses_reexported 10-11 "def uses_reexported(n: int) -> int"
+symbol Python:hard/self_recursive.py:function:factorial 4-5 "def factorial(n: int) -> int"
+symbol Python:hard/self_recursive.py:function:even 8-9 "def even(n: int) -> bool"
+symbol Python:hard/self_recursive.py:function:odd 12-13 "def odd(n: int) -> bool"
+symbol Python:hard/self_recursive.py:function:triple_a 16-16 "def triple_a(n)"
+symbol Python:hard/self_recursive.py:function:triple_b 17-17 "def triple_b(n)"
+symbol Python:hard/self_recursive.py:function:triple_c 18-18 "def triple_c(n)"
+symbol Python:hard/shadow_other.py:function:process 4-5 "def process(data: dict) -> int"
+symbol Python:hard/shadow_other.py:function:other_caller 8-9 "def other_caller() -> int"
+symbol Python:hard/shadowed.py:function:process 8-9 "def process(data: list) -> int"
+symbol Python:hard/shadowed.py:function:caller 12-13 "def caller() -> int"
+symbol Python:hard/stdlib_shadow.py:function:open 4-5 "def open(path: str) -> str"
+symbol Python:hard/stdlib_shadow.py:function:len 8-9 "def len(x) -> int"
+symbol Python:hard/stdlib_shadow.py:class:dict 12-13 "class dict"
+symbol Python:hard/stdlib_shadow.py:function:uses_shadows 16-17 "def uses_shadows()"
+CALLS Python:hard/aliased.py:function:via_alias -> Python:hard/reexport_base.py:function:original_function import_resolved 0.86 module/symbol
+CALLS Python:hard/aliased.py:function:via_module_alias -> Python:hard/reexport_base.py:function:original_function import_resolved 0.86 module/symbol
+CALLS Python:hard/conditional.py:function:function_local_import -> Python:hard/shadowed.py:function:process import_resolved 0.86 module/symbol
+CALLS Python:hard/conditional.py:function:maybe -> Python:hard/reexport_base.py:function:original_function name_only 0.68 module/symbol
+CALLS Python:hard/decorated.py:function:calls_decorated -> Python:hard/decorated.py:function:flaky exact 0.92 file/symbol
+CALLS Python:hard/decorated.py:function:deco -> external:symbol:functools.wraps import_external 0.78 external/external
+CALLS Python:hard/deep_chain.py:function:entry_deep -> Python:hard/deep_chain.py:function:step_19 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_01 -> Python:hard/deep_chain.py:function:step_00 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_02 -> Python:hard/deep_chain.py:function:step_01 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_03 -> Python:hard/deep_chain.py:function:step_02 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_04 -> Python:hard/deep_chain.py:function:step_03 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_05 -> Python:hard/deep_chain.py:function:step_04 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_06 -> Python:hard/deep_chain.py:function:step_05 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_07 -> Python:hard/deep_chain.py:function:step_06 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_08 -> Python:hard/deep_chain.py:function:step_07 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_09 -> Python:hard/deep_chain.py:function:step_08 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_10 -> Python:hard/deep_chain.py:function:step_09 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_11 -> Python:hard/deep_chain.py:function:step_10 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_12 -> Python:hard/deep_chain.py:function:step_11 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_13 -> Python:hard/deep_chain.py:function:step_12 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_14 -> Python:hard/deep_chain.py:function:step_13 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_15 -> Python:hard/deep_chain.py:function:step_14 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_16 -> Python:hard/deep_chain.py:function:step_15 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_17 -> Python:hard/deep_chain.py:function:step_16 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_18 -> Python:hard/deep_chain.py:function:step_17 exact 0.92 file/symbol
+CALLS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.py:function:step_18 exact 0.92 file/symbol
+CALLS Python:hard/inheritance.py:method:Leaf.run -> Python:hard/inheritance.py:method:Derived.shared type_inferred 0.82 file/symbol
+CALLS Python:hard/inheritance.py:method:Leaf.run -> Python:hard/inheritance.py:method:Middle.compute type_inferred 0.82 file/symbol
+CALLS Python:hard/reexport_leaf.py:function:uses_reexported -> external:symbol:hard.reexport_mid.original_function import_external 0.78 external/external
+CALLS Python:hard/self_recursive.py:function:even -> Python:hard/self_recursive.py:function:odd exact 0.92 file/symbol
+CALLS Python:hard/self_recursive.py:function:odd -> Python:hard/self_recursive.py:function:even exact 0.92 file/symbol
+CALLS Python:hard/self_recursive.py:function:triple_a -> Python:hard/self_recursive.py:function:triple_b exact 0.92 file/symbol
+CALLS Python:hard/self_recursive.py:function:triple_b -> Python:hard/self_recursive.py:function:triple_c exact 0.92 file/symbol
+CALLS Python:hard/self_recursive.py:function:triple_c -> Python:hard/self_recursive.py:function:triple_a exact 0.92 file/symbol
+CALLS Python:hard/shadow_other.py:function:other_caller -> Python:hard/shadow_other.py:function:process exact 0.92 file/symbol
+CALLS Python:hard/shadowed.py:function:caller -> Python:hard/shadowed.py:function:process exact 0.92 file/symbol
+CALLS Python:hard/stdlib_shadow.py:function:uses_shadows -> Python:hard/stdlib_shadow.py:function:open exact 0.92 file/symbol
+CALLS file:hard/decorated.py -> Python:hard/decorated.py:function:retrying exact 0.8 file/symbol
+CONTAINS Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:wrapper exact 1 file/symbol
+CONTAINS Python:hard/decorated.py:function:retrying -> Python:hard/decorated.py:function:deco exact 1 file/symbol
+CONTAINS Python:hard/inheritance.py:class:Base -> Python:hard/inheritance.py:method:Base.compute exact 1 file/symbol
+CONTAINS Python:hard/inheritance.py:class:Base -> Python:hard/inheritance.py:method:Base.shared exact 1 file/symbol
+CONTAINS Python:hard/inheritance.py:class:Derived -> Python:hard/inheritance.py:method:Derived.shared exact 1 file/symbol
+CONTAINS Python:hard/inheritance.py:class:Leaf -> Python:hard/inheritance.py:method:Leaf.run exact 1 file/symbol
+CONTAINS Python:hard/inheritance.py:class:Middle -> Python:hard/inheritance.py:method:Middle.compute exact 1 file/symbol
+DATA_FLOWS Python:hard/aliased.py:function:via_alias -> Python:hard/reexport_base.py:function:original_function import_resolved 0.7 module/symbol
+DATA_FLOWS Python:hard/decorated.py:function:calls_decorated -> Python:hard/decorated.py:function:flaky exact 0.7 file/symbol
+DATA_FLOWS Python:hard/decorated.py:function:flaky -> Python:hard/decorated.py:function:calls_decorated exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:entry_deep -> Python:hard/deep_chain.py:function:step_19 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_00 -> Python:hard/deep_chain.py:function:step_01 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_01 -> Python:hard/deep_chain.py:function:step_00 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_01 -> Python:hard/deep_chain.py:function:step_02 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_02 -> Python:hard/deep_chain.py:function:step_01 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_02 -> Python:hard/deep_chain.py:function:step_03 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_03 -> Python:hard/deep_chain.py:function:step_02 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_03 -> Python:hard/deep_chain.py:function:step_04 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_04 -> Python:hard/deep_chain.py:function:step_03 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_04 -> Python:hard/deep_chain.py:function:step_05 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_05 -> Python:hard/deep_chain.py:function:step_04 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_05 -> Python:hard/deep_chain.py:function:step_06 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_06 -> Python:hard/deep_chain.py:function:step_05 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_06 -> Python:hard/deep_chain.py:function:step_07 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_07 -> Python:hard/deep_chain.py:function:step_06 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_07 -> Python:hard/deep_chain.py:function:step_08 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_08 -> Python:hard/deep_chain.py:function:step_07 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_08 -> Python:hard/deep_chain.py:function:step_09 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_09 -> Python:hard/deep_chain.py:function:step_08 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_09 -> Python:hard/deep_chain.py:function:step_10 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_10 -> Python:hard/deep_chain.py:function:step_09 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_10 -> Python:hard/deep_chain.py:function:step_11 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_11 -> Python:hard/deep_chain.py:function:step_10 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_11 -> Python:hard/deep_chain.py:function:step_12 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_12 -> Python:hard/deep_chain.py:function:step_11 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_12 -> Python:hard/deep_chain.py:function:step_13 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_13 -> Python:hard/deep_chain.py:function:step_12 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_13 -> Python:hard/deep_chain.py:function:step_14 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_14 -> Python:hard/deep_chain.py:function:step_13 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_14 -> Python:hard/deep_chain.py:function:step_15 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_15 -> Python:hard/deep_chain.py:function:step_14 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_15 -> Python:hard/deep_chain.py:function:step_16 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_16 -> Python:hard/deep_chain.py:function:step_15 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_16 -> Python:hard/deep_chain.py:function:step_17 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_17 -> Python:hard/deep_chain.py:function:step_16 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_17 -> Python:hard/deep_chain.py:function:step_18 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_18 -> Python:hard/deep_chain.py:function:step_17 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_18 -> Python:hard/deep_chain.py:function:step_19 exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.py:function:entry_deep exact 0.75 file/symbol
+DATA_FLOWS Python:hard/deep_chain.py:function:step_19 -> Python:hard/deep_chain.py:function:step_18 exact 0.7 file/symbol
+DATA_FLOWS Python:hard/reexport_base.py:function:original_function -> Python:hard/aliased.py:function:via_alias import_resolved 0.75 module/symbol
+DATA_FLOWS Python:hard/reexport_base.py:function:original_function -> Python:hard/conditional.py:function:maybe name_only 0.68 module/symbol
+DATA_FLOWS Python:hard/shadow_other.py:function:process -> Python:hard/shadow_other.py:function:other_caller exact 0.75 file/symbol
+DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/conditional.py:function:function_local_import import_resolved 0.75 module/symbol
+DATA_FLOWS Python:hard/shadowed.py:function:process -> Python:hard/shadowed.py:function:caller exact 0.75 file/symbol
+DATA_FLOWS Python:hard/stdlib_shadow.py:function:open -> Python:hard/stdlib_shadow.py:function:uses_shadows exact 0.75 file/symbol
+DEFINES file:app/util.py -> Python:app/util.py:function:count exact 1 file/symbol
+DEFINES file:app/util.py -> Python:app/util.py:function:read exact 1 file/symbol
+DEFINES file:hard/aliased.py -> Python:hard/aliased.py:function:via_alias exact 1 file/symbol
+DEFINES file:hard/aliased.py -> Python:hard/aliased.py:function:via_module_alias exact 1 file/symbol
+DEFINES file:hard/conditional.py -> Python:hard/conditional.py:function:function_local_import exact 1 file/symbol
+DEFINES file:hard/conditional.py -> Python:hard/conditional.py:function:maybe exact 1 file/symbol
+DEFINES file:hard/decorated.py -> Python:hard/decorated.py:function:calls_decorated exact 1 file/symbol
+DEFINES file:hard/decorated.py -> Python:hard/decorated.py:function:deco exact 1 file/symbol
+DEFINES file:hard/decorated.py -> Python:hard/decorated.py:function:flaky exact 1 file/symbol
+DEFINES file:hard/decorated.py -> Python:hard/decorated.py:function:retrying exact 1 file/symbol
+DEFINES file:hard/decorated.py -> Python:hard/decorated.py:function:wrapper exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:entry_deep exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_00 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_01 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_02 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_03 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_04 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_05 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_06 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_07 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_08 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_09 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_10 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_11 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_12 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_13 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_14 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_15 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_16 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_17 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_18 exact 1 file/symbol
+DEFINES file:hard/deep_chain.py -> Python:hard/deep_chain.py:function:step_19 exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:class:Base exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:class:Derived exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:class:Leaf exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:class:Middle exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:method:Base.compute exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:method:Base.shared exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:method:Derived.shared exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:method:Leaf.run exact 1 file/symbol
+DEFINES file:hard/inheritance.py -> Python:hard/inheritance.py:method:Middle.compute exact 1 file/symbol
+DEFINES file:hard/reexport_base.py -> Python:hard/reexport_base.py:function:original_function exact 1 file/symbol
+DEFINES file:hard/reexport_leaf.py -> Python:hard/reexport_leaf.py:function:uses_reexported exact 1 file/symbol
+DEFINES file:hard/self_recursive.py -> Python:hard/self_recursive.py:function:even exact 1 file/symbol
+DEFINES file:hard/self_recursive.py -> Python:hard/self_recursive.py:function:factorial exact 1 file/symbol
+DEFINES file:hard/self_recursive.py -> Python:hard/self_recursive.py:function:odd exact 1 file/symbol
+DEFINES file:hard/self_recursive.py -> Python:hard/self_recursive.py:function:triple_a exact 1 file/symbol
+DEFINES file:hard/self_recursive.py -> Python:hard/self_recursive.py:function:triple_b exact 1 file/symbol
+DEFINES file:hard/self_recursive.py -> Python:hard/self_recursive.py:function:triple_c exact 1 file/symbol
+DEFINES file:hard/shadow_other.py -> Python:hard/shadow_other.py:function:other_caller exact 1 file/symbol
+DEFINES file:hard/shadow_other.py -> Python:hard/shadow_other.py:function:process exact 1 file/symbol
+DEFINES file:hard/shadowed.py -> Python:hard/shadowed.py:function:caller exact 1 file/symbol
+DEFINES file:hard/shadowed.py -> Python:hard/shadowed.py:function:process exact 1 file/symbol
+DEFINES file:hard/stdlib_shadow.py -> Python:hard/stdlib_shadow.py:class:dict exact 1 file/symbol
+DEFINES file:hard/stdlib_shadow.py -> Python:hard/stdlib_shadow.py:function:len exact 1 file/symbol
+DEFINES file:hard/stdlib_shadow.py -> Python:hard/stdlib_shadow.py:function:open exact 1 file/symbol
+DEFINES file:hard/stdlib_shadow.py -> Python:hard/stdlib_shadow.py:function:uses_shadows exact 1 file/symbol
+EXTENDS Python:hard/inheritance.py:class:Derived -> Python:hard/inheritance.py:class:Middle exact 0.9 file/symbol
+EXTENDS Python:hard/inheritance.py:class:Leaf -> Python:hard/inheritance.py:class:Derived exact 0.9 file/symbol
+EXTENDS Python:hard/inheritance.py:class:Middle -> Python:hard/inheritance.py:class:Base exact 0.9 file/symbol
+IMPORTS file:hard/aliased.py -> file:hard/reexport_base.py import_resolved 0.88 module/file
+IMPORTS file:hard/conditional.py -> file:hard/reexport_base.py import_resolved 0.88 module/file
+IMPORTS file:hard/conditional.py -> file:hard/shadowed.py import_resolved 0.88 module/file
+IMPORTS file:hard/decorated.py -> external:import:functools name_only 0.8 external/external
+IMPORTS file:hard/reexport_leaf.py -> file:hard/reexport_mid.py import_resolved 0.88 module/file
+IMPORTS file:hard/reexport_mid.py -> file:hard/reexport_base.py import_resolved 0.88 module/file
+INHERITS Python:hard/inheritance.py:class:Derived -> Python:hard/inheritance.py:class:Middle exact 0.9 file/symbol
+INHERITS Python:hard/inheritance.py:class:Leaf -> Python:hard/inheritance.py:class:Derived exact 0.9 file/symbol
+INHERITS Python:hard/inheritance.py:class:Middle -> Python:hard/inheritance.py:class:Base exact 0.9 file/symbol
+OVERRIDES Python:hard/inheritance.py:method:Derived.shared -> Python:hard/inheritance.py:method:Base.shared exact 0.8 module/symbol
+OVERRIDES Python:hard/inheritance.py:method:Middle.compute -> Python:hard/inheritance.py:method:Base.compute exact 0.85 module/symbol
+PARAM_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_shadow.py:class:dict name_only 0.75 module/symbol
+SIMILAR_TO Python:hard/decorated.py:function:deco -> Python:hard/decorated.py:function:retrying pattern 0.83 workspace/symbol
+SIMILAR_TO Python:hard/inheritance.py:method:Base.shared -> Python:hard/inheritance.py:method:Derived.shared pattern 1 workspace/symbol
+USES_TYPE Python:hard/shadow_other.py:function:process -> Python:hard/stdlib_shadow.py:class:dict name_only 0.75 module/symbol
+records sha256 982ec2e227f5aef1cf76ce70a1e5700498bffd13788b55644b9f9045de766c78

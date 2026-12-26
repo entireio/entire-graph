@@ -1,0 +1,20 @@
+stats files=2 parsed=2 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "lib/entry.dart" Dart
+file "lib/runtime.dart" Dart
+symbol Dart:lib/entry.dart:class:Entry 2-6 "class Entry"
+symbol Dart:lib/entry.dart:method:Entry.start 3-5 "void start()" qualified "Entry.start" in Dart:lib/entry.dart:class:Entry
+symbol Dart:lib/runtime.dart:function:boot 2-3 "void boot()"
+symbol Dart:lib/runtime.dart:class:Runtime 4-7 "class Runtime"
+symbol Dart:lib/runtime.dart:method:Runtime.go 5-6 "void go()" qualified "Runtime.go" in Dart:lib/runtime.dart:class:Runtime
+CALLS Dart:lib/entry.dart:method:Entry.start -> Dart:lib/runtime.dart:function:boot import_resolved 0.9 module/symbol
+CONTAINS Dart:lib/entry.dart:class:Entry -> Dart:lib/entry.dart:method:Entry.start exact 1 file/symbol
+CONTAINS Dart:lib/runtime.dart:class:Runtime -> Dart:lib/runtime.dart:method:Runtime.go exact 1 file/symbol
+DEFINES file:lib/entry.dart -> Dart:lib/entry.dart:class:Entry exact 1 file/symbol
+DEFINES file:lib/entry.dart -> Dart:lib/entry.dart:method:Entry.start exact 1 file/symbol
+DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:class:Runtime exact 1 file/symbol
+DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:function:boot exact 1 file/symbol
+DEFINES file:lib/runtime.dart -> Dart:lib/runtime.dart:method:Runtime.go exact 1 file/symbol
+IMPORTS file:lib/entry.dart -> file:lib/runtime.dart import_resolved 0.9 module/file
+IMPORTS file:lib/runtime.dart -> file:lib/entry.dart import_resolved 0.9 module/file
+records sha256 8055ccc865ab3afa206cd07f29936b27d041c4d8ad1c098ff083390ca1d1a9c8

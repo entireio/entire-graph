@@ -1,0 +1,20 @@
+stats files=4 parsed=4 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/app/other.ts" TypeScript
+file "src/app/page.ts" TypeScript
+file "src/lib/format.ts" TypeScript
+file "tsconfig.json" JSON
+external external:import:@/lib/format import "@/lib/format"
+external external:symbol:@/lib/format.formatMoney symbol "@/lib/format.formatMoney"
+symbol TypeScript:src/app/other.ts:function:renderOther 2-2 "function renderOther(): string"
+symbol TypeScript:src/app/page.ts:function:render 2-2 "function render(): string"
+symbol TypeScript:src/lib/format.ts:function:formatMoney 1-1 "function formatMoney(v: number): string"
+CALLS TypeScript:src/app/other.ts:function:renderOther -> TypeScript:src/lib/format.ts:function:formatMoney import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/page.ts:function:render -> external:symbol:@/lib/format.formatMoney import_external 0.78 external/external
+DATA_FLOWS TypeScript:src/lib/format.ts:function:formatMoney -> TypeScript:src/app/other.ts:function:renderOther import_resolved 0.75 module/symbol
+DEFINES file:src/app/other.ts -> TypeScript:src/app/other.ts:function:renderOther exact 1 file/symbol
+DEFINES file:src/app/page.ts -> TypeScript:src/app/page.ts:function:render exact 1 file/symbol
+DEFINES file:src/lib/format.ts -> TypeScript:src/lib/format.ts:function:formatMoney exact 1 file/symbol
+IMPORTS file:src/app/other.ts -> file:src/lib/format.ts import_resolved 0.95 module/file
+IMPORTS file:src/app/page.ts -> external:import:@/lib/format name_only 0.8 external/external
+records sha256 832605715c91311075716a5e2b86e1387a6e7729ec67018afe51c1f92a8d0ef5

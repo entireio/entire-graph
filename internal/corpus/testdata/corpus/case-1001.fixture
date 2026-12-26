@@ -1,0 +1,39 @@
+fixture-archive v1
+file "repo.py" 177
+from task import Task
+
+class TaskRepository:
+    def add(self, t):
+        return t
+
+    def get(self, key) -> Task:
+        return Task()
+
+    def all(self):
+        return []
+
+file "service.py" 446
+from repo import TaskRepository
+
+class TaskService:
+    def __init__(self, repository: TaskRepository):
+        self.repository = repository
+
+    def create_task(self, t):
+        return self.repository.add(t)
+
+    def complete_task(self, key):
+        task = self.repository.get(key)
+        task.complete()
+
+    def pending_tasks(self):
+        return self.repository.all()
+
+def control(repository: TaskRepository):
+    return repository.all()
+
+file "task.py" 56
+class Task:
+    def complete(self):
+        return True
+

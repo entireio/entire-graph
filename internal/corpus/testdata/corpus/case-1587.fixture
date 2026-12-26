@@ -1,0 +1,38 @@
+fixture-archive v1
+file "src/lib/sanity.ts" 120
+export function getAllHikes(): string[] {
+  return ["a"];
+}
+export function reclassify(x: string): string { return x; }
+
+file "src/pages/control.ts" 110
+import { getAllHikes } from "../lib/sanity";
+export function useHikes(): string[] {
+  return getAllHikes();
+}
+
+file "src/pages/index.astro" 539
+<!-- leading comment pushes the fence down -->
+---
+import { getAllHikes } from "../lib/sanity";
+const hikes = getAllHikes();
+function fmt(h: string): string {
+  return h.toUpperCase();
+}
+---
+<html><body>
+<ul>{hikes.map((h) => <li>{fmt(h)}</li>)}</ul>
+<div><section><p>
+<script>
+  import { reclassify } from "../lib/sanity";
+  function reclassifyHikes() {
+    return reclassify("x");
+  }
+  reclassifyHikes();
+</script>
+</p></section></div>
+<script type="application/ld+json">
+{"@type": "Organization", "name": "X"}
+</script>
+</body></html>
+

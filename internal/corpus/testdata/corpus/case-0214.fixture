@@ -1,0 +1,27 @@
+fixture-archive v1
+file "a.cs" 567
+using System.Collections.Generic;
+namespace App {
+    public class Widget {}
+    public class Gadget {}
+    public interface IGadget {}
+    public class Wrapper<T> {}
+    public class Recv {
+        public void Do<T>() {}
+    }
+    public class User {
+        public void A() {
+            var w = new Wrapper<Widget>();
+        }
+        public void B() {
+            var l = new List<Gadget>();
+        }
+        public void C(Recv recv) {
+            recv.Do<IGadget>();
+        }
+        public void D() {
+            Wrapper<Widget> w2 = null;
+        }
+    }
+}
+

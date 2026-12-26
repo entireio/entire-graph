@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "a.js" JavaScript
+file "b.js" JavaScript
+file "c.js" JavaScript
+symbol JavaScript:a.js:function:log 1-1 "function log(m)"
+symbol JavaScript:b.js:function:log 1-1 "function log(m)"
+symbol JavaScript:c.js:function:run 1-1 "function run()"
+DEFINES file:a.js -> JavaScript:a.js:function:log exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:log exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:function:run exact 1 file/symbol
+records sha256 4ab6dadaedcadbc611b8557cb047eca6f8b9cbedca8e0121f65ee1264d33a43e

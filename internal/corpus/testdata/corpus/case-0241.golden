@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=4 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic TOML=inventory-only
+file "services/svc/pyproject.toml" TOML
+file "services/svc/src/app.py" Python
+file "services/svc/src/nspkg/mod.py" Python
+external external:config:toml/name config "toml/name"
+external external:config:toml/project config "toml/project"
+external external:import:requests import "requests"
+external external:route:x route "x"
+external external:symbol:requests.get symbol "requests.get"
+symbol TOML:services/svc/pyproject.toml:section:project 1-1 "section project"
+symbol TOML:services/svc/pyproject.toml:setting:name 2-2 "setting name"
+symbol Python:services/svc/src/app.py:function:main 4-6 "def main()"
+symbol Python:services/svc/src/nspkg/mod.py:function:compute 1-2 "def compute()"
+CALLS Python:services/svc/src/app.py:function:main -> external:symbol:requests.get import_external 0.78 external/external
+CALLS Python:services/svc/src/app.py:function:main -> Python:services/svc/src/nspkg/mod.py:function:compute import_resolved 0.86 module/symbol
+CONFIGURES TOML:services/svc/pyproject.toml:section:project -> external:config:toml/project pattern 0.7 external/config
+CONFIGURES TOML:services/svc/pyproject.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+DATA_FLOWS Python:services/svc/src/nspkg/mod.py:function:compute -> Python:services/svc/src/app.py:function:main import_resolved 0.75 module/symbol
+DEFINES file:services/svc/pyproject.toml -> TOML:services/svc/pyproject.toml:section:project exact 1 file/symbol
+DEFINES file:services/svc/pyproject.toml -> TOML:services/svc/pyproject.toml:setting:name exact 1 file/symbol
+DEFINES file:services/svc/src/app.py -> Python:services/svc/src/app.py:function:main exact 1 file/symbol
+DEFINES file:services/svc/src/nspkg/mod.py -> Python:services/svc/src/nspkg/mod.py:function:compute exact 1 file/symbol
+HTTP_CALLS Python:services/svc/src/app.py:function:main -> external:route:x pattern 0.7 external/route
+IMPORTS file:services/svc/src/app.py -> external:import:requests name_only 0.8 external/external
+IMPORTS file:services/svc/src/app.py -> file:services/svc/src/nspkg/mod.py import_resolved 0.89 module/file
+records sha256 be8b3053304cac15e06628f7bbc462058783cf576f7849168a0acd265fdf831f

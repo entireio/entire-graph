@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:alpha 1-1 "CREATE TABLE alpha (id integer PRIMARY KEY)"
+symbol SQL:s.sql:table:gamma 3-3 "CREATE TABLE gamma (id integer PRIMARY KEY)"
+DEFINES file:s.sql -> SQL:s.sql:table:alpha exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:gamma exact 1 file/symbol
+records sha256 df2bc228cfd6fb31a3c2a05d5ac65c9d8cee00ae28b77768cdd6949ff1cda9c1

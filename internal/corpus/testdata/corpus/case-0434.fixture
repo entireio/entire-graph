@@ -1,0 +1,7 @@
+fixture-archive v1
+file "p.sql" 56
+CREATE TABLE a (id INT);
+GO
+CREATE TABLE b (id INT);
+GO
+

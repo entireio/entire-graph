@@ -84,6 +84,21 @@ type Entity struct {
 	paramTypeText       string
 	returnTypeText      string
 	signatureTypesKnown bool
+	// changeSignature, changeBody and changeDecoration are the Rust change
+	// worker's keys for this declaration: hashes of its header, its whole
+	// declaration with each nested declaration reduced to a placeholder, and
+	// its attributes, decorators, annotations and doc comments. Comments and
+	// the whitespace between tokens are left out of all three. changeKeyed
+	// marks them present; the diff uses them only when both sides have them.
+	changeSignature  string
+	changeBody       string
+	changeDecoration string
+	// writtenSignature is the change worker's digest of the signature as
+	// written when Signature redacts values (secrets in defaults), empty
+	// otherwise: signatureKey compares it, so an edited redacted value is a
+	// signature change even without change keys.
+	writtenSignature string
+	changeKeyed      bool
 }
 
 type EntityChange struct {

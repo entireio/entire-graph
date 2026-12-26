@@ -1,0 +1,45 @@
+fixture-archive v1
+file "m.py" 480
+def make_default():
+    return 1
+
+
+def deco_factory(x):
+    def wrap(f):
+        return f
+    return wrap
+
+
+def make_base():
+    return object
+
+
+def class_attr():
+    return 3
+
+
+def module_level():
+    return 4
+
+
+def main():
+    return 5
+
+
+@deco_factory(make_default())
+def decorated(a=make_default()):
+    return a
+
+
+class K(make_base()):
+    attr = class_attr()
+
+    def meth(self, b=make_default()):
+        return b
+
+
+X = module_level()
+
+if __name__ == "__main__":
+    main()
+

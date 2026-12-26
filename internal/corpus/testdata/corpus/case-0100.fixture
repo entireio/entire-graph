@@ -1,0 +1,12 @@
+fixture-archive v1
+file ".graphignore" 8
+live.py
+
+file "archive/old.py" 27
+def old_fn():
+    return 1
+
+file "live.py" 25
+def live():
+    return 2
+

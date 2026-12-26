@@ -1,0 +1,8 @@
+fixture-archive v1
+file "a.py" 68
+def target():
+    return 1
+
+def dirty_caller():
+    return target()
+

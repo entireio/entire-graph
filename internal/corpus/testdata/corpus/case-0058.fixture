@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.py" 61
+def helper():
+    return 1
+def caller():
+    return helper()
+

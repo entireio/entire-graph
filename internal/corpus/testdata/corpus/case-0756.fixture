@@ -1,0 +1,19 @@
+fixture-archive v1
+file "defs.hrl" 42
+-define(MAX, 3).
+-record(person, {name}).
+
+file "greeter.erl" 144
+-module(greeter).
+-export([greet/1]).
+-include("defs.hrl").
+-behaviour(gen_server).
+-record(state, {n}).
+greet(X) -> helper(X).
+helper(X) -> X.
+
+file "main.erl" 60
+-module(main).
+-export([run/0]).
+run() -> greeter:greet(1).
+

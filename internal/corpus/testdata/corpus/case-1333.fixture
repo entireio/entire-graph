@@ -1,0 +1,14 @@
+fixture-archive v1
+file "outer/pkg/a.py" 29
+def outer_fn():
+    return 1
+
+file "outer/sub/b.py" 63
+from pkg.a import outer_fn
+def sub_fn():
+    return outer_fn()
+
+file "outer/sub/inner/c.py" 29
+def inner_fn():
+    return 1
+

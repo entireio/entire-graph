@@ -1,0 +1,32 @@
+stats files=5 parsed=5 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "app2.py" Python
+file "app3.py" Python
+file "services/__init__.py" Python
+file "services/store.py" Python
+symbol Python:app.py:function:board 3-4 "def board()"
+symbol Python:app.py:function:get_archived_panel 5-6 "def get_archived_panel()"
+symbol Python:app2.py:function:panel2 2-3 "def panel2()"
+symbol Python:app3.py:function:panel3 2-3 "def panel3()"
+symbol Python:services/store.py:function:parse_todo_file 1-2 "def parse_todo_file(p)"
+symbol Python:services/store.py:function:sort_todos 3-6 "def sort_todos(ts)"
+symbol Python:services/store.py:function:key 4-5 "def key(t)" in Python:services/store.py:function:sort_todos
+CALLS Python:app.py:function:board -> Python:services/store.py:function:sort_todos import_resolved 0.86 module/symbol
+CALLS Python:app.py:function:get_archived_panel -> Python:services/store.py:function:parse_todo_file import_resolved 0.86 module/symbol
+CALLS Python:app2.py:function:panel2 -> Python:services/store.py:function:parse_todo_file import_resolved 0.86 module/symbol
+CALLS Python:app3.py:function:panel3 -> Python:services/store.py:function:parse_todo_file import_resolved 0.86 module/symbol
+CONTAINS Python:services/store.py:function:sort_todos -> Python:services/store.py:function:key exact 1 file/symbol
+DATA_FLOWS Python:services/store.py:function:sort_todos -> Python:app.py:function:board import_resolved 0.75 module/symbol
+DEFINES file:app.py -> Python:app.py:function:board exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:get_archived_panel exact 1 file/symbol
+DEFINES file:app2.py -> Python:app2.py:function:panel2 exact 1 file/symbol
+DEFINES file:app3.py -> Python:app3.py:function:panel3 exact 1 file/symbol
+DEFINES file:services/store.py -> Python:services/store.py:function:key exact 1 file/symbol
+DEFINES file:services/store.py -> Python:services/store.py:function:parse_todo_file exact 1 file/symbol
+DEFINES file:services/store.py -> Python:services/store.py:function:sort_todos exact 1 file/symbol
+IMPORTS file:app.py -> file:services/__init__.py import_resolved 0.88 module/file
+IMPORTS file:app.py -> file:services/store.py import_resolved 0.88 module/file
+IMPORTS file:app2.py -> file:services/store.py import_resolved 0.88 module/file
+IMPORTS file:app3.py -> file:services/store.py import_resolved 0.88 module/file
+records sha256 38b3b9cb602c8268e53df79237919218857bfc51008c4147c39e362326c9ba45

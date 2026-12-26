@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.sh" 59
+#!/bin/bash
+foo() {
+  echo hi
+}
+function bar {
+  foo
+}
+bar
+

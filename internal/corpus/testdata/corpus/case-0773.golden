@@ -1,0 +1,32 @@
+stats files=4 parsed=4 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "alpha/impl.go" Go
+file "alpha/types.go" Go
+file "cmd/deps.go" Go
+file "go.mod" Go Module
+symbol Go:alpha/impl.go:method:Service.helper 3-3 "func (s *Service) helper() int" qualified "Service.helper"
+symbol Go:alpha/impl.go:method:Service.Run 5-5 "func (s *Service) Run() int" qualified "Service.Run"
+symbol Go:alpha/types.go:type:Service 3-3 "Service struct{}"
+symbol Go:cmd/deps.go:type:Deps 5-5 "Deps struct{ svc *alpha.Service }"
+symbol Go:cmd/deps.go:field:Deps.svc 5-5 "svc *alpha.Service" qualified "Deps.svc" in Go:cmd/deps.go:type:Deps
+symbol Go:cmd/deps.go:function:Take 7-7 "func Take(s *alpha.Service) *alpha.Service"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+CALLS Go:alpha/impl.go:method:Service.Run -> Go:alpha/impl.go:method:Service.helper type_inferred 0.85 file/symbol
+CONTAINS Go:alpha/types.go:type:Service -> Go:alpha/impl.go:method:Service.Run exact 1 module/symbol
+CONTAINS Go:alpha/types.go:type:Service -> Go:alpha/impl.go:method:Service.helper exact 1 module/symbol
+CONTAINS Go:cmd/deps.go:type:Deps -> Go:cmd/deps.go:field:Deps.svc exact 1 file/symbol
+DEFINES file:alpha/impl.go -> Go:alpha/impl.go:method:Service.Run exact 1 file/symbol
+DEFINES file:alpha/impl.go -> Go:alpha/impl.go:method:Service.helper exact 1 file/symbol
+DEFINES file:alpha/types.go -> Go:alpha/types.go:type:Service exact 1 file/symbol
+DEFINES file:cmd/deps.go -> Go:cmd/deps.go:field:Deps.svc exact 1 file/symbol
+DEFINES file:cmd/deps.go -> Go:cmd/deps.go:function:Take exact 1 file/symbol
+DEFINES file:cmd/deps.go -> Go:cmd/deps.go:type:Deps exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+IMPORTS file:cmd/deps.go -> file:alpha/impl.go import_resolved 0.93 module/file
+PARAM_TYPE Go:cmd/deps.go:function:Take -> Go:alpha/types.go:type:Service import_resolved 0.85 module/symbol
+RETURNS_TYPE Go:cmd/deps.go:function:Take -> Go:alpha/types.go:type:Service import_resolved 0.85 module/symbol
+USES_TYPE Go:alpha/impl.go:method:Service.Run -> Go:alpha/types.go:type:Service name_only 0.75 module/symbol
+USES_TYPE Go:alpha/impl.go:method:Service.helper -> Go:alpha/types.go:type:Service name_only 0.75 module/symbol
+USES_TYPE Go:cmd/deps.go:function:Take -> Go:alpha/types.go:type:Service import_resolved 0.85 module/symbol
+USES_TYPE Go:cmd/deps.go:type:Deps -> Go:alpha/types.go:type:Service import_resolved 0.85 module/symbol
+records sha256 8bce012e7775f479b457e87b8a4659e1b8171e997979f62b16386e7c1612df72

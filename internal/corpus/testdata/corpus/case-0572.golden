@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=8 relations=14 partial_failures=0 completeness=ok
+languages C++=semantic
+file "liba/aaa_other.cc" C++
+file "liba/net.cc" C++
+file "liba/use.cc" C++
+external external:import:net.h import "net.h"
+symbol C++:liba/aaa_other.cc:struct:Conn 2-5 "struct Conn"
+symbol C++:liba/aaa_other.cc:field:Conn.fd 3-3 "fd int" qualified "Conn.fd" in C++:liba/aaa_other.cc:struct:Conn
+symbol C++:liba/aaa_other.cc:method:Conn.close#sig:ef2c267c11d1d3ab 4-4 "void close()" qualified "Conn.close" in C++:liba/aaa_other.cc:struct:Conn
+symbol C++:liba/net.cc:struct:Conn 2-5 "struct Conn"
+symbol C++:liba/net.cc:field:Conn.fd 3-3 "fd int" qualified "Conn.fd" in C++:liba/net.cc:struct:Conn
+symbol C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab 4-4 "void close()" qualified "Conn.close" in C++:liba/net.cc:struct:Conn
+symbol C++:liba/use.cc:function:open_conn 2-5 "net::Conn open_conn()"
+symbol C++:liba/use.cc:function:use_conn 6-8 "void use_conn(net::Conn* c)"
+CALLS C++:liba/use.cc:function:use_conn -> C++:liba/aaa_other.cc:method:Conn.close#sig:ef2c267c11d1d3ab type_inferred 0.83 module/symbol
+CONTAINS C++:liba/aaa_other.cc:struct:Conn -> C++:liba/aaa_other.cc:field:Conn.fd exact 1 file/symbol
+CONTAINS C++:liba/aaa_other.cc:struct:Conn -> C++:liba/aaa_other.cc:method:Conn.close#sig:ef2c267c11d1d3ab exact 1 file/symbol
+CONTAINS C++:liba/net.cc:struct:Conn -> C++:liba/net.cc:field:Conn.fd exact 1 file/symbol
+CONTAINS C++:liba/net.cc:struct:Conn -> C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab exact 1 file/symbol
+DEFINES file:liba/aaa_other.cc -> C++:liba/aaa_other.cc:field:Conn.fd exact 1 file/symbol
+DEFINES file:liba/aaa_other.cc -> C++:liba/aaa_other.cc:method:Conn.close#sig:ef2c267c11d1d3ab exact 1 file/symbol
+DEFINES file:liba/aaa_other.cc -> C++:liba/aaa_other.cc:struct:Conn exact 1 file/symbol
+DEFINES file:liba/net.cc -> C++:liba/net.cc:field:Conn.fd exact 1 file/symbol
+DEFINES file:liba/net.cc -> C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab exact 1 file/symbol
+DEFINES file:liba/net.cc -> C++:liba/net.cc:struct:Conn exact 1 file/symbol
+DEFINES file:liba/use.cc -> C++:liba/use.cc:function:open_conn exact 1 file/symbol
+DEFINES file:liba/use.cc -> C++:liba/use.cc:function:use_conn exact 1 file/symbol
+IMPORTS file:liba/use.cc -> external:import:net.h name_only 0.8 external/external
+records sha256 673ff704f4891ee1fad5ee058ba360dc7ceba27d8ac182b6dc6dd1794ae8c9a9

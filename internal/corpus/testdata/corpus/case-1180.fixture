@@ -1,0 +1,11 @@
+fixture-archive v1
+file "persist.ts" 34
+export function persistEmail() {}
+
+file "use.ts" 245
+import { persistEmail } from './persist';
+function localFn() {}
+export function send() { const persist = persistEmail; persist(); }
+export function send2() { const alias = localFn; alias(); }
+export function ctl() { persistEmail(); localFn(); }
+

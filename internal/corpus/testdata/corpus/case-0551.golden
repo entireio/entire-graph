@@ -1,0 +1,39 @@
+stats files=3 parsed=3 symbols=12 relations=20 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+file "B.cs" C#
+file "C.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:A.cs:class:U 2-5 "public class U"
+symbol C#:A.cs:method:U.Bounds 3-3 "public static Bounds Bounds(int a)" qualified "U.Bounds" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.Mk 4-4 "public void Mk()" qualified "U.Mk" in C#:A.cs:class:U
+symbol C#:B.cs:class:Helpers 1-4 "public class Helpers"
+symbol C#:B.cs:method:Helpers.List 2-2 "public void List()" qualified "Helpers.List" in C#:B.cs:class:Helpers
+symbol C#:B.cs:method:Helpers.WaitForSeconds 3-3 "public void WaitForSeconds(int s)" qualified "Helpers.WaitForSeconds" in C#:B.cs:class:Helpers
+symbol C#:C.cs:class:QuickSlotsBar 1-1 "public class QuickSlotsBar"
+symbol C#:C.cs:class:Slot#sig:c19c8c93752244a1 1-1 "public class Slot"
+symbol C#:C.cs:class:Inventory 2-2 "public class Inventory"
+symbol C#:C.cs:class:Slot#sig:c19c8c93752244a1#2 2-2 "public class Slot"
+symbol C#:C.cs:class:V 3-3 "public class V"
+symbol C#:C.cs:method:V.Go 3-3 "public void Go()" qualified "V.Go" in C#:C.cs:class:V
+CALLS C#:A.cs:method:U.Mk -> C#:B.cs:method:Helpers.List name_only 0.68 workspace/symbol
+CALLS C#:A.cs:method:U.Mk -> C#:B.cs:method:Helpers.WaitForSeconds name_only 0.68 workspace/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Bounds exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Mk exact 1 file/symbol
+CONTAINS C#:B.cs:class:Helpers -> C#:B.cs:method:Helpers.List exact 1 file/symbol
+CONTAINS C#:B.cs:class:Helpers -> C#:B.cs:method:Helpers.WaitForSeconds exact 1 file/symbol
+CONTAINS C#:C.cs:class:V -> C#:C.cs:method:V.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Bounds exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Mk exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:Helpers exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Helpers.List exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Helpers.WaitForSeconds exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:class:Inventory exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:class:QuickSlotsBar exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:class:Slot#sig:c19c8c93752244a1 exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:class:Slot#sig:c19c8c93752244a1#2 exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:class:V exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:method:V.Go exact 1 file/symbol
+IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+records sha256 6b05dc580d3200e2e16861d91d2cbeef2504019a9c867974c05dc91b6bfdc42e

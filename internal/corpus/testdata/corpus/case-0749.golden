@@ -1,0 +1,37 @@
+stats files=4 parsed=4 symbols=10 relations=17 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "a/a.go" Go
+file "b/b.go" Go
+file "c/c.go" Go
+file "go.mod" Go Module
+external external:import:errors import "errors"
+external external:import:testing import "testing"
+external external:symbol:errors.New symbol "errors.New"
+symbol Go:a/a.go:function:New 9-9 "func New() int"
+symbol Go:a/a.go:function:T 10-10 "func T() int"
+symbol Go:a/a.go:function:Use 12-15 "func Use() error"
+symbol Go:a/a.go:function:Tst 17-17 "func Tst(t *testing.T)"
+symbol Go:a/a.go:function:Typ 19-19 "func Typ(w maker.Widget)"
+symbol Go:b/b.go:type:Widget 3-3 "Widget struct{}"
+symbol Go:b/b.go:function:New 5-5 "func New() int"
+symbol Go:c/c.go:type:Widget 3-3 "Widget struct{}"
+symbol Go:c/c.go:function:New 5-5 "func New() int"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+CALLS Go:a/a.go:function:Use -> external:symbol:errors.New import_external 0.78 external/external
+CALLS Go:a/a.go:function:Use -> Go:b/b.go:function:New import_resolved 0.84 module/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:New exact 1 file/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:T exact 1 file/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:Tst exact 1 file/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:Typ exact 1 file/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:Use exact 1 file/symbol
+DEFINES file:b/b.go -> Go:b/b.go:function:New exact 1 file/symbol
+DEFINES file:b/b.go -> Go:b/b.go:type:Widget exact 1 file/symbol
+DEFINES file:c/c.go -> Go:c/c.go:function:New exact 1 file/symbol
+DEFINES file:c/c.go -> Go:c/c.go:type:Widget exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+IMPORTS file:a/a.go -> external:import:errors name_only 0.8 external/external
+IMPORTS file:a/a.go -> external:import:testing name_only 0.8 external/external
+IMPORTS file:a/a.go -> file:b/b.go import_resolved 0.93 module/file
+PARAM_TYPE Go:a/a.go:function:Typ -> Go:b/b.go:type:Widget import_resolved 0.85 module/symbol
+USES_TYPE Go:a/a.go:function:Typ -> Go:b/b.go:type:Widget import_resolved 0.85 module/symbol
+records sha256 37b8d6d25ccadc7abe8e24a295fcf854aa4f7c56d917e676636f344637fcabe0

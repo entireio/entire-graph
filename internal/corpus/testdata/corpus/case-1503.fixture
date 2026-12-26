@@ -1,0 +1,44 @@
+fixture-archive v1
+file "a.py" 464
+import sys
+from typing import overload
+
+def win(): pass
+def posix(): pass
+def third(): pass
+
+if sys.platform == "win32":
+    def helper():
+        return win()
+else:
+    def helper():
+        return posix()
+
+class K:
+    @overload
+    def m(self, x: int): ...
+    @overload
+    def m(self, x: str): ...
+    def m(self, x):
+        return third()
+
+    def dup(self):
+        return win()
+    def dup(self):
+        return posix()
+
+def caller():
+    return helper()
+
+file "b.ts" 209
+export function alpha() {}
+export function beta() {}
+export let pick: () => void;
+if (process.env.X) {
+  function inner() { alpha(); }
+  pick = inner;
+} else {
+  function inner() { beta(); }
+  pick = inner;
+}
+

@@ -1,0 +1,72 @@
+stats files=1 parsed=1 symbols=18 relations=50 partial_failures=0 completeness=ok
+languages C++=semantic
+file "use.cpp" C++
+symbol C++:use.cpp:class:Thing 1-4 "class Thing"
+symbol C++:use.cpp:method:Thing.IsOk 3-3 "bool IsOk() const" qualified "Thing.IsOk" in C++:use.cpp:class:Thing
+symbol C++:use.cpp:class:Other 5-8 "class Other"
+symbol C++:use.cpp:method:Other.IsOk 7-7 "bool IsOk() const" qualified "Other.IsOk" in C++:use.cpp:class:Other
+symbol C++:use.cpp:class:Holder 9-16 "class Holder"
+symbol C++:use.cpp:field:Holder.member 11-11 "member Thing" qualified "Holder.member" in C++:use.cpp:class:Holder
+symbol C++:use.cpp:field:Holder.ptr 12-12 "* ptr Thing" qualified "Holder.ptr" in C++:use.cpp:class:Holder
+symbol C++:use.cpp:method:Holder.viaField 13-13 "bool viaField()" qualified "Holder.viaField" in C++:use.cpp:class:Holder
+symbol C++:use.cpp:method:Holder.viaThisField 14-14 "bool viaThisField()" qualified "Holder.viaThisField" in C++:use.cpp:class:Holder
+symbol C++:use.cpp:method:Holder.viaPtrField 15-15 "bool viaPtrField()" qualified "Holder.viaPtrField" in C++:use.cpp:class:Holder
+symbol C++:use.cpp:function:viaLocal 17-17 "bool viaLocal()"
+symbol C++:use.cpp:function:viaLocalPtr 18-18 "bool viaLocalPtr()"
+symbol C++:use.cpp:function:viaRefLower 19-19 "bool viaRefLower(const Thing& t)"
+symbol C++:use.cpp:function:viaRefUpper 20-20 "bool viaRefUpper(const Thing& T)"
+symbol C++:use.cpp:function:viaPlainRef 21-21 "bool viaPlainRef(Thing& t)"
+symbol C++:use.cpp:function:viaConstVal 22-22 "bool viaConstVal(const Thing t)"
+symbol C++:use.cpp:function:viaPtr 23-23 "bool viaPtr(Thing* p)"
+symbol C++:use.cpp:function:viaValue 24-24 "bool viaValue(Thing v)"
+CALLS C++:use.cpp:function:viaLocalPtr -> C++:use.cpp:method:Thing.IsOk type_inferred 0.85 file/symbol
+CALLS C++:use.cpp:function:viaLocal -> C++:use.cpp:method:Thing.IsOk type_inferred 0.85 file/symbol
+CALLS C++:use.cpp:function:viaPlainRef -> C++:use.cpp:method:Thing.IsOk type_inferred 0.83 file/symbol
+CALLS C++:use.cpp:function:viaPtr -> C++:use.cpp:method:Thing.IsOk type_inferred 0.83 file/symbol
+CALLS C++:use.cpp:function:viaRefLower -> C++:use.cpp:method:Thing.IsOk type_inferred 0.83 file/symbol
+CALLS C++:use.cpp:function:viaRefUpper -> C++:use.cpp:method:Thing.IsOk type_inferred 0.83 file/symbol
+CALLS C++:use.cpp:function:viaValue -> C++:use.cpp:method:Thing.IsOk type_inferred 0.83 file/symbol
+CALLS C++:use.cpp:method:Holder.viaField -> C++:use.cpp:method:Thing.IsOk type_inferred 0.8 file/symbol
+CALLS C++:use.cpp:method:Holder.viaThisField -> C++:use.cpp:method:Thing.IsOk type_inferred 0.81 file/symbol
+CONSTRUCTS C++:use.cpp:function:viaLocalPtr -> C++:use.cpp:class:Thing exact 0.92 file/symbol
+CONTAINS C++:use.cpp:class:Holder -> C++:use.cpp:field:Holder.member exact 1 file/symbol
+CONTAINS C++:use.cpp:class:Holder -> C++:use.cpp:field:Holder.ptr exact 1 file/symbol
+CONTAINS C++:use.cpp:class:Holder -> C++:use.cpp:method:Holder.viaField exact 1 file/symbol
+CONTAINS C++:use.cpp:class:Holder -> C++:use.cpp:method:Holder.viaPtrField exact 1 file/symbol
+CONTAINS C++:use.cpp:class:Holder -> C++:use.cpp:method:Holder.viaThisField exact 1 file/symbol
+CONTAINS C++:use.cpp:class:Other -> C++:use.cpp:method:Other.IsOk exact 1 file/symbol
+CONTAINS C++:use.cpp:class:Thing -> C++:use.cpp:method:Thing.IsOk exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:class:Holder exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:class:Other exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:class:Thing exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:field:Holder.member exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:field:Holder.ptr exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaConstVal exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaLocal exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaLocalPtr exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaPlainRef exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaPtr exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaRefLower exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaRefUpper exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaValue exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:method:Holder.viaField exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:method:Holder.viaPtrField exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:method:Holder.viaThisField exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:method:Other.IsOk exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:method:Thing.IsOk exact 1 file/symbol
+PARAM_TYPE C++:use.cpp:function:viaConstVal -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+PARAM_TYPE C++:use.cpp:function:viaPlainRef -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+PARAM_TYPE C++:use.cpp:function:viaPtr -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+PARAM_TYPE C++:use.cpp:function:viaRefLower -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+PARAM_TYPE C++:use.cpp:function:viaRefUpper -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+PARAM_TYPE C++:use.cpp:function:viaValue -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+READS_FIELD C++:use.cpp:method:Holder.viaThisField -> C++:use.cpp:field:Holder.member type_inferred 0.9 file/symbol
+SIMILAR_TO C++:use.cpp:function:viaRefLower -> C++:use.cpp:function:viaRefUpper pattern 0.91 workspace/symbol
+USES_TYPE C++:use.cpp:class:Holder -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+USES_TYPE C++:use.cpp:function:viaConstVal -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+USES_TYPE C++:use.cpp:function:viaPlainRef -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+USES_TYPE C++:use.cpp:function:viaPtr -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+USES_TYPE C++:use.cpp:function:viaRefLower -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+USES_TYPE C++:use.cpp:function:viaRefUpper -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+USES_TYPE C++:use.cpp:function:viaValue -> C++:use.cpp:class:Thing exact 0.85 file/symbol
+records sha256 5226e5b63a714a76fcc9f4ccd551cba514c7a020c1a99860fc7acfc5518eda73

@@ -56,6 +56,26 @@ pub(crate) fn comment(text: &str, at: usize) -> usize {
         .find("-->")
         .map_or(text.len(), |i| at + 7 + i)
 }
+pub(crate) fn void_element(name: &str) -> bool {
+    matches!(
+        name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
 // Keep PascalCase components such as <Title> distinct from native tags.
 pub(crate) fn raw_text(name: &str) -> bool {
     matches!(
@@ -72,7 +92,13 @@ pub(crate) fn raw_text(name: &str) -> bool {
     )
 }
 
-pub(crate) fn raw_text_end(text: &str, name: &str, mut start: usize) -> usize {
+pub(crate) fn raw_text_end(text: &str, name: &str, start: usize) -> usize {
+    raw_text_close(text, name, start).map_or(text.len(), |close| close.end)
+}
+
+// Astro expressions also need the start of the closing tag to mask just
+// the literal body before scanning the surrounding TSX bindings.
+pub(crate) fn raw_text_close(text: &str, name: &str, mut start: usize) -> Option<Range<usize>> {
     while let Some(offset) = text[start..].find("</") {
         start += offset + 2;
         let end = start + name.len();
@@ -81,10 +107,10 @@ pub(crate) fn raw_text_end(text: &str, name: &str, mut start: usize) -> usize {
             .is_some_and(|s| s.eq_ignore_ascii_case(name))
             && text[end..].starts_with(['>', '/', ' ', '\t', '\r', '\n'])
         {
-            return text[end..].find('>').map_or(text.len(), |i| end + i + 1);
+            return Some(start - 2..end + text[end..].find('>')? + 1);
         }
     }
-    text.len()
+    None
 }
 
 fn body(raw: &str, text: &str, name: &str, start: usize) -> (Range<usize>, usize) {

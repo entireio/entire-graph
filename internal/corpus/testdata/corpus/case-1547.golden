@@ -1,0 +1,47 @@
+stats files=6 parsed=6 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/a/b.rs" Rust
+file "src/a/mod.rs" Rust
+file "src/lexical.rs" Rust
+file "src/lib.rs" Rust
+file "tests/integ.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:crate::lexical import "crate::lexical"
+external external:import:std::collections::HashMap import "std::collections::HashMap"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/a/b.rs:struct:C 1-1 "pub struct C"
+symbol Rust:src/a/b.rs:function:make 2-2 "pub fn make() -> C"
+symbol Rust:src/lexical.rs:function:lex 5-5 "pub fn lex() -> C"
+symbol Rust:src/lib.rs:struct:Item 3-3 "pub struct Item"
+symbol Rust:src/lib.rs:function:top 4-4 "pub fn top()"
+symbol Rust:tests/integ.rs:function:t 2-2 "fn t()"
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/a/b.rs -> Rust:src/a/b.rs:function:make exact 1 file/symbol
+DEFINES file:src/a/b.rs -> Rust:src/a/b.rs:struct:C exact 1 file/symbol
+DEFINES file:src/lexical.rs -> Rust:src/lexical.rs:function:lex exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:top exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Item exact 1 file/symbol
+DEFINES file:tests/integ.rs -> Rust:tests/integ.rs:function:t exact 1 file/symbol
+IMPORTS file:src/lexical.rs -> external:import:std::collections::HashMap name_only 0.8 external/external
+IMPORTS file:src/lexical.rs -> file:src/a/b.rs import_resolved 0.88 module/file
+IMPORTS file:src/lexical.rs -> file:src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:tests/integ.rs -> external:import:crate::lexical name_only 0.8 external/external
+RETURNS_TYPE Rust:src/a/b.rs:function:make -> Rust:src/a/b.rs:struct:C exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lexical.rs:function:lex -> Rust:src/a/b.rs:struct:C import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/a/b.rs:function:make -> Rust:src/a/b.rs:struct:C exact 0.85 file/symbol
+USES_TYPE Rust:src/lexical.rs:function:lex -> Rust:src/a/b.rs:struct:C import_resolved 0.85 module/symbol
+records sha256 eef8ff5cc64de3163ecc7e42b2ccda214e2439c737ed350bd465667f0fa76bb9

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "bank.js" 51
+module.exports = [{q: "a", a: 1}, {q: "b", a: 2}];
+
+file "bank2.js" 26
+export default [1, 2, 3];
+
+file "broken.js" 67
+export function broken( { return 1;
+function after() { return 2; }
+
+file "ok.js" 35
+export function ok() { return 1; }
+

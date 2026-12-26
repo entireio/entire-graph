@@ -1,0 +1,43 @@
+stats files=7 parsed=7 symbols=11 relations=20 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic JSON=inventory-only Python=semantic TOML=inventory-only TypeScript=semantic
+file "api/go.mod" Go Module
+file "api/internal/gateway/timeout.go" Go
+file "tools/pyproject.toml" TOML
+file "tools/retry.py" Python
+file "web/package.json" JSON
+file "web/src/banner.ts" TypeScript
+file "web/src/view.ts" TypeScript
+external external:config:toml/name config "toml/name"
+external external:config:toml/project config "toml/project"
+symbol Go Module:api/go.mod:module:example.com/api 1-1 "module example.com/api"
+symbol Go:api/internal/gateway/timeout.go:type:GatewayTimeout 4-4 "GatewayTimeout struct{ Seconds int }"
+symbol Go:api/internal/gateway/timeout.go:field:GatewayTimeout.Seconds 4-4 "Seconds int" qualified "GatewayTimeout.Seconds" in Go:api/internal/gateway/timeout.go:type:GatewayTimeout
+symbol Go:api/internal/gateway/timeout.go:method:GatewayTimeout.Error 6-6 "func (g GatewayTimeout) Error() string" qualified "GatewayTimeout.Error" in Go:api/internal/gateway/timeout.go:type:GatewayTimeout
+symbol Go:api/internal/gateway/timeout.go:function:HandleTimeout 8-8 "func HandleTimeout(g GatewayTimeout) int"
+symbol TOML:tools/pyproject.toml:section:project 1-1 "section project"
+symbol TOML:tools/pyproject.toml:setting:name 2-2 "setting name"
+symbol Python:tools/retry.py:function:retry_gateway 1-3 "def retry_gateway(n)"
+symbol TypeScript:web/src/banner.ts:function:renderBanner 3-5 "function renderBanner(): string"
+symbol TypeScript:web/src/view.ts:class:GatewayTimeoutView 1-5 "class GatewayTimeoutView"
+symbol TypeScript:web/src/view.ts:method:GatewayTimeoutView.render 2-4 "render(): string" qualified "GatewayTimeoutView.render" in TypeScript:web/src/view.ts:class:GatewayTimeoutView
+CONFIGURES TOML:tools/pyproject.toml:section:project -> external:config:toml/project pattern 0.7 external/config
+CONFIGURES TOML:tools/pyproject.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONTAINS Go:api/internal/gateway/timeout.go:type:GatewayTimeout -> Go:api/internal/gateway/timeout.go:field:GatewayTimeout.Seconds exact 1 file/symbol
+CONTAINS Go:api/internal/gateway/timeout.go:type:GatewayTimeout -> Go:api/internal/gateway/timeout.go:method:GatewayTimeout.Error exact 1 file/symbol
+CONTAINS TypeScript:web/src/view.ts:class:GatewayTimeoutView -> TypeScript:web/src/view.ts:method:GatewayTimeoutView.render exact 1 file/symbol
+DEFINES file:api/go.mod -> Go Module:api/go.mod:module:example.com/api exact 1 file/symbol
+DEFINES file:api/internal/gateway/timeout.go -> Go:api/internal/gateway/timeout.go:field:GatewayTimeout.Seconds exact 1 file/symbol
+DEFINES file:api/internal/gateway/timeout.go -> Go:api/internal/gateway/timeout.go:function:HandleTimeout exact 1 file/symbol
+DEFINES file:api/internal/gateway/timeout.go -> Go:api/internal/gateway/timeout.go:method:GatewayTimeout.Error exact 1 file/symbol
+DEFINES file:api/internal/gateway/timeout.go -> Go:api/internal/gateway/timeout.go:type:GatewayTimeout exact 1 file/symbol
+DEFINES file:tools/pyproject.toml -> TOML:tools/pyproject.toml:section:project exact 1 file/symbol
+DEFINES file:tools/pyproject.toml -> TOML:tools/pyproject.toml:setting:name exact 1 file/symbol
+DEFINES file:tools/retry.py -> Python:tools/retry.py:function:retry_gateway exact 1 file/symbol
+DEFINES file:web/src/banner.ts -> TypeScript:web/src/banner.ts:function:renderBanner exact 1 file/symbol
+DEFINES file:web/src/view.ts -> TypeScript:web/src/view.ts:class:GatewayTimeoutView exact 1 file/symbol
+DEFINES file:web/src/view.ts -> TypeScript:web/src/view.ts:method:GatewayTimeoutView.render exact 1 file/symbol
+PARAM_TYPE Go:api/internal/gateway/timeout.go:function:HandleTimeout -> Go:api/internal/gateway/timeout.go:type:GatewayTimeout exact 0.85 file/symbol
+READS_FIELD Go:api/internal/gateway/timeout.go:function:HandleTimeout -> Go:api/internal/gateway/timeout.go:field:GatewayTimeout.Seconds type_inferred 0.83 file/symbol
+USES_TYPE Go:api/internal/gateway/timeout.go:function:HandleTimeout -> Go:api/internal/gateway/timeout.go:type:GatewayTimeout exact 0.85 file/symbol
+USES_TYPE Go:api/internal/gateway/timeout.go:method:GatewayTimeout.Error -> Go:api/internal/gateway/timeout.go:type:GatewayTimeout exact 0.85 file/symbol
+records sha256 9a3da754c09871ccce5ad6ee07f6fff7514549fc551b79088521414a52574be8

@@ -1,0 +1,23 @@
+fixture-archive v1
+file "a.py" 22
+def a():
+    return 1
+
+file "f1.zzz" 2
+x
+
+file "f2.zzz" 2
+x
+
+file "f3.zzz" 2
+x
+
+file "t1.lean" 29
+theorem t1 : True := trivial
+
+file "t2.lean" 29
+theorem t2 : True := trivial
+
+file "t3.lean" 29
+theorem t3 : True := trivial
+

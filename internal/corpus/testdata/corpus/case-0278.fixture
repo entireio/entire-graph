@@ -1,0 +1,28 @@
+fixture-archive v1
+file "GrandBase.kt" 79
+open class GrandBase {
+    open fun grandOnly() {
+        println("g")
+    }
+}
+
+file "KBase.kt" 133
+open class KBase : GrandBase() {
+    open fun init() {
+        println("b")
+    }
+
+    fun baseOnly() {
+        println("b")
+    }
+}
+
+file "KSub.kt" 129
+class KSub : KBase() {
+    override fun init() {
+        super.init()
+        super.baseOnly()
+        super.grandOnly()
+    }
+}
+

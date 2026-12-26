@@ -1,0 +1,47 @@
+fixture-archive v1
+file "bom/.graphignore" 16
+﻿gen/
+skip.py
+
+file "bom/gen/a.py" 31
+def secret_gen():
+    return 1
+
+file "bom/skip.py" 26
+def other():
+    return 1
+
+file "bom/src/b.py" 25
+def keep():
+    return 1
+
+file "crlf/.graphignore" 15 base64
+Z2VuLw0Kc2tpcC5weQ0K
+file "crlf/gen/a.py" 31
+def secret_gen():
+    return 1
+
+file "crlf/skip.py" 26
+def other():
+    return 1
+
+file "crlf/src/b.py" 25
+def keep():
+    return 1
+
+file "nobom/.graphignore" 13
+gen/
+skip.py
+
+file "nobom/gen/a.py" 31
+def secret_gen():
+    return 1
+
+file "nobom/skip.py" 26
+def other():
+    return 1
+
+file "nobom/src/b.py" 25
+def keep():
+    return 1
+

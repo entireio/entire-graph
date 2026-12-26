@@ -1,0 +1,36 @@
+stats files=2 parsed=2 symbols=7 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "client.py" Python
+external external:import:client.Client import "client.Client"
+external external:import:client.Other import "client.Other"
+symbol Python:a.py:function:rebound 3-5 "def rebound(c: Client)"
+symbol Python:a.py:function:rebound2 7-9 "def rebound2(c: Client)"
+symbol Python:a.py:function:lam 11-12 "def lam(c: Client)"
+symbol Python:client.py:class:Client 1-3 "class Client"
+symbol Python:client.py:method:Client.send 2-3 "def send(self)" qualified "Client.send" in Python:client.py:class:Client
+symbol Python:client.py:class:Other 4-6 "class Other"
+symbol Python:client.py:method:Other.send 5-6 "def send(self)" qualified "Other.send" in Python:client.py:class:Other
+CALLS Python:a.py:function:lam -> Python:client.py:method:Client.send type_inferred 0.83 module/symbol
+CALLS Python:a.py:function:rebound2 -> Python:client.py:method:Client.send type_inferred 0.83 module/symbol
+CALLS Python:a.py:function:rebound -> Python:client.py:method:Other.send type_inferred 0.85 module/symbol
+CONSTRUCTS Python:a.py:function:rebound -> Python:client.py:class:Other import_resolved 0.86 module/symbol
+CONTAINS Python:client.py:class:Client -> Python:client.py:method:Client.send exact 1 file/symbol
+CONTAINS Python:client.py:class:Other -> Python:client.py:method:Other.send exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:lam exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:rebound exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:rebound2 exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:class:Client exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:class:Other exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:method:Client.send exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:method:Other.send exact 1 file/symbol
+IMPORTS file:a.py -> external:import:client.Client name_only 0.8 external/external
+IMPORTS file:a.py -> external:import:client.Other name_only 0.8 external/external
+IMPORTS file:a.py -> file:client.py import_resolved 0.88 module/file
+PARAM_TYPE Python:a.py:function:lam -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE Python:a.py:function:rebound2 -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE Python:a.py:function:rebound -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:lam -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:rebound2 -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:rebound -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+records sha256 9c825c04b741d87d62be6f336e89f91949336d6d896916a87a6f5a6d5b7673ca

@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a.php" 602
+<?php
+class Repo { public function save() {} public function load() {} }
+class Foo { public function go() {} }
+class Other { public function go() {} public function stop() {} }
+function helper() {}
+class CachedRepo
+{
+    public function __construct(private ?Repo $inner) {}
+    public function a(): void { $this->inner->load(); }
+    public function b(): void { $this->inner?->load(); }
+    public function save(): void { $this->inner->save(); }
+    public function h($x): void { $x->helper(); }
+    public function p1(Foo $g) { $g->go(); }
+    public function p2(Other $g) { $g->go(); $g->stop(); }
+}
+

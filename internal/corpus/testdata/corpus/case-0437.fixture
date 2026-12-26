@@ -1,0 +1,26 @@
+fixture-archive v1
+file "c.sql" 515
+CREATE FUNCTION helper() RETURNS INTEGER AS $$ SELECT 1; $$ LANGUAGE sql;
+CREATE FUNCTION in_comment() RETURNS INTEGER AS $$
+BEGIN
+    -- helper();
+    RETURN 1;
+END;
+$$ LANGUAGE plpgsql;
+CREATE FUNCTION in_string() RETURNS INTEGER AS $$
+BEGIN
+    RETURN length('helper()');
+END;
+$$ LANGUAGE plpgsql;
+CREATE FUNCTION in_block_comment() RETURNS INTEGER AS $$
+BEGIN
+    /* helper(); */
+    RETURN 2;
+END;
+$$ LANGUAGE plpgsql;
+CREATE FUNCTION none() RETURNS INTEGER AS $$
+BEGIN
+    RETURN 3;
+END;
+$$ LANGUAGE plpgsql;
+

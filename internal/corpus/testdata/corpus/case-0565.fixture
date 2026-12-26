@@ -1,0 +1,19 @@
+fixture-archive v1
+file "A.cs" 62
+namespace Aaa { public class Base { public void Ping() {} } }
+
+file "N.cs" 148
+public class X { public X(int a) {} }
+public class Fac {
+    public X Make() { return new X(1); }
+    public void Take(X x) { var y = new X(2); }
+}
+
+file "O.cs" 171
+namespace App {
+  public class Outer {
+    public class Base { public void Ping() {} }
+    public class Derived : Base { public void Go() { Ping(); base.Ping(); } }
+  }
+}
+

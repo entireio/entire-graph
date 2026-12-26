@@ -1,0 +1,26 @@
+fixture-archive v1
+file "m.lua" 374
+local M = {}
+local function helper(x)
+  return x + 1
+end
+local assigned = function(x)
+  return helper(x)
+end
+function M.public(x)
+  return assigned(x)
+end
+function M:method(x)
+  return self.field(x) + M.public(x)
+end
+M.field = function(x)
+  return helper(x)
+end
+local T = {
+  inner = function(x) return helper(x) end,
+}
+function globalfn()
+  return M.public(1)
+end
+return M
+

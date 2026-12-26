@@ -1,0 +1,57 @@
+stats files=4 parsed=4 symbols=16 relations=33 partial_failures=0 completeness=ok
+languages Dart=semantic YAML=semantic
+file "model.g.dart" Dart
+file "pubspec.yaml" YAML
+file "shapes.dart" Dart
+file "shapes_part.dart" Dart
+external external:import:dart:math import "dart:math"
+symbol Dart:model.g.dart:function:generatedFn 2-2 "double generatedFn()"
+symbol YAML:pubspec.yaml:section:dependencies 2-4 "section dependencies"
+symbol Dart:shapes.dart:class:Shape 4-4 "abstract class Shape"
+symbol Dart:shapes.dart:method:Shape.area 4-4 "double area()" qualified "Shape.area" in Dart:shapes.dart:class:Shape
+symbol Dart:shapes.dart:trait:Named 5-5 "mixin Named"
+symbol Dart:shapes.dart:method:Named.name 5-5 "String name()" qualified "Named.name" in Dart:shapes.dart:trait:Named
+symbol Dart:shapes.dart:enum:Kind 6-6 "enum Kind"
+symbol Dart:shapes.dart:type:Maker 7-7 "typedef Maker = Shape Function()"
+symbol Dart:shapes.dart:class:Circle 8-13 "class Circle extends Shape with Named"
+symbol Dart:shapes.dart:method:Circle.Circle 10-10 "Circle(this.r)" qualified "Circle.Circle" in Dart:shapes.dart:class:Circle
+symbol Dart:shapes.dart:method:Circle.area 12-12 "double area()" qualified "Circle.area" in Dart:shapes.dart:class:Circle
+symbol Dart:shapes.dart:type:CircleX 14-14 "extension CircleX on Circle"
+symbol Dart:shapes.dart:method:CircleX.twice 14-14 "double twice()" qualified "CircleX.twice" in Dart:shapes.dart:type:CircleX
+symbol Dart:shapes.dart:function:helper 15-15 "double helper(double r)"
+symbol Dart:shapes.dart:function:main 16-16 "void main()"
+symbol Dart:shapes_part.dart:function:partFn 2-2 "double partFn()"
+CALLS Dart:shapes.dart:function:main -> Dart:shapes.dart:method:Circle.area type_inferred 0.85 file/symbol
+CALLS Dart:shapes.dart:method:Circle.area -> Dart:shapes.dart:function:helper exact 0.92 file/symbol
+CALLS Dart:shapes.dart:method:CircleX.twice -> Dart:shapes.dart:method:Circle.area name_only 0.62 file/symbol
+CALLS Dart:shapes_part.dart:function:partFn -> Dart:shapes.dart:function:helper import_resolved 0.9 module/symbol
+CONSTRUCTS Dart:shapes.dart:function:main -> Dart:shapes.dart:class:Circle exact 0.92 file/symbol
+CONTAINS Dart:shapes.dart:class:Circle -> Dart:shapes.dart:method:Circle.Circle exact 1 file/symbol
+CONTAINS Dart:shapes.dart:class:Circle -> Dart:shapes.dart:method:Circle.area exact 1 file/symbol
+CONTAINS Dart:shapes.dart:class:Shape -> Dart:shapes.dart:method:Shape.area exact 1 file/symbol
+CONTAINS Dart:shapes.dart:trait:Named -> Dart:shapes.dart:method:Named.name exact 1 file/symbol
+CONTAINS Dart:shapes.dart:type:CircleX -> Dart:shapes.dart:method:CircleX.twice exact 1 file/symbol
+DEFINES file:model.g.dart -> Dart:model.g.dart:function:generatedFn exact 1 file/symbol
+DEFINES file:pubspec.yaml -> YAML:pubspec.yaml:section:dependencies exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:class:Circle exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:class:Shape exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:enum:Kind exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:function:helper exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:function:main exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:method:Circle.Circle exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:method:Circle.area exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:method:CircleX.twice exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:method:Named.name exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:method:Shape.area exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:trait:Named exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:type:CircleX exact 1 file/symbol
+DEFINES file:shapes.dart -> Dart:shapes.dart:type:Maker exact 1 file/symbol
+DEFINES file:shapes_part.dart -> Dart:shapes_part.dart:function:partFn exact 1 file/symbol
+EXTENDS Dart:shapes.dart:class:Circle -> Dart:shapes.dart:class:Shape exact 0.9 file/symbol
+IMPLEMENTS Dart:shapes.dart:class:Circle -> Dart:shapes.dart:trait:Named exact 0.9 file/symbol
+IMPORTS file:shapes.dart -> external:import:dart:math name_only 0.8 external/external
+IMPORTS file:shapes.dart -> file:shapes_part.dart import_resolved 0.9 module/file
+IMPORTS file:shapes_part.dart -> file:shapes.dart import_resolved 0.9 module/file
+INHERITS Dart:shapes.dart:class:Circle -> Dart:shapes.dart:class:Shape exact 0.9 file/symbol
+OVERRIDES Dart:shapes.dart:method:Circle.area -> Dart:shapes.dart:method:Shape.area exact 0.85 module/symbol
+records sha256 041415043b508f6fe0f0b90307759358521d72ed60db34570afbcd0388ad1e65

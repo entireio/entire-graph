@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "main.py" Python
+file "док/модуль.py" Python
+symbol Python:main.py:function:go 2-3 "def go()"
+symbol Python:док/модуль.py:function:привет 1-2 "def привет()"
+symbol Python:док/модуль.py:function:вызов 4-5 "def вызов()"
+CALLS Python:main.py:function:go -> Python:док/модуль.py:function:привет import_resolved 0.86 module/symbol
+CALLS Python:док/модуль.py:function:вызов -> Python:док/модуль.py:function:привет exact 0.92 file/symbol
+DATA_FLOWS Python:док/модуль.py:function:привет -> Python:main.py:function:go import_resolved 0.75 module/symbol
+DATA_FLOWS Python:док/модуль.py:function:привет -> Python:док/модуль.py:function:вызов exact 0.75 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+DEFINES file:док/модуль.py -> Python:док/модуль.py:function:вызов exact 1 file/symbol
+DEFINES file:док/модуль.py -> Python:док/модуль.py:function:привет exact 1 file/symbol
+IMPORTS file:main.py -> file:док/модуль.py import_resolved 0.88 module/file
+records sha256 1fb15a19ab8196df99767ac837f32f154c8f0956aff72ad76ae75983a3d0b719

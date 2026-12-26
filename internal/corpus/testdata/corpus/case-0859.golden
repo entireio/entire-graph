@@ -1,0 +1,31 @@
+stats files=2 parsed=2 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Name.java" Java
+file "Order.java" Java
+symbol Java:Name.java:class:Name 2-6 "public class Name"
+symbol Java:Name.java:method:Name.Name 3-3 "public Name(String s)" qualified "Name.Name" in Java:Name.java:class:Name
+symbol Java:Name.java:method:Name.trim 4-4 "public String trim()" qualified "Name.trim" in Java:Name.java:class:Name
+symbol Java:Name.java:method:Name.ctl 5-5 "public void ctl()" qualified "Name.ctl" in Java:Name.java:class:Name
+symbol Java:Order.java:class:Order 2-6 "public class Order"
+symbol Java:Order.java:field:Order.name 3-3 "name Name" qualified "Order.name" in Java:Order.java:class:Order
+symbol Java:Order.java:method:Order.Order 4-4 "Order(String name)" qualified "Order.Order" in Java:Order.java:class:Order
+symbol Java:Order.java:method:Order.ctl 5-5 "void ctl()" qualified "Order.ctl" in Java:Order.java:class:Order
+CALLS Java:Order.java:method:Order.Order -> Java:Name.java:method:Name.trim type_inferred 0.85 module/symbol
+CALLS Java:Order.java:method:Order.ctl -> Java:Name.java:method:Name.ctl type_inferred 0.8 module/symbol
+CONTAINS Java:Name.java:class:Name -> Java:Name.java:method:Name.Name exact 1 file/symbol
+CONTAINS Java:Name.java:class:Name -> Java:Name.java:method:Name.ctl exact 1 file/symbol
+CONTAINS Java:Name.java:class:Name -> Java:Name.java:method:Name.trim exact 1 file/symbol
+CONTAINS Java:Order.java:class:Order -> Java:Order.java:field:Order.name exact 1 file/symbol
+CONTAINS Java:Order.java:class:Order -> Java:Order.java:method:Order.Order exact 1 file/symbol
+CONTAINS Java:Order.java:class:Order -> Java:Order.java:method:Order.ctl exact 1 file/symbol
+DEFINES file:Name.java -> Java:Name.java:class:Name exact 1 file/symbol
+DEFINES file:Name.java -> Java:Name.java:method:Name.Name exact 1 file/symbol
+DEFINES file:Name.java -> Java:Name.java:method:Name.ctl exact 1 file/symbol
+DEFINES file:Name.java -> Java:Name.java:method:Name.trim exact 1 file/symbol
+DEFINES file:Order.java -> Java:Order.java:class:Order exact 1 file/symbol
+DEFINES file:Order.java -> Java:Order.java:field:Order.name exact 1 file/symbol
+DEFINES file:Order.java -> Java:Order.java:method:Order.Order exact 1 file/symbol
+DEFINES file:Order.java -> Java:Order.java:method:Order.ctl exact 1 file/symbol
+USES_TYPE Java:Order.java:class:Order -> Java:Name.java:class:Name import_resolved 0.85 module/symbol
+WRITES_FIELD Java:Order.java:method:Order.Order -> Java:Order.java:field:Order.name type_inferred 0.9 file/symbol
+records sha256 f995902fdf86429062b3951f078fe9082fe75658584f3e97dedb9305fef4969b

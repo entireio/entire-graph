@@ -1,0 +1,25 @@
+fixture-archive v1
+file "routes.py" 154
+import pytest
+from fastapi import FastAPI
+
+app = FastAPI()
+
+
+@app.get("/health")
+def health():
+    return "ok"
+
+
+@pytest.fixture
+def env1():
+    return 1
+
+file "settings_store.py" 59
+def get(key):
+    return key
+
+
+def fixture():
+    return 1
+

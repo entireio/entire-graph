@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "projA/a_file.py" Python
+file "projB/b_file.py" Python
+symbol Python:projA/a_file.py:function:a 1-1 "def a()"
+symbol Python:projB/b_file.py:function:b 1-1 "def b()"
+DEFINES file:projA/a_file.py -> Python:projA/a_file.py:function:a exact 1 file/symbol
+DEFINES file:projB/b_file.py -> Python:projB/b_file.py:function:b exact 1 file/symbol
+records sha256 5b425a0e05ca15c8c0997fd7f5195704a06af0020f78d11dd7ad79f79a54bf0c

@@ -1,0 +1,28 @@
+stats files=4 parsed=4 symbols=9 relations=12 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic
+file "bar.h" C
+file "foo.h" C
+file "k.hpp" C++
+file "only.c" C
+symbol C:bar.h:macro:BAR_H 2-2 "#define BAR_H"
+symbol C:bar.h:struct:Q 4-4 "struct Q"
+symbol C:bar.h:field:Q.x 4-4 "x int" qualified "Q.x" in C:bar.h:struct:Q
+symbol C:foo.h:macro:FOO_H 2-2 "#define FOO_H"
+symbol C:foo.h:struct:P 4-4 "struct P"
+symbol C:foo.h:field:P.x 4-4 "x int" qualified "P.x" in C:foo.h:struct:P
+symbol C++:k.hpp:class:K 2-2 "class K"
+symbol C++:k.hpp:method:K.m#sig:e90b1e5781514abb 2-2 "int m()" qualified "K.m" in C++:k.hpp:class:K
+symbol C:only.c:function:only 1-1 "int only(void)"
+CONTAINS C++:k.hpp:class:K -> C++:k.hpp:method:K.m#sig:e90b1e5781514abb exact 1 file/symbol
+CONTAINS C:bar.h:struct:Q -> C:bar.h:field:Q.x exact 1 file/symbol
+CONTAINS C:foo.h:struct:P -> C:foo.h:field:P.x exact 1 file/symbol
+DEFINES file:bar.h -> C:bar.h:field:Q.x exact 1 file/symbol
+DEFINES file:bar.h -> C:bar.h:macro:BAR_H exact 1 file/symbol
+DEFINES file:bar.h -> C:bar.h:struct:Q exact 1 file/symbol
+DEFINES file:foo.h -> C:foo.h:field:P.x exact 1 file/symbol
+DEFINES file:foo.h -> C:foo.h:macro:FOO_H exact 1 file/symbol
+DEFINES file:foo.h -> C:foo.h:struct:P exact 1 file/symbol
+DEFINES file:k.hpp -> C++:k.hpp:class:K exact 1 file/symbol
+DEFINES file:k.hpp -> C++:k.hpp:method:K.m#sig:e90b1e5781514abb exact 1 file/symbol
+DEFINES file:only.c -> C:only.c:function:only exact 1 file/symbol
+records sha256 8d61b37df8e36d821b33f0557e119b322550af87eff12e6f3b1e0942fee222c5

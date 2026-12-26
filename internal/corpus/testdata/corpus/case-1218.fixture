@@ -1,0 +1,11 @@
+fixture-archive v1
+file "lib2/index.ts" 25
+export { q } from './z';
+
+file "lib2/z.ts" 34
+export function q() { return 1; }
+
+file "main.ts" 66
+import { q } from './lib2';
+export function run() { return q(); }
+

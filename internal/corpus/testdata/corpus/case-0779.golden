@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=2 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "Card.tsx" TypeScript
+file "Other.tsx" TypeScript
+external external:import:./Card.css import "./Card.css"
+symbol TypeScript:Card.tsx:function:Card 2-2 "function Card()"
+symbol TypeScript:Other.tsx:function:Other 3-3 "function Other()"
+CALLS TypeScript:Other.tsx:function:Other -> TypeScript:Card.tsx:function:Card import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:Card.tsx:function:Card -> TypeScript:Other.tsx:function:Other import_resolved 0.75 module/symbol
+DEFINES file:Card.tsx -> TypeScript:Card.tsx:function:Card exact 1 file/symbol
+DEFINES file:Other.tsx -> TypeScript:Other.tsx:function:Other exact 1 file/symbol
+IMPORTS file:Card.tsx -> external:import:./Card.css name_only 0.8 external/external
+IMPORTS file:Other.tsx -> external:import:./Card.css name_only 0.8 external/external
+IMPORTS file:Other.tsx -> file:Card.tsx import_resolved 0.95 module/file
+records sha256 d2e87f31017845a20fa92d57c7db3f7b0f4fe380118a0535aa68461020fc0a94

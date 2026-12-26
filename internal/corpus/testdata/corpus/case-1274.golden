@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages Lean=inventory-only Python=semantic
+file "a.py" Python
+file "t1.lean" Lean
+file "t2.lean" Lean
+file "t3.lean" Lean
+symbol Python:a.py:function:a 1-2 "def a()"
+symbol Lean:t1.lean:document:t1 1-2 "lean document t1"
+symbol Lean:t2.lean:document:t2 1-2 "lean document t2"
+symbol Lean:t3.lean:document:t3 1-2 "lean document t3"
+DEFINES file:a.py -> Python:a.py:function:a exact 1 file/symbol
+DEFINES file:t1.lean -> Lean:t1.lean:document:t1 exact 1 file/symbol
+DEFINES file:t2.lean -> Lean:t2.lean:document:t2 exact 1 file/symbol
+DEFINES file:t3.lean -> Lean:t3.lean:document:t3 exact 1 file/symbol
+records sha256 7edf133e0d3a2081c7cdc79a845ad8c73f9d0614224b0fb3d9e3857132948f1a

@@ -57,3 +57,39 @@ func TestBoundedRegularBlobsRejectsMalformedRecords(t *testing.T) {
 		}
 	}
 }
+
+func TestRegularBlobsAtListsOnlyRequestedRegularFiles(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	write(t, repo, "a.go", "package a\n")
+	write(t, repo, "dir/b.go", "package b\n")
+	write(t, repo, "dir/[x].go", "package x\n")
+	write(t, repo, "other.go", "package other\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "base")
+	tree := gitOutput(t, repo, "rev-parse", "HEAD^{tree}")
+
+	blobs, err := RegularBlobsAt(t.Context(), repo, tree, []string{"a.go", "dir/b.go", "dir/[x].go", "dir", "absent.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]RegularBlob{
+		"a.go":       {ID: gitOutput(t, repo, "rev-parse", "HEAD:a.go"), Size: 10},
+		"dir/b.go":   {ID: gitOutput(t, repo, "rev-parse", "HEAD:dir/b.go"), Size: 10},
+		"dir/[x].go": {ID: gitOutput(t, repo, "rev-parse", "HEAD:dir/[x].go"), Size: 10},
+	}
+	if !reflect.DeepEqual(blobs, want) {
+		t.Fatalf("RegularBlobsAt = %#v, want %#v (no directory, absent or unrequested path)", blobs, want)
+	}
+
+	// From a subdirectory, paths are relative to it.
+	blobs, err = RegularBlobsAt(t.Context(), repo+"/dir", tree, []string{"b.go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := blobs["b.go"].ID; got != want["dir/b.go"].ID || len(blobs) != 1 {
+		t.Fatalf("RegularBlobsAt from dir = %#v, want b.go only", blobs)
+	}
+}

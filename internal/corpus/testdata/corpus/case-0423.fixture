@@ -1,0 +1,32 @@
+fixture-archive v1
+file "Animal.h" 113
+#import <Foundation/Foundation.h>
+@interface Animal : NSObject
+- (void)speak;
+- (void)eat:(NSString *)food;
+@end
+
+file "Animal.m" 134
+#import "Animal.h"
+@implementation Animal
+- (void)speak {
+    NSLog(@"hi");
+}
+- (void)eat:(NSString *)food {
+    [self speak];
+}
+@end
+
+file "Zoo.m" 178
+#import "Animal.h"
+@interface Zoo : NSObject
+- (void)run;
+@end
+@implementation Zoo
+- (void)run {
+    Animal *a = [[Animal alloc] init];
+    [a speak];
+    [a eat:@"hay"];
+}
+@end
+

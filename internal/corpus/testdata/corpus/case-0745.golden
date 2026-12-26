@@ -1,0 +1,48 @@
+stats files=2 parsed=2 symbols=12 relations=30 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Engine.swift" Swift
+file "Use.swift" Swift
+external external:import:Foundation import "Foundation"
+symbol Swift:Engine.swift:class:Engine 1-3 "class Engine"
+symbol Swift:Engine.swift:method:Engine.play 2-2 "func play()" qualified "Engine.play" in Swift:Engine.swift:class:Engine
+symbol Swift:Engine.swift:class:Data 4-6 "class Data"
+symbol Swift:Engine.swift:method:Data.count 5-5 "func count() -> Int" qualified "Data.count" in Swift:Engine.swift:class:Data
+symbol Swift:Use.swift:struct:P 2-10 "struct P"
+symbol Swift:Use.swift:field:P.engine 3-3 "engine Engine" qualified "P.engine" in Swift:Use.swift:struct:P
+symbol Swift:Use.swift:field:P.payload 4-4 "payload Data" qualified "P.payload" in Swift:Use.swift:struct:P
+symbol Swift:Use.swift:method:P.go 5-5 "func go()" qualified "P.go" in Swift:Use.swift:struct:P
+symbol Swift:Use.swift:method:P.size 6-6 "func size() -> Int" qualified "P.size" in Swift:Use.swift:struct:P
+symbol Swift:Use.swift:method:P.viaParam 7-7 "func viaParam(e: Engine)" qualified "P.viaParam" in Swift:Use.swift:struct:P
+symbol Swift:Use.swift:method:P.viaLocal 8-8 "func viaLocal()" qualified "P.viaLocal" in Swift:Use.swift:struct:P
+symbol Swift:Use.swift:method:P.viaSelf 9-9 "func viaSelf()" qualified "P.viaSelf" in Swift:Use.swift:struct:P
+CALLS Swift:Use.swift:method:P.viaLocal -> Swift:Engine.swift:method:Engine.play type_inferred 0.85 module/symbol
+CALLS Swift:Use.swift:method:P.viaParam -> Swift:Engine.swift:method:Engine.play type_inferred 0.83 module/symbol
+CONSTRUCTS Swift:Use.swift:method:P.viaLocal -> Swift:Engine.swift:class:Engine import_resolved 0.86 module/symbol
+CONTAINS Swift:Engine.swift:class:Data -> Swift:Engine.swift:method:Data.count exact 1 file/symbol
+CONTAINS Swift:Engine.swift:class:Engine -> Swift:Engine.swift:method:Engine.play exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:P -> Swift:Use.swift:field:P.engine exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:P -> Swift:Use.swift:field:P.payload exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:P -> Swift:Use.swift:method:P.go exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:P -> Swift:Use.swift:method:P.size exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:P -> Swift:Use.swift:method:P.viaLocal exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:P -> Swift:Use.swift:method:P.viaParam exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:P -> Swift:Use.swift:method:P.viaSelf exact 1 file/symbol
+DEFINES file:Engine.swift -> Swift:Engine.swift:class:Data exact 1 file/symbol
+DEFINES file:Engine.swift -> Swift:Engine.swift:class:Engine exact 1 file/symbol
+DEFINES file:Engine.swift -> Swift:Engine.swift:method:Data.count exact 1 file/symbol
+DEFINES file:Engine.swift -> Swift:Engine.swift:method:Engine.play exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:field:P.engine exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:field:P.payload exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:method:P.go exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:method:P.size exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:method:P.viaLocal exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:method:P.viaParam exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:method:P.viaSelf exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:struct:P exact 1 file/symbol
+IMPORTS file:Use.swift -> external:import:Foundation name_only 0.8 external/external
+PARAM_TYPE Swift:Use.swift:method:P.viaParam -> Swift:Engine.swift:class:Engine import_resolved 0.85 module/symbol
+READS_FIELD Swift:Use.swift:method:P.viaSelf -> Swift:Use.swift:field:P.engine type_inferred 0.9 file/symbol
+USES_TYPE Swift:Use.swift:method:P.viaParam -> Swift:Engine.swift:class:Engine import_resolved 0.85 module/symbol
+USES_TYPE Swift:Use.swift:struct:P -> Swift:Engine.swift:class:Data import_resolved 0.85 module/symbol
+USES_TYPE Swift:Use.swift:struct:P -> Swift:Engine.swift:class:Engine import_resolved 0.85 module/symbol
+records sha256 a630e6914302f6a650d52e36bb98788d31e22c71b457d73a7385c8bcc109bac0

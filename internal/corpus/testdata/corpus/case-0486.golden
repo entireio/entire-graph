@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/app/main/A.java" Java
+file "src/app/util/B.java" Java
+symbol Java:src/app/main/A.java:class:A 3-3 "public class A"
+symbol Java:src/app/main/A.java:method:A.go 3-3 "void go()" qualified "A.go" in Java:src/app/main/A.java:class:A
+symbol Java:src/app/util/B.java:class:B 2-2 "public class B"
+symbol Java:src/app/util/B.java:method:B.run 2-2 "public void run()" qualified "B.run" in Java:src/app/util/B.java:class:B
+CALLS Java:src/app/main/A.java:method:A.go -> Java:src/app/util/B.java:method:B.run type_inferred 0.85 module/symbol
+CONSTRUCTS Java:src/app/main/A.java:method:A.go -> Java:src/app/util/B.java:class:B import_resolved 0.86 module/symbol
+CONTAINS Java:src/app/main/A.java:class:A -> Java:src/app/main/A.java:method:A.go exact 1 file/symbol
+CONTAINS Java:src/app/util/B.java:class:B -> Java:src/app/util/B.java:method:B.run exact 1 file/symbol
+DEFINES file:src/app/main/A.java -> Java:src/app/main/A.java:class:A exact 1 file/symbol
+DEFINES file:src/app/main/A.java -> Java:src/app/main/A.java:method:A.go exact 1 file/symbol
+DEFINES file:src/app/util/B.java -> Java:src/app/util/B.java:class:B exact 1 file/symbol
+DEFINES file:src/app/util/B.java -> Java:src/app/util/B.java:method:B.run exact 1 file/symbol
+IMPORTS file:src/app/main/A.java -> file:src/app/util/B.java import_resolved 0.9 module/file
+records sha256 61ab0ea9bf020d433244797005213dc2aaef02cca9b0289917fec7ff02561f73

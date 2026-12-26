@@ -1,0 +1,42 @@
+stats files=1 parsed=1 symbols=11 relations=27 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "info.ts" TypeScript
+symbol TypeScript:info.ts:class:ExportsInfo 1-12 "class ExportsInfo"
+symbol TypeScript:info.ts:method:ExportsInfo.leafPub 2-2 "leafPub()" qualified "ExportsInfo.leafPub" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo.leafPriv 3-3 "leafPriv()" qualified "ExportsInfo.leafPriv" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo.leafHash 4-4 "leafHash()" qualified "ExportsInfo.leafHash" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo.updateHash 5-5 "updateHash()" qualified "ExportsInfo.updateHash" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo._updateHash 6-6 "_updateHash()" qualified "ExportsInfo._updateHash" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo.close 7-7 "close()" qualified "ExportsInfo.close" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo.#close 8-8 "#close()" qualified "ExportsInfo.#close" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo.set 9-9 "set()" qualified "ExportsInfo.set" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo.$set 10-10 "$set()" qualified "ExportsInfo.$set" in TypeScript:info.ts:class:ExportsInfo
+symbol TypeScript:info.ts:method:ExportsInfo.run 11-11 "run()" qualified "ExportsInfo.run" in TypeScript:info.ts:class:ExportsInfo
+CALLS TypeScript:info.ts:method:ExportsInfo.#close -> TypeScript:info.ts:method:ExportsInfo.leafHash type_inferred 0.9 file/symbol
+CALLS TypeScript:info.ts:method:ExportsInfo._updateHash -> TypeScript:info.ts:method:ExportsInfo.leafPriv type_inferred 0.9 file/symbol
+CALLS TypeScript:info.ts:method:ExportsInfo.close -> TypeScript:info.ts:method:ExportsInfo.leafPub type_inferred 0.9 file/symbol
+CALLS TypeScript:info.ts:method:ExportsInfo.run -> TypeScript:info.ts:method:ExportsInfo._updateHash type_inferred 0.9 file/symbol
+CALLS TypeScript:info.ts:method:ExportsInfo.updateHash -> TypeScript:info.ts:method:ExportsInfo.leafPub type_inferred 0.9 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.#close exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.$set exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo._updateHash exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.close exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.leafHash exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.leafPriv exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.leafPub exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.run exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.set exact 1 file/symbol
+CONTAINS TypeScript:info.ts:class:ExportsInfo -> TypeScript:info.ts:method:ExportsInfo.updateHash exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:class:ExportsInfo exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.#close exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.$set exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo._updateHash exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.close exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.leafHash exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.leafPriv exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.leafPub exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.run exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.set exact 1 file/symbol
+DEFINES file:info.ts -> TypeScript:info.ts:method:ExportsInfo.updateHash exact 1 file/symbol
+SIMILAR_TO TypeScript:info.ts:method:ExportsInfo.close -> TypeScript:info.ts:method:ExportsInfo.updateHash pattern 0.88 workspace/symbol
+records sha256 53ba1bd870d5458e4c02f1e8015c7e678626cfa07415ee20b67654215e6cac93

@@ -18,6 +18,35 @@ fn qualify(node: Node) -> Option<Node> {
         && (node.ty() != b"ERROR" || (token.start() == node.start() && token.end() == node.end())))
     .then_some(token)
 }
+// PHP permits one trailing comma in a grouped use. The grammar can
+// report it as an ERROR containing just the comma, or insert a missing
+// clause after the separator. Only patch a real comma following a valid
+// member and immediately preceding the closing brace (apart from comments).
+fn php_group_comma(group: Node, src: &[u8]) -> Option<usize> {
+    let mut members = group
+        .all_children()
+        .into_iter()
+        .rev()
+        .filter(|n| n.ty() != b"comment");
+    let close = members.next()?;
+    if close.ty() != b"}" || unsafe { ts_node_is_missing(close) } {
+        return None;
+    }
+    let mut comma = members.next()?;
+    if comma.ty() == b"namespace_use_group_clause"
+        && comma.has_error()
+        && comma.start() == comma.end()
+    {
+        comma = members.next()?;
+    }
+    let prev = members.next()?;
+    (matches!(comma.ty(), b"," | b"ERROR")
+        && comma.text(src) == b","
+        && prev.ty() == b"namespace_use_group_clause"
+        && !prev.has_error())
+    .then_some(comma.start())
+}
+
 pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Language) -> Tree {
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !root.has_error() {
@@ -61,7 +90,7 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
             .filter(|t| !unsafe { ts_tree_root_node(t.0) }.has_error())
             .unwrap_or(tree);
     }
-    if !matches!(lang, Language::Python | Language::Sql) {
+    if !matches!(lang, Language::Python | Language::Sql | Language::Php) {
         return tree;
     }
     let mut pending = vec![(root, 0)];
@@ -70,7 +99,14 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
         if depth >= LIMIT || !node.has_error() {
             continue;
         }
-        if lang == Language::Python {
+        if lang == Language::Php {
+            if node.ty() == b"namespace_use_group" {
+                if let Some(at) = php_group_comma(node, src) {
+                    patches.push((node, at, b' '));
+                }
+                continue;
+            }
+        } else if lang == Language::Python {
             if node.ty() == b"ERROR"
                 && matches!(src.get(node.end()), Some(34 | 39))
                 && node.end() - node.start() <= 2
@@ -135,7 +171,14 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
         if parent.id.is_null() {
             return tree;
         }
-        if lang == Language::Sql {
+        if lang == Language::Php {
+            if id.end() != token.end()
+                || id.ty() != b"namespace_use_group"
+                || parent.ty() != b"namespace_use_declaration"
+            {
+                return tree;
+            }
+        } else if lang == Language::Sql {
             if id.end() != token.end()
                 || parent.ty() != b"relation"
                 || !parent.field(b"alias").is_some_and(|n| n.id == id.id)

@@ -1,0 +1,48 @@
+package sem
+
+import (
+	"crypto/sha256"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// TestCompareBundledDigest pins the release build's check: the bundled companion's bytes must hash
+// to the digest the build carries.
+func TestCompareBundledDigest(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "standalone-graph")
+	if err := os.WriteFile(path, []byte("companion"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("companion"))
+	if got, err := compareBundledDigest(path, sum[:]); err != nil || got != "matches" {
+		t.Fatalf("matching digest: %q, %v", got, err)
+	}
+	other := sha256.Sum256([]byte("another build"))
+	if got, err := compareBundledDigest(path, other[:]); err == nil || got != "differs" || !strings.Contains(err.Error(), "is not the build") {
+		t.Fatalf("different digest: %q, %v", got, err)
+	}
+	if _, err := compareBundledDigest(filepath.Join(t.TempDir(), "missing"), sum[:]); err == nil {
+		t.Fatal("a missing companion compared clean")
+	}
+}
+
+// TestProbeRustEngineAcceptsAnOverrideInAReleaseBuild: an explicit ENTIRE_GRAPH_RUST_BINARY runs
+// without a digest pin in a release build (pinnedCompanionDigest), so the probe does not hold it
+// to the bundled digest either.
+func TestProbeRustEngineAcceptsAnOverrideInAReleaseBuild(t *testing.T) {
+	binary := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
+	if binary == "" {
+		t.Skip("ENTIRE_GRAPH_RUST_BINARY is not set")
+	}
+	saved := releaseDigest
+	t.Cleanup(func() { releaseDigest = saved })
+	foreign := sha256.Sum256([]byte("not this companion"))
+	releaseDigest = foreign[:]
+	status, err := ProbeRustEngine(t.Context())
+	if err != nil || status.Bundled != "" || status.Protocol != rustProviderProtocol {
+		t.Fatalf("override in a release build: %+v, %v", status, err)
+	}
+}

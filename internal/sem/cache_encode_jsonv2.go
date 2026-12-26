@@ -21,8 +21,14 @@ import (
 // cacheEncodeStreams reports whether encodeCacheValue streams (true on jsonv2 toolchains).
 const cacheEncodeStreams = true
 
+// Stream the same representation as MarshalJSON directly into the encoder.
+// MarshalJSON uses the v1 HTML escaping defaults even in a non-escaping envelope.
+var cacheRelations = jsonv2.MarshalToFunc(func(e *jsontext.Encoder, r RelationRecord) error {
+	return jsonv2.MarshalEncode(e, r.withProvenance(), json.DefaultOptionsV1())
+})
+
 func encodeCacheValue(w io.Writer, value any) error {
-	if err := jsonv2.MarshalWrite(w, value, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false)); err != nil {
+	if err := jsonv2.MarshalWrite(w, value, json.DefaultOptionsV1(), jsontext.EscapeForHTML(false), jsonv2.WithMarshalers(cacheRelations)); err != nil {
 		return err
 	}
 	_, err := w.Write([]byte{'\n'})

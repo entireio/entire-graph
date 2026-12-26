@@ -1,0 +1,23 @@
+fixture-archive v1
+file "Cache.h" 189
+#import <Foundation/Foundation.h>
+@interface Cache : NSObject
++ (void)refresh;
+- (void)refresh;
+- (void)moveLayout:(int)a intoGroupType:(int)b;
+- (void)moveLayoutintoGroupType:(int)a;
+@end
+
+file "Cache.m" 339
+#import "Cache.h"
+void classHelper(void) {}
+void instHelper(void) {}
+@implementation Cache
+- (void)refresh { instHelper(); }
++ (void)refresh { classHelper(); }
+- (void)moveLayout:(int)a intoGroupType:(int)b {}
+- (void)moveLayoutintoGroupType:(int)a {}
+- (void)rec { [self rec]; }
+@end
+void user(Cache *c) { [Cache refresh]; [c refresh]; }
+

@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "empty/v.phtml" PHP
+file "ph/a.php" PHP
+file "ph/view.phtml" PHP
+symbol PHP:empty/v.phtml:function:phtmlFunc 1-1 "function phtmlFunc()"
+symbol PHP:ph/a.php:function:phpFunc 1-1 "function phpFunc()"
+symbol PHP:ph/view.phtml:function:phtmlFunc 1-1 "function phtmlFunc()"
+CALLS PHP:ph/a.php:function:phpFunc -> PHP:empty/v.phtml:function:phtmlFunc name_only 0.55 workspace/symbol
+CALLS PHP:ph/a.php:function:phpFunc -> PHP:ph/view.phtml:function:phtmlFunc name_only 0.55 workspace/symbol
+DATA_FLOWS PHP:empty/v.phtml:function:phtmlFunc -> PHP:ph/a.php:function:phpFunc name_only 0.55 workspace/symbol
+DATA_FLOWS PHP:ph/view.phtml:function:phtmlFunc -> PHP:ph/a.php:function:phpFunc name_only 0.55 workspace/symbol
+DEFINES file:empty/v.phtml -> PHP:empty/v.phtml:function:phtmlFunc exact 1 file/symbol
+DEFINES file:ph/a.php -> PHP:ph/a.php:function:phpFunc exact 1 file/symbol
+DEFINES file:ph/view.phtml -> PHP:ph/view.phtml:function:phtmlFunc exact 1 file/symbol
+SIMILAR_TO PHP:empty/v.phtml:function:phtmlFunc -> PHP:ph/view.phtml:function:phtmlFunc pattern 1 workspace/symbol
+records sha256 2893045901a4bb9b972e53d2ce7da01251cbbbf721f66e0715e8e40e55820a33

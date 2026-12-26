@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "c.ts" TypeScript
+symbol TypeScript:c.ts:function:crlfA 1-3 "function crlfA(): number"
+symbol TypeScript:c.ts:function:crlfB 4-6 "function crlfB(): number"
+CALLS TypeScript:c.ts:function:crlfB -> TypeScript:c.ts:function:crlfA exact 0.92 file/symbol
+DATA_FLOWS TypeScript:c.ts:function:crlfA -> TypeScript:c.ts:function:crlfB exact 0.75 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:function:crlfA exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:function:crlfB exact 1 file/symbol
+records sha256 1df682bf7f6eb64cb7e899705427adfb898925d9e130715fb95783884997ac44

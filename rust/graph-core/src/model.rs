@@ -17,7 +17,7 @@ pub struct CppMetadata {
     pub definition_name: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum VueDeclaration {
     Method {
         template: bool,
@@ -32,25 +32,19 @@ pub enum VueDeclaration {
     },
 }
 
-// Test-only helpers are excluded alongside tests, but a coverage path
-// should continue through a helper until it reaches an actual entry point.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum TestRole {
-    Entry,
-    Helper,
-}
-
 #[derive(Default, Debug, Clone, Serialize)]
 pub struct Entity {
-    #[serde(skip)]
-    pub test_role: Option<TestRole>,
     #[serde(skip)]
     pub vue: Option<Box<VueDeclaration>>,
     pub cpp: Option<Box<CppMetadata>>,
     pub kind: String,
     pub name: String,
     pub signature: String,
+    /// The signature as written when `signature` shows redacted values. The
+    /// ID digest of an overloaded name is taken over this one, so redaction
+    /// never re-keys a symbol.
+    #[serde(skip)]
+    pub id_signature: Option<Box<str>>,
     pub start_line: usize,
     pub end_line: usize,
     pub body_hash: String,
@@ -83,12 +77,85 @@ pub struct Diagnostic {
 }
 #[derive(Default, Debug)]
 pub struct Parsed {
+    pub legacy: Option<Box<crate::legacy::References>>,
+    pub call_exclusions: crate::syntax::call_sites::Exclusions,
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
+    pub powershell: Option<Box<crate::syntax::powershell::Script>>,
+    pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
     pub entities: Vec<Entity>,
     pub failures: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
 }
+// Only file-local syntax belongs here. These scans are demand-driven:
+// a new declaration elsewhere may require a previously unused scan.
+#[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct LocalFacts {
+    #[serde(with = "lazy_facts")]
+    pub values: std::sync::OnceLock<Vec<crate::syntax::go_values::Site>>,
+    #[serde(with = "lazy_facts")]
+    pub scopes: std::sync::OnceLock<Vec<crate::syntax::generics::Scope>>,
+}
+// A failed parse (including a timeout) must leave the cell uninitialized.
+// An empty successful scan, on the other hand, can be reused.
+pub(crate) fn file_facts<T>(
+    cell: &std::sync::OnceLock<Vec<T>>,
+    scan: impl FnOnce() -> Option<Vec<T>>,
+) -> &[T] {
+    if cell.get().is_none() {
+        if let Some(facts) = scan() {
+            let _ = cell.set(facts);
+        }
+    }
+    cell.get().map_or(&[], Vec::as_slice)
+}
+
+#[test]
+fn failed_scans_do_not_persist_as_empty_facts() {
+    let facts = LocalFacts::default();
+    assert!(file_facts(&facts.values, || None).is_empty());
+    assert!(file_facts(&facts.scopes, || Some(vec![])).is_empty());
+    let restored: LocalFacts =
+        serde_json::from_slice(&serde_json::to_vec(&facts).unwrap()).unwrap();
+    assert!(restored.values.get().is_none());
+    assert!(restored.scopes.get().unwrap().is_empty());
+}
+
+pub(crate) mod lazy_facts {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use std::sync::OnceLock;
+
+    pub fn serialize<T: Serialize, S: Serializer>(
+        cell: &OnceLock<T>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        cell.get().serialize(s)
+    }
+
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<OnceLock<T>, D::Error> {
+        Ok(Option::<T>::deserialize(d)?
+            .map(OnceLock::from)
+            .unwrap_or_default())
+    }
+}
 #[derive(Default, Debug, Serialize)]
 pub struct File {
+    #[serde(skip)]
+    pub(crate) declaration_frame: Vec<u8>,
+    // The dialect projection the relation scans read, computed once.
+    #[serde(skip)]
+    pub(crate) relation_text: std::sync::OnceLock<Option<String>>,
+    #[serde(skip)]
+    pub(crate) resolution_frame: Vec<u8>,
+    #[serde(skip)]
+    pub(crate) resolution: Option<Box<crate::incremental::Resolution>>,
+    #[serde(skip)]
+    pub(crate) facts: Option<Box<LocalFacts>>,
+    #[serde(skip)]
+    pub solidity: Option<Box<crate::syntax::solidity::Facts>>,
+    #[serde(skip)]
+    pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub record_type: &'static str,
     pub id: String,
     pub path: String,
@@ -98,7 +165,17 @@ pub struct File {
     #[serde(skip)]
     pub content: Vec<u8>,
     #[serde(skip)]
+    pub legacy: Option<Box<crate::legacy::References>>,
+    #[serde(skip)]
+    pub call_exclusions: crate::syntax::call_sites::Exclusions,
+    #[serde(skip)]
+    pub powershell: Option<Box<crate::syntax::powershell::Script>>,
+    #[serde(skip)]
     pub script_sources: Vec<String>,
+    #[serde(skip)]
+    pub svelte_module: Option<std::ops::Range<usize>>,
+    #[serde(skip)]
+    pub template_tags: Vec<(usize, usize, String)>,
     #[serde(skip)]
     pub vue_template: Vec<u8>,
     #[serde(skip)]
@@ -107,6 +184,8 @@ pub struct File {
     pub vue_setup: Option<std::ops::Range<usize>>,
     #[serde(skip)]
     pub skip: bool,
+    #[serde(skip)]
+    pub cached: bool,
     #[serde(skip)]
     pub symbols: Vec<Symbol>,
     #[serde(skip)]
@@ -119,6 +198,8 @@ pub struct Inventory {
     pub scope_timeout: Option<(u64, String)>,
     pub full: bool,
     pub manifests: std::collections::BTreeMap<String, Vec<u8>>,
+    /// Committed symlinks the host resolved to a listed file: link -> target.
+    pub aliases: std::collections::BTreeMap<String, String>,
     pub root: String,
     pub key: String,
     pub commit: String,
@@ -184,8 +265,6 @@ impl std::fmt::Display for SharedText {
 #[derive(Default, Debug, Clone, serde::Deserialize)]
 #[serde(default)]
 pub struct Symbol {
-    #[serde(skip)]
-    pub test_role: Option<TestRole>,
     #[serde(skip)]
     pub vue: Option<Box<VueDeclaration>>,
     pub name_line: usize,
@@ -260,11 +339,13 @@ impl Serialize for Symbol {
         row.end()
     }
 }
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Relation {
     // One-based ordinal on private provider frames only.
     #[serde(skip_serializing_if = "zero")]
     pub flow_file: usize,
+    #[serde(skip_deserializing)]
     pub record_type: &'static str,
     pub from_id: String,
     pub to_id: String,
@@ -296,7 +377,8 @@ fn zero(n: &usize) -> bool {
     *n == 0
 }
 
-#[derive(Default, Debug, Clone, Serialize)]
+#[derive(Default, Debug, Clone, Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Evidence {
     pub kind: String,
     #[serde(skip_serializing_if = "String::is_empty")]

@@ -1,0 +1,23 @@
+fixture-archive v1
+file ".hypothesis/.gitignore" 2
+*
+
+file "main.py" 26
+def mainf():
+    return 1
+
+file "src/a.py" 23
+def af():
+    return 1
+
+file "sub/.graphignore" 5
+gen/
+
+file "sub/gen/g.py" 25
+def geng():
+    return 1
+
+file "sub/x.py" 25
+def subx():
+    return 1
+

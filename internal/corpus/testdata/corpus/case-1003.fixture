@@ -1,0 +1,41 @@
+fixture-archive v1
+file "Dup.swift" 55
+class Dup {
+    static func go() -> Int { return 1 }
+}
+
+file "Inner.swift" 57
+class Inner {
+    static func go() -> Int { return 1 }
+}
+
+file "a.py" 75
+def use():
+    return Inner.go()
+
+def use2():
+    return SwiftArray.make()
+
+file "b.swift" 47
+func useIt() -> Int {
+    return PyOnly.go()
+}
+
+file "dup.py" 60
+class Dup:
+    @staticmethod
+    def go():
+        return 1
+
+file "pyonly.py" 63
+class PyOnly:
+    @staticmethod
+    def go():
+        return 1
+
+file "usedup.py" 57
+from dup import Dup
+
+def call_dup():
+    return Dup.go()
+

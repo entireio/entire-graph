@@ -1,0 +1,23 @@
+fixture-archive v1
+file "ns.js" 347
+export const MN = {};
+MN.runNode = (g, n) => { return MN.helper(g) + n; };
+MN.helper = function (g) { return g; };
+MN.arrow2 = async (x) => x;
+export function Foo() {}
+Foo.prototype.bar = function () { return this.baz(); };
+Foo.prototype.baz = function () { return 1; };
+export function control() { return 1; }
+export const plainArrow = (a) => a;
+
+file "use.js" 185
+import { MN, Foo, control, plainArrow } from "./ns.js";
+export function caller() {
+  MN.runNode(1, 2);
+  MN.helper(3);
+  control();
+  plainArrow(1);
+  const f = new Foo();
+  f.bar();
+}
+

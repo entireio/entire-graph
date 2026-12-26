@@ -1,0 +1,29 @@
+fixture-archive v1
+file "a.sh" 184
+#!/bin/bash
+here=$(dirname "$0")
+./plain.sh
+out=$(./b.sh)
+echo "$("$here/c.sh" x)"
+f() {
+  local v=$(./b.sh)
+  export OUT=$(./c.sh)
+}
+while read -r l; do echo "$l"; done < <(./gen.sh)
+
+file "b.sh" 20
+#!/bin/bash
+echo hi
+
+file "c.sh" 19
+#!/bin/bash
+echo c
+
+file "gen.sh" 19
+#!/bin/bash
+echo g
+
+file "plain.sh" 19
+#!/bin/bash
+echo p
+

@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "app.ts" TypeScript
+file "real.ts" TypeScript
+external external:import:./generated/api import "./generated/api"
+symbol TypeScript:app.ts:function:go 3-3 "function go()"
+symbol TypeScript:real.ts:function:real 1-1 "function real()"
+DEFINES file:app.ts -> TypeScript:app.ts:function:go exact 1 file/symbol
+DEFINES file:real.ts -> TypeScript:real.ts:function:real exact 1 file/symbol
+IMPORTS file:app.ts -> external:import:./generated/api name_only 0.8 external/external
+IMPORTS file:app.ts -> file:real.ts import_resolved 0.95 module/file
+records sha256 02d683be8c964aca36a4509d70b03e44c1587ffa519acfb5afa9e8853cb8836e

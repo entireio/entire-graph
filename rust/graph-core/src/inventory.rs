@@ -3,6 +3,7 @@
 pub(crate) mod history;
 mod languages;
 mod platform;
+mod shared;
 mod vendor;
 
 use crate::model::{Diagnostic, File, Inventory};
@@ -18,6 +19,23 @@ const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
+        }
+        // As in gitutil, let Git share an existing console for Ctrl-C.
+        // A windowless console also counts. A short buffer returns the
+        // required count, so one slot suffices to test for attachment.
+        let mut pid = 0;
+        // SAFETY: pid provides one writable DWORD for the duration of the call.
+        if unsafe { GetConsoleProcessList(&mut pid, 1) } == 0 {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+    }
     for (name, _) in std::env::vars_os() {
         if name
             .to_string_lossy()
@@ -130,7 +148,7 @@ struct Contents {
 }
 
 // Over-limit objects still contribute their file size and digest. Only their
-// first KiB is retained for shebang detection, never the entire blob.
+// first KiB is retained for language detection, never the entire blob.
 fn read_blob(r: &mut impl BufRead, oid: &str) -> io::Result<Contents> {
     let mut hdr = String::new();
     r.read_line(&mut hdr)?;
@@ -239,6 +257,7 @@ fn shebang(src: &[u8]) -> Option<&'static str> {
         "perl" => Some("Perl"),
         "ruby" => Some("Ruby"),
         "node" | "nodejs" => Some("JavaScript"),
+        "rscript" => Some("R"),
         _ => None,
     }
 }
@@ -271,14 +290,32 @@ fn failure(path: &str, code: &str, detail: String) -> Diagnostic {
 }
 
 // V and Verilog share .v and both can start with "module name". Look for
-// paired HDL declarations outside comments and literals before changing V.
-fn verilog_source(data: &[u8]) -> bool {
+// HDL headers and paired declarations outside comments and literals.
+pub(crate) fn verilog_source(data: &[u8]) -> bool {
     enum State {
         Search,
         Name,
         Header,
+        Import,
+        Package,
+        Colon,
+        Standalone,
+        PossibleVFunction(usize),
         Body,
     }
+
+    // Only plain "module name;" can introduce declarations in either
+    // language. Track V declaration shapes without looking through comments,
+    // strings or macro bodies for a matching delimiter.
+    enum VDecl {
+        Hdl,
+        Start,
+        Name(u8),
+        Delimiter(u8),
+        Generics(u8),
+        Found,
+    }
+    let mut v_decl = VDecl::Hdl;
 
     // Advance through each byte once. A quote inside an escaped run can
     // never restart a second scan of the remainder of that run.
@@ -324,10 +361,18 @@ fn verilog_source(data: &[u8]) -> bool {
 
         // A leading directive or in-module macro is a single token, not
         // the start of a quoted span ending at a later `endif.
-        let hdl = in_define || matches!(state, State::Body);
+        let hdl = in_define
+            || (!matches!(v_decl, VDecl::Found)
+                && matches!(
+                    state,
+                    State::Body | State::Standalone | State::PossibleVFunction(_)
+                ));
         if byte == b'`' && (line_start || hdl) && data.get(i).is_some_and(ident) {
             while data.get(i).is_some_and(ident) {
                 i += 1;
+            }
+            if !in_define && matches!(&data[start + 1..i], b"timescale" | b"include") {
+                return true;
             }
             // Macro bodies can contain nested macros and apostrophes,
             // but declarations there are not part of the source yet.
@@ -335,6 +380,7 @@ fn verilog_source(data: &[u8]) -> bool {
             line_start = false;
             continue;
         }
+        let declaration_start = can_end || (line_start && !matches!(v_decl, VDecl::Hdl));
         line_start = false;
         // Apostrophes in HDL denote numbers such as 1'b0 and 'hff.
         // Quoted V text is skipped before it can start a declaration.
@@ -384,15 +430,31 @@ fn verilog_source(data: &[u8]) -> bool {
         }
         match state {
             State::Search => {
+                v_decl = if token == b"module" {
+                    VDecl::Start
+                } else {
+                    VDecl::Hdl
+                };
                 terminator = match token {
-                    b"module" => b"endmodule",
+                    b"module" | b"macromodule" => b"endmodule",
+                    b"package" => b"endpackage",
+                    b"function" => b"endfunction",
+                    b"task" => b"endtask",
+                    b"class" => b"endclass",
+                    b"interface" => b"endinterface",
+                    b"fn" => return false,
                     b"primitive" => b"endprimitive",
                     _ => continue,
                 };
-                state = State::Name;
+                state = if matches!(terminator, b"endmodule" | b"endprimitive") {
+                    State::Name
+                } else {
+                    State::Standalone
+                };
             }
             State::Name => {
                 if matches!(token, b"automatic" | b"static") {
+                    v_decl = VDecl::Hdl;
                     continue;
                 }
                 state = if byte.is_ascii_alphabetic() || matches!(byte, b'_' | b'\\') {
@@ -404,14 +466,76 @@ fn verilog_source(data: &[u8]) -> bool {
             State::Header => {
                 // V follows the module name with declarations like
                 // "fn endmodule()". HDL requires a header delimiter.
-                state = if matches!(token, b";" | b"(" | b"#") {
+                state = if token == b"import" {
+                    State::Import
+                } else if matches!(token, b";" | b"(" | b"#") {
                     State::Body
                 } else {
                     State::Search
                 };
                 can_end = token == b";";
+                if !can_end {
+                    v_decl = VDecl::Hdl;
+                }
             }
+            // SystemVerilog permits package imports before a module's
+            // port list. V imports have no double colon.
+            State::Import => state = State::Package,
+            State::Package if token == b":" => state = State::Colon,
+            State::Colon if token == b":" => return true,
+            State::Package | State::Colon => state = State::Search,
+            State::Standalone => {
+                if token == terminator {
+                    return true;
+                }
+            }
+            // After "module name;" both a V function and an HDL
+            // instantiation can start with "fn name(...)". Braces in
+            // port expressions are concatenations, not a function body.
+            State::PossibleVFunction(depth) => match token {
+                b"(" => state = State::PossibleVFunction(depth + 1),
+                b")" => state = State::PossibleVFunction(depth.saturating_sub(1)),
+                b"{" if depth == 0 => return false,
+                b";" | b"=" if depth == 0 => {
+                    state = State::Body;
+                    can_end = token == b";";
+                }
+                _ => {}
+            },
             State::Body => {
+                if declaration_start && token == b"pub" {
+                    can_end = true;
+                    continue;
+                }
+                if declaration_start && token == b"fn" {
+                    state = State::PossibleVFunction(0);
+                    continue;
+                }
+                // V types have capitalized names. Requiring a name and the
+                // right delimiter excludes HDL forms such as "struct packed
+                // {...}", "enum logic {...}", and "const int N = ...".
+                v_decl = match v_decl {
+                    VDecl::Hdl | VDecl::Found => v_decl,
+                    VDecl::Name(end)
+                        if byte.is_ascii_uppercase()
+                            || (end == b'=' && byte.is_ascii_lowercase()) =>
+                    {
+                        VDecl::Delimiter(end)
+                    }
+                    VDecl::Delimiter(end) if byte == end => VDecl::Found,
+                    VDecl::Delimiter(end) if byte == b'[' => VDecl::Generics(end),
+                    VDecl::Generics(end) if byte == b']' => VDecl::Delimiter(end),
+                    VDecl::Generics(_) if ident(&byte) || byte == b',' => v_decl,
+                    _ if declaration_start => match token {
+                        b"struct" | b"union" | b"interface" | b"enum" => VDecl::Name(b'{'),
+                        b"type" | b"const" => VDecl::Name(b'='),
+                        _ => VDecl::Start,
+                    },
+                    _ => VDecl::Start,
+                };
+                if matches!(token, b"endmodule" | b"endprimitive") && token != terminator {
+                    return false;
+                }
                 if can_end && token == terminator && !data[i..].trim_ascii_start().starts_with(b"(")
                 {
                     return true;
@@ -430,10 +554,27 @@ fn verilog_source(data: &[u8]) -> bool {
             }
         }
     }
-    false
+    // Keep unterminated modules for HDL diagnostics unless an ambiguous
+    // header was followed by a V declaration. A paired terminator wins above.
+    matches!(state, State::Body) && !matches!(v_decl, VDecl::Found)
 }
 
-pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
+// The language a shared extension's content selects, if not the extension's own.
+pub(crate) fn shared_extension_language(
+    path: &str,
+    language: &str,
+    data: &[u8],
+) -> Option<&'static str> {
+    shared::classify(path, language, data)
+}
+
+pub(crate) fn classify_content<'a>(path: &str, language: &'a str, data: &[u8]) -> &'a str {
+    if let Some(other) = shared::classify(path, language, data) {
+        return other;
+    }
+    if language == "Puppet" && crate::pascal::is_source(data) {
+        return "Pascal";
+    }
     if language == "V" && verilog_source(data) {
         return "Verilog";
     }
@@ -457,41 +598,57 @@ pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
 }
 
 // Both Go import indexes and the module symbol use the same path and
-// one-based declaration line. In a directive block the path is on its own line.
+// one-based declaration line, including the path inside a directive block.
 pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
-    let mut block = false;
-    for (i, line) in std::str::from_utf8(content).ok()?.lines().enumerate() {
-        let mut fields = line.split("//").next()?.split_whitespace();
-        let Some(first) = fields.next() else {
-            continue;
-        };
-        let token = if block {
-            first
-        } else if first == "module" {
-            let next = fields.next()?;
-            if next == "(" {
-                block = true;
-                continue;
-            }
-            next
+    let mut lines = std::str::from_utf8(content)
+        .ok()?
+        .lines()
+        .enumerate()
+        .map(|(i, line)| (i + 1, line.split("//").next().unwrap().trim()))
+        .filter(|(_, text)| !text.is_empty());
+    let (mut line, declaration) = lines.find_map(|(i, text)| {
+        text.strip_prefix("module")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+            .map(|rest| (i, rest.trim()))
+    })?;
+    let path = if let Some(rest) = declaration.strip_prefix('(') {
+        let (i, value) = if rest.trim().is_empty() {
+            lines.next()?
         } else {
-            continue;
+            (line, rest.trim())
         };
-        let name = token.trim_matches(['"', '`']);
-        return (!matches!(name, "" | "(" | ")")).then_some((i + 1, name));
-    }
-    None
+        line = i;
+        if let Some(value) = value.strip_suffix(')') {
+            value.trim()
+        } else if lines.next()?.1 == ")" {
+            value
+        } else {
+            return None;
+        }
+    } else {
+        declaration
+    };
+    let name = path.trim_matches(['"', '\x60']);
+    (!name.is_empty() && !name.contains(char::is_whitespace) && !name.contains(['(', ')']))
+        .then_some((line, name))
 }
 
 fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
         size,
-        digest,
+        mut digest,
     } = blob;
-    let Some(language) = languages::for_path(path).or_else(|| shebang(&data)) else {
+    // A UTF-16 or UTF-32 script routes by its decoded first line.
+    let Some(language) = languages::for_path(path)
+        .or_else(|| shebang(&data))
+        .or_else(|| {
+            crate::encoding::decode_prefix(&data[..data.len().min(4096)])
+                .and_then(|text| shebang(&text))
+        })
+    else {
         if let Some((_, ext)) = path.rsplit_once('.') {
-            if matches!(ext.to_ascii_lowercase().as_str(), "f90" | "for" | "fsharp") {
+            if matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp") {
                 inv.failures.push(failure(
                     path,
                     "E_UNSUPPORTED_LANGUAGE",
@@ -509,10 +666,33 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
+    let mut failures = Vec::new();
+    if size <= LIMIT {
+        match crate::encoding::decode(&data) {
+            Ok(None) => {}
+            Ok(Some(text)) => {
+                // The file record names the bytes on disk, not their decoding.
+                digest.get_or_insert_with(|| format!("{:x}", Sha256::digest(&data)));
+                data = text;
+            }
+            Err(problem) if problem.marked => {
+                failures.push(crate::encoding::diagnostic(path, problem))
+            }
+            Err(problem) => inv
+                .warnings
+                .push(crate::encoding::diagnostic(path, problem)),
+        }
+    }
+    if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
+        return;
+    }
+    if crate::fallback::scripts::unclassified_input(path, language, &data, size) {
+        return;
+    }
     if size <= LIMIT && language == "Apex" && crate::syntax::apex::unrelated_class(path, &data) {
         return;
     }
-    let language = classify_content(language, &data);
+    let language = classify_content(path, language, &data);
     if language == "Go Module" && size <= LIMIT {
         // Full Go import resolution reads the manifests independently of symbols.
         inv.manifests.insert(path.to_owned(), data.clone());
@@ -520,11 +700,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
     }
-    let mut failures = Vec::new();
     if size > LIMIT {
         data.clear();
         failures.push(failure(path,"E_FILE_TOO_LARGE",format!("file is {size} bytes, above max parser input {LIMIT} bytes; content was never held in memory")));
-    } else if minified(&data) {
+    } else if failures.is_empty() && minified(&data) {
         failures.push(failure(
             path,
             "E_MINIFIED",
@@ -690,6 +869,30 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
     Ok(inv)
 }
 
+// Classifies in-memory files exactly as load does, without a repository.
+#[cfg(test)]
+pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
+    let mut inv = Inventory {
+        full: true,
+        key: "fixture".into(),
+        ..Default::default()
+    };
+    let mut files = files.to_vec();
+    files.sort();
+    for (path, code) in files {
+        include(
+            &mut inv,
+            &path,
+            Contents {
+                data: code.as_bytes().to_vec(),
+                size: code.len(),
+                digest: None,
+            },
+        );
+    }
+    inv
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -808,6 +1011,31 @@ mod tests {
     }
 
     #[test]
+    fn oversized_includes_require_pascal_evidence_in_the_prefix() {
+        let mut inv = Inventory::default();
+        for (path, prefix) in [
+            ("table.inc", "#define TABLE"),
+            ("index.INC", "<?php function foo() {}"),
+            ("extra.Inc", "procedure Extra;"),
+        ] {
+            include(
+                &mut inv,
+                path,
+                Contents {
+                    data: prefix.as_bytes().to_vec(),
+                    size: LIMIT + 1,
+                    digest: Some("digest".into()),
+                },
+            );
+        }
+        assert_eq!(inv.files.len(), 1);
+        let file = &inv.files[0];
+        assert_eq!(file.path, "extra.Inc");
+        assert!(file.skip && file.content.is_empty());
+        assert_eq!(file.failures[0].code, "E_FILE_TOO_LARGE");
+    }
+
+    #[test]
     fn go_module_is_both_a_symbol_and_import_context() {
         let mut inv = Inventory::default();
         let data =
@@ -824,12 +1052,20 @@ mod tests {
         );
         assert_eq!(inv.manifests[path], data);
         assert!(languages::for_path("other.mod").is_none());
+        // Rake files are Ruby, so their task blocks are read (trail #3480).
+        for path in ["Rakefile", "lib/tasks/ops.rake", "Rakefile.rb"] {
+            assert_eq!(languages::for_path(path), Some("Ruby"), "{path}");
+        }
         let file = &inv.files[0];
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
-        assert_eq!(symbols.len(), 1);
+        // The module, then its one required dependency.
+        assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].kind, "module");
         assert_eq!(symbols[0].name, "example.org/~user/a.b");
         assert_eq!(symbols[0].start_line, 2);
+        assert_eq!(symbols[1].kind, "dependency");
+        assert_eq!(symbols[1].name, "example.org/dep");
+        assert_eq!(symbols[1].start_line, 3);
     }
 
     #[test]
@@ -841,6 +1077,12 @@ mod tests {
         assert_eq!(parsed.entities[0].name, "example.org/a.b");
         assert_eq!(parsed.entities[0].start_line, 4);
         assert_eq!(go_module(b"module (\n)"), None);
+        assert_eq!(go_module(b"module (\nfirst\nsecond\n)"), None);
+        assert_eq!(go_module(b"module (\nexample.org/missing"), None);
+        assert_eq!(
+            go_module(b"module (example.org/lib)"),
+            Some((1, "example.org/lib"))
+        );
         assert_eq!(
             go_module(b"module\texample.org/test // comment"),
             Some((1, "example.org/test"))
@@ -848,6 +1090,10 @@ mod tests {
     }
 
     fn fixture(path: &str, code: &str) -> Inventory {
+        fixture_bytes(path, code.as_bytes())
+    }
+
+    fn fixture_bytes(path: &str, code: &[u8]) -> Inventory {
         let mut inv = Inventory {
             full: true,
             key: "fixture".into(),
@@ -857,13 +1103,114 @@ mod tests {
             &mut inv,
             path,
             Contents {
-                data: code.as_bytes().to_vec(),
+                data: code.to_vec(),
                 size: code.len(),
                 digest: None,
             },
         );
         crate::populate(&mut inv);
         inv
+    }
+
+    #[test]
+    fn nested_declarations_do_not_call_constructors() {
+        for (path, expected, source) in [
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  TYPE = Invoice\n  def render()\n  end\nend"),
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  def Invoice.render()\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n    def initialize(amount)\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.render", "module Billing\n  module Invoice\n    def render()\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n  end\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.py", "Invoice.__init__", "class Billing:\n    class Invoice:\n        def __init__(self):\n            pass\n"),
+            ("billing.cr", "billing", "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.ex", "Invoice.new", "defmodule Billing do\n  defmodule Invoice do\n    def new(), do: %{}\n  end\nend"),
+        ] {
+            let mut inv = fixture(path, source);
+            let file = &inv.files[0];
+            assert!(file.failures.is_empty(), "{path}: {:?}", file.failures);
+            // Crystal has inventory coverage only. Verify the document reaches
+            // resolution without claiming it has a parsed constructor.
+            let kind = if path == "billing.cr" {
+                assert_eq!(file.language, "Crystal");
+                "document"
+            } else {
+                "method"
+            };
+            assert!(file.symbols.iter().any(|s| s.kind == kind && s.qualified_name == expected), "{path}: {expected}");
+            for full in [false, true] {
+                inv.full = full;
+                crate::edges::resolve(&inv, &mut |row| {
+                    assert!(!matches!(row.kind.as_str(), "CALLS" | "CONSTRUCTS"), "{path} full={full}: {} {} -> {}\n{source}", row.kind, row.from_id, row.to_id);
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn other_encodings_yield_the_symbols_of_their_utf8_twin() {
+        let text = "class Grüße:\n    def größe(self):\n        return 1\n";
+        let names = |inv: &Inventory| -> Vec<String> {
+            inv.files[0]
+                .symbols
+                .iter()
+                .map(|s| format!("{} {}", s.qualified_name.as_str(), s.signature))
+                .collect()
+        };
+        let twin = fixture("twin.py", text);
+        assert_eq!(
+            names(&twin),
+            ["Grüße class Grüße", "Grüße.größe def größe(self)"]
+        );
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        let latin: Vec<u8> = text
+            .chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap())
+            .collect();
+        for data in [utf16, latin] {
+            let inv = fixture_bytes("twin.py", &data);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert_eq!(names(&inv), names(&twin));
+            // The file record still describes the bytes on disk.
+            assert_eq!(inv.files[0].bytes, data.len());
+            assert_eq!(inv.files[0].blob, format!("{:x}", Sha256::digest(&data)));
+        }
+        // Unmarked text in another encoding (a byte Windows-1252 leaves
+        // unassigned; Shift-JIS punctuation 、。 is 81 41 81 42) is parsed as
+        // it is, as before decoding, so its ASCII identifiers survive.
+        for data in [
+            b"def plain():\n    return '\x81'\n".as_slice(),
+            b"# \x81\x41\x81\x42\ndef plain():\n    return 1\n",
+        ] {
+            let inv = fixture_bytes("other.py", data);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert!(!inv.files[0].skip);
+            assert_eq!(names(&inv), ["plain def plain()"]);
+            assert_eq!(inv.warnings.len(), 1, "{:?}", inv.warnings);
+            assert_eq!(inv.warnings[0].code, "W_UNDECODED_SOURCE");
+            assert_eq!(inv.warnings[0].file_path, "other.py");
+        }
+        // An extensionless UTF-16 script routes by its decoded shebang.
+        let script: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(
+                "#!/usr/bin/env python3\ndef tool():\n    return 1\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect();
+        let inv = fixture_bytes("bin/tool", &script);
+        assert_eq!(inv.files.len(), 1);
+        assert_eq!(inv.files[0].language, "Python");
+        assert_eq!(names(&inv), ["tool def tool()"]);
+        // A byte-order mark that misdescribes the file: nothing to parse.
+        let inv = fixture_bytes("bad.py", b"\xff\xfed\x00e\x00f");
+        assert!(inv.files[0].symbols.is_empty() && inv.files[0].skip);
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_UNSUPPORTED_ENCODING");
+        assert_eq!(inv.failures[0].file_path, "bad.py");
     }
 
     #[test]
@@ -923,7 +1270,12 @@ mod tests {
 
     #[test]
     fn dialect_recovery_keeps_symbols_and_reports_failure() {
+        // Valid Luau is read through its projection onto Lua.
         let inv = fixture("lib.luau", "function keep() end\nlocal x: number = 42\n");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        // Invalid source keeps its recovered symbols and its failure.
+        let inv = fixture("lib.luau", "function keep() end\nlocal x: = 42\n");
         assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
         assert!(inv
             .failures
@@ -963,6 +1315,155 @@ mod tests {
             input.extend_from_slice(b"\nmodule real_chip; endmodule");
             assert!(verilog_source(&input));
         }
+    }
+
+    #[test]
+    fn verilog_ambiguous_module_preserves_v_declarations() {
+        for source in [
+            "module main;\nstruct User { name string }",
+            "module main;\npub struct /* comment */ Box[T] { value T }",
+            "module main;\nimport os\npub interface Reader { read() string }",
+            "module main;\n@[flag]\npub enum Color { red green }",
+            "module main; union Value { i int }",
+            "module main;\ntype UserId = int",
+            "module main;\npub const answer = 42",
+            "module main;\nconst text = '; endmodule'",
+            "module main;\nimport os\nfn main() { println(os.args) }",
+        ] {
+            let inv = fixture("example.v", source);
+            assert_eq!(inv.files[0].language, "V", "{source}");
+            assert!(inv.failures.is_empty(), "{source}: {:?}", inv.failures);
+            assert_eq!(inv.files[0].symbols[0].kind, "document", "{source}");
+        }
+
+        for source in [
+            "module chip;",
+            "module chip;\nwire w; // struct User { name string }",
+            r#"module chip; initial $display("struct User { name string }");"#,
+            "module chip; struct packed {logic a;} bus;",
+            "module chip; enum logic [1:0] {IDLE, RUN} state;",
+            "module chip; const int WIDTH = 4;",
+            "module chip; interface Link;",
+            "module chip; struct Child({a, b});",
+            "module chip; import types::*;",
+            "module chip;\n`define BODY struct User { name string }\n",
+        ] {
+            let inv = fixture("chip.v", source);
+            assert_eq!(inv.files[0].language, "Verilog", "{source}");
+            assert!(
+                inv.failures.iter().any(|f| f.code == "E_PARSE_ERROR"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn listed_extensions_filenames_and_shebangs_map_to_their_language() {
+        for (path, source, language) in [
+            (
+                "Jenkinsfile",
+                "pipeline {\n  agent any\n  stages {\n    stage('Build') {\n      steps { sh 'make' }\n    }\n  }\n}\n",
+                "Groovy",
+            ),
+            ("ci/deploy.jenkinsfile", "node {\n  stage('Deploy') { echo 'go' }\n}\n", "Groovy"),
+            ("Code.gs", "function onOpen() {\n  SpreadsheetApp.getUi();\n}\n", "JavaScript"),
+            ("shader.gs", "#version 330\nvoid main() {}\n", "GLSL"),
+            (
+                "rtl/counter.vhd",
+                "library ieee;\nentity counter is\n  port (clk : in bit);\nend counter;\n",
+                "VHDL",
+            ),
+            ("Main.lhs", "Prose.\n\n> module Main where\n> main = putStrLn \"hi\"\n", "Literate Haskell"),
+            ("db/billing.pks", "CREATE OR REPLACE PACKAGE billing AS\n  PROCEDURE charge;\nEND billing;\n/\n", "PLSQL"),
+            ("db/billing.pkb", "CREATE OR REPLACE PACKAGE BODY billing AS\nEND billing;\n/\n", "PLSQL"),
+            ("recipes/demo_1.0.bb", "SUMMARY = \"demo\"\nLICENSE = \"MIT\"\n", "BitBake"),
+            ("bb/tasks.bb", "(ns tasks)\n(defn run [] (println 1))\n", "Clojure"),
+            ("report.qmd", "---\ntitle: Report\n---\n\n# Intro\n\nText.\n", "Markdown"),
+            ("views/page.phtml", "<?php\nfunction render($x) { return $x; }\n?>\n<div><?= render(1) ?></div>\n", "PHP"),
+            ("bin/analyze", "#!/usr/bin/env Rscript\nsquare <- function(x) x * x\n", "R"),
+            ("bin/report", "#!/usr/local/bin/Rscript --vanilla\nprint(1)\n", "R"),
+        ] {
+            let inv = fixture(path, source);
+            assert_eq!(inv.files.len(), 1, "{path}");
+            assert_eq!(inv.files[0].language, language, "{path}");
+            assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+        }
+        // Controls: extensions main already read keep their language.
+        for (path, source, language) in [
+            ("a.js", "function f() {}\n", "JavaScript"),
+            ("a.hs", "module A where\nf = 1\n", "Haskell"),
+            ("a.php", "<?php function f() {}\n", "PHP"),
+            ("a.sql", "SELECT 1;\n", "SQL"),
+            ("a.vhdl", "entity e is\nend e;\n", "VHDL"),
+            ("a.mdx", "# T\n", "Markdown"),
+            ("build.groovy", "def f() { 1 }\n", "Groovy"),
+            ("bin/tool", "#!/usr/bin/env python3\nprint(1)\n", "Python"),
+        ] {
+            assert_eq!(fixture(path, source).files[0].language, language, "{path}");
+        }
+        // Names that only contain a listed word are not matched.
+        for path in [
+            "Jenkinsfile.txt.bak",
+            "notes.jenkins",
+            "a.lhs.orig",
+            "bin/r-like",
+        ] {
+            assert!(fixture(path, "R\n").files.is_empty(), "{path}");
+        }
+        // A Virtual Hard Disk image shares the .vhd extension.
+        let mut image = b"conectix".to_vec();
+        image.extend([0u8; 64]);
+        let mut inv = Inventory {
+            full: true,
+            key: "fixture".into(),
+            ..Default::default()
+        };
+        include(
+            &mut inv,
+            "disk.vhd",
+            Contents {
+                size: image.len(),
+                data: image,
+                digest: None,
+            },
+        );
+        assert!(
+            inv.files.is_empty(),
+            "{:?}",
+            inv.files.iter().map(|f| &f.language).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn shared_m_and_fs_extensions_follow_content() {
+        for (path, source, language) in [
+            (
+                "foo.m",
+                "function y = foo(x)\n  y = bar(x);\nend\nfunction y = bar(x)\n  y = x + 1;\nend\n",
+                "MATLAB",
+            ),
+            (
+                "shader.fs",
+                "#version 330 core\nout vec4 FragColor;\nvoid main() {\n  FragColor = vec4(1.0);\n}\n",
+                "GLSL",
+            ),
+            ("forth.fs", ": square ( n -- n ) dup * ;\n", "Forth"),
+        ] {
+            let inv = fixture(path, source);
+            assert_eq!(inv.files[0].language, language, "{path}");
+            assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+            assert_eq!(inv.files[0].symbols[0].kind, "document", "{path}");
+        }
+        // Controls keep the extension's parsed language.
+        let inv = fixture(
+            "ctrl.m",
+            "#import <Foundation/Foundation.h>\n@implementation Foo\n- (int)bar { return 1; }\n@end\n",
+        );
+        assert_eq!(inv.files[0].language, "Objective-C");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name.ends_with("bar")));
+        let inv = fixture("a.fs", "module M\nlet f x = x + 1\n");
+        assert_eq!(inv.files[0].language, "F#");
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     }
 
     #[test]
@@ -1034,6 +1535,17 @@ fn main() { println(`hello \` endmodule`) }"#,
             ),
             ("ident.v", "module main\nfn endmodule() {}", "V"),
             ("func.v", "module main;\nfn endmodule() {}", "V"),
+            ("simple-fn.v", "module main;\nfn main() { println('; endmodule') }", "V"),
+            ("public-fn.v", "module main;\npub fn run[T](x T) T { return x }", "V"),
+            ("method.v", "module main;\nfn (r Reader) read() string { return 'ok' }", "V"),
+            ("fn-child.v", "module Board; fn child(); endmodule module fn; endmodule", "Verilog"),
+            ("fn-ports.v", "module Board; fn /* gap */ #(.N(1)) child(.x({a,b})), peer(); endmodule", "Verilog"),
+            ("fn-concat.v", "module Board; fn child({a, b}); endmodule", "Verilog"),
+            ("enum.v", "module chip; enum State {Idle, Run} current; endmodule", "Verilog"),
+            ("fn-broken.v", "module Board; fn child();", "Verilog"),
+            ("identifier.v", "module main\nconst endtask = 1", "V"),
+            ("reserved.v", "module chip; wire fn; endmodule", "Verilog"),
+            ("broken.v", "module chip(input logic clk);", "Verilog"),
             ("variable.v", "module main\nconst endmodule = 1", "V"),
             ("literal.v", "module main\nfn f(){ println(`module fake; endmodule`) }", "V"),
             ("string.v", "module main\nfn f(){ println('primitive fake; endprimitive') }", "V"),
@@ -1086,6 +1598,37 @@ fn main() { println(`hello \` endmodule`) }"#,
             "x.docker/config.json",
         ] {
             assert!(!credential(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn oversized_shared_extensions_require_script_prefixes() {
+        let mut inv = Inventory::default();
+        for (path, prefix) in [
+            ("kernel.cl", "__kernel void add() {}"),
+            ("other.resource", "<resources/>"),
+            ("code.cl", "; comment\n(defun f () nil)"),
+            ("suite.resource", "*** Keywords ***\n"),
+            ("license.cl", ";;; license continues beyond the prefix"),
+            ("license.resource", "# license continues beyond the prefix"),
+        ] {
+            include(
+                &mut inv,
+                path,
+                Contents {
+                    data: prefix.as_bytes().to_vec(),
+                    size: LIMIT + 1,
+                    digest: Some("abc".into()),
+                },
+            );
+        }
+        assert_eq!(inv.files.len(), 4);
+        assert_eq!(inv.files[2].path, "license.cl");
+        assert_eq!(inv.files[3].path, "license.resource");
+        assert_eq!(inv.files[0].path, "code.cl");
+        assert_eq!(inv.files[1].path, "suite.resource");
+        for f in inv.files {
+            assert_eq!(f.failures[0].code, "E_FILE_TOO_LARGE");
         }
     }
 }

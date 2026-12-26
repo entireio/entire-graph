@@ -1,0 +1,13 @@
+fixture-archive v1
+file "app.py" 65
+from nettacker import logger
+
+def run():
+    return logger.log()
+
+file "nettacker/__init__.py" 0
+
+file "nettacker/logger.py" 24
+def log():
+    return 1
+

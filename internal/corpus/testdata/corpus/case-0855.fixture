@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Twins.java" 248
+package p;
+public class Twins {
+    public void bar() { _bar(); }
+    private void _bar() { leafUnder(); }
+    public int getId() { return getID(); }
+    public int getID() { leafCase(); return 1; }
+    void leafUnder() {}
+    void leafCase() {}
+}
+
+file "User.java" 115
+package p;
+public class User {
+    public void a(Twins t) { t.bar(); }
+    public void b(Twins t) { t.getID(); }
+}
+

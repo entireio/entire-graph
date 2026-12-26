@@ -1,0 +1,21 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/a.py" 65
+from . import b
+from .c import thing
+def fa():
+    return b.fb()
+
+file "pkg/b.py" 58
+from pkg import a
+def fb():
+    import pkg.c
+    return 1
+
+file "pkg/c.py" 83
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from pkg import a
+thing = 1
+

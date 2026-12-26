@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "café.py" Python
+file "main.py" Python
+external external:import:café.brew import "café.brew"
+symbol Python:café.py:function:brew 1-2 "def brew()"
+symbol Python:main.py:function:go 2-3 "def go()"
+CALLS Python:main.py:function:go -> Python:café.py:function:brew import_resolved 0.86 module/symbol
+DATA_FLOWS Python:café.py:function:brew -> Python:main.py:function:go import_resolved 0.75 module/symbol
+DEFINES file:café.py -> Python:café.py:function:brew exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+IMPORTS file:main.py -> external:import:café.brew name_only 0.8 external/external
+IMPORTS file:main.py -> file:café.py import_resolved 0.88 module/file
+records sha256 a7218c11b72089a7648d0130d1a27c38e0ed05ddcca55520c4680b6b81176cc6

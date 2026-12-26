@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.sol" 236
+pragma solidity ^0.8.0;
+function halve(uint x) pure returns (uint) { return x / 2; }
+function quarter(uint x) pure returns (uint) { return halve(halve(x)); }
+contract C { function f() public pure returns (uint) { return quarter(8); } }
+

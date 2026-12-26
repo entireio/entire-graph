@@ -31,7 +31,14 @@ pub(super) fn retry_new_expression(src: &[u8]) -> Option<Tree> {
 pub(super) fn check(src: &[u8], recovered: &Declarations) -> Option<Vec<String>> {
     let tree = retry_new_expression(src)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    let checked = visit(root, src, Language::Go as u32, LIMIT, &AtomicU32::new(0));
+    let checked = visit(
+        root,
+        src,
+        Language::Go as u32,
+        false,
+        LIMIT,
+        &AtomicU32::new(0),
+    );
     if checked.exceeded {
         return None;
     }

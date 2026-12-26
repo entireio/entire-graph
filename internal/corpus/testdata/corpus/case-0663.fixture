@@ -1,0 +1,27 @@
+fixture-archive v1
+file "bench/lib/gpu-discover.sh" 30
+discover_gpu() {
+  echo gpu
+}
+
+file "bench/lib/plain.sh" 24
+plain_fn() {
+  echo p
+}
+
+file "bench/run.sh" 194
+#!/usr/bin/env bash
+BENCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${BENCH_DIR}/lib/gpu-discover.sh"
+source ./lib/plain.sh
+main() {
+  discover_gpu
+  plain_fn
+  unsourced_fn
+}
+
+file "other/un.sh" 28
+unsourced_fn() {
+  echo u
+}
+

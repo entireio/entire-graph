@@ -1,0 +1,12 @@
+fixture-archive v1
+file "home/.gitignore" 5
+lib/
+
+file "home/proj/app.py" 24
+def app():
+    return 1
+
+file "home/proj/lib/util.py" 25
+def util():
+    return 1
+

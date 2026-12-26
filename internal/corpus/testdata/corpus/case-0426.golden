@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Models.swift" Swift
+external external:type:String type "String"
+symbol Swift:Models.swift:struct:Person 1-6 "struct Person"
+symbol Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a 2-4 "enum CodingKeys: String" in Swift:Models.swift:struct:Person
+symbol Swift:Models.swift:field:CodingKeys.fullName 3-3 "fullName" qualified "CodingKeys.fullName" in Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a
+symbol Swift:Models.swift:method:Person.key 5-5 "func key() -> CodingKeys" qualified "Person.key" in Swift:Models.swift:struct:Person
+symbol Swift:Models.swift:struct:Place 7-12 "struct Place"
+symbol Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a#2 8-10 "enum CodingKeys: String" in Swift:Models.swift:struct:Place
+symbol Swift:Models.swift:field:CodingKeys.city 9-9 "city" qualified "CodingKeys.city" in Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a#2
+symbol Swift:Models.swift:method:Place.key 11-11 "func key() -> CodingKeys" qualified "Place.key" in Swift:Models.swift:struct:Place
+CONTAINS Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a#2 -> Swift:Models.swift:field:CodingKeys.city exact 1 file/symbol
+CONTAINS Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a -> Swift:Models.swift:field:CodingKeys.fullName exact 1 file/symbol
+CONTAINS Swift:Models.swift:struct:Person -> Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a exact 1 file/symbol
+CONTAINS Swift:Models.swift:struct:Person -> Swift:Models.swift:method:Person.key exact 1 file/symbol
+CONTAINS Swift:Models.swift:struct:Place -> Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a#2 exact 1 file/symbol
+CONTAINS Swift:Models.swift:struct:Place -> Swift:Models.swift:method:Place.key exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a#2 exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:field:CodingKeys.city exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:field:CodingKeys.fullName exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:method:Person.key exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:method:Place.key exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:struct:Person exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:struct:Place exact 1 file/symbol
+IMPLEMENTS Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a#2 -> external:type:String name_only 0.8 external/external
+IMPLEMENTS Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a -> external:type:String name_only 0.8 external/external
+USES_TYPE Swift:Models.swift:method:Person.key -> Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a import_resolved 0.85 module/symbol
+USES_TYPE Swift:Models.swift:method:Place.key -> Swift:Models.swift:enum:CodingKeys#sig:bd1384b08e3d337a#2 import_resolved 0.85 module/symbol
+records sha256 5c8eaf3cb7b3ddfdeab8f36053d7d161fbec0c1e5cc29200a06e49a423742f2c

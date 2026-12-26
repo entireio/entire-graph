@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages JSON=inventory-only Python=semantic
+file "array/.claude/settings.local.json" JSON
+file "array/a.py" Python
+file "malformed/.claude/settings.local.json" JSON
+file "malformed/a.py" Python
+external external:config:json/hooks config "json/hooks"
+symbol Python:array/a.py:function:f 1-1 "def f()"
+symbol JSON:malformed/.claude/settings.local.json:section:hooks 2-2 "json key hooks"
+symbol Python:malformed/a.py:function:f 1-1 "def f()"
+CONFIGURES JSON:malformed/.claude/settings.local.json:section:hooks -> external:config:json/hooks pattern 0.65 external/config
+DEFINES file:array/a.py -> Python:array/a.py:function:f exact 1 file/symbol
+DEFINES file:malformed/.claude/settings.local.json -> JSON:malformed/.claude/settings.local.json:section:hooks exact 1 file/symbol
+DEFINES file:malformed/a.py -> Python:malformed/a.py:function:f exact 1 file/symbol
+records sha256 5dec476415ebdbe7fe421fdd588e4dad6f6c012d957c8fc4c471b2245a617e5e

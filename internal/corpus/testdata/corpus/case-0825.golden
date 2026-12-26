@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "lib.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:lib.ts:function:bar 1-1 "function bar()"
+symbol TypeScript:lib.ts:function:plain 2-2 "function plain()"
+symbol TypeScript:use.ts:function:useAlias 2-4 "function useAlias()"
+symbol TypeScript:use.ts:function:arrow 5-7 "arrow = () =>"
+symbol TypeScript:use.ts:function:ctl 8-10 "function ctl()"
+CALLS TypeScript:use.ts:function:arrow -> TypeScript:lib.ts:function:bar import_resolved 0.86 module/symbol
+CALLS TypeScript:use.ts:function:ctl -> TypeScript:lib.ts:function:plain import_resolved 0.86 module/symbol
+CALLS TypeScript:use.ts:function:useAlias -> TypeScript:lib.ts:function:bar import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:lib.ts:function:bar -> TypeScript:use.ts:function:arrow import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:lib.ts:function:bar -> TypeScript:use.ts:function:useAlias import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:lib.ts:function:plain -> TypeScript:use.ts:function:ctl import_resolved 0.75 module/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:function:bar exact 1 file/symbol
+DEFINES file:lib.ts -> TypeScript:lib.ts:function:plain exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:arrow exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:ctl exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:useAlias exact 1 file/symbol
+IMPORTS file:use.ts -> file:lib.ts import_resolved 0.95 module/file
+records sha256 04949adb32bd76f4828bf15730c6da8fe78688c439acc465a8025447d17d259b

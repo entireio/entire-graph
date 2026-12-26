@@ -1,0 +1,6 @@
+fixture-archive v1
+file "a.zig" 92
+const std = @import("std");
+fn print() void {}
+fn run() void { std.debug.print("x", .{}); }
+

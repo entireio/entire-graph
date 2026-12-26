@@ -3,6 +3,12 @@ use crate::model::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
+
+/// The identity revision the standalone stream header reports. It must equal
+/// IdentityRevision in internal/sem/provider.go;
+/// TestRustStreamIdentityRevisionMatchesProvider checks both.
+pub(crate) const IDENTITY_REVISION: &str = "60";
+
 pub struct Stream<W> {
     out: W,
     buf: Vec<u8>,
@@ -62,6 +68,7 @@ impl<W: Write> Stream<W> {
             partial_failures: &'a [Diagnostic],
             stats: Stats,
             completeness: Completeness<'a>,
+            totals_in_summary: bool,
         }
         #[derive(Serialize)]
         struct Limits {
@@ -72,7 +79,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "23",
+            identity_revision: IDENTITY_REVISION,
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -186,6 +193,7 @@ impl<W: Write> Stream<W> {
             partial_failures: &[],
             stats: Stats::default(),
             completeness: Completeness::default(),
+            totals_in_summary: true,
         })
     }
     pub fn externals(
@@ -313,7 +321,10 @@ impl<W: Write> Stream<W> {
                 continue;
             }
             let s = sources.entry(&d.file_path).or_insert((lang, false, false));
-            if matches!(d.code.as_str(), "E_MINIFIED" | "E_FILE_TOO_LARGE") {
+            if matches!(
+                d.code.as_str(),
+                "E_MINIFIED" | "E_FILE_TOO_LARGE" | crate::yaml::TEMPLATE_CODE
+            ) {
                 s.2 = true
             } else {
                 s.1 = true
@@ -421,10 +432,15 @@ fn tier(l: &str) -> &'static str {
             | "TypeScript"
             | "C"
             | "C++"
+            | "Verilog"
+            | "SystemVerilog"
             | "YAML"
+            | "COBOL"
+            | "Fortran"
             | "Markdown"
             | "Rust"
             | "Python"
+            | "PowerShell"
             | "Protocol Buffers"
             | "Bash"
             | "Perl"
@@ -433,8 +449,15 @@ fn tier(l: &str) -> &'static str {
             | "Java"
             | "Ruby"
             | "SQL"
+            | "Solidity"
             | "Zsh"
             | "C#"
+            | "Visual Basic .NET"
+            | "MSBuild Project"
+            | "XAML"
+            | "Razor"
+            | "Blade"
+            | "Liquid"
             | "CUE"
             | "Clojure"
             | "ClojureScript"
@@ -448,11 +471,19 @@ fn tier(l: &str) -> &'static str {
             | "Julia"
             | "Kotlin"
             | "OCaml"
+            | "Pascal"
             | "PHP"
             | "R"
             | "Scala"
             | "Swift"
+            | "Svelte"
+            | "Astro"
+            | "Vue"
             | "Zig"
+            | "Common Lisp"
+            | "DreamMaker"
+            | "Robot Framework"
+            | "GDScript"
     ) {
         "semantic"
     } else {

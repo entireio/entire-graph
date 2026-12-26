@@ -1,0 +1,14 @@
+fixture-archive v1
+file "P.h" 173
+#import <Foundation/Foundation.h>
+@protocol Base
+- (void)a;
+@end
+@protocol Derived <Base>
+- (void)b;
+@end
+@interface Foo : NSObject <Derived>
+@end
+@interface Bar : Foo
+@end
+

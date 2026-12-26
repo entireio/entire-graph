@@ -1,0 +1,7 @@
+fixture-archive v1
+file "s.sql" 239
+CREATE TABLE items (v INT);
+CREATE FUNCTION median() RETURNS INT AS $$
+  SELECT AVG(v) FROM (SELECT v FROM items ORDER BY v LIMIT 2 - MOD((SELECT COUNT(*) FROM items), 2) OFFSET (SELECT (COUNT(*) - 1) / 2 FROM items)) q2;
+$$ LANGUAGE sql;
+

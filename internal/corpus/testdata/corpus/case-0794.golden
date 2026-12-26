@@ -1,0 +1,42 @@
+stats files=4 parsed=4 symbols=10 relations=25 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "base.ts" TypeScript
+file "child.ts" TypeScript
+file "jb.js" JavaScript
+file "jc.js" JavaScript
+symbol TypeScript:base.ts:class:Base 1-1 "class Base"
+symbol TypeScript:base.ts:method:Base.ping 1-1 "ping(): number" qualified "Base.ping" in TypeScript:base.ts:class:Base
+symbol TypeScript:child.ts:class:Child 2-6 "class Child extends Base"
+symbol TypeScript:child.ts:method:Child.run 3-3 "run(): number" qualified "Child.run" in TypeScript:child.ts:class:Child
+symbol TypeScript:child.ts:method:Child.own 4-4 "own(): number" qualified "Child.own" in TypeScript:child.ts:class:Child
+symbol TypeScript:child.ts:method:Child.ctl 5-5 "ctl(): number" qualified "Child.ctl" in TypeScript:child.ts:class:Child
+symbol JavaScript:jb.js:class:JB 1-1 "class JB"
+symbol JavaScript:jb.js:method:JB.pong 1-1 "pong()" qualified "JB.pong" in JavaScript:jb.js:class:JB
+symbol JavaScript:jc.js:class:JC 2-2 "class JC extends JB"
+symbol JavaScript:jc.js:method:JC.run 2-2 "run()" qualified "JC.run" in JavaScript:jc.js:class:JC
+CALLS JavaScript:jc.js:method:JC.run -> JavaScript:jb.js:method:JB.pong type_inferred 0.82 module/symbol
+CALLS TypeScript:child.ts:method:Child.ctl -> TypeScript:child.ts:method:Child.own type_inferred 0.9 file/symbol
+CALLS TypeScript:child.ts:method:Child.run -> TypeScript:base.ts:method:Base.ping type_inferred 0.82 module/symbol
+CONTAINS JavaScript:jb.js:class:JB -> JavaScript:jb.js:method:JB.pong exact 1 file/symbol
+CONTAINS JavaScript:jc.js:class:JC -> JavaScript:jc.js:method:JC.run exact 1 file/symbol
+CONTAINS TypeScript:base.ts:class:Base -> TypeScript:base.ts:method:Base.ping exact 1 file/symbol
+CONTAINS TypeScript:child.ts:class:Child -> TypeScript:child.ts:method:Child.ctl exact 1 file/symbol
+CONTAINS TypeScript:child.ts:class:Child -> TypeScript:child.ts:method:Child.own exact 1 file/symbol
+CONTAINS TypeScript:child.ts:class:Child -> TypeScript:child.ts:method:Child.run exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Base exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:method:Base.ping exact 1 file/symbol
+DEFINES file:child.ts -> TypeScript:child.ts:class:Child exact 1 file/symbol
+DEFINES file:child.ts -> TypeScript:child.ts:method:Child.ctl exact 1 file/symbol
+DEFINES file:child.ts -> TypeScript:child.ts:method:Child.own exact 1 file/symbol
+DEFINES file:child.ts -> TypeScript:child.ts:method:Child.run exact 1 file/symbol
+DEFINES file:jb.js -> JavaScript:jb.js:class:JB exact 1 file/symbol
+DEFINES file:jb.js -> JavaScript:jb.js:method:JB.pong exact 1 file/symbol
+DEFINES file:jc.js -> JavaScript:jc.js:class:JC exact 1 file/symbol
+DEFINES file:jc.js -> JavaScript:jc.js:method:JC.run exact 1 file/symbol
+EXTENDS JavaScript:jc.js:class:JC -> JavaScript:jb.js:class:JB name_only 0.85 module/symbol
+EXTENDS TypeScript:child.ts:class:Child -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+IMPORTS file:child.ts -> file:base.ts import_resolved 0.95 module/file
+IMPORTS file:jc.js -> file:jb.js import_resolved 0.95 module/file
+INHERITS JavaScript:jc.js:class:JC -> JavaScript:jb.js:class:JB name_only 0.85 module/symbol
+INHERITS TypeScript:child.ts:class:Child -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+records sha256 e9e000c4e3da6f65fa091645c08cfb5105fe35f96088803c4b96b7bed33cd340

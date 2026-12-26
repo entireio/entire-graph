@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:verify_sig 1-2 "def verify_sig(tok)"
+symbol Python:a.py:function:legacy_check 4-5 "def legacy_check(t)"
+symbol Python:a.py:function:new_check 7-8 "def new_check(t)"
+CALLS Python:a.py:function:verify_sig -> Python:a.py:function:legacy_check exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:legacy_check -> Python:a.py:function:verify_sig exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:verify_sig -> Python:a.py:function:legacy_check exact 0.7 file/symbol
+DEFINES file:a.py -> Python:a.py:function:legacy_check exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:new_check exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:verify_sig exact 1 file/symbol
+records sha256 15a9a720156113aaf1b77a22d58b1345f61297754ff8162a32ae962244236c84

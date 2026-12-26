@@ -1,0 +1,29 @@
+fixture-archive v1
+file "sample.dart" 382
+typedef IntMapper = int Function(int);
+
+abstract class Animal {
+  void speak();
+}
+
+mixin Walker {
+  void walk() {}
+}
+
+class Dog extends Animal with Walker implements Comparable<Dog> {
+  Dog();
+  factory Dog.named(String n) => Dog();
+
+  @override
+  void speak() {
+    walk();
+  }
+
+  @override
+  int compareTo(Dog other) => 0;
+}
+
+extension DogExt on Dog {
+  void bark() => speak();
+}
+

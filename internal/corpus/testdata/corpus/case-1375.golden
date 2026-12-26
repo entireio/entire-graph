@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=3 relations=9 partial_failures=1 completeness=unsafe
+languages Python=semantic
+failure E_PARSE_ERROR "u.py"  "tree-sitter syntax error nodes present: missing ) at line 6 column 9 near \"def bad(:\"; error ERROR at line 7 column 5 near \"return target(\\n\\ndef after():\\n    return target()\"; error ERROR at line 9 column 1 near \"def after():\\n    return\""
+file "t.py" Python
+file "u.py" Python
+external external:import:t.target import "t.target"
+symbol Python:t.py:function:target 1-2 "def target()"
+symbol Python:u.py:function:ok 3-4 "def ok()"
+symbol Python:u.py:function:bad 6-10 "def bad(: return target( def after(): return target()"
+CALLS Python:u.py:function:bad -> Python:t.py:function:target import_resolved 0.86 module/symbol
+CALLS Python:u.py:function:ok -> Python:t.py:function:target import_resolved 0.86 module/symbol
+DATA_FLOWS Python:t.py:function:target -> Python:u.py:function:bad import_resolved 0.75 module/symbol
+DATA_FLOWS Python:t.py:function:target -> Python:u.py:function:ok import_resolved 0.75 module/symbol
+DEFINES file:t.py -> Python:t.py:function:target exact 1 file/symbol
+DEFINES file:u.py -> Python:u.py:function:bad exact 1 file/symbol
+DEFINES file:u.py -> Python:u.py:function:ok exact 1 file/symbol
+IMPORTS file:u.py -> external:import:t.target name_only 0.8 external/external
+IMPORTS file:u.py -> file:t.py import_resolved 0.88 module/file
+records sha256 4e391df50931018f9a932af37a1f11b3627a7273b34fd42c282c165552a4fb1d

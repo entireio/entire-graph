@@ -1,0 +1,123 @@
+stats files=6 parsed=6 symbols=33 relations=80 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Calls.cs" C#
+file "EditorData.cs" C#
+file "GameData.cs" C#
+file "Multi.cs" C#
+file "Sword.cs" C#
+file "Tool.cs" C#
+external external:import:B import "B"
+symbol C#:Calls.cs:class:Service 4-7 "public class Service"
+symbol C#:Calls.cs:method:Service.Get 6-6 "public WeaponData Get()" qualified "Service.Get" in C#:Calls.cs:class:Service
+symbol C#:Calls.cs:class:Runner 8-16 "public class Runner"
+symbol C#:Calls.cs:field:Runner._svc 10-10 "_svc Service" qualified "Runner._svc" in C#:Calls.cs:class:Runner
+symbol C#:Calls.cs:field:Runner.Prop 11-11 "Prop Service" qualified "Runner.Prop" in C#:Calls.cs:class:Runner
+symbol C#:Calls.cs:method:Runner.ByLocal 12-12 "public int ByLocal()" qualified "Runner.ByLocal" in C#:Calls.cs:class:Runner
+symbol C#:Calls.cs:method:Runner.ByParam 13-13 "public int ByParam(WeaponData w)" qualified "Runner.ByParam" in C#:Calls.cs:class:Runner
+symbol C#:Calls.cs:method:Runner.ByField 14-14 "public int ByField()" qualified "Runner.ByField" in C#:Calls.cs:class:Runner
+symbol C#:Calls.cs:method:Runner.ByProp 15-15 "public int ByProp()" qualified "Runner.ByProp" in C#:Calls.cs:class:Runner
+symbol C#:EditorData.cs:class:WeaponData 3-3 "public class WeaponData"
+symbol C#:EditorData.cs:method:WeaponData.Damage 3-3 "public int Damage()" qualified "WeaponData.Damage" in C#:EditorData.cs:class:WeaponData
+symbol C#:GameData.cs:class:WeaponData 3-3 "public class WeaponData"
+symbol C#:GameData.cs:method:WeaponData.Damage 3-3 "public int Damage()" qualified "WeaponData.Damage" in C#:GameData.cs:class:WeaponData
+symbol C#:GameData.cs:enum:Rarity 4-4 "public enum Rarity"
+symbol C#:GameData.cs:field:Rarity.Common 4-4 "Common" qualified "Rarity.Common" in C#:GameData.cs:enum:Rarity
+symbol C#:GameData.cs:field:Rarity.Rare 4-4 "Rare" qualified "Rarity.Rare" in C#:GameData.cs:enum:Rarity
+symbol C#:GameData.cs:struct:Vec 5-5 "public struct Vec"
+symbol C#:GameData.cs:field:Vec.X 5-5 "X int" qualified "Vec.X" in C#:GameData.cs:struct:Vec
+symbol C#:GameData.cs:class:Loot 6-6 "public record Loot(int Gold)"
+symbol C#:GameData.cs:class:Box 7-7 "public class Box<T>"
+symbol C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87 1-1 "public class T"
+symbol C#:Multi.cs:method:T.Fa 1-1 "public int Fa()" qualified "T.Fa" in C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87
+symbol C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87#2 2-2 "public class T"
+symbol C#:Multi.cs:method:T.Fb 2-2 "public int Fb()" qualified "T.Fb" in C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87#2
+symbol C#:Multi.cs:class:UsesB 6-6 "public class UsesB : T"
+symbol C#:Sword.cs:class:Sword 4-10 "public class Sword : WeaponData"
+symbol C#:Sword.cs:field:Sword.Rarity 6-6 "Rarity Rarity" qualified "Sword.Rarity" in C#:Sword.cs:class:Sword
+symbol C#:Sword.cs:field:Sword.Pos 7-7 "Pos Vec" qualified "Sword.Pos" in C#:Sword.cs:class:Sword
+symbol C#:Sword.cs:field:Sword.Drop 8-8 "Drop Loot" qualified "Sword.Drop" in C#:Sword.cs:class:Sword
+symbol C#:Sword.cs:method:Sword.Hit 9-9 "public int Hit()" qualified "Sword.Hit" in C#:Sword.cs:class:Sword
+symbol C#:Tool.cs:class:Inspector 4-8 "public class Inspector : W"
+symbol C#:Tool.cs:field:Inspector.Crate 6-6 "Crate Game.Data.Box<int>" qualified "Inspector.Crate" in C#:Tool.cs:class:Inspector
+symbol C#:Tool.cs:field:Inspector.R 7-7 "R Game.Data.Rarity" qualified "Inspector.R" in C#:Tool.cs:class:Inspector
+CALLS C#:Calls.cs:method:Runner.ByField -> C#:Calls.cs:method:Service.Get type_inferred 0.8 file/symbol
+CALLS C#:Calls.cs:method:Runner.ByLocal -> C#:Calls.cs:method:Service.Get type_inferred 0.85 file/symbol
+CALLS C#:Calls.cs:method:Runner.ByParam -> C#:GameData.cs:method:WeaponData.Damage type_inferred 0.83 module/symbol
+CALLS C#:Calls.cs:method:Runner.ByProp -> C#:Calls.cs:method:Service.Get type_inferred 0.8 file/symbol
+CONSTRUCTS C#:Calls.cs:method:Runner.ByLocal -> C#:Calls.cs:class:Service import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Calls.cs:method:Service.Get -> C#:GameData.cs:class:WeaponData import_resolved 0.86 module/symbol
+CONTAINS C#:Calls.cs:class:Runner -> C#:Calls.cs:field:Runner.Prop exact 1 file/symbol
+CONTAINS C#:Calls.cs:class:Runner -> C#:Calls.cs:field:Runner._svc exact 1 file/symbol
+CONTAINS C#:Calls.cs:class:Runner -> C#:Calls.cs:method:Runner.ByField exact 1 file/symbol
+CONTAINS C#:Calls.cs:class:Runner -> C#:Calls.cs:method:Runner.ByLocal exact 1 file/symbol
+CONTAINS C#:Calls.cs:class:Runner -> C#:Calls.cs:method:Runner.ByParam exact 1 file/symbol
+CONTAINS C#:Calls.cs:class:Runner -> C#:Calls.cs:method:Runner.ByProp exact 1 file/symbol
+CONTAINS C#:Calls.cs:class:Service -> C#:Calls.cs:method:Service.Get exact 1 file/symbol
+CONTAINS C#:EditorData.cs:class:WeaponData -> C#:EditorData.cs:method:WeaponData.Damage exact 1 file/symbol
+CONTAINS C#:GameData.cs:class:WeaponData -> C#:GameData.cs:method:WeaponData.Damage exact 1 file/symbol
+CONTAINS C#:GameData.cs:enum:Rarity -> C#:GameData.cs:field:Rarity.Common exact 1 file/symbol
+CONTAINS C#:GameData.cs:enum:Rarity -> C#:GameData.cs:field:Rarity.Rare exact 1 file/symbol
+CONTAINS C#:GameData.cs:struct:Vec -> C#:GameData.cs:field:Vec.X exact 1 file/symbol
+CONTAINS C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87#2 -> C#:Multi.cs:method:T.Fb exact 1 file/symbol
+CONTAINS C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87 -> C#:Multi.cs:method:T.Fa exact 1 file/symbol
+CONTAINS C#:Sword.cs:class:Sword -> C#:Sword.cs:field:Sword.Drop exact 1 file/symbol
+CONTAINS C#:Sword.cs:class:Sword -> C#:Sword.cs:field:Sword.Pos exact 1 file/symbol
+CONTAINS C#:Sword.cs:class:Sword -> C#:Sword.cs:field:Sword.Rarity exact 1 file/symbol
+CONTAINS C#:Sword.cs:class:Sword -> C#:Sword.cs:method:Sword.Hit exact 1 file/symbol
+CONTAINS C#:Tool.cs:class:Inspector -> C#:Tool.cs:field:Inspector.Crate exact 1 file/symbol
+CONTAINS C#:Tool.cs:class:Inspector -> C#:Tool.cs:field:Inspector.R exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:class:Runner exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:class:Service exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:field:Runner.Prop exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:field:Runner._svc exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:method:Runner.ByField exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:method:Runner.ByLocal exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:method:Runner.ByParam exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:method:Runner.ByProp exact 1 file/symbol
+DEFINES file:Calls.cs -> C#:Calls.cs:method:Service.Get exact 1 file/symbol
+DEFINES file:EditorData.cs -> C#:EditorData.cs:class:WeaponData exact 1 file/symbol
+DEFINES file:EditorData.cs -> C#:EditorData.cs:method:WeaponData.Damage exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:class:Box exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:class:Loot exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:class:WeaponData exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:enum:Rarity exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:field:Rarity.Common exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:field:Rarity.Rare exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:field:Vec.X exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:method:WeaponData.Damage exact 1 file/symbol
+DEFINES file:GameData.cs -> C#:GameData.cs:struct:Vec exact 1 file/symbol
+DEFINES file:Multi.cs -> C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87 exact 1 file/symbol
+DEFINES file:Multi.cs -> C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87#2 exact 1 file/symbol
+DEFINES file:Multi.cs -> C#:Multi.cs:class:UsesB exact 1 file/symbol
+DEFINES file:Multi.cs -> C#:Multi.cs:method:T.Fa exact 1 file/symbol
+DEFINES file:Multi.cs -> C#:Multi.cs:method:T.Fb exact 1 file/symbol
+DEFINES file:Sword.cs -> C#:Sword.cs:class:Sword exact 1 file/symbol
+DEFINES file:Sword.cs -> C#:Sword.cs:field:Sword.Drop exact 1 file/symbol
+DEFINES file:Sword.cs -> C#:Sword.cs:field:Sword.Pos exact 1 file/symbol
+DEFINES file:Sword.cs -> C#:Sword.cs:field:Sword.Rarity exact 1 file/symbol
+DEFINES file:Sword.cs -> C#:Sword.cs:method:Sword.Hit exact 1 file/symbol
+DEFINES file:Tool.cs -> C#:Tool.cs:class:Inspector exact 1 file/symbol
+DEFINES file:Tool.cs -> C#:Tool.cs:field:Inspector.Crate exact 1 file/symbol
+DEFINES file:Tool.cs -> C#:Tool.cs:field:Inspector.R exact 1 file/symbol
+EXTENDS C#:Multi.cs:class:UsesB -> C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87#2 exact 0.7 file/symbol
+EXTENDS C#:Sword.cs:class:Sword -> C#:GameData.cs:class:WeaponData name_only 0.7 module/symbol
+EXTENDS C#:Tool.cs:class:Inspector -> C#:EditorData.cs:class:WeaponData name_only 0.7 module/symbol
+IMPORTS file:Calls.cs -> file:GameData.cs import_resolved 0.86 module/file
+IMPORTS file:Multi.cs -> external:import:B name_only 0.8 external/external
+IMPORTS file:Sword.cs -> file:GameData.cs import_resolved 0.86 module/file
+IMPORTS file:Tool.cs -> file:EditorData.cs import_resolved 0.86 module/file
+INHERITS C#:Multi.cs:class:UsesB -> C#:Multi.cs:class:T#sig:bc63a2f8e9dd7e87#2 exact 0.7 file/symbol
+INHERITS C#:Sword.cs:class:Sword -> C#:GameData.cs:class:WeaponData name_only 0.7 module/symbol
+INHERITS C#:Tool.cs:class:Inspector -> C#:EditorData.cs:class:WeaponData name_only 0.7 module/symbol
+PARAM_TYPE C#:Calls.cs:method:Runner.ByParam -> C#:GameData.cs:class:WeaponData import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:Calls.cs:method:Service.Get -> C#:GameData.cs:class:WeaponData import_resolved 0.85 module/symbol
+SIMILAR_TO C#:EditorData.cs:method:WeaponData.Damage -> C#:GameData.cs:method:WeaponData.Damage pattern 1 workspace/symbol
+USES_TYPE C#:Calls.cs:class:Runner -> C#:Calls.cs:class:Service import_resolved 0.85 module/symbol
+USES_TYPE C#:Calls.cs:method:Runner.ByParam -> C#:GameData.cs:class:WeaponData import_resolved 0.85 module/symbol
+USES_TYPE C#:Calls.cs:method:Service.Get -> C#:GameData.cs:class:WeaponData import_resolved 0.85 module/symbol
+USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:class:Loot import_resolved 0.85 module/symbol
+USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:enum:Rarity import_resolved 0.85 module/symbol
+USES_TYPE C#:Sword.cs:class:Sword -> C#:GameData.cs:struct:Vec import_resolved 0.85 module/symbol
+USES_TYPE C#:Tool.cs:class:Inspector -> C#:GameData.cs:class:Box import_resolved 0.85 module/symbol
+USES_TYPE C#:Tool.cs:class:Inspector -> C#:GameData.cs:enum:Rarity import_resolved 0.85 module/symbol
+records sha256 ff266822aa503e21bf15669773b704dfefcc63b5efb94a531fd83769c4cdd62d

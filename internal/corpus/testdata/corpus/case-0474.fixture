@@ -1,0 +1,29 @@
+fixture-archive v1
+file "App/Ctl.m" 149
+#import "../Kit/Event/ToolEvent.h"
+@interface Ctl : NSObject
+@end
+@implementation Ctl
+- (void)go2 { ToolEvent *e = [ToolEvent new]; [e fire]; }
+@end
+
+file "App/Holder.m" 145
+#import <Kit/ToolEvent.h>
+@interface Holder : NSObject
+@end
+@implementation Holder
+- (void)go { ToolEvent *e = [ToolEvent new]; [e fire]; }
+@end
+
+file "Kit/Event/ToolEvent.h" 85
+#import <Foundation/Foundation.h>
+@interface ToolEvent : NSObject
+- (void)fire;
+@end
+
+file "Kit/Event/ToolEvent.m" 69
+#import "ToolEvent.h"
+@implementation ToolEvent
+- (void)fire {}
+@end
+

@@ -8,22 +8,28 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
 // changeParser is scoped to one pipeline, not one file. Each active worker
 // leases a pipe for one round trip. Processes start lazily, then serve later
 // files (including later metadata windows) until the ordered reducer joins.
 type changeParser struct {
-	binary      string
-	parent, ctx context.Context
-	cancel      context.CancelFunc
-	mu          sync.Mutex
-	idle        []*parsePipe
+	binary string
+	// headerMacros is the file handed to each worker as HeaderMacrosFileEnv:
+	// the function-like macros the repository's headers define, one per line.
+	headerMacros string
+	parent, ctx  context.Context
+	cancel       context.CancelFunc
+	mu           sync.Mutex
+	idle         []*parsePipe
 }
 
 func newChangeParser(ctx context.Context, deadline time.Time) (*changeParser, error) {
@@ -64,14 +70,10 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 	p.mu.Unlock()
 	if pipe == nil {
 		var err error
-		pipe, err = startParsePipe(p.ctx, p.binary)
+		pipe, err = startParsePipe(p.ctx, p.binary, p.headerMacros)
 		if err != nil {
 			return nil, "", ParseStatus{}, fmt.Errorf("start Rust change parser: %w", err)
 		}
-	}
-	// Use the same content-based header classification as Rust snapshots.
-	if strings.EqualFold(filepath.Ext(path), ".h") {
-		spec.language = "C"
 	}
 	entities, language, status, err := pipe.request(path, spec.language, content)
 	p.mu.Lock()
@@ -87,6 +89,10 @@ func (p *changeParser) parse(ctx context.Context, path, content string) ([]Entit
 // the worker wrote a complete response. A budget-expired scan already reports
 // partial coverage via its reducer, whereas caller cancellation is an error.
 func (p *changeParser) finish() error {
+	if p.headerMacros != "" {
+		_ = os.Remove(p.headerMacros)
+		p.headerMacros = ""
+	}
 	if p.cancel == nil {
 		return nil
 	}
@@ -120,8 +126,37 @@ type parsePipe struct {
 	sequence uint64
 }
 
-func startParsePipe(ctx context.Context, binary string) (*parsePipe, error) {
+// HeaderMacrosFileEnv names a file that lists, one per line, the
+// function-like macros the repository's headers define. The change worker
+// keeps argument spacing in a call to one, since it may stringify its
+// arguments. Without the file the worker relies on the file's own macros and
+// on macro-like spelling.
+const HeaderMacrosFileEnv = "ENTIRE_GRAPH_HEADER_MACROS_FILE"
+
+// maxHeaderMacrosBytes bounds the listed names. A larger list, like a failed
+// lookup, is not sent, so the worker falls back to the spelling rule.
+const maxHeaderMacrosBytes = 8 << 20
+
+// setHeaderMacros writes names for the workers this parser starts. A write
+// failure leaves the list unset, which selects the spelling rule.
+func (p *changeParser) setHeaderMacros(names []string) {
+	file, err := os.CreateTemp("", "entire-graph-header-macros-*")
+	if err != nil {
+		return
+	}
+	_, writeErr := file.WriteString(strings.Join(names, "\n"))
+	if closeErr := file.Close(); writeErr != nil || closeErr != nil {
+		_ = os.Remove(file.Name())
+		return
+	}
+	p.headerMacros = file.Name()
+}
+
+func startParsePipe(ctx context.Context, binary, headerMacros string) (*parsePipe, error) {
 	cmd := rustCommand(ctx, binary, true)
+	if headerMacros != "" {
+		cmd.Env = append(cmd.Env, HeaderMacrosFileEnv+"="+headerMacros)
+	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -159,6 +194,41 @@ type changeParseResponse struct {
 		}
 	}
 	Failures, Warnings []struct{ Code, Detail string }
+	// Written holds, per entity, a digest of the signature as written when
+	// the shown one redacts values, empty otherwise.
+	Written []string
+	// Change holds comment- and whitespace-insensitive keys, one per entity.
+	Change *struct {
+		Module   string
+		Entities []struct{ Signature, Body, Decoration string }
+	}
+}
+
+// The companion can refine shared .v, .pp, .m, .fs, .gs and .bb suffixes after reading the source,
+// and a .h header sent as C to Objective-C when the C grammar rejects it.
+func rustRefinedLanguage(path, requested, replied string) bool {
+	if replied == requested {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	switch requested {
+	case "V":
+		return ext == ".v" && replied == "Verilog"
+	case "Puppet":
+		return ext == ".pp" && replied == "Pascal"
+	case "Objective-C":
+		return ext == ".m" && replied == "MATLAB"
+	case "F#":
+		return ext == ".fs" && (replied == "GLSL" || replied == "Forth")
+	case "JavaScript":
+		return ext == ".gs" && (replied == "GLSL" || replied == "Gosu" || replied == "Genie")
+	case "BitBake":
+		return ext == ".bb" && replied == "Clojure"
+	case "C":
+		return ext == ".h" && replied == "Objective-C"
+	default:
+		return false
+	}
 }
 
 func (w *parsePipe) request(path, language, content string) ([]Entity, string, ParseStatus, error) {
@@ -183,29 +253,31 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		return nil, "", ParseStatus{}, err
 	}
 	w.sequence++
-	// Rust can refine V to Verilog after reading a .v file. A non-Apex
-	// .cls file is reported separately as unclassified.
-	validLanguage := reply.Language == language ||
-		(language == "V" && strings.HasSuffix(strings.ToLower(path), ".v") && reply.Language == "Verilog") ||
-		(language == "C" && strings.EqualFold(filepath.Ext(path), ".h") &&
-			(reply.Language == "Objective-C" || reply.Language == "C++"))
-	if reply.Sequence != w.sequence || !validLanguage || reply.Entities == nil ||
+	if reply.Sequence != w.sequence || !rustRefinedLanguage(path, language, reply.Language) || reply.Entities == nil ||
 		reply.Failures == nil || reply.Warnings == nil || len(reply.Failures)+len(reply.Warnings) > 1 {
 		return nil, "", ParseStatus{}, errors.New("invalid --parse-v2 response")
 	}
 	if reply.Unclassified {
-		if language != "Apex" || !strings.EqualFold(filepath.Ext(path), ".cls") || len(reply.Entities)+len(reply.Failures)+len(reply.Warnings) != 0 {
+		if !rustMayDeclineSource(path, language) || len(reply.Entities)+len(reply.Failures)+len(reply.Warnings) != 0 {
 			return nil, "", ParseStatus{}, errors.New("unexpected unclassified Rust change source")
 		}
 		return nil, "", ParseStatus{}, nil
 	}
 	var status ParseStatus
 	for _, d := range append(reply.Failures, reply.Warnings...) {
+		if d.Code == UndecodedSourceCode {
+			// The file was parsed as it is, as before decoding existed; its
+			// declarations compare like any complete parse.
+			continue
+		}
 		depth := d.Code == "E_PARSE_DEPTH_EXCEEDED"
 		status = ParseStatus{ParseError: true, Code: d.Code, Detail: d.Detail, Partial: depth || d.Code == "E_UNSUPPORTED_LANGUAGE",
 			DepthExceeded: depth || strings.Contains(d.Detail, "AST nesting also exceeded"),
 			GrammarGap:    d.Code == GoGrammarGapCode}
 	}
+	// The companion parses a UTF-16 or Windows-1252 source decoded, so its
+	// byte offsets index the decoded text (the same rule as DecodeSource).
+	decoded := decodeSourceText(content)
 	var entities []Entity
 	if len(reply.Entities) > 0 {
 		entities = make([]Entity, len(reply.Entities))
@@ -222,10 +294,65 @@ func (w *parsePipe) request(path, language, content string) ([]Entity, string, P
 		if cpp := item.CPP; cpp != nil {
 			e.cLinkage, e.cPlusPlusOwners, e.cPlusPlusDefinitionName = cpp.CLinkage, cpp.Owners, cpp.DefinitionName
 		}
-		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(content) {
-			e.similaritySource = content[item.Start:item.End]
+		if language == "Julia" && item.Start >= 0 && item.Start < item.End && item.End <= len(decoded) {
+			e.similaritySource = decoded[item.Start:item.End]
+		}
+		if len(reply.Written) == len(reply.Entities) {
+			e.writtenSignature = reply.Written[i]
+		}
+		if keys := reply.Change; keys != nil && len(keys.Entities) == len(reply.Entities) {
+			key := keys.Entities[i]
+			e.changeSignature, e.changeBody, e.changeDecoration, e.changeKeyed = key.Signature, key.Body, key.Decoration, true
 		}
 		entities[i] = e
 	}
+	if keys := reply.Change; keys != nil && len(keys.Entities) == len(reply.Entities) {
+		status.contentKey = keys.Module
+	}
 	return entities, reply.Language, status, nil
+}
+
+// changesCFamily reports whether a diff touches a C, C++ or Objective-C file.
+func changesCFamily(files []gitutil.ChangedFile) bool {
+	for _, file := range files {
+		for _, path := range []string{file.Path, file.OldPath} {
+			switch strings.ToLower(filepath.Ext(path)) {
+			case ".c", ".h", ".cc", ".cpp", ".cxx", ".c++", ".hh", ".hpp", ".hxx", ".h++",
+				".inc", ".inl", ".ipp", ".tcc", ".m", ".mm":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// repositoryHeaderMacros lists the function-like macros the headers of both
+// trees define, within deadline and maxHeaderMacrosBytes; ok is false when
+// either lookup fails.
+func repositoryHeaderMacros(ctx context.Context, deadline time.Time, repo string, trees ...string) ([]string, bool) {
+	if !deadline.IsZero() {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, deadline)
+		defer cancel()
+	}
+	seen := map[string]bool{}
+	var names []string
+	size := 0
+	for _, tree := range trees {
+		list, err := gitutil.HeaderFunctionMacros(ctx, repo, tree, maxHeaderMacrosBytes)
+		if err != nil {
+			return nil, false
+		}
+		for _, name := range list {
+			if !seen[name] {
+				seen[name] = true
+				names = append(names, name)
+				size += len(name) + 1
+			}
+		}
+	}
+	if size > maxHeaderMacrosBytes {
+		return nil, false
+	}
+	return names, true
 }

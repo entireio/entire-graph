@@ -1,0 +1,124 @@
+fixture-archive v1
+file "cs/Types.cs" 488
+using System;
+namespace MyApp
+{
+    public interface IRepository { void Save(string data); }
+    public struct Point { public int X; public int Y; }
+    public enum Color { Red, Green, Blue }
+    public class UserService : IRepository
+    {
+        private readonly string _name;
+        public string Name { get; set; }
+        public UserService(string name) { _name = name; }
+        public void Save(string data) { }
+        internal string GetUser(int id) { return "user"; }
+    }
+}
+
+file "ctor/A.cs" 257
+namespace MyApp {
+    public class UserService {
+        public UserService(string name) { Init(); }
+        private void Init() { }
+        public enum Mode { On, Off }
+    }
+    public class Caller { public void Go() { var u = new UserService("x"); } }
+}
+
+file "ctor/B.java" 85
+public class B {
+    public B(String name) { init(); }
+    private void init() { }
+}
+
+file "fb/NOTES.md" 54
+# Top heading
+## Sub-heading with-dash
+### Third
+text
+
+file "fb/Users.swift" 182
+class UserManager {
+    func getUser() -> User {
+        return User()
+    }
+}
+struct Point {
+    var x: Double
+    var y: Double
+}
+enum Status {
+    case active
+    case inactive
+}
+
+file "fb/build.gradle.kts" 29
+fun ktsFunc(x: Int): Int = x
+
+file "fb/controller.rb" 183
+# def not_a_function
+class ApplicationController
+  def index
+    render json: { status: "ok" }
+  end
+  def show
+    @user = User.find(params[:id])
+  end
+end
+module Authentication
+end
+
+file "fb/deploy.bash" 76
+function deploy_staging { echo staging; }
+deploy_prod() { deploy_staging; }
+
+file "fb/deploy.sh" 34
+#!/bin/sh
+deploy_sh() { echo x; }
+
+file "fb/deploy.zsh" 32
+function deploy_zsh { echo z; }
+
+file "fb/empty.kt" 0
+
+file "fb/models.kt" 128
+// class NotAClass
+class Repository {
+}
+data class UserDto(val name: String)
+object Singleton
+fun realFunction(x: Int): Int = x
+
+file "fb/notes.markdown" 15
+# Markdown ext
+
+file "fb/payment.php" 162
+<?php
+// class NotAClass
+class PaymentProcessor {
+    function processPayment($amount) {
+        return true;
+    }
+}
+interface Gateway {
+}
+function helper() {
+}
+
+file "fb/view.phtml" 54
+<?php function phtmlFunc() { return 1; } ?>
+<p>hi</p>
+
+file "kt/o.kt" 161
+object Bare
+object WithBody {
+    fun f(): Int = 1
+}
+class Host {
+    companion object {
+        fun make(): Host = Host()
+    }
+}
+fun use(): Int = WithBody.f()
+

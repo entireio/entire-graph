@@ -928,13 +928,15 @@ type focusGuardLookup struct {
 type focusGuardAnswer struct {
 	stdout string
 	err    string
+	// code is the exit status the error maps to: an ambiguous name still answers.
+	code int
 	// load is the load the lookup's trace named (focusGuardLoad).
 	load string
 }
 
 func (l *focusGuardLookup) run() focusGuardAnswer {
 	stdout, stderr, err := l.fixture.cliTraced(l.stdin, l.args...)
-	answer := focusGuardAnswer{stdout: stdout, load: focusGuardLoad(stderr)}
+	answer := focusGuardAnswer{stdout: stdout, load: focusGuardLoad(stderr), code: ExitCode(err)}
 	if err != nil {
 		answer.err = err.Error()
 	}
@@ -952,9 +954,15 @@ func (l *focusGuardLookup) loadedNothing() bool {
 	return len(l.args) > 0 && l.args[0] == "explain" && none(l.sidecar) && none(l.full)
 }
 
-// answered reports that both sides succeeded and printed something.
+// answered reports that both sides succeeded and printed something. A miss
+// or an ambiguous name printed its answer too (candidates, or every
+// definition); only the exit status differs, so it counts as it did before
+// lookups had exit codes.
 func (l *focusGuardLookup) answered() bool {
-	return l.sidecar.err == "" && l.full.err == "" && l.sidecar.stdout != "" && l.full.stdout != ""
+	answered := func(answer focusGuardAnswer) bool {
+		return (answer.code == 0 || answer.code == ExitNoMatch || answer.code == ExitAmbiguous) && answer.stdout != ""
+	}
+	return answered(l.sidecar) && answered(l.full)
 }
 
 func (l *focusGuardLookup) equal() bool {

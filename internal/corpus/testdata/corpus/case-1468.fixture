@@ -1,0 +1,26 @@
+fixture-archive v1
+file "go.mod" 32
+module example.com/app
+
+go 1.22
+
+file "stack.go" 360
+package main
+
+type Stack[T any] struct{ items []T }
+
+func (s *Stack[T]) Push(x T) { s.grow() }
+func (s *Stack[T]) grow()    {}
+
+type Queue[K comparable, V any] struct{ m map[K]V }
+
+func (q *Queue[K, V]) Push(k K, v V) { q.grow() }
+func (q *Queue[K, V]) grow()         {}
+
+func use() {
+	var s Stack[int]
+	s.Push(1)
+	q := &Queue[string, int]{}
+	q.Push("a", 1)
+}
+

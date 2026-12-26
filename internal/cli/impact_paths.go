@@ -54,9 +54,12 @@ type impactPathResult struct {
 }
 
 type impactPathReport struct {
-	Limits                impactPathLimits   `json:"limits"`
-	Results               []impactPathResult `json:"results"`
-	CoveringTests         []impactPathResult `json:"covering_tests"`
+	Limits        impactPathLimits   `json:"limits"`
+	Results       []impactPathResult `json:"results"`
+	CoveringTests []impactPathResult `json:"covering_tests"`
+	// Through lists the symbols the walk also started from: methods the focus
+	// overrides or implements, and members of a focus type.
+	Through               []neighborEndpoint `json:"through,omitempty"`
 	VisitedNodes          int                `json:"visited_nodes"`
 	ExaminedEdges         int                `json:"examined_edges"`
 	RetainedPaths         int                `json:"retained_paths"`
@@ -117,8 +120,8 @@ type impactGraphIndex struct {
 	excludeTests bool
 }
 
-// Explicit TESTS edges take precedence. Use naming conventions only
-// when the parser did not distinguish an entry point from a helper.
+// Explicit TESTS edges take precedence. For call-only coverage, require
+// a test entry point as well as a test path. Helpers remain traversable.
 func namedImpactTest(s sem.SymbolRecord) bool {
 	if s.Kind != "function" && s.Kind != "method" && s.Kind != "test" {
 		return false
@@ -143,10 +146,13 @@ func namedImpactTest(s sem.SymbolRecord) bool {
 
 func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, excludeTests bool) (impactGraphIndex, error) {
 	g := impactGraphIndex{edges: snapshot.Relations, incoming: make(map[string][]int), tests: make(map[string]bool), testPaths: make(map[string]bool), excludeTests: excludeTests}
+	scoped := sem.TestScopedSymbolIDs(snapshot.Relations)
 	for _, symbol := range snapshot.Symbols {
-		if endpointForSymbol(symbol).testOnly() {
+		// A test-scope helper maps to false: test code, but not a test.
+		isTest, inScope := scoped[symbol.ID]
+		if isConventionalTestPath(symbol.FilePath) || inScope {
 			g.testPaths[symbol.ID] = true
-			if symbol.TestRole == "entry" || symbol.TestRole == "" && namedImpactTest(symbol) {
+			if namedImpactTest(symbol) && (!inScope || isTest) {
 				g.tests[symbol.ID] = true
 			}
 		}
@@ -157,6 +163,10 @@ func indexImpactPaths(ctx context.Context, snapshot sem.ProviderSnapshot, exclud
 		}
 		// Mark even unconventional test locations before the walk. A CALLS
 		// edge can reach the same test before its TESTS edge does.
+		// A test-support marker names test code, not a test to run.
+		if sem.IsTestSupportRelation(edge) {
+			continue
+		}
 		if edge.Type == "TESTS" {
 			g.tests[edge.FromID] = true
 		}
@@ -183,18 +193,26 @@ func canonicalImpactEdges(edges []sem.RelationRecord) []sem.RelationRecord {
 }
 
 // The overview reads the edges touching the focus or its file, plus
-// callers of direct callers. Canonical order fixes first-seen via choices.
-func (g impactGraphIndex) overview(focus, file string) []sem.RelationRecord {
+// callers of direct callers. Calls into the symbols the focus is reached
+// through count as direct. Canonical order fixes first-seen via choices.
+func (g impactGraphIndex) overview(focus, file string, through []string) []sem.RelationRecord {
 	var edges []sem.RelationRecord
 	direct := map[string]bool{focus: true}
-	for _, index := range g.incoming[focus] {
-		edge := g.edges[index]
-		if impactCallRelation(edge.Type) {
-			direct[edge.FromID] = true
+	targets := map[string]bool{focus: true}
+	for _, id := range through {
+		targets[id] = true
+	}
+	for target := range targets {
+		for _, index := range g.incoming[target] {
+			edge := g.edges[index]
+			if impactCallRelation(edge.Type) {
+				direct[edge.FromID] = true
+			}
 		}
 	}
 	for _, edge := range g.edges {
 		if edge.FromID == focus || edge.ToID == focus ||
+			(impactCallRelation(edge.Type) && targets[edge.ToID]) ||
 			(edge.Type == "FILE_CHANGES_WITH" && (edge.FromID == file || edge.ToID == file)) ||
 			(impactCallRelation(edge.Type) && direct[edge.ToID]) {
 			edges = append(edges, edge)
@@ -207,101 +225,133 @@ func (g impactGraphIndex) overview(focus, file string) []sem.RelationRecord {
 // along its first shortest path. A diamond or repeated site contributes
 // additional shortest explanations for that endpoint, without multiplying
 // paths through all downstream nodes. Steps preserve the stored direction.
-func (g impactGraphIndex) traverse(ctx context.Context, focus string, endpoints map[string]neighborEndpoint, languages map[string]string, flags impactFlags) (impactPathReport, error) {
+// Each symbol the focus is reached through starts the walk with the steps
+// that lead to it, which count toward the depth.
+func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []impactThrough, endpoints map[string]neighborEndpoint, header *sem.SnapshotHeader, flags impactFlags) (impactPathReport, error) {
 	limits := flags.PathLimits
 	if limits == (impactPathLimits{}) {
 		limits = defaultImpactPathLimits()
 	}
 	r := impactPathReport{Limits: limits, Results: []impactPathResult{}, CoveringTests: []impactPathResult{}, VisitedNodes: 1, EvidenceState: sem.EvidenceConfirmed}
+	// A node's state is the weakest evidence along its path, so a result
+	// reached through a partial hop never reads as confirmed.
 	type node struct {
-		id   string
-		path impactPath
+		id    string
+		path  impactPath
+		state sem.EvidenceState
+		seed  bool
 	}
-	queue := []node{{focus, impactPath{WeakestConfidence: 1}}}
+	// Work is taken in order of path length. A seed's path already has
+	// steps, so it waits for its level: in one FIFO queue it could reach a
+	// node by a longer path first, and the shorter path is never expanded.
+	levels := [][]node{{{focus, impactPath{WeakestConfidence: 1}, sem.EvidenceConfirmed, false}}}
+	push := func(n node) {
+		for len(levels) <= len(n.path.Steps) {
+			levels = append(levels, nil)
+		}
+		levels[len(n.path.Steps)] = append(levels[len(n.path.Steps)], n)
+	}
 	// Index into the two sections by ID. Mark the focus separately so
 	// a self-call or a back edge never turns it into its own dependent.
+	// A seed is not a dependent of another seed (a super call never
+	// dispatches to the focus), but it can still depend on the focus.
 	positions := map[string]int{}
-	for len(queue) > 0 {
-		if err := ctx.Err(); err != nil {
-			return r, err
-		}
-		current := queue[0]
-		queue = queue[1:]
-		if flags.Depth > 0 && len(current.path.Steps) >= flags.Depth {
-			r.DepthReached = true
-			continue
-		}
-		depth := len(current.path.Steps) + 1
-		var edges []sem.RelationRecord
-		for _, index := range g.incoming[current.id] {
-			if g.allowed(g.edges[index]) {
-				edges = append(edges, g.edges[index])
-			}
-		}
-		for i, edge := range canonicalImpactEdges(edges) {
+	seeds := map[string]bool{}
+	bases := map[string]bool{}
+	for _, t := range through {
+		seeds[t.id] = true
+		bases[t.id] = t.detail == impactThroughBaseDetail
+		push(node{t.id, t.path(), t.state, true})
+		r.Through = append(r.Through, endpoints[t.id])
+	}
+	for level := 0; level < len(levels); level++ {
+		for next := 0; next < len(levels[level]); next++ {
 			if err := ctx.Err(); err != nil {
 				return r, err
 			}
-			if r.ExaminedEdges >= limits.MaxEdges {
-				r.stop("edge_bound")
-				return r, nil
-			}
-			r.ExaminedEdges++
-			id := edge.FromID
-			endpoint, ok := endpoints[id]
-			if !ok || id == focus || endpoint.External || impactNonCodeMention(edge, endpoint, languages) {
+			current := levels[level][next]
+			if flags.Depth > 0 && len(current.path.Steps) >= flags.Depth {
+				r.DepthReached = true
 				continue
 			}
-			// Jest and Vitest callbacks use the spec file as the TESTS source.
-			// Keep that terminal endpoint without following other file edges.
-			if endpoint.Kind == "file" && edge.Type != "TESTS" {
-				continue
-			}
-			section := &r.Results
-			if g.tests[id] {
-				section = &r.CoveringTests
-			}
-			pos, seen := positions[id]
-			if seen && len((*section)[pos].Paths[0].Steps) < depth {
-				continue
-			}
-			if i > 0 && compareImpactEdges(edges[i-1], edge) == 0 {
-				continue
-			}
-			if !seen && r.VisitedNodes >= limits.MaxNodes {
-				r.stop("node_bound")
-				return r, nil
-			}
-			if r.RetainedPaths >= limits.MaxPaths {
-				r.stop("path_bound")
-				return r, nil
-			}
-			if depth > limits.MaxSteps-r.RetainedSteps {
-				r.stop("path_step_bound")
-				return r, nil
-			}
-			step := impactPathStep{
-				FromID: id, ToID: edge.ToID, Relation: edge.Type, Direction: "in", Resolution: edge.Resolution,
-				Confidence: edge.Confidence, Evidence: edge.Evidence, EvidenceDropped: edge.EvidenceDropped,
-				WarningCodes: edge.WarningCodes,
-			}
-			path := impactPath{Steps: make([]impactPathStep, depth), WeakestConfidence: math.Min(current.path.WeakestConfidence, edge.Confidence)}
-			copy(path.Steps, current.path.Steps)
-			path.Steps[depth-1] = step
-			if !seen {
-				pos = len(*section)
-				positions[id] = pos
-				*section = append(*section, impactPathResult{Endpoint: endpoint})
-				r.VisitedNodes++
-				if !g.tests[id] {
-					queue = append(queue, node{id, path})
+			depth := len(current.path.Steps) + 1
+			var edges []sem.RelationRecord
+			for _, index := range g.incoming[current.id] {
+				// Another override of a base method is a sibling of the focus:
+				// changing the focus never changes it or calls made to it.
+				if current.seed && bases[current.id] && g.edges[index].Type == "OVERRIDES" {
+					continue
+				}
+				if g.allowed(g.edges[index]) {
+					edges = append(edges, g.edges[index])
 				}
 			}
-			result := &(*section)[pos]
-			result.Paths = append(result.Paths, path)
-			r.RetainedPaths++
-			r.RetainedSteps += depth
-			r.EvidenceState = sem.WorstEvidenceState(r.EvidenceState, sem.RelationEvidenceState(edge))
+			for i, edge := range canonicalImpactEdges(edges) {
+				if err := ctx.Err(); err != nil {
+					return r, err
+				}
+				if r.ExaminedEdges >= limits.MaxEdges {
+					r.stop("edge_bound")
+					return r, nil
+				}
+				r.ExaminedEdges++
+				id := edge.FromID
+				endpoint, ok := endpoints[id]
+				if !ok || id == focus || (current.seed && seeds[id]) || endpoint.External || impactNonCodeMention(edge, endpoint, header) {
+					continue
+				}
+				// Jest and Vitest callbacks use the spec file as the TESTS source.
+				// Keep that terminal endpoint without following other file edges.
+				if endpoint.Kind == "file" && edge.Type != "TESTS" {
+					continue
+				}
+				section := &r.Results
+				if g.tests[id] {
+					section = &r.CoveringTests
+				}
+				pos, seen := positions[id]
+				if seen && len((*section)[pos].Paths[0].Steps) < depth {
+					continue
+				}
+				if i > 0 && compareImpactEdges(edges[i-1], edge) == 0 {
+					continue
+				}
+				if !seen && r.VisitedNodes >= limits.MaxNodes {
+					r.stop("node_bound")
+					return r, nil
+				}
+				if r.RetainedPaths >= limits.MaxPaths {
+					r.stop("path_bound")
+					return r, nil
+				}
+				if depth > limits.MaxSteps-r.RetainedSteps {
+					r.stop("path_step_bound")
+					return r, nil
+				}
+				step := impactPathStep{
+					FromID: id, ToID: edge.ToID, Relation: edge.Type, Direction: "in", Resolution: edge.Resolution,
+					Confidence: edge.Confidence, Evidence: edge.Evidence, EvidenceDropped: edge.EvidenceDropped,
+					WarningCodes: edge.WarningCodes,
+				}
+				path := impactPath{Steps: make([]impactPathStep, depth), WeakestConfidence: math.Min(current.path.WeakestConfidence, edge.Confidence)}
+				copy(path.Steps, current.path.Steps)
+				path.Steps[depth-1] = step
+				state := sem.WorstEvidenceState(current.state, sem.RelationEvidenceState(edge))
+				if !seen {
+					pos = len(*section)
+					positions[id] = pos
+					*section = append(*section, impactPathResult{Endpoint: endpoint})
+					r.VisitedNodes++
+					if !g.tests[id] {
+						push(node{id, path, state, false})
+					}
+				}
+				result := &(*section)[pos]
+				result.Paths = append(result.Paths, path)
+				r.RetainedPaths++
+				r.RetainedSteps += depth
+				r.EvidenceState = sem.WorstEvidenceState(r.EvidenceState, state)
+			}
 		}
 	}
 	return r, nil
@@ -331,6 +381,9 @@ func writeImpactPaths(out io.Writer, response impactResponse) {
 		}
 	}
 	names := map[string]string{response.Focus.ID: termsafe.Line(endpointDisplayName(*response.Focus))}
+	for _, endpoint := range r.Through {
+		names[endpoint.ID] = termsafe.Line(endpointDisplayName(endpoint))
+	}
 	for _, result := range r.Results {
 		names[result.Endpoint.ID] = termsafe.Line(endpointDisplayName(result.Endpoint))
 	}
@@ -345,11 +398,27 @@ func writeImpactPaths(out io.Writer, response impactResponse) {
 			fmt.Fprintf(out, "- %s", formatImpactEntryLocation(impactEntry{Endpoint: result.Endpoint}))
 			for i := len(path.Steps) - 1; i >= 0; i-- {
 				step := path.Steps[i]
-				fmt.Fprintf(out, " -%s-> %s", step.Relation, names[step.ToID])
+				if step.Direction == "out" {
+					// The focus points at a symbol it is reached through.
+					fmt.Fprintf(out, " <-%s- %s", step.Relation, names[step.FromID])
+				} else {
+					fmt.Fprintf(out, " -%s-> %s", step.Relation, names[step.ToID])
+				}
 			}
 			fmt.Fprintf(out, " [confidence %g]\n", path.WeakestConfidence)
 		}
 	}
 	section("Covering tests", r.CoveringTests)
 	section("Dependents", r.Results)
+	// Importers are files, which the symbol walk does not traverse.
+	if importers := response.Importers; importers != nil {
+		fmt.Fprintf(out, "\nImporters (%d):\n", importers.Total)
+		for i, entry := range importers.Entries {
+			if response.textLimit > 0 && i >= response.textLimit {
+				fmt.Fprintf(out, "- ... +%d more (use --format json for the full list)\n", importers.Total-i)
+				break
+			}
+			fmt.Fprintf(out, "- %s\n", formatImpactEntryLocation(entry))
+		}
+	}
 }

@@ -1,0 +1,19 @@
+stats files=5 parsed=5 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "a/tsconfig.build.json" JSON
+file "src/index.ts" TypeScript
+file "src/other.ts" TypeScript
+file "src/use.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:src/index.ts:function:demo 1-1 "function demo(): number"
+symbol TypeScript:src/other.ts:function:other 1-1 "function other(): number"
+symbol TypeScript:src/use.ts:function:run 3-3 "function run()"
+CALLS TypeScript:src/use.ts:function:run -> TypeScript:src/index.ts:function:demo import_resolved 0.86 module/symbol
+CALLS TypeScript:src/use.ts:function:run -> TypeScript:src/other.ts:function:other import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/index.ts:function:demo -> TypeScript:src/use.ts:function:run import_resolved 0.75 module/symbol
+DEFINES file:src/index.ts -> TypeScript:src/index.ts:function:demo exact 1 file/symbol
+DEFINES file:src/other.ts -> TypeScript:src/other.ts:function:other exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:run exact 1 file/symbol
+IMPORTS file:src/use.ts -> file:src/index.ts import_resolved 0.9 module/file
+IMPORTS file:src/use.ts -> file:src/other.ts import_resolved 0.9 module/file
+records sha256 2b395013eae1c268183e101c944be6844abb8691b2008208bff8032028fd029a

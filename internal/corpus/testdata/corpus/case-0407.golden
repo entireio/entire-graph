@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "t.sql" SQL
+symbol SQL:t.sql:table:dbo.Customer 1-4 "CREATE TABLE [dbo].[Customer] ( [Id] INT NOT NULL PRIMARY KEY, [Name] NVARCHAR(100) )" qualified "dbo.Customer"
+symbol SQL:t.sql:table:dbo.Order 6-10 "CREATE TABLE [dbo].[Order] ( [Id] INT NOT NULL PRIMARY KEY, [CustomerId] INT NOT NULL, CONSTRAINT [FK_Order_Customer] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customer] ([Id]) )" qualified "dbo.Order"
+symbol SQL:t.sql:table:dbo.Invoice 12-14 "CREATE TABLE [dbo].[Invoice] ( [Id] INT NOT NULL PRIMARY KEY )" qualified "dbo.Invoice"
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.Customer exact 1 file/symbol
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.Invoice exact 1 file/symbol
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.Order exact 1 file/symbol
+records sha256 a0db02410c85ae72c4b088c2ed5dc11868095e5dd34c6622dc5c2333f55d6cf6

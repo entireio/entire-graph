@@ -1,0 +1,13 @@
+fixture-archive v1
+file "money.proto" 72
+syntax = "proto3";
+package shop;
+message Money { string currency = 1; }
+
+file "orders.proto" 136
+syntax = "proto3";
+package shop;
+import "money.proto";
+message Order { Money total = 1; }
+service S { rpc Get(Order) returns (Money); }
+

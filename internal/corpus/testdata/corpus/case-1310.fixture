@@ -1,0 +1,9 @@
+fixture-archive v1
+file "walk.py" 106
+def visit(node):
+    for child in node.children:
+        expand(child)
+
+def expand(node):
+    visit(node)
+

@@ -1,0 +1,39 @@
+fixture-archive v1
+file "app/a.go" 200
+package app
+
+import "ex.com/c/pkg"
+
+type L struct{}
+
+func (l L) M() {}
+
+func Same() {
+	L{}.M()
+}
+
+func Cross() {
+	pkg.T{}.M()
+}
+
+func Ptr() {
+	(&pkg.T{}).P()
+}
+
+func Control() {
+	var t pkg.T
+	t.M()
+}
+
+file "go.mod" 24
+module ex.com/c
+go 1.22
+
+file "pkg/t.go" 70
+package pkg
+
+type T struct{}
+
+func (t T) M()   {}
+func (t *T) P()  {}
+

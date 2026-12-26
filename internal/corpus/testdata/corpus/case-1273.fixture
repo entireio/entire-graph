@@ -1,0 +1,35 @@
+fixture-archive v1
+file "src/A.php" 162
+<?php
+namespace App;
+
+use App\Http\Client as HttpClient;
+
+class A {
+    public function run() {
+        $c = new HttpClient();
+        return $c->send();
+    }
+}
+
+file "src/B.php" 144
+<?php
+namespace App;
+
+use App\Http\Client;
+
+class B {
+    public function run() {
+        $c = new Client();
+        return $c->send();
+    }
+}
+
+file "src/Http/Client.php" 85
+<?php
+namespace App\Http;
+
+class Client {
+    public function send() { return 1; }
+}
+

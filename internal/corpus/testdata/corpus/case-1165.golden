@@ -1,0 +1,40 @@
+stats files=2 parsed=2 symbols=10 relations=25 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "c.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:c.ts:class:Ctx 1-6 "class Ctx"
+symbol TypeScript:c.ts:method:Ctx.#run 2-2 "#run()" qualified "Ctx.#run" in TypeScript:c.ts:class:Ctx
+symbol TypeScript:c.ts:method:Ctx.run 3-3 "run()" qualified "Ctx.run" in TypeScript:c.ts:class:Ctx
+symbol TypeScript:c.ts:method:Ctx.#only 4-4 "#only()" qualified "Ctx.#only" in TypeScript:c.ts:class:Ctx
+symbol TypeScript:c.ts:method:Ctx.go 5-5 "go()" qualified "Ctx.go" in TypeScript:c.ts:class:Ctx
+symbol TypeScript:c.ts:class:Base 7-7 "class Base"
+symbol TypeScript:c.ts:method:Base.only 7-7 "only()" qualified "Base.only" in TypeScript:c.ts:class:Base
+symbol TypeScript:c.ts:class:Sub 8-8 "class Sub extends Base"
+symbol TypeScript:c.ts:method:Sub.#only 8-8 "#only()" qualified "Sub.#only" in TypeScript:c.ts:class:Sub
+symbol TypeScript:use.ts:function:u 2-2 "function u(c: Ctx, s: Sub)"
+CALLS TypeScript:use.ts:function:u -> TypeScript:c.ts:method:Base.only type_inferred 0.82 module/symbol
+CALLS TypeScript:use.ts:function:u -> TypeScript:c.ts:method:Ctx.run type_inferred 0.83 module/symbol
+CONTAINS TypeScript:c.ts:class:Base -> TypeScript:c.ts:method:Base.only exact 1 file/symbol
+CONTAINS TypeScript:c.ts:class:Ctx -> TypeScript:c.ts:method:Ctx.#only exact 1 file/symbol
+CONTAINS TypeScript:c.ts:class:Ctx -> TypeScript:c.ts:method:Ctx.#run exact 1 file/symbol
+CONTAINS TypeScript:c.ts:class:Ctx -> TypeScript:c.ts:method:Ctx.go exact 1 file/symbol
+CONTAINS TypeScript:c.ts:class:Ctx -> TypeScript:c.ts:method:Ctx.run exact 1 file/symbol
+CONTAINS TypeScript:c.ts:class:Sub -> TypeScript:c.ts:method:Sub.#only exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:class:Base exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:class:Ctx exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:class:Sub exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:method:Base.only exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:method:Ctx.#only exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:method:Ctx.#run exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:method:Ctx.go exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:method:Ctx.run exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:method:Sub.#only exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:u exact 1 file/symbol
+EXTENDS TypeScript:c.ts:class:Sub -> TypeScript:c.ts:class:Base exact 0.9 file/symbol
+IMPORTS file:use.ts -> file:c.ts import_resolved 0.95 module/file
+INHERITS TypeScript:c.ts:class:Sub -> TypeScript:c.ts:class:Base exact 0.9 file/symbol
+PARAM_TYPE TypeScript:use.ts:function:u -> TypeScript:c.ts:class:Ctx import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:u -> TypeScript:c.ts:class:Sub import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:u -> TypeScript:c.ts:class:Ctx import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:u -> TypeScript:c.ts:class:Sub import_resolved 0.85 module/symbol
+records sha256 2ba897b7f490fee8dc6c2d3a17fd01a0158d7139a0441a8d518776b43d65ad24

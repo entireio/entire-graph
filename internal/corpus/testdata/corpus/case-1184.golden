@@ -1,0 +1,43 @@
+stats files=3 parsed=3 symbols=10 relations=27 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "s2.js" JavaScript
+file "store.ts" TypeScript
+file "use.ts" TypeScript
+symbol JavaScript:s2.js:class:JStore 1-1 "class JStore"
+symbol JavaScript:s2.js:method:JStore.find 1-1 "find()" qualified "JStore.find" in JavaScript:s2.js:class:JStore
+symbol JavaScript:s2.js:method:JStore.get 1-1 "static get()" qualified "JStore.get" in JavaScript:s2.js:class:JStore
+symbol JavaScript:s2.js:function:f 2-2 "function f()"
+symbol TypeScript:store.ts:class:VectorStore 1-5 "class VectorStore"
+symbol TypeScript:store.ts:field:VectorStore._i 2-2 "_i : VectorStore" qualified "VectorStore._i" in TypeScript:store.ts:class:VectorStore
+symbol TypeScript:store.ts:method:VectorStore.getSharedInstance 3-3 "static getSharedInstance(dir: string): VectorStore" qualified "VectorStore.getSharedInstance" in TypeScript:store.ts:class:VectorStore
+symbol TypeScript:store.ts:method:VectorStore.searchHybrid 4-4 "searchHybrid(q: string)" qualified "VectorStore.searchHybrid" in TypeScript:store.ts:class:VectorStore
+symbol TypeScript:use.ts:function:search 2-2 "function search()"
+symbol TypeScript:use.ts:function:ctl 3-3 "function ctl()"
+CALLS JavaScript:s2.js:function:f -> JavaScript:s2.js:method:JStore.get exact 0.82 file/symbol
+CALLS TypeScript:use.ts:function:ctl -> TypeScript:store.ts:method:VectorStore.searchHybrid type_inferred 0.85 module/symbol
+CALLS TypeScript:use.ts:function:search -> TypeScript:store.ts:method:VectorStore.getSharedInstance type_inferred 0.82 module/symbol
+CONSTRUCTS JavaScript:s2.js:method:JStore.get -> JavaScript:s2.js:class:JStore exact 0.92 file/symbol
+CONSTRUCTS TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:class:VectorStore exact 0.92 file/symbol
+CONSTRUCTS TypeScript:use.ts:function:ctl -> TypeScript:store.ts:class:VectorStore import_resolved 0.86 module/symbol
+CONTAINS JavaScript:s2.js:class:JStore -> JavaScript:s2.js:method:JStore.find exact 1 file/symbol
+CONTAINS JavaScript:s2.js:class:JStore -> JavaScript:s2.js:method:JStore.get exact 1 file/symbol
+CONTAINS TypeScript:store.ts:class:VectorStore -> TypeScript:store.ts:field:VectorStore._i exact 1 file/symbol
+CONTAINS TypeScript:store.ts:class:VectorStore -> TypeScript:store.ts:method:VectorStore.getSharedInstance exact 1 file/symbol
+CONTAINS TypeScript:store.ts:class:VectorStore -> TypeScript:store.ts:method:VectorStore.searchHybrid exact 1 file/symbol
+DEFINES file:s2.js -> JavaScript:s2.js:class:JStore exact 1 file/symbol
+DEFINES file:s2.js -> JavaScript:s2.js:function:f exact 1 file/symbol
+DEFINES file:s2.js -> JavaScript:s2.js:method:JStore.find exact 1 file/symbol
+DEFINES file:s2.js -> JavaScript:s2.js:method:JStore.get exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:class:VectorStore exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:field:VectorStore._i exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:method:VectorStore.getSharedInstance exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:method:VectorStore.searchHybrid exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:ctl exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:search exact 1 file/symbol
+IMPORTS file:use.ts -> file:store.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:field:VectorStore._i type_inferred 0.9 file/symbol
+RETURNS_TYPE TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:class:VectorStore exact 0.85 file/symbol
+SIMILAR_TO JavaScript:s2.js:method:JStore.find -> JavaScript:s2.js:method:JStore.get pattern 1 workspace/symbol
+USES_TYPE TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:class:VectorStore exact 0.85 file/symbol
+WRITES_FIELD TypeScript:store.ts:method:VectorStore.getSharedInstance -> TypeScript:store.ts:field:VectorStore._i type_inferred 0.9 file/symbol
+records sha256 8481a3d600ae6ec9fea4cc97baeb0324f5daeb3a14c65d265a6594884f6dd7e7

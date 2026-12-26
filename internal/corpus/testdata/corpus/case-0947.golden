@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:interface:PaymentGateway 2-2 "interface PaymentGateway"
+symbol PHP:a.php:class:StripeGateway 3-3 "class StripeGateway implements PaymentGateway"
+symbol PHP:a.php:class:AppServiceProvider 4-4 "class AppServiceProvider"
+symbol PHP:a.php:method:AppServiceProvider.register 4-4 "public function register()" qualified "AppServiceProvider.register" in PHP:a.php:class:AppServiceProvider
+CONTAINS PHP:a.php:class:AppServiceProvider -> PHP:a.php:method:AppServiceProvider.register exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:AppServiceProvider exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:StripeGateway exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:interface:PaymentGateway exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:AppServiceProvider.register exact 1 file/symbol
+IMPLEMENTS PHP:a.php:class:StripeGateway -> PHP:a.php:interface:PaymentGateway exact 0.9 file/symbol
+USES_TYPE PHP:a.php:method:AppServiceProvider.register -> PHP:a.php:class:StripeGateway import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:AppServiceProvider.register -> PHP:a.php:interface:PaymentGateway import_resolved 0.85 module/symbol
+records sha256 43fe8c404e617e99a390b3db4c493c28576286f45551ed6eeacb5ab9663cfea7

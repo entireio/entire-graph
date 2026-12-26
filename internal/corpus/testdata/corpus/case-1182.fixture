@@ -1,0 +1,10 @@
+fixture-archive v1
+file "g.ts" 183
+import { Real } from './item';
+export interface Box<Item> { value: Item; list: Array<Item>; real: Real }
+export class Holder<Item> { v: Item; get<Item>(x: Item): Item { return x; } }
+
+file "item.ts" 42
+export class Item {}
+export class Real {}
+

@@ -1,0 +1,26 @@
+fixture-archive v1
+file "a.cjs.js" 53
+function ra() { return 1; }
+module.exports = { ra };
+
+file "b.js" 46
+module.exports = function rb() { return 2; };
+
+file "c.js" 41
+module.exports = { rc() { return 3; } };
+
+file "d.js" 41
+module.exports = { rd() { return 4; } };
+
+file "e.js" 41
+module.exports = { re() { return 5; } };
+
+file "main.js" 242
+const rules = [require('./b')];
+const cfg = { c: require('./c') };
+register(require('./d'));
+require('./e');
+function loadRules() { return [require('./a.cjs')]; }
+function register(x) { return x; }
+module.exports = { rules, cfg, loadRules };
+

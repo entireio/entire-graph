@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file " leading.ts" TypeScript
+file "nfc.py" Python
+file "normal.ts" TypeScript
+external external:import:unicodedata import "unicodedata"
+symbol TypeScript: leading.ts:function:run 1-3 "function run()"
+symbol TypeScript: leading.ts:function:helper 4-4 "function helper()"
+symbol Python:nfc.py:function:café 2-3 "def café()"
+symbol Python:nfc.py:function:use 4-5 "def use()"
+symbol TypeScript:normal.ts:function:ctl 1-3 "function ctl()"
+CALLS Python:nfc.py:function:use -> Python:nfc.py:function:café exact 0.92 file/symbol
+CALLS TypeScript: leading.ts:function:run -> TypeScript: leading.ts:function:helper exact 0.92 file/symbol
+DATA_FLOWS Python:nfc.py:function:café -> Python:nfc.py:function:use exact 0.75 file/symbol
+DATA_FLOWS TypeScript: leading.ts:function:helper -> TypeScript: leading.ts:function:run exact 0.75 file/symbol
+DEFINES file: leading.ts -> TypeScript: leading.ts:function:helper exact 1 file/symbol
+DEFINES file: leading.ts -> TypeScript: leading.ts:function:run exact 1 file/symbol
+DEFINES file:nfc.py -> Python:nfc.py:function:café exact 1 file/symbol
+DEFINES file:nfc.py -> Python:nfc.py:function:use exact 1 file/symbol
+DEFINES file:normal.ts -> TypeScript:normal.ts:function:ctl exact 1 file/symbol
+IMPORTS file:nfc.py -> external:import:unicodedata name_only 0.8 external/external
+records sha256 f97f79da1523bc634c843bcb9847f87ebe55719dde8a7d356df10c4c0a82c187

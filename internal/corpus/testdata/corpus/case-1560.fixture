@@ -1,0 +1,6 @@
+fixture-archive v1
+file "Z.java" 156
+class Outer1 { static class Inner { void a() {} } }
+class Outer2 { static class Inner { void b() {} } }
+class Z extends Outer2.Inner { void go() { b(); } }
+

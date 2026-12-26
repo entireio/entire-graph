@@ -246,6 +246,11 @@ type ParseStatus struct {
 	GrammarGap bool
 	Code       string
 	Detail     string
+	// contentKey is the Rust change worker's hash of the file's tokens with
+	// comments and the whitespace between tokens left out. The diff compares
+	// it instead of the raw bytes to decide whether a file with no changed
+	// entity changed at module scope. Empty when the worker sent no key.
+	contentKey string
 }
 
 // GoGrammarGapCode is the warning code for a Go file that go/parser accepts but
@@ -423,7 +428,7 @@ func rawParserLanguage(path, content string) (languageSpec, bool) {
 func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
 	spec, ok := languageForPathWithEngine(path, rustEnabled)
 	if !ok {
-		spec, ok = languageForShebang(content)
+		spec, ok = languageForShebangWithEngine(content, rustEnabled())
 	}
 	if !ok {
 		return languageSpec{}, false
@@ -3841,8 +3846,7 @@ func maskLineText(text string) string {
 }
 
 func Supported(path string) bool {
-	_, ok := languageForPath(path)
-	return ok
+	return languageRouter(RustEngineEnabled).supports(path)
 }
 
 var (
@@ -3914,20 +3918,96 @@ func looksLikeCPlusPlusHeader(content string) bool {
 // The host filters paths before dispatch. Reuse the host language's tier
 // for Rust dialects without changing the Go engine's extension tables.
 var rustLanguageExtensions = map[string]languageSpec{
+	".cbl":      {language: "COBOL"},
+	".cob":      {language: "COBOL"},
+	".cobol":    {language: "COBOL"},
+	".cpy":      {language: "COBOL"},
+	".f":        {language: "Fortran"},
+	".f90":      {language: "Fortran"},
+	".f95":      {language: "Fortran"},
+	".f03":      {language: "Fortran"},
+	".f08":      {language: "Fortran"},
+	".vb":       {language: "Visual Basic .NET"},
+	".xaml":     {language: "XAML"},
+	".csproj":   {language: "MSBuild Project"},
+	".vbproj":   {language: "MSBuild Project"},
+	".fsproj":   {language: "MSBuild Project"},
+	".sln":      {language: "MSBuild Project"},
+	".slnx":     {language: "MSBuild Project"},
+	".lisp":     {language: "Common Lisp"},
+	".cl":       {language: "Common Lisp"},
+	".lsp":      {language: "Common Lisp"},
+	".asd":      {language: "Common Lisp"},
+	".dm":       {language: "DreamMaker"},
+	".dme":      {language: "DreamMaker"},
+	".robot":    {language: "Robot Framework"},
+	".resource": {language: "Robot Framework"},
+	".gd":       {language: "GDScript"},
+	// Google Apps Script. The companion may refine a GLSL, Gosu or Genie source.
+	".gs":  treeSitterLanguages[".js"],
+	".vhd": {language: "VHDL", inventoryOnly: true},
+	".lhs": {language: "Literate Haskell", inventoryOnly: true},
+	".pks": {language: "PLSQL", inventoryOnly: true},
+	".pkb": {language: "PLSQL", inventoryOnly: true},
+	// The companion may refine a Babashka script to Clojure.
+	".bb":    {language: "BitBake", inventoryOnly: true},
+	".qmd":   treeSitterLanguages[".md"],
+	".phtml": treeSitterLanguages[".php"],
+	".mjs":   treeSitterLanguages[".js"],
+	".cjs":   treeSitterLanguages[".js"],
+	".mts":   treeSitterLanguages[".ts"],
+	".cts":   treeSitterLanguages[".ts"],
+	".pyi":   treeSitterLanguages[".py"],
+	// The companion checks .inc content and may refine a Puppet .pp file to Pascal.
+	".pas": {language: "Pascal"},
+	".dpr": {language: "Pascal"},
+	".dpk": {language: "Pascal"},
+	".lpr": {language: "Pascal"},
+	".inc": {language: "Pascal"},
+	".dfm": {language: "Pascal"},
+	".lfm": {language: "Pascal"},
 	// Rust inspects .cls content before emitting a file or parsing a change.
-	".cls":     {language: "Apex"},
-	".trigger": {language: "Apex"},
-	".luau":    treeSitterLanguages[".lua"],
-	".ets":     treeSitterLanguages[".ts"],
-	".cu":      treeSitterLanguages[".cpp"],
-	".cuh":     treeSitterLanguages[".cpp"],
-	".ino":     treeSitterLanguages[".cpp"],
-	".metal":   treeSitterLanguages[".cpp"],
-	".vh":      {language: "Verilog", inventoryOnly: true},
+	".cls":       {language: "Apex"},
+	".trigger":   {language: "Apex"},
+	".ps1":       {language: "PowerShell"},
+	".psm1":      {language: "PowerShell"},
+	".psd1":      {language: "PowerShell"},
+	".razor":     {language: "Razor"},
+	".cshtml":    {language: "Razor"},
+	".blade.php": {language: "Blade"},
+	".liquid":    {language: "Liquid"},
+	".luau":      treeSitterLanguages[".lua"],
+	".ets":       treeSitterLanguages[".ts"],
+	".cu":        treeSitterLanguages[".cpp"],
+	".cuh":       treeSitterLanguages[".cpp"],
+	".ino":       treeSitterLanguages[".cpp"],
+	".metal":     treeSitterLanguages[".cpp"],
+	// .v starts as V. The Rust companion checks the source for HDL.
+	".vh":  {language: "Verilog"},
+	".sv":  {language: "SystemVerilog"},
+	".svh": {language: "SystemVerilog"},
+}
+
+// rustContentLanguages are inventory languages the companion selects from a
+// shared extension's content alone; no table entry names them.
+var rustContentLanguages = []string{"Genie", "Gosu"}
+
+func rustTemplateLanguage(language string) bool {
+	return language == "Razor" || language == "Blade" || language == "Liquid"
 }
 
 func languageForPath(path string) (languageSpec, bool) {
-	return languageForPathWithEngine(path, RustEngineEnabled)
+	return languageRouter(RustEngineEnabled).forPath(path)
+}
+
+// A shared extension is sufficient to request content, but cannot supply a
+// language for diagnostics or health when there is no source to inspect.
+func (r languageRouter) forPath(path string) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, r)
+	if pascalInclude(path, spec.language) || sharedScriptExtension(path, spec.language) {
+		return languageSpec{}, false
+	}
+	return spec, ok
 }
 
 // Providers reuse the engine selected for this snapshot.
@@ -3946,10 +4026,20 @@ func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSp
 	if base == "kustomization.yaml" || base == "kustomization.yml" || base == "kustomization" {
 		return languageSpec{language: "Kustomize"}, true
 	}
+	if (base == "jenkinsfile" || strings.HasSuffix(base, ".jenkinsfile")) && rustEnabled() {
+		return treeSitterLanguages[".groovy"], true
+	}
+	// Rake files are Ruby on the Rust engine, which reads their task blocks.
+	if (base == "rakefile" || strings.HasSuffix(base, ".rake")) && rustEnabled() {
+		return treeSitterLanguages[".rb"], true
+	}
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
+		if rustTemplateLanguage(spec.language) && rustEnabled() {
+			spec.inventoryOnly = false
+		}
 		return spec, true
 	}
-	ext := strings.ToLower(filepath.Ext(path))
+	ext := filepath.Ext(base)
 	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
 		return spec, true
 	}
@@ -7123,15 +7213,18 @@ func entityFromNode(ctx context.Context, node *sitter.Node, src []byte, language
 		}
 		kind = "class"
 		name = nodeName(node, src)
-	// Java `annotation_type_declaration` (`@interface Foo`) is deliberately NOT
-	// extracted. It is a type, so emitting it looks correct, but it is a
-	// declaration with no executable body, and its name is the noun the issue
-	// prose repeats ("@NonNull on a primitive array field isn't working"). On a
-	// 43-instance Java locate measurement, emitting it took rank 1 from the fix
-	// site on 6 instances (lombok's @NonNull/@SuperBuilder/@UtilityClass/
-	// @Generated/@Helper marker files, each a one-symbol file whose base name is
-	// also the query term) and improved none. The handler that implements the
-	// annotation is the fix site; the marker never is.
+	// Java `annotation_type_declaration` (`@interface Foo`) is NOT extracted by
+	// this frozen Go engine. It is a declaration with no executable body whose
+	// name is the noun the issue prose repeats ("@NonNull on a primitive array
+	// field isn't working"); on a 43-instance Java locate measurement, ranking
+	// it took rank 1 from the fix site on 6 instances (lombok's marker files)
+	// and improved none. The maintained Rust engine does emit it, as kind
+	// "annotation", so `@NonNull` relates to it for def, neighbors and impact.
+	// Search guarantees the measured ranking cannot move: searchRankedView
+	// (search_excluded.go) removes the kind and every relation touching it
+	// before candidates, preselection, expansion or counts see the graph, and
+	// TestQueryRanksAsIfAnnotationTypesWereAbsent pins query output against
+	// the build that emitted no annotation type.
 	case "constructor_declaration", "compact_constructor_declaration":
 		// Java constructors had no case at all, so a constructor was not a
 		// symbol: it could not be located by search, it had no container, and

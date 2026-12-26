@@ -1,0 +1,33 @@
+stats files=1 parsed=1 symbols=10 relations=19 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:struct:S 3-6 "struct S"
+symbol C++:a.cpp:method:S.S#sig:ea80c9dcc185cd5b 4-4 "S()" qualified "S.S" in C++:a.cpp:struct:S
+symbol C++:a.cpp:field:S.v 5-5 "v int" qualified "S.v" in C++:a.cpp:struct:S
+symbol C++:a.cpp:function:S 7-11 "S::S() try : v(build_it()) { } catch (...) { log_err(); }"
+symbol C++:a.cpp:struct:Ctl 12-15 "struct Ctl"
+symbol C++:a.cpp:method:Ctl.Ctl#sig:4c5ae79d2d8aa853 13-13 "Ctl()" qualified "Ctl.Ctl" in C++:a.cpp:struct:Ctl
+symbol C++:a.cpp:field:Ctl.v 14-14 "v int" qualified "Ctl.v" in C++:a.cpp:struct:Ctl
+symbol C++:a.cpp:function:Ctl 16-18 "Ctl::Ctl() : v(build_it())"
+symbol C++:a.cpp:function:build_it 19-21 "int build_it()"
+symbol C++:a.cpp:function:log_err 22-23 "void log_err()"
+CALLS C++:a.cpp:function:Ctl -> C++:a.cpp:function:build_it exact 0.92 file/symbol
+CALLS C++:a.cpp:function:S -> C++:a.cpp:function:build_it exact 0.92 file/symbol
+CALLS C++:a.cpp:function:S -> C++:a.cpp:function:log_err exact 0.92 file/symbol
+CALLS file:a.cpp -> C++:a.cpp:function:build_it exact 0.8 file/symbol
+CALLS file:a.cpp -> C++:a.cpp:function:log_err exact 0.8 file/symbol
+CONTAINS C++:a.cpp:struct:Ctl -> C++:a.cpp:field:Ctl.v exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Ctl -> C++:a.cpp:method:Ctl.Ctl#sig:4c5ae79d2d8aa853 exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:S -> C++:a.cpp:field:S.v exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:S -> C++:a.cpp:method:S.S#sig:ea80c9dcc185cd5b exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Ctl.v exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:S.v exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:Ctl exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:S exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:build_it exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:log_err exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Ctl.Ctl#sig:4c5ae79d2d8aa853 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:S.S#sig:ea80c9dcc185cd5b exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:Ctl exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:S exact 1 file/symbol
+records sha256 3841a7f09924665cd0334c2b910a363b454666530e24615605c7737b0a4d70f6

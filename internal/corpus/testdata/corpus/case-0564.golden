@@ -1,0 +1,38 @@
+stats files=3 parsed=3 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+file "B.cs" C#
+file "C.cs" C#
+symbol C#:A.cs:class:Enc 1-13 "public class Enc"
+symbol C#:A.cs:method:Enc.Before 3-4 "public void Before()" qualified "Enc.Before" in C#:A.cs:class:Enc
+symbol C#:A.cs:method:Enc.Prüfen 6-9 "public void Prüfen()" qualified "Enc.Prüfen" in C#:A.cs:class:Enc
+symbol C#:A.cs:method:Enc.After 10-12 "public void After()" qualified "Enc.After" in C#:A.cs:class:Enc
+symbol C#:B.cs:class:Utf 1-7 "public class Utf"
+symbol C#:B.cs:method:Utf.Prüfen 2-3 "public void Prüfen()" qualified "Utf.Prüfen" in C#:B.cs:class:Utf
+symbol C#:B.cs:method:Utf.After 4-6 "public void After()" qualified "Utf.After" in C#:B.cs:class:Utf
+symbol C#:C.cs:class:Bom 1-7 "public class Bom"
+symbol C#:C.cs:method:Bom.One 2-3 "public void One()" qualified "Bom.One" in C#:C.cs:class:Bom
+symbol C#:C.cs:method:Bom.Two 4-6 "public void Two()" qualified "Bom.Two" in C#:C.cs:class:Bom
+CALLS C#:A.cs:method:Enc.After -> C#:A.cs:method:Enc.Prüfen exact 0.92 file/symbol
+CALLS C#:A.cs:method:Enc.Prüfen -> C#:A.cs:method:Enc.Before exact 0.92 file/symbol
+CALLS C#:B.cs:method:Utf.After -> C#:B.cs:method:Utf.Prüfen exact 0.92 file/symbol
+CALLS C#:C.cs:method:Bom.Two -> C#:C.cs:method:Bom.One exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.After exact 1 file/symbol
+CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Before exact 1 file/symbol
+CONTAINS C#:A.cs:class:Enc -> C#:A.cs:method:Enc.Prüfen exact 1 file/symbol
+CONTAINS C#:B.cs:class:Utf -> C#:B.cs:method:Utf.After exact 1 file/symbol
+CONTAINS C#:B.cs:class:Utf -> C#:B.cs:method:Utf.Prüfen exact 1 file/symbol
+CONTAINS C#:C.cs:class:Bom -> C#:C.cs:method:Bom.One exact 1 file/symbol
+CONTAINS C#:C.cs:class:Bom -> C#:C.cs:method:Bom.Two exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Enc exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Enc.After exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Enc.Before exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Enc.Prüfen exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:Utf exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Utf.After exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Utf.Prüfen exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:class:Bom exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:method:Bom.One exact 1 file/symbol
+DEFINES file:C.cs -> C#:C.cs:method:Bom.Two exact 1 file/symbol
+SIMILAR_TO C#:A.cs:method:Enc.After -> C#:B.cs:method:Utf.After pattern 1 workspace/symbol
+records sha256 468cb1189fc9b3a7a742a3a9882105f6fb1215124222f8e3128b8e02a9f5d59e

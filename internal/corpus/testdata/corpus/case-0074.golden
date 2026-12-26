@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages PLSQL=inventory-only SQL=semantic
+file "emp.sql" SQL
+file "emp_body.pkb" PLSQL
+file "emp_spec.pks" PLSQL
+symbol SQL:emp.sql:table:employees 1-1 "CREATE TABLE employees (id INT, name TEXT)"
+symbol SQL:emp.sql:function:get_emp 2-2 "CREATE FUNCTION get_emp(p_id INT) RETURNS INT AS $$ SELECT 1 $$ LANGUAGE sql"
+symbol PLSQL:emp_body.pkb:document:emp_body 1-3 "plsql document emp_body"
+symbol PLSQL:emp_spec.pks:document:emp_spec 1-3 "plsql document emp_spec"
+DEFINES file:emp.sql -> SQL:emp.sql:function:get_emp exact 1 file/symbol
+DEFINES file:emp.sql -> SQL:emp.sql:table:employees exact 1 file/symbol
+DEFINES file:emp_body.pkb -> PLSQL:emp_body.pkb:document:emp_body exact 1 file/symbol
+DEFINES file:emp_spec.pks -> PLSQL:emp_spec.pks:document:emp_spec exact 1 file/symbol
+records sha256 fe4062b054628f65a1d66fafde3fea40148c1da38df08523ab8085f4dbabfcfd

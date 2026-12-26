@@ -1,0 +1,12 @@
+fixture-archive v1
+file "Card.css" 17
+.card{color:red}
+
+file "Card.tsx" 57
+import './Card.css';
+export function Card(){return null}
+
+file "Other.tsx" 55
+import './Card.css';
+export function Other(){return 1}
+

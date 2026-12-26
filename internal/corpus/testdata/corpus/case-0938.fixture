@@ -1,0 +1,10 @@
+fixture-archive v1
+file "Mode.h" 170
+#import <Foundation/Foundation.h>
+typedef NS_ENUM(NSInteger, Mode) {
+  ModeOld API_DEPRECATED("x", ios(1.0, 2.0)) = 1,
+  ModeCurrent = 2,
+};
+@interface K : NSObject
+@end
+

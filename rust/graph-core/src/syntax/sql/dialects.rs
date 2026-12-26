@@ -25,7 +25,7 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
         LazyLock::new(|| Regex::new(r"(?i)\bas\s+('\s*')").unwrap());
     static NOCOUNT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)\bset\s+nocount\s+on\s*;").unwrap());
-    let code = scan(masked, true);
+    let code = scan(masked, Mask::Literals);
     if code.contains(&b'[') {
         for m in BRACKET.find_iter(&code) {
             // Only reached during error recovery. Keep unambiguous
@@ -55,7 +55,7 @@ pub(super) fn prepare(src: &[u8], masked: &mut [u8], result: &mut Vec<Entity>) {
         );
         replacement(&mut masked[go.range()], if terminated { b"" } else { b";" });
     }
-    let code = scan(masked, true);
+    let code = scan(masked, Mask::Literals);
     for cap in PROCEDURE.captures_iter(&code) {
         let head = cap.get(0).unwrap();
         // Keep the body in the grammar so invalid SQL still fails. The

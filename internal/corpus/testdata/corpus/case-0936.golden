@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Demo.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Demo.m:class:Guide#sig:4d21608ee8faf769 1-3 "@interface Guide : NSObject - (void)show; @end"
+symbol Objective-C:Demo.m:class:Guide#sig:b0eacbbb6ee33eec 4-7 "@implementation Guide - (void)show { } @end"
+symbol Objective-C:Demo.m:method:Guide.show 5-6 "- (void)show" qualified "Guide.show" in Objective-C:Demo.m:class:Guide#sig:b0eacbbb6ee33eec
+symbol Objective-C:Demo.m:class:Controller 8-18 "@implementation Controller - (void)go2 { Guide *g = [[Guide alloc] init]; [g show]; } - (void)go3 { [self helper]; } - (void)helper { } @end"
+symbol Objective-C:Demo.m:method:Controller.go2 9-12 "- (void)go2" qualified "Controller.go2" in Objective-C:Demo.m:class:Controller
+symbol Objective-C:Demo.m:method:Controller.go3 13-15 "- (void)go3" qualified "Controller.go3" in Objective-C:Demo.m:class:Controller
+symbol Objective-C:Demo.m:method:Controller.helper 16-17 "- (void)helper" qualified "Controller.helper" in Objective-C:Demo.m:class:Controller
+CALLS Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.show type_inferred 0.85 file/symbol
+CALLS Objective-C:Demo.m:method:Controller.go3 -> Objective-C:Demo.m:method:Controller.helper type_inferred 0.9 file/symbol
+CONTAINS Objective-C:Demo.m:class:Controller -> Objective-C:Demo.m:method:Controller.go2 exact 1 file/symbol
+CONTAINS Objective-C:Demo.m:class:Controller -> Objective-C:Demo.m:method:Controller.go3 exact 1 file/symbol
+CONTAINS Objective-C:Demo.m:class:Controller -> Objective-C:Demo.m:method:Controller.helper exact 1 file/symbol
+CONTAINS Objective-C:Demo.m:class:Guide#sig:b0eacbbb6ee33eec -> Objective-C:Demo.m:method:Guide.show exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:class:Controller exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:class:Guide#sig:4d21608ee8faf769 exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:class:Guide#sig:b0eacbbb6ee33eec exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:method:Controller.go2 exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:method:Controller.go3 exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:method:Controller.helper exact 1 file/symbol
+DEFINES file:Demo.m -> Objective-C:Demo.m:method:Guide.show exact 1 file/symbol
+EXTENDS Objective-C:Demo.m:class:Guide#sig:4d21608ee8faf769 -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Demo.m:class:Guide#sig:4d21608ee8faf769 -> external:type:NSObject name_only 0.8 external/external
+records sha256 3e1e7a27c4b3232a70391a2c0b882e040fbd2075dbba6ddd4b61e12557fb01d4

@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=7 relations=12 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:Effect#sig:b8d23132c3e2b4e2 1-1 "public class Effect"
+symbol C#:A.cs:method:Effect.Stop 1-1 "public void Stop()" qualified "Effect.Stop" in C#:A.cs:class:Effect#sig:b8d23132c3e2b4e2
+symbol C#:A.cs:class:Effect#sig:832519e518c571d2 2-2 "public class Effect<T> : Effect"
+symbol C#:A.cs:method:Effect.Start 2-2 "public void Start()" qualified "Effect.Start" in C#:A.cs:class:Effect#sig:832519e518c571d2
+symbol C#:A.cs:class:Tween 3-3 "public class Tween<T> : Effect<T>"
+symbol C#:A.cs:class:U 4-4 "public class U"
+symbol C#:A.cs:method:U.Go 4-4 "public void Go(Effect e, Effect<int> g)" qualified "U.Go" in C#:A.cs:class:U
+CONTAINS C#:A.cs:class:Effect#sig:832519e518c571d2 -> C#:A.cs:method:Effect.Start exact 1 file/symbol
+CONTAINS C#:A.cs:class:Effect#sig:b8d23132c3e2b4e2 -> C#:A.cs:method:Effect.Stop exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Effect#sig:832519e518c571d2 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Effect#sig:b8d23132c3e2b4e2 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Tween exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Effect.Start exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Effect.Stop exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Go exact 1 file/symbol
+EXTENDS C#:A.cs:class:Effect#sig:832519e518c571d2 -> C#:A.cs:class:Effect#sig:b8d23132c3e2b4e2 exact 0.7 file/symbol
+INHERITS C#:A.cs:class:Effect#sig:832519e518c571d2 -> C#:A.cs:class:Effect#sig:b8d23132c3e2b4e2 exact 0.7 file/symbol
+records sha256 f15b6e7290c498bb380aac7599ea5a687be77e06ec4f8ef6e6080d4be464830f

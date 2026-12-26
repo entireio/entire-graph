@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+file "b.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:a.ts:class:Alpha 1-1 "class Alpha"
+symbol TypeScript:a.ts:method:Alpha.save 1-1 "static save()" qualified "Alpha.save" in TypeScript:a.ts:class:Alpha
+symbol TypeScript:b.ts:class:Beta 1-1 "class Beta"
+symbol TypeScript:b.ts:method:Beta.save 1-1 "static save()" qualified "Beta.save" in TypeScript:b.ts:class:Beta
+symbol TypeScript:use.ts:function:go 3-3 "function go()"
+symbol TypeScript:use.ts:function:go2 4-4 "function go2()"
+CALLS TypeScript:use.ts:function:go2 -> TypeScript:a.ts:method:Alpha.save type_inferred 0.82 module/symbol
+CALLS TypeScript:use.ts:function:go -> TypeScript:b.ts:method:Beta.save type_inferred 0.82 module/symbol
+CONTAINS TypeScript:a.ts:class:Alpha -> TypeScript:a.ts:method:Alpha.save exact 1 file/symbol
+CONTAINS TypeScript:b.ts:class:Beta -> TypeScript:b.ts:method:Beta.save exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Alpha exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Alpha.save exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:class:Beta exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:method:Beta.save exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:go exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:go2 exact 1 file/symbol
+IMPORTS file:use.ts -> file:a.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:b.ts import_resolved 0.95 module/file
+records sha256 2249c9ff9cd50f4789805a6eddd7a6bbc6843a535d35be18692d70c2737eb3f1

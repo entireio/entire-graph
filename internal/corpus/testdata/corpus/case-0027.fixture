@@ -1,0 +1,16 @@
+fixture-archive v1
+file "m.py" 76
+class Err(Exception):
+    def reject(self): return 1
+def helper(): return 1
+
+file "n.py" 122
+from m import Err, helper
+def a():
+    e = Err()
+    helper()
+    helper()
+    return e.reject()
+def b():
+    raise Err()
+

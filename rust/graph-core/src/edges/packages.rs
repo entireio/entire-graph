@@ -6,20 +6,25 @@ type Target = (usize, f64, &'static str);
 #[derive(Default)]
 pub(super) struct Packages {
     jvm: HashMap<String, Target>,
+    // Declared JVM packages. A file may declare more top-level types than
+    // its file name, so an unresolved class in such a package is not external.
+    jvm_packages: HashSet<String>,
     php: HashMap<String, Option<Target>>,
+    // Retain the symbol as well as the file. One file can declare the same
+    // short function name in two different namespaces.
+    php_functions: HashMap<String, Option<(usize, usize)>>,
 }
 
 fn class_name(spec: &str) -> String {
-    let name = re!(r"(?i)^(?:function|const)\s+").replace(spec.trim(), "");
-    let name = re!(r"(?i)\s+as\s+").split(&name).next().unwrap();
+    let name = re!(r"(?i)\s+as\s+").split(spec.trim()).next().unwrap();
     re!(r"[./\\]+")
         .replace_all(name.trim(), "\\")
         .trim_matches('\\')
-        .to_owned()
+        .to_ascii_lowercase()
 }
 
 impl Packages {
-    pub fn new(inv: &Inventory) -> Self {
+    pub fn new(inv: &Inventory, scopes: &type_imports::Index<'_>) -> Self {
         let mut this = Self::default();
         let mut prefixes = Vec::new();
         let mut composer = Vec::new();
@@ -102,10 +107,13 @@ impl Packages {
         for (i, f) in inv.files.iter().enumerate() {
             if matches!(extension(&f.path), "java" | "kt" | "kts" | "scala" | "sc") {
                 let base = stem(&f.path).rsplit('/').next().unwrap();
-                let content = String::from_utf8_lossy(&f.content);
-                let key = re!(r"(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)")
-                    .captures(&content)
-                    .map_or_else(|| base.to_owned(), |c| format!("{}.{base}", &c[1]));
+                let package = scopes.namespace(&f.path, 0);
+                this.jvm_packages.insert(package.to_owned());
+                let key = if package.is_empty() {
+                    base.to_owned()
+                } else {
+                    format!("{package}.{base}")
+                };
                 for prefix in &prefixes {
                     if &key != prefix && !key.starts_with(&format!("{prefix}.")) {
                         this.jvm.entry(format!("{prefix}.{key}")).or_insert((
@@ -121,10 +129,24 @@ impl Packages {
                     "JVM package import resolved through package declaration",
                 ));
             } else if f.language == "PHP" {
-                let content = String::from_utf8_lossy(&f.content);
-                let ns = re!(r"(?im)^\s*namespace\s+([A-Za-z_][A-Za-z0-9_\\]*)\s*(?:[;{]|$)")
-                    .captures(&content)
-                    .map_or_else(String::new, |c| format!("{}\\", class_name(&c[1])));
+                let content = edge_source(f);
+                for (index, symbol) in f
+                    .symbols
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.kind == "function" && !s.local)
+                {
+                    let ns = scopes.namespace(&f.path, symbol.source_start_byte);
+                    let key = if ns.is_empty() {
+                        symbol.name.to_ascii_lowercase()
+                    } else {
+                        format!("{}\\{}", class_name(ns), symbol.name.to_ascii_lowercase())
+                    };
+                    this.php_functions
+                        .entry(key)
+                        .and_modify(|t| *t = None)
+                        .or_insert(Some((i, index)));
+                }
                 let mut register = |name: String, target: Target| {
                     this.php
                         .entry(name)
@@ -135,22 +157,75 @@ impl Packages {
                         })
                         .or_insert(Some(target));
                 };
-                for c in re!(r"(?im)^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b").captures_iter(&content){
-                    let name=format!("{ns}{}",&c[1]);
-                    for (prefix,dir) in &composer{
-                        if !name.starts_with(prefix) && (dir.is_empty() || f.path.starts_with(&format!("{dir}/"))){
-                            register(format!("{prefix}{name}"),(i,0.88,"PHP namespace import resolved through composer PSR-4 autoload"));
+                // Use parsed declarations whenever available. A manifest-only
+                // inventory may still provide source without symbols.
+                let fallback = f.symbols.is_empty();
+                let parsed = f
+                    .symbols
+                    .iter()
+                    .filter(|s| !s.local && is_type(s))
+                    .map(|s| (s.source_start_byte, s.name.as_str()));
+                let recovered = re!(r"(?im)^\s*(?:abstract\s+|final\s+)?(?:class|interface|trait|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\b").captures_iter(&content).map(|c| (c.get(0).unwrap().start(),c.get(1).unwrap().as_str()));
+                for (offset, ty) in
+                    parsed.chain(fallback.then_some(recovered).into_iter().flatten())
+                {
+                    let ns = scopes.namespace(&f.path, offset);
+                    let ty = ty.to_ascii_lowercase();
+                    let name = if ns.is_empty() {
+                        ty
+                    } else {
+                        format!("{}\\{ty}", class_name(ns))
+                    };
+                    for (prefix, dir) in &composer {
+                        if !name.starts_with(prefix)
+                            && (dir.is_empty() || f.path.starts_with(&format!("{dir}/")))
+                        {
+                            register(
+                                format!("{prefix}{name}"),
+                                (
+                                    i,
+                                    0.88,
+                                    "PHP namespace import resolved through composer PSR-4 autoload",
+                                ),
+                            );
                         }
                     }
-                    register(name,(i,0.87,"PHP namespace import resolved through local type declaration"));
+                    register(
+                        name,
+                        (
+                            i,
+                            0.87,
+                            "PHP namespace import resolved through local type declaration",
+                        ),
+                    );
                 }
             }
         }
         this
     }
 
+    pub(super) fn php_function(&self, spec: &str) -> Option<(usize, usize)> {
+        let name = imports::php_function_path(spec)?;
+        *self.php_functions.get(&class_name(name))?
+    }
+
+    pub fn jvm_package(&self, name: &str) -> bool {
+        self.jvm_packages.contains(name)
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<Target> {
         if extension(path) == "php" {
+            if re!(r"(?i)^function\s+").is_match(spec) {
+                let (file, _) = self.php_function(spec)?;
+                return Some((
+                    file,
+                    0.87,
+                    "PHP namespace import resolved through local function declaration",
+                ));
+            }
+            if re!(r"(?i)^const\s+").is_match(spec) {
+                return None;
+            }
             return self.php.get(&class_name(spec)).copied().flatten();
         }
         if spec.ends_with(".*") {
@@ -184,7 +259,7 @@ mod tests {
                 ..Default::default()
             });
         }
-        let packages = Packages::new(&inv);
+        let packages = Packages::new(&inv, &type_imports::Index::new(&inv));
         assert_eq!(
             packages.resolve("Demo.kt", "example.Util.run").unwrap().0,
             0

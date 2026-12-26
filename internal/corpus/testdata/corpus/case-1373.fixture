@@ -1,0 +1,30 @@
+fixture-archive v1
+file "src/main.ts" 91
+import { decide } from './policy';
+
+export function run(): boolean {
+  return decide(3);
+}
+
+file "src/policy.test.ts" 256
+import { decide } from './policy';
+
+describe('decide', () => {
+  it('accepts two', () => {
+    expect(decide(2)).toBe(true);
+  });
+});
+
+test('rejects zero', function () {
+  expect(decide(0)).toBe(false);
+});
+
+function namedHelper() {
+  return decide(5);
+}
+
+file "src/policy.ts" 63
+export function decide(x: number): boolean {
+  return x > 1;
+}
+

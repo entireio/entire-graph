@@ -1,0 +1,26 @@
+fixture-archive v1
+file "a/a.go" 83
+package a
+
+import (
+	"fmt"
+	"example.com/m/b"
+)
+
+func Run() { fmt.Println(b.F()) }
+
+file "b/b.go" 37
+package b
+
+func F() int { return 1 }
+
+file "b/c.go" 37
+package b
+
+func G() int { return 2 }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+

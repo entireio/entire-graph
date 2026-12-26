@@ -53,7 +53,16 @@ sh scripts/gen-notices.sh --check
 
 `go test ./...` exercises the full suite and can take several minutes on a cold
 cache. CI additionally runs the POSIX shell suite
-(`sh scripts/entire-graph-statusline_test.sh`) and a sharded Windows run.
+(`sh scripts/entire-graph-statusline_test.sh`), a sharded Windows run, and the
+`risk-gate` workflow, which runs the GitHub Action in `action.yml` against a
+fixture pull request (`python3 -I -m unittest discover -s action -p '*_test.py'`
+covers its comment script locally).
+
+The `merge-base compare` workflow builds your pull request's merge base and
+head and fails when a symbol or relation the merge base records on the fixture
+corpus is gone at the head, unless you list it with a reason in
+`tools/mergebasecompare/intended-removals.txt`. Run it before pushing with
+`mise run compare:merge-base` (see `tools/mergebasecompare/README.md`).
 
 ## Changes that need more than code
 
@@ -93,9 +102,14 @@ cache. CI additionally runs the POSIX shell suite
   tool knows. Check the entry's `note`, regenerate
   `NOTICES`, and bump `IdentityRevision` in `internal/sem/provider.go` in the
   same commit when parse results change.
-- **User-visible behavior** belongs in `CHANGELOG.md` under the unreleased
-  section, grouped by Keep a Changelog heading. Tagged releases publish that
-  section verbatim as their release notes.
+- **User-visible behavior** gets a changelog fragment: one file,
+  `changelog.d/<section>/<name>.md`, holding the entry without its leading
+  `- `. Do not edit `CHANGELOG.md`; the `changelog` pull request check fails a
+  direct edit, and a shipped change without a fragment unless the description
+  has a line `Changelog: none`. `mise run changelog:release <version>`
+  assembles the fragments into `CHANGELOG.md` at a release, and tagged
+  releases publish that section verbatim as their release notes.
+  [`changelog.d/README.md`](changelog.d/README.md) has the details.
 - **A test that creates a symlink fixture** must skip where the host withholds
   the privilege rather than fail. An ordinary Windows account without Developer
   Mode refuses `os.Symlink`, and nothing a pull request is checked on can see
@@ -124,9 +138,14 @@ cache. CI additionally runs the POSIX shell suite
   review split from behavior changes.
 - Describe how you verified the change, including the command you ran. A claim
   with no command behind it will be asked for one.
-- Report security-relevant findings through
-  [GitHub Issues](https://github.com/entireio/entire-graph/issues) if they are
-  already public, and privately to the maintainers if they are not.
+- GitHub does not run the test workflow for a pull request that conflicts with
+  its base branch. The `merge-conflict` workflow's check "Merges cleanly into
+  the base branch" fails in that case and names the conflicting files. Merge
+  the base branch, resolve and push: only a push starts the test run. If the
+  base branch changes so that the conflict disappears on its own, re-running
+  the failed check turns it green, but the tests still need a push.
+- Report a suspected vulnerability privately as described in
+  [SECURITY.md](SECURITY.md), not in a public issue.
 
 ## Repository orientation
 

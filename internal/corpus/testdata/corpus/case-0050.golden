@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "cjk.py" Python
+symbol Python:cjk.py:class:道具处理类 1-6 "class 道具处理类"
+symbol Python:cjk.py:method:道具处理类.初始化 2-3 "def 初始化(self)" qualified "道具处理类.初始化" in Python:cjk.py:class:道具处理类
+symbol Python:cjk.py:method:道具处理类.数据处理 5-6 "def 数据处理(self)" qualified "道具处理类.数据处理" in Python:cjk.py:class:道具处理类
+symbol Python:cjk.py:function:straße 9-10 "def straße()"
+symbol Python:cjk.py:function:STRASSE 13-14 "def STRASSE()"
+CALLS Python:cjk.py:function:STRASSE -> Python:cjk.py:function:straße exact 0.92 file/symbol
+CALLS Python:cjk.py:method:道具处理类.数据处理 -> Python:cjk.py:method:道具处理类.初始化 type_inferred 0.9 file/symbol
+CONTAINS Python:cjk.py:class:道具处理类 -> Python:cjk.py:method:道具处理类.初始化 exact 1 file/symbol
+CONTAINS Python:cjk.py:class:道具处理类 -> Python:cjk.py:method:道具处理类.数据处理 exact 1 file/symbol
+DATA_FLOWS Python:cjk.py:function:straße -> Python:cjk.py:function:STRASSE exact 0.75 file/symbol
+DEFINES file:cjk.py -> Python:cjk.py:class:道具处理类 exact 1 file/symbol
+DEFINES file:cjk.py -> Python:cjk.py:function:STRASSE exact 1 file/symbol
+DEFINES file:cjk.py -> Python:cjk.py:function:straße exact 1 file/symbol
+DEFINES file:cjk.py -> Python:cjk.py:method:道具处理类.初始化 exact 1 file/symbol
+DEFINES file:cjk.py -> Python:cjk.py:method:道具处理类.数据处理 exact 1 file/symbol
+records sha256 d9ce5e791f5b649ded94e0310b4befbefabacf0833f268304ed09f28709ef61b

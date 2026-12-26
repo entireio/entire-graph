@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "expr/nodes.go" Go
+file "go.mod" Go Module
+file "plugincontext/p.go" Go
+symbol Go:expr/nodes.go:type:pluginContextProvider 3-5 "pluginContextProvider interface { GetWithDataSource(uid string) error }"
+symbol Go:expr/nodes.go:method:pluginContextProvider.GetWithDataSource 4-4 "GetWithDataSource(uid string) error" qualified "pluginContextProvider.GetWithDataSource" in Go:expr/nodes.go:type:pluginContextProvider
+symbol Go:expr/nodes.go:type:DSNode 7-9 "DSNode struct { provider pluginContextProvider }"
+symbol Go:expr/nodes.go:field:DSNode.provider 8-8 "provider pluginContextProvider" qualified "DSNode.provider" in Go:expr/nodes.go:type:DSNode
+symbol Go:expr/nodes.go:method:DSNode.Execute 11-13 "func (d *DSNode) Execute() error" qualified "DSNode.Execute" in Go:expr/nodes.go:type:DSNode
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:plugincontext/p.go:type:Provider 3-3 "Provider struct{}"
+symbol Go:plugincontext/p.go:method:Provider.GetWithDataSource 5-5 "func (p *Provider) GetWithDataSource(uid string) error" qualified "Provider.GetWithDataSource" in Go:plugincontext/p.go:type:Provider
+CALLS Go:expr/nodes.go:method:DSNode.Execute -> Go:expr/nodes.go:method:pluginContextProvider.GetWithDataSource type_inferred 0.77 file/symbol
+CALLS Go:expr/nodes.go:method:DSNode.Execute -> Go:plugincontext/p.go:method:Provider.GetWithDataSource type_inferred 0.7 module/symbol
+CONTAINS Go:expr/nodes.go:type:DSNode -> Go:expr/nodes.go:field:DSNode.provider exact 1 file/symbol
+CONTAINS Go:expr/nodes.go:type:DSNode -> Go:expr/nodes.go:method:DSNode.Execute exact 1 file/symbol
+CONTAINS Go:expr/nodes.go:type:pluginContextProvider -> Go:expr/nodes.go:method:pluginContextProvider.GetWithDataSource exact 1 file/symbol
+CONTAINS Go:plugincontext/p.go:type:Provider -> Go:plugincontext/p.go:method:Provider.GetWithDataSource exact 1 file/symbol
+DEFINES file:expr/nodes.go -> Go:expr/nodes.go:field:DSNode.provider exact 1 file/symbol
+DEFINES file:expr/nodes.go -> Go:expr/nodes.go:method:DSNode.Execute exact 1 file/symbol
+DEFINES file:expr/nodes.go -> Go:expr/nodes.go:method:pluginContextProvider.GetWithDataSource exact 1 file/symbol
+DEFINES file:expr/nodes.go -> Go:expr/nodes.go:type:DSNode exact 1 file/symbol
+DEFINES file:expr/nodes.go -> Go:expr/nodes.go:type:pluginContextProvider exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:plugincontext/p.go -> Go:plugincontext/p.go:method:Provider.GetWithDataSource exact 1 file/symbol
+DEFINES file:plugincontext/p.go -> Go:plugincontext/p.go:type:Provider exact 1 file/symbol
+IMPLEMENTS Go:plugincontext/p.go:type:Provider -> Go:expr/nodes.go:type:pluginContextProvider type_inferred 0.85 module/symbol
+READS_FIELD Go:expr/nodes.go:method:DSNode.Execute -> Go:expr/nodes.go:field:DSNode.provider type_inferred 0.9 file/symbol
+USES_TYPE Go:expr/nodes.go:method:DSNode.Execute -> Go:expr/nodes.go:type:DSNode exact 0.85 file/symbol
+USES_TYPE Go:expr/nodes.go:type:DSNode -> Go:expr/nodes.go:type:pluginContextProvider exact 0.85 file/symbol
+USES_TYPE Go:plugincontext/p.go:method:Provider.GetWithDataSource -> Go:plugincontext/p.go:type:Provider exact 0.85 file/symbol
+records sha256 5947ab4829d127c3124efbd72e8879138683ec9bd23bf9d6be1dfee8f6cf05a0

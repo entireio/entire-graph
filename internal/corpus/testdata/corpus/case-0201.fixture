@@ -1,0 +1,36 @@
+fixture-archive v1
+file "chart/Chart.yaml" 42
+apiVersion: v2
+name: chart
+version: 0.1.0
+
+file "chart/templates/deploy.yaml" 323
+{{- if .Values.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "chart.fullname" . }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicas }}
+  template:
+    spec:
+      containers:
+        - name: app
+          image: "{{ .Values.image }}"
+{{- end }}
+
+file "chart/values.yaml" 35
+enabled: true
+replicas: 2
+image: x
+
+file "src/a.py" 22
+def f():
+    return 1
+
+file "src/bad.yaml" 26
+key: [unclosed
+  bad: : :
+

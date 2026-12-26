@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:function:signal 1-2 "def signal()"
+symbol Python:m.py:function:f 4-9 "def f()"
+CALLS Python:m.py:function:f -> Python:m.py:function:signal exact 0.92 file/symbol
+DEFINES file:m.py -> Python:m.py:function:f exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:signal exact 1 file/symbol
+records sha256 f72acca9d9a842860aa79df5f649caa5cc4f69b5cc23e26ddebb425254d2f1a2

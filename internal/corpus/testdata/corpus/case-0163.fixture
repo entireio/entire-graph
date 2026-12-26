@@ -1,0 +1,22 @@
+fixture-archive v1
+file "app.py" 56
+from pkg.cache import load
+def run():
+    return load()
+
+file "pkg/__init__.py" 0
+
+file "pkg/cache.py" 51
+def save(x):
+    return x
+def load():
+    return 1
+
+file "pkg/other.py" 118
+from pkg.cache import save
+def cache():
+    """cache things"""
+    return save(1)
+def cache_all():
+    return cache()
+

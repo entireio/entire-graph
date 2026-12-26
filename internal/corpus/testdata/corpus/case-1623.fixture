@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.py" 50
+def f(x):
+    return x + 1
+def g(y):
+    return y
+

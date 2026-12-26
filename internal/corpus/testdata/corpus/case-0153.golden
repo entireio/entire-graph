@@ -1,0 +1,47 @@
+stats files=5 parsed=5 symbols=7 relations=28 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+file "pkg/b.py" Python
+file "shape.ts" TypeScript
+file "t.ts" TypeScript
+external external:import:__future__ import "__future__"
+external external:import:__future__.annotations import "__future__.annotations"
+external external:import:typing import "typing"
+external external:import:typing.TYPE_CHECKING import "typing.TYPE_CHECKING"
+symbol Python:pkg/a.py:function:use 6-7 "def use(x: \"B\") -> int"
+symbol Python:pkg/b.py:class:B 3-5 "class B"
+symbol Python:pkg/b.py:method:B.m 4-5 "def m(self)" qualified "B.m" in Python:pkg/b.py:class:B
+symbol TypeScript:shape.ts:interface:Shape 1-1 "interface Shape"
+symbol TypeScript:shape.ts:field:Shape.r 1-1 "r : number" qualified "Shape.r" in TypeScript:shape.ts:interface:Shape
+symbol TypeScript:shape.ts:function:area 2-2 "function area(s: Shape)"
+symbol TypeScript:t.ts:function:f 3-3 "function f(s: Shape)"
+CALLS Python:pkg/b.py:method:B.m -> Python:pkg/a.py:function:use import_resolved 0.86 module/symbol
+CALLS TypeScript:t.ts:function:f -> TypeScript:shape.ts:function:area import_resolved 0.86 module/symbol
+CONTAINS Python:pkg/b.py:class:B -> Python:pkg/b.py:method:B.m exact 1 file/symbol
+CONTAINS TypeScript:shape.ts:interface:Shape -> TypeScript:shape.ts:field:Shape.r exact 1 file/symbol
+DATA_FLOWS Python:pkg/a.py:function:use -> Python:pkg/b.py:method:B.m import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:shape.ts:function:area -> TypeScript:t.ts:function:f import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:t.ts:function:f -> TypeScript:shape.ts:function:area import_resolved 0.7 module/symbol
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:use exact 1 file/symbol
+DEFINES file:pkg/b.py -> Python:pkg/b.py:class:B exact 1 file/symbol
+DEFINES file:pkg/b.py -> Python:pkg/b.py:method:B.m exact 1 file/symbol
+DEFINES file:shape.ts -> TypeScript:shape.ts:field:Shape.r exact 1 file/symbol
+DEFINES file:shape.ts -> TypeScript:shape.ts:function:area exact 1 file/symbol
+DEFINES file:shape.ts -> TypeScript:shape.ts:interface:Shape exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:f exact 1 file/symbol
+IMPORTS file:pkg/a.py -> external:import:__future__ name_only 0.8 external/external
+IMPORTS file:pkg/a.py -> external:import:__future__.annotations name_only 0.8 external/external
+IMPORTS file:pkg/a.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:pkg/a.py -> external:import:typing.TYPE_CHECKING name_only 0.8 external/external
+IMPORTS file:pkg/a.py -> file:pkg/b.py import_resolved 0.88 module/file
+IMPORTS file:pkg/b.py -> file:pkg/a.py import_resolved 0.88 module/file
+IMPORTS file:t.ts -> file:shape.ts import_resolved 0.95 module/file
+PARAM_TYPE Python:pkg/a.py:function:use -> Python:pkg/b.py:class:B import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:shape.ts:function:area -> TypeScript:shape.ts:interface:Shape exact 0.85 file/symbol
+PARAM_TYPE TypeScript:t.ts:function:f -> TypeScript:shape.ts:interface:Shape import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:shape.ts:function:area -> TypeScript:shape.ts:field:Shape.r type_inferred 0.83 file/symbol
+USES_TYPE Python:pkg/a.py:function:use -> Python:pkg/b.py:class:B import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:shape.ts:function:area -> TypeScript:shape.ts:interface:Shape exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:function:f -> TypeScript:shape.ts:interface:Shape import_resolved 0.85 module/symbol
+records sha256 6f1e1b0332527c9e0b9c3cf10eddba3e975a4b41572be035a81d95c636ca5f2f

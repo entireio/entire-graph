@@ -105,7 +105,49 @@ fn rewrite(line: &mut [u8], value: &[u8]) {
     fill(&mut line[start..], value);
 }
 
+/// Blank each `__attribute__((...))` with balanced parentheses. Attribute
+/// arguments can nest, as in __attribute__((visibility("default"))), which
+/// the one-level ANNOTATION_MACRO pattern cannot span.
+fn blank_attributes(line: &mut [u8]) {
+    let mut from = 0;
+    while let Some(at) = line[from..]
+        .windows(13)
+        .position(|w| w == b"__attribute__")
+        .map(|i| i + from)
+    {
+        let mut i = at + 13;
+        while line.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        if line.get(i) != Some(&b'(') {
+            from = at + 13;
+            continue;
+        }
+        let mut depth = 0;
+        let mut end = None;
+        for (j, &b) in line.iter().enumerate().skip(i) {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(j + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else {
+            return;
+        };
+        line[at..end].fill(b' ');
+        from = end;
+    }
+}
+
 fn c_inline(line: &mut [u8]) {
+    blank_attributes(line);
     for (pat, value) in [
         (&*STRING_MACRO, &b"\"\""[..]),
         (&ANNOTATION_MACRO, b""),
@@ -275,8 +317,17 @@ fn c_line(lines: &mut [&mut [u8]], i: usize) -> usize {
         }
         c_inline(lines[i]);
     } else if t.starts_with(b"__attribute__") && !t.windows(8).any(|s| s == b" extern ") {
-        let semi = t.ends_with(b";");
-        rewrite(lines[i], if semi { b";" } else { b"" });
+        // A declaration after the attribute on the same line stays.
+        let mut rest = lines[i].to_vec();
+        blank_attributes(&mut rest);
+        let tail = rest.trim_ascii();
+        if tail.is_empty() || tail == b";" {
+            let semi = t.ends_with(b";");
+            rewrite(lines[i], if semi { b";" } else { b"" });
+        } else {
+            lines[i].copy_from_slice(&rest);
+            c_inline(lines[i]);
+        }
     } else if BARE_MACRO_OPEN_LINE.is_match(t) {
         let (end, balanced) = macro_span(lines, i);
         if balanced
@@ -322,99 +373,8 @@ fn template_decltypes(src: &mut [u8]) {
     }
 }
 
-// Keep byte positions and newlines so markers can be checked against the
-// original spelling. The fast C scanner deliberately retains legacy comment
-// handling and cannot skip C++ raw strings or adjacent block comments.
-pub(super) fn code(src: &[u8]) -> Vec<u8> {
-    pattern!(
-        SKIP,
-        r#"(?s)//(?:\\\r?\n|[^\n])*|/\*.*?(?:\*/|\z)|R"([^\s()\\]{0,16})\(|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"#
-    );
-    let mut out = src.to_vec();
-    let mut pos = 0;
-    while let Some(cap) = SKIP.captures_at(src, pos) {
-        let span = cap.get(0).unwrap();
-        pos = span.end();
-        if let Some(delimiter) = cap.get(1) {
-            let close = [b")", delimiter.as_bytes(), b"\""].concat();
-            pos = find(&src[pos..], &close).map_or(src.len(), |i| pos + i + close.len());
-        }
-        for b in &mut out[span.start()..pos] {
-            if !matches!(*b, b'\r' | b'\n') {
-                *b = b' ';
-            }
-        }
-    }
-    out
-}
-
-// Unexpanded pointer-declaration macros look like calls to the grammar,
-// which treats a trailing "*" in an argument as an incomplete product.
-// Replace each simple pointer type with a single identifier in local macros.
-// Preserve byte offsets and leave malformed arguments for the grammar.
-pub(in crate::syntax) fn declaration_pointers(src: &[u8], out: &mut [u8]) {
-    pattern!(
-        DIRECTIVE,
-        r"(?m)^[ \t]*#\s*(define|undef)\s+([A-Za-z_]\w*)([^\n]*)"
-    );
-    pattern!(
-        DECLARATION,
-        r"^\(([^)]*)\)\s+[\w \t]+\(\s*\*\s*(\w+)\s*\)\s*\("
-    );
-    pattern!(CALL, r"(?m)^[ \t]*([A-Za-z_]\w*)\s*\(([\w\s*,]+)\)\s*;");
-    pattern!(
-        POINTER,
-        r"^\s*(?:(?:const|volatile|struct|union|enum|unsigned|signed)\s+)*[A-Za-z_]\w*\s*(?:\*\s*)+$"
-    );
-    if !src.contains(&b'#') || !src.contains(&b'*') {
-        return;
-    }
-    let code = code(src);
-    let mut directives = DIRECTIVE.captures_iter(&code).peekable();
-    let mut names = std::collections::HashMap::new();
-    for call in CALL.captures_iter(&code) {
-        let args = call.get(2).unwrap();
-        if !args.as_bytes().contains(&b'*') {
-            continue;
-        }
-        while let Some(d) = directives.next_if(|d| d.get(0).unwrap().start() < args.start()) {
-            let name = d.get(2).unwrap().as_bytes();
-            names.remove(name);
-            if &d[1] == b"define" {
-                if let Some(decl) = DECLARATION.captures(&d[3]) {
-                    if let Some(index) = decl[1]
-                        .split(|&b| b == b',')
-                        .position(|param| param.trim_ascii() == &decl[2])
-                    {
-                        names.insert(name, index);
-                    }
-                }
-            }
-        }
-        let Some(&binding) = names.get(&call[1]) else {
-            continue;
-        };
-        let mut start = args.start();
-        for (idx, arg) in args.as_bytes().split(|&c| c == b',').enumerate() {
-            if idx != binding && POINTER.is_match(arg) {
-                let mut placeholder = b'T';
-                for (i, &b) in arg.iter().enumerate() {
-                    if !b.is_ascii_whitespace() {
-                        out[start + i] = placeholder;
-                        placeholder = b' ';
-                    }
-                }
-            }
-            start += arg.len() + 1;
-        }
-    }
-}
-
 pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
     let mut result = src.to_vec();
-    if !cpp {
-        declaration_pointers(src, &mut result);
-    }
     let libcxx = cpp && src.windows(8).any(|s| s == b"_LIBCPP_");
     if libcxx {
         libcxx_checks(&mut result);
@@ -484,6 +444,10 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
     }
     result
 }
+pattern!(
+    CPP_TYPEDEF_MACRO_TYPE,
+    r#"^\s*typedef\s+([A-Za-z_]\w*)\s*(\([^()\n;]*\))\s*[A-Za-z_]\w*\s*;\s*$"#
+);
 pattern!(
     CPP_ANNOTATION_MACRO,
     r#"\b(?:FMT_(?:API|FUNC|EXPORT|INLINE(?:_VARIABLE)?|CONSTEXPR(?:20|_STRING)?|CONSTEVAL|ALWAYS_INLINE|NODISCARD|NORETURN|DEPRECATED|MAYBE_UNUSED|NO_UNIQUE_ADDRESS|LIFETIMEBOUND|BUILTIN)|JSON_(?:HEDLEY_[A-Z0-9_]+|EXPLICIT|INLINE_VARIABLE)|DOCTEST_(?:INTERFACE(?:_DECL|_DEF)?|CONSTEXPR(?:_FUNC)?|NOEXCEPT|INLINE|NOINLINE|NORETURN|THREAD_LOCAL|ATTRIBUTE_[A-Z0-9_]+)|GTEST_API_|GMOCK_API_|GTEST_NO_INLINE_|GTEST_MUST_USE_RESULT_|GTEST_INTERNAL_EMPTY_BASE_CLASS|GTEST_ATTRIBUTE_NO_SANITIZE_[A-Z_]+|ATTRIBUTE_TARGET_[A-Z0-9_]+|ATTRIBUTE_NO_SANITIZE_[A-Z0-9_]+|NO_SANITIZE_[A-Z0-9_]+|__stdcall|CALLBACK|WINAPI)\b"#
@@ -754,6 +718,32 @@ fn cpp_calls(line: &mut [u8]) {
     }
 }
 fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
+    // `typedef Array(void) Array;` names a function-like macro in type
+    // position. Unless the first name is a type operator such as
+    // `decltype(nullptr)`, an identifier, a parenthesised list and another
+    // identifier is no C++ declarator, so blank the arguments and parse
+    // `typedef Array Array;`.
+    const TYPE_OPERATORS: &[&[u8]] = &[
+        b"decltype",
+        b"typeof",
+        b"__typeof",
+        b"__typeof__",
+        b"typeof_unqual",
+        b"_Atomic",
+        b"alignas",
+        b"_Alignas",
+        b"__declspec",
+        b"__attribute__",
+    ];
+    if let Some(args) = CPP_TYPEDEF_MACRO_TYPE
+        .captures(lines[i])
+        .filter(|c| !TYPE_OPERATORS.contains(&&c[1]))
+        .and_then(|c| c.get(2))
+        .map(|m| m.range())
+    {
+        lines[i][args].fill(b' ');
+        return i;
+    }
     let t = lines[i].trim_ascii();
     let starts = |s: &[u8]| t.starts_with(s);
     let contains = |s: &[u8]| find(t, s).is_some();

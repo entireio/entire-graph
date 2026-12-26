@@ -1,0 +1,38 @@
+stats files=1 parsed=1 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:trait:Named 2-2 "trait Named"
+symbol PHP:a.php:method:Named.nm 2-2 "public function nm()" qualified "Named.nm" in PHP:a.php:trait:Named
+symbol PHP:a.php:trait:Greets 3-6 "trait Greets"
+symbol PHP:a.php:method:Greets.hi 5-5 "public function hi()" qualified "Greets.hi" in PHP:a.php:trait:Greets
+symbol PHP:a.php:class:Ctl 7-10 "class Ctl"
+symbol PHP:a.php:method:Ctl.run 9-9 "public function run()" qualified "Ctl.run" in PHP:a.php:class:Ctl
+symbol PHP:a.php:class:One 11-11 "class One"
+symbol PHP:a.php:enum:Suit 12-16 "enum Suit"
+symbol PHP:a.php:field:Suit.A 13-13 "A" qualified "Suit.A" in PHP:a.php:enum:Suit
+symbol PHP:a.php:method:Suit.label 14-14 "public function label()" qualified "Suit.label" in PHP:a.php:enum:Suit
+symbol PHP:a.php:method:Suit.two 15-15 "public function two()" qualified "Suit.two" in PHP:a.php:enum:Suit
+CALLS PHP:a.php:method:Ctl.run -> PHP:a.php:method:Greets.hi type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:Ctl.run -> PHP:a.php:method:Named.nm type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:Suit.two -> PHP:a.php:method:Suit.label type_inferred 0.9 file/symbol
+CONTAINS PHP:a.php:class:Ctl -> PHP:a.php:method:Ctl.run exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:field:Suit.A exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:method:Suit.label exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:method:Suit.two exact 1 file/symbol
+CONTAINS PHP:a.php:trait:Greets -> PHP:a.php:method:Greets.hi exact 1 file/symbol
+CONTAINS PHP:a.php:trait:Named -> PHP:a.php:method:Named.nm exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Ctl exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:One exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:enum:Suit exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Suit.A exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Ctl.run exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Greets.hi exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Named.nm exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Suit.label exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Suit.two exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:Greets exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:Named exact 1 file/symbol
+INHERITS PHP:a.php:class:Ctl -> PHP:a.php:trait:Greets exact 0.85 file/symbol
+INHERITS PHP:a.php:class:One -> PHP:a.php:trait:Greets exact 0.85 file/symbol
+INHERITS PHP:a.php:trait:Greets -> PHP:a.php:trait:Named exact 0.85 file/symbol
+records sha256 0f629ac488b6237e615e6e2d83451c1c0eefa87b51e608317b467d36aaa46ce3

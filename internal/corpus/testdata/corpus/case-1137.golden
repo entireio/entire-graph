@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+symbol Python:app.py:function:target 1-2 "def target()"
+symbol Python:app.py:function:caller1 4-5 "def caller1()"
+symbol Python:app.py:function:caller2 7-8 "def caller2()"
+symbol Python:app.py:function:top1 10-11 "def top1()"
+symbol Python:app.py:function:top2 13-14 "def top2()"
+CALLS Python:app.py:function:caller1 -> Python:app.py:function:target exact 0.92 file/symbol
+CALLS Python:app.py:function:caller2 -> Python:app.py:function:target exact 0.92 file/symbol
+CALLS Python:app.py:function:top1 -> Python:app.py:function:caller1 exact 0.92 file/symbol
+CALLS Python:app.py:function:top2 -> Python:app.py:function:caller2 exact 0.92 file/symbol
+DATA_FLOWS Python:app.py:function:caller1 -> Python:app.py:function:top1 exact 0.75 file/symbol
+DATA_FLOWS Python:app.py:function:caller2 -> Python:app.py:function:top2 exact 0.75 file/symbol
+DATA_FLOWS Python:app.py:function:target -> Python:app.py:function:caller1 exact 0.75 file/symbol
+DATA_FLOWS Python:app.py:function:target -> Python:app.py:function:caller2 exact 0.75 file/symbol
+DEFINES file:app.py -> Python:app.py:function:caller1 exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:caller2 exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:target exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:top1 exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:top2 exact 1 file/symbol
+records sha256 e2bf681f439b2b93212ac4892270b93cdf750887bc20bf450e06bc8b062f5b87

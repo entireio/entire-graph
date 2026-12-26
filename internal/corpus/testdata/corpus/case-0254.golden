@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "app/InputView.kt" Kotlin
+file "app/OtherView.kt" Kotlin
+file "app/Screen.kt" Kotlin
+symbol Kotlin:app/InputView.kt:class:InputView 3-7 "class InputView"
+symbol Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow 4-6 "fun updateKeyboardShow(show: Boolean)" qualified "InputView.updateKeyboardShow" in Kotlin:app/InputView.kt:class:InputView
+symbol Kotlin:app/OtherView.kt:class:OtherView 3-7 "class OtherView"
+symbol Kotlin:app/OtherView.kt:method:OtherView.updateKeyboardShow 4-6 "fun updateKeyboardShow(show: Boolean)" qualified "OtherView.updateKeyboardShow" in Kotlin:app/OtherView.kt:class:OtherView
+symbol Kotlin:app/Screen.kt:class:Screen 3-8 "class Screen"
+symbol Kotlin:app/Screen.kt:method:Screen.open 4-7 "fun open()" qualified "Screen.open" in Kotlin:app/Screen.kt:class:Screen
+CALLS Kotlin:app/Screen.kt:method:Screen.open -> Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow type_inferred 0.85 module/symbol
+CONSTRUCTS Kotlin:app/Screen.kt:method:Screen.open -> Kotlin:app/InputView.kt:class:InputView name_only 0.68 workspace/symbol
+CONTAINS Kotlin:app/InputView.kt:class:InputView -> Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow exact 1 file/symbol
+CONTAINS Kotlin:app/OtherView.kt:class:OtherView -> Kotlin:app/OtherView.kt:method:OtherView.updateKeyboardShow exact 1 file/symbol
+CONTAINS Kotlin:app/Screen.kt:class:Screen -> Kotlin:app/Screen.kt:method:Screen.open exact 1 file/symbol
+DEFINES file:app/InputView.kt -> Kotlin:app/InputView.kt:class:InputView exact 1 file/symbol
+DEFINES file:app/InputView.kt -> Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow exact 1 file/symbol
+DEFINES file:app/OtherView.kt -> Kotlin:app/OtherView.kt:class:OtherView exact 1 file/symbol
+DEFINES file:app/OtherView.kt -> Kotlin:app/OtherView.kt:method:OtherView.updateKeyboardShow exact 1 file/symbol
+DEFINES file:app/Screen.kt -> Kotlin:app/Screen.kt:class:Screen exact 1 file/symbol
+DEFINES file:app/Screen.kt -> Kotlin:app/Screen.kt:method:Screen.open exact 1 file/symbol
+SIMILAR_TO Kotlin:app/InputView.kt:method:InputView.updateKeyboardShow -> Kotlin:app/OtherView.kt:method:OtherView.updateKeyboardShow pattern 1 workspace/symbol
+records sha256 94dca9fedf5adc8e6fbda7c0ab48527c0f421ee24006daf46fb54cf6fc63e596

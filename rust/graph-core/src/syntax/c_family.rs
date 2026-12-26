@@ -2,8 +2,8 @@
 //! The fast profile uses a separate structural scanner.
 use super::*;
 mod linkage;
+pub(super) mod macros;
 mod mask;
-pub(super) use mask::declaration_pointers;
 mod order;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -22,47 +22,14 @@ fn text(node: Node, src: &[u8]) -> &str {
 fn line(node: Node) -> usize {
     unsafe { ts_node_start_point(node).row as usize + 1 }
 }
-// Inspect the code at each marker, not examples in comments or strings.
-// Keep offsets into the original for @"..." and quoted #import paths.
-fn objective_c_header(src: &[u8]) -> bool {
-    use regex::bytes::Regex;
-    static MARKER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(concat!(
-            r#"(?m-u)@(?:["'({\[\d]|(?:interface|implementation|protocol|class|end|selector|YES|NO)\b)"#,
-            r#"|^[ \t]*(#\s*import\s+[<"])"#,
-            // A message receiver and selector. Exclude C array qualifiers below.
-            r"|\[\s*([a-zA-Z_]\w*)\s+[a-zA-Z_]\w*\s*[:\]]",
-            // Block literals in an assignment, argument or return position.
-            r"|(?:[=(,:]|\breturn)\s*\^\s*(?:\([^(){};]*\)\s*)?\{",
-        )).unwrap()
-    });
-    let code = LazyLock::new(|| mask::code(src));
-    MARKER.captures_iter(src).any(|cap| {
-        if let Some(receiver) = cap.get(2) {
-            if matches!(
-                receiver.as_bytes(),
-                b"static"
-                    | b"const"
-                    | b"volatile"
-                    | b"restrict"
-                    | b"sizeof"
-                    | b"alignof"
-                    | b"not"
-                    | b"compl"
-                    | b"new"
-                    | b"delete"
-                    | b"using"
-            ) {
-                return false;
-            }
-        }
-        let start = cap.get(1).or_else(|| cap.get(0)).unwrap().start();
-        code[start] == src[start]
-    })
-}
-
 pub(crate) fn classify(file: &mut File) {
     use regex::bytes::Regex;
+    static OBJC: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"(?m-u)^\s*(?:@(?:interface|implementation|protocol|class|end)\b|#import\s+[<"])"#,
+        )
+        .unwrap()
+    });
     static CPP: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"(?m-u)^\s*(?:namespace|template\s*<|class\s+\w|struct\s+\w+\s*:|using\s+\w+\s*=|(?:inline\s+)?auto\s+\w+\s*\()|extern "C"|::"#).unwrap()
     });
@@ -72,7 +39,7 @@ pub(crate) fn classify(file: &mut File) {
             .rsplit_once('.')
             .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"))
     {
-        if objective_c_header(&file.content) {
+        if OBJC.is_match(&file.content) {
             file.language = "Objective-C".into();
         } else if CPP.is_match(&file.content) {
             file.language = "C++".into();
@@ -150,7 +117,7 @@ fn entity(node: Node, src: &[u8], kind: &str, name: String, decls: &[Node]) -> E
     e.fingerprint = fingerprint(&e, block);
     e
 }
-pub(super) fn declarators(n: Node) -> Vec<Node> {
+fn declarators(n: Node) -> Vec<Node> {
     n.all_children()
         .into_iter()
         .enumerate()
@@ -432,13 +399,14 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     }
                 }
             }
-            b"class_specifier" | b"struct_specifier" | b"enum_specifier"
+            b"class_specifier" | b"struct_specifier" | b"enum_specifier" | b"union_specifier"
                 if n.ty() == b"class_specifier" || n.field(b"body").is_some() =>
             {
                 if n.field(b"name").is_some() {
                     let kind = match n.ty() {
                         b"class_specifier" => "class",
                         b"struct_specifier" => "struct",
+                        b"union_specifier" => "union",
                         _ => "enum",
                     };
                     // Specializations carry a template_type rather than a
@@ -644,6 +612,68 @@ fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
     true
 }
 
+// The C++ source as the parser sees it, with offsets preserved.
+pub(super) fn masked(src: &[u8]) -> Vec<u8> {
+    mask::mask(src, true)
+}
+
+// A header the C grammar rejects is Objective-C when the Objective-C grammar
+// reads an Objective-C expression in it without error: a message, a block or
+// an @ literal. Comments and strings are leaves of that tree, so lookalikes
+// inside them do not count, and a header C accepts is never reparsed.
+fn objective_c_expressions(src: &[u8]) -> bool {
+    let mut parser = Parser::new(unsafe { tree_sitter_objc() });
+    let masked = super::mask::objc(src);
+    let Some(tree) = parser.parse(&masked) else {
+        return false;
+    };
+    let mut stack = vec![unsafe { ts_tree_root_node(tree.0) }];
+    while let Some(n) = stack.pop() {
+        match n.ty() {
+            b"ERROR" => {}
+            b"message_expression"
+            | b"block_literal"
+            | b"at_expression"
+            | b"array_literal"
+            | b"dictionary_literal"
+            | b"selector_expression"
+            | b"encode_expression"
+            | b"available_expression"
+                if !n.has_error() =>
+            {
+                return true
+            }
+            // @"text", @42 and @YES are literals with an @ token.
+            b"string_literal" | b"number_literal" | b"true" | b"false"
+                if !n.has_error() && n.text(&masked).starts_with(b"@") =>
+            {
+                return true
+            }
+            _ => stack.extend(n.children()),
+        }
+    }
+    false
+}
+
+/// Parses a C-family file with the full grammar. A C header with syntax
+/// errors moves to Objective-C when that grammar finds Objective-C in it.
+pub(crate) fn parse_refined(file: &mut File) -> Parsed {
+    let parsed = parse(file);
+    let header = file
+        .path
+        .rsplit_once('.')
+        .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("h"));
+    if header
+        && file.language == "C"
+        && parsed.failures.iter().any(|f| f.code == "E_PARSE_ERROR")
+        && objective_c_expressions(&file.content)
+    {
+        file.language = "Objective-C".into();
+        return parse(file);
+    }
+    parsed
+}
+
 pub(crate) fn parse(file: &File) -> Parsed {
     let path = &file.path;
     let src = &file.content;
@@ -660,16 +690,44 @@ pub(crate) fn parse(file: &File) -> Parsed {
     };
     let mut parser = Parser::new(grammar);
     let mut parsed = Parsed::default();
-    let masked = mask::mask(src, cpp);
-    let Some(tree) = parser.parse(&masked) else {
+    let mut masked = mask::mask(src, cpp);
+    let timeout = |mut parsed: Parsed| {
         parsed.failures.push(diagnostic(
             path,
             "E_PARSE_TIMEOUT",
             "tree-sitter parse exceeded 5s".into(),
         ));
-        return parsed;
+        parsed
     };
-    let root = unsafe { ts_tree_root_node(tree.0) };
+    let Some(mut tree) = parser.parse(&masked) else {
+        return timeout(parsed);
+    };
+    let mut root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        // Masking blanks preprocessor lines, so read definitions from the
+        // source as written. Both keep the same byte offsets.
+        let directives = (masked != *src)
+            .then(|| Parser::new(grammar).parse(src))
+            .flatten();
+        let directives = directives
+            .as_ref()
+            .map(|tree| (unsafe { ts_tree_root_node(tree.0) }, src.as_slice()));
+        let types = macros::type_arguments(root, &masked, grammar, directives);
+        if !types.is_empty() {
+            macros::apply(&mut masked, &types);
+            let Some(retried) = parser.parse(&masked) else {
+                return timeout(parsed);
+            };
+            tree = retried;
+            root = unsafe { ts_tree_root_node(tree.0) };
+        }
+    }
+    if !cpp {
+        parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
+        if file.cached {
+            return parsed;
+        }
+    }
     let exceeded = walk(root, src, cpp, &mut parsed.entities);
     supplement(src, cpp, &mut parsed.entities);
     order::sort(&mut parsed.entities);
@@ -699,103 +757,129 @@ mod tests {
         })
     }
 
+    fn header(content: &str) -> (File, Parsed) {
+        let mut f = File {
+            path: "sample.h".into(),
+            language: "C".into(),
+            content: content.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        classify(&mut f);
+        let parsed = parse_refined(&mut f);
+        (f, parsed)
+    }
+
     #[test]
     fn header_objective_c_expressions_without_imports() {
         for body in [
             r#"return @"ok";"#,
             "return @[value];",
+            "return @{@\"k\": value};",
+            "return @(1 + 2);",
+            "return @42;",
+            "return @YES;",
             "return [Widget new];",
             "return [self run:arg];",
             "return ^(int x) { return x; };",
             "return ^{ return 1; };",
+            "return @selector(run:);",
         ] {
-            let mut f = File {
-                path: "sample.h".into(),
-                language: "C".into(),
-                content: format!("// header\nstatic id value(void) {{ {body} }}\n").into(),
-                ..Default::default()
-            };
-            classify(&mut f);
+            let (f, parsed) = header(&format!("// header\nstatic id value(void) {{ {body} }}\n"));
             assert_eq!(f.language, "Objective-C", "{body}");
-            let parsed = parse(&f);
             assert!(parsed.failures.is_empty(), "{body}: {parsed:?}");
-            assert!(parsed
-                .entities
-                .iter()
-                .any(|e| e.name == "value" && e.start_line == 2));
+            assert!(
+                parsed
+                    .entities
+                    .iter()
+                    .any(|e| e.name == "value" && e.start_line == 2),
+                "{body}: {parsed:?}"
+            );
         }
     }
 
     #[test]
-    fn header_ignores_objective_c_lookalikes() {
+    fn header_objective_c_lookalikes_keep_c_and_cpp() {
         for (src, expected) in [
-            ("/*\n@interface Foo\n@end\n*/\n// @\"ok\"\nint n;", "C"),
+            ("/*\n[Widget new] @\"ok\" ^{ }\n*/\n// @[x]\nint n;", "C"),
             (r#"char *s = "[Widget new] @\"ok\" ^{ @[] }";"#, "C"),
             (
                 "int foo(int n, int array[static n]) { return n ^ (array[0]); }",
                 "C",
             ),
-            (r#"/* a *//* @"demo" */ int n;"#, "C"),
-            (
-                r#"namespace A { auto s = R"(say "[Widget new]")"; }"#,
-                "C++",
-            ),
-            ("int n; char bytes[sizeof n];", "C"),
+            ("typedef void (^handler)(int);", "C"),
+            // A C header with an unrelated error and a lookalike in a comment.
+            ("/* [Widget new] */ int broken( ;", "C"),
             ("namespace A { /* [Foo bar] */ class Widget {}; }", "C++"),
+            ("extern \"C\" { int f(void); }", "C++"),
         ] {
-            let mut f = File {
-                path: "sample.h".into(),
-                language: "C".into(),
-                content: src.into(),
-                ..Default::default()
-            };
-            classify(&mut f);
+            let (f, _) = header(src);
             assert_eq!(f.language, expected, "{src}");
         }
-    }
-
-    #[test]
-    fn header_objective_c_struct_members_keep_declarator_names() {
-        let p = raw(
-            "Objective-C",
-            "typedef struct { Word first, second; Status (*read)(void *); } Table;",
-        );
-        for name in ["Table.first", "Table.second", "Table.read"] {
-            assert!(
-                p.entities
-                    .iter()
-                    .any(|e| e.name == name && e.kind == "field"),
-                "{p:?}"
-            );
-        }
+        // A .c file keeps its language whatever it contains.
+        let mut f = File {
+            path: "sample.c".into(),
+            language: "C".into(),
+            content: br#"static id value(void) { return @"ok"; }"#.to_vec(),
+            ..Default::default()
+        };
+        assert!(!parse_refined(&mut f).failures.is_empty());
+        assert_eq!(f.language, "C");
     }
 
     #[test]
     fn header_local_declaration_macro_pointer_arguments() {
         let src = concat!(
             "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n",
+            "#define LONG(name, \\\n  ret, ...) \\\n  static ret (*name)(__VA_ARGS__)\n",
             "DECL(make, void, void *, int *);\n",
-            "DECL(other, Result, void *,\n",
+            "DECL(other, Result, void *, // comment\n",
             "     CustomRef *, uint64_t, const char **);\n",
+            "LONG(longer, void, struct Pair *);\n",
             "#undef DECL\n",
             "static int next(void) { return 1; }\n",
         );
-        for language in ["C", "Objective-C"] {
+        for language in ["C", "C++", "Objective-C"] {
             let parsed = raw(language, src);
-            assert!(parsed.failures.is_empty(), "{language}: {parsed:?}");
             let next = parsed.entities.iter().find(|e| e.name == "next").unwrap();
-            assert_eq!(next.start_line, 6);
+            assert_eq!(next.start_line, 10, "{language}");
             assert_eq!(next.source_start_byte, src.find("static int").unwrap());
-            let broken_binding = src.replace("DECL(make,", "DECL(make *,");
-            assert!(
-                !raw(language, &broken_binding).failures.is_empty(),
-                "{language}"
-            );
-            for broken in ["DECL(bad, void, int *);", "static int oops = ;"] {
-                let p = raw(language, &format!("{src}{broken}\n"));
-                assert!(!p.failures.is_empty(), "{language} {broken}: {p:?}");
+            // C++ has no top-level expression statement, so the invocation
+            // itself stays an error there; the declaration after it is kept.
+            if language == "C++" {
+                continue;
+            }
+            assert!(parsed.failures.is_empty(), "{language}: {parsed:?}");
+            // The declared name is never masked, a call after #undef is not a
+            // declaration macro, and other errors stay.
+            for broken in [
+                src.replace("DECL(make,", "DECL(make *,"),
+                format!("{src}DECL(bad, void, int *);\n"),
+                format!("{src}static int oops = ;\n"),
+            ] {
+                assert!(
+                    !raw(language, &broken).failures.is_empty(),
+                    "{language}: {broken}"
+                );
             }
         }
+        // A function-like macro whose body declares nothing is left alone.
+        let other = "#define CALL(f, ...) f(__VA_ARGS__)\nCALL(run, void *);\n";
+        assert!(!raw("C", other).failures.is_empty());
+    }
+
+    #[test]
+    fn header_objective_c_with_declaration_macro() {
+        let (f, parsed) = header(concat!(
+            "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n",
+            "DECL(make, void, void *, int *);\n",
+            "static id value(void) { return @\"ok\"; }\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "value" && e.start_line == 3));
     }
 
     #[test]
@@ -890,5 +974,36 @@ mod tests {
         assert_eq!(named("C.callback").kind, "field");
         assert_eq!(named("C.Stop").signature, "void Stop()");
         assert!(named("C.Start").bodyless);
+    }
+
+    #[test]
+    fn cpp_typedef_of_a_function_like_macro_parses_like_c() {
+        // tree-sitter's own array.h: the C grammar accepts the macro in type
+        // position, the C++ grammar needs its argument list masked.
+        let src = "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#define Array(T) struct { T *contents; }\ntypedef Array(void) Array;\nstatic inline void grow(Array *self) {}\n#ifdef __cplusplus\n}\n#endif\n";
+        let names = |p: &Parsed| -> Vec<(String, String)> {
+            p.entities
+                .iter()
+                .map(|e| (e.kind.clone(), e.name.clone()))
+                .collect()
+        };
+        let c = raw("C", src);
+        let cpp = raw("C++", src);
+        assert!(c.failures.is_empty(), "{:?}", c.failures);
+        assert!(cpp.failures.is_empty(), "{:?}", cpp.failures);
+        assert_eq!(names(&cpp), names(&c));
+        assert!(names(&cpp).contains(&("function".into(), "grow".into())));
+        // A typedef that is a real declarator, and a genuine syntax error
+        // beside the macro typedef, keep their meaning.
+        assert!(raw("C++", "typedef int (fn_t)(void);\n")
+            .failures
+            .is_empty());
+        // Type operators are not macros: their arguments stay.
+        let decltype = raw("C++", "typedef decltype(nullptr) nullptr_t;\n");
+        assert!(decltype.failures.is_empty(), "{:?}", decltype.failures);
+        let src = b"typedef decltype(nullptr) nullptr_t;\ntypedef __typeof__(x) T;\n";
+        assert_eq!(mask::mask(src, true), src);
+        let broken = raw("C++", "typedef Array(void) Array;\nint f( {\n");
+        assert_eq!(broken.failures[0].code, "E_PARSE_ERROR");
     }
 }

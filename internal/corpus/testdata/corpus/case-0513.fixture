@@ -1,0 +1,16 @@
+fixture-archive v1
+file "a.hpp" 87
+#include <cstdint>
+MYLIB_EXPORT uint64_t compute(int x);
+extern MYLIB_API int counter;
+
+file "b.cpp" 113
+#include <cstdint>
+MYLIB_EXPORT uint64_t compute2(int x) { return x; }
+uint64_t caller() { return compute2(1); }
+
+file "b_control.cpp" 101
+#include <cstdint>
+uint64_t compute3(int x) { return x; }
+uint64_t caller3() { return compute3(1); }
+

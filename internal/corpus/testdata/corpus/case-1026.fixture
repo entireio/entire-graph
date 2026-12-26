@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.rb" 129
+class Animal
+  def speak; end
+end
+class Dog < Animal
+  def bark; end
+end
+module M
+  class Base
+  end
+end
+class Cat < M::Base
+end
+

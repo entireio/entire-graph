@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.py" 219
+class A:
+    class Params:
+        def check(self):
+            return 1
+class B:
+    class Params:
+        def check(self):
+            return 2
+class C:
+    class Params:
+        def check(self):
+            return 3
+

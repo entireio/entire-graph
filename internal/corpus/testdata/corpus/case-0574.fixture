@@ -1,0 +1,23 @@
+fixture-archive v1
+file "main.cpp" 52
+#include "util.h"
+void run() {
+    util::greet();
+}
+
+file "util.cpp" 91
+#include "util.h"
+namespace util {
+void greet() {
+}
+}
+namespace other {
+void greet() {
+}
+}
+
+file "util.h" 33
+namespace util {
+void greet();
+}
+

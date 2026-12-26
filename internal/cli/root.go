@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -49,6 +51,9 @@ type Options struct {
 	// interactive stands in for "stdin and stdout are both terminals" when non-nil: whether setup
 	// may ask before installing the status line. Tests set it to answer the prompt through Stdin.
 	interactive func() bool
+	// claudeHookProbe stands in for setup's check of the registered Claude Code hook command when
+	// non-nil (claudeHookProblem): it returns the problem to report, or "".
+	claudeHookProbe func(ctx context.Context, root string) string
 }
 
 // claudeConfigDir is Claude Code's config directory, found as Claude Code finds it:
@@ -351,6 +356,16 @@ func Run(ctx context.Context, opts Options, args []string) error {
 		return nil
 	}
 
+	normalized, err := normalizeCommandArgs(args[0], args[1:])
+	if err != nil {
+		return err
+	}
+	args = append([]string{args[0]}, normalized...)
+	return dispatch(ctx, opts, args)
+}
+
+// dispatch runs one command with arguments already normalized by Run.
+func dispatch(ctx context.Context, opts Options, args []string) error {
 	// Graph and transcript workloads share a memory budget. Lightweight
 	// commands return directly to avoid starting a process monitor.
 	var budgeted func(context.Context, Options, []string) error
@@ -365,6 +380,8 @@ func Run(ctx context.Context, opts Options, args []string) error {
 		budgeted = runAnalyze
 	case "doctor":
 		return runDoctor(ctx, opts, args[1:])
+	case "cache":
+		return runCache(ctx, opts, args[1:])
 	case "capabilities":
 		return runCapabilities(opts, args[1:])
 	case "snapshot", "symbols", "edges":
@@ -388,9 +405,21 @@ func Run(ctx context.Context, opts Options, args []string) error {
 	case "explain":
 		budgeted = runExplain
 	case "neighbors":
-		budgeted = runNeighbors
+		budgeted = func(ctx context.Context, opts Options, flags []string) error {
+			return runPerSymbol(ctx, opts, flags, "neighbors", "json", runNeighbors)
+		}
 	case "impact":
-		budgeted = runImpact
+		budgeted = func(ctx context.Context, opts Options, flags []string) error {
+			return runPerSymbol(ctx, opts, flags, "impact", "text", runImpact)
+		}
+	case "file":
+		budgeted = runFileCard
+	case "path":
+		budgeted = runPath
+	case "entry-points":
+		budgeted = runEntryPoints
+	case "relation-diff":
+		budgeted = runRelationDiff
 	case "risk":
 		budgeted = runRisk
 	case "stats":
@@ -440,10 +469,23 @@ func printHelp(out io.Writer) {
 func runDoctor(ctx context.Context, opts Options, args []string) error {
 	asJSON := false
 	var asserts []string
+	var cacheFlag, repoFlag string
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
 		case "--json":
 			asJSON = true
+		case "--repo":
+			if index+1 >= len(args) || args[index+1] == "" {
+				return errors.New("doctor --repo needs a directory")
+			}
+			index++
+			repoFlag = args[index]
+		case "--cache-dir":
+			if index+1 >= len(args) {
+				return errors.New("doctor --cache-dir needs a directory")
+			}
+			index++
+			cacheFlag = args[index]
 		case "--assert":
 			// Repeatable: a harness usually drives more than one verb, and finding out about the
 			// second one only after the first has been fixed costs another whole run.
@@ -453,7 +495,7 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 			index++
 			asserts = append(asserts, args[index])
 		default:
-			return errors.New("doctor accepts only --json and --assert \"<command line>\"")
+			return errors.New("doctor accepts only --json, --repo DIR, --cache-dir DIR and --assert \"<command line>\"")
 		}
 	}
 	// The assertions run FIRST and stop the report: a caller that asked whether this binary can
@@ -520,7 +562,28 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 		}
 	}
 
-	repo, err := resolveRepo(ctx, opts.Env, "")
+	// Where the cache lives and how big it is: a cache is derivative state, and
+	// one entry can be many times the size of the source it was built from.
+	cache := sem.MeasureCache(cacheDirForMaintenance(ctx, opts, repoFlag, cacheFlag))
+	report["cache"] = cache
+	if !asJSON {
+		fmt.Fprintf(opts.Stdout, "cache_dir=%s\n", termsafe.Line(valueOrUnset(cache.Dir)))
+		fmt.Fprintf(opts.Stdout, "cache_exists=%t\n", cache.Exists)
+		fmt.Fprintf(opts.Stdout, "cache_bytes=%d\n", cache.Bytes)
+		fmt.Fprintf(opts.Stdout, "cache_files=%d\n", cache.Files)
+		fmt.Fprintf(opts.Stdout, "cache_staging_files=%d\n", cache.StagingFiles)
+		if cache.Truncated {
+			fmt.Fprintln(opts.Stdout, "cache_size_truncated=true")
+		}
+	}
+
+	// The engine every graph command starts, and the entire binaries a shell or a hook could
+	// run. A failure in either is a problem: doctor reports everything, then exits non-zero.
+	checks := &doctorChecks{report: report, text: !asJSON, out: opts.Stdout}
+	checks.engine(ctx)
+	checks.entireOnPath(os.Getenv("PATH"))
+
+	repo, err := resolveRepo(ctx, opts.Env, repoFlag)
 	if err == nil {
 		// Snapshot construction converts the resolved repository to an absolute,
 		// cleaned path before deriving either RepoRoot or RepoKey. Doctor is the
@@ -531,12 +594,14 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		report["repo_root"] = ""
 		report["repo_error"] = err.Error()
-		if asJSON {
-			return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(report)
+		if !asJSON {
+			fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
+			fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
 		}
-		fmt.Fprintf(opts.Stdout, "repo_root=%s\n", valueOrUnset(""))
-		fmt.Fprintf(opts.Stdout, "repo_error=%s\n", err)
-		return nil
+		if repoFlag != "" {
+			checks.problem("--repo " + repoFlag + ": " + err.Error())
+		}
+		return checks.finish()
 	}
 	report["repo_root"] = repo
 	// The repo_key and schema_version this binary WILL use are part of the
@@ -546,11 +611,16 @@ func runDoctor(ctx context.Context, opts Options, args []string) error {
 	// it from the finished snapshot costs the whole (up to 30 minute) run.
 	report["repo_key"] = sem.RepoKey(ctx, repo)
 	report["schema_version"] = sem.SchemaVersion
-	if asJSON {
-		return json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout)).Encode(report)
+	if !asJSON {
+		fmt.Fprintf(opts.Stdout, "repo_root=%s\n", repo)
 	}
-	fmt.Fprintf(opts.Stdout, "repo_root=%s\n", repo)
-	return nil
+	// --repo asks whether that repository is set up for agents. Without it the installation is
+	// not checked: doctor also runs before every Brain snapshot, in repositories that may never
+	// have run setup.
+	if repoFlag != "" {
+		checks.installation(ctx, opts, repo)
+	}
+	return checks.finish()
 }
 
 func runCapabilities(opts Options, args []string) error {
@@ -571,7 +641,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if mode != "snapshot" && mode != "symbols" && mode != "edges" {
 		return fmt.Errorf("unknown provider record mode %q", mode)
 	}
-	filterActive := flags.To != "" || flags.From != "" || len(flags.Relation) > 0
+	filterActive := flags.relationFilterActive()
 	compact := flags.Format == "compact-ndjson"
 	scip := flags.Format == "scip"
 	if flags.Format != "ndjson" && !compact && !scip {
@@ -584,7 +654,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return fmt.Errorf("--format %s is only valid for snapshot", flags.Format)
 	}
 	if (compact || scip) && filterActive {
-		return fmt.Errorf("--format %s requires a complete snapshot; remove --to/--from/--relation", flags.Format)
+		return fmt.Errorf("--format %s requires a complete snapshot; remove the relation filters (--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance)", flags.Format)
 	}
 	if scip && flags.Progress {
 		return errors.New("--format scip cannot be combined with --progress; stderr is reserved for the JSON omission note")
@@ -668,12 +738,26 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		// repository-controlled pathnames and entity names, and a snapshot carries no
 		// source text, so a hostile PATHNAME is the only C1 these streams can hold.
 		out = termsafe.NewJSONWriter(out)
+		var encode func(any) error
 		if compact {
-			return sem.NewCompactSnapshotEncoder(out).Encode
+			encode = sem.NewCompactSnapshotEncoder(out).Encode
+		} else {
+			encoder := json.NewEncoder(out)
+			encoder.SetEscapeHTML(false) // match json.Marshal used elsewhere (no < escaping)
+			encode = encoder.Encode
 		}
-		encoder := json.NewEncoder(out)
-		encoder.SetEscapeHTML(false) // match json.Marshal used elsewhere (no < escaping)
-		return encoder.Encode
+		// The header names no absolute path: the stream's paths are all
+		// repository-relative, and a snapshot file must not disclose where the
+		// repository was checked out. capture still sees the real root, which
+		// the records cache checks before it stores an entry.
+		return func(record any) error {
+			if header, ok := record.(sem.SnapshotHeader); ok {
+				header.RepoRoot = sem.PortableRepoRoot
+				header.SchemaFeatures = withPortableRepoRootFeature(header.SchemaFeatures)
+				record = header
+			}
+			return encode(record)
+		}
 	}
 	encodeRecord := newRecordEncoder(contextChunkWriterFor(ctx, recordsOut))
 	if scipEncoder != nil {
@@ -681,7 +765,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		// is already validated, bounded and pinned to this snapshot's revision.
 		// Reading it here instead would run Git before the metadata preflight and
 		// touch the filesystem without the provider's guards.
-		options.ProjectVersion = scipEncoder.SetProjectVersion
+		scipEncoder.ConfigureSnapshot(&options)
 	}
 
 	// Targeted edge query: when --to/--from/--relation is set, emit only matching
@@ -705,7 +789,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	}
 
 	if filterActive && mode == "symbols" {
-		return fmt.Errorf("--to/--from/--relation filter relations; use `edges` (not `symbols`)")
+		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
 	}
 	streamSnapshot := opts.streamSnapshot
 	if streamSnapshot == nil {
@@ -727,7 +811,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	} else if compact {
 		cacheMode = "snapshot:compact-ndjson-v1"
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	useCache := !flags.DisableCache && !flags.Worktree && !scip && cacheDir != ""
 	var commit, tree string
 	cacheContext := ctx
@@ -774,7 +858,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 				matched, flags.To, flags.From, strings.Join(flags.Relation, ","))
 		}
 		if recordsCache != nil {
-			if records, cachedSummary, hit := recordsCache.Load(); hit {
+			if records, cachedSummary, hit := recordsCache.LoadPortable(); hit {
 				filtered, matched, ok := filterCachedEdgeRecords(records, flags)
 				if ok {
 					// Same wrap as the unfiltered hit below: escaping is idempotent, and an
@@ -840,7 +924,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	}
 
 	if recordsCache != nil {
-		if records, cachedSummary, hit := recordsCache.Load(); hit {
+		if records, cachedSummary, hit := recordsCache.LoadPortable(); hit {
 			// Replayed bytes need the same wrap the encoder below gets. This path does
 			// not go through encodeRecord at all, so a cache entry written before the
 			// C1 rule existed — or by any build that predates it — would stream the
@@ -1053,6 +1137,10 @@ type commonFlags struct {
 	// MaxSeconds is the overall analysis budget in seconds; -1 means the flag
 	// was not given (commands apply their default), 0 means unlimited.
 	MaxSeconds int
+	// IgnoreFiles and IncludeFiles carry the same policy files the snapshot
+	// family accepts, so a diff covers exactly the files that snapshot indexes.
+	IgnoreFiles  []string
+	IncludeFiles []string
 }
 
 type providerFlags struct {
@@ -1073,6 +1161,15 @@ type providerFlags struct {
 	To       string
 	From     string
 	Relation []string
+	// MinConfidence keeps relations whose confidence is at least the value,
+	// ConfidenceBelow those strictly below it; nil leaves either unbounded.
+	// Resolution and Provenance keep relations whose resolution (exact,
+	// import_resolved, name_only, ...) or derived provenance (EXTRACTED,
+	// INFERRED, AMBIGUOUS; sem.EdgeProvenance) is one of the values given.
+	MinConfidence   *float64
+	ConfidenceBelow *float64
+	Resolution      []string
+	Provenance      []string
 	// CacheDir/DisableCache control the committed-record cache. Empty CacheDir
 	// falls back to ENTIRE_PLUGIN_DATA_DIR; --no-cache disables it entirely.
 	CacheDir     string
@@ -1094,7 +1191,8 @@ func idMatches(id, sel string) bool {
 	return id == sel || strings.HasSuffix(id, ":"+sel)
 }
 
-// relationMatches applies the --to/--from/--relation predicate to one edge.
+// relationMatches applies the relation filters (--to, --from, --relation and the
+// confidence, resolution and provenance filters) to one edge.
 func relationMatches(r sem.RelationRecord, f providerFlags) bool {
 	if f.To != "" && !idMatches(r.ToID, f.To) {
 		return false
@@ -1102,20 +1200,38 @@ func relationMatches(r sem.RelationRecord, f providerFlags) bool {
 	if f.From != "" && !idMatches(r.FromID, f.From) {
 		return false
 	}
-	if len(f.Relation) > 0 {
-		t := strings.ToUpper(r.Type)
-		hit := false
-		for _, want := range f.Relation {
-			if t == want {
-				hit = true
-				break
-			}
-		}
-		if !hit {
-			return false
-		}
+	if len(f.Relation) > 0 && !slices.Contains(f.Relation, strings.ToUpper(r.Type)) {
+		return false
+	}
+	if f.MinConfidence != nil && r.Confidence < *f.MinConfidence {
+		return false
+	}
+	if f.ConfidenceBelow != nil && r.Confidence >= *f.ConfidenceBelow {
+		return false
+	}
+	if len(f.Resolution) > 0 && !slices.Contains(f.Resolution, strings.ToLower(r.Resolution)) {
+		return false
+	}
+	if len(f.Provenance) > 0 && !slices.Contains(f.Provenance, sem.EdgeProvenance(r.Type, r.Resolution)) {
+		return false
 	}
 	return true
+}
+
+// relationFilterActive reports whether any relation filter is set, which
+// limits the edges stream to the matching relations.
+func (f providerFlags) relationFilterActive() bool {
+	return f.To != "" || f.From != "" || len(f.Relation) > 0 || f.MinConfidence != nil ||
+		f.ConfidenceBelow != nil || len(f.Resolution) > 0 || len(f.Provenance) > 0
+}
+
+// parseConfidenceFlag reads a confidence bound between 0 and 1.
+func parseConfidenceFlag(name, raw string) (*float64, error) {
+	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(value) || value < 0 || value > 1 {
+		return nil, fmt.Errorf("%s requires a number from 0 to 1, got %q", name, raw)
+	}
+	return &value, nil
 }
 
 // parseProfile validates the --profile value. Empty defaults to full.
@@ -1209,6 +1325,41 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 					flags.Relation = append(flags.Relation, part)
 				}
 			}
+		case "--min-confidence", "--confidence-below":
+			name := args[i]
+			i++
+			if i >= len(args) {
+				return flags, nil, fmt.Errorf("%s requires a value", name)
+			}
+			bound, err := parseConfidenceFlag(name, args[i])
+			if err != nil {
+				return flags, nil, err
+			}
+			if name == "--min-confidence" {
+				flags.MinConfidence = bound
+			} else {
+				flags.ConfidenceBelow = bound
+			}
+		case "--resolution", "--provenance":
+			name := args[i]
+			i++
+			if i >= len(args) {
+				return flags, nil, fmt.Errorf("%s requires a value", name)
+			}
+			for _, part := range strings.Split(args[i], ",") {
+				part = strings.TrimSpace(part)
+				switch {
+				case part == "":
+				case name == "--resolution":
+					flags.Resolution = append(flags.Resolution, strings.ToLower(part))
+				default:
+					part = strings.ToUpper(part)
+					if part != sem.ProvenanceExtracted && part != sem.ProvenanceInferred && part != sem.ProvenanceAmbiguous {
+						return flags, nil, fmt.Errorf("--provenance must be EXTRACTED, INFERRED or AMBIGUOUS, got %q", part)
+					}
+					flags.Provenance = append(flags.Provenance, part)
+				}
+			}
 		default:
 			rest = append(rest, args[i])
 		}
@@ -1242,6 +1393,18 @@ func parseCommonFlags(args []string) (commonFlags, []string, error) {
 				return flags, nil, errors.New("--repo requires a value")
 			}
 			flags.Repo = args[i]
+		case "--ignore-file":
+			i++
+			if i >= len(args) {
+				return flags, nil, errors.New("--ignore-file requires a value")
+			}
+			flags.IgnoreFiles = append(flags.IgnoreFiles, args[i])
+		case "--include-file":
+			i++
+			if i >= len(args) {
+				return flags, nil, errors.New("--include-file requires a value")
+			}
+			flags.IncludeFiles = append(flags.IncludeFiles, args[i])
 		case "--":
 			rest = append(rest, args[i+1:]...)
 			return flags, rest, nil
@@ -1276,9 +1439,9 @@ func runCommit(ctx context.Context, opts Options, args []string) error {
 	}
 	base, err := gitutil.FirstParent(ctx, repo, rev)
 	if err != nil {
-		return err
+		return explainMissingHead(ctx, repo, err)
 	}
-	return analyzeAndPrint(ctx, opts, repo, base, rev, nil, flags)
+	return analyzeAndPrint(ctx, opts, repo, comparison{base: base, head: rev}, nil, flags)
 }
 
 func runCheckpoint(ctx context.Context, opts Options, args []string) error {
@@ -1302,7 +1465,10 @@ func runCheckpoint(ctx context.Context, opts Options, args []string) error {
 	if err := requireRangeRepoRoot(ctx, repo, "checkpoint"); err != nil {
 		return err
 	}
-	result, err := sem.AnalyzeCheckpoint(ctx, repo, rest[0])
+	result, err := sem.AnalyzeCheckpointWithOptions(ctx, repo, rest[0], sem.AnalyzeOptions{
+		IgnoreFiles:  flags.IgnoreFiles,
+		IncludeFiles: flags.IncludeFiles,
+	})
 	if err != nil {
 		return err
 	}
@@ -1350,6 +1516,18 @@ type diffFlags struct {
 	base   string
 	head   string
 	paths  []string
+	// positional is the subset of paths given before the `--` separator. resolveDiffPositionals
+	// checks those against the repository; paths after `--` are taken as written.
+	positional []string
+	// revisionFlags records whether --base or --head was given, which rules out reading two
+	// positional arguments as the revisions.
+	revisionFlags bool
+	// mergeBase compares head with the merge base of base and head instead of with base's tip:
+	// set by --merge-base or by an A...B range.
+	mergeBase bool
+	// compared is the merge-base comparison when resolveDiffPositionals already selected it to
+	// check path arguments against the range that will be compared.
+	compared *comparison
 }
 
 // parseDiffFlags parses `diff`/`analyze` arguments, returning any flag-shaped argument it does
@@ -1368,10 +1546,12 @@ type diffFlags struct {
 // parseCommonFlags consumes and the two the loop below does. It exists only for the separator scan
 // above, which runs before either parser and so cannot ask them.
 var diffValueFlags = map[string]bool{
-	"--repo":        true,
-	"--max-seconds": true,
-	"--base":        true,
-	"--head":        true,
+	"--repo":         true,
+	"--max-seconds":  true,
+	"--ignore-file":  true,
+	"--include-file": true,
+	"--base":         true,
+	"--head":         true,
 }
 
 func parseDiffFlags(args []string) (diffFlags, []string, error) {
@@ -1414,7 +1594,7 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			if err := validateRevision("--base", rest[i]); err != nil {
 				return diffFlags{}, nil, err
 			}
-			parsed.base = rest[i]
+			parsed.base, parsed.revisionFlags = rest[i], true
 		case "--head":
 			i++
 			if i >= len(rest) {
@@ -1423,7 +1603,9 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			if err := validateRevision("--head", rest[i]); err != nil {
 				return diffFlags{}, nil, err
 			}
-			parsed.head = rest[i]
+			parsed.head, parsed.revisionFlags = rest[i], true
+		case "--merge-base":
+			parsed.mergeBase = true
 		default:
 			if strings.HasPrefix(rest[i], "-") && rest[i] != "-" {
 				unknown = append(unknown, rest[i])
@@ -1432,7 +1614,8 @@ func parseDiffFlags(args []string) (diffFlags, []string, error) {
 			parsed.paths = append(parsed.paths, rest[i])
 		}
 	}
-	parsed.paths = append(parsed.paths, literalPaths...)
+	parsed.positional = parsed.paths
+	parsed.paths = append(append([]string(nil), parsed.paths...), literalPaths...)
 	return parsed, unknown, nil
 }
 
@@ -1452,7 +1635,135 @@ func runDiff(ctx context.Context, opts Options, args []string) error {
 	if err := requireRangeRepoRoot(ctx, repo, "diff"); err != nil {
 		return err
 	}
-	return analyzeAndPrint(ctx, opts, repo, parsed.base, parsed.head, parsed.paths, parsed.common)
+	if err := resolveDiffPositionals(ctx, repo, &parsed); err != nil {
+		return err
+	}
+	// A revision that does not resolve in a repository with no commits at all is that, not a
+	// typo in the revision. explainMissingHead leaves every error alone while HEAD resolves.
+	compared := parsed.compared
+	if compared == nil {
+		resolved, err := resolveComparison(ctx, repo, parsed.base, parsed.head, parsed.mergeBase)
+		if err != nil {
+			return explainMissingHead(ctx, repo, err)
+		}
+		compared = &resolved
+	}
+	return explainMissingHead(ctx, repo, analyzeAndPrint(ctx, opts, repo, *compared, parsed.paths, parsed.common))
+}
+
+// resolveDiffPositionals decides what the arguments before `--` mean.
+//
+// Exactly two positional arguments without --base/--head are the base and head when both resolve
+// to a tree and neither names a path; paths after `--` still filter, as in `git diff A B -- path`. Otherwise every positional
+// argument must name a path, the way `git diff` requires before its own `--`: a path in the
+// working tree, the index, base or head, or one changed in the range. Anything else is an error
+// that points at --base/--head. Arguments after `--` skip this check; a filter there that matches
+// nothing is reported by the analysis as W_PATH_FILTER_NO_MATCH.
+func resolveDiffPositionals(ctx context.Context, repo string, parsed *diffFlags) error {
+	if len(parsed.positional) == 0 {
+		return nil
+	}
+	isRevision := func(arg string) bool {
+		_, err := gitutil.RevParse(ctx, repo, arg+"^{tree}")
+		return err == nil
+	}
+	if len(parsed.positional) == 1 && !parsed.revisionFlags {
+		if base, head, mergeBase, ok := splitRevisionRange(parsed.positional[0]); ok {
+			// A path that happens to contain ".." keeps its meaning as a path filter.
+			named, err := diffArgumentNamesPath(ctx, repo, parsed.positional[0], parsed.base, parsed.head)
+			if err != nil {
+				return err
+			}
+			if !named {
+				if err := validateRevision("range base", base); err != nil {
+					return err
+				}
+				if err := validateRevision("range head", head); err != nil {
+					return err
+				}
+				if !isRevision(base) || !isRevision(head) {
+					return fmt.Errorf("diff: range %q does not name two revisions", parsed.positional[0])
+				}
+				parsed.base, parsed.head = base, head
+				parsed.mergeBase = parsed.mergeBase || mergeBase
+				parsed.paths = parsed.paths[1:]
+				parsed.positional = nil
+				return nil
+			}
+		}
+	}
+	if len(parsed.positional) == 2 && !parsed.revisionFlags &&
+		isRevision(parsed.positional[0]) && isRevision(parsed.positional[1]) {
+		// Read as paths, the two arguments would filter the default range, so a name that is a
+		// path anywhere in that range (including one deleted by it) is ambiguous. A path deleted
+		// before the default base cannot match that range under either reading.
+		for _, arg := range parsed.positional {
+			named, err := diffArgumentNamesPath(ctx, repo, arg, parsed.base, parsed.head)
+			if err != nil {
+				return err
+			}
+			if named {
+				return fmt.Errorf("diff: %q is both a revision and a path; use --base <rev> --head <rev> for revisions, or put paths after \"--\"", arg)
+			}
+		}
+		parsed.base, parsed.head = parsed.positional[0], parsed.positional[1]
+		parsed.paths = parsed.paths[len(parsed.positional):]
+		parsed.positional = nil
+		return nil
+	}
+	if !isRevision(parsed.base) || !isRevision(parsed.head) {
+		// The analysis reports an unresolvable --base or --head with its own error.
+		return nil
+	}
+	// A path filter must match the range that will be compared. With --merge-base that range
+	// starts at the merge base, where a path both tips have since deleted still exists.
+	rangeBase, rangeHead := parsed.base, parsed.head
+	namingRevisions := []string{parsed.base, parsed.head}
+	if parsed.mergeBase {
+		compared, err := resolveComparison(ctx, repo, parsed.base, parsed.head, true)
+		if err != nil {
+			return err
+		}
+		parsed.compared = &compared
+		rangeBase, rangeHead = compared.base, compared.head
+		namingRevisions = append(namingRevisions, compared.base)
+	}
+	for _, arg := range parsed.positional {
+		named, err := diffArgumentNamesPath(ctx, repo, arg, namingRevisions...)
+		if err != nil {
+			return err
+		}
+		if named {
+			continue
+		}
+		changed, err := gitutil.ChangedFiles(ctx, repo, rangeBase, rangeHead, []string{arg})
+		if err != nil {
+			return err
+		}
+		if len(changed) != 0 {
+			continue
+		}
+		if isRevision(arg) {
+			return fmt.Errorf("diff: %q is a revision, not a path; diff takes revisions as --base <rev> --head <rev>, or as exactly two arguments: diff <base> <head>", arg)
+		}
+		return fmt.Errorf("diff: %q is neither a path in the repository nor a revision; to compare revisions use --base <rev> --head <rev>, and to filter by a path that may match nothing put it after \"--\"", arg)
+	}
+	return nil
+}
+
+// diffArgumentNamesPath reports whether arg names a path in the working tree, matches a file in
+// the index, or names a path in one of the given revisions. The working-tree check stays on the
+// repository's volume, so an ancestor link to a network share is not followed.
+func diffArgumentNamesPath(ctx context.Context, repo, arg string, revisions ...string) (bool, error) {
+	if sem.WorktreePathExists(repo, arg) {
+		return true, nil
+	}
+	for _, rev := range revisions {
+		if _, err := gitutil.RevParse(ctx, repo, rev+":"+arg); err == nil {
+			return true, nil
+		}
+	}
+	return gitutil.IndexMatchesPathspec(ctx, repo, arg)
 }
 
 func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
@@ -1461,7 +1772,7 @@ func requireRangeRepoRoot(ctx context.Context, repo, command string) error {
 	}
 	prefix, err := gitutil.RepoPrefix(ctx, repo)
 	if err != nil {
-		return err
+		return explainNotARepository(repo, err)
 	}
 	if prefix != "" {
 		return fmt.Errorf("%s requires --repo to name the checkout root; subdirectories are not supported", command)
@@ -1484,7 +1795,7 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 		if root, ok := discoverImplicitCheckoutRoot("."); ok {
 			return root, nil
 		}
-		return "", errors.New("no Git repository found below GIT_CEILING_DIRECTORIES")
+		return "", errors.New("no Git repository found below GIT_CEILING_DIRECTORIES; " + repoHint)
 	}
 	if err := sem.EnsureGitMetadataSafeForSubprocess("."); err != nil {
 		// Preserve the provider's warned filesystem-only fallback without asking
@@ -1495,7 +1806,11 @@ func resolveRepo(ctx context.Context, env EntireEnv, explicit string) (string, e
 		}
 		return ".", nil
 	}
-	return gitutil.RepoRoot(ctx, ".")
+	root, err := gitutil.RepoRoot(ctx, ".")
+	if err != nil {
+		return "", explainNotARepository("", err)
+	}
+	return root, nil
 }
 
 // discoverImplicitCheckoutRoot applies an inherited ceiling without a Git
@@ -1662,22 +1977,30 @@ func preferredCheckoutRootSpelling(resolver *sem.GitCeilingPathResolver, namedSt
 	}
 }
 
-func analyzeAndPrint(ctx context.Context, opts Options, repo, base, head string, paths []string, flags commonFlags) error {
+// analyzeAndPrint analyzes the compared range and prints the result. The comparison's notes
+// describe how the two revisions were chosen and lead the result's warnings.
+func analyzeAndPrint(ctx context.Context, opts Options, repo string, compared comparison, paths []string, flags commonFlags) error {
 	maxSeconds := flags.MaxSeconds
 	if maxSeconds < 0 {
 		maxSeconds = defaultMaxSeconds
 	}
 	analyzeOptions := sem.AnalyzeOptions{
-		MaxDuration: time.Duration(maxSeconds) * time.Second,
+		MaxDuration:  time.Duration(maxSeconds) * time.Second,
+		IgnoreFiles:  flags.IgnoreFiles,
+		IncludeFiles: flags.IncludeFiles,
 	}
 	if flags.Progress {
 		analyzeOptions.Progress = func(event sem.AnalyzeProgressEvent) {
 			fmt.Fprintln(opts.Stderr, diffProgressLine(event))
 		}
 	}
-	result, err := sem.AnalyzeGitRangeWithOptions(ctx, repo, base, head, paths, analyzeOptions)
+	result, err := sem.AnalyzeGitRangeWithOptions(ctx, repo, compared.base, compared.head, paths, analyzeOptions)
 	if err != nil {
 		return err
+	}
+	result.Head = compared.displayHead()
+	if len(compared.notes) > 0 {
+		result.Warnings = append(append([]sem.ProviderWarning(nil), compared.notes...), result.Warnings...)
 	}
 	return printResult(ctx, opts.Stdout, result, flags.JSON, opts.Version)
 }
@@ -1745,4 +2068,16 @@ func (ew *errCapturingWriter) Write(b []byte) (int, error) {
 		ew.err = err
 	}
 	return n, err
+}
+
+// withPortableRepoRootFeature announces, in an output header's sorted
+// schema_features, that its repo_root is sem.PortableRepoRoot rather than the
+// checkout path, so a consumer can tell it from a header written before.
+func withPortableRepoRootFeature(features []string) []string {
+	if slices.Contains(features, sem.PortableRepoRootFeature) {
+		return features
+	}
+	out := append(slices.Clone(features), sem.PortableRepoRootFeature)
+	slices.Sort(out)
+	return out
 }

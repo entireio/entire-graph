@@ -1,0 +1,39 @@
+stats files=1 parsed=1 symbols=10 relations=25 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Greeter 2-2 "class Greeter"
+symbol PHP:a.php:method:Greeter.bye 2-2 "public function bye()" qualified "Greeter.bye" in PHP:a.php:class:Greeter
+symbol PHP:a.php:method:Greeter.hi 2-2 "public function hi()" qualified "Greeter.hi" in PHP:a.php:class:Greeter
+symbol PHP:a.php:class:Other 3-3 "class Other"
+symbol PHP:a.php:method:Other.hi 3-3 "public function hi()" qualified "Other.hi" in PHP:a.php:class:Other
+symbol PHP:a.php:class:A 4-10 "class A"
+symbol PHP:a.php:method:A.prop 6-6 "public function prop()" qualified "A.prop" in PHP:a.php:class:A
+symbol PHP:a.php:method:A.param 7-7 "public function param(Greeter $x)" qualified "A.param" in PHP:a.php:class:A
+symbol PHP:a.php:method:A.local 8-8 "public function local()" qualified "A.local" in PHP:a.php:class:A
+symbol PHP:a.php:method:A.untyped 9-9 "public function untyped($z)" qualified "A.untyped" in PHP:a.php:class:A
+CALLS PHP:a.php:method:A.local -> PHP:a.php:method:Greeter.hi type_inferred 0.85 file/symbol
+CALLS PHP:a.php:method:A.param -> PHP:a.php:method:Greeter.bye type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:A.prop -> PHP:a.php:method:Greeter.hi type_inferred 0.8 file/symbol
+CONSTRUCTS PHP:a.php:method:A.local -> PHP:a.php:class:Greeter exact 0.92 file/symbol
+CONTAINS PHP:a.php:class:A -> PHP:a.php:method:A.local exact 1 file/symbol
+CONTAINS PHP:a.php:class:A -> PHP:a.php:method:A.param exact 1 file/symbol
+CONTAINS PHP:a.php:class:A -> PHP:a.php:method:A.prop exact 1 file/symbol
+CONTAINS PHP:a.php:class:A -> PHP:a.php:method:A.untyped exact 1 file/symbol
+CONTAINS PHP:a.php:class:Greeter -> PHP:a.php:method:Greeter.bye exact 1 file/symbol
+CONTAINS PHP:a.php:class:Greeter -> PHP:a.php:method:Greeter.hi exact 1 file/symbol
+CONTAINS PHP:a.php:class:Other -> PHP:a.php:method:Other.hi exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:A exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Greeter exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Other exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:A.local exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:A.param exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:A.prop exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:A.untyped exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Greeter.bye exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Greeter.hi exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Other.hi exact 1 file/symbol
+PARAM_TYPE PHP:a.php:method:A.param -> PHP:a.php:class:Greeter import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:a.php:method:Greeter.bye -> PHP:a.php:method:Greeter.hi pattern 1 workspace/symbol
+USES_TYPE PHP:a.php:class:A -> PHP:a.php:class:Greeter import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:A.param -> PHP:a.php:class:Greeter import_resolved 0.85 module/symbol
+records sha256 88057d7bf4b48bed2e9b0e2bf80eb950e2365e7597e90fb03679216489d2831c

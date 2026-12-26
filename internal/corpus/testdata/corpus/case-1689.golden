@@ -1,0 +1,24 @@
+stats files=2 parsed=2 symbols=4 relations=15 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "cache.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:cache.ts:class:Cache 1-3 "class Cache"
+symbol TypeScript:cache.ts:method:Cache.create 2-2 "static create(): Cache" qualified "Cache.create" in TypeScript:cache.ts:class:Cache
+symbol TypeScript:cache.ts:function:local 4-4 "function local(): Cache"
+symbol TypeScript:use.ts:function:build 2-2 "function build(): Cache"
+CALLS TypeScript:cache.ts:function:local -> TypeScript:cache.ts:method:Cache.create exact 0.82 file/symbol
+CALLS TypeScript:use.ts:function:build -> TypeScript:cache.ts:method:Cache.create type_inferred 0.82 module/symbol
+CONSTRUCTS TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.92 file/symbol
+CONTAINS TypeScript:cache.ts:class:Cache -> TypeScript:cache.ts:method:Cache.create exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:class:Cache exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:function:local exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:method:Cache.create exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:build exact 1 file/symbol
+IMPORTS file:use.ts -> file:cache.ts import_resolved 0.95 module/file
+RETURNS_TYPE TypeScript:cache.ts:function:local -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:use.ts:function:build -> TypeScript:cache.ts:class:Cache import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:cache.ts:function:local -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+USES_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+USES_TYPE TypeScript:use.ts:function:build -> TypeScript:cache.ts:class:Cache import_resolved 0.85 module/symbol
+records sha256 baed9a83a44d49e0649e812f1a0213f21e430c7dc9d2d0e0fe7b1b7051da6161

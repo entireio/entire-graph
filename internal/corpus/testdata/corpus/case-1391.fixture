@@ -1,0 +1,24 @@
+fixture-archive v1
+file "server/src/engine/fallback-set.ts" 89
+export function computeFallbackSet(kind: string): string[] { return [kind, 'default']; }
+
+file "server/src/engine/select.ts" 180
+import { computeFallbackSet } from './fallback-set';
+export function pickEngine(req: { kind: string }): string {
+  const chain = computeFallbackSet(req.kind);
+  return chain[0];
+}
+
+file "server/tests/test_concurrent_engine.py" 140
+def test_engine_selected_for_request_fallback_chain():
+    assert True
+def test_engine_concurrent_no_cross_request_bleed():
+    assert True
+
+file "server/tests/test_engine_selected_for_request_fallback_chain.test.ts" 266
+import { pickEngine } from '../src/engine/select';
+test('engine selected for a request and fallback chain', () => {
+  expect(pickEngine({ kind: 'a' })).toBe('a');
+});
+test('engine fallback chain is per request', () => { expect(pickEngine({kind:'b'})).toBe('b'); });
+

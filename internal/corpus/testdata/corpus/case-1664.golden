@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only TypeScript=semantic
+file ".gitignore" Git Ignore
+file "a.ts" TypeScript
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol TypeScript:a.ts:function:retries 1-1 "function retries()"
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:retries exact 1 file/symbol
+records sha256 0c44d100a0436e4b2a374fff547265d3a3cc57de7208a8cdfe666554b1878e91

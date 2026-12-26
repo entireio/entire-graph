@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Svc 1-1 "pub struct Svc"
+symbol Rust:src/lib.rs:method:Svc.foo 3-3 "fn foo(&self)" qualified "Svc.foo" in Rust:src/lib.rs:struct:Svc
+symbol Rust:src/lib.rs:method:Svc._foo 4-4 "fn _foo(&self)" qualified "Svc._foo" in Rust:src/lib.rs:struct:Svc
+symbol Rust:src/lib.rs:method:Svc.Foo 5-5 "fn Foo(&self)" qualified "Svc.Foo" in Rust:src/lib.rs:struct:Svc
+symbol Rust:src/lib.rs:method:Svc.helper 6-6 "fn helper(&self)" qualified "Svc.helper" in Rust:src/lib.rs:struct:Svc
+symbol Rust:src/lib.rs:method:Svc.other 7-7 "fn other(&self)" qualified "Svc.other" in Rust:src/lib.rs:struct:Svc
+CALLS Rust:src/lib.rs:method:Svc.Foo -> Rust:src/lib.rs:method:Svc.other type_inferred 0.9 file/symbol
+CALLS Rust:src/lib.rs:method:Svc._foo -> Rust:src/lib.rs:method:Svc.other type_inferred 0.9 file/symbol
+CALLS Rust:src/lib.rs:method:Svc.foo -> Rust:src/lib.rs:method:Svc.helper type_inferred 0.9 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Svc -> Rust:src/lib.rs:method:Svc.Foo exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Svc -> Rust:src/lib.rs:method:Svc._foo exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Svc -> Rust:src/lib.rs:method:Svc.foo exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Svc -> Rust:src/lib.rs:method:Svc.helper exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Svc -> Rust:src/lib.rs:method:Svc.other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Svc.Foo exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Svc._foo exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Svc.foo exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Svc.helper exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Svc.other exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Svc exact 1 file/symbol
+records sha256 090bc5860338057ef523d9fcec8901cb698461db6f383ef8b625908fdb37cb50

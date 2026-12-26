@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file ".gitignore" Git Ignore
+file "src/s.py" Python
+file "untracked_dir/nested/u.py" Python
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:src/s.py:function:src_fn 1-1 "def src_fn()"
+symbol Python:untracked_dir/nested/u.py:function:ut_fn 1-1 "def ut_fn()"
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:src/s.py -> Python:src/s.py:function:src_fn exact 1 file/symbol
+DEFINES file:untracked_dir/nested/u.py -> Python:untracked_dir/nested/u.py:function:ut_fn exact 1 file/symbol
+records sha256 e6b0c353e43722236a8a624ed5133e024d445ad099484e9307112f6f4f62ce91

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "A.scala" 165
+package p
+enum Color { case Red, Green, Blue }
+enum Op[A] {
+  case Add(x: Int, y: Int)
+  case Noop
+  def run: A = ???
+}
+object Use { def pick(): Color = Color.Red }
+

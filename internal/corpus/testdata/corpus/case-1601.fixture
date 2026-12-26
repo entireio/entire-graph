@@ -1,0 +1,10 @@
+fixture-archive v1
+file "ns.ts" 144
+export const MN: any = {};
+MN.runNode = (g: number, n: number) => { return MN.helper(g) + n; };
+MN.helper = function (g: number) { return g; };
+
+file "use.ts" 88
+import { MN } from "./ns";
+export function caller() { MN.runNode(1, 2); MN.helper(3); }
+

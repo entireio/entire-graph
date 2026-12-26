@@ -1,0 +1,8 @@
+fixture-archive v1
+file "ea.mq5" 54
+#include "lib.mqh"
+int OnInit() { return Helper(1); }
+
+file "lib.mqh" 36
+int Helper(int x) { return x + 1; }
+

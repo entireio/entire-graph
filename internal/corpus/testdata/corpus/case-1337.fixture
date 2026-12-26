@@ -1,0 +1,33 @@
+fixture-archive v1
+file "Svc.java" 51
+class Svc { int uniqueJavaMethod() { return 1; } }
+
+file "Use.java" 89
+class Use { int run(Object o) { var s = Factory.make(); return s.uniqueJavaMethod(); } }
+
+file "svc.go" 76
+package x
+type Svc struct{}
+func (s *Svc) UniqueGoMethod() int { return 1 }
+
+file "svc.js" 71
+class Svc { uniqueJsMethod() { return 1; } }
+module.exports = { Svc };
+
+file "svc.py" 64
+class Service:
+    def unique_py_method(self):
+        return 1
+
+file "use.go" 94
+package x
+func run(svc interface{ UniqueGoMethod() int }) int { return svc.UniqueGoMethod() }
+
+file "use.js" 77
+function run(svc) { return svc.uniqueJsMethod(); }
+module.exports = { run };
+
+file "use.py" 48
+def run(svc):
+    return svc.unique_py_method()
+

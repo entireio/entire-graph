@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "ctl.js" JavaScript
+file "response.js" JavaScript
+file "utils.js" JavaScript
+symbol JavaScript:ctl.js:function:plain 2-4 "function plain(obj)"
+symbol JavaScript:response.js:method:res.format 3-5 "res.format = function (obj) {" qualified "res.format"
+DEFINES file:ctl.js -> JavaScript:ctl.js:function:plain exact 1 file/symbol
+DEFINES file:response.js -> JavaScript:response.js:method:res.format exact 1 file/symbol
+IMPORTS file:ctl.js -> file:utils.js import_resolved 0.95 module/file
+IMPORTS file:response.js -> file:utils.js import_resolved 0.95 module/file
+records sha256 cb8e25feeb12e32024b5af339766fc2649b1f48603535cedf66ad4ac70138071

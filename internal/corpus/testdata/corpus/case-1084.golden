@@ -1,0 +1,19 @@
+stats files=3 parsed=3 symbols=6 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "frontier_cache.py" Python
+file "misc.py" Python
+file "pension.py" Python
+symbol Python:frontier_cache.py:class:FrontierCache 1-3 "class FrontierCache"
+symbol Python:frontier_cache.py:method:FrontierCache.invalidate 2-3 "def invalidate(self, key)" qualified "FrontierCache.invalidate" in Python:frontier_cache.py:class:FrontierCache
+symbol Python:misc.py:function:unrelated 1-2 "def unrelated()"
+symbol Python:pension.py:function:how_much_pension 1-3 "def how_much_pension(the_value)"
+symbol Python:pension.py:function:working_order 5-7 "def working_order(does)"
+symbol Python:pension.py:function:does_correcting_gold 9-11 "def does_correcting_gold(work)"
+CONTAINS Python:frontier_cache.py:class:FrontierCache -> Python:frontier_cache.py:method:FrontierCache.invalidate exact 1 file/symbol
+DEFINES file:frontier_cache.py -> Python:frontier_cache.py:class:FrontierCache exact 1 file/symbol
+DEFINES file:frontier_cache.py -> Python:frontier_cache.py:method:FrontierCache.invalidate exact 1 file/symbol
+DEFINES file:misc.py -> Python:misc.py:function:unrelated exact 1 file/symbol
+DEFINES file:pension.py -> Python:pension.py:function:does_correcting_gold exact 1 file/symbol
+DEFINES file:pension.py -> Python:pension.py:function:how_much_pension exact 1 file/symbol
+DEFINES file:pension.py -> Python:pension.py:function:working_order exact 1 file/symbol
+records sha256 edd9573237187849724c12c4c702dc6c074ac10add84e8e58e9ff95d51fe2d46

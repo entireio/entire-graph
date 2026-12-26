@@ -1,0 +1,30 @@
+stats files=1 parsed=1 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Client.kt" Kotlin
+symbol Kotlin:Client.kt:class:Config 1-3 "class Config"
+symbol Kotlin:Client.kt:field:Config.url 2-2 "url String" qualified "Config.url" in Kotlin:Client.kt:class:Config
+symbol Kotlin:Client.kt:class:HttpClient 5-9 "class HttpClient(private val config: Config)"
+symbol Kotlin:Client.kt:field:HttpClient.config 5-5 "config Config" qualified "HttpClient.config" in Kotlin:Client.kt:class:HttpClient
+symbol Kotlin:Client.kt:method:HttpClient.constructor 5-5 "(private val config: Config)" qualified "HttpClient.constructor" in Kotlin:Client.kt:class:HttpClient
+symbol Kotlin:Client.kt:method:HttpClient.get 6-8 "fun get(): String" qualified "HttpClient.get" in Kotlin:Client.kt:class:HttpClient
+symbol Kotlin:Client.kt:class:Body 11-13 "class Body"
+symbol Kotlin:Client.kt:field:Body.cfg 12-12 "cfg Config" qualified "Body.cfg" in Kotlin:Client.kt:class:Body
+CONSTRUCTS Kotlin:Client.kt:field:Body.cfg -> Kotlin:Client.kt:class:Config exact 0.92 file/symbol
+CONTAINS Kotlin:Client.kt:class:Body -> Kotlin:Client.kt:field:Body.cfg exact 1 file/symbol
+CONTAINS Kotlin:Client.kt:class:Config -> Kotlin:Client.kt:field:Config.url exact 1 file/symbol
+CONTAINS Kotlin:Client.kt:class:HttpClient -> Kotlin:Client.kt:field:HttpClient.config exact 1 file/symbol
+CONTAINS Kotlin:Client.kt:class:HttpClient -> Kotlin:Client.kt:method:HttpClient.constructor exact 1 file/symbol
+CONTAINS Kotlin:Client.kt:class:HttpClient -> Kotlin:Client.kt:method:HttpClient.get exact 1 file/symbol
+DEFINES file:Client.kt -> Kotlin:Client.kt:class:Body exact 1 file/symbol
+DEFINES file:Client.kt -> Kotlin:Client.kt:class:Config exact 1 file/symbol
+DEFINES file:Client.kt -> Kotlin:Client.kt:class:HttpClient exact 1 file/symbol
+DEFINES file:Client.kt -> Kotlin:Client.kt:field:Body.cfg exact 1 file/symbol
+DEFINES file:Client.kt -> Kotlin:Client.kt:field:Config.url exact 1 file/symbol
+DEFINES file:Client.kt -> Kotlin:Client.kt:field:HttpClient.config exact 1 file/symbol
+DEFINES file:Client.kt -> Kotlin:Client.kt:method:HttpClient.constructor exact 1 file/symbol
+DEFINES file:Client.kt -> Kotlin:Client.kt:method:HttpClient.get exact 1 file/symbol
+PARAM_TYPE Kotlin:Client.kt:method:HttpClient.constructor -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
+USES_TYPE Kotlin:Client.kt:class:Body -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
+USES_TYPE Kotlin:Client.kt:class:HttpClient -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
+USES_TYPE Kotlin:Client.kt:method:HttpClient.constructor -> Kotlin:Client.kt:class:Config exact 0.85 file/symbol
+records sha256 ea4786d23f940e106653ad1dd77dc960453505608915def8d1b358251fbd2e37

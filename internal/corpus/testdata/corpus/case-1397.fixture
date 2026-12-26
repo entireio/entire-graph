@@ -1,0 +1,28 @@
+fixture-archive v1
+file "one.cpp" 310
+class A {
+public:
+  void base() {}
+  static void stat() {}
+};
+class B : public A {
+public:
+  void run() {
+    base();
+    A::stat();
+  }
+};
+struct S : A {
+};
+namespace ns {
+  void nfree() {}
+}
+void outer(A& ref, A val, A* ptr) {
+  A::stat();
+  ns::nfree();
+  ref.base();
+}
+void outer2(A val) {
+  val.base();
+}
+

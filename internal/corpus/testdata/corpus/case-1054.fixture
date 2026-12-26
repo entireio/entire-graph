@@ -1,0 +1,13 @@
+fixture-archive v1
+file "A.scala" 167
+package p
+trait Shape {
+  def area: Double
+  def name(): String
+  def describe: String = name()
+}
+abstract class Abs {
+  def must(): Int
+  def calls(): Int = must()
+}
+

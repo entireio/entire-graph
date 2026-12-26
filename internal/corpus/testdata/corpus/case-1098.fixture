@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.swift" 224
+func helper() {}
+struct PlayerScrubber {
+    var body: Int { doTap(); return 1 }
+    var toggled: Int { 1 }
+    var watched: Int = 0 {
+        didSet { helper() }
+    }
+    func doTap() {}
+    func viaMethod() { doTap() }
+}
+

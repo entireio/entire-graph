@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Go=semantic
+file "m.go" Go
+symbol Go:m.go:function:helper 3-3 "func helper(x int) int"
+symbol Go:m.go:function:caller 5-11 "func caller() int"
+CALLS Go:m.go:function:caller -> Go:m.go:function:helper exact 0.92 file/symbol
+DATA_FLOWS Go:m.go:function:helper -> Go:m.go:function:caller exact 0.75 file/symbol
+DEFINES file:m.go -> Go:m.go:function:caller exact 1 file/symbol
+DEFINES file:m.go -> Go:m.go:function:helper exact 1 file/symbol
+records sha256 eea73e2c78c6adbee883def3e7d5c2d163eaff93079adb4e059c6724b9551a34

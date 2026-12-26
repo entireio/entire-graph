@@ -1,0 +1,8 @@
+fixture-archive v1
+file "a.js" 36
+export function broken( { return 1;
+
+file "b.py" 17
+def x(:
+  return
+

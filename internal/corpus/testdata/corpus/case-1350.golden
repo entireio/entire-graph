@@ -1,0 +1,134 @@
+stats files=13 parsed=13 symbols=37 relations=74 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/app/inner.rs" Rust
+file "src/app/mod.rs" Rust
+file "src/db.rs" Rust
+file "src/jobs.rs" Rust
+file "src/lib.rs" Rust
+file "src/money.rs" Rust
+file "src/other.rs" Rust
+file "src/provider/billing.rs" Rust
+file "src/provider/mod.rs" Rust
+file "src/worker.rs" Rust
+file "src/wrap.rs" Rust
+file "tests/mock.rs" Rust
+external external:config:toml/dependencies config "toml/dependencies"
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/sqlx config "toml/sqlx"
+external external:config:toml/tokio config "toml/tokio"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:dependency:sqlx 6-6 "dependencies: sqlx 0.7"
+symbol TOML:Cargo.toml:dependency:tokio 7-7 "dependencies: tokio 1"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol TOML:Cargo.toml:section:dependencies 5-5 "section dependencies"
+symbol TOML:Cargo.toml:setting:sqlx 6-6 "setting sqlx"
+symbol TOML:Cargo.toml:setting:tokio 7-7 "setting tokio"
+symbol Rust:src/app/inner.rs:function:helper 1-1 "pub fn helper() -> u32"
+symbol Rust:src/app/mod.rs:function:create_project 3-3 "pub fn create_project(x: u32) -> u32"
+symbol Rust:src/db.rs:function:load 1-6 "pub async fn load(pool: u32, v: Vec<u32>)"
+symbol Rust:src/jobs.rs:function:enqueue 1-1 "pub fn enqueue(a: u32) -> u32"
+symbol Rust:src/money.rs:function:round_cents 1-1 "pub fn round_cents(x: f64) -> f64"
+symbol Rust:src/money.rs:function:format_money 2-2 "pub fn format_money(x: f64) -> String"
+symbol Rust:src/money.rs:function:verify_webhook_signature 3-3 "pub fn verify_webhook_signature(b: &str, s: &str) -> bool"
+symbol Rust:src/other.rs:function:enqueue 1-1 "pub fn enqueue(a: u32) -> u32"
+symbol Rust:src/other.rs:function:query 2-2 "pub fn query(s: &str) -> u32"
+symbol Rust:src/other.rs:function:bind 3-3 "pub fn bind(x: u32) -> u32"
+symbol Rust:src/other.rs:function:clone 4-4 "pub fn clone(x: u32) -> u32"
+symbol Rust:src/other.rs:function:unwrap 5-5 "pub fn unwrap(x: u32) -> u32"
+symbol Rust:src/provider/billing.rs:method:Provider.checkout_owner 5-5 "fn checkout_owner(&self) -> u32" qualified "Provider.checkout_owner"
+symbol Rust:src/provider/billing.rs:method:Provider.total 6-6 "fn total(&self) -> f64" qualified "Provider.total"
+symbol Rust:src/provider/billing.rs:method:Provider.billing_history 7-9 "pub fn billing_history(&self) -> u32" qualified "Provider.billing_history"
+symbol Rust:src/provider/billing.rs:method:Provider.path_calls 10-15 "pub fn path_calls(&self)" qualified "Provider.path_calls"
+symbol Rust:src/provider/billing.rs:method:Provider.macro_calls 16-20 "pub fn macro_calls(&self, body: &str, sig: &str, x: f64)" qualified "Provider.macro_calls"
+symbol Rust:src/provider/billing.rs:method:Provider.spawn_call 21-23 "pub fn spawn_call(&self)" qualified "Provider.spawn_call"
+symbol Rust:src/provider/mod.rs:struct:Provider 2-2 "pub struct Provider"
+symbol Rust:src/provider/mod.rs:field:Provider.n 2-2 "n u32" qualified "Provider.n" in Rust:src/provider/mod.rs:struct:Provider
+symbol Rust:src/provider/mod.rs:method:Provider.new 4-4 "pub fn new() -> Self" qualified "Provider.new" in Rust:src/provider/mod.rs:struct:Provider
+symbol Rust:src/worker.rs:function:run 1-1 "pub async fn run()"
+symbol Rust:src/wrap.rs:struct:Wrapper 1-1 "pub struct Wrapper<T>"
+symbol Rust:src/wrap.rs:method:Wrapper.make 3-3 "pub fn make() -> u32" qualified "Wrapper.make" in Rust:src/wrap.rs:struct:Wrapper
+symbol Rust:src/wrap.rs:function:use_wrap 5-5 "pub fn use_wrap() -> u32"
+symbol Rust:tests/mock.rs:struct:Provider 1-1 "struct Provider"
+symbol Rust:tests/mock.rs:method:Provider.checkout_owner 3-3 "fn checkout_owner(&self) -> u32" qualified "Provider.checkout_owner" in Rust:tests/mock.rs:struct:Provider
+symbol Rust:tests/mock.rs:function:crate_prefix 6-9 "fn crate_prefix()"
+ASYNC_CALLS Rust:src/provider/billing.rs:method:Provider.spawn_call -> Rust:src/worker.rs:function:run name_only 0.68 workspace/symbol
+CALLS Rust:src/db.rs:function:load -> Rust:src/other.rs:function:query name_only 0.68 workspace/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.billing_history -> Rust:src/provider/billing.rs:method:Provider.checkout_owner type_inferred 0.9 file/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:format_money import_resolved 0.86 module/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:round_cents import_resolved 0.84 module/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.86 module/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/provider/billing.rs:method:Provider.total type_inferred 0.9 file/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/app/inner.rs:function:helper name_only 0.68 workspace/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/app/mod.rs:function:create_project import_resolved 0.86 module/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/jobs.rs:function:enqueue import_resolved 0.84 module/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.path_calls -> Rust:src/provider/mod.rs:method:Provider.new import_resolved 0.86 module/symbol
+CALLS Rust:src/provider/billing.rs:method:Provider.spawn_call -> Rust:src/worker.rs:function:run import_resolved 0.84 module/symbol
+CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/jobs.rs:function:enqueue import_resolved 0.86 module/symbol
+CALLS Rust:tests/mock.rs:function:crate_prefix -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:dependencies -> external:config:toml/dependencies pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:sqlx -> external:config:toml/sqlx pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:tokio -> external:config:toml/tokio pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/provider/mod.rs:struct:Provider -> Rust:src/provider/billing.rs:method:Provider.billing_history exact 1 module/symbol
+CONTAINS Rust:src/provider/mod.rs:struct:Provider -> Rust:src/provider/billing.rs:method:Provider.checkout_owner exact 1 module/symbol
+CONTAINS Rust:src/provider/mod.rs:struct:Provider -> Rust:src/provider/billing.rs:method:Provider.macro_calls exact 1 module/symbol
+CONTAINS Rust:src/provider/mod.rs:struct:Provider -> Rust:src/provider/billing.rs:method:Provider.path_calls exact 1 module/symbol
+CONTAINS Rust:src/provider/mod.rs:struct:Provider -> Rust:src/provider/billing.rs:method:Provider.spawn_call exact 1 module/symbol
+CONTAINS Rust:src/provider/mod.rs:struct:Provider -> Rust:src/provider/billing.rs:method:Provider.total exact 1 module/symbol
+CONTAINS Rust:src/provider/mod.rs:struct:Provider -> Rust:src/provider/mod.rs:field:Provider.n exact 1 file/symbol
+CONTAINS Rust:src/provider/mod.rs:struct:Provider -> Rust:src/provider/mod.rs:method:Provider.new exact 1 file/symbol
+CONTAINS Rust:src/wrap.rs:struct:Wrapper -> Rust:src/wrap.rs:method:Wrapper.make exact 1 file/symbol
+CONTAINS Rust:tests/mock.rs:struct:Provider -> Rust:tests/mock.rs:method:Provider.checkout_owner exact 1 file/symbol
+DATA_FLOWS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:format_money import_resolved 0.7 module/symbol
+DATA_FLOWS Rust:src/provider/billing.rs:method:Provider.macro_calls -> Rust:src/money.rs:function:verify_webhook_signature import_resolved 0.7 module/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:dependency:sqlx exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:dependency:tokio exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:dependencies exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:sqlx exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:tokio exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/app/inner.rs -> Rust:src/app/inner.rs:function:helper exact 1 file/symbol
+DEFINES file:src/app/mod.rs -> Rust:src/app/mod.rs:function:create_project exact 1 file/symbol
+DEFINES file:src/db.rs -> Rust:src/db.rs:function:load exact 1 file/symbol
+DEFINES file:src/jobs.rs -> Rust:src/jobs.rs:function:enqueue exact 1 file/symbol
+DEFINES file:src/money.rs -> Rust:src/money.rs:function:format_money exact 1 file/symbol
+DEFINES file:src/money.rs -> Rust:src/money.rs:function:round_cents exact 1 file/symbol
+DEFINES file:src/money.rs -> Rust:src/money.rs:function:verify_webhook_signature exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:function:bind exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:function:clone exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:function:enqueue exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:function:query exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:function:unwrap exact 1 file/symbol
+DEFINES file:src/provider/billing.rs -> Rust:src/provider/billing.rs:method:Provider.billing_history exact 1 file/symbol
+DEFINES file:src/provider/billing.rs -> Rust:src/provider/billing.rs:method:Provider.checkout_owner exact 1 file/symbol
+DEFINES file:src/provider/billing.rs -> Rust:src/provider/billing.rs:method:Provider.macro_calls exact 1 file/symbol
+DEFINES file:src/provider/billing.rs -> Rust:src/provider/billing.rs:method:Provider.path_calls exact 1 file/symbol
+DEFINES file:src/provider/billing.rs -> Rust:src/provider/billing.rs:method:Provider.spawn_call exact 1 file/symbol
+DEFINES file:src/provider/billing.rs -> Rust:src/provider/billing.rs:method:Provider.total exact 1 file/symbol
+DEFINES file:src/provider/mod.rs -> Rust:src/provider/mod.rs:field:Provider.n exact 1 file/symbol
+DEFINES file:src/provider/mod.rs -> Rust:src/provider/mod.rs:method:Provider.new exact 1 file/symbol
+DEFINES file:src/provider/mod.rs -> Rust:src/provider/mod.rs:struct:Provider exact 1 file/symbol
+DEFINES file:src/worker.rs -> Rust:src/worker.rs:function:run exact 1 file/symbol
+DEFINES file:src/wrap.rs -> Rust:src/wrap.rs:function:use_wrap exact 1 file/symbol
+DEFINES file:src/wrap.rs -> Rust:src/wrap.rs:method:Wrapper.make exact 1 file/symbol
+DEFINES file:src/wrap.rs -> Rust:src/wrap.rs:struct:Wrapper exact 1 file/symbol
+DEFINES file:tests/mock.rs -> Rust:tests/mock.rs:function:crate_prefix exact 1 file/symbol
+DEFINES file:tests/mock.rs -> Rust:tests/mock.rs:method:Provider.checkout_owner exact 1 file/symbol
+DEFINES file:tests/mock.rs -> Rust:tests/mock.rs:struct:Provider exact 1 file/symbol
+IMPORTS file:src/provider/billing.rs -> file:src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:src/provider/billing.rs -> file:src/money.rs import_resolved 0.88 module/file
+IMPORTS file:src/provider/billing.rs -> file:src/provider/mod.rs import_resolved 0.88 module/file
+SIMILAR_TO Rust:src/provider/billing.rs:method:Provider.checkout_owner -> Rust:tests/mock.rs:method:Provider.checkout_owner pattern 1 workspace/symbol
+records sha256 9cc8a5413cfe83e70371db46cf7928d68d8ae1571664ceaaebae10cd5979ac77

@@ -1,0 +1,38 @@
+fixture-archive v1
+file "Cargo.toml" 133
+[workspace]
+members = ["app", "storage", "plain"]
+[workspace.dependencies]
+wsdb = { path = "storage", package = "internal-storage" }
+
+file "app/Cargo.toml" 137
+[package]
+name = "app"
+version = "0.1.0"
+[dependencies]
+db = { path = "../storage", package = "internal-storage" }
+wsdb.workspace = true
+
+file "app/src/main.rs" 86
+use wsdb::connect as c2;
+fn main() { db::connect(); }
+fn other() { wsdb::connect(); }
+
+file "plain/Cargo.toml" 101
+[package]
+name = "plain"
+version = "0.1.0"
+[dependencies]
+internal-storage = { path = "../storage" }
+
+file "plain/src/lib.rs" 52
+pub fn ctl() -> u32 { internal_storage::connect() }
+
+file "storage/Cargo.toml" 54
+[package]
+name = "internal-storage"
+version = "0.1.0"
+
+file "storage/src/lib.rs" 30
+pub fn connect() -> u32 { 1 }
+

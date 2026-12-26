@@ -1,0 +1,9 @@
+fixture-archive v1
+file "real/mod.py" 27
+def linked():
+    return 1
+
+file "repo/top.py" 24
+def top():
+    return 1
+

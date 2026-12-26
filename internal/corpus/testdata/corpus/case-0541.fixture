@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Seq.cs" 218
+public class Sequence { public void Apply() {} }
+public class Run { public Sequence Sequence; }
+public class Config { public void WriteIds() {} }
+public class Other { public void WriteIds() {} public void Apply() {} }
+
+file "U.cs" 437
+using System.Collections.Generic;
+public class U {
+    private Config[] _configs;
+    private List<Config> _list;
+    private Config _one;
+    public U(Run run) { run.Sequence.Apply(); Helper(); }
+    public void Chain(Run run) { run.Sequence.Apply(); }
+    public void Elem(int i) { _configs[i].WriteIds(); }
+    public void ElemL(int i) { _list[i].WriteIds(); }
+    public void Ctl() { _one.WriteIds(); }
+    public void Helper() {}
+}
+

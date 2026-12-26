@@ -1,0 +1,33 @@
+stats files=1 parsed=1 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:function:helper 3-5 "fn helper(x: i32) i32"
+symbol Zig:a.zig:struct:Point 7-17 "const Point = struct { x: i32, pub fn norm(self: Point) i32 { return helper(self.x); } const Inner = struct { pub fn deep() i32 { return helper(2); } }; }"
+symbol Zig:a.zig:method:Point.norm 9-11 "pub fn norm(self: Point) i32" qualified "Point.norm" in Zig:a.zig:struct:Point
+symbol Zig:a.zig:struct:Inner 12-16 "const Inner = struct { pub fn deep() i32 { return helper(2); } }" in Zig:a.zig:struct:Point
+symbol Zig:a.zig:method:Inner.deep 13-15 "pub fn deep() i32" qualified "Inner.deep" in Zig:a.zig:struct:Inner
+symbol Zig:a.zig:function:main 19-23 "pub fn main() void"
+symbol Zig:a.zig:test:adds "one" ok 25-27 "test \"adds \\\"one\\\" ok\""
+symbol Zig:a.zig:test:plain 29-31 "test \"plain\""
+CALLS Zig:a.zig:function:main -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CALLS Zig:a.zig:function:main -> Zig:a.zig:method:Point.norm type_inferred 0.85 file/symbol
+CALLS Zig:a.zig:method:Inner.deep -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CALLS Zig:a.zig:method:Point.norm -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CALLS Zig:a.zig:test:adds "one" ok -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CALLS Zig:a.zig:test:plain -> Zig:a.zig:method:Inner.deep exact 0.82 file/symbol
+CONTAINS Zig:a.zig:struct:Inner -> Zig:a.zig:method:Inner.deep exact 1 file/symbol
+CONTAINS Zig:a.zig:struct:Point -> Zig:a.zig:method:Point.norm exact 1 file/symbol
+CONTAINS Zig:a.zig:struct:Point -> Zig:a.zig:struct:Inner exact 1 file/symbol
+DATA_FLOWS Zig:a.zig:function:helper -> Zig:a.zig:method:Inner.deep exact 0.75 file/symbol
+DATA_FLOWS Zig:a.zig:function:helper -> Zig:a.zig:method:Point.norm exact 0.75 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:helper exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:main exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:Inner.deep exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:Point.norm exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:struct:Inner exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:struct:Point exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:test:adds "one" ok exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:test:plain exact 1 file/symbol
+PARAM_TYPE Zig:a.zig:method:Point.norm -> Zig:a.zig:struct:Point exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:Point.norm -> Zig:a.zig:struct:Point exact 0.85 file/symbol
+records sha256 cee4ab483ef967f85e2a9e975851c9ddac82a3b86782a05a0829cfce1d559f29

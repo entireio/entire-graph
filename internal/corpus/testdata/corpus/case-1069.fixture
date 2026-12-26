@@ -1,0 +1,13 @@
+fixture-archive v1
+file "login.robot" 120
+*** Test Cases ***
+Login Test
+    Click Button
+
+Login Test
+    Open Browser
+
+*** Keywords ***
+Click Button
+    Log    x
+

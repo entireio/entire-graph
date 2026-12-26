@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "b.py" Python
+file "c.py" Python
+external external:import:b.log import "b.log"
+symbol Python:a.py:function:log 1-2 "def log(msg)"
+symbol Python:b.py:function:log 1-2 "def log(msg)"
+symbol Python:c.py:function:run 2-3 "def run()"
+CALLS Python:c.py:function:run -> Python:b.py:function:log import_resolved 0.86 module/symbol
+DEFINES file:a.py -> Python:a.py:function:log exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:log exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:run exact 1 file/symbol
+IMPORTS file:c.py -> external:import:b.log name_only 0.8 external/external
+IMPORTS file:c.py -> file:b.py import_resolved 0.88 module/file
+SIMILAR_TO Python:a.py:function:log -> Python:b.py:function:log pattern 1 workspace/symbol
+records sha256 9119c11787474f81324106196678a844f2365f7f17f287abb7f9d52bef92b6cb

@@ -1,0 +1,50 @@
+stats files=4 parsed=4 symbols=12 relations=29 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Attr/Deprecated.php" PHP
+file "Attr/Route.php" PHP
+file "Widget.php" PHP
+file "anon.php" PHP
+external external:route:/widgets route "/widgets"
+external external:route:/widgets/{id} route "/widgets/{id}"
+symbol PHP:Attr/Deprecated.php:class:Deprecated 3-4 "#[\\Attribute] class Deprecated"
+symbol PHP:Attr/Deprecated.php:method:Deprecated.__construct 4-4 "public function __construct(public string $why)" qualified "Deprecated.__construct" in PHP:Attr/Deprecated.php:class:Deprecated
+symbol PHP:Attr/Route.php:class:Route 3-4 "#[\\Attribute] class Route"
+symbol PHP:Attr/Route.php:method:Route.__construct 4-4 "public function __construct(public string $path, public string $method = 'GET')" qualified "Route.__construct" in PHP:Attr/Route.php:class:Route
+symbol PHP:Widget.php:class:Widget 7-17 "#[Deprecated('use NewWidget')] class Widget"
+symbol PHP:Widget.php:method:Widget.index 10-11 "#[Route('/widgets', method: 'GET')] public function index(): void" qualified "Widget.index" in PHP:Widget.php:class:Widget
+symbol PHP:Widget.php:method:Widget.show 13-14 "#[Route('/widgets/{id}', method: 'GET')] public function show(int $id): void" qualified "Widget.show" in PHP:Widget.php:class:Widget
+symbol PHP:Widget.php:method:Widget.load 16-16 "private function load(): void" qualified "Widget.load" in PHP:Widget.php:class:Widget
+symbol PHP:anon.php:interface:Runnable 4-4 "interface Runnable"
+symbol PHP:anon.php:method:Runnable.run 4-4 "public function run(): int" qualified "Runnable.run" in PHP:anon.php:interface:Runnable
+symbol PHP:anon.php:function:make 6-11 "function make(): Runnable"
+symbol PHP:anon.php:method:run 9-9 "public function run(): int" in PHP:anon.php:function:make
+CALLS PHP:Widget.php:method:Widget.index -> PHP:Widget.php:method:Widget.load type_inferred 0.9 file/symbol
+CONTAINS PHP:Attr/Deprecated.php:class:Deprecated -> PHP:Attr/Deprecated.php:method:Deprecated.__construct exact 1 file/symbol
+CONTAINS PHP:Attr/Route.php:class:Route -> PHP:Attr/Route.php:method:Route.__construct exact 1 file/symbol
+CONTAINS PHP:Widget.php:class:Widget -> PHP:Widget.php:method:Widget.index exact 1 file/symbol
+CONTAINS PHP:Widget.php:class:Widget -> PHP:Widget.php:method:Widget.load exact 1 file/symbol
+CONTAINS PHP:Widget.php:class:Widget -> PHP:Widget.php:method:Widget.show exact 1 file/symbol
+CONTAINS PHP:anon.php:function:make -> PHP:anon.php:method:run exact 1 file/symbol
+CONTAINS PHP:anon.php:interface:Runnable -> PHP:anon.php:method:Runnable.run exact 1 file/symbol
+DEFINES file:Attr/Deprecated.php -> PHP:Attr/Deprecated.php:class:Deprecated exact 1 file/symbol
+DEFINES file:Attr/Deprecated.php -> PHP:Attr/Deprecated.php:method:Deprecated.__construct exact 1 file/symbol
+DEFINES file:Attr/Route.php -> PHP:Attr/Route.php:class:Route exact 1 file/symbol
+DEFINES file:Attr/Route.php -> PHP:Attr/Route.php:method:Route.__construct exact 1 file/symbol
+DEFINES file:Widget.php -> PHP:Widget.php:class:Widget exact 1 file/symbol
+DEFINES file:Widget.php -> PHP:Widget.php:method:Widget.index exact 1 file/symbol
+DEFINES file:Widget.php -> PHP:Widget.php:method:Widget.load exact 1 file/symbol
+DEFINES file:Widget.php -> PHP:Widget.php:method:Widget.show exact 1 file/symbol
+DEFINES file:anon.php -> PHP:anon.php:function:make exact 1 file/symbol
+DEFINES file:anon.php -> PHP:anon.php:interface:Runnable exact 1 file/symbol
+DEFINES file:anon.php -> PHP:anon.php:method:Runnable.run exact 1 file/symbol
+DEFINES file:anon.php -> PHP:anon.php:method:run exact 1 file/symbol
+HANDLES_ROUTE PHP:Widget.php:method:Widget.index -> external:route:/widgets pattern 0.7 external/route
+HANDLES_ROUTE PHP:Widget.php:method:Widget.show -> external:route:/widgets/{id} pattern 0.7 external/route
+IMPORTS file:Widget.php -> file:Attr/Deprecated.php import_resolved 0.87 module/file
+IMPORTS file:Widget.php -> file:Attr/Route.php import_resolved 0.87 module/file
+RETURNS_TYPE PHP:anon.php:function:make -> PHP:anon.php:interface:Runnable import_resolved 0.85 module/symbol
+USES_TYPE PHP:Widget.php:class:Widget -> PHP:Attr/Deprecated.php:class:Deprecated import_resolved 0.85 module/symbol
+USES_TYPE PHP:Widget.php:method:Widget.index -> PHP:Attr/Route.php:class:Route import_resolved 0.85 module/symbol
+USES_TYPE PHP:Widget.php:method:Widget.show -> PHP:Attr/Route.php:class:Route import_resolved 0.85 module/symbol
+USES_TYPE PHP:anon.php:function:make -> PHP:anon.php:interface:Runnable import_resolved 0.85 module/symbol
+records sha256 c3d765f77ef8060e21458977c5a6a66a3b10f71364552eb15851f3cb4b216ea3

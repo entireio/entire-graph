@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "ChatType.kt" Kotlin
+symbol Kotlin:ChatType.kt:enum:ChatType 1-5 "enum class ChatType { NORMAL, GROUP, SYSTEM }"
+symbol Kotlin:ChatType.kt:field:ChatType.NORMAL 2-2 "NORMAL" qualified "ChatType.NORMAL" in Kotlin:ChatType.kt:enum:ChatType
+symbol Kotlin:ChatType.kt:field:ChatType.GROUP 3-3 "GROUP" qualified "ChatType.GROUP" in Kotlin:ChatType.kt:enum:ChatType
+symbol Kotlin:ChatType.kt:field:ChatType.SYSTEM 4-4 "SYSTEM" qualified "ChatType.SYSTEM" in Kotlin:ChatType.kt:enum:ChatType
+symbol Kotlin:ChatType.kt:function:isSys 6-8 "fun isSys(t: ChatType): Boolean"
+CONTAINS Kotlin:ChatType.kt:enum:ChatType -> Kotlin:ChatType.kt:field:ChatType.GROUP exact 1 file/symbol
+CONTAINS Kotlin:ChatType.kt:enum:ChatType -> Kotlin:ChatType.kt:field:ChatType.NORMAL exact 1 file/symbol
+CONTAINS Kotlin:ChatType.kt:enum:ChatType -> Kotlin:ChatType.kt:field:ChatType.SYSTEM exact 1 file/symbol
+DEFINES file:ChatType.kt -> Kotlin:ChatType.kt:enum:ChatType exact 1 file/symbol
+DEFINES file:ChatType.kt -> Kotlin:ChatType.kt:field:ChatType.GROUP exact 1 file/symbol
+DEFINES file:ChatType.kt -> Kotlin:ChatType.kt:field:ChatType.NORMAL exact 1 file/symbol
+DEFINES file:ChatType.kt -> Kotlin:ChatType.kt:field:ChatType.SYSTEM exact 1 file/symbol
+DEFINES file:ChatType.kt -> Kotlin:ChatType.kt:function:isSys exact 1 file/symbol
+PARAM_TYPE Kotlin:ChatType.kt:function:isSys -> Kotlin:ChatType.kt:enum:ChatType exact 0.85 file/symbol
+USES_TYPE Kotlin:ChatType.kt:function:isSys -> Kotlin:ChatType.kt:enum:ChatType exact 0.85 file/symbol
+records sha256 b02f29ef943068f912818a8ff3ba16529792a11045a4fd76e1dd27edc45b774c

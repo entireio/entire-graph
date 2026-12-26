@@ -1,0 +1,20 @@
+fixture-archive v1
+file "App.java" 299
+public final class App {
+  public Greeter make() {
+    return new Greeter() {
+      @Override public String greet(String n) { return "anon:" + n; }
+    };
+  }
+  public String use() {
+    App self = new App();
+    return self.greet("x");
+  }
+  public String greet(String n) { return "real:" + n; }
+}
+
+file "Greeter.java" 55
+public interface Greeter {
+  String greet(String n);
+}
+

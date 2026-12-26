@@ -1,0 +1,18 @@
+fixture-archive v1
+file "crlf.cpp" 69 base64
+aW50IGhlbHBlcigpIHsgcmV0dXJuIDE7IH0NCmludCBjYWxsZXIoKSB7DQogICAgcmV0dXJuIGhl
+bHBlcigpOw0KfQ0K
+file "svc.cpp" 211
+#include "svc.h"
+using SvcPtr = Service*;
+typedef Service SvcT;
+void Service::Run() {}
+void Base::Shared() {}
+void Derived::Go() { svc_.Run(); Shared(); }
+void viaAlias(SvcPtr p, SvcT& q) { p->Run(); q.Run(); }
+
+file "svc.h" 167
+class Service { public: void Run(); };
+class Base { protected: Service svc_; public: void Shared(); };
+class Derived : public Base { public: void Go(); void Go2(); };
+

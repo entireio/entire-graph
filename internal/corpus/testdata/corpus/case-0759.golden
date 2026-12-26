@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages R=semantic
+file "main.R" R
+file "script" R
+file "util.R" R
+symbol R:main.R:function:run 3-8 "run <- function() { p <- Person$new() p$greet() dplyr::filter(1) helper(2) }"
+symbol R:script:function:run2 2-2 "run2 <- function() helper(3)"
+symbol R:util.R:function:helper 1-1 "helper <- function(x) x + 1"
+symbol R:util.R:class:Person 2-4 "Person <- R6::R6Class(\"Person\", public = list( greet = function() { helper(1) } ))"
+CALLS R:main.R:function:run -> R:util.R:function:helper name_only 0.68 workspace/symbol
+CALLS R:script:function:run2 -> R:util.R:function:helper name_only 0.68 workspace/symbol
+DEFINES file:main.R -> R:main.R:function:run exact 1 file/symbol
+DEFINES file:script -> R:script:function:run2 exact 1 file/symbol
+DEFINES file:util.R -> R:util.R:class:Person exact 1 file/symbol
+DEFINES file:util.R -> R:util.R:function:helper exact 1 file/symbol
+records sha256 0465a55e445a58bf5376e9b8a41ee1ffc2bbe95ded6b13c8bcb2d680d6e3d790

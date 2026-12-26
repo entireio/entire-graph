@@ -1,0 +1,24 @@
+fixture-archive v1
+file "alpha/s.go" 133
+package alpha
+
+type Service struct{}
+
+func (s *Service) helper() int { return 1 }
+
+func (s *Service) Run() int { return s.helper() }
+
+file "beta/s.go" 132
+package beta
+
+type Service struct{}
+
+func (s *Service) helper() int { return 2 }
+
+func (s *Service) Run() int { return s.helper() }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+

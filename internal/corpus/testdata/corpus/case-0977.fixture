@@ -1,0 +1,18 @@
+fixture-archive v1
+file "app.py" 56
+class CliRunner:
+    def invoke(self):
+        return 1
+
+file "tests/conftest.py" 94
+import pytest
+from app import CliRunner
+
+@pytest.fixture
+def runner():
+    return CliRunner()
+
+file "tests/test_cli.py" 53
+def test_it(runner):
+    assert runner.invoke() == 1
+

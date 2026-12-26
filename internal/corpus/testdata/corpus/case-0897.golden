@@ -1,0 +1,36 @@
+stats files=4 parsed=4 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a/ctl.ts" TypeScript
+file "a/job.ts" TypeScript
+file "a/job2.ts" TypeScript
+file "b/spec.ts" TypeScript
+symbol TypeScript:a/ctl.ts:function:run3 2-5 "function run3()"
+symbol TypeScript:a/ctl.ts:function:inner 3-3 "function inner()" in TypeScript:a/ctl.ts:function:run3
+symbol TypeScript:a/job.ts:function:run 1-5 "function run(today: string)"
+symbol TypeScript:a/job.ts:function:inner 3-3 "function inner()" in TypeScript:a/job.ts:function:run
+symbol TypeScript:a/job.ts:function:submit 6-6 "function submit(x: unknown)"
+symbol TypeScript:a/job2.ts:function:run2 1-4 "function run2(requestId: () => string)"
+symbol TypeScript:a/job2.ts:function:inner 2-2 "function inner()" in TypeScript:a/job2.ts:function:run2
+symbol TypeScript:b/spec.ts:function:requestId 1-1 "function requestId(): string"
+CALLS TypeScript:a/ctl.ts:function:inner -> TypeScript:b/spec.ts:function:requestId import_resolved 0.86 module/symbol
+CALLS TypeScript:a/ctl.ts:function:run3 -> TypeScript:b/spec.ts:function:requestId import_resolved 0.86 module/symbol
+CALLS TypeScript:a/job.ts:function:inner -> TypeScript:a/job.ts:function:submit exact 0.92 file/symbol
+CALLS TypeScript:a/job.ts:function:run -> TypeScript:a/job.ts:function:submit exact 0.92 file/symbol
+CONTAINS TypeScript:a/ctl.ts:function:run3 -> TypeScript:a/ctl.ts:function:inner exact 1 file/symbol
+CONTAINS TypeScript:a/job.ts:function:run -> TypeScript:a/job.ts:function:inner exact 1 file/symbol
+CONTAINS TypeScript:a/job2.ts:function:run2 -> TypeScript:a/job2.ts:function:inner exact 1 file/symbol
+DATA_FLOWS TypeScript:a/ctl.ts:function:inner -> TypeScript:a/ctl.ts:function:run3 exact 0.75 file/symbol
+DATA_FLOWS TypeScript:a/job2.ts:function:inner -> TypeScript:a/job2.ts:function:run2 exact 0.75 file/symbol
+DATA_FLOWS TypeScript:b/spec.ts:function:requestId -> TypeScript:a/ctl.ts:function:inner import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:b/spec.ts:function:requestId -> TypeScript:a/ctl.ts:function:run3 import_resolved 0.75 module/symbol
+DEFINES file:a/ctl.ts -> TypeScript:a/ctl.ts:function:inner exact 1 file/symbol
+DEFINES file:a/ctl.ts -> TypeScript:a/ctl.ts:function:run3 exact 1 file/symbol
+DEFINES file:a/job.ts -> TypeScript:a/job.ts:function:inner exact 1 file/symbol
+DEFINES file:a/job.ts -> TypeScript:a/job.ts:function:run exact 1 file/symbol
+DEFINES file:a/job.ts -> TypeScript:a/job.ts:function:submit exact 1 file/symbol
+DEFINES file:a/job2.ts -> TypeScript:a/job2.ts:function:inner exact 1 file/symbol
+DEFINES file:a/job2.ts -> TypeScript:a/job2.ts:function:run2 exact 1 file/symbol
+DEFINES file:b/spec.ts -> TypeScript:b/spec.ts:function:requestId exact 1 file/symbol
+IMPORTS file:a/ctl.ts -> file:b/spec.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:a/ctl.ts:function:inner -> TypeScript:a/job2.ts:function:inner pattern 1 workspace/symbol
+records sha256 31011649380ed53d500ce570fcbb9aa47cf96c3439849c0a0ea85a8023761a76

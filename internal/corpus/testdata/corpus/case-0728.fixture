@@ -1,0 +1,29 @@
+fixture-archive v1
+file "checkout.py" 432
+from payments import card
+import payments.cash as cash
+from payments.card import card_charge
+
+PROVIDERS = {"card": card.card_charge, "cash": cash.cash_charge}
+
+def pay(provider, amount):
+    table = {"card": card.card_charge, "cash": cash.cash_charge}
+    return table[provider](amount)
+
+def pay2(provider, amount):
+    table = {"card": card_charge}
+    return table[provider](amount)
+
+def direct(a):
+    return card.card_charge(a)
+
+file "payments/__init__.py" 0
+
+file "payments/card.py" 33
+def card_charge(a):
+    return a
+
+file "payments/cash.py" 33
+def cash_charge(a):
+    return a
+

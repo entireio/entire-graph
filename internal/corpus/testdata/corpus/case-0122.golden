@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=6 relations=13 partial_failures=1 completeness=ok
+languages Java=semantic XML=inventory-only
+failure E_PARSE_ERROR "pom.xml" XML "pom.xml is not well-formed XML without a document type"
+file "pom.xml" XML
+file "src/main/java/a/Pay.java" Java
+file "src/test/java/a/PayTest.java" Java
+external external:config:xml/build config "xml/build"
+external external:config:xml/project config "xml/project"
+external external:import:org.junit.jupiter.api.Test import "org.junit.jupiter.api.Test"
+symbol XML:pom.xml:element:project 11-11 "xml element project"
+symbol XML:pom.xml:element:build 12-12 "xml element build"
+symbol Java:src/main/java/a/Pay.java:class:Pay 1-1 "public class Pay"
+symbol Java:src/main/java/a/Pay.java:method:Pay.charge 1-1 "public int charge(int x)" qualified "Pay.charge" in Java:src/main/java/a/Pay.java:class:Pay
+symbol Java:src/test/java/a/PayTest.java:class:PayTest 1-1 "public class PayTest"
+symbol Java:src/test/java/a/PayTest.java:method:PayTest.t 1-1 "@Test void t()" qualified "PayTest.t" in Java:src/test/java/a/PayTest.java:class:PayTest
+CALLS Java:src/test/java/a/PayTest.java:method:PayTest.t -> Java:src/main/java/a/Pay.java:method:Pay.charge type_inferred 0.78 module/symbol
+CONFIGURES XML:pom.xml:element:build -> external:config:xml/build pattern 0.65 external/config
+CONFIGURES XML:pom.xml:element:project -> external:config:xml/project pattern 0.65 external/config
+CONSTRUCTS Java:src/test/java/a/PayTest.java:method:PayTest.t -> Java:src/main/java/a/Pay.java:class:Pay import_resolved 0.86 module/symbol
+CONTAINS Java:src/main/java/a/Pay.java:class:Pay -> Java:src/main/java/a/Pay.java:method:Pay.charge exact 1 file/symbol
+CONTAINS Java:src/test/java/a/PayTest.java:class:PayTest -> Java:src/test/java/a/PayTest.java:method:PayTest.t exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:build exact 1 file/symbol
+DEFINES file:pom.xml -> XML:pom.xml:element:project exact 1 file/symbol
+DEFINES file:src/main/java/a/Pay.java -> Java:src/main/java/a/Pay.java:class:Pay exact 1 file/symbol
+DEFINES file:src/main/java/a/Pay.java -> Java:src/main/java/a/Pay.java:method:Pay.charge exact 1 file/symbol
+DEFINES file:src/test/java/a/PayTest.java -> Java:src/test/java/a/PayTest.java:class:PayTest exact 1 file/symbol
+DEFINES file:src/test/java/a/PayTest.java -> Java:src/test/java/a/PayTest.java:method:PayTest.t exact 1 file/symbol
+IMPORTS file:src/test/java/a/PayTest.java -> external:import:org.junit.jupiter.api.Test name_only 0.8 external/external
+records sha256 f13c3ce8f02c8604ca3e11202648e58455f53d8c9d208ce4c711bc79fb87922a

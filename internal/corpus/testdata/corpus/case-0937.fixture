@@ -1,0 +1,9 @@
+fixture-archive v1
+file "State.h" 129
+NS_ASSUME_NONNULL_BEGIN
+typedef NS_ENUM(NSInteger, State) {
+  StateOpen,
+  StateIdle,
+} NS_SWIFT_NAME(St);
+NS_ASSUME_NONNULL_END
+

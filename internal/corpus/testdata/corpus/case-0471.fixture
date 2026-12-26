@@ -1,0 +1,7 @@
+fixture-archive v1
+file "nocommit/z.py" 16
+def zed(): pass
+
+file "nogit/z.py" 16
+def zed(): pass
+

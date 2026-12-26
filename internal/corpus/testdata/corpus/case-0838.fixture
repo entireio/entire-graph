@@ -1,0 +1,10 @@
+fixture-archive v1
+file "app.js" 164
+const { loadFoundation } = require('./missing_cjs');
+const real = require('./real');
+function go() { return loadFoundation() + real.r(); }
+module.exports = { go };
+
+file "real.js" 39
+exports.r = function () { return 1; };
+

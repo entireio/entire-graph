@@ -1,0 +1,15 @@
+fixture-archive v1
+file "app.ts" 83
+export async function db() {
+  const pg = await import('postgres');
+  return pg;
+}
+
+file "package.json" 52
+{"name":"app","dependencies":{"postgres":"^3.0.0"}}
+
+file "stat.ts" 120
+import postgres from 'postgres';
+import left from 'undeclared-pkg';
+export function s() { return postgres() + left(); }
+

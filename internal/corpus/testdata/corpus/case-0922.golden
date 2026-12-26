@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=5 relations=7 partial_failures=1 completeness=unsafe
+languages Objective-C=semantic
+failure E_PARSE_ERROR "Enums.h"  "tree-sitter syntax error nodes present: error ERROR at line 4 column 26 near \", State\"; error ERROR at line 4 column 35 near \"{\"; error ERROR at line 6 column 12 near \",\\n}\"; error ERROR at line 8 column 33 near \", Mode\"; error ERROR at line 8 column 41 near \"{\\n  ModeOld API_AVAILABLE(ios(13.0)) = 1,\""
+file "Enums.h" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Enums.h:enum:Color 2-2 "enum Color"
+symbol Objective-C:Enums.h:type:Size 3-3 "typedef enum { Small, Large } Size"
+symbol Objective-C:Enums.h:type:StateIdle 4-7 "typedef NS_ENUM(NSInteger, State) { StateOpen, StateIdle, }"
+symbol Objective-C:Enums.h:type:ModeCurrent 8-11 "typedef NS_CLOSED_ENUM(NSInteger, Mode) { ModeOld API_AVAILABLE(ios(13.0)) = 1, ModeCurrent = 2, }"
+symbol Objective-C:Enums.h:class:Holder 12-13 "@interface Holder : NSObject @end"
+DEFINES file:Enums.h -> Objective-C:Enums.h:class:Holder exact 1 file/symbol
+DEFINES file:Enums.h -> Objective-C:Enums.h:enum:Color exact 1 file/symbol
+DEFINES file:Enums.h -> Objective-C:Enums.h:type:ModeCurrent exact 1 file/symbol
+DEFINES file:Enums.h -> Objective-C:Enums.h:type:Size exact 1 file/symbol
+DEFINES file:Enums.h -> Objective-C:Enums.h:type:StateIdle exact 1 file/symbol
+EXTENDS Objective-C:Enums.h:class:Holder -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Enums.h:class:Holder -> external:type:NSObject name_only 0.8 external/external
+records sha256 f5f09946091df7228782955666b415a92751892293c15d0a4f23b3bcc2f1d026

@@ -1,0 +1,39 @@
+fixture-archive v1
+file "Ledger.kt" 179
+package bank.app
+import bank.core.Money
+import bank.core.Coin
+import bank.core.zero
+class Ledger {
+    fun total(): Money {
+        return zero()
+    }
+    fun coin(c: Coin) {}
+}
+
+file "Money.kt" 95
+package bank.core
+class Money(val v: Int)
+class Coin
+fun zero(): Money {
+    return Money(0)
+}
+
+file "w/Wild.kt" 105
+package bank.app2
+import bank.core.*
+class Wild {
+    fun total(): Money {
+        return zero()
+    }
+}
+
+file "x/Alias.kt" 109
+package bank.app3
+import bank.core.Money as M
+class Alias {
+    fun total(): M {
+        return M(1)
+    }
+}
+

@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "app.py" Python
+file "docs/guide.md" Markdown
+symbol Python:app.py:function:main 1-2 "def main()"
+symbol Markdown:docs/guide.md:section:Guide 1-16 "markdown heading Guide"
+symbol Markdown:docs/guide.md:section:Data-Integrity-Rules 5-13 "markdown heading Data Integrity Rules" in Markdown:docs/guide.md:section:Guide
+symbol Markdown:docs/guide.md:section:Subsection 10-13 "markdown heading Subsection" in Markdown:docs/guide.md:section:Data-Integrity-Rules
+symbol Markdown:docs/guide.md:section:Other 14-16 "markdown heading Other" in Markdown:docs/guide.md:section:Guide
+CONTAINS Markdown:docs/guide.md:section:Data-Integrity-Rules -> Markdown:docs/guide.md:section:Subsection exact 1 file/symbol
+CONTAINS Markdown:docs/guide.md:section:Guide -> Markdown:docs/guide.md:section:Data-Integrity-Rules exact 1 file/symbol
+CONTAINS Markdown:docs/guide.md:section:Guide -> Markdown:docs/guide.md:section:Other exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:main exact 1 file/symbol
+DEFINES file:docs/guide.md -> Markdown:docs/guide.md:section:Data-Integrity-Rules exact 1 file/symbol
+DEFINES file:docs/guide.md -> Markdown:docs/guide.md:section:Guide exact 1 file/symbol
+DEFINES file:docs/guide.md -> Markdown:docs/guide.md:section:Other exact 1 file/symbol
+DEFINES file:docs/guide.md -> Markdown:docs/guide.md:section:Subsection exact 1 file/symbol
+records sha256 4cf64393a30d9d3c9673bb2b82f29d421cabc484e424dbbec8a8edc6cc525ebf

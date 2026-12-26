@@ -1,0 +1,53 @@
+stats files=12 parsed=12 symbols=11 relations=27 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "fallback/common/foo.ts" TypeScript
+file "fallback/other.ts" TypeScript
+file "features/c/documentv2/src/index.ts" TypeScript
+file "features/c/src/interfaces.ts" TypeScript
+file "preferred/foo.ts" TypeScript
+file "src/config/index.ts" TypeScript
+file "src/lib/types/type-helpers.ts" TypeScript
+file "src/routes/c.ts" TypeScript
+file "src/routes/d.ts" TypeScript
+file "src/routes/e.ts" TypeScript
+file "src/routes/page.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:fallback/common/foo.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:fallback/other.ts:function:other 1-1 "function other()"
+symbol TypeScript:features/c/documentv2/src/index.ts:function:docv2 1-1 "function docv2()"
+symbol TypeScript:features/c/src/interfaces.ts:function:iface 1-1 "function iface()"
+symbol TypeScript:preferred/foo.ts:function:foo 1-1 "function foo()"
+symbol TypeScript:src/config/index.ts:function:cfg 1-1 "function cfg()"
+symbol TypeScript:src/lib/types/type-helpers.ts:function:helper 1-1 "function helper(): number"
+symbol TypeScript:src/routes/c.ts:function:c 3-3 "function c()"
+symbol TypeScript:src/routes/d.ts:function:d 3-3 "function d()"
+symbol TypeScript:src/routes/e.ts:function:e 2-2 "function e()"
+symbol TypeScript:src/routes/page.ts:function:page 2-2 "function page()"
+CALLS TypeScript:src/routes/c.ts:function:c -> TypeScript:features/c/documentv2/src/index.ts:function:docv2 import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/c.ts:function:c -> TypeScript:features/c/src/interfaces.ts:function:iface import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/d.ts:function:d -> TypeScript:fallback/other.ts:function:other import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/d.ts:function:d -> TypeScript:preferred/foo.ts:function:foo import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/e.ts:function:e -> TypeScript:src/config/index.ts:function:cfg import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/page.ts:function:page -> TypeScript:src/lib/types/type-helpers.ts:function:helper import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:features/c/documentv2/src/index.ts:function:docv2 -> TypeScript:src/routes/c.ts:function:c import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:preferred/foo.ts:function:foo -> TypeScript:src/routes/d.ts:function:d import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/config/index.ts:function:cfg -> TypeScript:src/routes/e.ts:function:e import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib/types/type-helpers.ts:function:helper -> TypeScript:src/routes/page.ts:function:page import_resolved 0.75 module/symbol
+DEFINES file:fallback/common/foo.ts -> TypeScript:fallback/common/foo.ts:function:foo exact 1 file/symbol
+DEFINES file:fallback/other.ts -> TypeScript:fallback/other.ts:function:other exact 1 file/symbol
+DEFINES file:features/c/documentv2/src/index.ts -> TypeScript:features/c/documentv2/src/index.ts:function:docv2 exact 1 file/symbol
+DEFINES file:features/c/src/interfaces.ts -> TypeScript:features/c/src/interfaces.ts:function:iface exact 1 file/symbol
+DEFINES file:preferred/foo.ts -> TypeScript:preferred/foo.ts:function:foo exact 1 file/symbol
+DEFINES file:src/config/index.ts -> TypeScript:src/config/index.ts:function:cfg exact 1 file/symbol
+DEFINES file:src/lib/types/type-helpers.ts -> TypeScript:src/lib/types/type-helpers.ts:function:helper exact 1 file/symbol
+DEFINES file:src/routes/c.ts -> TypeScript:src/routes/c.ts:function:c exact 1 file/symbol
+DEFINES file:src/routes/d.ts -> TypeScript:src/routes/d.ts:function:d exact 1 file/symbol
+DEFINES file:src/routes/e.ts -> TypeScript:src/routes/e.ts:function:e exact 1 file/symbol
+DEFINES file:src/routes/page.ts -> TypeScript:src/routes/page.ts:function:page exact 1 file/symbol
+IMPORTS file:src/routes/c.ts -> file:features/c/documentv2/src/index.ts import_resolved 0.9 module/file
+IMPORTS file:src/routes/c.ts -> file:features/c/src/interfaces.ts import_resolved 0.9 module/file
+IMPORTS file:src/routes/d.ts -> file:fallback/other.ts import_resolved 0.9 module/file
+IMPORTS file:src/routes/d.ts -> file:preferred/foo.ts import_resolved 0.9 module/file
+IMPORTS file:src/routes/e.ts -> file:src/config/index.ts import_resolved 0.9 module/file
+IMPORTS file:src/routes/page.ts -> file:src/lib/types/type-helpers.ts import_resolved 0.9 module/file
+records sha256 2f3ede985c6a2b689c389ea4736b078aa5c6191a39046531651f2ceba0267ebf

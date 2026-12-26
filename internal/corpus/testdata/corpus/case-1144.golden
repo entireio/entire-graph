@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "e.ts" TypeScript
+symbol TypeScript:e.ts:enum:Direction 1-1 "enum Direction"
+symbol TypeScript:e.ts:enum:CE 2-2 "const enum CE"
+symbol TypeScript:e.ts:function:use 3-3 "function use()"
+DEFINES file:e.ts -> TypeScript:e.ts:enum:CE exact 1 file/symbol
+DEFINES file:e.ts -> TypeScript:e.ts:enum:Direction exact 1 file/symbol
+DEFINES file:e.ts -> TypeScript:e.ts:function:use exact 1 file/symbol
+records sha256 2762d92d63f68e1a8af90574dbf42ed3f78dadb317f36364cacab977886a9745

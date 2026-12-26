@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=4 relations=5 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/size.ex" Elixir
+symbol Elixir:lib/size.ex:function:size#sig:04cfed6881c8bff8 2-2 "def size(data)"
+symbol Elixir:lib/size.ex:function:size#sig:04cfed6881c8bff8#2 6-8 "def size(data)"
+symbol Elixir:lib/size.ex:module:Ctl 11-15 "defmodule Ctl"
+symbol Elixir:lib/size.ex:method:Ctl.size2 12-14 "def size2(data)" qualified "Ctl.size2" in Elixir:lib/size.ex:module:Ctl
+CONTAINS Elixir:lib/size.ex:module:Ctl -> Elixir:lib/size.ex:method:Ctl.size2 exact 1 file/symbol
+DEFINES file:lib/size.ex -> Elixir:lib/size.ex:function:size#sig:04cfed6881c8bff8 exact 1 file/symbol
+DEFINES file:lib/size.ex -> Elixir:lib/size.ex:function:size#sig:04cfed6881c8bff8#2 exact 1 file/symbol
+DEFINES file:lib/size.ex -> Elixir:lib/size.ex:method:Ctl.size2 exact 1 file/symbol
+DEFINES file:lib/size.ex -> Elixir:lib/size.ex:module:Ctl exact 1 file/symbol
+records sha256 b15fa9099c3347577c7456ad1801c3a0b7225c76bdf011ddca1b8ee32e3c1739

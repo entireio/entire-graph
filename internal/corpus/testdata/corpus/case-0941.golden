@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:rejection_summary 1-2 "def rejection_summary()"
+symbol Python:a.py:function:rejected_alternatives 3-4 "def rejected_alternatives()"
+symbol Python:a.py:function:degenerate_reject_everything_judge 5-6 "def degenerate_reject_everything_judge()"
+symbol Python:a.py:function:drift_guard 7-8 "def drift_guard()"
+CALLS Python:a.py:function:drift_guard -> Python:a.py:function:degenerate_reject_everything_judge exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:degenerate_reject_everything_judge -> Python:a.py:function:drift_guard exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:degenerate_reject_everything_judge exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:drift_guard exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:rejected_alternatives exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:rejection_summary exact 1 file/symbol
+records sha256 12697adf8d9256f71494f9b59da0a46b90628337d4055570a45760bbaf2f9f54

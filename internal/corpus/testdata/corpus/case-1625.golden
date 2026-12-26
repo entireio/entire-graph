@@ -1,0 +1,50 @@
+stats files=4 parsed=4 symbols=12 relations=31 partial_failures=0 completeness=ok
+languages Astro=semantic Svelte=semantic TypeScript=semantic Vue=semantic
+file "src/components/Btn.svelte" Svelte
+file "src/components/Card.astro" Astro
+file "src/components/V.vue" Vue
+file "src/lib/util.ts" TypeScript
+symbol Svelte:src/components/Btn.svelte:component:Btn 1-9 "Svelte component Btn"
+symbol Svelte:src/components/Btn.svelte:function:label 5-7 "function label(s: string)" in Svelte:src/components/Btn.svelte:component:Btn
+symbol Astro:src/components/Card.astro:document:Card 1-17 "astro document Card"
+symbol Astro:src/components/Card.astro:component:Card 1-17 "Astro component Card"
+symbol Astro:src/components/Card.astro:interface:Props 3-3 "interface Props" in Astro:src/components/Card.astro:component:Card
+symbol Astro:src/components/Card.astro:field:Props.date 3-3 "date : string" qualified "Props.date" in Astro:src/components/Card.astro:interface:Props
+symbol Astro:src/components/Card.astro:function:renderDate 5-7 "function renderDate(d: string)" in Astro:src/components/Card.astro:component:Card
+symbol Vue:src/components/V.vue:document:V 1-8 "html document V"
+symbol Vue:src/components/V.vue:component:V 1-8 "Vue component V"
+symbol Vue:src/components/V.vue:function:label 4-6 "function label(s: string)" in Vue:src/components/V.vue:component:V
+symbol TypeScript:src/lib/util.ts:function:formatDate 1-1 "function formatDate(d: string): string"
+symbol TypeScript:src/lib/util.ts:function:slugify 2-2 "function slugify(s: string): string"
+CALLS Astro:src/components/Card.astro:component:Card -> Astro:src/components/Card.astro:function:renderDate exact 0.8 file/symbol
+CALLS Astro:src/components/Card.astro:function:renderDate -> TypeScript:src/lib/util.ts:function:formatDate import_resolved 0.86 module/symbol
+CALLS Svelte:src/components/Btn.svelte:function:label -> TypeScript:src/lib/util.ts:function:slugify import_resolved 0.86 module/symbol
+CALLS Vue:src/components/V.vue:function:label -> TypeScript:src/lib/util.ts:function:slugify import_resolved 0.86 module/symbol
+CONTAINS Astro:src/components/Card.astro:component:Card -> Astro:src/components/Card.astro:function:renderDate exact 1 file/symbol
+CONTAINS Astro:src/components/Card.astro:component:Card -> Astro:src/components/Card.astro:interface:Props exact 1 file/symbol
+CONTAINS Astro:src/components/Card.astro:interface:Props -> Astro:src/components/Card.astro:field:Props.date exact 1 file/symbol
+CONTAINS Svelte:src/components/Btn.svelte:component:Btn -> Svelte:src/components/Btn.svelte:function:label exact 1 file/symbol
+CONTAINS Vue:src/components/V.vue:component:V -> Vue:src/components/V.vue:function:label exact 1 file/symbol
+DATA_FLOWS Astro:src/components/Card.astro:function:renderDate -> TypeScript:src/lib/util.ts:function:formatDate import_resolved 0.7 module/symbol
+DATA_FLOWS Svelte:src/components/Btn.svelte:function:label -> TypeScript:src/lib/util.ts:function:slugify import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:src/lib/util.ts:function:formatDate -> Astro:src/components/Card.astro:function:renderDate import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib/util.ts:function:slugify -> Svelte:src/components/Btn.svelte:function:label import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib/util.ts:function:slugify -> Vue:src/components/V.vue:function:label import_resolved 0.75 module/symbol
+DATA_FLOWS Vue:src/components/V.vue:function:label -> TypeScript:src/lib/util.ts:function:slugify import_resolved 0.7 module/symbol
+DEFINES file:src/components/Btn.svelte -> Svelte:src/components/Btn.svelte:component:Btn exact 1 file/symbol
+DEFINES file:src/components/Btn.svelte -> Svelte:src/components/Btn.svelte:function:label exact 1 file/symbol
+DEFINES file:src/components/Card.astro -> Astro:src/components/Card.astro:component:Card exact 1 file/symbol
+DEFINES file:src/components/Card.astro -> Astro:src/components/Card.astro:document:Card exact 1 file/symbol
+DEFINES file:src/components/Card.astro -> Astro:src/components/Card.astro:field:Props.date exact 1 file/symbol
+DEFINES file:src/components/Card.astro -> Astro:src/components/Card.astro:function:renderDate exact 1 file/symbol
+DEFINES file:src/components/Card.astro -> Astro:src/components/Card.astro:interface:Props exact 1 file/symbol
+DEFINES file:src/components/V.vue -> Vue:src/components/V.vue:component:V exact 1 file/symbol
+DEFINES file:src/components/V.vue -> Vue:src/components/V.vue:document:V exact 1 file/symbol
+DEFINES file:src/components/V.vue -> Vue:src/components/V.vue:function:label exact 1 file/symbol
+DEFINES file:src/lib/util.ts -> TypeScript:src/lib/util.ts:function:formatDate exact 1 file/symbol
+DEFINES file:src/lib/util.ts -> TypeScript:src/lib/util.ts:function:slugify exact 1 file/symbol
+IMPORTS file:src/components/Btn.svelte -> file:src/lib/util.ts import_resolved 0.95 module/file
+IMPORTS file:src/components/Card.astro -> file:src/lib/util.ts import_resolved 0.95 module/file
+IMPORTS file:src/components/V.vue -> file:src/lib/util.ts import_resolved 0.95 module/file
+SIMILAR_TO Svelte:src/components/Btn.svelte:function:label -> Vue:src/components/V.vue:function:label pattern 0.89 workspace/symbol
+records sha256 e11b7d93219fae0d22fc97bb2d930e8e616721e962ac9fc850bd0dfc0363ecaf

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "helper.rb" 53
+class Processor
+  def run(items)
+    items
+  end
+end
+
+file "main.rb" 62
+def process_all(items)
+  p = Processor.new
+  p.run(items)
+end
+

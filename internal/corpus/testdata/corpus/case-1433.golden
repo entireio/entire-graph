@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "src/main/kotlin/com/example/svc/Mailer.kt" Kotlin
+file "src/main/kotlin/com/example/wire/Qual.kt" Kotlin
+file "src/main/kotlin/com/example/wire/Wiring.kt" Kotlin
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer 3-5 "class Mailer(val host: String)"
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.constructor 3-3 "(val host: String)" qualified "Mailer.constructor" in Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:field:Mailer.host 3-3 "host String" qualified "Mailer.host" in Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer
+symbol Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.send 4-4 "fun send(to: String): Boolean" qualified "Mailer.send" in Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer
+symbol Kotlin:src/main/kotlin/com/example/wire/Qual.kt:function:viaQualified 3-6 "fun viaQualified()"
+symbol Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:viaImport 5-8 "fun viaImport()"
+CALLS Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:viaImport -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.send type_inferred 0.85 module/symbol
+CONSTRUCTS Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:viaImport -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer import_resolved 0.86 module/symbol
+CONTAINS Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:field:Mailer.host exact 1 file/symbol
+CONTAINS Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.constructor exact 1 file/symbol
+CONTAINS Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.send exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:class:Mailer exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:field:Mailer.host exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.constructor exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/svc/Mailer.kt -> Kotlin:src/main/kotlin/com/example/svc/Mailer.kt:method:Mailer.send exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/wire/Qual.kt -> Kotlin:src/main/kotlin/com/example/wire/Qual.kt:function:viaQualified exact 1 file/symbol
+DEFINES file:src/main/kotlin/com/example/wire/Wiring.kt -> Kotlin:src/main/kotlin/com/example/wire/Wiring.kt:function:viaImport exact 1 file/symbol
+IMPORTS file:src/main/kotlin/com/example/wire/Wiring.kt -> file:src/main/kotlin/com/example/svc/Mailer.kt import_resolved 0.9 module/file
+records sha256 ffeb48779e18c801bb25ba74c1e892aaef2c5c318a6b200f3287364393cdfd68

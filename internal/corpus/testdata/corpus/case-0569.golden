@@ -1,0 +1,27 @@
+stats files=2 parsed=2 symbols=6 relations=14 partial_failures=2 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "w.cpp"  "tree-sitter syntax error nodes present: error ERROR at line 6 column 11 near \"int\""
+failure E_PARSE_ERROR "w.h"  "tree-sitter syntax error nodes present: error ERROR at line 4 column 5 near \"int\"; error ERROR at line 5 column 2 near \";\"; error ERROR at line 6 column 11 near \"int\"; error ERROR at line 9 column 2 near \";\""
+file "w.cpp" C++
+file "w.h" C++
+symbol C++:w.cpp:function:run 3-5 "int Widget::run()"
+symbol C++:w.cpp:function:free_fn 6-8 "MYLIB_API int free_fn(int a)"
+symbol C++:w.h:macro:MYLIB_API 1-1 "#define MYLIB_API __declspec(dllexport)"
+symbol C++:w.h:class:MYLIB_API 2-2 "class MYLIB_API"
+symbol C++:w.h:function:Widget 2-5 "class MYLIB_API Widget"
+symbol C++:w.h:function:Pod 7-9 "struct MYLIB_API Pod"
+CALLS C++:w.cpp:function:run -> C++:w.cpp:function:free_fn exact 0.92 file/symbol
+CALLS C++:w.h:function:Widget -> C++:w.cpp:function:run name_only 0.68 workspace/symbol
+CALLS file:w.h -> C++:w.cpp:function:free_fn name_only 0.68 workspace/symbol
+DATA_FLOWS C++:w.cpp:function:free_fn -> C++:w.cpp:function:run exact 0.75 file/symbol
+DEFINES file:w.cpp -> C++:w.cpp:function:free_fn exact 1 file/symbol
+DEFINES file:w.cpp -> C++:w.cpp:function:run exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:class:MYLIB_API exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:function:Pod exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:function:Widget exact 1 file/symbol
+DEFINES file:w.h -> C++:w.h:macro:MYLIB_API exact 1 file/symbol
+IMPORTS file:w.cpp -> file:w.h import_resolved 0.95 module/file
+USES_TYPE C++:w.cpp:function:free_fn -> C++:w.h:class:MYLIB_API name_only 0.75 module/symbol
+USES_TYPE C++:w.h:function:Pod -> C++:w.h:class:MYLIB_API exact 0.85 file/symbol
+USES_TYPE C++:w.h:function:Widget -> C++:w.h:class:MYLIB_API exact 0.85 file/symbol
+records sha256 14168f1aa88398f52e3a7238698af8e02b0d80d4d8cd3d070e3e9af723877d84

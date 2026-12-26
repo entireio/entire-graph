@@ -1,0 +1,36 @@
+fixture-archive v1
+file "cls.php" 124
+<?php
+class Baz {
+    private const MAP = ['a' => 'Alpha'];
+    public function g(): string { return Foo::nameFor('a'); }
+}
+
+file "e.php" 251
+<?php
+
+enum Foo: string
+{
+    case A = 'a';
+    case B = 'b';
+
+    private const MAP = [
+        'a' => 'Alpha',
+        'b' => 'Beta',
+    ];
+
+    public static function nameFor(string $k): ?string
+    {
+        return self::MAP[$k] ?? null;
+    }
+}
+
+file "scalar.php" 132
+<?php
+enum Bar: string
+{
+    case A = 'a';
+    private const LABEL = 'x';
+    public function f(): string { return self::LABEL; }
+}
+

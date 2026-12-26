@@ -1,0 +1,77 @@
+stats files=15 parsed=15 symbols=17 relations=41 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic TypeScript=semantic
+file "py/app/__init__.py" Python
+file "py/app/main.py" Python
+file "py/lib/__init__.py" Python
+file "py/lib/arr.py" Python
+file "req/app/main2.js" JavaScript
+file "req/lib/arr.js" JavaScript
+file "req2/app/main2.js" JavaScript
+file "req2/app/main3.js" JavaScript
+file "req2/lib/arr.js" JavaScript
+file "req3/app/main2.js" JavaScript
+file "req3/app/main4.js" JavaScript
+file "req3/lib/arr.js" JavaScript
+file "ts/app/main.ts" TypeScript
+file "ts/app/main2.js" JavaScript
+file "ts/lib/arr.ts" TypeScript
+external external:import:lib.arr import "lib.arr"
+symbol Python:py/app/main.py:function:run 2-4 "def run()"
+symbol Python:py/lib/arr.py:function:validate 1-2 "def validate(x)"
+symbol Python:py/lib/arr.py:function:used 3-4 "def used(x)"
+symbol JavaScript:req/app/main2.js:function:runjs 3-6 "function runjs()"
+symbol JavaScript:req/lib/arr.js:function:used 1-1 "function used(x)"
+symbol JavaScript:req/lib/arr.js:function:other 2-2 "function other(x)"
+symbol JavaScript:req2/app/main2.js:function:runjs 2-4 "function runjs()"
+symbol JavaScript:req2/app/main3.js:function:runjs3 2-4 "function runjs3()"
+symbol JavaScript:req2/lib/arr.js:function:used 1-1 "function used(x)"
+symbol JavaScript:req2/lib/arr.js:function:other 2-2 "function other(x)"
+symbol JavaScript:req3/app/main2.js:function:runjs 2-4 "function runjs()"
+symbol JavaScript:req3/app/main4.js:function:runesm 2-4 "function runesm()"
+symbol JavaScript:req3/lib/arr.js:function:used 1-1 "function used(x)"
+symbol TypeScript:ts/app/main.ts:function:run 2-5 "function run()"
+symbol JavaScript:ts/app/main2.js:function:runjs 2-5 "function runjs()"
+symbol TypeScript:ts/lib/arr.ts:function:validate 1-1 "function validate(x: number)"
+symbol TypeScript:ts/lib/arr.ts:function:used 2-2 "function used(x: number)"
+CALLS JavaScript:req/app/main2.js:function:runjs -> JavaScript:req/lib/arr.js:function:other import_resolved 0.84 module/symbol
+CALLS JavaScript:req/app/main2.js:function:runjs -> JavaScript:req/lib/arr.js:function:used import_resolved 0.86 module/symbol
+CALLS JavaScript:req2/app/main2.js:function:runjs -> JavaScript:req2/lib/arr.js:function:used import_resolved 0.86 module/symbol
+CALLS JavaScript:req2/app/main3.js:function:runjs3 -> JavaScript:req2/lib/arr.js:function:used import_resolved 0.86 module/symbol
+CALLS JavaScript:req3/app/main2.js:function:runjs -> JavaScript:req3/lib/arr.js:function:used import_resolved 0.86 module/symbol
+CALLS JavaScript:req3/app/main4.js:function:runesm -> JavaScript:req3/lib/arr.js:function:used import_resolved 0.86 module/symbol
+CALLS JavaScript:ts/app/main2.js:function:runjs -> TypeScript:ts/lib/arr.ts:function:used import_resolved 0.86 module/symbol
+CALLS Python:py/app/main.py:function:run -> Python:py/lib/arr.py:function:used import_resolved 0.86 module/symbol
+CALLS TypeScript:ts/app/main.ts:function:run -> TypeScript:ts/lib/arr.ts:function:used import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:req2/lib/arr.js:function:used -> JavaScript:req2/app/main2.js:function:runjs import_resolved 0.75 module/symbol
+DATA_FLOWS JavaScript:req2/lib/arr.js:function:used -> JavaScript:req2/app/main3.js:function:runjs3 import_resolved 0.75 module/symbol
+DATA_FLOWS JavaScript:req3/lib/arr.js:function:used -> JavaScript:req3/app/main2.js:function:runjs import_resolved 0.75 module/symbol
+DATA_FLOWS JavaScript:req3/lib/arr.js:function:used -> JavaScript:req3/app/main4.js:function:runesm import_resolved 0.75 module/symbol
+DEFINES file:py/app/main.py -> Python:py/app/main.py:function:run exact 1 file/symbol
+DEFINES file:py/lib/arr.py -> Python:py/lib/arr.py:function:used exact 1 file/symbol
+DEFINES file:py/lib/arr.py -> Python:py/lib/arr.py:function:validate exact 1 file/symbol
+DEFINES file:req/app/main2.js -> JavaScript:req/app/main2.js:function:runjs exact 1 file/symbol
+DEFINES file:req/lib/arr.js -> JavaScript:req/lib/arr.js:function:other exact 1 file/symbol
+DEFINES file:req/lib/arr.js -> JavaScript:req/lib/arr.js:function:used exact 1 file/symbol
+DEFINES file:req2/app/main2.js -> JavaScript:req2/app/main2.js:function:runjs exact 1 file/symbol
+DEFINES file:req2/app/main3.js -> JavaScript:req2/app/main3.js:function:runjs3 exact 1 file/symbol
+DEFINES file:req2/lib/arr.js -> JavaScript:req2/lib/arr.js:function:other exact 1 file/symbol
+DEFINES file:req2/lib/arr.js -> JavaScript:req2/lib/arr.js:function:used exact 1 file/symbol
+DEFINES file:req3/app/main2.js -> JavaScript:req3/app/main2.js:function:runjs exact 1 file/symbol
+DEFINES file:req3/app/main4.js -> JavaScript:req3/app/main4.js:function:runesm exact 1 file/symbol
+DEFINES file:req3/lib/arr.js -> JavaScript:req3/lib/arr.js:function:used exact 1 file/symbol
+DEFINES file:ts/app/main.ts -> TypeScript:ts/app/main.ts:function:run exact 1 file/symbol
+DEFINES file:ts/app/main2.js -> JavaScript:ts/app/main2.js:function:runjs exact 1 file/symbol
+DEFINES file:ts/lib/arr.ts -> TypeScript:ts/lib/arr.ts:function:used exact 1 file/symbol
+DEFINES file:ts/lib/arr.ts -> TypeScript:ts/lib/arr.ts:function:validate exact 1 file/symbol
+IMPORTS file:py/app/main.py -> external:import:lib.arr name_only 0.8 external/external
+IMPORTS file:req/app/main2.js -> file:req/lib/arr.js import_resolved 0.95 module/file
+IMPORTS file:req2/app/main2.js -> file:req2/lib/arr.js import_resolved 0.95 module/file
+IMPORTS file:req2/app/main3.js -> file:req2/lib/arr.js import_resolved 0.95 module/file
+IMPORTS file:req3/app/main2.js -> file:req3/lib/arr.js import_resolved 0.95 module/file
+IMPORTS file:req3/app/main4.js -> file:req3/lib/arr.js import_resolved 0.95 module/file
+IMPORTS file:ts/app/main.ts -> file:ts/lib/arr.ts import_resolved 0.95 module/file
+IMPORTS file:ts/app/main2.js -> file:ts/lib/arr.ts import_resolved 0.95 module/file
+SIMILAR_TO JavaScript:req/lib/arr.js:function:other -> JavaScript:req2/lib/arr.js:function:other pattern 1 workspace/symbol
+SIMILAR_TO JavaScript:req/lib/arr.js:function:used -> JavaScript:req2/lib/arr.js:function:used pattern 1 workspace/symbol
+SIMILAR_TO JavaScript:req2/app/main2.js:function:runjs -> JavaScript:req3/app/main2.js:function:runjs pattern 1 workspace/symbol
+records sha256 058965f547b89cafbc8ae720cedb91e9c93faae33875d997cd8afaedc1467276

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "a.rb" 259
+class Widget
+  def run
+    build
+  end
+  def run_paren
+    build()
+  end
+  def run_local(render)
+    finish = 1
+    render
+    finish
+  end
+  def build; end
+  def render; end
+  def finish; end
+end
+module Helpers
+  def self.a
+    b
+  end
+  def self.b; end
+end
+

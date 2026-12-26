@@ -69,5 +69,5 @@ func exitCode(err error) int {
 			return 128 + int(sig)
 		}
 	}
-	return 1
+	return cli.ExitCode(err)
 }

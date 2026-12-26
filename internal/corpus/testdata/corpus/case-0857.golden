@@ -1,0 +1,37 @@
+stats files=4 parsed=4 symbols=9 relations=21 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Boss.java" Java
+file "LazyWorker.java" Java
+file "RealWorker.java" Java
+file "Worker.java" Java
+symbol Java:Boss.java:class:Boss 2-5 "public class Boss"
+symbol Java:Boss.java:field:Boss.worker 3-3 "worker Worker" qualified "Boss.worker" in Java:Boss.java:class:Boss
+symbol Java:Boss.java:method:Boss.go 4-4 "public void go()" qualified "Boss.go" in Java:Boss.java:class:Boss
+symbol Java:LazyWorker.java:class:LazyWorker 2-2 "public class LazyWorker implements Worker"
+symbol Java:LazyWorker.java:method:LazyWorker.run 2-2 "public void run()" qualified "LazyWorker.run" in Java:LazyWorker.java:class:LazyWorker
+symbol Java:RealWorker.java:class:RealWorker 2-2 "public class RealWorker implements Worker"
+symbol Java:RealWorker.java:method:RealWorker.run 2-2 "public void run()" qualified "RealWorker.run" in Java:RealWorker.java:class:RealWorker
+symbol Java:Worker.java:interface:Worker 2-2 "public interface Worker"
+symbol Java:Worker.java:method:Worker.run 2-2 "void run()" qualified "Worker.run" in Java:Worker.java:interface:Worker
+CALLS Java:Boss.java:method:Boss.go -> Java:Worker.java:method:Worker.run type_inferred 0.81 module/symbol
+CONTAINS Java:Boss.java:class:Boss -> Java:Boss.java:field:Boss.worker exact 1 file/symbol
+CONTAINS Java:Boss.java:class:Boss -> Java:Boss.java:method:Boss.go exact 1 file/symbol
+CONTAINS Java:LazyWorker.java:class:LazyWorker -> Java:LazyWorker.java:method:LazyWorker.run exact 1 file/symbol
+CONTAINS Java:RealWorker.java:class:RealWorker -> Java:RealWorker.java:method:RealWorker.run exact 1 file/symbol
+CONTAINS Java:Worker.java:interface:Worker -> Java:Worker.java:method:Worker.run exact 1 file/symbol
+DEFINES file:Boss.java -> Java:Boss.java:class:Boss exact 1 file/symbol
+DEFINES file:Boss.java -> Java:Boss.java:field:Boss.worker exact 1 file/symbol
+DEFINES file:Boss.java -> Java:Boss.java:method:Boss.go exact 1 file/symbol
+DEFINES file:LazyWorker.java -> Java:LazyWorker.java:class:LazyWorker exact 1 file/symbol
+DEFINES file:LazyWorker.java -> Java:LazyWorker.java:method:LazyWorker.run exact 1 file/symbol
+DEFINES file:RealWorker.java -> Java:RealWorker.java:class:RealWorker exact 1 file/symbol
+DEFINES file:RealWorker.java -> Java:RealWorker.java:method:RealWorker.run exact 1 file/symbol
+DEFINES file:Worker.java -> Java:Worker.java:interface:Worker exact 1 file/symbol
+DEFINES file:Worker.java -> Java:Worker.java:method:Worker.run exact 1 file/symbol
+IMPLEMENTS Java:LazyWorker.java:class:LazyWorker -> Java:Worker.java:interface:Worker name_only 0.85 module/symbol
+IMPLEMENTS Java:RealWorker.java:class:RealWorker -> Java:Worker.java:interface:Worker name_only 0.85 module/symbol
+OVERRIDES Java:LazyWorker.java:method:LazyWorker.run -> Java:Worker.java:method:Worker.run exact 0.85 module/symbol
+OVERRIDES Java:RealWorker.java:method:RealWorker.run -> Java:Worker.java:method:Worker.run exact 0.85 module/symbol
+READS_FIELD Java:Boss.java:method:Boss.go -> Java:Boss.java:field:Boss.worker type_inferred 0.9 file/symbol
+USES_TYPE Java:Boss.java:class:Boss -> Java:Worker.java:interface:Worker import_resolved 0.85 module/symbol
+records sha256 028f09dfc5add773bc9c640617b751f81f26063cac7a136e43d59e19793414f9

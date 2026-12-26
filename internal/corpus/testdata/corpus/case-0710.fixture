@@ -1,0 +1,8 @@
+fixture-archive v1
+file "index.ts" 70
+export * from "./types";
+export function keep(): number { return 1; }
+
+file "types.ts" 43
+export type FetchFn = (u: string) => void;
+

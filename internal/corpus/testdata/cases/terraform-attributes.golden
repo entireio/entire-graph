@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages HCL=semantic
+file "main.tf" HCL
+external external:config:aws_subnet.a config "aws_subnet.a"
+external external:config:aws_vpc.main config "aws_vpc.main"
+external external:config:var.region config "var.region"
+symbol HCL:main.tf:block:variable.region 1-1 "variable \"region\"" qualified "variable.region"
+symbol HCL:main.tf:block:resource.aws_vpc.main 2-2 "resource \"aws_vpc\" \"main\"" qualified "resource.aws_vpc.main"
+symbol HCL:main.tf:block:resource.aws_subnet.a 3-6 "resource \"aws_subnet\" \"a\"" qualified "resource.aws_subnet.a"
+CONFIGURES HCL:main.tf:block:resource.aws_subnet.a -> external:config:aws_subnet.a pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:resource.aws_vpc.main -> external:config:aws_vpc.main pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:variable.region -> external:config:var.region pattern 0.9 external/config
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_subnet.a exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_vpc.main exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:variable.region exact 1 file/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_subnet.a -> HCL:main.tf:block:resource.aws_vpc.main exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_subnet.a -> HCL:main.tf:block:variable.region exact 0.85 module/symbol
+records sha256 0d1d4484e329450bdbc87ea937ff7a122faba7c03997c0b3ba02e49cab1d6007

@@ -1,0 +1,9 @@
+fixture-archive v1
+file "code.js" 34
+export function f() { return 1; }
+
+file "data.js" 129
+export const TABLE = { a: 1, b: 2, c: [1,2,3] };
+const RATES = [ { id: 1, v: 2 }, { id: 2, v: 3 } ];
+module.exports = { RATES };
+

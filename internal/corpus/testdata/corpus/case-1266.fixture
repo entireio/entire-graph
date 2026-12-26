@@ -1,0 +1,18 @@
+fixture-archive v1
+file "db.py" 243
+class Db:
+    def _get_connection(self):
+        return 1
+
+    def get_connection(self):
+        return self._get_connection()
+
+    def use(self):
+        return self.get_connection()
+
+def _load():
+    return 1
+
+def load():
+    return _load()
+

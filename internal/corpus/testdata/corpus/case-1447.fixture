@@ -1,0 +1,35 @@
+fixture-archive v1
+file "consumer.py" 169
+from validators import validate_result as validate_equity_result
+from validators import Workspace
+
+
+def run():
+    validate_equity_result(1)
+    return Workspace.open()
+
+file "duplicate_consumer.py" 87
+from first.helpers import parse_value
+
+
+def run_duplicate():
+    return parse_value(1)
+
+file "first/helpers.py" 41
+def parse_value(value):
+    return value
+
+file "second/helpers.py" 41
+def parse_value(value):
+    return value
+
+file "validators.py" 121
+def validate_result(value):
+    return value
+
+
+class Workspace:
+    @classmethod
+    def open(cls):
+        return cls()
+

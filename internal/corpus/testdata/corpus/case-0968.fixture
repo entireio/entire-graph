@@ -1,0 +1,42 @@
+fixture-archive v1
+file "a.py" 450
+from typing import Optional
+from client import Client
+
+def ann(c: Client):
+    return c.send()
+
+def opt(c: Optional[Client]):
+    return c.send()
+
+def union(c: "Client | None"):
+    return c.close()
+
+def local():
+    x = Client()
+    return x.send()
+
+def withb():
+    with Client() as cl:
+        cl.close()
+
+def rebound(c: Client):
+    c = make()
+    return c.send()
+
+def outer():
+    def inner(c: Client):
+        return c.close()
+    return inner
+
+file "client.py" 175
+class Client:
+    def send(self):
+        return 1
+    def close(self):
+        return 2
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        pass
+

@@ -1,0 +1,69 @@
+stats files=3 parsed=3 symbols=17 relations=46 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Ctl.php" PHP
+file "Other.php" PHP
+file "Service.php" PHP
+symbol PHP:Ctl.php:class:Ctl 4-15 "class Ctl"
+symbol PHP:Ctl.php:method:Ctl.__construct 6-6 "public function __construct(private Service $promoted)" qualified "Ctl.__construct" in PHP:Ctl.php:class:Ctl
+symbol PHP:Ctl.php:method:Ctl.a 7-7 "public function a(): void" qualified "Ctl.a" in PHP:Ctl.php:class:Ctl
+symbol PHP:Ctl.php:method:Ctl.b 8-8 "public function b(): void" qualified "Ctl.b" in PHP:Ctl.php:class:Ctl
+symbol PHP:Ctl.php:method:Ctl.c 9-9 "public function c(Service $p): void" qualified "Ctl.c" in PHP:Ctl.php:class:Ctl
+symbol PHP:Ctl.php:method:Ctl.d 10-10 "public function d(): void" qualified "Ctl.d" in PHP:Ctl.php:class:Ctl
+symbol PHP:Ctl.php:method:Ctl.e 11-11 "public function e(?Service $p): void" qualified "Ctl.e" in PHP:Ctl.php:class:Ctl
+symbol PHP:Ctl.php:method:Ctl.f 12-12 "public function f(): void" qualified "Ctl.f" in PHP:Ctl.php:class:Ctl
+symbol PHP:Ctl.php:method:Ctl.g 13-13 "public function g($untyped): void" qualified "Ctl.g" in PHP:Ctl.php:class:Ctl
+symbol PHP:Ctl.php:method:Ctl.h 14-14 "public function h(): void" qualified "Ctl.h" in PHP:Ctl.php:class:Ctl
+symbol PHP:Other.php:class:Service 3-5 "class Service"
+symbol PHP:Other.php:method:Service.run 4-4 "public function run(): void" qualified "Service.run" in PHP:Other.php:class:Service
+symbol PHP:Other.php:class:Other2 6-6 "class Other2"
+symbol PHP:Other.php:method:Other2.run 6-6 "public function run(): void" qualified "Other2.run" in PHP:Other.php:class:Other2
+symbol PHP:Service.php:class:Service 3-6 "class Service"
+symbol PHP:Service.php:method:Service.run 4-4 "public function run(): void" qualified "Service.run" in PHP:Service.php:class:Service
+symbol PHP:Service.php:method:Service.go 5-5 "public function go(): void" qualified "Service.go" in PHP:Service.php:class:Service
+CALLS PHP:Ctl.php:method:Ctl.a -> PHP:Service.php:method:Service.run type_inferred 0.8 module/symbol
+CALLS PHP:Ctl.php:method:Ctl.b -> PHP:Service.php:method:Service.run type_inferred 0.8 module/symbol
+CALLS PHP:Ctl.php:method:Ctl.c -> PHP:Service.php:method:Service.run type_inferred 0.83 module/symbol
+CALLS PHP:Ctl.php:method:Ctl.d -> PHP:Service.php:method:Service.run type_inferred 0.85 module/symbol
+CALLS PHP:Ctl.php:method:Ctl.e -> PHP:Service.php:method:Service.run type_inferred 0.83 module/symbol
+CALLS PHP:Ctl.php:method:Ctl.f -> PHP:Service.php:method:Service.run type_inferred 0.8 module/symbol
+CONSTRUCTS PHP:Ctl.php:method:Ctl.d -> PHP:Service.php:class:Service import_resolved 0.86 module/symbol
+CONSTRUCTS PHP:Ctl.php:method:Ctl.f -> PHP:Service.php:class:Service import_resolved 0.86 module/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.__construct exact 1 file/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.a exact 1 file/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.b exact 1 file/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.c exact 1 file/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.d exact 1 file/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.e exact 1 file/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.f exact 1 file/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.g exact 1 file/symbol
+CONTAINS PHP:Ctl.php:class:Ctl -> PHP:Ctl.php:method:Ctl.h exact 1 file/symbol
+CONTAINS PHP:Other.php:class:Other2 -> PHP:Other.php:method:Other2.run exact 1 file/symbol
+CONTAINS PHP:Other.php:class:Service -> PHP:Other.php:method:Service.run exact 1 file/symbol
+CONTAINS PHP:Service.php:class:Service -> PHP:Service.php:method:Service.go exact 1 file/symbol
+CONTAINS PHP:Service.php:class:Service -> PHP:Service.php:method:Service.run exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:class:Ctl exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.__construct exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.a exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.b exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.c exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.d exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.e exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.f exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.g exact 1 file/symbol
+DEFINES file:Ctl.php -> PHP:Ctl.php:method:Ctl.h exact 1 file/symbol
+DEFINES file:Other.php -> PHP:Other.php:class:Other2 exact 1 file/symbol
+DEFINES file:Other.php -> PHP:Other.php:class:Service exact 1 file/symbol
+DEFINES file:Other.php -> PHP:Other.php:method:Other2.run exact 1 file/symbol
+DEFINES file:Other.php -> PHP:Other.php:method:Service.run exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:class:Service exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:method:Service.go exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:method:Service.run exact 1 file/symbol
+IMPORTS file:Ctl.php -> file:Service.php import_resolved 0.87 module/file
+PARAM_TYPE PHP:Ctl.php:method:Ctl.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:Ctl.php:method:Ctl.c -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:Ctl.php:method:Ctl.e -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Ctl.php:class:Ctl -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Ctl.php:method:Ctl.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Ctl.php:method:Ctl.c -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Ctl.php:method:Ctl.e -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+records sha256 5649ce97a7aa670cde83571692496d006ae314403b2b531cff84a901db3940f7

@@ -1,0 +1,70 @@
+stats files=4 parsed=4 symbols=22 relations=41 partial_failures=0 completeness=ok
+languages Go=semantic Java=semantic Rust=semantic TypeScript=semantic
+file "A.java" Java
+file "a.go" Go
+file "a.rs" Rust
+file "a.ts" TypeScript
+symbol Java:A.java:class:Point 1-1 "class Point"
+symbol Java:A.java:field:Point.x 1-1 "x int" qualified "Point.x" in Java:A.java:class:Point
+symbol Java:A.java:class:Rect 2-2 "class Rect"
+symbol Java:A.java:field:Rect.origin 2-2 "origin Point" qualified "Rect.origin" in Java:A.java:class:Rect
+symbol Java:A.java:field:Rect.w 2-2 "w int" qualified "Rect.w" in Java:A.java:class:Rect
+symbol Go:a.go:type:Point 2-2 "Point struct{ X int }"
+symbol Go:a.go:field:Point.X 2-2 "X int" qualified "Point.X" in Go:a.go:type:Point
+symbol Go:a.go:type:Rect 3-3 "Rect struct{ Origin Point; W int }"
+symbol Go:a.go:field:Rect.Origin 3-3 "Origin Point" qualified "Rect.Origin" in Go:a.go:type:Rect
+symbol Go:a.go:field:Rect.W 3-3 "W int" qualified "Rect.W" in Go:a.go:type:Rect
+symbol Rust:a.rs:struct:Point 1-1 "pub struct Point"
+symbol Rust:a.rs:field:Point.x 1-1 "x i32" qualified "Point.x" in Rust:a.rs:struct:Point
+symbol Rust:a.rs:struct:Rect 2-2 "pub struct Rect"
+symbol Rust:a.rs:field:Rect.origin 2-2 "origin Point" qualified "Rect.origin" in Rust:a.rs:struct:Rect
+symbol Rust:a.rs:field:Rect.w 2-2 "w i32" qualified "Rect.w" in Rust:a.rs:struct:Rect
+symbol TypeScript:a.ts:class:Point 1-1 "class Point"
+symbol TypeScript:a.ts:field:Point.x 1-1 "x" qualified "Point.x" in TypeScript:a.ts:class:Point
+symbol TypeScript:a.ts:class:Rect 2-2 "class Rect"
+symbol TypeScript:a.ts:field:Rect.origin 2-2 "origin : Point" qualified "Rect.origin" in TypeScript:a.ts:class:Rect
+symbol TypeScript:a.ts:field:Rect.w 2-2 "w" qualified "Rect.w" in TypeScript:a.ts:class:Rect
+symbol TypeScript:a.ts:interface:Box 3-3 "interface Box"
+symbol TypeScript:a.ts:field:Box.p 3-3 "p : Point" qualified "Box.p" in TypeScript:a.ts:interface:Box
+CONSTRUCTS TypeScript:a.ts:field:Rect.origin -> TypeScript:a.ts:class:Point exact 0.92 file/symbol
+CONTAINS Go:a.go:type:Point -> Go:a.go:field:Point.X exact 1 file/symbol
+CONTAINS Go:a.go:type:Rect -> Go:a.go:field:Rect.Origin exact 1 file/symbol
+CONTAINS Go:a.go:type:Rect -> Go:a.go:field:Rect.W exact 1 file/symbol
+CONTAINS Java:A.java:class:Point -> Java:A.java:field:Point.x exact 1 file/symbol
+CONTAINS Java:A.java:class:Rect -> Java:A.java:field:Rect.origin exact 1 file/symbol
+CONTAINS Java:A.java:class:Rect -> Java:A.java:field:Rect.w exact 1 file/symbol
+CONTAINS Rust:a.rs:struct:Point -> Rust:a.rs:field:Point.x exact 1 file/symbol
+CONTAINS Rust:a.rs:struct:Rect -> Rust:a.rs:field:Rect.origin exact 1 file/symbol
+CONTAINS Rust:a.rs:struct:Rect -> Rust:a.rs:field:Rect.w exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Point -> TypeScript:a.ts:field:Point.x exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Rect -> TypeScript:a.ts:field:Rect.origin exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Rect -> TypeScript:a.ts:field:Rect.w exact 1 file/symbol
+CONTAINS TypeScript:a.ts:interface:Box -> TypeScript:a.ts:field:Box.p exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:Point exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:Rect exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:field:Point.x exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:field:Rect.origin exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:field:Rect.w exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:field:Point.X exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:field:Rect.Origin exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:field:Rect.W exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:Point exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:Rect exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:field:Point.x exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:field:Rect.origin exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:field:Rect.w exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:struct:Point exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:struct:Rect exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Point exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Rect exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:field:Box.p exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:field:Point.x exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:field:Rect.origin exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:field:Rect.w exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:interface:Box exact 1 file/symbol
+USES_TYPE Go:a.go:type:Rect -> Go:a.go:type:Point exact 0.85 file/symbol
+USES_TYPE Java:A.java:class:Rect -> Java:A.java:class:Point exact 0.85 file/symbol
+USES_TYPE Rust:a.rs:struct:Rect -> Rust:a.rs:struct:Point exact 0.85 file/symbol
+USES_TYPE TypeScript:a.ts:class:Rect -> TypeScript:a.ts:class:Point exact 0.85 file/symbol
+USES_TYPE TypeScript:a.ts:interface:Box -> TypeScript:a.ts:class:Point exact 0.85 file/symbol
+records sha256 1e02da43e333ddbdea2a3ba297b6680ff0c417a83a2b991b997b97aaf400b478

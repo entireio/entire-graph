@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.ps1" 78
+function Get-Thing { param($x) return $x }
+function Use-Thing { Get-Thing 1 }
+
+file "b.zig" 99
+const std = @import("std");
+const other = @import("other.zig");
+pub fn main() void { other.go(); }
+
+file "other.zig" 20
+pub fn go() void {}
+

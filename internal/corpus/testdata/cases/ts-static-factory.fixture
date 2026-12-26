@@ -1,0 +1,15 @@
+fixture-archive v1
+file "svc.ts" 145
+export class Svc {
+  static create(): Svc { return new Svc(); }
+  go(): number { return 1; }
+}
+export class Other { go(): number { return 2; } }
+
+file "use.ts" 98
+import { Svc } from './svc';
+export function run() {
+  const s = Svc.create();
+  return s.go();
+}
+

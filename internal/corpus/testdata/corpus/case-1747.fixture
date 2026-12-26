@@ -1,0 +1,37 @@
+fixture-archive v1
+file "a.py" 251
+def log_call(fn):
+    return fn
+
+def retry(n):
+    def deco(fn):
+        return fn
+    return deco
+
+class Svc:
+    @log_call
+    def plain(self):
+        return 1
+
+    @retry(3)
+    def flaky(self):
+        return 2
+
+@log_call
+def top():
+    return 3
+
+file "deco.ts" 133
+export function Log(target: any, key?: any) { return target; }
+export function Auth(role: string) { return (t: any, k?: any) => t; }
+
+file "svc.ts" 136
+import { Log, Auth } from './deco';
+@Log
+export class Ctl {
+  @Log
+  plain() { return 1; }
+  @Auth('admin')
+  guarded() { return 2; }
+}
+

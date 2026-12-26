@@ -1,0 +1,19 @@
+fixture-archive v1
+file "base.ts" 50
+export class Base { ping(): number { return 1 } }
+
+file "child.ts" 171
+import {Base} from './base';
+export class Child extends Base {
+  run(): number { return this.ping() }
+  own(): number { return 2 }
+  ctl(): number { return this.own() }
+}
+
+file "jb.js" 40
+export class JB { pong() { return 1 } }
+
+file "jc.js" 88
+import {JB} from './jb.js';
+export class JC extends JB { run() { return this.pong() } }
+

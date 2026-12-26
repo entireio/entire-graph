@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a.js" 266
+function helper() { return 1; }
+function blockCase(x) {
+  if (x) {
+    const helper = () => 2;
+  }
+  return helper();
+}
+function loopCase(xs) {
+  for (const helper of xs) { }
+  return helper();
+}
+function control(xs) {
+  const helper = () => 3;
+  return helper();
+}
+

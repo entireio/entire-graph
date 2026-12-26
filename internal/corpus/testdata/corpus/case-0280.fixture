@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Cargo.toml" 59
+[package]
+name = "demo"
+version = "0.1.0"
+edition = "2021"
+
+file "src/lib.rs" 297
+pub struct Foo {}
+pub struct Baz {}
+impl Foo {
+    pub fn bar(&self) -> i32 { 1 }
+    pub fn me(&self) -> i32 { Self {}.bar() }
+}
+impl Baz {
+    pub fn bar(&self) -> i32 { 2 }
+}
+pub fn lit() -> i32 { Foo {}.bar() }
+pub fn paren() -> i32 { (Foo {}).bar() }
+pub fn refp() -> i32 { (&Baz {}).bar() }
+

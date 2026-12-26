@@ -1,0 +1,22 @@
+fixture-archive v1
+file "go.mod" 19
+module ex
+
+go 1.22
+
+file "tok.go" 66
+package ex
+
+func RefreshToken(s string) string { return s + "x" }
+
+file "tok_test.go" 122
+package ex
+
+import "testing"
+
+func TestRefreshToken(t *testing.T) {
+	if RefreshToken("a") != "ax" {
+		t.Fatal("bad")
+	}
+}
+

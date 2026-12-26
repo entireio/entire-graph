@@ -1,0 +1,75 @@
+stats files=1 parsed=1 symbols=21 relations=50 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "t.ts" TypeScript
+symbol TypeScript:t.ts:class:RepoA 1-1 "class RepoA"
+symbol TypeScript:t.ts:method:RepoA.save 1-1 "save()" qualified "RepoA.save" in TypeScript:t.ts:class:RepoA
+symbol TypeScript:t.ts:class:RepoB 2-2 "class RepoB"
+symbol TypeScript:t.ts:method:RepoB.save 2-2 "save()" qualified "RepoB.save" in TypeScript:t.ts:class:RepoB
+symbol TypeScript:t.ts:class:A 3-3 "class A"
+symbol TypeScript:t.ts:method:A.go 3-3 "go()" qualified "A.go" in TypeScript:t.ts:class:A
+symbol TypeScript:t.ts:field:A.repo 3-3 "repo : RepoA" qualified "A.repo" in TypeScript:t.ts:class:A
+symbol TypeScript:t.ts:class:B 4-4 "class B"
+symbol TypeScript:t.ts:method:B.go 4-4 "go()" qualified "B.go" in TypeScript:t.ts:class:B
+symbol TypeScript:t.ts:field:B.repo 4-4 "repo : RepoB" qualified "B.repo" in TypeScript:t.ts:class:B
+symbol TypeScript:t.ts:class:C1 5-5 "class C1"
+symbol TypeScript:t.ts:method:C1.constructor 5-5 "constructor()" qualified "C1.constructor" in TypeScript:t.ts:class:C1
+symbol TypeScript:t.ts:method:C1.go 5-5 "go()" qualified "C1.go" in TypeScript:t.ts:class:C1
+symbol TypeScript:t.ts:field:C1.r 5-5 "r" qualified "C1.r" in TypeScript:t.ts:class:C1
+symbol TypeScript:t.ts:class:C2 6-6 "class C2"
+symbol TypeScript:t.ts:method:C2.constructor 6-6 "constructor()" qualified "C2.constructor" in TypeScript:t.ts:class:C2
+symbol TypeScript:t.ts:method:C2.go 6-6 "go()" qualified "C2.go" in TypeScript:t.ts:class:C2
+symbol TypeScript:t.ts:field:C2.r 6-6 "r" qualified "C2.r" in TypeScript:t.ts:class:C2
+symbol TypeScript:t.ts:class:L 7-7 "class L"
+symbol TypeScript:t.ts:method:L.go 7-7 "go()" qualified "L.go" in TypeScript:t.ts:class:L
+symbol TypeScript:t.ts:field:L.repo 7-7 "repo : RepoA" qualified "L.repo" in TypeScript:t.ts:class:L
+CALLS TypeScript:t.ts:method:L.go -> TypeScript:t.ts:method:RepoB.save type_inferred 0.85 file/symbol
+CONSTRUCTS TypeScript:t.ts:method:C1.constructor -> TypeScript:t.ts:class:RepoA exact 0.92 file/symbol
+CONSTRUCTS TypeScript:t.ts:method:C2.constructor -> TypeScript:t.ts:class:RepoB exact 0.92 file/symbol
+CONSTRUCTS TypeScript:t.ts:method:L.go -> TypeScript:t.ts:class:RepoB exact 0.92 file/symbol
+CONTAINS TypeScript:t.ts:class:A -> TypeScript:t.ts:field:A.repo exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:A -> TypeScript:t.ts:method:A.go exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:B -> TypeScript:t.ts:field:B.repo exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:B -> TypeScript:t.ts:method:B.go exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:C1 -> TypeScript:t.ts:field:C1.r exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:C1 -> TypeScript:t.ts:method:C1.constructor exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:C1 -> TypeScript:t.ts:method:C1.go exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:C2 -> TypeScript:t.ts:field:C2.r exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:C2 -> TypeScript:t.ts:method:C2.constructor exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:C2 -> TypeScript:t.ts:method:C2.go exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:L -> TypeScript:t.ts:field:L.repo exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:L -> TypeScript:t.ts:method:L.go exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:RepoA -> TypeScript:t.ts:method:RepoA.save exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:RepoB -> TypeScript:t.ts:method:RepoB.save exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:A exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:B exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:C1 exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:C2 exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:L exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:RepoA exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:RepoB exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:A.repo exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:B.repo exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:C1.r exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:C2.r exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:L.repo exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:A.go exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:B.go exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:C1.constructor exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:C1.go exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:C2.constructor exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:C2.go exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:L.go exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:RepoA.save exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:RepoB.save exact 1 file/symbol
+READS_FIELD TypeScript:t.ts:method:A.go -> TypeScript:t.ts:field:A.repo type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:t.ts:method:B.go -> TypeScript:t.ts:field:B.repo type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:t.ts:method:C1.go -> TypeScript:t.ts:field:C1.r type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:t.ts:method:C2.go -> TypeScript:t.ts:field:C2.r type_inferred 0.9 file/symbol
+SIMILAR_TO TypeScript:t.ts:method:C1.constructor -> TypeScript:t.ts:method:C1.go pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:t.ts:method:C2.constructor -> TypeScript:t.ts:method:C2.go pattern 1 workspace/symbol
+USES_TYPE TypeScript:t.ts:class:A -> TypeScript:t.ts:class:RepoA exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:class:B -> TypeScript:t.ts:class:RepoB exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:class:L -> TypeScript:t.ts:class:RepoA exact 0.85 file/symbol
+WRITES_FIELD TypeScript:t.ts:method:C1.constructor -> TypeScript:t.ts:field:C1.r type_inferred 0.9 file/symbol
+WRITES_FIELD TypeScript:t.ts:method:C2.constructor -> TypeScript:t.ts:field:C2.r type_inferred 0.9 file/symbol
+records sha256 2a94d16d0de0a6e12e0cc93a38777dae787f656995a167cc3e392472e0a026b7

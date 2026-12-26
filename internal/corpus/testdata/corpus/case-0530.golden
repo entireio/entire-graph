@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "lib/plain.dart" Dart
+file "lib/service.dart" Dart
+file "lib/service_io.dart" Dart
+file "lib/service_stub.dart" Dart
+symbol Dart:lib/plain.dart:function:plain 1-2 "void plain()"
+symbol Dart:lib/service_io.dart:function:connect 1-2 "void connect()"
+symbol Dart:lib/service_stub.dart:function:connect 1-2 "void connect()"
+DEFINES file:lib/plain.dart -> Dart:lib/plain.dart:function:plain exact 1 file/symbol
+DEFINES file:lib/service_io.dart -> Dart:lib/service_io.dart:function:connect exact 1 file/symbol
+DEFINES file:lib/service_stub.dart -> Dart:lib/service_stub.dart:function:connect exact 1 file/symbol
+IMPORTS file:lib/service.dart -> file:lib/plain.dart import_resolved 0.9 module/file
+IMPORTS file:lib/service.dart -> file:lib/service_stub.dart import_resolved 0.9 module/file
+records sha256 555ea80cd8cfd37ca19e412384bf296eda323b881c2e7a2abb1dacfe3a7af82c

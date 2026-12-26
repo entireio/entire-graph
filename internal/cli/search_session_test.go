@@ -786,10 +786,10 @@ func TestSearchWorktreeReplayStaysDisabledAcrossNestedGitignoreChange(t *testing
 	git(t, repo, "add", "safe.py", "fresh.py")
 	git(t, repo, "commit", "-m", "nested ignore replay fixture")
 	const excludedSentinel = "placeholder-newly-nested-ignored-secret"
-	write(t, repo, "nested/exposed.py", "NESTED_REPLAY_SECRET = \""+excludedSentinel+"\"\n")
+	write(t, repo, "nested/exposed.py", "NESTED_REPLAY_SENTINEL = \""+excludedSentinel+"\"\n")
 	session := filepath.Join(t.TempDir(), "session.json")
 
-	first := searchInSession(t, repo, session, "", "NESTED_REPLAY_SECRET")
+	first := searchInSession(t, repo, session, "", "NESTED_REPLAY_SENTINEL")
 	if !strings.Contains(first, "nested/exposed.py") || !strings.Contains(first, excludedSentinel) {
 		t.Fatalf("first search did not establish the formerly eligible positive control: %q", first)
 	}

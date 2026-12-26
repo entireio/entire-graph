@@ -99,8 +99,14 @@ profile never silently drops a relation family.
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
   `HANDLES_ROUTE`, `HANDLES_TOOL`, and
   `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
-  (type/field/similarity/HTTP/channel/test/uses-type/override) are skipped and
-  their content scans avoided. **Speed/throughput claims belong to `fast`.**
+  (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
+  their content scans avoided. `TESTS` is limited to the Rust test-scope
+  markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
+  with only the first evidence item, of kind `test_scope` or `test_support`
+  (see [Rust tests](language-support.md#rust-tests)), so consumers can tell it
+  from production code. The header still lists `TESTS` among the skipped
+  families, since the family itself is not computed.
+  **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
   resolution and no per-file content re-read.
@@ -118,8 +124,22 @@ at the Git subprocess boundary and is not part of the effective ignore policy.
 A `.graphignore` applies to its own directory and descendants. Patterns can
 use `*`, `**`, `?`, character classes such as `[a-z]` or `[!0-9]`, and backslash
 escapes such as `\!` and `\*`. A leading slash anchors a pattern at the file's
-directory. A deeper matching `.graphignore` can reopen a path with `!`. Built-in
-credential exclusions and caller policy still take precedence.
+directory. A deeper matching `.graphignore` can reopen a path with `!`. As in
+Git, no `!` rule re-includes a path below a directory that a rule excluded:
+with `gen/` then `!gen/keep.py`, `gen/keep.py` stays out, while `gen/*` then
+`!gen/keep.py` keeps it. An `--include-file` is the exception and can reopen
+paths inside an excluded directory. Also as in Git, a later negation
+re-includes a file that an earlier basename rule hid, at any depth: with
+`secret.go` then `!*`, `secret.go`, `d/secret.go` and `d/d/secret.go` are all
+listed. To keep such a file hidden, put its rule after the negation
+(`!*` then `secret.go`) or exclude its directory. Built-in credential
+exclusions still win over every `!` rule in `.graphignore` and `.gitignore`;
+only a positive `--include-file` line re-admits one deliberately.
+
+A tracked file stays in the working-tree view when `.gitignore` or
+`.git/info/exclude` matches it, because Git does not hide tracked files and the
+committed listing keeps them. `.graphignore` and caller policy apply to tracked
+files in both views.
 
 The root `.graphignore` remains a checkout override in both views. Nested
 policies come from the selected revision for committed listings and from disk
@@ -166,6 +186,20 @@ Symbols should include:
 Common kinds: `function`, `method`, `class`, `interface`, `struct`, `type`,
 `enum`, `trait`, `field`, plus boundary kinds (`route`, `tool`, `workflow`) and
 language-specific kinds (`message`, `service`, `rpc`, `table`, `block`, ...).
+
+A named block that runs code without being a declaration is a symbol, so the
+calls inside it have a caller: a Rake `task` (kind `task`, named with its
+namespaces, as in `ops:fix`), a declarative Ruby `test "..."` and a Zig
+`test "..."` (kind `test`; dots in these names are literal), and a JavaScript
+or TypeScript class `static {}` block (a `block` named `static` in its class, never a call target).
+A block whose name is not a literal gets no symbol. `Rakefile` and `*.rake`
+files are read as Ruby. Calls outside every symbol come from the file record
+with `top_level_call_site` evidence. Receiver calls such as Ruby's
+`Widget.tally` are taken from the syntax tree in Ruby, Python, Swift, Kotlin,
+Scala, Julia and PHP: a call in a string interpolation counts, text in a string, regular expression or
+comment does not, and a statement with a syntax error gives none. Swift
+multi-line strings are blanked whole before parsing, so a call interpolated in
+one gives no edge.
 
 `field` is the canonical kind for declared data members of a struct, class,
 interface, or record. Properties (e.g. C# properties, TypeScript accessors) map
@@ -299,7 +333,11 @@ Relation vocabulary:
 - `CONSTRUCTS` — a call expression constructs a known local type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
 - `INHERITS` — normalized inheritance edge emitted alongside language-specific
-  `EXTENDS` or `IMPLEMENTS` facts where applicable.
+  `EXTENDS` or `IMPLEMENTS` facts where applicable. A Kotlin class supertype
+  written without a constructor call takes `EXTENDS` or `IMPLEMENTS` from the
+  declaration its imports, aliases included, or its package make visible, or
+  from every same-named candidate when they agree; otherwise `INHERITS` alone
+  names the unresolved supertype and its reason says the kind is undetermined.
 - `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`,
   or a Go type satisfies a named interface.
 - `OVERRIDES` — a method that redefines a same-named method on a resolved
@@ -311,7 +349,14 @@ Relation vocabulary:
   a Go method receiver variable, or a constructor-assigned local). Accesses with
   an unresolved/dynamic receiver, or to a name that is not a known field, are
   skipped — no guessed edges. Bare implicit-`this` access (no `receiver.`) is
-  not resolved in this pass.
+  not resolved in this pass. In full-profile snapshots `READS_FIELD` also
+  records a read of a constant: a top-level `const` in Go, JavaScript or
+  TypeScript (by bare name in its own package or module, through an import or
+  re-exporting barrel, or as `pkg.Name` and `ns.Name`), a Java `static final`
+  or C# `const` or `static readonly` field (as `Owner.NAME` or bare inside the
+  owner), and a PHP class constant (`Owner::NAME`, `self::NAME`). A local or
+  parameter of the same name hides the constant, and an ambiguous name is
+  skipped.
 - `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
   or a package variable initializer references a function value. The source
   of an initializer reference is its file. The resolver requires a unique
@@ -320,7 +365,22 @@ Relation vocabulary:
 - `USES_TYPE` — a Go file references a type in a package variable initializer,
   or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
-  excluded). In full-profile Rust snapshots, a SQL table, view or routine
+  excluded). In full-profile snapshots a type also uses the type of each of
+  its fields, from the holding type to the field type: field and property
+  symbols, PHP typed and promoted properties, Python class-body annotations,
+  Dart and Scala fields, Scala class parameters, and Rust tuple-struct,
+  Rust enum-variant and Swift enum-case payloads. Type arguments in a type's
+  header (`class Tests : IClassFixture<App>`) count too. An annotation or
+  attribute (Java, Kotlin, C#, PHP, Dart, Scala, Groovy) relates the
+  declaration it marks to the annotation type, including a Java
+  `@interface`, which the Rust engine emits as a symbol of kind
+  `annotation` (search never ranks that kind, see `search_excluded.go`); a TypeScript decorator, and a Python
+  decorator written without a call, do the same, as `CALLS` when the
+  decorator is a function. A Python decorator factory call, `@register("x")`,
+  stays a call from the module. Class
+  literals (`X.class`, `X::class`), PHP `instanceof`, `catch` types and
+  `X::CONST` or `X::$static` access, and C# `typeof(X)` and type arguments in
+  code (`Get<X>()`, `new List<X>()`) relate the enclosing declaration. In full-profile Rust snapshots, a SQL table, view or routine
   also uses this edge for a referenced table. The file owns standalone
   statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
   reads (`sql_read`) and writes (`sql_write`). A unique schema definition
@@ -373,12 +433,29 @@ Relation vocabulary:
 - `HANDLES_TOOL`
 - `RESOURCE_DEPENDS_ON` — a Terraform/HCL block (resource/module) that
   references another block (e.g. `aws_vpc.main.id`, `var.cidr`) depends on it.
-  Blocks are indexed by their referenceable name and references resolved within
-  the module.
+  Blocks are indexed by their referenceable name and references resolve only
+  within the module directory that declares them; `local.NAME` resolves to the
+  `locals` block declaring `NAME`. Modules connect only through a `module`
+  block with a local (`./`, `../`) source: its arguments depend on the child's
+  variables, and `module.NAME.OUT` depends on the child's output. Names declared
+  twice in one module, and remote module sources, get no edge; `override.tf`
+  and `*_override.tf` files declare nothing of their own.
+  In `build.gradle` and `build.gradle.kts`, literal project dependencies link
+  the build files of modules included by the nearest Gradle settings file,
+  using the default directory layout. A leading colon selects the build root.
+  Other paths start at the declaring module. Competing settings scripts
+  suppress project links. Projects with overridden directories are excluded.
+  Literal `tasks.register` declarations
+  define `task` symbols. Their `dependsOn` edges target local task symbols or
+  module-scoped external config nodes for names such as `compileJava`.
+  Qualified task paths containing a colon are skipped. The root module uses
+  `.` as its external task namespace. The provider neither runs Gradle nor
+  resolves library coordinates.
 - `CONFIGURES` — configuration artifacts point at stable external config nodes:
   HCL blocks, Dockerfile stages, Kubernetes-looking YAML sections, and GitHub
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project
-  configuration, and Make targets.
+  configuration, and Make targets. Gradle build files point to
+  `external:config:gradle:plugin:<id>` for applied literal plugin IDs.
 - `DATA_FLOWS` — high-confidence local return-flow edge from a callee to a
   caller when a callable returns the result of another resolved callable, plus
   direct, branch, conditional/fallback, and expression-assigned local

@@ -1,0 +1,38 @@
+stats files=1 parsed=1 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:class:HttpClient 1-1 "class HttpClient"
+symbol C++:a.cpp:method:HttpClient.get 1-1 "void get()" qualified "HttpClient.get" in C++:a.cpp:class:HttpClient
+symbol C++:a.cpp:class:Connection 2-2 "class Connection"
+symbol C++:a.cpp:field:Connection.c 2-2 "* c T" qualified "Connection.c" in C++:a.cpp:class:Connection
+symbol C++:a.cpp:class:Base 3-3 "class Base"
+symbol C++:a.cpp:class:PooledClient 4-4 "class PooledClient : public Connection<HttpClient>"
+symbol C++:a.cpp:field:PooledClient.n 4-4 "n int" qualified "PooledClient.n" in C++:a.cpp:class:PooledClient
+symbol C++:a.cpp:class:Plain 5-5 "class Plain : public Base"
+symbol C++:a.cpp:field:Plain.m 5-5 "m int" qualified "Plain.m" in C++:a.cpp:class:Plain
+symbol C++:a.cpp:struct:Holder 6-6 "struct Holder"
+symbol C++:a.cpp:field:Holder.field 6-6 "field Connection<HttpClient>" qualified "Holder.field" in C++:a.cpp:struct:Holder
+CONTAINS C++:a.cpp:class:Connection -> C++:a.cpp:field:Connection.c exact 1 file/symbol
+CONTAINS C++:a.cpp:class:HttpClient -> C++:a.cpp:method:HttpClient.get exact 1 file/symbol
+CONTAINS C++:a.cpp:class:Plain -> C++:a.cpp:field:Plain.m exact 1 file/symbol
+CONTAINS C++:a.cpp:class:PooledClient -> C++:a.cpp:field:PooledClient.n exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Holder -> C++:a.cpp:field:Holder.field exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Base exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Connection exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:HttpClient exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Plain exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:PooledClient exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Connection.c exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Holder.field exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Plain.m exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:PooledClient.n exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:HttpClient.get exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:Holder exact 1 file/symbol
+EXTENDS C++:a.cpp:class:Plain -> C++:a.cpp:class:Base exact 0.9 file/symbol
+EXTENDS C++:a.cpp:class:PooledClient -> C++:a.cpp:class:Connection exact 0.9 file/symbol
+INHERITS C++:a.cpp:class:Plain -> C++:a.cpp:class:Base exact 0.9 file/symbol
+INHERITS C++:a.cpp:class:PooledClient -> C++:a.cpp:class:Connection exact 0.9 file/symbol
+USES_TYPE C++:a.cpp:class:PooledClient -> C++:a.cpp:class:HttpClient exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:struct:Holder -> C++:a.cpp:class:Connection exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:struct:Holder -> C++:a.cpp:class:HttpClient exact 0.85 file/symbol
+records sha256 c9256e6ce6b585b582dd268f19154b13b2a75075c9bdd499c08752a4ac0e710a

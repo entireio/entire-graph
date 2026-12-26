@@ -1,0 +1,21 @@
+fixture-archive v1
+file "cpp/f.cc" 64
+int fn_cc(int a) { return a; }
+class C_cc { public: int m(); };
+
+file "cpp/f.cxx" 66
+int fn_cxx(int a) { return a; }
+class C_cxx { public: int m(); };
+
+file "cpp/f.hh" 64
+int fn_hh(int a) { return a; }
+class C_hh { public: int m(); };
+
+file "cpp/f.hpp" 66
+int fn_hpp(int a) { return a; }
+class C_hpp { public: int m(); };
+
+file "cpp/f.hxx" 66
+int fn_hxx(int a) { return a; }
+class C_hxx { public: int m(); };
+

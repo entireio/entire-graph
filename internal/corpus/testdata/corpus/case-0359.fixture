@@ -1,0 +1,54 @@
+fixture-archive v1
+file ".github/workflows/ci.yml" 336
+name: ci
+on: [push]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo lint
+  build:
+    needs: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/build.sh
+  deploy:
+    needs: [lint, build]
+    uses: ./.github/workflows/reusable.yml
+
+file ".github/workflows/reusable.yml" 111
+name: reusable
+on:
+  workflow_call:
+jobs:
+  ship:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ship
+
+file "docker-compose.yml" 260
+services:
+  base:
+    image: alpine:3
+  db:
+    image: postgres:16
+  cache:
+    image: redis:7
+  api:
+    build: .
+    depends_on:
+      - db
+      - cache
+  worker:
+    extends:
+      service: base
+    depends_on:
+      db:
+        condition: service_healthy
+
+file "scripts/build.sh" 23
+#!/bin/bash
+echo build
+

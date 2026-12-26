@@ -1,0 +1,26 @@
+fixture-archive v1
+file "chart/values.yaml" 76
+replicaCount: 2
+image:
+  repository: nginx
+  tag: "1.2"
+service:
+  port: 80
+
+file "ci.yml" 89
+name: ci
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: make
+
+file "deployment.yaml" 79
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+

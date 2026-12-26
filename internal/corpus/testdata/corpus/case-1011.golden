@@ -1,0 +1,87 @@
+stats files=8 parsed=8 symbols=20 relations=51 partial_failures=0 completeness=ok
+languages C#=semantic Java=semantic Python=semantic TypeScript=semantic
+file "CBase.cs" C#
+file "CRepo.cs" C#
+file "JBase.java" Java
+file "JRepo.java" Java
+file "base.ts" TypeScript
+file "base2.py" Python
+file "r.py" Python
+file "repo.ts" TypeScript
+external external:import:base2.Mixin import "base2.Mixin"
+external external:import:base2.PB import "base2.PB"
+external external:import:typing import "typing"
+external external:import:typing.Generic import "typing.Generic"
+external external:import:typing.TypeVar import "typing.TypeVar"
+symbol C#:CBase.cs:class:CBase 1-1 "public class CBase<T>"
+symbol C#:CBase.cs:method:CBase.M 1-1 "public int M()" qualified "CBase.M" in C#:CBase.cs:class:CBase
+symbol C#:CRepo.cs:class:CRepo 1-1 "public class CRepo : CBase<int>"
+symbol C#:CRepo.cs:method:CRepo.Go 1-1 "public int Go()" qualified "CRepo.Go" in C#:CRepo.cs:class:CRepo
+symbol Java:JBase.java:class:JBase 2-2 "public class JBase<T>"
+symbol Java:JBase.java:method:JBase.m 2-2 "public int m()" qualified "JBase.m" in Java:JBase.java:class:JBase
+symbol Java:JRepo.java:class:JRepo 2-2 "public class JRepo extends JBase<Integer>"
+symbol Java:JRepo.java:method:JRepo.go 2-2 "public int go()" qualified "JRepo.go" in Java:JRepo.java:class:JRepo
+symbol TypeScript:base.ts:class:Base 1-1 "class Base<T>"
+symbol TypeScript:base.ts:method:Base.m 1-1 "m(): number" qualified "Base.m" in TypeScript:base.ts:class:Base
+symbol Python:base2.py:class:PB 4-6 "class PB(Generic[T])"
+symbol Python:base2.py:method:PB.m 5-6 "def m(self)" qualified "PB.m" in Python:base2.py:class:PB
+symbol Python:base2.py:class:Mixin 8-9 "class Mixin"
+symbol Python:r.py:class:R1 4-6 "class R1(PB[int])"
+symbol Python:r.py:method:R1.go 5-6 "def go(self)" qualified "R1.go" in Python:r.py:class:R1
+symbol Python:r.py:class:R2 8-9 "class R2(Mixin, PB[list[str]])"
+symbol Python:r.py:class:R3 11-12 "class R3(base2.PB)"
+symbol Python:r.py:class:R4 14-15 "class R4(PB)"
+symbol TypeScript:repo.ts:class:Repo 2-2 "class Repo extends Base<number>"
+symbol TypeScript:repo.ts:method:Repo.go 2-2 "go()" qualified "Repo.go" in TypeScript:repo.ts:class:Repo
+CALLS C#:CRepo.cs:method:CRepo.Go -> C#:CBase.cs:method:CBase.M name_only 0.68 workspace/symbol
+CALLS Java:JRepo.java:method:JRepo.go -> Java:JBase.java:method:JBase.m type_inferred 0.82 module/symbol
+CALLS TypeScript:repo.ts:method:Repo.go -> TypeScript:base.ts:method:Base.m type_inferred 0.82 module/symbol
+CONTAINS C#:CBase.cs:class:CBase -> C#:CBase.cs:method:CBase.M exact 1 file/symbol
+CONTAINS C#:CRepo.cs:class:CRepo -> C#:CRepo.cs:method:CRepo.Go exact 1 file/symbol
+CONTAINS Java:JBase.java:class:JBase -> Java:JBase.java:method:JBase.m exact 1 file/symbol
+CONTAINS Java:JRepo.java:class:JRepo -> Java:JRepo.java:method:JRepo.go exact 1 file/symbol
+CONTAINS Python:base2.py:class:PB -> Python:base2.py:method:PB.m exact 1 file/symbol
+CONTAINS Python:r.py:class:R1 -> Python:r.py:method:R1.go exact 1 file/symbol
+CONTAINS TypeScript:base.ts:class:Base -> TypeScript:base.ts:method:Base.m exact 1 file/symbol
+CONTAINS TypeScript:repo.ts:class:Repo -> TypeScript:repo.ts:method:Repo.go exact 1 file/symbol
+DATA_FLOWS C#:CBase.cs:method:CBase.M -> C#:CRepo.cs:method:CRepo.Go name_only 0.68 workspace/symbol
+DEFINES file:CBase.cs -> C#:CBase.cs:class:CBase exact 1 file/symbol
+DEFINES file:CBase.cs -> C#:CBase.cs:method:CBase.M exact 1 file/symbol
+DEFINES file:CRepo.cs -> C#:CRepo.cs:class:CRepo exact 1 file/symbol
+DEFINES file:CRepo.cs -> C#:CRepo.cs:method:CRepo.Go exact 1 file/symbol
+DEFINES file:JBase.java -> Java:JBase.java:class:JBase exact 1 file/symbol
+DEFINES file:JBase.java -> Java:JBase.java:method:JBase.m exact 1 file/symbol
+DEFINES file:JRepo.java -> Java:JRepo.java:class:JRepo exact 1 file/symbol
+DEFINES file:JRepo.java -> Java:JRepo.java:method:JRepo.go exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Base exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:method:Base.m exact 1 file/symbol
+DEFINES file:base2.py -> Python:base2.py:class:Mixin exact 1 file/symbol
+DEFINES file:base2.py -> Python:base2.py:class:PB exact 1 file/symbol
+DEFINES file:base2.py -> Python:base2.py:method:PB.m exact 1 file/symbol
+DEFINES file:r.py -> Python:r.py:class:R1 exact 1 file/symbol
+DEFINES file:r.py -> Python:r.py:class:R2 exact 1 file/symbol
+DEFINES file:r.py -> Python:r.py:class:R3 exact 1 file/symbol
+DEFINES file:r.py -> Python:r.py:class:R4 exact 1 file/symbol
+DEFINES file:r.py -> Python:r.py:method:R1.go exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Repo exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Repo.go exact 1 file/symbol
+EXTENDS C#:CRepo.cs:class:CRepo -> C#:CBase.cs:class:CBase name_only 0.7 module/symbol
+EXTENDS Java:JRepo.java:class:JRepo -> Java:JBase.java:class:JBase name_only 0.85 module/symbol
+EXTENDS Python:r.py:class:R2 -> Python:base2.py:class:Mixin name_only 0.85 module/symbol
+EXTENDS Python:r.py:class:R3 -> Python:base2.py:class:PB name_only 0.85 module/symbol
+EXTENDS Python:r.py:class:R4 -> Python:base2.py:class:PB name_only 0.85 module/symbol
+EXTENDS TypeScript:repo.ts:class:Repo -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+IMPORTS file:base2.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:base2.py -> external:import:typing.Generic name_only 0.8 external/external
+IMPORTS file:base2.py -> external:import:typing.TypeVar name_only 0.8 external/external
+IMPORTS file:r.py -> external:import:base2.Mixin name_only 0.8 external/external
+IMPORTS file:r.py -> external:import:base2.PB name_only 0.8 external/external
+IMPORTS file:r.py -> file:base2.py import_resolved 0.88 module/file
+IMPORTS file:repo.ts -> file:base.ts import_resolved 0.95 module/file
+INHERITS C#:CRepo.cs:class:CRepo -> C#:CBase.cs:class:CBase name_only 0.7 module/symbol
+INHERITS Java:JRepo.java:class:JRepo -> Java:JBase.java:class:JBase name_only 0.85 module/symbol
+INHERITS Python:r.py:class:R2 -> Python:base2.py:class:Mixin name_only 0.85 module/symbol
+INHERITS Python:r.py:class:R3 -> Python:base2.py:class:PB name_only 0.85 module/symbol
+INHERITS Python:r.py:class:R4 -> Python:base2.py:class:PB name_only 0.85 module/symbol
+INHERITS TypeScript:repo.ts:class:Repo -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+records sha256 f35ae6fec57ac939a5632e1adbaa061b9dafe64b34ab226692a75a26e5f679b2

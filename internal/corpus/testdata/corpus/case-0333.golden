@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=4 relations=13 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "consumer.ts" TypeScript
+file "index.ts" TypeScript
+file "thing.ts" TypeScript
+symbol TypeScript:consumer.ts:function:consume 2-2 "function consume()"
+symbol TypeScript:index.ts:type:Opts 2-2 "type Opts = { n: number }"
+symbol TypeScript:index.ts:field:Opts.n 2-2 "n : number" qualified "Opts.n" in TypeScript:index.ts:type:Opts
+symbol TypeScript:thing.ts:function:thing 2-2 "function thing(o: Opts)"
+CALLS TypeScript:consumer.ts:function:consume -> TypeScript:thing.ts:function:thing import_resolved 0.86 module/symbol
+CONTAINS TypeScript:index.ts:type:Opts -> TypeScript:index.ts:field:Opts.n exact 1 file/symbol
+DATA_FLOWS TypeScript:thing.ts:function:thing -> TypeScript:consumer.ts:function:consume import_resolved 0.75 module/symbol
+DEFINES file:consumer.ts -> TypeScript:consumer.ts:function:consume exact 1 file/symbol
+DEFINES file:index.ts -> TypeScript:index.ts:field:Opts.n exact 1 file/symbol
+DEFINES file:index.ts -> TypeScript:index.ts:type:Opts exact 1 file/symbol
+DEFINES file:thing.ts -> TypeScript:thing.ts:function:thing exact 1 file/symbol
+IMPORTS file:consumer.ts -> file:index.ts import_resolved 0.95 module/file
+IMPORTS file:index.ts -> file:thing.ts import_resolved 0.95 module/file
+IMPORTS file:thing.ts -> file:index.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:thing.ts:function:thing -> TypeScript:index.ts:type:Opts import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:thing.ts:function:thing -> TypeScript:index.ts:field:Opts.n type_inferred 0.83 module/symbol
+USES_TYPE TypeScript:thing.ts:function:thing -> TypeScript:index.ts:type:Opts import_resolved 0.85 module/symbol
+records sha256 a2f0f91369b8bb191f61e9de95f37a0d3ece47ddb8338d8bf0f8854787b169ab

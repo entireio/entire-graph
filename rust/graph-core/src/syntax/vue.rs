@@ -197,21 +197,10 @@ fn text(n: Node, src: &[u8]) -> String {
     String::from_utf8_lossy(n.text(src)).into_owned()
 }
 
-// Public names point to declaration offsets, so two factories in one
-// module may expose different functions under the same name.
-fn stores(
-    root: Node,
-    src: &[u8],
-    inline: bool,
-    entities: &mut Vec<Entity>,
-    at: &HashMap<usize, usize>,
-) {
-    // Check actual imports rather than mistaking an unrelated hook or
-    // getters object for Vue. Vuex modules can be exported without imports.
-    let statements = root.children();
+fn framework_imports(statements: &[Node], src: &[u8], inline: bool) -> (bool, bool) {
     let mut composition = inline;
     let mut vuex = false;
-    for stmt in &statements {
+    for stmt in statements {
         match stmt.ty() {
             b"import_statement" => match stmt.field(b"source").map(|n| n.text(src)) {
                 Some(b"'vue'" | b"\"vue\"" | b"'pinia'" | b"\"pinia\"") => composition = true,
@@ -230,14 +219,57 @@ fn stores(
             _ => {}
         }
     }
+    (composition, vuex)
+}
+
+// Vue mixins and Vuex actions expose members on the component or store.
+// Keep their method IDs and receiver bindings under the Vue walk.
+pub(super) fn option_group(decl: Node, name: Node, src: &[u8]) -> bool {
+    let Some(parent) = decl.parent().and_then(Node::parent) else {
+        return false;
+    };
+    if parent.ty() == b"export_statement"
+        && decl.field(b"value").is_some_and(|obj| {
+            obj.children().iter().any(|pair| {
+                pair.field(b"key")
+                    .is_some_and(|k| matches!(k.text(src), b"methods" | b"computed" | b"watch"))
+                    && pair.field(b"value").is_some_and(|v| v.ty() == b"object")
+            })
+        })
+    {
+        return true;
+    }
+    if !matches!(name.text(src), b"actions" | b"getters" | b"mutations") {
+        return false;
+    }
+    let root = if parent.ty() == b"export_statement" {
+        parent.parent().unwrap_or(parent)
+    } else {
+        parent
+    };
+    root.ty() == b"program" && framework_imports(&root.children(), src, false).1
+}
+
+// Public names point to declaration offsets, so two factories in one
+// module may expose different functions under the same name.
+fn stores(
+    root: Node,
+    src: &[u8],
+    inline: bool,
+    entities: &mut Vec<Entity>,
+    at: &HashMap<usize, usize>,
+) {
+    // Check actual imports rather than mistaking an unrelated hook or
+    // getters object for Vue. Vuex modules can be exported without imports.
+    let statements = root.children();
+    let (composition, vuex) = framework_imports(&statements, src, inline);
     let composable = |name: Node| {
         composition
             && name.ty() == b"identifier"
             && name
                 .text(src)
                 .strip_prefix(b"use")
-                .and_then(|s| s.first())
-                .is_some_and(u8::is_ascii_uppercase)
+                .is_some_and(crate::unicode::capitalised)
     };
     let mut arrows = Vec::new();
     let mut owners = HashMap::new();

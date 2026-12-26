@@ -1,0 +1,32 @@
+fixture-archive v1
+file "src/Attr/Deprecated.php" 60
+<?php
+namespace App\Attr;
+#[\Attribute]
+class Deprecated {}
+
+file "src/Attr/Plain.php" 41
+<?php
+namespace App\Attr;
+class Plain {}
+
+file "src/Attr/Route.php" 108
+<?php
+namespace App\Attr;
+#[\Attribute]
+class Route { public function __construct(public string $path) {} }
+
+file "src/Controller/Home.php" 258
+<?php
+namespace App\Controller;
+use App\Attr\Route;
+use App\Attr\Deprecated;
+use App\Attr\Plain;
+
+#[Deprecated]
+class Home {
+    #[Route('/home')]
+    public function index(): string { return 'x'; }
+    public function ctl(): Plain { return new Plain(); }
+}
+

@@ -1,0 +1,32 @@
+fixture-archive v1
+file "lib/base.dart" 221
+abstract class Shape { double area(); }
+mixin Loggable { void log(String m) {} }
+enum Color { red, green }
+typedef Callback = void Function(int);
+extension IntX on int { int twice() => this * 2; }
+double helper() => 1.0;
+
+file "lib/widgets.dart" 534
+import 'package:flutter/material.dart';
+import 'dart:async';
+import 'base.dart';
+
+class Circle extends Shape with Loggable implements Comparable<Circle> {
+  @override
+  double area() => helper();
+  int compareTo(Circle o) => 0;
+}
+
+class MyWidget extends StatelessWidget {
+  Widget build(BuildContext context) { return Text('x'); }
+}
+
+class Counter extends StatefulWidget {
+  State<Counter> createState() => _CounterState();
+}
+
+class _CounterState extends State<Counter> {
+  void bump() { final c = Circle(); c.area(); c.log('x'); }
+}
+

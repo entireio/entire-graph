@@ -1,0 +1,14 @@
+fixture-archive v1
+file "Foo.scala" 268
+package demo
+class Foo {
+  private var _size: Int = 0
+  def bar(): Unit = helper()
+  def _bar(): Unit = other()
+  def helper(): Unit = {}
+  def other(): Unit = {}
+  def size: Int = _size
+  def size_=(v: Int): Unit = { _size = clamp(v) }
+  def clamp(v: Int): Int = v
+}
+

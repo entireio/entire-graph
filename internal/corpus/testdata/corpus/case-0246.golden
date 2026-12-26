@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a/src/Main.kt" Kotlin
+file "b/UUID.kt" Kotlin
+file "b/ui/theme/Color.kt" Kotlin
+external external:import:android.graphics.Color import "android.graphics.Color"
+external external:import:java.util.UUID import "java.util.UUID"
+external external:symbol:java.util.UUID.randomUUID symbol "java.util.UUID.randomUUID"
+symbol Kotlin:a/src/Main.kt:function:paint 5-5 "fun paint(): Int"
+symbol Kotlin:a/src/Main.kt:function:id 6-6 "fun id(): String"
+symbol Kotlin:b/UUID.kt:class:UUID 2-2 "class UUID"
+symbol Kotlin:b/UUID.kt:class:UUID.Companion 2-2 "companion object" qualified "UUID.Companion" in Kotlin:b/UUID.kt:class:UUID
+symbol Kotlin:b/UUID.kt:method:UUID.Companion.randomUUID 2-2 "fun randomUUID()" qualified "UUID.Companion.randomUUID" in Kotlin:b/UUID.kt:class:UUID.Companion
+symbol Kotlin:b/ui/theme/Color.kt:class:Color 4-4 "class Color"
+CALLS Kotlin:a/src/Main.kt:function:id -> external:symbol:java.util.UUID.randomUUID import_external 0.78 external/external
+CONSTRUCTS Kotlin:b/UUID.kt:method:UUID.Companion.randomUUID -> Kotlin:b/UUID.kt:class:UUID exact 0.92 file/symbol
+CONTAINS Kotlin:b/UUID.kt:class:UUID.Companion -> Kotlin:b/UUID.kt:method:UUID.Companion.randomUUID exact 1 file/symbol
+CONTAINS Kotlin:b/UUID.kt:class:UUID -> Kotlin:b/UUID.kt:class:UUID.Companion exact 1 file/symbol
+DEFINES file:a/src/Main.kt -> Kotlin:a/src/Main.kt:function:id exact 1 file/symbol
+DEFINES file:a/src/Main.kt -> Kotlin:a/src/Main.kt:function:paint exact 1 file/symbol
+DEFINES file:b/UUID.kt -> Kotlin:b/UUID.kt:class:UUID exact 1 file/symbol
+DEFINES file:b/UUID.kt -> Kotlin:b/UUID.kt:class:UUID.Companion exact 1 file/symbol
+DEFINES file:b/UUID.kt -> Kotlin:b/UUID.kt:method:UUID.Companion.randomUUID exact 1 file/symbol
+DEFINES file:b/ui/theme/Color.kt -> Kotlin:b/ui/theme/Color.kt:class:Color exact 1 file/symbol
+IMPORTS file:a/src/Main.kt -> external:import:android.graphics.Color name_only 0.8 external/external
+IMPORTS file:a/src/Main.kt -> external:import:java.util.UUID name_only 0.8 external/external
+records sha256 83f9e05ce131a433cdd8366875423bcc0bf9a257d381afe72cebb8b49a04ffac

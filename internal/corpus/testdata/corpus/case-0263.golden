@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "svc/go.mod" Go Module
+file "svc/main.go" Go
+file "svc/pkg/pkg.go" Go
+symbol Go Module:svc/go.mod:module:example.com/svc 1-1 "module example.com/svc"
+symbol Go:svc/main.go:function:main 5-5 "func main()"
+symbol Go:svc/pkg/pkg.go:function:Do 3-3 "func Do()"
+CALLS Go:svc/main.go:function:main -> Go:svc/pkg/pkg.go:function:Do import_resolved 0.84 module/symbol
+DEFINES file:svc/go.mod -> Go Module:svc/go.mod:module:example.com/svc exact 1 file/symbol
+DEFINES file:svc/main.go -> Go:svc/main.go:function:main exact 1 file/symbol
+DEFINES file:svc/pkg/pkg.go -> Go:svc/pkg/pkg.go:function:Do exact 1 file/symbol
+IMPORTS file:svc/main.go -> file:svc/pkg/pkg.go import_resolved 0.93 module/file
+records sha256 731717b7b8aaf872a2642ad11879bc88c5aa144381ea5a46a99c046a16bac5ee

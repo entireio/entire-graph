@@ -1,0 +1,14 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "lib/solar_allocator.py" Python
+file "tools/run.py" Python
+external external:import:requests import "requests"
+external external:import:solar_allocator import "solar_allocator"
+symbol Python:lib/solar_allocator.py:function:allocate 1-2 "def allocate()"
+symbol Python:tools/run.py:function:go 5-6 "def go()"
+CALLS Python:tools/run.py:function:go -> Python:lib/solar_allocator.py:function:allocate import_resolved 0.84 module/symbol
+DEFINES file:lib/solar_allocator.py -> Python:lib/solar_allocator.py:function:allocate exact 1 file/symbol
+DEFINES file:tools/run.py -> Python:tools/run.py:function:go exact 1 file/symbol
+IMPORTS file:tools/run.py -> external:import:requests name_only 0.8 external/external
+IMPORTS file:tools/run.py -> external:import:solar_allocator name_only 0.8 external/external
+records sha256 6ee98f758e8b39632d5bd86ef3f39588416d38fce3dc80bd393dd52f60814826

@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages Erlang=semantic
+file "defs.hrl" Erlang
+file "greeter.erl" Erlang
+file "main.erl" Erlang
+symbol Erlang:defs.hrl:struct:person 2-2 "-record(person, {name})."
+symbol Erlang:greeter.erl:module:greeter 1-1 "-module(greeter)."
+symbol Erlang:greeter.erl:struct:state 5-5 "-record(state, {n})."
+symbol Erlang:greeter.erl:function:greet 6-6 "greet(X)"
+symbol Erlang:greeter.erl:function:helper 7-7 "helper(X)"
+symbol Erlang:main.erl:module:main 1-1 "-module(main)."
+symbol Erlang:main.erl:function:run 3-3 "run()"
+CALLS Erlang:greeter.erl:function:greet -> Erlang:greeter.erl:function:helper exact 0.92 file/symbol
+CALLS Erlang:main.erl:function:run -> Erlang:greeter.erl:function:greet exact 0.9 module/symbol
+DATA_FLOWS Erlang:greeter.erl:function:greet -> Erlang:greeter.erl:function:helper exact 0.7 file/symbol
+DEFINES file:defs.hrl -> Erlang:defs.hrl:struct:person exact 1 file/symbol
+DEFINES file:greeter.erl -> Erlang:greeter.erl:function:greet exact 1 file/symbol
+DEFINES file:greeter.erl -> Erlang:greeter.erl:function:helper exact 1 file/symbol
+DEFINES file:greeter.erl -> Erlang:greeter.erl:module:greeter exact 1 file/symbol
+DEFINES file:greeter.erl -> Erlang:greeter.erl:struct:state exact 1 file/symbol
+DEFINES file:main.erl -> Erlang:main.erl:function:run exact 1 file/symbol
+DEFINES file:main.erl -> Erlang:main.erl:module:main exact 1 file/symbol
+records sha256 ba515ff370f3e8cc88569086c6a9c0b62c71576752d715029e7f8563101c6651

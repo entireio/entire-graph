@@ -1,0 +1,20 @@
+stats files=4 parsed=4 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages JSON=inventory-only JavaScript=semantic
+file "package.json" JSON
+file "src/adapter.js" JavaScript
+file "src/app/ctl.js" JavaScript
+file "src/app/main.js" JavaScript
+external external:import:@/adapter.js import "@/adapter.js"
+external external:symbol:@/adapter.js.enableBackgroundBle symbol "@/adapter.js.enableBackgroundBle"
+symbol JavaScript:src/adapter.js:function:enableBackgroundBle 1-1 "function enableBackgroundBle()"
+symbol JavaScript:src/app/ctl.js:function:startCtl 2-2 "function startCtl()"
+symbol JavaScript:src/app/main.js:function:start 2-2 "function start()"
+CALLS JavaScript:src/app/ctl.js:function:startCtl -> JavaScript:src/adapter.js:function:enableBackgroundBle import_resolved 0.86 module/symbol
+CALLS JavaScript:src/app/main.js:function:start -> external:symbol:@/adapter.js.enableBackgroundBle import_external 0.78 external/external
+DATA_FLOWS JavaScript:src/adapter.js:function:enableBackgroundBle -> JavaScript:src/app/ctl.js:function:startCtl import_resolved 0.75 module/symbol
+DEFINES file:src/adapter.js -> JavaScript:src/adapter.js:function:enableBackgroundBle exact 1 file/symbol
+DEFINES file:src/app/ctl.js -> JavaScript:src/app/ctl.js:function:startCtl exact 1 file/symbol
+DEFINES file:src/app/main.js -> JavaScript:src/app/main.js:function:start exact 1 file/symbol
+IMPORTS file:src/app/ctl.js -> file:src/adapter.js import_resolved 0.95 module/file
+IMPORTS file:src/app/main.js -> external:import:@/adapter.js name_only 0.8 external/external
+records sha256 b80e71e8be48e406e2fc34946b4ec69ab6a31864f76b743dc0912bd71a6ec6ce

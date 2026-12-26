@@ -1,0 +1,22 @@
+fixture-archive v1
+file "src/lib/types/type-helpers.ts" 47
+export function helper(): number { return 1; }
+
+file "src/routes/one.ts" 70
+import { tfn } from "@one/t";
+export function one() { return tfn(); }
+
+file "src/routes/page.ts" 90
+import { helper } from "$types/type-helpers";
+export function page() { return helper(); }
+
+file "src/routes/two.ts" 70
+import { tfn } from "@two/t";
+export function two() { return tfn(); }
+
+file "src/two/t.ts" 36
+export function tfn() { return 2; }
+
+file "tsconfig.json" 135
+{"compilerOptions":{"baseUrl":".","paths":{"$types/*":["src/lib/types/*"],"@two/*":["missing/*","src/two/*"],"@one/*":["src/two/*"]}}}
+

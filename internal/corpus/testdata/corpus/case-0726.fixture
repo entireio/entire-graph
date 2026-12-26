@@ -1,0 +1,28 @@
+fixture-archive v1
+file "include/Widget.h" 96
+#import <Foundation/Foundation.h>
+@interface Widget : NSObject
+- (void)render;
+- (void)go;
+@end
+
+file "src/User.m" 66
+#import "Widget.h"
+void drive(Widget *w) { [w render]; [w bar]; }
+
+file "src/Widget+Cat.m" 126
+#import "Widget.h"
+@interface Widget (Cat)
+- (void)bar;
+@end
+@implementation Widget (Cat)
+- (void)bar { [self render]; }
+@end
+
+file "src/Widget.m" 95
+#import "Widget.h"
+@implementation Widget
+- (void)render {}
+- (void)go { [self render]; }
+@end
+

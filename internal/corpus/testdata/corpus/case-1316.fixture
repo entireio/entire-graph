@@ -1,0 +1,5 @@
+fixture-archive v1
+file "o.py" 33
+def outside_func():
+    return 1
+

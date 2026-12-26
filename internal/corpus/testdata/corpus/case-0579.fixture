@@ -1,0 +1,25 @@
+fixture-archive v1
+file "app.py" 24
+def app():
+    return 1
+
+file "gen/top.py" 27
+def topgen():
+    return 1
+
+file "sub/.gitignore" 16
+gen/
+!keepme.py
+
+file "sub/gen/g.py" 22
+def g():
+    return 1
+
+file "sub/keep.py" 25
+def keep():
+    return 1
+
+file "sub/new.py" 25
+def newf():
+    return 1
+

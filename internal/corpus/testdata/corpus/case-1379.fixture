@@ -1,0 +1,31 @@
+fixture-archive v1
+file "bot.js" 161
+class Bot {
+  greet(m) { return m; }
+  bye(m) { return m; }
+  run(kind, m) { return this[kind](m); }
+}
+function lonely() { return 1; }
+module.exports = { Bot };
+
+file "dyn.py" 234
+import lib
+
+class Bot:
+    def _greet(self, m):
+        return m
+    def _bye(self, m):
+        return m
+    def run(self, kind, m):
+        return getattr(self, "_" + kind)(m)
+
+def dispatch(name, x):
+    return getattr(lib, name)(x)
+
+file "lib.py" 60
+def _hidden(x):
+    return x
+
+def only_dyn(x):
+    return x
+

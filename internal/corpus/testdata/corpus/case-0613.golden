@@ -1,0 +1,25 @@
+stats files=7 parsed=7 symbols=6 relations=8 partial_failures=0 completeness=ok
+languages C#=semantic JSON=inventory-only Python=semantic
+file "App/.venv/lib/v.py" Python
+file "App/Program.cs" C#
+file "App/bin/Debug/App.deps.json" JSON
+file "App/bin/Debug/Copy.cs" C#
+file "App/build/Out.cs" C#
+file "App/obj/Debug/GlobalUsings.g.cs" C#
+file "App/obj/project.assets.json" JSON
+external external:import:System import "System"
+symbol Python:App/.venv/lib/v.py:function:venvf 1-2 "def venvf()"
+symbol C#:App/Program.cs:class:Program 1-1 "public class Program"
+symbol C#:App/Program.cs:method:Program.Main 1-1 "public static void Main()" qualified "Program.Main" in C#:App/Program.cs:class:Program
+symbol C#:App/bin/Debug/Copy.cs:class:BinCopy 1-1 "public class BinCopy"
+symbol C#:App/build/Out.cs:class:BuildOut 1-1 "public class BuildOut"
+symbol C#:App/obj/Debug/GlobalUsings.g.cs:class:GenInfo 2-2 "public class GenInfo"
+CONTAINS C#:App/Program.cs:class:Program -> C#:App/Program.cs:method:Program.Main exact 1 file/symbol
+DEFINES file:App/.venv/lib/v.py -> Python:App/.venv/lib/v.py:function:venvf exact 1 file/symbol
+DEFINES file:App/Program.cs -> C#:App/Program.cs:class:Program exact 1 file/symbol
+DEFINES file:App/Program.cs -> C#:App/Program.cs:method:Program.Main exact 1 file/symbol
+DEFINES file:App/bin/Debug/Copy.cs -> C#:App/bin/Debug/Copy.cs:class:BinCopy exact 1 file/symbol
+DEFINES file:App/build/Out.cs -> C#:App/build/Out.cs:class:BuildOut exact 1 file/symbol
+DEFINES file:App/obj/Debug/GlobalUsings.g.cs -> C#:App/obj/Debug/GlobalUsings.g.cs:class:GenInfo exact 1 file/symbol
+IMPORTS file:App/obj/Debug/GlobalUsings.g.cs -> external:import:System name_only 0.8 external/external
+records sha256 bd4db0a57abb050237c6e230976143e52b91550cecb27cea96ec0ce3b2984a27

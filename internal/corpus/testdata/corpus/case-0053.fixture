@@ -1,0 +1,56 @@
+fixture-archive v1
+file "J.java" 258
+package demo;
+interface JProc { void go(); }
+class JBase { }
+class JResult<T> { }
+class JClient { }
+@interface JMark { }
+class JImpl extends JBase implements JProc {
+  public void go() { }
+  @JMark
+  public JResult<JImpl> build(JClient c) { return null; }
+}
+
+file "S.cs" 354
+using System;
+namespace Demo {
+  public interface ICsProc { void Go(); }
+  public class CsBase { }
+  public class CsResult<T> { }
+  public class CsClient { }
+  public class CsMarkAttribute : Attribute { }
+  public class CsProc : CsBase, ICsProc {
+    public void Go() { }
+    [CsMark]
+    public CsResult<CsProc> Build(CsClient c) { return null; }
+  }
+}
+
+file "m.py" 193
+from typing import Optional
+
+
+class PyPayload:
+    pass
+
+
+class PyResult:
+    pass
+
+
+def py_run(p: PyPayload, items: list[PyPayload], o: Optional[PyPayload]) -> PyResult:
+    return PyResult()
+
+file "t.ts" 391
+export interface TsShape { area(): number; }
+export abstract class TsBase { abstract id(): string; }
+export class TsPayload {}
+export class TsBox<T> { v!: T; }
+export class TsImpl extends TsBase implements TsShape {
+  field: TsPayload = new TsPayload();
+  id(): string { return "x"; }
+  area(): number { return 1; }
+  run(p: TsPayload, q: TsBox<TsPayload>): TsBox<TsPayload> { return q; }
+}
+

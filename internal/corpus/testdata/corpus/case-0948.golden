@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:OrderPlaced 2-2 "class OrderPlaced"
+symbol PHP:a.php:class:SendReceipt 3-3 "class SendReceipt"
+symbol PHP:a.php:method:SendReceipt.handle 3-3 "public function handle()" qualified "SendReceipt.handle" in PHP:a.php:class:SendReceipt
+symbol PHP:a.php:class:EventServiceProvider 4-4 "class EventServiceProvider"
+CONTAINS PHP:a.php:class:SendReceipt -> PHP:a.php:method:SendReceipt.handle exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:EventServiceProvider exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:OrderPlaced exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:SendReceipt exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:SendReceipt.handle exact 1 file/symbol
+USES_TYPE PHP:a.php:class:EventServiceProvider -> PHP:a.php:class:OrderPlaced import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:class:EventServiceProvider -> PHP:a.php:class:SendReceipt import_resolved 0.85 module/symbol
+records sha256 0b14b7fcc10c10c6e884355cb357a04bc7ef2dcb01e4eb9ff0f8315287006117

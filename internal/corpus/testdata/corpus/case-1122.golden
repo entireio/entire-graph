@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:foo 1-5 "CREATE TABLE foo ( id INT PRIMARY KEY, created_at TIMESTAMP NOT NULL DEFAULT current_timestamp(), updated_at TIMESTAMP NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp() )"
+symbol SQL:s.sql:table:after_table 6-6 "CREATE TABLE after_table (id INT PRIMARY KEY, foo_id INT REFERENCES foo(id))"
+DEFINES file:s.sql -> SQL:s.sql:table:after_table exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:foo exact 1 file/symbol
+USES_TYPE SQL:s.sql:table:after_table -> SQL:s.sql:table:foo name_only 0.8 file/symbol
+records sha256 1b493a7c4872931486a0c80b7f9e29d0d3bc418940f8745b63dbd241fb62d956

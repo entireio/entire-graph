@@ -1,0 +1,43 @@
+stats files=5 parsed=5 symbols=11 relations=24 partial_failures=0 completeness=ok
+languages Python=semantic
+file "apps/__init__.py" Python
+file "apps/other.py" Python
+file "apps/svc.py" Python
+file "apps/user.py" Python
+file "apps/user2.py" Python
+symbol Python:apps/other.py:class:OtherService 1-8 "class OtherService"
+symbol Python:apps/other.py:method:OtherService.stat 2-4 "def stat(y)" qualified "OtherService.stat" in Python:apps/other.py:class:OtherService
+symbol Python:apps/other.py:method:OtherService.variables_manquantes 6-8 "def variables_manquantes(cls, x)" qualified "OtherService.variables_manquantes" in Python:apps/other.py:class:OtherService
+symbol Python:apps/svc.py:class:SearchIndexService 1-12 "class SearchIndexService"
+symbol Python:apps/svc.py:method:SearchIndexService.variables_manquantes 2-4 "def variables_manquantes(cls, x)" qualified "SearchIndexService.variables_manquantes" in Python:apps/svc.py:class:SearchIndexService
+symbol Python:apps/svc.py:method:SearchIndexService.run 6-8 "def run(cls)" qualified "SearchIndexService.run" in Python:apps/svc.py:class:SearchIndexService
+symbol Python:apps/svc.py:method:SearchIndexService.stat 10-12 "def stat(y)" qualified "SearchIndexService.stat" in Python:apps/svc.py:class:SearchIndexService
+symbol Python:apps/user.py:function:external_one 4-5 "def external_one()"
+symbol Python:apps/user.py:function:external_two 8-9 "def external_two()"
+symbol Python:apps/user2.py:function:ext_three 5-6 "def ext_three()"
+symbol Python:apps/user2.py:function:ext_four 9-10 "def ext_four()"
+CALLS Python:apps/user.py:function:external_one -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes type_inferred 0.82 module/symbol
+CALLS Python:apps/user.py:function:external_two -> Python:apps/svc.py:method:SearchIndexService.stat type_inferred 0.82 module/symbol
+CALLS Python:apps/user2.py:function:ext_four -> Python:apps/svc.py:method:SearchIndexService.stat name_only 0.66 module/symbol
+CALLS Python:apps/user2.py:function:ext_three -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes name_only 0.66 module/symbol
+CONTAINS Python:apps/other.py:class:OtherService -> Python:apps/other.py:method:OtherService.stat exact 1 file/symbol
+CONTAINS Python:apps/other.py:class:OtherService -> Python:apps/other.py:method:OtherService.variables_manquantes exact 1 file/symbol
+CONTAINS Python:apps/svc.py:class:SearchIndexService -> Python:apps/svc.py:method:SearchIndexService.run exact 1 file/symbol
+CONTAINS Python:apps/svc.py:class:SearchIndexService -> Python:apps/svc.py:method:SearchIndexService.stat exact 1 file/symbol
+CONTAINS Python:apps/svc.py:class:SearchIndexService -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes exact 1 file/symbol
+DEFINES file:apps/other.py -> Python:apps/other.py:class:OtherService exact 1 file/symbol
+DEFINES file:apps/other.py -> Python:apps/other.py:method:OtherService.stat exact 1 file/symbol
+DEFINES file:apps/other.py -> Python:apps/other.py:method:OtherService.variables_manquantes exact 1 file/symbol
+DEFINES file:apps/svc.py -> Python:apps/svc.py:class:SearchIndexService exact 1 file/symbol
+DEFINES file:apps/svc.py -> Python:apps/svc.py:method:SearchIndexService.run exact 1 file/symbol
+DEFINES file:apps/svc.py -> Python:apps/svc.py:method:SearchIndexService.stat exact 1 file/symbol
+DEFINES file:apps/svc.py -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes exact 1 file/symbol
+DEFINES file:apps/user.py -> Python:apps/user.py:function:external_one exact 1 file/symbol
+DEFINES file:apps/user.py -> Python:apps/user.py:function:external_two exact 1 file/symbol
+DEFINES file:apps/user2.py -> Python:apps/user2.py:function:ext_four exact 1 file/symbol
+DEFINES file:apps/user2.py -> Python:apps/user2.py:function:ext_three exact 1 file/symbol
+IMPORTS file:apps/user.py -> file:apps/svc.py import_resolved 0.88 module/file
+IMPORTS file:apps/user2.py -> file:apps/__init__.py import_resolved 0.88 module/file
+IMPORTS file:apps/user2.py -> file:apps/svc.py import_resolved 0.88 module/file
+SIMILAR_TO Python:apps/other.py:method:OtherService.variables_manquantes -> Python:apps/svc.py:method:SearchIndexService.variables_manquantes pattern 0.84 workspace/symbol
+records sha256 05e7ef0195ee5080f3f5d05b5708ccaf3619597419857fa79a0e965355e0c327

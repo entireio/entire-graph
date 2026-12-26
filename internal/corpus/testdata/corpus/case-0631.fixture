@@ -1,0 +1,30 @@
+fixture-archive v1
+file "fmt/fmt.go" 36
+package fmt
+
+func Println(a int) {}
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "main.go" 128
+package main
+
+import (
+	"context"
+	"example.com/m/fmt"
+)
+
+func main() {
+	ctx := context.Background()
+	fmt.Println(1)
+	_ = ctx
+}
+
+file "other/context.go" 50
+package other
+
+func Background() int { return 1 }
+

@@ -1,0 +1,18 @@
+fixture-archive v1
+file "js/app.js" 34
+export function start(){return 1}
+
+file "js/both.js" 90
+export async function load(){ const m = await import('./app.js?v=1'); return m.start(); }
+
+file "js/ctl.js" 87
+export async function load2(){ const m = await import('./app.js'); return m.start(); }
+
+file "js/ctl2.js" 69
+import {start} from './app.js';
+export function s2(){return start()}
+
+file "js/stat.js" 72
+import {start} from './app.js?v=1';
+export function s(){return start()}
+

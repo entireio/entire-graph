@@ -1,0 +1,10 @@
+fixture-archive v1
+file "A.cs" 166
+public enum ProcessingType { ProcessOnly, CompleteIndexOnly = 3 }
+public class U {
+    public bool Is(ProcessingType t) { return t == ProcessingType.ProcessOnly; }
+}
+
+file "J.java" 24
+enum JType { ONE, TWO }
+

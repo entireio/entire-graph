@@ -1,0 +1,49 @@
+stats files=6 parsed=6 symbols=13 relations=26 partial_failures=0 completeness=ok
+languages Python=semantic
+file "main.py" Python
+file "other.py" Python
+file "pkg/__init__.py" Python
+file "pkg/rel.py" Python
+file "pkg/sub.py" Python
+file "util.py" Python
+external external:import:util.acquire_lock import "util.acquire_lock"
+symbol Python:main.py:function:control 6-7 "def control()"
+symbol Python:main.py:function:a 9-10 "def a()"
+symbol Python:main.py:function:b 12-13 "def b()"
+symbol Python:main.py:function:c 15-16 "def c()"
+symbol Python:main.py:function:d 18-19 "def d()"
+symbol Python:other.py:function:f 1-2 "def f()"
+symbol Python:other.py:function:resolve_plan 3-4 "def resolve_plan()"
+symbol Python:pkg/rel.py:function:rel_caller 3-4 "def rel_caller()"
+symbol Python:pkg/sub.py:function:f 1-2 "def f()"
+symbol Python:util.py:function:resolve_plan 1-2 "def resolve_plan()"
+symbol Python:util.py:function:acquire_lock 4-5 "def acquire_lock()"
+symbol Python:util.py:class:Maker 7-9 "class Maker"
+symbol Python:util.py:method:Maker.go 8-9 "def go(self)" qualified "Maker.go" in Python:util.py:class:Maker
+CALLS Python:main.py:function:a -> Python:util.py:function:resolve_plan import_resolved 0.84 module/symbol
+CALLS Python:main.py:function:b -> Python:util.py:function:acquire_lock import_resolved 0.84 module/symbol
+CALLS Python:main.py:function:c -> Python:pkg/sub.py:function:f import_resolved 0.86 module/symbol
+CALLS Python:main.py:function:control -> Python:util.py:function:acquire_lock import_resolved 0.86 module/symbol
+CALLS Python:main.py:function:d -> Python:util.py:class:Maker import_resolved 0.84 module/symbol
+CALLS Python:pkg/rel.py:function:rel_caller -> Python:pkg/sub.py:function:f import_resolved 0.84 module/symbol
+CONTAINS Python:util.py:class:Maker -> Python:util.py:method:Maker.go exact 1 file/symbol
+DATA_FLOWS Python:util.py:function:acquire_lock -> Python:main.py:function:control import_resolved 0.75 module/symbol
+DEFINES file:main.py -> Python:main.py:function:a exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:b exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:c exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:control exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:d exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:function:f exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:function:resolve_plan exact 1 file/symbol
+DEFINES file:pkg/rel.py -> Python:pkg/rel.py:function:rel_caller exact 1 file/symbol
+DEFINES file:pkg/sub.py -> Python:pkg/sub.py:function:f exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:class:Maker exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:function:acquire_lock exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:function:resolve_plan exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:method:Maker.go exact 1 file/symbol
+IMPORTS file:main.py -> external:import:util.acquire_lock name_only 0.8 external/external
+IMPORTS file:main.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:main.py -> file:pkg/sub.py import_resolved 0.88 module/file
+IMPORTS file:main.py -> file:util.py import_resolved 0.88 module/file
+IMPORTS file:pkg/rel.py -> file:pkg/sub.py import_resolved 0.95 module/file
+records sha256 cf662c2c36fc63a419877330f6f4f11f9daa78e46f535a22eb9972b14703a5e5

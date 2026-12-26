@@ -1,0 +1,12 @@
+fixture-archive v1
+file "src/lib.rs" 210
+pub struct Logger {}
+pub struct Dim {}
+pub struct Config {}
+pub enum Event {
+    Click(Logger),
+    Resize { size: Dim },
+}
+pub struct TupleWrap(Logger, Config);
+pub struct NamedWrap { lg: Logger, cf: Config }
+

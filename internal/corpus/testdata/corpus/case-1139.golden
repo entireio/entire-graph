@@ -1,0 +1,44 @@
+stats files=4 parsed=4 symbols=9 relations=25 partial_failures=0 completeness=ok
+languages Python=semantic
+file "other.py" Python
+file "report.py" Python
+file "tests/test_other.py" Python
+file "tests/test_report.py" Python
+external external:import:other.parse import "other.parse"
+external external:import:report.SelectionReport import "report.SelectionReport"
+external external:import:report.parse import "report.parse"
+symbol Python:other.py:function:parse 1-2 "def parse(s)"
+symbol Python:report.py:class:SelectionReport 1-6 "class SelectionReport"
+symbol Python:report.py:method:SelectionReport.render 2-3 "def render(self)" qualified "SelectionReport.render" in Python:report.py:class:SelectionReport
+symbol Python:report.py:method:SelectionReport.total 5-6 "def total(self)" qualified "SelectionReport.total" in Python:report.py:class:SelectionReport
+symbol Python:report.py:function:parse 8-9 "def parse(s)"
+symbol Python:tests/test_other.py:function:test_other_parse 3-4 "def test_other_parse()"
+symbol Python:tests/test_report.py:function:test_render 3-5 "def test_render()"
+symbol Python:tests/test_report.py:function:test_total 7-8 "def test_total()"
+symbol Python:tests/test_report.py:function:test_parse 10-11 "def test_parse()"
+CALLS Python:tests/test_other.py:function:test_other_parse -> Python:other.py:function:parse import_resolved 0.86 module/symbol
+CALLS Python:tests/test_report.py:function:test_parse -> Python:report.py:function:parse import_resolved 0.86 module/symbol
+CALLS Python:tests/test_report.py:function:test_render -> Python:report.py:method:SelectionReport.render type_inferred 0.85 module/symbol
+CALLS Python:tests/test_report.py:function:test_total -> Python:report.py:method:SelectionReport.total type_inferred 0.8 module/symbol
+CONSTRUCTS Python:tests/test_report.py:function:test_render -> Python:report.py:class:SelectionReport import_resolved 0.86 module/symbol
+CONSTRUCTS Python:tests/test_report.py:function:test_total -> Python:report.py:class:SelectionReport import_resolved 0.86 module/symbol
+CONTAINS Python:report.py:class:SelectionReport -> Python:report.py:method:SelectionReport.render exact 1 file/symbol
+CONTAINS Python:report.py:class:SelectionReport -> Python:report.py:method:SelectionReport.total exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:function:parse exact 1 file/symbol
+DEFINES file:report.py -> Python:report.py:class:SelectionReport exact 1 file/symbol
+DEFINES file:report.py -> Python:report.py:function:parse exact 1 file/symbol
+DEFINES file:report.py -> Python:report.py:method:SelectionReport.render exact 1 file/symbol
+DEFINES file:report.py -> Python:report.py:method:SelectionReport.total exact 1 file/symbol
+DEFINES file:tests/test_other.py -> Python:tests/test_other.py:function:test_other_parse exact 1 file/symbol
+DEFINES file:tests/test_report.py -> Python:tests/test_report.py:function:test_parse exact 1 file/symbol
+DEFINES file:tests/test_report.py -> Python:tests/test_report.py:function:test_render exact 1 file/symbol
+DEFINES file:tests/test_report.py -> Python:tests/test_report.py:function:test_total exact 1 file/symbol
+IMPORTS file:tests/test_other.py -> external:import:other.parse name_only 0.8 external/external
+IMPORTS file:tests/test_other.py -> file:other.py import_resolved 0.88 module/file
+IMPORTS file:tests/test_report.py -> external:import:report.SelectionReport name_only 0.8 external/external
+IMPORTS file:tests/test_report.py -> external:import:report.parse name_only 0.8 external/external
+IMPORTS file:tests/test_report.py -> file:report.py import_resolved 0.88 module/file
+TESTS Python:tests/test_report.py:function:test_parse -> Python:report.py:function:parse import_resolved 0.8 module/symbol
+TESTS Python:tests/test_report.py:function:test_render -> Python:report.py:method:SelectionReport.render name_only 0.8 module/symbol
+TESTS Python:tests/test_report.py:function:test_total -> Python:report.py:method:SelectionReport.total name_only 0.8 module/symbol
+records sha256 cdeb4cc95e272cf8562b6f477e6c40a54dc49200a925a357d11b07a0059d4246

@@ -1,0 +1,41 @@
+stats files=4 parsed=4 symbols=9 relations=20 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/billing.rs" Rust
+file "src/lib.rs" Rust
+file "src/model.rs" Rust
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:serde::Serialize import "serde::Serialize"
+external external:import:std::fs::File import "std::fs::File"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:src/billing.rs:function:make 4-4 "pub fn make() -> u32"
+symbol Rust:src/model.rs:struct:Invoice 1-1 "pub struct Invoice"
+symbol Rust:src/model.rs:field:Invoice.n 1-1 "n u32" qualified "Invoice.n" in Rust:src/model.rs:struct:Invoice
+symbol Rust:src/model.rs:method:Invoice.new 2-2 "pub fn new() -> Invoice" qualified "Invoice.new" in Rust:src/model.rs:struct:Invoice
+symbol Rust:src/model.rs:struct:Serialize 3-3 "pub struct Serialize"
+symbol Rust:src/model.rs:struct:File 4-4 "pub struct File"
+CALLS Rust:src/billing.rs:function:make -> Rust:src/model.rs:method:Invoice.new import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/model.rs:struct:Invoice -> Rust:src/model.rs:field:Invoice.n exact 1 file/symbol
+CONTAINS Rust:src/model.rs:struct:Invoice -> Rust:src/model.rs:method:Invoice.new exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/billing.rs -> Rust:src/billing.rs:function:make exact 1 file/symbol
+DEFINES file:src/model.rs -> Rust:src/model.rs:field:Invoice.n exact 1 file/symbol
+DEFINES file:src/model.rs -> Rust:src/model.rs:method:Invoice.new exact 1 file/symbol
+DEFINES file:src/model.rs -> Rust:src/model.rs:struct:File exact 1 file/symbol
+DEFINES file:src/model.rs -> Rust:src/model.rs:struct:Invoice exact 1 file/symbol
+DEFINES file:src/model.rs -> Rust:src/model.rs:struct:Serialize exact 1 file/symbol
+IMPORTS file:src/billing.rs -> external:import:serde::Serialize name_only 0.8 external/external
+IMPORTS file:src/billing.rs -> external:import:std::fs::File name_only 0.8 external/external
+IMPORTS file:src/billing.rs -> file:src/model.rs import_resolved 0.88 module/file
+RETURNS_TYPE Rust:src/model.rs:method:Invoice.new -> Rust:src/model.rs:struct:Invoice exact 0.85 file/symbol
+USES_TYPE Rust:src/model.rs:method:Invoice.new -> Rust:src/model.rs:struct:Invoice exact 0.85 file/symbol
+records sha256 eb18d10fdc4afb9e9a8e235ee396783e4a0624451b784993441b4395c97dba9d

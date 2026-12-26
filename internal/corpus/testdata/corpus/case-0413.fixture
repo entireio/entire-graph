@@ -1,0 +1,29 @@
+fixture-archive v1
+file "thing.cpp" 104
+#include "thing.h"
+bool Thing::IsOk() const { return true; }
+bool Other::IsOk() const { return false; }
+
+file "thing.h" 109
+#pragma once
+class Thing {
+public:
+    bool IsOk() const;
+};
+class Other {
+public:
+    bool IsOk() const;
+};
+
+file "use.cpp" 292
+#include "thing.h"
+class Holder {
+public:
+    Thing member;
+    bool viaField() { return member.IsOk(); }
+};
+bool viaLocal() { Thing t; return t.IsOk(); }
+bool viaRef(const Thing& T) { return T.IsOk(); }
+bool viaPtr(Thing* P) { return P->IsOk(); }
+bool viaValue(Thing V) { return V.IsOk(); }
+

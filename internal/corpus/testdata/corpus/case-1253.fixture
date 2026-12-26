@@ -1,0 +1,36 @@
+fixture-archive v1
+file "lib" 46
+#!/usr/bin/env bash
+helper_fn() {
+  echo hi
+}
+
+file "lib2.sh" 26
+bare_fn() {
+  echo bare
+}
+
+file "lib3.sh" 24
+ctl_fn() {
+  echo ctl
+}
+
+file "main.sh" 60
+#!/usr/bin/env bash
+source ./lib
+run_main() {
+  helper_fn
+}
+
+file "main2.sh" 39
+source lib2.sh
+run_two() {
+  bare_fn
+}
+
+file "main3.sh" 42
+source ./lib3.sh
+run_three() {
+  ctl_fn
+}
+

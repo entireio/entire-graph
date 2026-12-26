@@ -1,0 +1,7 @@
+fixture-archive v1
+file "t.ts" 184
+export class RepoA { save() {} }
+export class RepoB { find() {} }
+export class A { repo: RepoA; go() { this.repo.save(); } }
+export class B { repo: RepoB; go() { this.repo.find(); } }
+

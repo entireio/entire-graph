@@ -64,7 +64,7 @@ func TestEverySearchSnapshotWriterRefusesATruncatedSnapshot(t *testing.T) {
 				func(cacheEntry) (cacheDigest, error) {
 					t.Fatal("a truncated snapshot must be refused before anything is written")
 					return cacheDigest{}, nil
-				})
+				}, nil)
 			return err
 		}},
 		// The counts writer refuses on its own, so a caller that skips the refusal (the index hit's

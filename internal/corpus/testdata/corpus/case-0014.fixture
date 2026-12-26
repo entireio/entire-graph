@@ -1,0 +1,18 @@
+fixture-archive v1
+file "app1/Program.cs" 120
+namespace App1 {
+  public class Program {
+    public static void Main() { Helper(); }
+    static void Helper() {}
+  }
+}
+
+file "app2/Program.cs" 156
+namespace App2 {
+  public class Program {
+    public static void Main() { Helper(); Other(); }
+    static void Helper() {}
+    static void Other() {}
+  }
+}
+

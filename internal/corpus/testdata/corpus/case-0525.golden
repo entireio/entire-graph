@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages C#=semantic Java=semantic
+file "A.cs" C#
+file "J.java" Java
+symbol C#:A.cs:enum:ProcessingType 1-1 "public enum ProcessingType"
+symbol C#:A.cs:field:ProcessingType.CompleteIndexOnly 1-1 "CompleteIndexOnly" qualified "ProcessingType.CompleteIndexOnly" in C#:A.cs:enum:ProcessingType
+symbol C#:A.cs:field:ProcessingType.ProcessOnly 1-1 "ProcessOnly" qualified "ProcessingType.ProcessOnly" in C#:A.cs:enum:ProcessingType
+symbol C#:A.cs:class:U 2-4 "public class U"
+symbol C#:A.cs:method:U.Is 3-3 "public bool Is(ProcessingType t)" qualified "U.Is" in C#:A.cs:class:U
+symbol Java:J.java:enum:JType 1-1 "enum JType"
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Is exact 1 file/symbol
+CONTAINS C#:A.cs:enum:ProcessingType -> C#:A.cs:field:ProcessingType.CompleteIndexOnly exact 1 file/symbol
+CONTAINS C#:A.cs:enum:ProcessingType -> C#:A.cs:field:ProcessingType.ProcessOnly exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:enum:ProcessingType exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:ProcessingType.CompleteIndexOnly exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:ProcessingType.ProcessOnly exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Is exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:enum:JType exact 1 file/symbol
+PARAM_TYPE C#:A.cs:method:U.Is -> C#:A.cs:enum:ProcessingType exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:U.Is -> C#:A.cs:enum:ProcessingType exact 0.85 file/symbol
+records sha256 0a8486bf1f69985889023b59f9384de7a8d6f60d6a63d884f9775b13a5a48926

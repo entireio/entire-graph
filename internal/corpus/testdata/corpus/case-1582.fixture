@@ -1,0 +1,15 @@
+fixture-archive v1
+file "parent/dep/lib.py" 27
+def helper():
+    return 1
+
+file "parent/main.py" 59
+from dep.lib import helper
+
+def top():
+    return helper()
+
+file "parent/plain/p.py" 28
+def plainfn():
+    return 1
+

@@ -1,0 +1,12 @@
+fixture-archive v1
+file ".graphignore" 5
+gen/
+
+file "sub/gen/g.py" 22
+def g():
+    return 1
+
+file "sub/src/s.py" 22
+def s():
+    return 1
+

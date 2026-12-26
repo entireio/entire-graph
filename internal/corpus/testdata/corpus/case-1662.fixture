@@ -1,0 +1,36 @@
+fixture-archive v1
+file "src/base.ts" 112
+export class Base<T, U> { run(): void {} }
+export class Plain {}
+export interface C {}
+export interface D<E> {}
+
+file "src/index.ts" 63
+export { RegExpRouter } from "./router"
+export * from "./base"
+
+file "src/named.ts" 48
+export { Base as Renamed, Plain } from "./base"
+
+file "src/ns.ts" 62
+export namespace ns { export class NsBase { go(): void {} } }
+
+file "src/router.ts" 144
+export interface Router<T> { add(p: string, h: T): void }
+export class RegExpRouter<T> implements Router<T> {
+  add(p: string, h: T): void {}
+}
+
+file "src/use.ts" 527
+import { RegExpRouter, Base, Plain, C, D } from "./index"
+import { Renamed } from "./named"
+import { ns } from "./ns"
+import * as b from "./base"
+export class LinearRouter<T> implements Router2<T> {}
+export class A<T> extends Base<T, string> {}
+export class A2 extends Plain implements C, D<number> {}
+export class A3 extends ns.NsBase {}
+export class A4 extends b.Base<number, string> {}
+export class A5 extends Renamed<number, string> {}
+export function mk() { const r = new RegExpRouter<number>(); r.add("x", 1); return r }
+

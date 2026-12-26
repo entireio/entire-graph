@@ -323,6 +323,14 @@ impl GraphIgnore {
     }
 
     pub(super) fn keep(&self, path: &str) -> bool {
+        // Git never looks inside an excluded directory, so no rule re-includes
+        // a path below one: decide each ancestor directory on the rules naming
+        // it first, as scopedRule in ignore.go does.
+        for (i, _) in path.match_indices('/') {
+            if self.decide_self(&path[..i]) == Some(false) {
+                return false;
+            }
+        }
         let mut parent = path;
         while let Some((dir, _)) = parent.rsplit_once('/') {
             if let Some(keep) = self.decide(dir, &path[dir.len() + 1..]) {
@@ -331,6 +339,32 @@ impl GraphIgnore {
             parent = dir;
         }
         self.decide("", path).unwrap_or(true)
+    }
+
+    /// The verdict on directory `dir` from the deepest policy whose rules name
+    /// it, ignoring rules that only name one of its ancestors.
+    fn decide_self(&self, dir: &str) -> Option<bool> {
+        let mut parent = dir;
+        loop {
+            let (scope, rel) = match parent.rsplit_once('/') {
+                Some((scope, _)) => (scope, &dir[scope.len() + 1..]),
+                None => ("", dir),
+            };
+            let verdict = self.scopes.get(scope).and_then(|rules| {
+                rules.iter().rev().find_map(|rule| {
+                    let name = if rule.basename {
+                        rel.rsplit('/').next().unwrap_or(rel)
+                    } else {
+                        rel
+                    };
+                    rule.pattern.is_match(name).then_some(!rule.exclude)
+                })
+            });
+            if verdict.is_some() || scope.is_empty() {
+                return verdict;
+            }
+            parent = scope;
+        }
     }
 
     fn decide(&self, dir: &str, path: &str) -> Option<bool> {
@@ -359,12 +393,15 @@ impl GraphIgnore {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn graph_rules_use_one_bom_and_prefer_file_matches() {
-        let rules=super::GraphIgnore::parse("\u{feff}zzcustom/\n!generated/kept.js\ngenerated/\n**/trace?.go\n/app.generated.js\n\\#tag.js\n# comment\n").unwrap();
+    fn graph_rules_use_one_bom_and_follow_git_negation() {
+        let rules=super::GraphIgnore::parse("\u{feff}zzcustom/\n!generated/kept.js\ngenerated/\n**/trace?.go\n/app.generated.js\n\\#tag.js\n# comment\nopen/*\n!open/kept.js\n").unwrap();
         for path in [
             "zzcustom/lib.js",
             "src/generated/kept.js",
+            // Git cannot re-include a file below an excluded directory.
+            "generated/kept.js",
             "generated/drop.js",
+            "open/drop.js",
             "src/trace1.go",
             "trace2.go",
             "app.generated.js",
@@ -374,7 +411,7 @@ mod tests {
         }
         for path in [
             "zzcustom",
-            "generated/kept.js",
+            "open/kept.js",
             "src/trace13.go",
             "src/app.generated.js",
             "control.js",

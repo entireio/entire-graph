@@ -1,0 +1,26 @@
+stats files=1 parsed=1 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+symbol C#:a.cs:class:ApiTestingWebApplication 2-2 "public class ApiTestingWebApplication"
+symbol C#:a.cs:class:Other 3-3 "public class Other"
+symbol C#:a.cs:interface:IClassFixture 4-4 "public interface IClassFixture<T>"
+symbol C#:a.cs:class:MyTests 5-9 "public class MyTests : IClassFixture<ApiTestingWebApplication>"
+symbol C#:a.cs:field:MyTests.apps 6-6 "apps List<ApiTestingWebApplication>" qualified "MyTests.apps" in C#:a.cs:class:MyTests
+symbol C#:a.cs:field:MyTests.plain 7-7 "plain Other" qualified "MyTests.plain" in C#:a.cs:class:MyTests
+symbol C#:a.cs:method:MyTests.M 8-8 "public void M(Other o)" qualified "MyTests.M" in C#:a.cs:class:MyTests
+CONTAINS C#:a.cs:class:MyTests -> C#:a.cs:field:MyTests.apps exact 1 file/symbol
+CONTAINS C#:a.cs:class:MyTests -> C#:a.cs:field:MyTests.plain exact 1 file/symbol
+CONTAINS C#:a.cs:class:MyTests -> C#:a.cs:method:MyTests.M exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:ApiTestingWebApplication exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:MyTests exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Other exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:MyTests.apps exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:MyTests.plain exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:interface:IClassFixture exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:MyTests.M exact 1 file/symbol
+IMPLEMENTS C#:a.cs:class:MyTests -> C#:a.cs:interface:IClassFixture exact 0.7 file/symbol
+PARAM_TYPE C#:a.cs:method:MyTests.M -> C#:a.cs:class:Other import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:MyTests -> C#:a.cs:class:ApiTestingWebApplication import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:MyTests -> C#:a.cs:class:Other import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:MyTests.M -> C#:a.cs:class:Other import_resolved 0.85 module/symbol
+records sha256 0b00252ba2be89461fbb397b04e257cf41a2155869a1b654f8df1275506bb30e

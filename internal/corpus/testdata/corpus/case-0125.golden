@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "we|ird_name_x.py" Python
+symbol Python:pkg/__init__.py:function:a 1-2 "def a()"
+symbol Python:pkg/__init__.py:function:b 3-4 "def b()"
+symbol Python:we|ird_name_x.py:function:c 1-2 "def c()"
+CALLS Python:pkg/__init__.py:function:b -> Python:pkg/__init__.py:function:a exact 0.92 file/symbol
+DATA_FLOWS Python:pkg/__init__.py:function:a -> Python:pkg/__init__.py:function:b exact 0.75 file/symbol
+DEFINES file:pkg/__init__.py -> Python:pkg/__init__.py:function:a exact 1 file/symbol
+DEFINES file:pkg/__init__.py -> Python:pkg/__init__.py:function:b exact 1 file/symbol
+DEFINES file:we|ird_name_x.py -> Python:we|ird_name_x.py:function:c exact 1 file/symbol
+records sha256 dc782b3b5ff8ec39a95c88effa4e65b762e37377a4593f015b819c5e1e48a1fb

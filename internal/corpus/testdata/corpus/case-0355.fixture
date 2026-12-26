@@ -1,0 +1,56 @@
+fixture-archive v1
+file "sample.dart" 797
+import 'dart:async';
+
+typedef IntMapper = int Function(int);
+
+enum Status { active, inactive }
+
+abstract class Animal {
+  String get name;
+  void speak();
+}
+
+mixin Walker {
+  void walk() {}
+}
+
+class Dog extends Animal with Walker implements Comparable<Dog> {
+  final String _name;
+  Dog(this._name);
+  factory Dog.named(String n) => Dog(n);
+
+  @override
+  String get name => _name;
+
+  @override
+  void speak() {
+    walk();
+  }
+
+  @override
+  int compareTo(Dog other) => 0;
+
+  Future<void> fetch({
+    required String id,
+    int retries = 3,
+  }) async {
+    await Future.delayed(Duration.zero);
+    speak();
+  }
+}
+
+extension DogExt on Dog {
+  void bark() => speak();
+}
+
+extension type Id(int value) {
+  int doubled() => value * 2;
+}
+
+const fixture = '''
+class Phantom {
+  void ghost() {}
+}
+''';
+

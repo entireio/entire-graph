@@ -1,0 +1,16 @@
+fixture-archive v1
+file ".graphignore" 10
+test_*.py
+
+file "app.py" 24
+def app():
+    return 1
+
+file "test_helpers/util.py" 25
+def util():
+    return 1
+
+file "test_x.py" 23
+def tx():
+    return 1
+

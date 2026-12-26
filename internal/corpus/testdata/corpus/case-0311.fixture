@@ -1,0 +1,29 @@
+fixture-archive v1
+file "config/keymaps.lua" 54
+local M = {}
+function M.setup() return 1 end
+return M
+
+file "config/lazy.lua" 53
+local M = {}
+function M.boot() return 1 end
+return M
+
+file "config/options.lua" 54
+local M = {}
+function M.apply() return 1 end
+return M
+
+file "lazy.lua" 53
+local M = {}
+function M.boot() return 1 end
+return M
+
+file "main.lua" 139
+local lazy = require("lazy")
+local opts = require("config.options")
+local k = require("config/keymaps")
+lazy.boot()
+opts.apply()
+k.setup()
+

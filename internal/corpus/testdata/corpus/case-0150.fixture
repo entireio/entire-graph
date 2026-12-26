@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.cpp" 158
+#define AFFINE_KERNEL(NAME, TYPE) \
+    void NAME##_##TYPE() {}
+
+AFFINE_KERNEL(foo, float);
+
+void plain() {}
+
+void caller() {
+    plain();
+    foo_float();
+}
+

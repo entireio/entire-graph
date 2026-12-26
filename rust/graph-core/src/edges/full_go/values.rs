@@ -24,29 +24,35 @@ impl<'a> Index<'a> {
             }
         }))
     }
-    pub(in crate::edges) fn values(&self, f: &File, src: &str, emit: &mut dyn FnMut(Relation)) {
+    pub(in crate::edges) fn values(
+        &self,
+        f: &File,
+        src: &str,
+        emit: &mut dyn FnMut(Relation),
+        sites: Option<&scip::Sites<'_>>,
+    ) {
         let owners: HashMap<_, _> = f
             .symbols
             .iter()
             .filter(|s| matches!(s.kind.as_str(), "function" | "method"))
             .map(|s| (s.source_start_byte, &s.id))
             .collect();
-        crate::syntax::go_values::scan(src, |site| {
-            let (from, to) = if let Some(receiver) = site.receiver {
+        let mut resolve = |site: &crate::syntax::go_values::Site, end: Option<usize>| {
+            let (from, to) = if let Some(receiver) = &site.receiver {
                 let Some(&id) = owners.get(&receiver.offset) else {
                     return;
                 };
                 let Some(mut owner) = self
-                    .value_target(&f.path, &f.path, receiver.typ)
+                    .value_target(&f.path, &f.path, &receiver.typ)
                     .filter(|s| is_type(s))
                 else {
                     return;
                 };
-                if let Some(field) = receiver.field {
+                if let Some(field) = &receiver.field {
                     let Some(member) = self
                         .fields
                         .get(owner.id.as_str())
-                        .and_then(|m| m.get(field))
+                        .and_then(|m| m.get(field.as_str()))
                     else {
                         return;
                     };
@@ -62,7 +68,7 @@ impl<'a> Index<'a> {
                     owner = target;
                 }
                 let Some(to) = unique(
-                    self.named(receiver.method)
+                    self.named(&receiver.method)
                         .iter()
                         .copied()
                         .filter(|s| s.kind == "method" && s.container_id == owner.id),
@@ -71,7 +77,7 @@ impl<'a> Index<'a> {
                 };
                 (id, to)
             } else {
-                let Some(to) = self.value_target(&f.path, &f.path, site.text) else {
+                let Some(to) = self.value_target(&f.path, &f.path, &site.text) else {
                     return;
                 };
                 (&f.id, to)
@@ -94,7 +100,7 @@ impl<'a> Index<'a> {
                 ),
             };
             let same = f.path == to.file_path;
-            emit(Relation {
+            let edge = Relation {
                 record_type: "relation",
                 from_id: from.clone(),
                 to_id: to.id.clone(),
@@ -112,11 +118,30 @@ impl<'a> Index<'a> {
                 .into(),
                 target_kind: "symbol".into(),
                 evidence: vec![Evidence::new(
-                    evidence, &f.path, site.start, site.end, site.text,
+                    evidence, &f.path, site.start, site.end, &site.text,
                 )],
                 provenance: "EXTRACTED".into(),
                 ..Default::default()
-            })
-        });
+            };
+            if let Some((sites, end)) = sites.zip(end) {
+                // The AST node ends at the member or initializer name,
+                // including when a comment separates the selector.
+                if site.text.ends_with(&to.name) {
+                    sites.token(&edge, &to.name, end - to.name.len());
+                } else {
+                    sites.omit(&edge, 1);
+                }
+            }
+            emit(edge);
+        };
+        // Cached facts own the text and line numbers, not byte offsets.
+        // Only the opt-in export needs a fresh walk to measure the node.
+        if let Some(facts) = f.facts.as_ref().filter(|_| sites.is_none()) {
+            let values =
+                crate::model::file_facts(&facts.values, || crate::syntax::go_values::collect(src));
+            values.iter().for_each(|site| resolve(site, None));
+        } else {
+            let _ = crate::syntax::go_values::scan(src, |site, end| resolve(&site, Some(end)));
+        }
     }
 }

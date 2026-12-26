@@ -1,0 +1,36 @@
+fixture-archive v1
+file "M.cs" 83
+namespace N1 {
+  public class OrderPlaced {
+    public long Id { get; set; }
+  }
+}
+
+file "N2.cs" 44
+namespace N2 {
+  public class Cache {
+  }
+}
+
+file "P.cs" 389
+using N1;
+namespace N3 {
+  public class Publisher {
+    public void Init(long id) {
+      var o = new OrderPlaced { Id = id };
+    }
+    public void Paren(long id) {
+      var o = new OrderPlaced();
+    }
+    public void Q() {
+      var c = new N2.Cache();
+    }
+    public void QCtl() {
+      var c = new Cache();
+    }
+    public void Target() {
+      OrderPlaced o = new();
+    }
+  }
+}
+

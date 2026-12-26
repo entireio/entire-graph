@@ -1,0 +1,30 @@
+stats files=4 parsed=4 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/catalog.ts" TypeScript
+file "src/other.ts" TypeScript
+file "src/shared.ts" TypeScript
+file "src/use.ts" TypeScript
+symbol TypeScript:src/catalog.ts:function:createCatalog 1-4 "function createCatalog()"
+symbol TypeScript:src/catalog.ts:function:lookup 2-2 "lookup = (id: string) =>" in TypeScript:src/catalog.ts:function:createCatalog
+symbol TypeScript:src/catalog.ts:variable:defaultCatalog 5-5 "defaultCatalog = createCatalog()"
+symbol TypeScript:src/other.ts:function:consume 1-4 "function consume(deps: { catalog: { keyOf: (r: string) => string } }, ref: string)"
+symbol TypeScript:src/shared.ts:function:computeKey 1-1 "function computeKey(ref: string)"
+symbol TypeScript:src/shared.ts:function:keyOf 2-2 "keyOf = (ref: string) =>"
+symbol TypeScript:src/use.ts:function:run 3-6 "function run(id: string)"
+symbol TypeScript:src/use.ts:function:withDefault 7-9 "function withDefault(id: string, c = defaultCatalog)"
+CALLS TypeScript:src/catalog.ts:variable:defaultCatalog -> TypeScript:src/catalog.ts:function:createCatalog exact 0.92 file/symbol
+CALLS TypeScript:src/shared.ts:function:keyOf -> TypeScript:src/shared.ts:function:computeKey exact 0.92 file/symbol
+CALLS TypeScript:src/use.ts:function:run -> TypeScript:src/catalog.ts:function:createCatalog import_resolved 0.86 module/symbol
+CONTAINS TypeScript:src/catalog.ts:function:createCatalog -> TypeScript:src/catalog.ts:function:lookup exact 1 file/symbol
+DATA_FLOWS TypeScript:src/shared.ts:function:keyOf -> TypeScript:src/shared.ts:function:computeKey exact 0.7 file/symbol
+DEFINES file:src/catalog.ts -> TypeScript:src/catalog.ts:function:createCatalog exact 1 file/symbol
+DEFINES file:src/catalog.ts -> TypeScript:src/catalog.ts:function:lookup exact 1 file/symbol
+DEFINES file:src/catalog.ts -> TypeScript:src/catalog.ts:variable:defaultCatalog exact 1 file/symbol
+DEFINES file:src/other.ts -> TypeScript:src/other.ts:function:consume exact 1 file/symbol
+DEFINES file:src/shared.ts -> TypeScript:src/shared.ts:function:computeKey exact 1 file/symbol
+DEFINES file:src/shared.ts -> TypeScript:src/shared.ts:function:keyOf exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:run exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:withDefault exact 1 file/symbol
+IMPORTS file:src/use.ts -> file:src/catalog.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:src/use.ts:function:withDefault -> TypeScript:src/catalog.ts:variable:defaultCatalog import_resolved 0.85 module/symbol
+records sha256 72a0e54a7f8626ddac664c1c3a1681489502d24383e63baf7e89d4f20e576381

@@ -1,0 +1,21 @@
+fixture-archive v1
+file "led.cpp" 59
+#include "led.h"
+void led_init() {
+}
+void led_toggle() {
+}
+
+file "led.h" 36
+void led_init();
+void led_toggle();
+
+file "sketch.ino" 84
+#include "led.h"
+void setup() {
+    led_init();
+}
+void loop() {
+    led_toggle();
+}
+

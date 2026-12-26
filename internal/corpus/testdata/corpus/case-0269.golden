@@ -1,0 +1,43 @@
+stats files=4 parsed=4 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/lib.rs" Rust
+file "src/manager.rs" Rust
+file "src/types.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/manager.rs:function:run 5-8 "pub fn run() -> i32"
+symbol Rust:src/types.rs:struct:Foo 1-1 "pub struct Foo"
+symbol Rust:src/types.rs:field:Foo.a 1-1 "a i32" qualified "Foo.a" in Rust:src/types.rs:struct:Foo
+symbol Rust:src/types.rs:method:Foo.build 3-3 "pub fn build() -> Foo" qualified "Foo.build" in Rust:src/types.rs:struct:Foo
+symbol Rust:src/types.rs:function:helper 5-5 "pub fn helper() -> i32"
+symbol Rust:src/types.rs:function:second 6-6 "pub fn second() -> i32"
+CALLS Rust:src/manager.rs:function:run -> Rust:src/types.rs:function:helper import_resolved 0.86 module/symbol
+CALLS Rust:src/manager.rs:function:run -> Rust:src/types.rs:function:second import_resolved 0.86 module/symbol
+CALLS Rust:src/manager.rs:function:run -> Rust:src/types.rs:method:Foo.build import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/types.rs:struct:Foo -> Rust:src/types.rs:field:Foo.a exact 1 file/symbol
+CONTAINS Rust:src/types.rs:struct:Foo -> Rust:src/types.rs:method:Foo.build exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/manager.rs -> Rust:src/manager.rs:function:run exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:field:Foo.a exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:function:helper exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:function:second exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:method:Foo.build exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:struct:Foo exact 1 file/symbol
+IMPORTS file:src/manager.rs -> file:src/types.rs import_resolved 0.88 module/file
+RETURNS_TYPE Rust:src/types.rs:method:Foo.build -> Rust:src/types.rs:struct:Foo exact 0.85 file/symbol
+USES_TYPE Rust:src/types.rs:method:Foo.build -> Rust:src/types.rs:struct:Foo exact 0.85 file/symbol
+records sha256 a202b2b6d833ff846be7f92ddb94ba23dccad43343b6d47608612d508b95e2e0

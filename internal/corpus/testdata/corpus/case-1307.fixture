@@ -1,0 +1,18 @@
+fixture-archive v1
+file "consumer.js" 119
+const { SourceCode } = require('./index');
+function create() { return new SourceCode(); }
+module.exports = { create };
+
+file "direct.js" 93
+const SourceCode = require('./source');
+function createDirect() { return new SourceCode(); }
+
+file "index.js" 73
+const SourceCode = require('./source');
+module.exports = { SourceCode };
+
+file "source.js" 76
+class SourceCode { constructor() {} run() {} }
+module.exports = SourceCode;
+

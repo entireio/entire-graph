@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "car.py" Python
+file "models.py" Python
+external external:import:models.Engine import "models.Engine"
+external external:import:models.Wheel import "models.Wheel"
+symbol Python:car.py:class:Car 3-6 "class Car"
+symbol Python:car.py:method:Car.go 4-6 "def go(self)" qualified "Car.go" in Python:car.py:class:Car
+symbol Python:car.py:class:Bike 8-11 "class Bike"
+symbol Python:car.py:method:Bike.go 9-11 "def go(self)" qualified "Bike.go" in Python:car.py:class:Bike
+symbol Python:car.py:class:Sled 13-15 "class Sled"
+symbol Python:car.py:method:Sled.go 14-15 "def go(self)" qualified "Sled.go" in Python:car.py:class:Sled
+symbol Python:models.py:class:Engine 1-2 "class Engine"
+symbol Python:models.py:method:Engine.start 2-2 "def start(self)" qualified "Engine.start" in Python:models.py:class:Engine
+symbol Python:models.py:class:Wheel 3-4 "class Wheel"
+symbol Python:models.py:method:Wheel.spin 4-4 "def spin(self)" qualified "Wheel.spin" in Python:models.py:class:Wheel
+CALLS Python:car.py:method:Bike.go -> Python:models.py:method:Wheel.spin type_inferred 0.85 module/symbol
+CALLS Python:car.py:method:Car.go -> Python:models.py:method:Engine.start type_inferred 0.85 module/symbol
+CONSTRUCTS Python:car.py:method:Bike.go -> Python:models.py:class:Wheel import_resolved 0.86 module/symbol
+CONSTRUCTS Python:car.py:method:Car.go -> Python:models.py:class:Engine import_resolved 0.86 module/symbol
+CONTAINS Python:car.py:class:Bike -> Python:car.py:method:Bike.go exact 1 file/symbol
+CONTAINS Python:car.py:class:Car -> Python:car.py:method:Car.go exact 1 file/symbol
+CONTAINS Python:car.py:class:Sled -> Python:car.py:method:Sled.go exact 1 file/symbol
+CONTAINS Python:models.py:class:Engine -> Python:models.py:method:Engine.start exact 1 file/symbol
+CONTAINS Python:models.py:class:Wheel -> Python:models.py:method:Wheel.spin exact 1 file/symbol
+DEFINES file:car.py -> Python:car.py:class:Bike exact 1 file/symbol
+DEFINES file:car.py -> Python:car.py:class:Car exact 1 file/symbol
+DEFINES file:car.py -> Python:car.py:class:Sled exact 1 file/symbol
+DEFINES file:car.py -> Python:car.py:method:Bike.go exact 1 file/symbol
+DEFINES file:car.py -> Python:car.py:method:Car.go exact 1 file/symbol
+DEFINES file:car.py -> Python:car.py:method:Sled.go exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Engine exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Wheel exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Engine.start exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:Wheel.spin exact 1 file/symbol
+IMPORTS file:car.py -> external:import:models.Engine name_only 0.8 external/external
+IMPORTS file:car.py -> external:import:models.Wheel name_only 0.8 external/external
+IMPORTS file:car.py -> file:models.py import_resolved 0.88 module/file
+records sha256 5248bbf746cc5d92502777351b23f9f821cc970f474f76e8eba22226b555637a

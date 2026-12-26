@@ -1,0 +1,26 @@
+stats files=1 parsed=1 symbols=8 relations=14 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Z.java" Java
+symbol Java:Z.java:class:Inner#sig:b817fbfcc5f44b92 1-1 "static class Inner"
+symbol Java:Z.java:method:Inner.a 1-1 "void a()" qualified "Inner.a" in Java:Z.java:class:Inner#sig:b817fbfcc5f44b92
+symbol Java:Z.java:class:Outer1 1-1 "class Outer1"
+symbol Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2 2-2 "static class Inner"
+symbol Java:Z.java:method:Inner.b 2-2 "void b()" qualified "Inner.b" in Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2
+symbol Java:Z.java:class:Outer2 2-2 "class Outer2"
+symbol Java:Z.java:class:Z 3-3 "class Z extends Outer2.Inner"
+symbol Java:Z.java:method:Z.go 3-3 "void go()" qualified "Z.go" in Java:Z.java:class:Z
+CALLS Java:Z.java:method:Z.go -> Java:Z.java:method:Inner.b exact 0.92 file/symbol
+CONTAINS Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2 -> Java:Z.java:method:Inner.b exact 1 file/symbol
+CONTAINS Java:Z.java:class:Inner#sig:b817fbfcc5f44b92 -> Java:Z.java:method:Inner.a exact 1 file/symbol
+CONTAINS Java:Z.java:class:Z -> Java:Z.java:method:Z.go exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:class:Inner#sig:b817fbfcc5f44b92 exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2 exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:class:Outer1 exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:class:Outer2 exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:class:Z exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:method:Inner.a exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:method:Inner.b exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:method:Z.go exact 1 file/symbol
+EXTENDS Java:Z.java:class:Z -> Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2 exact 0.9 file/symbol
+INHERITS Java:Z.java:class:Z -> Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2 exact 0.9 file/symbol
+records sha256 634f09ab9505c9e356d33f47faf43aa6be72f44a66c618d326483c25c2adc9ed

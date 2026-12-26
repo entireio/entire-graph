@@ -1,0 +1,30 @@
+stats files=3 parsed=3 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "form.go" Go
+file "go.mod" Go Module
+file "main_module.go" Go
+symbol Go:form.go:function:Click 3-3 "func Click()"
+symbol Go:form.go:function:Control 5-5 "func Control(m *MainModule)"
+symbol Go Module:go.mod:module:ex.com/app 1-1 "module ex.com/app"
+symbol Go:main_module.go:type:MainModule 3-3 "MainModule struct{}"
+symbol Go:main_module.go:method:MainModule.ServerReport 5-5 "func (m *MainModule) ServerReport(s string)" qualified "MainModule.ServerReport" in Go:main_module.go:type:MainModule
+symbol Go:main_module.go:type:Other 7-7 "Other struct{}"
+symbol Go:main_module.go:method:Other.ServerReport 9-9 "func (o *Other) ServerReport(s string)" qualified "Other.ServerReport" in Go:main_module.go:type:Other
+symbol Go:main_module.go:variable:MM 11-11 "MM *MainModule"
+CALLS Go:form.go:function:Click -> Go:main_module.go:method:MainModule.ServerReport type_inferred 0.77 module/symbol
+CALLS Go:form.go:function:Control -> Go:main_module.go:method:MainModule.ServerReport type_inferred 0.85 module/symbol
+CONTAINS Go:main_module.go:type:MainModule -> Go:main_module.go:method:MainModule.ServerReport exact 1 file/symbol
+CONTAINS Go:main_module.go:type:Other -> Go:main_module.go:method:Other.ServerReport exact 1 file/symbol
+DEFINES file:form.go -> Go:form.go:function:Click exact 1 file/symbol
+DEFINES file:form.go -> Go:form.go:function:Control exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex.com/app exact 1 file/symbol
+DEFINES file:main_module.go -> Go:main_module.go:method:MainModule.ServerReport exact 1 file/symbol
+DEFINES file:main_module.go -> Go:main_module.go:method:Other.ServerReport exact 1 file/symbol
+DEFINES file:main_module.go -> Go:main_module.go:type:MainModule exact 1 file/symbol
+DEFINES file:main_module.go -> Go:main_module.go:type:Other exact 1 file/symbol
+DEFINES file:main_module.go -> Go:main_module.go:variable:MM exact 1 file/symbol
+PARAM_TYPE Go:form.go:function:Control -> Go:main_module.go:type:MainModule name_only 0.75 module/symbol
+USES_TYPE Go:form.go:function:Control -> Go:main_module.go:type:MainModule name_only 0.75 module/symbol
+USES_TYPE Go:main_module.go:method:MainModule.ServerReport -> Go:main_module.go:type:MainModule exact 0.85 file/symbol
+USES_TYPE Go:main_module.go:method:Other.ServerReport -> Go:main_module.go:type:Other exact 0.85 file/symbol
+records sha256 3385066e366bf0c49518e77e6dec5c4704a80fb9f4f5281bd92e500f370d3e08

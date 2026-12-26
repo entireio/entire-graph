@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:class:Repo 1-3 "class Repo"
+symbol Python:a.py:method:Repo.save 2-3 "def save(self)" qualified "Repo.save" in Python:a.py:class:Repo
+symbol Python:a.py:function:mid 5-6 "def mid(r: Repo)"
+symbol Python:a.py:function:top 8-9 "def top()"
+CALLS Python:a.py:function:mid -> Python:a.py:method:Repo.save type_inferred 0.83 file/symbol
+CALLS Python:a.py:function:top -> Python:a.py:function:mid exact 0.92 file/symbol
+CONTAINS Python:a.py:class:Repo -> Python:a.py:method:Repo.save exact 1 file/symbol
+DATA_FLOWS Python:a.py:function:mid -> Python:a.py:function:top exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Repo exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:mid exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:top exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Repo.save exact 1 file/symbol
+PARAM_TYPE Python:a.py:function:mid -> Python:a.py:class:Repo exact 0.85 file/symbol
+USES_TYPE Python:a.py:function:mid -> Python:a.py:class:Repo exact 0.85 file/symbol
+records sha256 10d84c271deb7959c5e9d5cbad73738cd19649dc7a3969c014ca7bea8eac244b

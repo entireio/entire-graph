@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "main.go" Go
+file "policy/policy.go" Go
+symbol Go Module:go.mod:module:example.com/demo 1-1 "module example.com/demo"
+symbol Go:main.go:function:main 5-7 "func main()"
+symbol Go:policy/policy.go:variable:MaxRetries 3-3 "MaxRetries = 3"
+symbol Go:policy/policy.go:variable:AltName 6-6 "DefaultName, AltName = \"a\", \"b\""
+symbol Go:policy/policy.go:variable:DefaultName 6-6 "DefaultName, AltName = \"a\", \"b\""
+symbol Go:policy/policy.go:variable:Limits 7-7 "Limits = map[string]int{\"x\": 1}"
+symbol Go:policy/policy.go:function:Use 12-14 "func Use() int"
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1 file/symbol
+DEFINES file:main.go -> Go:main.go:function:main exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:function:Use exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:AltName exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:DefaultName exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:Limits exact 1 file/symbol
+DEFINES file:policy/policy.go -> Go:policy/policy.go:variable:MaxRetries exact 1 file/symbol
+IMPORTS file:main.go -> file:policy/policy.go import_resolved 0.93 module/file
+READS_FIELD Go:main.go:function:main -> Go:policy/policy.go:variable:MaxRetries import_resolved 0.85 module/symbol
+READS_FIELD Go:policy/policy.go:function:Use -> Go:policy/policy.go:variable:MaxRetries exact 0.85 file/symbol
+records sha256 770420a7d404094a900af04ff45d7d5c64709af9f05c4c34b35c5f291ca3d579

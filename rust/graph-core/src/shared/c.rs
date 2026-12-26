@@ -451,7 +451,11 @@ unsafe extern "C" fn rust_free_c(p: *mut u8, size: usize) {
 // scanner with the overlay but does not encode or decode bridge messages.
 #[cfg(feature = "standalone")]
 pub fn extract(src: &[u8]) -> Vec<crate::model::Entity> {
-    let entities = declarations(src, &Stop);
+    // Attributes are not declarations: blank them so neither an attribute
+    // name nor its argument is read as a declared name.
+    // Strings and comments are stripped first, so a "[[" in a literal
+    // cannot open an attribute span.
+    let entities = declarations(&blank_attributes(&strip(src)), &Stop);
     let originals: Vec<_> = src.split(|&c| c == b'\n').collect();
     entities
         .into_iter()
@@ -468,6 +472,68 @@ pub fn extract(src: &[u8]) -> Vec<crate::model::Entity> {
             }
         })
         .collect()
+}
+
+/// Remove `__attribute__((...))`, `__declspec(...)`, `alignas(...)` and C++
+/// `[[...]]` with balanced brackets, with the blanks that follow them, so a
+/// declaration keeps its column. Line breaks stay, so line numbers do too;
+/// signatures are still read from the original text.
+#[cfg(feature = "standalone")]
+fn blank_attributes(src: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(src.len());
+    let mut i = 0;
+    while i < src.len() {
+        let rest = &src[i..];
+        let open = [
+            (&b"__attribute__"[..], b'(', b')'),
+            (b"__declspec", b'(', b')'),
+            (b"_Alignas", b'(', b')'),
+            (b"alignas", b'(', b')'),
+            (b"", b'[', b']'),
+        ]
+        .into_iter()
+        .find(|(word, left, _)| {
+            rest.starts_with(word) && (!word.is_empty() || rest.starts_with(&[*left, *left]))
+        });
+        let word = i == 0 || !(src[i - 1].is_ascii_alphanumeric() || src[i - 1] == b'_');
+        let span = open.filter(|_| word).and_then(|(name, left, right)| {
+            let mut j = i + name.len();
+            while src.get(j).is_some_and(|b| *b == b' ' || *b == b'\t') {
+                j += 1;
+            }
+            if src.get(j) != Some(&left) {
+                return None;
+            }
+            // An attribute never spans a statement or a block, and a span is
+            // short: stopping there keeps the scan linear in the file size.
+            let mut depth = 0;
+            for (k, &b) in src.iter().enumerate().skip(j).take(4096) {
+                if matches!(b, b';' | b'{' | b'}') {
+                    return None;
+                }
+                if b == left {
+                    depth += 1;
+                } else if b == right {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(k + 1);
+                    }
+                }
+            }
+            None
+        });
+        let Some(mut end) = span else {
+            out.push(src[i]);
+            i += 1;
+            continue;
+        };
+        out.extend(src[i..end].iter().filter(|&&b| b == b'\n'));
+        while src.get(end).is_some_and(|b| *b == b' ' || *b == b'\t') {
+            end += 1;
+        }
+        i = end;
+    }
+    out
 }
 
 #[cfg(feature = "standalone")]

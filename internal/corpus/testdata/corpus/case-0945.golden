@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:DefaultPalette 2-2 "class DefaultPalette"
+symbol PHP:a.php:variable:DefaultPalette.DARK 2-2 "DARK = 'x'" qualified "DefaultPalette.DARK" in PHP:a.php:class:DefaultPalette
+symbol PHP:a.php:method:DefaultPalette.make 2-2 "public static function make()" qualified "DefaultPalette.make" in PHP:a.php:class:DefaultPalette
+symbol PHP:a.php:class:ColorResolver 3-7 "class ColorResolver"
+symbol PHP:a.php:method:ColorResolver.primary 4-4 "public function primary()" qualified "ColorResolver.primary" in PHP:a.php:class:ColorResolver
+symbol PHP:a.php:method:ColorResolver.dark 5-5 "public function dark()" qualified "ColorResolver.dark" in PHP:a.php:class:ColorResolver
+symbol PHP:a.php:method:ColorResolver.ctl 6-6 "public function ctl()" qualified "ColorResolver.ctl" in PHP:a.php:class:ColorResolver
+CALLS PHP:a.php:method:ColorResolver.ctl -> PHP:a.php:method:DefaultPalette.make type_inferred 0.82 file/symbol
+CONTAINS PHP:a.php:class:ColorResolver -> PHP:a.php:method:ColorResolver.ctl exact 1 file/symbol
+CONTAINS PHP:a.php:class:ColorResolver -> PHP:a.php:method:ColorResolver.dark exact 1 file/symbol
+CONTAINS PHP:a.php:class:ColorResolver -> PHP:a.php:method:ColorResolver.primary exact 1 file/symbol
+CONTAINS PHP:a.php:class:DefaultPalette -> PHP:a.php:method:DefaultPalette.make exact 1 file/symbol
+CONTAINS PHP:a.php:class:DefaultPalette -> PHP:a.php:variable:DefaultPalette.DARK exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:ColorResolver exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:DefaultPalette exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:ColorResolver.ctl exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:ColorResolver.dark exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:ColorResolver.primary exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:DefaultPalette.make exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:variable:DefaultPalette.DARK exact 1 file/symbol
+READS_FIELD PHP:a.php:method:ColorResolver.dark -> PHP:a.php:variable:DefaultPalette.DARK import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:ColorResolver.dark -> PHP:a.php:class:DefaultPalette import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:ColorResolver.primary -> PHP:a.php:class:DefaultPalette import_resolved 0.85 module/symbol
+records sha256 04f328d5666e7213603d1667858b85711f653479ada36827f3e5cc9448006a7f

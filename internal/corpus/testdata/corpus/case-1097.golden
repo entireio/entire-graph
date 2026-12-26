@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:struct:Session 1-1 "struct Session"
+symbol Swift:a.swift:struct:Config 2-2 "struct Config"
+symbol Swift:a.swift:enum:Event 3-7 "enum Event"
+symbol Swift:a.swift:field:Event.started 4-4 "started" qualified "Event.started" in Swift:a.swift:enum:Event
+symbol Swift:a.swift:field:Event.failed 5-5 "failed" qualified "Event.failed" in Swift:a.swift:enum:Event
+symbol Swift:a.swift:field:Event.idle 6-6 "idle" qualified "Event.idle" in Swift:a.swift:enum:Event
+symbol Swift:a.swift:struct:Holder 8-8 "struct Holder"
+symbol Swift:a.swift:field:Holder.s 8-8 "s Session" qualified "Holder.s" in Swift:a.swift:struct:Holder
+CONTAINS Swift:a.swift:enum:Event -> Swift:a.swift:field:Event.failed exact 1 file/symbol
+CONTAINS Swift:a.swift:enum:Event -> Swift:a.swift:field:Event.idle exact 1 file/symbol
+CONTAINS Swift:a.swift:enum:Event -> Swift:a.swift:field:Event.started exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:Holder -> Swift:a.swift:field:Holder.s exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:enum:Event exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Event.failed exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Event.idle exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Event.started exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Holder.s exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Config exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Holder exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Session exact 1 file/symbol
+USES_TYPE Swift:a.swift:enum:Event -> Swift:a.swift:struct:Config exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:enum:Event -> Swift:a.swift:struct:Session exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:struct:Holder -> Swift:a.swift:struct:Session exact 0.85 file/symbol
+records sha256 4dad9aec226a921e5a607929230a542fdee362bb66ed8594da9f5cda7e0cd504

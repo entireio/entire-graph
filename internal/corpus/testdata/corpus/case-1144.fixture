@@ -1,0 +1,6 @@
+fixture-archive v1
+file "e.ts" 135
+export enum Direction { Up, Down = 5, "Odd Name" = 7 }
+export const enum CE { A = 'a' }
+export function use() { return Direction.Up; }
+

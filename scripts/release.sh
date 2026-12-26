@@ -96,7 +96,7 @@ build_target() {
 		go build -trimpath -tags graph_release -overlay "$work/overlay.json" -ldflags "-s -w -X main.version=$version" \
 		-o "$work/$bin" ./cmd/entire-graph
 
-	rm "$work/overlay.json" "$work/standalone-graph.sha256"
+	rm "$work/overlay.json" "$work/standalone-graph.sha256" "$work/standalone-graph.bin.zst"
 	cp README.md LICENSE NOTICES entire-plugin.yml "$work/"
 	if [ "$goos" = "windows" ]; then
 		archive_windows "$work" "$archive"

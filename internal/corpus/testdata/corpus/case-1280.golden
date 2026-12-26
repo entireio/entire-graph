@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/ctl.ex" Elixir
+file "lib/user.ex" Elixir
+external external:import:Logger import "Logger"
+symbol Elixir:lib/ctl.ex:module:MyApp.Web 1-8 "defmodule MyApp.Web" qualified "MyApp.Web"
+symbol Elixir:lib/ctl.ex:method:MyApp.Web.show 5-7 "def show(id)" qualified "MyApp.Web.show" in Elixir:lib/ctl.ex:module:MyApp.Web
+symbol Elixir:lib/user.ex:module:MyApp.Accounts.User 1-5 "defmodule MyApp.Accounts.User" qualified "MyApp.Accounts.User"
+symbol Elixir:lib/user.ex:method:MyApp.Accounts.User.get 2-4 "def get(id)" qualified "MyApp.Accounts.User.get" in Elixir:lib/user.ex:module:MyApp.Accounts.User
+CALLS Elixir:lib/ctl.ex:method:MyApp.Web.show -> Elixir:lib/user.ex:method:MyApp.Accounts.User.get import_resolved 0.9 module/symbol
+CONTAINS Elixir:lib/ctl.ex:module:MyApp.Web -> Elixir:lib/ctl.ex:method:MyApp.Web.show exact 1 file/symbol
+CONTAINS Elixir:lib/user.ex:module:MyApp.Accounts.User -> Elixir:lib/user.ex:method:MyApp.Accounts.User.get exact 1 file/symbol
+DEFINES file:lib/ctl.ex -> Elixir:lib/ctl.ex:method:MyApp.Web.show exact 1 file/symbol
+DEFINES file:lib/ctl.ex -> Elixir:lib/ctl.ex:module:MyApp.Web exact 1 file/symbol
+DEFINES file:lib/user.ex -> Elixir:lib/user.ex:method:MyApp.Accounts.User.get exact 1 file/symbol
+DEFINES file:lib/user.ex -> Elixir:lib/user.ex:module:MyApp.Accounts.User exact 1 file/symbol
+IMPORTS file:lib/ctl.ex -> external:import:Logger name_only 0.8 external/external
+IMPORTS file:lib/ctl.ex -> file:lib/user.ex import_resolved 0.9 module/file
+records sha256 e48a39fb07f3e7f7b663177264cacf2bec1f2ff9c93297ce4882e9b4a4693223

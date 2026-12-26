@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Status.java" 115
+package p;
+public enum Status {
+    OK, FAIL;
+    public void log() {}
+    public Status next() { return FAIL; }
+}
+
+file "User.java" 144
+package p;
+public class User {
+    void a() { Status.OK.log(); }
+    void b() { Status.OK.next().log(); }
+    void ctl(Status s) { s.log(); }
+}
+

@@ -1,0 +1,96 @@
+stats files=3 parsed=3 symbols=22 relations=64 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic Python=semantic
+file "Pet.java" Java
+file "abc.py" Python
+file "k.kt" Kotlin
+external external:import:abc import "abc"
+external external:import:abc.ABC import "abc.ABC"
+external external:import:abc.abstractmethod import "abc.abstractmethod"
+external external:type:ABC type "ABC"
+symbol Java:Pet.java:interface:Pet 1-1 "interface Pet"
+symbol Java:Pet.java:method:Pet.owner 1-1 "String owner()" qualified "Pet.owner" in Java:Pet.java:interface:Pet
+symbol Java:Pet.java:method:Pet.tag 1-1 "default String tag()" qualified "Pet.tag" in Java:Pet.java:interface:Pet
+symbol Java:Pet.java:class:Dog 2-2 "class Dog implements Pet"
+symbol Java:Pet.java:method:Dog.owner 2-2 "public String owner()" qualified "Dog.owner" in Java:Pet.java:class:Dog
+symbol Java:Pet.java:class:Animal 3-3 "abstract class Animal"
+symbol Java:Pet.java:method:Animal.sound 3-3 "abstract String sound()" qualified "Animal.sound" in Java:Pet.java:class:Animal
+symbol Java:Pet.java:class:Cat 4-4 "class Cat extends Animal"
+symbol Java:Pet.java:method:Cat.sound 4-4 "String sound()" qualified "Cat.sound" in Java:Pet.java:class:Cat
+symbol Java:Pet.java:class:Use 5-7 "class Use"
+symbol Java:Pet.java:method:Use.go 6-6 "String go(Pet pet, Animal a, Dog d)" qualified "Use.go" in Java:Pet.java:class:Use
+symbol Python:abc.py:class:Handler 2-6 "class Handler(ABC)"
+symbol Python:abc.py:method:Handler.process 3-4 "def process(self)" qualified "Handler.process" in Python:abc.py:class:Handler
+symbol Python:abc.py:method:Handler.handle 5-6 "def handle(self)" qualified "Handler.handle" in Python:abc.py:class:Handler
+symbol Python:abc.py:class:Real 7-9 "class Real(Handler)"
+symbol Python:abc.py:method:Real.process 8-9 "def process(self)" qualified "Real.process" in Python:abc.py:class:Real
+symbol Kotlin:k.kt:interface:Greeter 1-1 "interface Greeter"
+symbol Kotlin:k.kt:method:Greeter.greet 1-1 "fun greet(): String" qualified "Greeter.greet" in Kotlin:k.kt:interface:Greeter
+symbol Kotlin:k.kt:class:KB 2-2 "open class KB"
+symbol Kotlin:k.kt:method:KB.hi 2-2 "open fun hi(): String" qualified "KB.hi" in Kotlin:k.kt:class:KB
+symbol Kotlin:k.kt:class:Polite 3-3 "class Polite : KB(), Greeter"
+symbol Kotlin:k.kt:method:Polite.greet 3-3 "override fun greet(): String" qualified "Polite.greet" in Kotlin:k.kt:class:Polite
+CALLS Java:Pet.java:method:Use.go -> Java:Pet.java:method:Animal.sound type_inferred 0.83 file/symbol
+CALLS Java:Pet.java:method:Use.go -> Java:Pet.java:method:Dog.owner type_inferred 0.7 file/symbol
+CALLS Java:Pet.java:method:Use.go -> Java:Pet.java:method:Pet.owner type_inferred 0.83 file/symbol
+CALLS Java:Pet.java:method:Use.go -> Java:Pet.java:method:Pet.tag type_inferred 0.82 file/symbol
+CALLS Python:abc.py:method:Handler.handle -> Python:abc.py:method:Handler.process type_inferred 0.9 file/symbol
+CALLS Python:abc.py:method:Handler.handle -> Python:abc.py:method:Real.process type_inferred 0.7 file/symbol
+CONTAINS Java:Pet.java:class:Animal -> Java:Pet.java:method:Animal.sound exact 1 file/symbol
+CONTAINS Java:Pet.java:class:Cat -> Java:Pet.java:method:Cat.sound exact 1 file/symbol
+CONTAINS Java:Pet.java:class:Dog -> Java:Pet.java:method:Dog.owner exact 1 file/symbol
+CONTAINS Java:Pet.java:class:Use -> Java:Pet.java:method:Use.go exact 1 file/symbol
+CONTAINS Java:Pet.java:interface:Pet -> Java:Pet.java:method:Pet.owner exact 1 file/symbol
+CONTAINS Java:Pet.java:interface:Pet -> Java:Pet.java:method:Pet.tag exact 1 file/symbol
+CONTAINS Kotlin:k.kt:class:KB -> Kotlin:k.kt:method:KB.hi exact 1 file/symbol
+CONTAINS Kotlin:k.kt:class:Polite -> Kotlin:k.kt:method:Polite.greet exact 1 file/symbol
+CONTAINS Kotlin:k.kt:interface:Greeter -> Kotlin:k.kt:method:Greeter.greet exact 1 file/symbol
+CONTAINS Python:abc.py:class:Handler -> Python:abc.py:method:Handler.handle exact 1 file/symbol
+CONTAINS Python:abc.py:class:Handler -> Python:abc.py:method:Handler.process exact 1 file/symbol
+CONTAINS Python:abc.py:class:Real -> Python:abc.py:method:Real.process exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:class:Animal exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:class:Cat exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:class:Dog exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:class:Use exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:interface:Pet exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:method:Animal.sound exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:method:Cat.sound exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:method:Dog.owner exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:method:Pet.owner exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:method:Pet.tag exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:method:Use.go exact 1 file/symbol
+DEFINES file:abc.py -> Python:abc.py:class:Handler exact 1 file/symbol
+DEFINES file:abc.py -> Python:abc.py:class:Real exact 1 file/symbol
+DEFINES file:abc.py -> Python:abc.py:method:Handler.handle exact 1 file/symbol
+DEFINES file:abc.py -> Python:abc.py:method:Handler.process exact 1 file/symbol
+DEFINES file:abc.py -> Python:abc.py:method:Real.process exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:class:KB exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:class:Polite exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:interface:Greeter exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:method:Greeter.greet exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:method:KB.hi exact 1 file/symbol
+DEFINES file:k.kt -> Kotlin:k.kt:method:Polite.greet exact 1 file/symbol
+EXTENDS Java:Pet.java:class:Cat -> Java:Pet.java:class:Animal exact 0.9 file/symbol
+EXTENDS Kotlin:k.kt:class:Polite -> Kotlin:k.kt:class:KB exact 0.9 file/symbol
+EXTENDS Python:abc.py:class:Handler -> external:type:ABC name_only 0.8 external/external
+EXTENDS Python:abc.py:class:Real -> Python:abc.py:class:Handler exact 0.9 file/symbol
+IMPLEMENTS Java:Pet.java:class:Dog -> Java:Pet.java:interface:Pet exact 0.9 file/symbol
+IMPLEMENTS Kotlin:k.kt:class:Polite -> Kotlin:k.kt:interface:Greeter exact 0.9 file/symbol
+IMPORTS file:abc.py -> external:import:abc name_only 0.8 external/external
+IMPORTS file:abc.py -> external:import:abc.ABC name_only 0.8 external/external
+IMPORTS file:abc.py -> external:import:abc.abstractmethod name_only 0.8 external/external
+INHERITS Java:Pet.java:class:Cat -> Java:Pet.java:class:Animal exact 0.9 file/symbol
+INHERITS Kotlin:k.kt:class:Polite -> Kotlin:k.kt:class:KB exact 0.9 file/symbol
+INHERITS Python:abc.py:class:Handler -> external:type:ABC name_only 0.8 external/external
+INHERITS Python:abc.py:class:Real -> Python:abc.py:class:Handler exact 0.9 file/symbol
+OVERRIDES Java:Pet.java:method:Cat.sound -> Java:Pet.java:method:Animal.sound exact 0.85 module/symbol
+OVERRIDES Java:Pet.java:method:Dog.owner -> Java:Pet.java:method:Pet.owner exact 0.85 module/symbol
+OVERRIDES Kotlin:k.kt:method:Polite.greet -> Kotlin:k.kt:method:Greeter.greet exact 0.85 module/symbol
+OVERRIDES Python:abc.py:method:Real.process -> Python:abc.py:method:Handler.process exact 0.85 module/symbol
+PARAM_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:class:Animal exact 0.85 file/symbol
+PARAM_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:class:Dog exact 0.85 file/symbol
+PARAM_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:interface:Pet exact 0.85 file/symbol
+SIMILAR_TO Java:Pet.java:method:Pet.owner -> Java:Pet.java:method:Pet.tag pattern 1 workspace/symbol
+USES_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:class:Animal exact 0.85 file/symbol
+USES_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:class:Dog exact 0.85 file/symbol
+USES_TYPE Java:Pet.java:method:Use.go -> Java:Pet.java:interface:Pet exact 0.85 file/symbol
+records sha256 3726fad013603bfdb11393eea6986eba578e8c75749da0b3021efe2d658fd68b

@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "keep.py" Python
+symbol Python:keep.py:function:keep 1-1 "def keep()"
+DEFINES file:keep.py -> Python:keep.py:function:keep exact 1 file/symbol
+records sha256 36a9edda35219d0355fe7d65986b6ae75300a954d2560659f6d78e5f7fb500f8

@@ -34,6 +34,10 @@ pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
 }
 
 impl Calls<'_> {
+    pub(super) fn destructured(&self, name: &str, start: usize) -> Option<&imports::Binding<'_>> {
+        self.bindings.get(name)?.destructured.as_ref()?.get(&start)
+    }
+
     pub(super) fn local_callable(&self, name: &str, start: usize) -> Option<&Symbol> {
         self.file
             .get(name)?
@@ -79,6 +83,14 @@ impl Calls<'_> {
             .get(name)
     }
 
+    pub(super) fn nested_declaration(&self, owner: &Symbol, name: &str) -> bool {
+        // Python class blocks contain only evaluated AST expressions.
+        // Method headers cannot leak into that scan, so a decorator can
+        // safely share a name with a method.
+        !(owner.language == "Python" && owner.kind == "class")
+            && self.children.contains(&(owner.id.as_str(), name))
+    }
+
     pub(super) fn skip_name(&self, from: Option<&Symbol>, name: &str, block: &str) -> bool {
         let owner = from.map_or(&self.source.id, |s| &s.id);
         if self
@@ -113,10 +125,13 @@ impl Calls<'_> {
                 return true;
             }
         }
-        if self.children.contains(&(s.id.as_str(), name)) {
+        if self.nested_declaration(s, name) {
             return true;
         }
+        // A test or task block is never a call target, so a call spelled
+        // like its name is a call of something else.
         if s.name != name
+            || matches!(s.kind.as_str(), "test" | "task")
             || self
                 .py
                 .as_ref()
@@ -125,14 +140,26 @@ impl Calls<'_> {
             return false;
         }
         // Object method names are property keys. The header alone is not
-        // a call, but the body can call a same-named imported function.
+        // a call, but the body can call a same-named module function.
+        // An arrow with a single unparenthesized argument has no ')'.
         !(js(&s.language)
             && s.kind == "method"
-            && self.bindings.contains_key(name)
+            && (self.bindings.contains_key(name)
+                || self.file.get(name).is_some_and(|items| {
+                    items.iter().any(|item| {
+                        item.kind == "function" && !item.local && item.container_id.is_empty()
+                    })
+                }))
             && !flows::params(s).contains(name)
-            && block.split_once(')').is_some_and(|(_, body)| {
-                resolver::scan_names(body, false, false, false).contains_key(name)
-            }))
+            && block
+                .find(')')
+                .into_iter()
+                .chain(block.find("=>"))
+                .min()
+                .is_some_and(|offset| {
+                    resolver::scan_names(&block[offset + 1..], false, false, false)
+                        .contains_key(name)
+                }))
     }
 
     pub(super) fn namespace_call(
@@ -221,7 +248,7 @@ impl Calls<'_> {
             }
             return;
         }
-        if from.is_some_and(|s| s.name == name || self.children.contains(&(s.id.as_str(), name))) {
+        if from.is_some_and(|s| s.name == name || self.nested_declaration(s, name)) {
             return;
         }
         let mut foreign = self
@@ -277,7 +304,12 @@ mod tests {
         let scan = |bindings: &imports::Bindings| {
             Scan::new(
                 &file,
-                &collisions(&file, bindings),
+                crate::syntax::js_scopes::ScopeRequest {
+                    collisions: &collisions(&file, bindings),
+                    aliases: false,
+                    receivers: false,
+                    instances: false,
+                },
                 None,
                 &mut Vec::new(),
                 None,

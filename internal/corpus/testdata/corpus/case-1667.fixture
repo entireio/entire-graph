@@ -1,0 +1,48 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/b
+
+go 1.22
+
+file "mathx/mathx.go" 122
+package mathx
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func Clamp(a int) int { return max(a, 0) }
+
+file "server/client.go" 36
+package server
+
+func newClient() {}
+
+file "server/server.go" 45
+package server
+
+func Start() { newClient() }
+
+file "server/x_test.go" 43
+package server
+
+func helperOnlyInTest() {}
+
+file "worker/u.go" 54
+package worker
+
+func UseTest() { helperOnlyInTest() }
+
+file "worker/worker.go" 87
+package worker
+
+func newClient() {}
+
+func Run() int {
+	newClient()
+	return max(1, 2)
+}
+

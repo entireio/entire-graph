@@ -1,0 +1,21 @@
+stats files=5 parsed=5 symbols=6 relations=7 partial_failures=0 completeness=ok
+languages Java=semantic JavaScript=semantic Python=semantic TypeScript=semantic
+file "Main.JAVA" Java
+file "Mixed.Ts" TypeScript
+file "SCRIPT.JS" JavaScript
+file "UPPER.PY" Python
+file "ctl.py" Python
+symbol Java:Main.JAVA:class:Main 1-1 "class Main"
+symbol Java:Main.JAVA:method:Main.run 1-1 "void run()" qualified "Main.run" in Java:Main.JAVA:class:Main
+symbol TypeScript:Mixed.Ts:function:mixedFn 1-1 "function mixedFn(): number"
+symbol JavaScript:SCRIPT.JS:function:scriptFn 1-1 "function scriptFn()"
+symbol Python:UPPER.PY:function:upper_fn 1-2 "def upper_fn()"
+symbol Python:ctl.py:function:ctl_fn 1-2 "def ctl_fn()"
+CONTAINS Java:Main.JAVA:class:Main -> Java:Main.JAVA:method:Main.run exact 1 file/symbol
+DEFINES file:Main.JAVA -> Java:Main.JAVA:class:Main exact 1 file/symbol
+DEFINES file:Main.JAVA -> Java:Main.JAVA:method:Main.run exact 1 file/symbol
+DEFINES file:Mixed.Ts -> TypeScript:Mixed.Ts:function:mixedFn exact 1 file/symbol
+DEFINES file:SCRIPT.JS -> JavaScript:SCRIPT.JS:function:scriptFn exact 1 file/symbol
+DEFINES file:UPPER.PY -> Python:UPPER.PY:function:upper_fn exact 1 file/symbol
+DEFINES file:ctl.py -> Python:ctl.py:function:ctl_fn exact 1 file/symbol
+records sha256 6f704be812f3e3015aa696f40b1199e4b309031534bca146752222cbf01dc0f1

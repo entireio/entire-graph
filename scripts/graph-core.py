@@ -2,7 +2,6 @@
 """Build, test and stage the native graph companion for the Go host."""
 import argparse
 import filecmp
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -48,6 +47,12 @@ def notices(packages):
         label = f"{package['name']} {package['version']} ({package['license']})"
         files = sorted(p for p in manifest.parent.iterdir()
                        if p.is_file() and p.name.lower().startswith(("license", "copying", "notice")))
+        # Some grammar crates omit their upstream license. Match a
+        # reviewed local copy by exact crate and version, never by SPDX alone.
+        if not files and package["license"] == "MIT":
+            license_path = MANIFEST.parent / "licenses" / f"{package['name']}-{package['version']}.LICENSE"
+            if license_path.is_file():
+                files = [license_path]
         if not files or not package["license"]:
             sys.exit(f"Review missing license information for {label}")
         parts.append(label)
@@ -88,6 +93,13 @@ def smoke(pair, *, probe_core=True):
                    "--profile", profile, "--worktree"]
             result = output(*cmd, cwd=repo, env=env)
             rows = [json.loads(row) for row in result.splitlines()]
+            if profile == "fast" and probe_core and (pair / CORE).is_file():
+                # The standalone writer emits its own header. The host's
+                # provider-v2 header alone cannot detect a stale revision.
+                direct = output(pair / CORE, ".", cwd=repo, env=env)
+                header = json.loads(direct.splitlines()[0])
+                if header["identity_revision"] != rows[0]["identity_revision"]:
+                    sys.exit("Standalone Rust identity revision differs from host")
             if (rows[-1]["record_type"] != "summary" or rows[-1]["partial_failures"]
                     or not any(r.get("name") == "Start" for r in rows)
                     or not any(r.get("type") == "DEFINES" for r in rows)):
@@ -115,6 +127,11 @@ def verify_release(pair):
     if not (pair / CORE).is_file():
         sys.exit(f"Archive is missing {CORE}")
     smoke(pair)
+    # Check shared suffixes, CRLF and native paths on each archive target.
+    env = dict(os.environ, ENTIRE_GRAPH_ENGINE="rust", ENTIRE_GRAPH_RUST_BINARY=str(pair / CORE))
+    run("go", "test", "-count=1", "-run",
+        "^TestScript(LanguageEngines|SharedExtensions|NativePaths)$",
+        "./internal/sem", cwd=ROOT, env=env)
     with tempfile.TemporaryDirectory() as tmp:
         installed = Path(tmp) / "pkg"
         installed.mkdir()
@@ -168,13 +185,11 @@ def main():
     if args.action == "stage":
         virtual = ROOT / "internal/sem"
         digest = dest / "standalone-graph.sha256"
-        with (dest / CORE).open("rb") as binary:
-            h = hashlib.sha256()
-            for chunk in iter(lambda: binary.read(1024 * 1024), b""):
-                h.update(chunk)
-        digest.write_bytes(h.digest())
+        packed = dest / "standalone-graph.bin.zst"
+        with packed.open("wb") as target:
+            run("go", "run", "./scripts/pack-companion.go", dest / CORE, digest, stdout=target)
         overlay = {"Replace": {
-            str(virtual / "standalone-graph.bin"): str(dest / CORE),
+            str(virtual / packed.name): str(packed),
             str(virtual / "standalone-graph.sha256"): str(digest),
         }}
         (dest / "overlay.json").write_text(json.dumps(overlay), encoding="utf-8")

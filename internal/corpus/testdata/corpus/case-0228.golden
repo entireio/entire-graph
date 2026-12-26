@@ -1,0 +1,111 @@
+stats files=1 parsed=1 symbols=25 relations=82 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Repo 2-2 "class Repo"
+symbol PHP:a.php:method:Repo.__construct 2-2 "public function __construct()" qualified "Repo.__construct" in PHP:a.php:class:Repo
+symbol PHP:a.php:method:Repo.find 2-2 "public function find(): void" qualified "Repo.find" in PHP:a.php:class:Repo
+symbol PHP:a.php:class:Mailer 3-3 "class Mailer"
+symbol PHP:a.php:method:Mailer.find 3-3 "public function find(): void" qualified "Mailer.find" in PHP:a.php:class:Mailer
+symbol PHP:a.php:method:Mailer.send 3-3 "public function send(): void" qualified "Mailer.send" in PHP:a.php:class:Mailer
+symbol PHP:a.php:class:Factory 4-10 "class Factory"
+symbol PHP:a.php:method:Factory.repo 5-5 "public function repo(): Repo" qualified "Factory.repo" in PHP:a.php:class:Factory
+symbol PHP:a.php:method:Factory.mailer 7-7 "public function mailer()" qualified "Factory.mailer" in PHP:a.php:class:Factory
+symbol PHP:a.php:method:Factory.inferred 8-8 "public function inferred()" qualified "Factory.inferred" in PHP:a.php:class:Factory
+symbol PHP:a.php:method:Factory.make 9-9 "public static function make(): Factory" qualified "Factory.make" in PHP:a.php:class:Factory
+symbol PHP:a.php:function:makeRepo 11-11 "function makeRepo(): Repo"
+symbol PHP:a.php:class:User 12-28 "class User"
+symbol PHP:a.php:method:User.__construct 15-15 "public function __construct()" qualified "User.__construct" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaReturn 16-16 "public function viaReturn(Factory $f): void" qualified "User.viaReturn" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaChain 17-17 "public function viaChain(Factory $f): void" qualified "User.viaChain" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaDocReturn 18-18 "public function viaDocReturn(Factory $f): void" qualified "User.viaDocReturn" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaInferred 19-19 "public function viaInferred(Factory $f): void" qualified "User.viaInferred" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaFunc 20-20 "public function viaFunc(): void" qualified "User.viaFunc" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaStaticChain 21-21 "public function viaStaticChain(): void" qualified "User.viaStaticChain" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaDocParam 23-23 "public function viaDocParam($m): void" qualified "User.viaDocParam" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaVar 24-24 "public function viaVar($x): void" qualified "User.viaVar" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaStoredProp 25-25 "public function viaStoredProp(): void" qualified "User.viaStoredProp" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaStaticProp 26-26 "public function viaStaticProp(): void" qualified "User.viaStaticProp" in PHP:a.php:class:User
+symbol PHP:a.php:method:User.viaNew 27-27 "public function viaNew(): void" qualified "User.viaNew" in PHP:a.php:class:User
+CALLS PHP:a.php:method:User.viaChain -> PHP:a.php:method:Factory.repo type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:User.viaChain -> PHP:a.php:method:Repo.find type_inferred 0.78 file/symbol
+CALLS PHP:a.php:method:User.viaDocParam -> PHP:a.php:method:Mailer.send type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:User.viaDocReturn -> PHP:a.php:method:Factory.mailer type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:User.viaDocReturn -> PHP:a.php:method:Mailer.send type_inferred 0.78 file/symbol
+CALLS PHP:a.php:method:User.viaFunc -> PHP:a.php:function:makeRepo exact 0.92 file/symbol
+CALLS PHP:a.php:method:User.viaFunc -> PHP:a.php:method:Repo.find type_inferred 0.78 file/symbol
+CALLS PHP:a.php:method:User.viaInferred -> PHP:a.php:method:Factory.inferred type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:User.viaReturn -> PHP:a.php:method:Factory.repo type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:User.viaStaticChain -> PHP:a.php:method:Factory.make type_inferred 0.82 file/symbol
+CALLS PHP:a.php:method:User.viaStaticChain -> PHP:a.php:method:Factory.repo type_inferred 0.78 file/symbol
+CALLS PHP:a.php:method:User.viaStaticChain -> PHP:a.php:method:Repo.find type_inferred 0.73 file/symbol
+CALLS PHP:a.php:method:User.viaVar -> PHP:a.php:method:Mailer.send type_inferred 0.83 file/symbol
+CONSTRUCTS PHP:a.php:function:makeRepo -> PHP:a.php:class:Repo exact 0.92 file/symbol
+CONSTRUCTS PHP:a.php:method:Factory.inferred -> PHP:a.php:class:Mailer exact 0.92 file/symbol
+CONSTRUCTS PHP:a.php:method:Factory.mailer -> PHP:a.php:class:Mailer exact 0.92 file/symbol
+CONSTRUCTS PHP:a.php:method:Factory.make -> PHP:a.php:class:Factory exact 0.92 file/symbol
+CONSTRUCTS PHP:a.php:method:Factory.repo -> PHP:a.php:class:Repo exact 0.92 file/symbol
+CONSTRUCTS PHP:a.php:method:User.__construct -> PHP:a.php:class:Mailer exact 0.92 file/symbol
+CONSTRUCTS PHP:a.php:method:User.viaNew -> PHP:a.php:class:Repo exact 0.92 file/symbol
+CONTAINS PHP:a.php:class:Factory -> PHP:a.php:method:Factory.inferred exact 1 file/symbol
+CONTAINS PHP:a.php:class:Factory -> PHP:a.php:method:Factory.mailer exact 1 file/symbol
+CONTAINS PHP:a.php:class:Factory -> PHP:a.php:method:Factory.make exact 1 file/symbol
+CONTAINS PHP:a.php:class:Factory -> PHP:a.php:method:Factory.repo exact 1 file/symbol
+CONTAINS PHP:a.php:class:Mailer -> PHP:a.php:method:Mailer.find exact 1 file/symbol
+CONTAINS PHP:a.php:class:Mailer -> PHP:a.php:method:Mailer.send exact 1 file/symbol
+CONTAINS PHP:a.php:class:Repo -> PHP:a.php:method:Repo.__construct exact 1 file/symbol
+CONTAINS PHP:a.php:class:Repo -> PHP:a.php:method:Repo.find exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.__construct exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaChain exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaDocParam exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaDocReturn exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaFunc exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaInferred exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaNew exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaReturn exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaStaticChain exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaStaticProp exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaStoredProp exact 1 file/symbol
+CONTAINS PHP:a.php:class:User -> PHP:a.php:method:User.viaVar exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Factory exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Mailer exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Repo exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:User exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:makeRepo exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Factory.inferred exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Factory.mailer exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Factory.make exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Factory.repo exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Mailer.find exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Mailer.send exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Repo.__construct exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Repo.find exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.__construct exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaChain exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaDocParam exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaDocReturn exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaFunc exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaInferred exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaNew exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaReturn exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaStaticChain exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaStaticProp exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaStoredProp exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:User.viaVar exact 1 file/symbol
+PARAM_TYPE PHP:a.php:method:User.viaChain -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:a.php:method:User.viaDocReturn -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:a.php:method:User.viaInferred -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:a.php:method:User.viaReturn -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:a.php:function:makeRepo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:a.php:method:Factory.make -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:a.php:method:Factory.repo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:a.php:method:Mailer.find -> PHP:a.php:method:Mailer.send pattern 1 workspace/symbol
+SIMILAR_TO PHP:a.php:method:Repo.__construct -> PHP:a.php:method:Repo.find pattern 1 workspace/symbol
+USES_TYPE PHP:a.php:class:User -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:function:makeRepo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:Factory.make -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:Factory.repo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:User.viaChain -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:User.viaDocReturn -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:User.viaInferred -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:User.viaReturn -> PHP:a.php:class:Factory import_resolved 0.85 module/symbol
+records sha256 5319c6276c74d1dfb1cafcc83497b38785d1b77def47abd9dffe6a0be20f8559

@@ -1,0 +1,298 @@
+use super::*;
+use quick_xml::{events::Event, name::ResolveResult, NsReader, XmlVersion};
+
+pub(super) fn extension(path: &str) -> String {
+    path.rsplit_once('.')
+        .map_or("", |p| p.1)
+        .to_ascii_lowercase()
+}
+
+pub(super) fn solution(path: &str) -> bool {
+    matches!(extension(path).as_str(), "sln" | "slnx")
+}
+
+fn project_path(path: &str, reference: &str) -> Option<String> {
+    let reference = reference.replace('\\', "/");
+    if reference.starts_with('/') || reference.contains([':', '$', '*', '?']) {
+        return None;
+    }
+    let mut parts: Vec<_> = path.split('/').collect();
+    parts.pop();
+    for part in reference.split('/') {
+        match part {
+            "." | "" => (),
+            ".." => {
+                parts.pop()?;
+            }
+            _ => parts.push(part),
+        }
+    }
+    Some(parts.join("/").to_lowercase())
+}
+
+#[derive(Default)]
+pub(super) struct Markup {
+    pub(super) root_namespace: String,
+    class: Option<String>,
+    types: Vec<(usize, String)>,
+    handlers: Vec<(usize, String)>,
+    projects: Vec<(usize, String)>,
+}
+
+// Read literal attributes only. Do not expand DTD entities, build properties,
+// resource references, or markup extensions.
+pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String> {
+    let mut out = Markup::default();
+    let text = text.trim_start_matches('\u{feff}');
+    let ext = extension(path);
+    if ext == "sln" {
+        let mut valid = false;
+        for (i, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.starts_with("Microsoft Visual Studio Solution File") {
+                valid = true;
+            }
+            if line.starts_with("Project(") {
+                let cap = re!(r#"^Project\("[^"]+"\)\s*=\s*"[^"]*"\s*,\s*"([^"]+)""#)
+                    .captures(line)
+                    .ok_or_else(|| format!("invalid solution entry on line {}", i + 1))?;
+                valid = true;
+                out.projects.push((i + 1, cap[1].into()));
+            }
+        }
+        return valid
+            .then_some(out)
+            .ok_or_else(|| "invalid Visual Studio solution".into());
+    }
+    let mut xml = NsReader::from_str(text);
+    let mut depth = 0usize;
+    let mut root = false;
+    let mut property_group = false;
+    let mut ambiguous_root = false;
+    let mut sdk_project = false;
+    let mut line = 1;
+    let mut offset = 0;
+    loop {
+        let before = usize::try_from(xml.buffer_position()).map_err(|e| e.to_string())?;
+        let event = xml.read_event().map_err(|e| e.to_string())?;
+        line += text.as_bytes()[offset..before]
+            .iter()
+            .filter(|&&c| c == b'\n')
+            .count();
+        offset = before;
+        let open = matches!(event, Event::Start(_));
+        let element = match event {
+            Event::Start(e) | Event::Empty(e) => e,
+            Event::End(_) => {
+                depth = depth.checked_sub(1).ok_or("unexpected closing tag")?;
+                continue;
+            }
+            Event::Eof => break,
+            Event::DocType(_) => return Err("DTD declarations are unsupported".into()),
+            Event::Text(t) if depth == 0 && !t.trim_ascii().is_empty() => {
+                return Err("text outside document root".into())
+            }
+            // An entity reference is its own event, not part of the text.
+            Event::GeneralRef(_) if depth == 0 => return Err("text outside document root".into()),
+            _ => continue,
+        };
+        let (binding, local) = xml.resolver().resolve_element(element.name());
+        let name = std::str::from_utf8(local.as_ref()).map_err(|e| e.to_string())?;
+        if depth == 0 {
+            let want = if ext == "slnx" { "Solution" } else { "Project" };
+            if root || (!xaml && name != want) {
+                return Err("invalid XML document root".into());
+            }
+            root = true;
+        }
+        if xaml && !name.contains('.') {
+            let qualified = match binding {
+                ResolveResult::Bound(ns) => {
+                    let ns = String::from_utf8_lossy(ns.as_ref());
+                    ns.strip_prefix("clr-namespace:")
+                        .or_else(|| ns.strip_prefix("using:"))
+                        .map(|p| qualify(p.split(';').next().unwrap_or(""), name))
+                }
+                ResolveResult::Unbound => Some(name.into()),
+                _ => None,
+            };
+            if let Some(q) = qualified {
+                out.types.push((line, q));
+            }
+        }
+        let mut conditional = false;
+        for attr in element.attributes() {
+            let attr = attr.map_err(|e| e.to_string())?;
+            let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
+            conditional |= key.eq_ignore_ascii_case("Condition");
+            let value = attr
+                .normalized_value_with(
+                    XmlVersion::Implicit1_0,
+                    128,
+                    quick_xml::escape::resolve_predefined_entity,
+                )
+                .map_err(|e| e.to_string())?;
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            if ext == "vbproj"
+                && ((depth == 0 && key.eq_ignore_ascii_case("Sdk"))
+                    || (depth == 1 && name == "Sdk" && key == "Name"))
+            {
+                sdk_project = true;
+            }
+            if xaml {
+                let (ns, local) = xml.resolver().resolve_attribute(attr.key);
+                let directive = key == "x:Class"
+                    || (local.as_ref() == b"Class"
+                        && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/winfx/2006/xaml"));
+                if depth == 0 && directive {
+                    out.class = Some(value.into());
+                    out.types.push((line, value.into()));
+                } else if handler_candidate(key) && re!(r"^[\p{L}_]\w*$").is_match(value) {
+                    out.handlers.push((line, value.into()));
+                }
+            } else if (ext == "slnx" && name == "Project" && key == "Path")
+                || (ext != "slnx" && name == "ProjectReference" && key == "Include")
+            {
+                out.projects.push((line, value.into()));
+            }
+        }
+        // Only a literal project property can safely qualify VB names.
+        // Never evaluate build conditions or property expressions.
+        if ext == "vbproj" {
+            if depth == 1 {
+                property_group = name.eq_ignore_ascii_case("PropertyGroup") && !conditional;
+            }
+            if name.eq_ignore_ascii_case("RootNamespace") {
+                if depth != 2 || !property_group || conditional || !open {
+                    ambiguous_root = true;
+                } else {
+                    let raw = xml.read_text(element.name()).map_err(|e| e.to_string())?;
+                    let raw = raw.decode().map_err(|e| e.to_string())?;
+                    let value = raw.trim().to_lowercase();
+                    if !re!(r"^[\p{L}_]\w*(?:\.[\p{L}_]\w*)*$").is_match(&value)
+                        || (!out.root_namespace.is_empty() && out.root_namespace != value)
+                    {
+                        ambiguous_root = true;
+                    }
+                    out.root_namespace = value;
+                    continue; // read_text consumed the matching end tag.
+                }
+            }
+        }
+        depth += usize::from(open);
+    }
+    if !root || depth != 0 {
+        return Err("missing or incomplete XML root".into());
+    }
+    if ambiguous_root {
+        out.root_namespace.clear();
+    } else if sdk_project && out.root_namespace.is_empty() {
+        // SDK projects default to MSBuildProjectName. Respect explicit
+        // empty or conditional values above and avoid guessing identifiers.
+        if let Some(stem) = std::path::Path::new(path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+        {
+            if re!(r"^[\p{L}_]\w*(?:\.[\p{L}_]\w*)*$").is_match(stem) {
+                out.root_namespace = stem.to_lowercase();
+            }
+        }
+    }
+    Ok(out)
+}
+
+// Event names are framework- and control-specific. Exclude directives,
+// namespace declarations and common literal properties. A candidate must
+// still resolve to a unique method on the code-behind class.
+fn handler_candidate(key: &str) -> bool {
+    (!key.contains(':') || key.contains('.'))
+        && !matches!(
+            key.rsplit('.').next().unwrap_or(key),
+            "xmlns"
+                | "Name"
+                | "Text"
+                | "Content"
+                | "Tag"
+                | "Title"
+                | "Header"
+                | "ToolTip"
+                | "DataContext"
+                | "Source"
+                | "Style"
+                | "Command"
+                | "CommandParameter"
+                | "Value"
+        )
+}
+
+pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
+    let file = edges.file;
+    let xaml = file.language == "XAML";
+    let Ok(data) = scan(&file.path, text, xaml) else {
+        return;
+    };
+    if xaml {
+        let Some(doc) = file.symbols.first() else {
+            return;
+        };
+        for (line, name) in data.types {
+            if let Some(s) = idx.get(&name.to_lowercase()).filter(|s| s.kind == "class") {
+                edges.add(
+                    &doc.id,
+                    &s.id,
+                    "USES_TYPE",
+                    line,
+                    &name,
+                    "XAML class or element type",
+                );
+            }
+        }
+        if let Some(owner) = data.class.filter(|owner| {
+            idx.get(&owner.to_lowercase())
+                .is_some_and(|s| s.kind == "class")
+        }) {
+            for (line, name) in data.handlers {
+                if let Some(s) = idx
+                    .get(&qualify(&owner, &name).to_lowercase())
+                    .filter(|s| s.kind == "method")
+                {
+                    edges.add(
+                        &doc.id,
+                        &s.id,
+                        "CALLS",
+                        line,
+                        &name,
+                        "XAML event handler in code-behind",
+                    );
+                }
+            }
+        }
+    } else {
+        let Some(record) = file
+            .symbols
+            .iter()
+            .find(|s| matches!(s.kind.as_str(), "project" | "solution"))
+        else {
+            return;
+        };
+        // CONTAINS is reserved for lexical ownership within a file.
+        let reason = if record.kind == "project" {
+            "MSBuild ProjectReference"
+        } else {
+            "Visual Studio solution member"
+        };
+        for (line, path) in data.projects {
+            let Some(key) = project_path(&file.path, &path) else {
+                continue;
+            };
+            if let Some(Some(s)) = idx.projects.get(&key) {
+                if s.id != record.id {
+                    edges.add(&record.id, &s.id, "IMPORTS", line, &path, reason);
+                }
+            }
+        }
+    }
+}

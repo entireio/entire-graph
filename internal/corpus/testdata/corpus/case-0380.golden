@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Python=semantic
+file "routes.py" Python
+file "settings_store.py" Python
+external external:import:fastapi import "fastapi"
+external external:import:fastapi.FastAPI import "fastapi.FastAPI"
+external external:import:pytest import "pytest"
+external external:route:/health route "/health"
+symbol Python:routes.py:function:health 7-9 "def health()"
+symbol Python:routes.py:function:env1 12-14 "def env1()"
+symbol Python:settings_store.py:function:get 1-2 "def get(key)"
+symbol Python:settings_store.py:function:fixture 5-6 "def fixture()"
+DEFINES file:routes.py -> Python:routes.py:function:env1 exact 1 file/symbol
+DEFINES file:routes.py -> Python:routes.py:function:health exact 1 file/symbol
+DEFINES file:settings_store.py -> Python:settings_store.py:function:fixture exact 1 file/symbol
+DEFINES file:settings_store.py -> Python:settings_store.py:function:get exact 1 file/symbol
+HANDLES_ROUTE Python:routes.py:function:health -> external:route:/health pattern 0.7 external/route
+IMPORTS file:routes.py -> external:import:fastapi name_only 0.8 external/external
+IMPORTS file:routes.py -> external:import:fastapi.FastAPI name_only 0.8 external/external
+IMPORTS file:routes.py -> external:import:pytest name_only 0.8 external/external
+records sha256 565368701aa940e14cc3b602ffbc325325c4aaf3544d8b1224fddfaad14578a2

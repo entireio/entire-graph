@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.ndjson" 16
+{"nodes": null}
+
+file "b.ndjson" 18
+[1,2,"x"]
+42
+null
+
+file "c.ndjson" 9
+not json
+
+file "d.ndjson" 0
+

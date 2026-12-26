@@ -1,0 +1,21 @@
+fixture-archive v1
+file "pom.xml" 693
+<?xml version="1.0"?>
+<!DOCTYPE project [
+ <!ENTITY a "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">
+ <!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">
+ <!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">
+ <!ENTITY d "&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;&c;">
+ <!ENTITY e "&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;&d;">
+ <!ENTITY f "&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;&e;">
+ <!ENTITY x SYSTEM "file:///etc/passwd">
+]>
+<project><modelVersion>4.0.0</modelVersion><groupId>a</groupId><artifactId>&f;&x;</artifactId><version>1</version>
+<build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId></plugin></plugins></build></project>
+
+file "src/main/java/a/Pay.java" 71
+package a; public class Pay { public int charge(int x) { return x; } }
+
+file "src/test/java/a/PayTest.java" 111
+package a; import org.junit.jupiter.api.Test; public class PayTest { @Test void t() { new Pay().charge(1); } }
+

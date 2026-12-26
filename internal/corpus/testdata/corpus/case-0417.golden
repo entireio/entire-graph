@@ -1,0 +1,37 @@
+stats files=1 parsed=1 symbols=8 relations=25 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:struct:Rings 1-1 "struct Rings"
+symbol Swift:a.swift:class:Box 2-4 "actor Box"
+symbol Swift:a.swift:field:Box.rings 3-3 "rings Rings?" qualified "Box.rings" in Swift:a.swift:class:Box
+symbol Swift:a.swift:function:mint 5-5 "func mint() async throws -> Rings?"
+symbol Swift:a.swift:function:mint2 6-6 "func mint2() throws -> Rings?"
+symbol Swift:a.swift:function:consume 7-7 "func consume(_ r: Rings)"
+symbol Swift:a.swift:function:probe 8-11 "func probe(box: Box) async throws"
+symbol Swift:a.swift:function:tail 12-14 "func tail()"
+ASYNC_CALLS Swift:a.swift:function:probe -> Swift:a.swift:function:mint exact 0.85 file/symbol
+CALLS Swift:a.swift:function:probe -> Swift:a.swift:function:consume exact 0.92 file/symbol
+CALLS Swift:a.swift:function:probe -> Swift:a.swift:function:mint exact 0.92 file/symbol
+CALLS Swift:a.swift:function:tail -> Swift:a.swift:function:consume exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:function:mint2 -> Swift:a.swift:struct:Rings exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:function:tail -> Swift:a.swift:struct:Rings exact 0.92 file/symbol
+CONTAINS Swift:a.swift:class:Box -> Swift:a.swift:field:Box.rings exact 1 file/symbol
+DATA_FLOWS Swift:a.swift:struct:Rings -> Swift:a.swift:function:mint exact 0.75 file/symbol
+DATA_FLOWS Swift:a.swift:struct:Rings -> Swift:a.swift:function:mint2 exact 0.75 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Box exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Box.rings exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:consume exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:mint exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:mint2 exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:probe exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:tail exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Rings exact 1 file/symbol
+PARAM_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+PARAM_TYPE Swift:a.swift:function:probe -> Swift:a.swift:class:Box exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:class:Box -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:mint2 -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:probe -> Swift:a.swift:class:Box exact 0.85 file/symbol
+records sha256 4fe9714fa7c7af1c6815442dc79cbe7740f986bd8b51a40acd3301ee73532146

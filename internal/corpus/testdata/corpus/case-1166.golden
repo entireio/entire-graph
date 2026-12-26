@@ -1,0 +1,54 @@
+stats files=2 parsed=2 symbols=13 relations=36 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "repos.ts" TypeScript
+file "svc.ts" TypeScript
+symbol TypeScript:repos.ts:class:RepoA 1-1 "class RepoA"
+symbol TypeScript:repos.ts:method:RepoA.save 1-1 "save(): number" qualified "RepoA.save" in TypeScript:repos.ts:class:RepoA
+symbol TypeScript:svc.ts:class:SvcC 2-2 "class SvcC"
+symbol TypeScript:svc.ts:method:SvcC.constructor 2-2 "constructor()" qualified "SvcC.constructor" in TypeScript:svc.ts:class:SvcC
+symbol TypeScript:svc.ts:method:SvcC.go 2-2 "go()" qualified "SvcC.go" in TypeScript:svc.ts:class:SvcC
+symbol TypeScript:svc.ts:field:SvcC.repo 2-2 "repo" qualified "SvcC.repo" in TypeScript:svc.ts:class:SvcC
+symbol TypeScript:svc.ts:class:SvcM 3-3 "class SvcM"
+symbol TypeScript:svc.ts:method:SvcM.go 3-3 "go()" qualified "SvcM.go" in TypeScript:svc.ts:class:SvcM
+symbol TypeScript:svc.ts:method:SvcM.init 3-3 "init()" qualified "SvcM.init" in TypeScript:svc.ts:class:SvcM
+symbol TypeScript:svc.ts:field:SvcM.repo 3-3 "repo" qualified "SvcM.repo" in TypeScript:svc.ts:class:SvcM
+symbol TypeScript:svc.ts:class:SvcT 4-4 "class SvcT"
+symbol TypeScript:svc.ts:method:SvcT.go 4-4 "go()" qualified "SvcT.go" in TypeScript:svc.ts:class:SvcT
+symbol TypeScript:svc.ts:field:SvcT.repo 4-4 "repo : RepoA" qualified "SvcT.repo" in TypeScript:svc.ts:class:SvcT
+CALLS TypeScript:svc.ts:method:SvcC.go -> TypeScript:repos.ts:method:RepoA.save type_inferred 0.8 module/symbol
+CALLS TypeScript:svc.ts:method:SvcM.go -> TypeScript:repos.ts:method:RepoA.save type_inferred 0.8 module/symbol
+CALLS TypeScript:svc.ts:method:SvcT.go -> TypeScript:repos.ts:method:RepoA.save type_inferred 0.8 module/symbol
+CONSTRUCTS TypeScript:svc.ts:method:SvcC.constructor -> TypeScript:repos.ts:class:RepoA import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:svc.ts:method:SvcM.init -> TypeScript:repos.ts:class:RepoA import_resolved 0.86 module/symbol
+CONTAINS TypeScript:repos.ts:class:RepoA -> TypeScript:repos.ts:method:RepoA.save exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:SvcC -> TypeScript:svc.ts:field:SvcC.repo exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:SvcC -> TypeScript:svc.ts:method:SvcC.constructor exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:SvcC -> TypeScript:svc.ts:method:SvcC.go exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:SvcM -> TypeScript:svc.ts:field:SvcM.repo exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:SvcM -> TypeScript:svc.ts:method:SvcM.go exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:SvcM -> TypeScript:svc.ts:method:SvcM.init exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:SvcT -> TypeScript:svc.ts:field:SvcT.repo exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:SvcT -> TypeScript:svc.ts:method:SvcT.go exact 1 file/symbol
+DEFINES file:repos.ts -> TypeScript:repos.ts:class:RepoA exact 1 file/symbol
+DEFINES file:repos.ts -> TypeScript:repos.ts:method:RepoA.save exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:SvcC exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:SvcM exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:SvcT exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:SvcC.repo exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:SvcM.repo exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:SvcT.repo exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:SvcC.constructor exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:SvcC.go exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:SvcM.go exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:SvcM.init exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:SvcT.go exact 1 file/symbol
+IMPORTS file:svc.ts -> file:repos.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:svc.ts:method:SvcC.go -> TypeScript:svc.ts:field:SvcC.repo type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:svc.ts:method:SvcM.go -> TypeScript:svc.ts:field:SvcM.repo type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:svc.ts:method:SvcT.go -> TypeScript:svc.ts:field:SvcT.repo type_inferred 0.9 file/symbol
+SIMILAR_TO TypeScript:svc.ts:method:SvcC.constructor -> TypeScript:svc.ts:method:SvcC.go pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:svc.ts:method:SvcM.go -> TypeScript:svc.ts:method:SvcM.init pattern 1 workspace/symbol
+USES_TYPE TypeScript:svc.ts:class:SvcT -> TypeScript:repos.ts:class:RepoA import_resolved 0.85 module/symbol
+WRITES_FIELD TypeScript:svc.ts:method:SvcC.constructor -> TypeScript:svc.ts:field:SvcC.repo type_inferred 0.9 file/symbol
+WRITES_FIELD TypeScript:svc.ts:method:SvcM.init -> TypeScript:svc.ts:field:SvcM.repo type_inferred 0.9 file/symbol
+records sha256 711a5dac24e9fa0d4ee1911e6367fef573e3b412277dbfeb119ead369ff3e73e

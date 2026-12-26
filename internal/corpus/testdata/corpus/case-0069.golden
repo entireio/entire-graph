@@ -1,0 +1,58 @@
+stats files=1 parsed=1 symbols=14 relations=39 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:a.cs:type:Handler 3-3 "public delegate int Handler(string input)"
+symbol C#:a.cs:interface:IThing 4-4 "public interface IThing"
+symbol C#:a.cs:class:Widget 5-5 "public class Widget"
+symbol C#:a.cs:class:Holder 6-17 "public class Holder"
+symbol C#:a.cs:field:Holder._registry 7-7 "_registry Dictionary<Widget, string>" qualified "Holder._registry" in C#:a.cs:class:Holder
+symbol C#:a.cs:field:Holder._plain 8-8 "_plain Widget" qualified "Holder._plain" in C#:a.cs:class:Holder
+symbol C#:a.cs:field:Holder._h 9-9 "_h Handler" qualified "Holder._h" in C#:a.cs:class:Holder
+symbol C#:a.cs:field:Holder.Prop 10-10 "Prop Widget" qualified "Holder.Prop" in C#:a.cs:class:Holder
+symbol C#:a.cs:method:Holder.UsePlain 11-11 "public void UsePlain(Widget w)" qualified "Holder.UsePlain" in C#:a.cs:class:Holder
+symbol C#:a.cs:method:Holder.UseGeneric 12-12 "public void UseGeneric(List<Widget> ws)" qualified "Holder.UseGeneric" in C#:a.cs:class:Holder
+symbol C#:a.cs:method:Holder.UseDelegate 13-13 "public void UseDelegate(Handler h)" qualified "Holder.UseDelegate" in C#:a.cs:class:Holder
+symbol C#:a.cs:method:Holder.Ret 14-14 "public Widget Ret()" qualified "Holder.Ret" in C#:a.cs:class:Holder
+symbol C#:a.cs:method:Holder.RetGeneric 15-15 "public List<Widget> RetGeneric()" qualified "Holder.RetGeneric" in C#:a.cs:class:Holder
+symbol C#:a.cs:method:Holder.Local 16-16 "public void Local()" qualified "Holder.Local" in C#:a.cs:class:Holder
+CONSTRUCTS C#:a.cs:method:Holder.Local -> C#:a.cs:class:Widget import_resolved 0.86 module/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder.Prop exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._h exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._plain exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder._registry exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:method:Holder.Local exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:method:Holder.Ret exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:method:Holder.RetGeneric exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:method:Holder.UseDelegate exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:method:Holder.UseGeneric exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:method:Holder.UsePlain exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Holder exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Widget exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder.Prop exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder._h exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder._plain exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder._registry exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:interface:IThing exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Holder.Local exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Holder.Ret exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Holder.RetGeneric exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Holder.UseDelegate exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Holder.UseGeneric exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Holder.UsePlain exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:type:Handler exact 1 file/symbol
+IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+PARAM_TYPE C#:a.cs:method:Holder.UseDelegate -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:Holder.UseGeneric -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:Holder.UsePlain -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:a.cs:method:Holder.RetGeneric -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:a.cs:method:Holder.Ret -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Holder.Local -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Holder.RetGeneric -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Holder.Ret -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Holder.UseDelegate -> C#:a.cs:type:Handler import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Holder.UseGeneric -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Holder.UsePlain -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+records sha256 70f6adf1cfe35372a7782069c0a7f037ce8e88c158eed993cee49890c037470a

@@ -1,0 +1,58 @@
+stats files=6 parsed=6 symbols=14 relations=28 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "crates/app/Cargo.toml" TOML
+file "crates/app/src/local.rs" Rust
+file "crates/app/src/main.rs" Rust
+file "crates/core/Cargo.toml" TOML
+file "crates/core/src/lib.rs" Rust
+external external:config:toml/dependencies config "toml/dependencies"
+external external:config:toml/members config "toml/members"
+external external:config:toml/mycore config "toml/mycore"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:config:toml/workspace config "toml/workspace"
+symbol TOML:Cargo.toml:section:workspace 1-1 "section workspace"
+symbol TOML:Cargo.toml:setting:members 2-2 "setting members"
+symbol TOML:crates/app/Cargo.toml:dependency:mycore 5-5 "dependencies: mycore path ../core"
+symbol TOML:crates/app/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:crates/app/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:crates/app/Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:crates/app/Cargo.toml:section:dependencies 4-4 "section dependencies"
+symbol TOML:crates/app/Cargo.toml:setting:mycore 5-5 "setting mycore"
+symbol Rust:crates/app/src/local.rs:function:here 1-1 "pub fn here()"
+symbol Rust:crates/app/src/main.rs:function:main 3-3 "fn main()"
+symbol TOML:crates/core/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:crates/core/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:crates/core/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:crates/core/src/lib.rs:function:compute 1-1 "pub fn compute() -> i32"
+CALLS Rust:crates/app/src/main.rs:function:main -> Rust:crates/app/src/local.rs:function:here import_resolved 0.86 module/symbol
+CALLS Rust:crates/app/src/main.rs:function:main -> Rust:crates/core/src/lib.rs:function:compute import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:members -> external:config:toml/members pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:section:dependencies -> external:config:toml/dependencies pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:setting:mycore -> external:config:toml/mycore pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:crates/core/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:crates/core/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:crates/core/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:workspace exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:members exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:dependency:mycore exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:section:dependencies exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:mycore exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:crates/app/src/local.rs -> Rust:crates/app/src/local.rs:function:here exact 1 file/symbol
+DEFINES file:crates/app/src/main.rs -> Rust:crates/app/src/main.rs:function:main exact 1 file/symbol
+DEFINES file:crates/core/Cargo.toml -> TOML:crates/core/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:crates/core/Cargo.toml -> TOML:crates/core/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:crates/core/Cargo.toml -> TOML:crates/core/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:crates/core/src/lib.rs -> Rust:crates/core/src/lib.rs:function:compute exact 1 file/symbol
+IMPORTS file:crates/app/src/main.rs -> TOML:crates/app/Cargo.toml:dependency:mycore import_resolved 0.85 module/symbol
+IMPORTS file:crates/app/src/main.rs -> file:crates/core/src/lib.rs import_resolved 0.88 module/file
+records sha256 c2f7b0a042b2d6b80d730b756906c506f54621b59372dbac6250998270d9b692

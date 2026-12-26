@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "keep/a.ts" TypeScript
+symbol TypeScript:keep/a.ts:function:keepMe 1-1 "function keepMe()"
+DEFINES file:keep/a.ts -> TypeScript:keep/a.ts:function:keepMe exact 1 file/symbol
+records sha256 62c3abc3aaaa18e0f4d177ae5c39c504877ff467ba2a4a9d83028b06826a0927

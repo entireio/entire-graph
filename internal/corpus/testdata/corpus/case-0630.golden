@@ -1,0 +1,21 @@
+stats files=4 parsed=4 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "context.go" Go
+file "fmt/fmt.go" Go
+file "go.mod" Go Module
+file "main.go" Go
+external external:import:context import "context"
+external external:import:fmt import "fmt"
+symbol Go:context.go:function:Background 3-3 "func Background() int"
+symbol Go:fmt/fmt.go:function:Println 3-3 "func Println(a int)"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:main.go:function:main 8-11 "func main()"
+CALLS Go:main.go:function:main -> Go:context.go:function:Background import_resolved 0.84 module/symbol
+CALLS Go:main.go:function:main -> Go:fmt/fmt.go:function:Println import_resolved 0.84 module/symbol
+DEFINES file:context.go -> Go:context.go:function:Background exact 1 file/symbol
+DEFINES file:fmt/fmt.go -> Go:fmt/fmt.go:function:Println exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:main.go -> Go:main.go:function:main exact 1 file/symbol
+IMPORTS file:main.go -> external:import:context name_only 0.8 external/external
+IMPORTS file:main.go -> external:import:fmt name_only 0.8 external/external
+records sha256 ef3dc7637b913cc5ab9918b3ebdcb2d02de85f0fa4acff9d4f6be2cdf2156295

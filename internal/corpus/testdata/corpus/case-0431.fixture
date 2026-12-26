@@ -1,0 +1,18 @@
+fixture-archive v1
+file "pkg.sql" 352
+CREATE OR REPLACE PACKAGE BODY billing AS
+  PROCEDURE log_it(p_msg IN VARCHAR2) IS
+  BEGIN
+    INSERT INTO audit_log (msg) VALUES (p_msg);
+  END log_it;
+
+  FUNCTION total(p_id IN NUMBER) RETURN NUMBER IS
+    v NUMBER;
+  BEGIN
+    SELECT SUM(amount) INTO v FROM invoices WHERE cust = p_id;
+    log_it('total');
+    RETURN v;
+  END total;
+END billing;
+/
+

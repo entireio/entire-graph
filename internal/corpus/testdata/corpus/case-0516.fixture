@@ -1,0 +1,13 @@
+fixture-archive v1
+file "A.cs" 142
+public interface IBase {}
+public interface IDerived : IBase {}
+public class Impl : IBase {}
+public class Base {}
+public class Child : Base {}
+
+file "J.java" 87
+interface JBase {}
+interface JDerived extends JBase {}
+class JImpl implements JBase {}
+

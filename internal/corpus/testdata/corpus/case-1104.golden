@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:plain_t 1-1 "CREATE TABLE plain_t (id INT)"
+symbol SQL:s.sql:function:dbo.usp_Load 3-7 "CREATE OR ALTER PROCEDURE [dbo].[usp_Load]" qualified "dbo.usp_Load"
+symbol SQL:s.sql:function:dbo.usp_Refresh 9-9 "CREATE PROC dbo.usp_Refresh AS SELECT 2" qualified "dbo.usp_Refresh"
+DEFINES file:s.sql -> SQL:s.sql:function:dbo.usp_Load exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:function:dbo.usp_Refresh exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:plain_t exact 1 file/symbol
+records sha256 01b8fb710dc20a2a3ea469db3e970362722ef43b06b6f2eaa486edb56b440e0d

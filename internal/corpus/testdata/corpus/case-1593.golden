@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "b.py" Python
+symbol Python:a.py:function:f 1-2 "def f()"
+symbol Python:a.py:function:g 3-4 "def g(x)"
+symbol Python:b.py:function:h 1-2 "def h()"
+CALLS Python:a.py:function:g -> Python:a.py:function:f exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:f -> Python:a.py:function:g exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:f exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:g exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:h exact 1 file/symbol
+records sha256 75e7c5fdd1b559cb17364845b5d3b79e5ba905f46cc5ba23d825511947bc0aaa

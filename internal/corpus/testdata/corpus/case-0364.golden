@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "a.ex" Elixir
+file "b.ex" Elixir
+symbol Elixir:a.ex:module:ChatServer.Channels 1-13 "defmodule ChatServer.Channels" qualified "ChatServer.Channels"
+symbol Elixir:a.ex:method:ChatServer.Channels.create_channel 2-4 "def create_channel(attrs)" qualified "ChatServer.Channels.create_channel" in Elixir:a.ex:module:ChatServer.Channels
+symbol Elixir:a.ex:method:ChatServer.Channels.list_channels 6-8 "def list_channels()" qualified "ChatServer.Channels.list_channels" in Elixir:a.ex:module:ChatServer.Channels
+symbol Elixir:a.ex:method:ChatServer.Channels.local_caller 10-12 "def local_caller(a)" qualified "ChatServer.Channels.local_caller" in Elixir:a.ex:module:ChatServer.Channels
+symbol Elixir:b.ex:module:ChatServer.Api 1-15 "defmodule ChatServer.Api" qualified "ChatServer.Api"
+symbol Elixir:b.ex:method:ChatServer.Api.full 4-6 "def full(attrs)" qualified "ChatServer.Api.full" in Elixir:b.ex:module:ChatServer.Api
+symbol Elixir:b.ex:method:ChatServer.Api.aliased 8-10 "def aliased(attrs)" qualified "ChatServer.Api.aliased" in Elixir:b.ex:module:ChatServer.Api
+symbol Elixir:b.ex:method:ChatServer.Api.lists 12-14 "def lists()" qualified "ChatServer.Api.lists" in Elixir:b.ex:module:ChatServer.Api
+CALLS Elixir:a.ex:method:ChatServer.Channels.local_caller -> Elixir:a.ex:method:ChatServer.Channels.create_channel exact 0.92 file/symbol
+CALLS Elixir:b.ex:method:ChatServer.Api.aliased -> Elixir:a.ex:method:ChatServer.Channels.create_channel import_resolved 0.9 module/symbol
+CALLS Elixir:b.ex:method:ChatServer.Api.full -> Elixir:a.ex:method:ChatServer.Channels.create_channel import_resolved 0.9 module/symbol
+CALLS Elixir:b.ex:method:ChatServer.Api.lists -> Elixir:a.ex:method:ChatServer.Channels.list_channels import_resolved 0.9 module/symbol
+CONTAINS Elixir:a.ex:module:ChatServer.Channels -> Elixir:a.ex:method:ChatServer.Channels.create_channel exact 1 file/symbol
+CONTAINS Elixir:a.ex:module:ChatServer.Channels -> Elixir:a.ex:method:ChatServer.Channels.list_channels exact 1 file/symbol
+CONTAINS Elixir:a.ex:module:ChatServer.Channels -> Elixir:a.ex:method:ChatServer.Channels.local_caller exact 1 file/symbol
+CONTAINS Elixir:b.ex:module:ChatServer.Api -> Elixir:b.ex:method:ChatServer.Api.aliased exact 1 file/symbol
+CONTAINS Elixir:b.ex:module:ChatServer.Api -> Elixir:b.ex:method:ChatServer.Api.full exact 1 file/symbol
+CONTAINS Elixir:b.ex:module:ChatServer.Api -> Elixir:b.ex:method:ChatServer.Api.lists exact 1 file/symbol
+DATA_FLOWS Elixir:a.ex:method:ChatServer.Channels.local_caller -> Elixir:a.ex:method:ChatServer.Channels.create_channel exact 0.7 file/symbol
+DEFINES file:a.ex -> Elixir:a.ex:method:ChatServer.Channels.create_channel exact 1 file/symbol
+DEFINES file:a.ex -> Elixir:a.ex:method:ChatServer.Channels.list_channels exact 1 file/symbol
+DEFINES file:a.ex -> Elixir:a.ex:method:ChatServer.Channels.local_caller exact 1 file/symbol
+DEFINES file:a.ex -> Elixir:a.ex:module:ChatServer.Channels exact 1 file/symbol
+DEFINES file:b.ex -> Elixir:b.ex:method:ChatServer.Api.aliased exact 1 file/symbol
+DEFINES file:b.ex -> Elixir:b.ex:method:ChatServer.Api.full exact 1 file/symbol
+DEFINES file:b.ex -> Elixir:b.ex:method:ChatServer.Api.lists exact 1 file/symbol
+DEFINES file:b.ex -> Elixir:b.ex:module:ChatServer.Api exact 1 file/symbol
+IMPORTS file:b.ex -> file:a.ex import_resolved 0.9 module/file
+records sha256 e2af15c3ee4128e7444bac7d0d0dbd50707fd10f70d11d5140092785505368b1

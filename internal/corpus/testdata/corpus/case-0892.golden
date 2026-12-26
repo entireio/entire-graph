@@ -1,0 +1,109 @@
+stats files=2 parsed=2 symbols=26 relations=77 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+file "b.kt" Kotlin
+external external:import:p.Other import "p.Other"
+symbol Kotlin:a.kt:interface:Greeter 2-2 "interface Greeter"
+symbol Kotlin:a.kt:method:Greeter.greet 2-2 "fun greet()" qualified "Greeter.greet" in Kotlin:a.kt:interface:Greeter
+symbol Kotlin:a.kt:class:Hello 3-3 "class Hello : Greeter"
+symbol Kotlin:a.kt:method:Hello.greet 3-3 "override fun greet()" qualified "Hello.greet" in Kotlin:a.kt:class:Hello
+symbol Kotlin:a.kt:class:Hi 4-4 "class Hi : Greeter"
+symbol Kotlin:a.kt:method:Hi.greet 4-4 "override fun greet()" qualified "Hi.greet" in Kotlin:a.kt:class:Hi
+symbol Kotlin:a.kt:class:Other 5-5 "class Other"
+symbol Kotlin:a.kt:method:Other.greet 5-5 "fun greet()" qualified "Other.greet" in Kotlin:a.kt:class:Other
+symbol Kotlin:a.kt:class:User 6-12 "class User(private val g: Greeter)"
+symbol Kotlin:a.kt:method:User.constructor 6-6 "(private val g: Greeter)" qualified "User.constructor" in Kotlin:a.kt:class:User
+symbol Kotlin:a.kt:field:User.g 6-6 "g Greeter" qualified "User.g" in Kotlin:a.kt:class:User
+symbol Kotlin:a.kt:method:User.use 7-7 "fun use(x: Greeter)" qualified "User.use" in Kotlin:a.kt:class:User
+symbol Kotlin:a.kt:method:User.prop 8-8 "fun prop()" qualified "User.prop" in Kotlin:a.kt:class:User
+symbol Kotlin:a.kt:method:User.thisProp 9-9 "fun thisProp()" qualified "User.thisProp" in Kotlin:a.kt:class:User
+symbol Kotlin:a.kt:method:User.local 10-10 "fun local()" qualified "User.local" in Kotlin:a.kt:class:User
+symbol Kotlin:a.kt:method:User.constructed 11-11 "fun constructed()" qualified "User.constructed" in Kotlin:a.kt:class:User
+symbol Kotlin:a.kt:class:Holder 13-13 "class Holder"
+symbol Kotlin:a.kt:method:Holder.bind 13-13 "fun bind()" qualified "Holder.bind" in Kotlin:a.kt:class:Holder
+symbol Kotlin:a.kt:class:Adapter 14-16 "class Adapter(val holder: Holder)"
+symbol Kotlin:a.kt:method:Adapter.constructor 14-14 "(val holder: Holder)" qualified "Adapter.constructor" in Kotlin:a.kt:class:Adapter
+symbol Kotlin:a.kt:field:Adapter.holder 14-14 "holder Holder" qualified "Adapter.holder" in Kotlin:a.kt:class:Adapter
+symbol Kotlin:a.kt:method:Adapter.bind 15-15 "fun bind()" qualified "Adapter.bind" in Kotlin:a.kt:class:Adapter
+symbol Kotlin:b.kt:class:Far 3-3 "class Far(val o: Other)"
+symbol Kotlin:b.kt:method:Far.constructor 3-3 "(val o: Other)" qualified "Far.constructor" in Kotlin:b.kt:class:Far
+symbol Kotlin:b.kt:method:Far.go 3-3 "fun go()" qualified "Far.go" in Kotlin:b.kt:class:Far
+symbol Kotlin:b.kt:field:Far.o 3-3 "o Other" qualified "Far.o" in Kotlin:b.kt:class:Far
+CALLS Kotlin:a.kt:method:Adapter.bind -> Kotlin:a.kt:method:Holder.bind type_inferred 0.8 file/symbol
+CALLS Kotlin:a.kt:method:User.constructed -> Kotlin:a.kt:method:Hi.greet type_inferred 0.85 file/symbol
+CALLS Kotlin:a.kt:method:User.local -> Kotlin:a.kt:method:Hello.greet type_inferred 0.85 file/symbol
+CALLS Kotlin:a.kt:method:User.prop -> Kotlin:a.kt:method:Greeter.greet type_inferred 0.8 file/symbol
+CALLS Kotlin:a.kt:method:User.prop -> Kotlin:a.kt:method:Hello.greet type_inferred 0.7 file/symbol
+CALLS Kotlin:a.kt:method:User.prop -> Kotlin:a.kt:method:Hi.greet type_inferred 0.7 file/symbol
+CALLS Kotlin:a.kt:method:User.thisProp -> Kotlin:a.kt:method:Greeter.greet type_inferred 0.8 file/symbol
+CALLS Kotlin:a.kt:method:User.thisProp -> Kotlin:a.kt:method:Hello.greet type_inferred 0.7 file/symbol
+CALLS Kotlin:a.kt:method:User.thisProp -> Kotlin:a.kt:method:Hi.greet type_inferred 0.7 file/symbol
+CALLS Kotlin:a.kt:method:User.use -> Kotlin:a.kt:method:Greeter.greet type_inferred 0.83 file/symbol
+CALLS Kotlin:a.kt:method:User.use -> Kotlin:a.kt:method:Hello.greet type_inferred 0.7 file/symbol
+CALLS Kotlin:a.kt:method:User.use -> Kotlin:a.kt:method:Hi.greet type_inferred 0.7 file/symbol
+CALLS Kotlin:b.kt:method:Far.go -> Kotlin:a.kt:method:Other.greet type_inferred 0.8 module/symbol
+CONSTRUCTS Kotlin:a.kt:method:User.constructed -> Kotlin:a.kt:class:Hi exact 0.92 file/symbol
+CONSTRUCTS Kotlin:a.kt:method:User.local -> Kotlin:a.kt:class:Hello exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:class:Adapter -> Kotlin:a.kt:field:Adapter.holder exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Adapter -> Kotlin:a.kt:method:Adapter.bind exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Adapter -> Kotlin:a.kt:method:Adapter.constructor exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Hello -> Kotlin:a.kt:method:Hello.greet exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Hi -> Kotlin:a.kt:method:Hi.greet exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Holder -> Kotlin:a.kt:method:Holder.bind exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Other -> Kotlin:a.kt:method:Other.greet exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:User -> Kotlin:a.kt:field:User.g exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:User -> Kotlin:a.kt:method:User.constructed exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:User -> Kotlin:a.kt:method:User.constructor exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:User -> Kotlin:a.kt:method:User.local exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:User -> Kotlin:a.kt:method:User.prop exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:User -> Kotlin:a.kt:method:User.thisProp exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:User -> Kotlin:a.kt:method:User.use exact 1 file/symbol
+CONTAINS Kotlin:a.kt:interface:Greeter -> Kotlin:a.kt:method:Greeter.greet exact 1 file/symbol
+CONTAINS Kotlin:b.kt:class:Far -> Kotlin:b.kt:field:Far.o exact 1 file/symbol
+CONTAINS Kotlin:b.kt:class:Far -> Kotlin:b.kt:method:Far.constructor exact 1 file/symbol
+CONTAINS Kotlin:b.kt:class:Far -> Kotlin:b.kt:method:Far.go exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Adapter exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Hello exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Hi exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Holder exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Other exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:User exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:field:Adapter.holder exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:field:User.g exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:interface:Greeter exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Adapter.bind exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Adapter.constructor exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Greeter.greet exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Hello.greet exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Hi.greet exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Holder.bind exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Other.greet exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:User.constructed exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:User.constructor exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:User.local exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:User.prop exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:User.thisProp exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:User.use exact 1 file/symbol
+DEFINES file:b.kt -> Kotlin:b.kt:class:Far exact 1 file/symbol
+DEFINES file:b.kt -> Kotlin:b.kt:field:Far.o exact 1 file/symbol
+DEFINES file:b.kt -> Kotlin:b.kt:method:Far.constructor exact 1 file/symbol
+DEFINES file:b.kt -> Kotlin:b.kt:method:Far.go exact 1 file/symbol
+IMPLEMENTS Kotlin:a.kt:class:Hello -> Kotlin:a.kt:interface:Greeter exact 0.9 file/symbol
+IMPLEMENTS Kotlin:a.kt:class:Hi -> Kotlin:a.kt:interface:Greeter exact 0.9 file/symbol
+IMPORTS file:b.kt -> external:import:p.Other name_only 0.8 external/external
+OVERRIDES Kotlin:a.kt:method:Hello.greet -> Kotlin:a.kt:method:Greeter.greet exact 0.85 module/symbol
+OVERRIDES Kotlin:a.kt:method:Hi.greet -> Kotlin:a.kt:method:Greeter.greet exact 0.85 module/symbol
+PARAM_TYPE Kotlin:a.kt:method:Adapter.constructor -> Kotlin:a.kt:class:Holder exact 0.85 file/symbol
+PARAM_TYPE Kotlin:a.kt:method:User.constructor -> Kotlin:a.kt:interface:Greeter exact 0.85 file/symbol
+PARAM_TYPE Kotlin:a.kt:method:User.use -> Kotlin:a.kt:interface:Greeter exact 0.85 file/symbol
+PARAM_TYPE Kotlin:b.kt:method:Far.constructor -> Kotlin:a.kt:class:Other name_only 0.75 module/symbol
+READS_FIELD Kotlin:a.kt:method:User.thisProp -> Kotlin:a.kt:field:User.g type_inferred 0.9 file/symbol
+SIMILAR_TO Kotlin:b.kt:method:Far.constructor -> Kotlin:b.kt:method:Far.go pattern 1 workspace/symbol
+USES_TYPE Kotlin:a.kt:class:Adapter -> Kotlin:a.kt:class:Holder exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:User -> Kotlin:a.kt:interface:Greeter exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:Adapter.constructor -> Kotlin:a.kt:class:Holder exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:User.constructor -> Kotlin:a.kt:interface:Greeter exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:User.use -> Kotlin:a.kt:interface:Greeter exact 0.85 file/symbol
+USES_TYPE Kotlin:b.kt:class:Far -> Kotlin:a.kt:class:Other name_only 0.75 module/symbol
+USES_TYPE Kotlin:b.kt:method:Far.constructor -> Kotlin:a.kt:class:Other name_only 0.75 module/symbol
+records sha256 a6b7d229dfd03546720b21a82072de987ea82bc55f9e1d0043cddbb972edf7e2

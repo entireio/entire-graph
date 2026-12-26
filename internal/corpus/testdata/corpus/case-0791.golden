@@ -1,0 +1,50 @@
+stats files=2 parsed=2 symbols=12 relations=33 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "p/p.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:p/p.go:type:Base 3-3 "Base struct{}"
+symbol Go:p/p.go:method:Base.Log 5-5 "func (b *Base) Log(msg string)" qualified "Base.Log" in Go:p/p.go:type:Base
+symbol Go:p/p.go:type:Server 7-7 "Server struct{ Base }"
+symbol Go:p/p.go:method:Server.Run 9-11 "func (s *Server) Run()" qualified "Server.Run" in Go:p/p.go:type:Server
+symbol Go:p/p.go:type:PS 13-13 "PS struct{ *Base }"
+symbol Go:p/p.go:method:PS.Run 15-15 "func (s *PS) Run()" qualified "PS.Run" in Go:p/p.go:type:PS
+symbol Go:p/p.go:type:Own 17-17 "Own struct{ Base }"
+symbol Go:p/p.go:method:Own.Log 19-19 "func (o *Own) Log(msg string)" qualified "Own.Log" in Go:p/p.go:type:Own
+symbol Go:p/p.go:method:Own.Run 21-21 "func (o *Own) Run()" qualified "Own.Run" in Go:p/p.go:type:Own
+symbol Go:p/p.go:type:Decoy 23-23 "Decoy struct{}"
+symbol Go:p/p.go:method:Decoy.Log 25-25 "func (d *Decoy) Log(msg string)" qualified "Decoy.Log" in Go:p/p.go:type:Decoy
+CALLS Go:p/p.go:method:Own.Run -> Go:p/p.go:method:Own.Log type_inferred 0.85 file/symbol
+CALLS Go:p/p.go:method:PS.Run -> Go:p/p.go:method:Base.Log type_inferred 0.85 file/symbol
+CALLS Go:p/p.go:method:Server.Run -> Go:p/p.go:method:Base.Log type_inferred 0.85 file/symbol
+CONTAINS Go:p/p.go:type:Base -> Go:p/p.go:method:Base.Log exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Decoy -> Go:p/p.go:method:Decoy.Log exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Own -> Go:p/p.go:method:Own.Log exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Own -> Go:p/p.go:method:Own.Run exact 1 file/symbol
+CONTAINS Go:p/p.go:type:PS -> Go:p/p.go:method:PS.Run exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Server -> Go:p/p.go:method:Server.Run exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Base.Log exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Decoy.Log exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Own.Log exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Own.Run exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:PS.Run exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Server.Run exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Base exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Decoy exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Own exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:PS exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Server exact 1 file/symbol
+EXTENDS Go:p/p.go:type:Own -> Go:p/p.go:type:Base exact 0.9 file/symbol
+EXTENDS Go:p/p.go:type:PS -> Go:p/p.go:type:Base exact 0.9 file/symbol
+EXTENDS Go:p/p.go:type:Server -> Go:p/p.go:type:Base exact 0.9 file/symbol
+INHERITS Go:p/p.go:type:Own -> Go:p/p.go:type:Base exact 0.9 file/symbol
+INHERITS Go:p/p.go:type:PS -> Go:p/p.go:type:Base exact 0.9 file/symbol
+INHERITS Go:p/p.go:type:Server -> Go:p/p.go:type:Base exact 0.9 file/symbol
+USES_TYPE Go:p/p.go:method:Base.Log -> Go:p/p.go:type:Base exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Decoy.Log -> Go:p/p.go:type:Decoy exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Own.Log -> Go:p/p.go:type:Own exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Own.Run -> Go:p/p.go:type:Own exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:PS.Run -> Go:p/p.go:type:PS exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Server.Run -> Go:p/p.go:type:Server exact 0.85 file/symbol
+records sha256 876890be242369c93fc034c47ec8960fbe67410f256b157752bcb767c652f428

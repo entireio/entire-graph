@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Foo.m" Objective-C
+symbol Objective-C:Foo.m:class:Foo 1-12 "@implementation Foo - (void)setup { [self _setup]; } - (void)_setup { [self other]; } - (void)helper { } - (void)other { } @end"
+symbol Objective-C:Foo.m:method:Foo.setup 2-4 "- (void)setup" qualified "Foo.setup" in Objective-C:Foo.m:class:Foo
+symbol Objective-C:Foo.m:method:Foo._setup 5-7 "- (void)_setup" qualified "Foo._setup" in Objective-C:Foo.m:class:Foo
+symbol Objective-C:Foo.m:method:Foo.helper 8-9 "- (void)helper" qualified "Foo.helper" in Objective-C:Foo.m:class:Foo
+symbol Objective-C:Foo.m:method:Foo.other 10-11 "- (void)other" qualified "Foo.other" in Objective-C:Foo.m:class:Foo
+CALLS Objective-C:Foo.m:method:Foo._setup -> Objective-C:Foo.m:method:Foo.other type_inferred 0.9 file/symbol
+CALLS Objective-C:Foo.m:method:Foo.setup -> Objective-C:Foo.m:method:Foo._setup type_inferred 0.9 file/symbol
+CONTAINS Objective-C:Foo.m:class:Foo -> Objective-C:Foo.m:method:Foo._setup exact 1 file/symbol
+CONTAINS Objective-C:Foo.m:class:Foo -> Objective-C:Foo.m:method:Foo.helper exact 1 file/symbol
+CONTAINS Objective-C:Foo.m:class:Foo -> Objective-C:Foo.m:method:Foo.other exact 1 file/symbol
+CONTAINS Objective-C:Foo.m:class:Foo -> Objective-C:Foo.m:method:Foo.setup exact 1 file/symbol
+DEFINES file:Foo.m -> Objective-C:Foo.m:class:Foo exact 1 file/symbol
+DEFINES file:Foo.m -> Objective-C:Foo.m:method:Foo._setup exact 1 file/symbol
+DEFINES file:Foo.m -> Objective-C:Foo.m:method:Foo.helper exact 1 file/symbol
+DEFINES file:Foo.m -> Objective-C:Foo.m:method:Foo.other exact 1 file/symbol
+DEFINES file:Foo.m -> Objective-C:Foo.m:method:Foo.setup exact 1 file/symbol
+records sha256 a717f98c3796f247de25498e4ccc62418ec79ec00df098728c9c23d67e53c1fe

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Legacy.cs" 131
+namespace Acme.Legacy { public class Mixer { public static Mixer Instance; public void Play() {} public static void Reset() {} } }
+
+file "Mixer.cs" 138
+namespace Acme.Systems.Audio { public class Mixer { public static Mixer Instance; public void Play() {} public static void Reset() {} } }
+
+file "U.cs" 291
+namespace Acme.Systems.Net {
+  public class U {
+    public void Q1() { var m = Audio.Mixer.Instance; m.Play(); }
+    public void Q3() { Acme.Systems.Audio.Mixer.Reset(); }
+    public void Q4() { Acme.Systems.Audio.Mixer.Instance.Play(); }
+    public void Q5() { Audio.Mixer.Reset(); }
+  }
+}
+

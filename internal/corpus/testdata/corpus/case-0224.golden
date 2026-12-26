@@ -1,0 +1,61 @@
+stats files=1 parsed=1 symbols=16 relations=39 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+external external:import:System.Linq import "System.Linq"
+symbol C#:a.cs:class:AppUser 4-4 "public class AppUser"
+symbol C#:a.cs:class:Config 5-8 "public class Config"
+symbol C#:a.cs:field:Config.Instance 6-6 "Instance Config" qualified "Config.Instance" in C#:a.cs:class:Config
+symbol C#:a.cs:field:Config.Limit 7-7 "Limit int" qualified "Config.Limit" in C#:a.cs:class:Config
+symbol C#:a.cs:class:AppDb 9-12 "public class AppDb"
+symbol C#:a.cs:field:AppDb.Users 10-10 "Users List<AppUser>" qualified "AppDb.Users" in C#:a.cs:class:AppDb
+symbol C#:a.cs:field:AppDb.Orders 11-11 "Orders List<AppUser>" qualified "AppDb.Orders" in C#:a.cs:class:AppDb
+symbol C#:a.cs:class:Svc 13-34 "public class Svc"
+symbol C#:a.cs:field:Svc._db 14-14 "_db AppDb" qualified "Svc._db" in C#:a.cs:class:Svc
+symbol C#:a.cs:field:Svc.Count 15-15 "Count int" qualified "Svc.Count" in C#:a.cs:class:Svc
+symbol C#:a.cs:method:Svc.ViaParam 16-18 "public int ViaParam(AppDb db)" qualified "Svc.ViaParam" in C#:a.cs:class:Svc
+symbol C#:a.cs:method:Svc.ViaField 19-21 "public int ViaField()" qualified "Svc.ViaField" in C#:a.cs:class:Svc
+symbol C#:a.cs:method:Svc.ViaThisField 22-24 "public int ViaThisField()" qualified "Svc.ViaThisField" in C#:a.cs:class:Svc
+symbol C#:a.cs:method:Svc.ViaThis 25-27 "public int ViaThis()" qualified "Svc.ViaThis" in C#:a.cs:class:Svc
+symbol C#:a.cs:method:Svc.ViaStatic 28-30 "public Config ViaStatic()" qualified "Svc.ViaStatic" in C#:a.cs:class:Svc
+symbol C#:a.cs:method:Svc.ViaStaticChain 31-33 "public int ViaStaticChain()" qualified "Svc.ViaStaticChain" in C#:a.cs:class:Svc
+CONTAINS C#:a.cs:class:AppDb -> C#:a.cs:field:AppDb.Orders exact 1 file/symbol
+CONTAINS C#:a.cs:class:AppDb -> C#:a.cs:field:AppDb.Users exact 1 file/symbol
+CONTAINS C#:a.cs:class:Config -> C#:a.cs:field:Config.Instance exact 1 file/symbol
+CONTAINS C#:a.cs:class:Config -> C#:a.cs:field:Config.Limit exact 1 file/symbol
+CONTAINS C#:a.cs:class:Svc -> C#:a.cs:field:Svc.Count exact 1 file/symbol
+CONTAINS C#:a.cs:class:Svc -> C#:a.cs:field:Svc._db exact 1 file/symbol
+CONTAINS C#:a.cs:class:Svc -> C#:a.cs:method:Svc.ViaField exact 1 file/symbol
+CONTAINS C#:a.cs:class:Svc -> C#:a.cs:method:Svc.ViaParam exact 1 file/symbol
+CONTAINS C#:a.cs:class:Svc -> C#:a.cs:method:Svc.ViaStatic exact 1 file/symbol
+CONTAINS C#:a.cs:class:Svc -> C#:a.cs:method:Svc.ViaStaticChain exact 1 file/symbol
+CONTAINS C#:a.cs:class:Svc -> C#:a.cs:method:Svc.ViaThis exact 1 file/symbol
+CONTAINS C#:a.cs:class:Svc -> C#:a.cs:method:Svc.ViaThisField exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:AppDb exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:AppUser exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Config exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Svc exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:AppDb.Orders exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:AppDb.Users exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Config.Instance exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Config.Limit exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Svc.Count exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Svc._db exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Svc.ViaField exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Svc.ViaParam exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Svc.ViaStatic exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Svc.ViaStaticChain exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Svc.ViaThis exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Svc.ViaThisField exact 1 file/symbol
+IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+IMPORTS file:a.cs -> external:import:System.Linq name_only 0.8 external/external
+PARAM_TYPE C#:a.cs:method:Svc.ViaParam -> C#:a.cs:class:AppDb import_resolved 0.85 module/symbol
+READS_FIELD C#:a.cs:method:Svc.ViaParam -> C#:a.cs:field:AppDb.Users type_inferred 0.83 file/symbol
+READS_FIELD C#:a.cs:method:Svc.ViaThisField -> C#:a.cs:field:Svc._db type_inferred 0.9 file/symbol
+READS_FIELD C#:a.cs:method:Svc.ViaThis -> C#:a.cs:field:Svc.Count type_inferred 0.9 file/symbol
+RETURNS_TYPE C#:a.cs:method:Svc.ViaStatic -> C#:a.cs:class:Config import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:AppDb -> C#:a.cs:class:AppUser import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Svc -> C#:a.cs:class:AppDb import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Svc.ViaParam -> C#:a.cs:class:AppDb import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Svc.ViaStatic -> C#:a.cs:class:Config import_resolved 0.85 module/symbol
+records sha256 1aaf658e9c81c7d5ca3b04bd767998237708e323a6bf1d02582af1049f0d7d02

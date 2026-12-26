@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Clojure=semantic
+file "d.clj" Clojure
+symbol Clojure:d.clj:function:local 2-2 "(defn local [x]"
+symbol Clojure:d.clj:function:s 4-4 "(defn s []"
+DEFINES file:d.clj -> Clojure:d.clj:function:local exact 1 file/symbol
+DEFINES file:d.clj -> Clojure:d.clj:function:s exact 1 file/symbol
+records sha256 ad78e9d85fe9a77441a4941ab5d000008431c8f02a927a6d29d6d9053e98a8b4

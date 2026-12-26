@@ -16,8 +16,9 @@ func TestImpactDefaultGolden(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			response := buildImpactResponseOnDisk(impactFixtureSnapshot(), flags)
-			finalizeImpactEvidence(&response)
+			snapshot := impactFixtureSnapshot()
+			response := buildImpactResponseOnDisk(snapshot, flags)
+			finalizeImpactEvidence(&response, &snapshot.Header)
 			var got bytes.Buffer
 			if format == "json" {
 				enc := json.NewEncoder(&got)

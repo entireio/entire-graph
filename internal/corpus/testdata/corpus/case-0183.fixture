@@ -1,0 +1,30 @@
+fixture-archive v1
+file "a.py" 22
+def f():
+    return 1
+
+file "plain/ok.yaml" 52
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ok
+
+file "templates/deploy.yaml" 347
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "chart.fullname" . }}
+spec:
+  {{- if .Values.replicas }}
+  replicas: {{ .Values.replicas }}
+  {{- end }}
+  template:
+    spec:
+      containers:
+        - name: app
+          image: "{{ .Values.image }}"
+{{- with .Values.env }}
+          env:
+{{ toYaml . | indent 12 }}
+{{- end }}
+

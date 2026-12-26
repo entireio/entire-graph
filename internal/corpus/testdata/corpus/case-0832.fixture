@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Base.java" 87
+package p;
+public class Base {
+    public void start() {}
+    public void close() {}
+}
+
+file "Child.java" 212
+package p;
+public class Child extends Base {
+    public void go() { this.start(); }
+    public void bare() { start(); }
+    @Override public void close() { super.close(); }
+    public void own() { this.go(); }
+}
+
+file "Child2.java" 94
+package p;
+public class Child2 extends Base {
+    public void shutdown() { super.close(); }
+}
+
+file "User.java" 130
+package p;
+public class User {
+    public void use(Child worker) { worker.start(); }
+    public void ctl(Base b) { b.start(); }
+}
+

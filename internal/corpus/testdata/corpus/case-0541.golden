@@ -1,0 +1,72 @@
+stats files=2 parsed=2 symbols=19 relations=47 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Seq.cs" C#
+file "U.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:Seq.cs:class:Sequence 1-1 "public class Sequence"
+symbol C#:Seq.cs:method:Sequence.Apply 1-1 "public void Apply()" qualified "Sequence.Apply" in C#:Seq.cs:class:Sequence
+symbol C#:Seq.cs:class:Run 2-2 "public class Run"
+symbol C#:Seq.cs:field:Run.Sequence 2-2 "Sequence Sequence" qualified "Run.Sequence" in C#:Seq.cs:class:Run
+symbol C#:Seq.cs:class:Config 3-3 "public class Config"
+symbol C#:Seq.cs:method:Config.WriteIds 3-3 "public void WriteIds()" qualified "Config.WriteIds" in C#:Seq.cs:class:Config
+symbol C#:Seq.cs:class:Other 4-4 "public class Other"
+symbol C#:Seq.cs:method:Other.Apply 4-4 "public void Apply()" qualified "Other.Apply" in C#:Seq.cs:class:Other
+symbol C#:Seq.cs:method:Other.WriteIds 4-4 "public void WriteIds()" qualified "Other.WriteIds" in C#:Seq.cs:class:Other
+symbol C#:U.cs:class:U 2-12 "public class U"
+symbol C#:U.cs:field:U._configs 3-3 "_configs Config[]" qualified "U._configs" in C#:U.cs:class:U
+symbol C#:U.cs:field:U._list 4-4 "_list List<Config>" qualified "U._list" in C#:U.cs:class:U
+symbol C#:U.cs:field:U._one 5-5 "_one Config" qualified "U._one" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.U 6-6 "public U(Run run)" qualified "U.U" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.Chain 7-7 "public void Chain(Run run)" qualified "U.Chain" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.Elem 8-8 "public void Elem(int i)" qualified "U.Elem" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.ElemL 9-9 "public void ElemL(int i)" qualified "U.ElemL" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.Ctl 10-10 "public void Ctl()" qualified "U.Ctl" in C#:U.cs:class:U
+symbol C#:U.cs:method:U.Helper 11-11 "public void Helper()" qualified "U.Helper" in C#:U.cs:class:U
+CALLS C#:U.cs:method:U.Chain -> C#:Seq.cs:method:Sequence.Apply type_inferred 0.75 module/symbol
+CALLS C#:U.cs:method:U.Ctl -> C#:Seq.cs:method:Config.WriteIds type_inferred 0.8 module/symbol
+CALLS C#:U.cs:method:U.U -> C#:Seq.cs:method:Sequence.Apply type_inferred 0.75 module/symbol
+CALLS C#:U.cs:method:U.U -> C#:U.cs:method:U.Helper exact 0.92 file/symbol
+CONTAINS C#:Seq.cs:class:Config -> C#:Seq.cs:method:Config.WriteIds exact 1 file/symbol
+CONTAINS C#:Seq.cs:class:Other -> C#:Seq.cs:method:Other.Apply exact 1 file/symbol
+CONTAINS C#:Seq.cs:class:Other -> C#:Seq.cs:method:Other.WriteIds exact 1 file/symbol
+CONTAINS C#:Seq.cs:class:Run -> C#:Seq.cs:field:Run.Sequence exact 1 file/symbol
+CONTAINS C#:Seq.cs:class:Sequence -> C#:Seq.cs:method:Sequence.Apply exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:field:U._configs exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:field:U._list exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:field:U._one exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.Chain exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.Ctl exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.Elem exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.ElemL exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.Helper exact 1 file/symbol
+CONTAINS C#:U.cs:class:U -> C#:U.cs:method:U.U exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:class:Config exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:class:Other exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:class:Run exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:class:Sequence exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:field:Run.Sequence exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:method:Config.WriteIds exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:method:Other.Apply exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:method:Other.WriteIds exact 1 file/symbol
+DEFINES file:Seq.cs -> C#:Seq.cs:method:Sequence.Apply exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:class:U exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:field:U._configs exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:field:U._list exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:field:U._one exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.Chain exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.Ctl exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.Elem exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.ElemL exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.Helper exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:U.U exact 1 file/symbol
+IMPORTS file:U.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+PARAM_TYPE C#:U.cs:method:U.Chain -> C#:Seq.cs:class:Run import_resolved 0.85 module/symbol
+PARAM_TYPE C#:U.cs:method:U.U -> C#:Seq.cs:class:Run import_resolved 0.85 module/symbol
+READS_FIELD C#:U.cs:method:U.Chain -> C#:Seq.cs:field:Run.Sequence type_inferred 0.83 module/symbol
+READS_FIELD C#:U.cs:method:U.U -> C#:Seq.cs:field:Run.Sequence type_inferred 0.83 module/symbol
+SIMILAR_TO C#:Seq.cs:method:Other.Apply -> C#:Seq.cs:method:Other.WriteIds pattern 1 workspace/symbol
+USES_TYPE C#:Seq.cs:class:Run -> C#:Seq.cs:class:Sequence exact 0.85 file/symbol
+USES_TYPE C#:U.cs:class:U -> C#:Seq.cs:class:Config import_resolved 0.85 module/symbol
+USES_TYPE C#:U.cs:method:U.Chain -> C#:Seq.cs:class:Run import_resolved 0.85 module/symbol
+USES_TYPE C#:U.cs:method:U.U -> C#:Seq.cs:class:Run import_resolved 0.85 module/symbol
+records sha256 da6fd66fa3c188f395a9bd6f0fa8641a507f4d97dc099a0e582299685720367d

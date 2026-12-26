@@ -1,0 +1,12 @@
+fixture-archive v1
+file "c.ts" 84
+import { mk, boot } from './h';
+export class C {
+  x = mk();
+  static { boot(); }
+}
+
+file "h.ts" 75
+export function mk(): number { return 1; }
+export function boot(): void {}
+

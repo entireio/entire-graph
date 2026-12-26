@@ -1,0 +1,12 @@
+fixture-archive v1
+file "A.cs" 181
+public class Svc {
+#if NET8
+    public void Fast() { Helper(); }
+#else
+    public void Slow() { Helper(); }
+#endif
+    public void Helper() {}
+    public void After() { Fast(); }
+}
+

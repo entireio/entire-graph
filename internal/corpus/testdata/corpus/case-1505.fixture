@@ -1,0 +1,9 @@
+fixture-archive v1
+file "bom.py" 54 base64
+//5kAGUAZgAgAGIAbwBtADEANgAoACkAOgAKACAAIAAgACAAcgBlAHQAdQByAG4AIAAxAAoA
+file "c.py" 28
+def control():
+    return 1
+
+file "le.py" 56 base64
+ZABlAGYAIABzAGkAeAB0AGUAZQBuACgAKQA6AAoAIAAgACAAIAByAGUAdAB1AHIAbgAgADEACgA=

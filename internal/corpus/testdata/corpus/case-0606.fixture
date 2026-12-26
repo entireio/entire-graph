@@ -1,0 +1,15 @@
+fixture-archive v1
+file "d.cs" 583
+namespace N {
+  public interface IRepo { void Save(); int Count { get; } }
+  public class SqlRepo : IRepo { public void Save() {} public int Count => 1; }
+  public class MemRepo : IRepo { public void Save() {} public int Count => 2; }
+  public interface ISolo { void Go(); }
+  public class OnlyOne : ISolo { public void Go() {} }
+  public class Svc {
+    private readonly IRepo _repo; private readonly ISolo _solo;
+    public Svc(IRepo repo, ISolo solo) { _repo = repo; _solo = solo; }
+    public void Run(IRepo r, ISolo s) { r.Save(); s.Go(); _repo.Save(); var c = r.Count; }
+  }
+}
+

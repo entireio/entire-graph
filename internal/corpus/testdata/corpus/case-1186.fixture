@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.ts" 40
+export class Alpha { static save() {} }
+
+file "b.ts" 39
+export class Beta { static save() {} }
+
+file "use.ts" 135
+import { Beta } from './b';
+import { Alpha } from './a';
+export function go() { Beta.save(); }
+export function go2() { Alpha.save(); }
+

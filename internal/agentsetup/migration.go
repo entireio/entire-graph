@@ -1,7 +1,6 @@
 package agentsetup
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,17 +12,21 @@ import (
 // There is exactly one workflow body, in Path; generated files are not setup state.
 const legacyRedirect = "Read the repository-root .entire/agent-guide.md for the current agent workflow.\n"
 
+// migrateMarkers removes a legacy per-product managed block. Like the current block, a legacy
+// marker shown in a Markdown code sample is user text and is left in place.
 func migrateMarkers(content []byte) ([]byte, error) {
 	for _, product := range []string{"graph", "brain"} {
-		begin, end := []byte("<!-- entire-"+product+":begin -->"), []byte("<!-- entire-"+product+":end -->")
-		n, m := bytes.Count(content, begin), bytes.Count(content, end)
-		if n == 0 && m == 0 {
+		begin, end := "<!-- entire-"+product+":begin -->", "<!-- entire-"+product+":end -->"
+		lines := scanMarkdownCode(content)
+		begins, openBegin := liveTokens(content, lines, begin)
+		ends, openEnd := liveTokens(content, lines, end)
+		if len(begins) == 0 && len(ends) == 0 && openBegin == 0 && openEnd == 0 {
 			continue
 		}
-		a, b := bytes.Index(content, begin), bytes.Index(content, end)
-		if n != 1 || m != 1 || a >= b {
+		if len(begins) != 1 || len(ends) != 1 || openBegin != 0 || openEnd != 0 || begins[0] >= ends[0] {
 			return nil, fmt.Errorf("malformed Entire %s managed markers; repair before regenerating", product)
 		}
+		a, b := begins[0], ends[0]
 		content = append(append([]byte{}, content[:a]...), content[b+len(end):]...)
 	}
 	return content, nil
@@ -74,12 +77,26 @@ func preflightLegacy(root *os.Root, abs string) ([]string, error) {
 	}
 	return names, nil
 }
-func writeLegacy(root *os.Root, names []string) error {
+
+// writeLegacy replaces each legacy guide in names with the redirect. With a plan it records the
+// replacements instead (PlanInstall).
+func writeLegacy(root *os.Root, names []string, plan *Plan) error {
 	for _, name := range names {
 		// Recheck identity after materializing the canonical guide and before writes.
 		a, ea := statContainedFile(root, name)
 		b, eb := statContainedFile(root, Path)
 		if ea == nil && eb == nil && os.SameFile(a, b) {
+			continue
+		}
+		// A redirect already in place (CRLF included) is not rewritten: a second setup keeps its
+		// inode.
+		if current, err := readContainedFile(root, name, int64(len(legacyRedirect))+1); err == nil && strings.ReplaceAll(string(current), "\r\n", "\n") == legacyRedirect {
+			continue
+		}
+		if plan != nil {
+			if err := plan.addFile(root, name); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := writeContainedFile(root, name, []byte(legacyRedirect), 0644); err != nil {
@@ -91,46 +108,86 @@ func writeLegacy(root *os.Root, names []string) error {
 
 // Context gives explicit roots precedence over the host root; otherwise it finds
 // the nearest Git root without invoking Git. Explicit roots can be non-Git projects.
+// The home folder is never taken as the root unless passed explicitly; see ResolveRoot.
 func Context(explicit, host string) (string, error) {
-	p := explicit
-	if p == "" {
-		p = host
+	root, _, err := ResolveRoot(explicit, host)
+	return root, err
+}
+
+// ResolveRoot is Context that also reports the home folder it refused: skippedHome is that folder
+// when the host root or the nearest Git root was the user's home, which then yields root "". A home
+// folder under version control (dotfiles) is not a project: taking it would write the guides and
+// the Claude settings into the home folder whenever setup ran in a subfolder that is not a
+// repository itself. Only an explicit root (--repo) may name it.
+func ResolveRoot(explicit, host string) (root, skippedHome string, err error) {
+	if explicit != "" {
+		root, err := statRoot(explicit)
+		return root, "", err
 	}
-	if p != "" {
-		abs, err := filepath.Abs(p)
+	if host != "" {
+		root, err := statRoot(host)
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
-		info, err := os.Stat(abs)
-		if err != nil {
-			return "", err
+		if isHomeFolder(root) {
+			return "", root, nil
 		}
-		if !info.IsDir() {
-			return "", fmt.Errorf("project root is not a directory: %s", abs)
-		}
-		return abs, nil
+		return root, "", nil
 	}
 	p, err := os.Getwd()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	ceilings := gitCeilingDirectories()
 	for {
 		_, err := os.Lstat(filepath.Join(p, ".git"))
 		if err == nil {
-			return p, nil
+			if isHomeFolder(p) {
+				return "", p, nil
+			}
+			return p, "", nil
 		}
 		if !os.IsNotExist(err) {
-			return "", err
+			return "", "", err
 		}
 		// The starting directory is examined even when it is itself a
 		// ceiling, as git does; the walk never steps UP into one.
 		parent := filepath.Dir(p)
 		if parent == p || isGitCeiling(parent, ceilings) {
-			return "", nil
+			return "", "", nil
 		}
 		p = parent
 	}
+}
+
+func statRoot(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return "", fmt.Errorf("project root is not a directory: %s", abs)
+	}
+	return abs, nil
+}
+
+// isHomeFolder reports whether dir is the user's home folder, compared as files so a home reached
+// through a symlink (or spelled with different case on a case-insensitive volume) still matches.
+func isHomeFolder(dir string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return false
+	}
+	homeInfo, err := os.Stat(home)
+	if err != nil {
+		return false
+	}
+	dirInfo, err := os.Stat(dir)
+	return err == nil && os.SameFile(homeInfo, dirInfo)
 }
 
 // safeKey permits only Brain's normalized repository-key components.

@@ -1,0 +1,24 @@
+fixture-archive v1
+file "go.mod" 29
+module example.com/e
+go 1.22
+
+file "s.go" 438
+package e
+type A struct{}
+func (a A) Hello() {}
+type B struct{}
+func (b B) Hello() {}
+type Both struct{ A; B }
+type Greeter interface{ Greet() }
+type Loud interface{ Greeter; Shout() }
+type Impl struct{}
+func (i Impl) Greet() {}
+type Named struct{ base A }
+func amb(x Both) { }
+func viaIface(l Loud) { l.Greet() }
+func viaNamed(n Named) { n.base.Hello() }
+type Deep struct{ Both2 }
+type Both2 struct{ *A }
+func deep(d Deep) { d.Hello() }
+

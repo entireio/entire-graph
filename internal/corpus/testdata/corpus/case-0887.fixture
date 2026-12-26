@@ -1,0 +1,50 @@
+fixture-archive v1
+file "JavaScreen.java" 129
+package p;
+import android.app.Activity;
+public class JavaScreen extends Activity {
+    String title() { return getString(1); }
+}
+
+file "KotlinCaller.kt" 259
+package p
+class KotlinCaller {
+    fun callSingle() {
+        Logger.single()
+    }
+    fun callOverloaded() {
+        Logger.overloaded(1)
+    }
+}
+class KotlinInit {
+    init {
+        Logger.single()
+    }
+}
+class KotlinProp {
+    val x = Logger.single()
+}
+
+file "KotlinScreen.kt" 134
+package p
+import android.app.Activity
+class KotlinScreen : Activity() {
+    fun title(): String {
+        return getString(1)
+    }
+}
+
+file "Logger.java" 161
+package p;
+public class Logger {
+    public static void single() {}
+    public static void overloaded(int a) {}
+    public static void overloaded(String a) {}
+}
+
+file "Prefs.java" 85
+package p;
+public class Prefs {
+    public String getString(int id) { return ""; }
+}
+

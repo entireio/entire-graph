@@ -1,0 +1,26 @@
+stats files=1 parsed=1 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "p.py" Python
+external external:import:typing import "typing"
+external external:import:typing.Self import "typing.Self"
+symbol Python:p.py:class:Temp 2-13 "class Temp"
+symbol Python:p.py:method:Temp.value#sig:af15a52d48787f22 3-5 "def value(self)" qualified "Temp.value" in Python:p.py:class:Temp
+symbol Python:p.py:method:Temp.value#sig:4841fbeabd062cea 6-8 "def value(self, v)" qualified "Temp.value" in Python:p.py:class:Temp
+symbol Python:p.py:method:Temp.value#sig:af15a52d48787f22#2 9-11 "def value(self)" qualified "Temp.value" in Python:p.py:class:Temp
+symbol Python:p.py:method:Temp.clone 12-13 "def clone(self) -> Self" qualified "Temp.clone" in Python:p.py:class:Temp
+symbol Python:p.py:function:setter 14-15 "def setter()"
+symbol Python:p.py:function:Self2 16-17 "def Self2()"
+CONTAINS Python:p.py:class:Temp -> Python:p.py:method:Temp.clone exact 1 file/symbol
+CONTAINS Python:p.py:class:Temp -> Python:p.py:method:Temp.value#sig:4841fbeabd062cea exact 1 file/symbol
+CONTAINS Python:p.py:class:Temp -> Python:p.py:method:Temp.value#sig:af15a52d48787f22 exact 1 file/symbol
+CONTAINS Python:p.py:class:Temp -> Python:p.py:method:Temp.value#sig:af15a52d48787f22#2 exact 1 file/symbol
+DEFINES file:p.py -> Python:p.py:class:Temp exact 1 file/symbol
+DEFINES file:p.py -> Python:p.py:function:Self2 exact 1 file/symbol
+DEFINES file:p.py -> Python:p.py:function:setter exact 1 file/symbol
+DEFINES file:p.py -> Python:p.py:method:Temp.clone exact 1 file/symbol
+DEFINES file:p.py -> Python:p.py:method:Temp.value#sig:4841fbeabd062cea exact 1 file/symbol
+DEFINES file:p.py -> Python:p.py:method:Temp.value#sig:af15a52d48787f22 exact 1 file/symbol
+DEFINES file:p.py -> Python:p.py:method:Temp.value#sig:af15a52d48787f22#2 exact 1 file/symbol
+IMPORTS file:p.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:p.py -> external:import:typing.Self name_only 0.8 external/external
+records sha256 143ad1be42f6b32d00609a42abe2624a8cb5dc7e95c2a260065fd68ee7440b9f

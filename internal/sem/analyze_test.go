@@ -397,14 +397,15 @@ func TestAnalyzeGitRangeSurfacesModuleScopeChange(t *testing.T) {
 	git(t, repo, "commit", "-m", "initial")
 	base := rev(t, repo, "HEAD")
 
-	// Only module-scope code changes: a trailing top-level comment is added
-	// while validate_token stays byte-for-byte identical. Without module-scope
-	// attribution this diff would collapse to an empty (null) files list.
+	// Only module-scope code changes: a top-level statement is added while
+	// validate_token stays byte-for-byte identical. Without module-scope
+	// attribution this diff would collapse to an empty (null) files list. A
+	// comment alone is not a change (TestAnalyzeReportsOnlyRealChanges).
 	write(t, repo, "auth.py", `def validate_token(token):
     return bool(token)
 
 
-# module-level configuration note
+TOKEN_TTL = 30
 `)
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "module-scope edit")
@@ -824,7 +825,7 @@ func TestAnalyzeGitRangeMarksUnsupportedChangedFiles(t *testing.T) {
 	write(t, repo, "auth.py", `def validate_token(token):
     return bool(token)
 `)
-	write(t, repo, "shim.Tests.ps1", `Describe "shim" {
+	write(t, repo, "shim.Tests.ps1.unsupported", `Describe "shim" {
     It "runs" { $true | Should -BeTrue }
 }
 `)
@@ -835,7 +836,7 @@ func TestAnalyzeGitRangeMarksUnsupportedChangedFiles(t *testing.T) {
 	write(t, repo, "auth.py", `def validate_token(token, *, issuer=None):
     return bool(token)
 `)
-	write(t, repo, "shim.Tests.ps1", `Describe "shim" {
+	write(t, repo, "shim.Tests.ps1.unsupported", `Describe "shim" {
     It "runs" { $false | Should -BeFalse }
 }
 `)
@@ -859,7 +860,7 @@ func TestAnalyzeGitRangeMarksUnsupportedChangedFiles(t *testing.T) {
 	if marker == nil {
 		t.Fatalf("missing W_UNSUPPORTED_FILE warning: %#v", result.Warnings)
 	}
-	if marker.FilePath != "shim.Tests.ps1" || marker.Severity != "info" {
+	if marker.FilePath != "shim.Tests.ps1.unsupported" || marker.Severity != "info" {
 		t.Fatalf("unexpected marker %#v", marker)
 	}
 }
@@ -1157,8 +1158,8 @@ func TestAnalyzeGitRangeMarksMixedSupportRenames(t *testing.T) {
 		wantStatus string
 		wantPath   string
 	}{
-		{name: "supported to unsupported", fromPath: "sample.go", toPath: "sample.ps1", warnPath: "sample.ps1", wantType: "removed", wantStatus: "D", wantPath: "sample.go"},
-		{name: "unsupported to supported", fromPath: "sample.ps1", toPath: "sample.go", warnPath: "sample.ps1", wantType: "added", wantStatus: "A", wantPath: "sample.go"},
+		{name: "supported to unsupported", fromPath: "sample.go", toPath: "sample.unsupported", warnPath: "sample.unsupported", wantType: "removed", wantStatus: "D", wantPath: "sample.go"},
+		{name: "unsupported to supported", fromPath: "sample.unsupported", toPath: "sample.go", warnPath: "sample.unsupported", wantType: "added", wantStatus: "A", wantPath: "sample.go"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := t.TempDir()
@@ -1185,7 +1186,7 @@ func TestAnalyzeGitRangeMarksMixedSupportRenames(t *testing.T) {
 			// the file leaving or entering the index and the honest delta is the
 			// removals or additions a snapshot of each side would show. This used
 			// to assert no record at all, to avoid a "one-sided phantom": but the
-			// removals are not phantom, because .ps1 is genuinely absent from
+			// removals are not phantom, because .unsupported is absent from
 			// every snapshot, and suppressing them left a consumer unable to
 			// retire the old compound-v1 IDs while the marker named only one path.
 			// A failed PARSE is still suppressed, and for the opposite reason:
@@ -1195,7 +1196,7 @@ func TestAnalyzeGitRangeMarksMixedSupportRenames(t *testing.T) {
 			}
 			reported := result.Files[0]
 			// Restated as what happened to the index, so the path and language
-			// belong to the side the graph holds. Reporting `sample.ps1` as a Go
+			// belong to the side the graph holds. Reporting `sample.unsupported` as a Go
 			// rename would present an unindexed file as a parsed one.
 			if reported.Path != tc.wantPath || reported.Status != tc.wantStatus || reported.OldPath != "" {
 				t.Fatalf("file = %#v, want %s of %q with no rename provenance", reported, tc.wantStatus, tc.wantPath)

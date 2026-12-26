@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=4 relations=14 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:class:A 1-2 "class A"
+symbol Python:m.py:class:B 4-5 "class B"
+symbol Python:m.py:function:f 7-8 "def f(x: list[A]) -> dict[str, B]"
+symbol Python:m.py:function:g 10-11 "def g(x: A) -> B"
+CONSTRUCTS Python:m.py:function:g -> Python:m.py:class:B exact 0.92 file/symbol
+DATA_FLOWS Python:m.py:class:B -> Python:m.py:function:g exact 0.75 file/symbol
+DEFINES file:m.py -> Python:m.py:class:A exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:B exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:f exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:g exact 1 file/symbol
+PARAM_TYPE Python:m.py:function:f -> Python:m.py:class:A exact 0.85 file/symbol
+PARAM_TYPE Python:m.py:function:g -> Python:m.py:class:A exact 0.85 file/symbol
+RETURNS_TYPE Python:m.py:function:f -> Python:m.py:class:B exact 0.85 file/symbol
+RETURNS_TYPE Python:m.py:function:g -> Python:m.py:class:B exact 0.85 file/symbol
+USES_TYPE Python:m.py:function:f -> Python:m.py:class:A exact 0.85 file/symbol
+USES_TYPE Python:m.py:function:f -> Python:m.py:class:B exact 0.85 file/symbol
+USES_TYPE Python:m.py:function:g -> Python:m.py:class:A exact 0.85 file/symbol
+USES_TYPE Python:m.py:function:g -> Python:m.py:class:B exact 0.85 file/symbol
+records sha256 eeb0f596fc18767dad4dd6e2a73222ae9a09c65d0b6fc7d91969c93c6547aeef

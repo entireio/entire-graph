@@ -1,0 +1,44 @@
+stats files=2 parsed=2 symbols=12 relations=23 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/lib.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/lib.rs:struct:Circle 1-1 "pub struct Circle"
+symbol Rust:src/lib.rs:field:Circle.r 1-1 "r f64" qualified "Circle.r" in Rust:src/lib.rs:struct:Circle
+symbol Rust:src/lib.rs:method:Circle.new 3-3 "pub fn new(r: f64) -> Self" qualified "Circle.new" in Rust:src/lib.rs:struct:Circle
+symbol Rust:src/lib.rs:method:Circle.scaled 4-4 "pub fn scaled(&self, k: f64) -> Self" qualified "Circle.scaled" in Rust:src/lib.rs:struct:Circle
+symbol Rust:src/lib.rs:method:Circle.same 5-5 "pub fn same(a: &Self) -> Self" qualified "Circle.same" in Rust:src/lib.rs:struct:Circle
+symbol Rust:src/lib.rs:struct:Square 7-7 "pub struct Square"
+symbol Rust:src/lib.rs:field:Square.s 7-7 "s f64" qualified "Square.s" in Rust:src/lib.rs:struct:Square
+symbol Rust:src/lib.rs:method:Square.new 9-9 "pub fn new(s: f64) -> Self" qualified "Square.new" in Rust:src/lib.rs:struct:Square
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/lib.rs:struct:Circle -> Rust:src/lib.rs:field:Circle.r exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Circle -> Rust:src/lib.rs:method:Circle.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Circle -> Rust:src/lib.rs:method:Circle.same exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Circle -> Rust:src/lib.rs:method:Circle.scaled exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Square -> Rust:src/lib.rs:field:Square.s exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Square -> Rust:src/lib.rs:method:Square.new exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Circle.r exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Square.s exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Circle.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Circle.same exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Circle.scaled exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Square.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Circle exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Square exact 1 file/symbol
+READS_FIELD Rust:src/lib.rs:method:Circle.scaled -> Rust:src/lib.rs:field:Circle.r type_inferred 0.9 file/symbol
+records sha256 59154ac664ff2f29c1bd3e5952b83e03a0c25e13d7c0631550989777162ef0fd

@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "t.ts" TypeScript
+symbol TypeScript:t.ts:interface:User 1-1 "interface User"
+symbol TypeScript:t.ts:field:User.id 1-1 "id : string" qualified "User.id" in TypeScript:t.ts:interface:User
+symbol TypeScript:t.ts:interface:Result 2-2 "interface Result"
+symbol TypeScript:t.ts:field:Result.ok 2-2 "ok : boolean" qualified "Result.ok" in TypeScript:t.ts:interface:Result
+symbol TypeScript:t.ts:class:Svc 3-3 "class Svc"
+symbol TypeScript:t.ts:method:Svc.m 3-3 "m(u: User): Result" qualified "Svc.m" in TypeScript:t.ts:class:Svc
+symbol TypeScript:t.ts:function:f 4-4 "function f(u: User): Result"
+CONTAINS TypeScript:t.ts:class:Svc -> TypeScript:t.ts:method:Svc.m exact 1 file/symbol
+CONTAINS TypeScript:t.ts:interface:Result -> TypeScript:t.ts:field:Result.ok exact 1 file/symbol
+CONTAINS TypeScript:t.ts:interface:User -> TypeScript:t.ts:field:User.id exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:Svc exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:Result.ok exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:User.id exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:f exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:interface:Result exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:interface:User exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:Svc.m exact 1 file/symbol
+PARAM_TYPE TypeScript:t.ts:function:f -> TypeScript:t.ts:interface:User exact 0.85 file/symbol
+PARAM_TYPE TypeScript:t.ts:method:Svc.m -> TypeScript:t.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:function:f -> TypeScript:t.ts:interface:Result exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:function:f -> TypeScript:t.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:method:Svc.m -> TypeScript:t.ts:interface:Result exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:method:Svc.m -> TypeScript:t.ts:interface:User exact 0.85 file/symbol
+records sha256 5ef1fe6fb919d8c9ffe964ad6d7ac4072ce4307bc244a4f964b1df08491584e7

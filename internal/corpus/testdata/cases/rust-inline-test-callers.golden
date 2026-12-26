@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+external external:import:super::* import "super::*"
+symbol Rust:src/lib.rs:function:compute 1-1 "fn compute()"
+symbol Rust:src/lib.rs:function:production 2-2 "fn production()"
+symbol Rust:src/lib.rs:function:checks 7-7 "fn checks()"
+CALLS Rust:src/lib.rs:function:checks -> Rust:src/lib.rs:function:compute exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:production -> Rust:src/lib.rs:function:compute exact 0.92 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:checks exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:compute exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:production exact 1 file/symbol
+IMPORTS file:src/lib.rs -> external:import:super::* name_only 0.8 external/external
+TESTS Rust:src/lib.rs:function:checks -> Rust:src/lib.rs:function:compute exact 0.92 file/symbol
+TESTS Rust:src/lib.rs:function:checks -> file:src/lib.rs exact 1 module/file
+records sha256 5fee9dd12b12c468aeab2e607ce698987fb172717ffd292cd1435bb7c3661284

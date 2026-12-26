@@ -1,0 +1,23 @@
+fixture-archive v1
+file "a.cs" 535
+namespace App {
+    public class Client {}
+    public class Cache {}
+    public static class Factory {
+        public static Client Build(string s) {
+            return null;
+        }
+        public static int Next() {
+            return 1;
+        }
+    }
+    public class Service {
+        private readonly Client _client = Factory.Build("x");
+        public int Number { get; set; } = Factory.Next();
+        static readonly Cache _cache = new Cache();
+        public void Run() {
+            Factory.Build("y");
+        }
+    }
+}
+

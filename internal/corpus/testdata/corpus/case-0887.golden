@@ -1,0 +1,69 @@
+stats files=5 parsed=5 symbols=17 relations=42 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic
+file "JavaScreen.java" Java
+file "KotlinCaller.kt" Kotlin
+file "KotlinScreen.kt" Kotlin
+file "Logger.java" Java
+file "Prefs.java" Java
+external external:import:android.app.Activity import "android.app.Activity"
+external external:type:Activity type "Activity"
+symbol Java:JavaScreen.java:class:JavaScreen 3-5 "public class JavaScreen extends Activity"
+symbol Java:JavaScreen.java:method:JavaScreen.title 4-4 "String title()" qualified "JavaScreen.title" in Java:JavaScreen.java:class:JavaScreen
+symbol Kotlin:KotlinCaller.kt:class:KotlinCaller 2-9 "class KotlinCaller"
+symbol Kotlin:KotlinCaller.kt:method:KotlinCaller.callSingle 3-5 "fun callSingle()" qualified "KotlinCaller.callSingle" in Kotlin:KotlinCaller.kt:class:KotlinCaller
+symbol Kotlin:KotlinCaller.kt:method:KotlinCaller.callOverloaded 6-8 "fun callOverloaded()" qualified "KotlinCaller.callOverloaded" in Kotlin:KotlinCaller.kt:class:KotlinCaller
+symbol Kotlin:KotlinCaller.kt:class:KotlinInit 10-14 "class KotlinInit"
+symbol Kotlin:KotlinCaller.kt:method:KotlinInit.init 11-13 "init { Logger.single() }" qualified "KotlinInit.init" in Kotlin:KotlinCaller.kt:class:KotlinInit
+symbol Kotlin:KotlinCaller.kt:class:KotlinProp 15-17 "class KotlinProp"
+symbol Kotlin:KotlinCaller.kt:field:KotlinProp.x 16-16 "x" qualified "KotlinProp.x" in Kotlin:KotlinCaller.kt:class:KotlinProp
+symbol Kotlin:KotlinScreen.kt:class:KotlinScreen 3-7 "class KotlinScreen : Activity()"
+symbol Kotlin:KotlinScreen.kt:method:KotlinScreen.title 4-6 "fun title(): String" qualified "KotlinScreen.title" in Kotlin:KotlinScreen.kt:class:KotlinScreen
+symbol Java:Logger.java:class:Logger 2-6 "public class Logger"
+symbol Java:Logger.java:method:Logger.single 3-3 "public static void single()" qualified "Logger.single" in Java:Logger.java:class:Logger
+symbol Java:Logger.java:method:Logger.overloaded#sig:1bbe220b15793f4a 4-4 "public static void overloaded(int a)" qualified "Logger.overloaded" in Java:Logger.java:class:Logger
+symbol Java:Logger.java:method:Logger.overloaded#sig:35bedc74c9d491cc 5-5 "public static void overloaded(String a)" qualified "Logger.overloaded" in Java:Logger.java:class:Logger
+symbol Java:Prefs.java:class:Prefs 2-4 "public class Prefs"
+symbol Java:Prefs.java:method:Prefs.getString 3-3 "public String getString(int id)" qualified "Prefs.getString" in Java:Prefs.java:class:Prefs
+CALLS Java:JavaScreen.java:method:JavaScreen.title -> Java:Prefs.java:method:Prefs.getString name_only 0.68 workspace/symbol
+CALLS Kotlin:KotlinCaller.kt:field:KotlinProp.x -> Java:Logger.java:method:Logger.single name_only 0.66 module/symbol
+CALLS Kotlin:KotlinCaller.kt:method:KotlinCaller.callOverloaded -> Java:Logger.java:method:Logger.overloaded#sig:1bbe220b15793f4a type_inferred 0.82 module/symbol
+CALLS Kotlin:KotlinCaller.kt:method:KotlinCaller.callSingle -> Java:Logger.java:method:Logger.single name_only 0.66 module/symbol
+CALLS Kotlin:KotlinCaller.kt:method:KotlinInit.init -> Java:Logger.java:method:Logger.single name_only 0.66 module/symbol
+CALLS Kotlin:KotlinScreen.kt:method:KotlinScreen.title -> Java:Prefs.java:method:Prefs.getString name_only 0.68 workspace/symbol
+CONTAINS Java:JavaScreen.java:class:JavaScreen -> Java:JavaScreen.java:method:JavaScreen.title exact 1 file/symbol
+CONTAINS Java:Logger.java:class:Logger -> Java:Logger.java:method:Logger.overloaded#sig:1bbe220b15793f4a exact 1 file/symbol
+CONTAINS Java:Logger.java:class:Logger -> Java:Logger.java:method:Logger.overloaded#sig:35bedc74c9d491cc exact 1 file/symbol
+CONTAINS Java:Logger.java:class:Logger -> Java:Logger.java:method:Logger.single exact 1 file/symbol
+CONTAINS Java:Prefs.java:class:Prefs -> Java:Prefs.java:method:Prefs.getString exact 1 file/symbol
+CONTAINS Kotlin:KotlinCaller.kt:class:KotlinCaller -> Kotlin:KotlinCaller.kt:method:KotlinCaller.callOverloaded exact 1 file/symbol
+CONTAINS Kotlin:KotlinCaller.kt:class:KotlinCaller -> Kotlin:KotlinCaller.kt:method:KotlinCaller.callSingle exact 1 file/symbol
+CONTAINS Kotlin:KotlinCaller.kt:class:KotlinInit -> Kotlin:KotlinCaller.kt:method:KotlinInit.init exact 1 file/symbol
+CONTAINS Kotlin:KotlinCaller.kt:class:KotlinProp -> Kotlin:KotlinCaller.kt:field:KotlinProp.x exact 1 file/symbol
+CONTAINS Kotlin:KotlinScreen.kt:class:KotlinScreen -> Kotlin:KotlinScreen.kt:method:KotlinScreen.title exact 1 file/symbol
+DATA_FLOWS Java:Prefs.java:method:Prefs.getString -> Java:JavaScreen.java:method:JavaScreen.title name_only 0.68 workspace/symbol
+DATA_FLOWS Java:Prefs.java:method:Prefs.getString -> Kotlin:KotlinScreen.kt:method:KotlinScreen.title name_only 0.68 workspace/symbol
+DEFINES file:JavaScreen.java -> Java:JavaScreen.java:class:JavaScreen exact 1 file/symbol
+DEFINES file:JavaScreen.java -> Java:JavaScreen.java:method:JavaScreen.title exact 1 file/symbol
+DEFINES file:KotlinCaller.kt -> Kotlin:KotlinCaller.kt:class:KotlinCaller exact 1 file/symbol
+DEFINES file:KotlinCaller.kt -> Kotlin:KotlinCaller.kt:class:KotlinInit exact 1 file/symbol
+DEFINES file:KotlinCaller.kt -> Kotlin:KotlinCaller.kt:class:KotlinProp exact 1 file/symbol
+DEFINES file:KotlinCaller.kt -> Kotlin:KotlinCaller.kt:field:KotlinProp.x exact 1 file/symbol
+DEFINES file:KotlinCaller.kt -> Kotlin:KotlinCaller.kt:method:KotlinCaller.callOverloaded exact 1 file/symbol
+DEFINES file:KotlinCaller.kt -> Kotlin:KotlinCaller.kt:method:KotlinCaller.callSingle exact 1 file/symbol
+DEFINES file:KotlinCaller.kt -> Kotlin:KotlinCaller.kt:method:KotlinInit.init exact 1 file/symbol
+DEFINES file:KotlinScreen.kt -> Kotlin:KotlinScreen.kt:class:KotlinScreen exact 1 file/symbol
+DEFINES file:KotlinScreen.kt -> Kotlin:KotlinScreen.kt:method:KotlinScreen.title exact 1 file/symbol
+DEFINES file:Logger.java -> Java:Logger.java:class:Logger exact 1 file/symbol
+DEFINES file:Logger.java -> Java:Logger.java:method:Logger.overloaded#sig:1bbe220b15793f4a exact 1 file/symbol
+DEFINES file:Logger.java -> Java:Logger.java:method:Logger.overloaded#sig:35bedc74c9d491cc exact 1 file/symbol
+DEFINES file:Logger.java -> Java:Logger.java:method:Logger.single exact 1 file/symbol
+DEFINES file:Prefs.java -> Java:Prefs.java:class:Prefs exact 1 file/symbol
+DEFINES file:Prefs.java -> Java:Prefs.java:method:Prefs.getString exact 1 file/symbol
+EXTENDS Java:JavaScreen.java:class:JavaScreen -> external:type:Activity name_only 0.8 external/external
+EXTENDS Kotlin:KotlinScreen.kt:class:KotlinScreen -> external:type:Activity name_only 0.8 external/external
+IMPORTS file:JavaScreen.java -> external:import:android.app.Activity name_only 0.8 external/external
+IMPORTS file:KotlinScreen.kt -> external:import:android.app.Activity name_only 0.8 external/external
+INHERITS Java:JavaScreen.java:class:JavaScreen -> external:type:Activity name_only 0.8 external/external
+INHERITS Kotlin:KotlinScreen.kt:class:KotlinScreen -> external:type:Activity name_only 0.8 external/external
+USES_TYPE Kotlin:KotlinCaller.kt:method:KotlinInit.init -> Java:Logger.java:class:Logger name_only 0.75 module/symbol
+records sha256 eb0c7fecb09006020b794ea6c58400ca640a54cd4bd6142ccefdfb821ae130de

@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages R=semantic
+file "counter.R" R
+symbol R:counter.R:class:Counter 1-6 "Counter <- R6::R6Class(\"Counter\", public = list( increment = function() self$count, report = function() print(1) ) )"
+symbol R:counter.R:class:Plain 7-12 "Plain <- R6Class(\"Plain\", public = list( inc2 = function() 1, rep2 = function() print(1) ) )"
+symbol R:counter.R:class:Acc 13-15 "Acc <- methods::setRefClass(\"Acc\", fields = list(total = \"numeric\"), methods = list( add = function(x) { total <<- total + x } ))"
+DEFINES file:counter.R -> R:counter.R:class:Acc exact 1 file/symbol
+DEFINES file:counter.R -> R:counter.R:class:Counter exact 1 file/symbol
+DEFINES file:counter.R -> R:counter.R:class:Plain exact 1 file/symbol
+records sha256 300b666bb41620b5466b38fc28d69d732bbb6a7add6ad4c3ca51674e2e3696c1

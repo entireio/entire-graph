@@ -1,0 +1,21 @@
+fixture-archive v1
+file "project.godot" 17
+config_version=5
+
+file "scripts/player.gd" 196
+extends Node
+const Util = preload("res://scripts/util.gd")
+signal died
+var speed = 10
+func _ready():
+    var local_v = 1
+    Util.helper()
+    move()
+    emit_signal("died")
+func move():
+    pass
+
+file "scripts/util.gd" 35
+static func helper():
+    return 1
+

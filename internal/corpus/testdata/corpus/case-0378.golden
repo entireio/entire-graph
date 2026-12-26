@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=2 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+external external:import:pathlib import "pathlib"
+external external:import:pathlib.Path import "pathlib.Path"
+external external:import:typing import "typing"
+external external:import:typing.List import "typing.List"
+external external:import:typing.Optional import "typing.Optional"
+symbol Python:m.py:class:Thing 5-6 "class Thing"
+symbol Python:m.py:function:f 9-10 "def f(a: str, b: int, p: Path, o: Optional[Thing], l: List[Thing]) -> dict"
+DEFINES file:m.py -> Python:m.py:class:Thing exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:f exact 1 file/symbol
+IMPORTS file:m.py -> external:import:pathlib name_only 0.8 external/external
+IMPORTS file:m.py -> external:import:pathlib.Path name_only 0.8 external/external
+IMPORTS file:m.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:m.py -> external:import:typing.List name_only 0.8 external/external
+IMPORTS file:m.py -> external:import:typing.Optional name_only 0.8 external/external
+PARAM_TYPE Python:m.py:function:f -> Python:m.py:class:Thing exact 0.85 file/symbol
+USES_TYPE Python:m.py:function:f -> Python:m.py:class:Thing exact 0.85 file/symbol
+records sha256 8ef1287db5db8d7f51f0757f52f9bd09db4887c59ac98ff50afda07954497ce3

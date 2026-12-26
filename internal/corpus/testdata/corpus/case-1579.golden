@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=10 relations=18 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "const.php" PHP
+file "here.php" PHP
+symbol PHP:const.php:enum:Suit 2-6 "enum Suit: string"
+symbol PHP:const.php:variable:Suit.Wild 3-3 "Wild = self::Spades" qualified "Suit.Wild" in PHP:const.php:enum:Suit
+symbol PHP:const.php:field:Suit.Spades 4-4 "Spades" qualified "Suit.Spades" in PHP:const.php:enum:Suit
+symbol PHP:const.php:method:Suit.label 5-5 "public function label(): string" qualified "Suit.label" in PHP:const.php:enum:Suit
+symbol PHP:here.php:enum:Suit2 2-9 "enum Suit2: string"
+symbol PHP:here.php:field:Suit2.Spades 3-3 "Spades" qualified "Suit2.Spades" in PHP:here.php:enum:Suit2
+symbol PHP:here.php:method:Suit2.label 4-8 "public function label(): string" qualified "Suit2.label" in PHP:here.php:enum:Suit2
+symbol PHP:here.php:class:K 10-15 "class K"
+symbol PHP:here.php:method:K.a 11-13 "public function a(): string" qualified "K.a" in PHP:here.php:class:K
+symbol PHP:here.php:method:K.b 14-14 "public function b()" qualified "K.b" in PHP:here.php:class:K
+CALLS PHP:here.php:method:K.b -> PHP:here.php:method:K.a type_inferred 0.9 file/symbol
+CONTAINS PHP:const.php:enum:Suit -> PHP:const.php:field:Suit.Spades exact 1 file/symbol
+CONTAINS PHP:const.php:enum:Suit -> PHP:const.php:method:Suit.label exact 1 file/symbol
+CONTAINS PHP:const.php:enum:Suit -> PHP:const.php:variable:Suit.Wild exact 1 file/symbol
+CONTAINS PHP:here.php:class:K -> PHP:here.php:method:K.a exact 1 file/symbol
+CONTAINS PHP:here.php:class:K -> PHP:here.php:method:K.b exact 1 file/symbol
+CONTAINS PHP:here.php:enum:Suit2 -> PHP:here.php:field:Suit2.Spades exact 1 file/symbol
+CONTAINS PHP:here.php:enum:Suit2 -> PHP:here.php:method:Suit2.label exact 1 file/symbol
+DEFINES file:const.php -> PHP:const.php:enum:Suit exact 1 file/symbol
+DEFINES file:const.php -> PHP:const.php:field:Suit.Spades exact 1 file/symbol
+DEFINES file:const.php -> PHP:const.php:method:Suit.label exact 1 file/symbol
+DEFINES file:const.php -> PHP:const.php:variable:Suit.Wild exact 1 file/symbol
+DEFINES file:here.php -> PHP:here.php:class:K exact 1 file/symbol
+DEFINES file:here.php -> PHP:here.php:enum:Suit2 exact 1 file/symbol
+DEFINES file:here.php -> PHP:here.php:field:Suit2.Spades exact 1 file/symbol
+DEFINES file:here.php -> PHP:here.php:method:K.a exact 1 file/symbol
+DEFINES file:here.php -> PHP:here.php:method:K.b exact 1 file/symbol
+DEFINES file:here.php -> PHP:here.php:method:Suit2.label exact 1 file/symbol
+records sha256 397affb0db84e94d1d4dbc223dfb7dc885feaed27b2d98666d25ced2341152a7

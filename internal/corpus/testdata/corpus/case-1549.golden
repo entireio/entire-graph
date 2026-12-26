@@ -1,0 +1,35 @@
+stats files=5 parsed=5 symbols=8 relations=14 partial_failures=4 completeness=unsafe
+languages JavaScript=semantic Python=semantic Ruby=semantic
+warning W_UNDECODED_SOURCE "bin.py" "source is not UTF-8 and contains NUL bytes; UTF-16 and UTF-32 are decoded only with a byte-order mark"
+failure E_PARSE_ERROR "bin.py"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 1 near \"��\\u0000\\u0000 garbage \\u0000\\u0000\"; error ERROR at line 3 column 1 near \"��\\u0000\\u0000\"; error ERROR at line 3 column 14 near \"\\u0000\\u0000\""
+failure E_PARSE_DEPTH_EXCEEDED "deep.js"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted; also: AST nesting exceeded the 5000-level walk limit during relation construction"
+failure E_PARSE_DEPTH_EXCEEDED "deep.py"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted"
+failure E_PARSE_DEPTH_EXCEEDED "deep.rb"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted"
+file "bin.py" Python
+file "deep.js" JavaScript
+file "deep.py" Python
+file "deep.rb" Ruby
+file "good.js" JavaScript
+symbol Python:bin.py:function:a 1-2 "def a()"
+symbol JavaScript:deep.js:function:ok1 1-1 "function ok1()"
+symbol JavaScript:deep.js:function:ok2 5003-5003 "function ok2()"
+symbol Python:deep.py:function:ok3 1-2 "def ok3()"
+symbol Python:deep.py:function:ok4 5003-5004 "def ok4()"
+symbol Ruby:deep.rb:function:ok5 1-3 "def ok5"
+symbol JavaScript:good.js:function:good 1-1 "function good()"
+symbol JavaScript:good.js:function:good2 2-2 "function good2()"
+CALLS JavaScript:deep.js:function:ok2 -> JavaScript:deep.js:function:ok1 exact 0.92 file/symbol
+CALLS JavaScript:good.js:function:good2 -> JavaScript:good.js:function:good exact 0.92 file/symbol
+CALLS Python:deep.py:function:ok4 -> Python:deep.py:function:ok3 exact 0.92 file/symbol
+DATA_FLOWS JavaScript:deep.js:function:ok1 -> JavaScript:deep.js:function:ok2 exact 0.75 file/symbol
+DATA_FLOWS JavaScript:good.js:function:good -> JavaScript:good.js:function:good2 exact 0.75 file/symbol
+DATA_FLOWS Python:deep.py:function:ok3 -> Python:deep.py:function:ok4 exact 0.75 file/symbol
+DEFINES file:bin.py -> Python:bin.py:function:a exact 1 file/symbol
+DEFINES file:deep.js -> JavaScript:deep.js:function:ok1 exact 1 file/symbol
+DEFINES file:deep.js -> JavaScript:deep.js:function:ok2 exact 1 file/symbol
+DEFINES file:deep.py -> Python:deep.py:function:ok3 exact 1 file/symbol
+DEFINES file:deep.py -> Python:deep.py:function:ok4 exact 1 file/symbol
+DEFINES file:deep.rb -> Ruby:deep.rb:function:ok5 exact 1 file/symbol
+DEFINES file:good.js -> JavaScript:good.js:function:good exact 1 file/symbol
+DEFINES file:good.js -> JavaScript:good.js:function:good2 exact 1 file/symbol
+records sha256 2bc5eadbc4e6e1f81d3cdcf32b3f3493917b01f69a8a10c29f3df8783ebd5083

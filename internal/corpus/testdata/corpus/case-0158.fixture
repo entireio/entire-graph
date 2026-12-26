@@ -1,0 +1,13 @@
+fixture-archive v1
+file "main.py" 81
+from док.модуль import привет
+def go():
+    return привет()
+
+file "док/модуль.py" 78
+def привет():
+    return 1
+
+def вызов():
+    return привет()
+

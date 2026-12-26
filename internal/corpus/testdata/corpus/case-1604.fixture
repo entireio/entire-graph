@@ -1,0 +1,18 @@
+fixture-archive v1
+file "W.cs" 376
+namespace App;
+public interface IFoo { void Bar(); }
+public class Widget : IFoo
+{
+    public Widget() { Setup(); }
+    ~Widget() { }
+    void IFoo.Bar() { }
+    void Setup() { }
+    public void Outer() {
+        int Local(int a) { return a; }
+        Local(1);
+    }
+}
+public delegate int Op(int a);
+public class User { public void Go() { var w = new Widget(); w.Outer(); } }
+

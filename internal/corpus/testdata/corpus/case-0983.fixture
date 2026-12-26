@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a.php" 486
+<?php
+class GrandP { public function helper() {} public static function setup() {} }
+class Par extends GrandP {}
+trait T { public function tm() {} public function both() {} }
+class Decoy { public function helper() {} public function tm() {} }
+class Kid extends Par {
+    use T;
+    public function run() {
+        $this->helper();
+        $this->helper();
+        $this->tm();
+    }
+    public function boot() { parent::setup(); }
+    public static function make() { self::setup(); }
+}
+

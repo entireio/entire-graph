@@ -1,0 +1,21 @@
+stats files=5 parsed=5 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic PHP=semantic Python=semantic
+file "Game/Server/server.cpp" C++
+file "Tools/net/ping.cpp" C++
+file "Tools/net/ping.h" C
+file "www/pages/ping.php" PHP
+file "www/pages/ping.py" Python
+external external:import:ping.h import "ping.h"
+symbol C++:Game/Server/server.cpp:function:serve 2-2 "int serve()"
+symbol C++:Tools/net/ping.cpp:function:do_ping 2-2 "int do_ping(int x)"
+symbol PHP:www/pages/ping.php:function:do_ping 2-2 "function do_ping($x)"
+symbol Python:www/pages/ping.py:function:do_ping 1-2 "def do_ping(x)"
+CALLS C++:Game/Server/server.cpp:function:serve -> C++:Tools/net/ping.cpp:function:do_ping name_only 0.68 workspace/symbol
+DATA_FLOWS C++:Tools/net/ping.cpp:function:do_ping -> C++:Game/Server/server.cpp:function:serve name_only 0.68 workspace/symbol
+DEFINES file:Game/Server/server.cpp -> C++:Game/Server/server.cpp:function:serve exact 1 file/symbol
+DEFINES file:Tools/net/ping.cpp -> C++:Tools/net/ping.cpp:function:do_ping exact 1 file/symbol
+DEFINES file:www/pages/ping.php -> PHP:www/pages/ping.php:function:do_ping exact 1 file/symbol
+DEFINES file:www/pages/ping.py -> Python:www/pages/ping.py:function:do_ping exact 1 file/symbol
+IMPORTS file:Game/Server/server.cpp -> external:import:ping.h name_only 0.8 external/external
+IMPORTS file:Tools/net/ping.cpp -> file:Tools/net/ping.h import_resolved 0.95 module/file
+records sha256 c16eeea0de14251b878b67377c8c1885218c64c72877d2a09937847b04f397c1

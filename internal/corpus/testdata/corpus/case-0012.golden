@@ -1,0 +1,25 @@
+stats files=5 parsed=5 symbols=4 relations=13 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/direct.ts" TypeScript
+file "src/main.ts" TypeScript
+file "src/util/a.ts" TypeScript
+file "src/util/b.ts" TypeScript
+file "src/util/index.ts" TypeScript
+symbol TypeScript:src/direct.ts:function:direct 2-2 "function direct()"
+symbol TypeScript:src/main.ts:function:main 2-2 "function main()"
+symbol TypeScript:src/util/a.ts:function:alpha 1-1 "function alpha(): number"
+symbol TypeScript:src/util/b.ts:function:beta 1-1 "function beta(): number"
+CALLS TypeScript:src/direct.ts:function:direct -> TypeScript:src/util/a.ts:function:alpha import_resolved 0.86 module/symbol
+CALLS TypeScript:src/main.ts:function:main -> TypeScript:src/util/a.ts:function:alpha import_resolved 0.86 module/symbol
+CALLS TypeScript:src/main.ts:function:main -> TypeScript:src/util/b.ts:function:beta import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/util/a.ts:function:alpha -> TypeScript:src/direct.ts:function:direct import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/util/a.ts:function:alpha -> TypeScript:src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:src/direct.ts -> TypeScript:src/direct.ts:function:direct exact 1 file/symbol
+DEFINES file:src/main.ts -> TypeScript:src/main.ts:function:main exact 1 file/symbol
+DEFINES file:src/util/a.ts -> TypeScript:src/util/a.ts:function:alpha exact 1 file/symbol
+DEFINES file:src/util/b.ts -> TypeScript:src/util/b.ts:function:beta exact 1 file/symbol
+IMPORTS file:src/direct.ts -> file:src/util/a.ts import_resolved 0.95 module/file
+IMPORTS file:src/main.ts -> file:src/util/index.ts import_resolved 0.95 module/file
+IMPORTS file:src/util/index.ts -> file:src/util/a.ts import_resolved 0.95 module/file
+IMPORTS file:src/util/index.ts -> file:src/util/b.ts import_resolved 0.95 module/file
+records sha256 3ed8102ee98dcd11322281ed132cd47a5041c37440e07f4999cd01833d7572bf

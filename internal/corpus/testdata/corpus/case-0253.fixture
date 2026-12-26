@@ -1,0 +1,12 @@
+fixture-archive v1
+file "src-tauri/src/main.rs" 109
+#[tauri::command]
+pub async fn cmd_health_check() -> Result<String, String> { Ok("ok".into()) }
+fn main() {}
+
+file "src/api.ts" 138
+import { invoke } from "@tauri-apps/api/core";
+export async function healthCheck() {
+  return await invoke<string>("cmd_health_check");
+}
+

@@ -80,6 +80,7 @@ pub(crate) fn type_like(kind: &[u8]) -> bool {
             | b"record"
             | b"object"
             | b"protocol"
+            | b"union"
     )
 }
 
@@ -390,6 +391,56 @@ fn mask_calls(text: &mut [u8]) {
 fn word(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
 }
+
+// The character whose UTF-8 encoding starts at s[i]. Continuation bytes and
+// malformed sequences decode to None.
+fn char_at(s: &[u8], i: usize) -> Option<char> {
+    let b = *s.get(i)?;
+    let n = match b {
+        0..=0x7f => return Some(b as char),
+        0xc0..=0xdf => 2,
+        0xe0..=0xef => 3,
+        0xf0..=0xf7 => 4,
+        _ => return None,
+    };
+    std::str::from_utf8(s.get(i..i + n)?).ok()?.chars().next()
+}
+
+// The character whose UTF-8 encoding ends just before s[i].
+fn char_before(s: &[u8], i: usize) -> Option<char> {
+    let last = *s.get(i.checked_sub(1)?)?;
+    if last < 0x80 {
+        return Some(last as char);
+    }
+    let mut start = i - 1;
+    while start > 0 && i - start < 4 && s[start] & 0xc0 == 0x80 {
+        start -= 1
+    }
+    char_at(s, start).filter(|c| start + c.len_utf8() == i)
+}
+
+// Letters, digits and combining marks outside ASCII continue a name in every
+// language whose identifiers admit them; the parsers have already decided
+// which names are declarations.
+pub(crate) fn name_char(c: char) -> bool {
+    if c.is_ascii() {
+        word(c as u8)
+    } else {
+        unicode_ident::is_xid_continue(c)
+    }
+}
+
+fn name_start(c: char) -> bool {
+    if c.is_ascii() {
+        c.is_ascii_alphabetic() || c == '_' || c == '$'
+    } else {
+        unicode_ident::is_xid_start(c)
+    }
+}
+
+fn word_before(s: &[u8], i: usize) -> bool {
+    char_before(s, i).is_some_and(name_char)
+}
 fn space(b: u8) -> bool {
     matches!(b, b' ' | b'\n' | b'\r' | b'\t')
 }
@@ -415,21 +466,21 @@ pub(crate) fn ignored_call(name: &[u8], dart: bool) -> bool {
 
 // Equivalent to the production expression
 // \b([A-Za-z_$][A-Za-z0-9_$]*)\s*(?:<[^>\n;{}()]*>)?\(
-// Note the ASCII word boundary before '$' and the lack of a space after '>'.
+// with the letter and digit classes widened by name_start and name_char to
+// identifiers outside ASCII. Note the word boundary before '$' and the lack
+// of a space after '>'.
 fn bare_calls(s: &[u8], dart: bool, out: &mut Vec<Text>) {
     let mut i = 0;
     let mut generic_end = 0;
     while i < s.len() {
-        let b = s[i];
-        if !(b.is_ascii_alphabetic() || b == b'_' || b == b'$')
-            || (i > 0 && word(s[i - 1])) == word(b)
-        {
+        let c = char_at(s, i);
+        if !c.is_some_and(name_start) || word_before(s, i) == c.is_some_and(name_char) {
             i += 1;
             continue;
         }
         let start = i;
-        while i < s.len() && (word(s[i]) || s[i] == b'$') {
-            i += 1
+        while let Some(c) = char_at(s, i).filter(|&c| name_char(c) || c == '$') {
+            i += c.len_utf8()
         }
         let end = i;
         while i < s.len() && (space(s[i]) || s[i] == 12) {
@@ -471,8 +522,8 @@ fn bare_calls(s: &[u8], dart: bool, out: &mut Vec<Text>) {
 fn identifier_before(s: &[u8], pos: usize) -> (&[u8], usize) {
     let end = skip_back(s, pos);
     let mut start = end;
-    while start > 0 && (word(s[start - 1]) || s[start - 1] == b'$') {
-        start -= 1
+    while let Some(c) = char_before(s, start).filter(|&c| name_char(c) || c == '$') {
+        start -= c.len_utf8()
     }
     (&s[start..end], start)
 }
@@ -486,7 +537,7 @@ fn js_arg(s: &[u8], start: usize, end: usize, out: &mut Vec<Text>) -> bool {
         return false;
     }
     if !name[0].is_ascii_digit()
-        && name.iter().copied().all(word)
+        && value.trim().chars().all(name_char)
         && !matches!(name, b"false" | b"null" | b"this" | b"true" | b"undefined")
     {
         out.push(Text {
@@ -631,6 +682,47 @@ pub unsafe extern "C" fn rust_free_names(spans: *mut Text, count: usize) {
     }
 }
 
+// Flow facts retain the offset of the terminal identifier, whereas a PHP
+// constructor can name an absolute, relative or imported namespace path.
+#[cfg(feature = "standalone")]
+pub(crate) fn php_constructor_start(bytes: &[u8], mut start: usize) -> Option<usize> {
+    if start > 0 && bytes[start - 1] == b'\\' {
+        while let Some(c) = char_before(bytes, start).filter(|&c| name_char(c) || c == '\\') {
+            start -= c.len_utf8();
+        }
+    }
+    let end = skip_back(bytes, start);
+    (end >= 3 && bytes[end - 3..end].eq_ignore_ascii_case(b"new") && !word_before(bytes, end - 3))
+        .then_some(start)
+}
+
+// PHP functions and types have independent name tables. Preserve both
+// entry() and new entry(), and keep qualified constructor names intact.
+#[cfg(feature = "standalone")]
+pub(crate) fn scan_php_names<'a>(
+    content: &'a str,
+    masked: &str,
+) -> (
+    Vec<(&'a str, usize)>,
+    std::collections::BTreeSet<(&'a str, usize)>,
+) {
+    let bytes = masked.as_bytes();
+    let mut spans = Vec::new();
+    bare_calls(bytes, false, &mut spans);
+    let mut names = Vec::new();
+    let mut constructors = std::collections::BTreeSet::new();
+    for token in spans {
+        if let Some(start) = php_constructor_start(bytes, token.start) {
+            constructors.insert((&content[start..token.start + token.size], start));
+        } else {
+            // A single top-level scan can cover multiple namespace blocks.
+            // Defer deduplication until imports have been selected at each site.
+            names.push((&content[token.start..token.start + token.size], token.start));
+        }
+    }
+    (names, constructors)
+}
+
 // Safe, allocation-bounded scanner entry point for the standalone provider.
 // Spans refer to the unmasked source. Masking preserves byte positions.
 #[cfg(feature = "standalone")]
@@ -640,6 +732,20 @@ pub(crate) fn scan_names(
     dart: bool,
     masked: bool,
 ) -> std::collections::BTreeMap<&str, bool> {
+    scan_names_with_sites(content, javascript, dart, masked, None, None)
+}
+
+// A component's top-level block spans the whole file. Retain the first
+// direct call per name before deduplication for precise script evidence.
+#[cfg(feature = "standalone")]
+pub(crate) fn scan_names_with_sites<'a>(
+    content: &'a str,
+    javascript: bool,
+    dart: bool,
+    masked: bool,
+    mut sites: Option<&mut std::collections::BTreeMap<&'a str, usize>>,
+    mut tokens: Option<&mut super::scip::Tokens>,
+) -> std::collections::BTreeMap<&'a str, bool> {
     let mut scratch;
     let bytes = if masked {
         content.as_bytes()
@@ -651,15 +757,30 @@ pub(crate) fn scan_names(
     let mut spans = Vec::new();
     bare_calls(bytes, dart, &mut spans);
     let mut names = std::collections::BTreeMap::new();
+    let (mut line, mut pos) = (0, 0);
     for token in spans.drain(..) {
-        names.insert(&content[token.start..token.start + token.size], false);
+        let name = &content[token.start..token.start + token.size];
+        if let Some(found) = tokens.as_deref_mut() {
+            found.push(name, token.start);
+        }
+        if let Some(lines) = sites.as_deref_mut() {
+            line += content.as_bytes()[pos..token.start]
+                .iter()
+                .filter(|&&c| c == b'\n')
+                .count();
+            pos = token.start;
+            lines.entry(name).or_insert(line);
+        }
+        names.insert(name, false);
     }
     if javascript {
         js_args(bytes, &mut spans);
         for token in spans {
-            names
-                .entry(&content[token.start..token.start + token.size])
-                .or_insert(true);
+            let name = &content[token.start..token.start + token.size];
+            if let Some(found) = tokens.as_deref_mut() {
+                found.push_callback(name, token.start);
+            }
+            names.entry(name).or_insert(true);
         }
     }
     names

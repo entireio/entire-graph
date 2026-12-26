@@ -1,0 +1,37 @@
+stats files=2 parsed=2 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Models.swift" Swift
+file "Use.swift" Swift
+symbol Swift:Models.swift:struct:Person 1-3 "struct Person"
+symbol Swift:Models.swift:enum:State#sig:e897b6cb75a2df70 2-2 "enum State" in Swift:Models.swift:struct:Person
+symbol Swift:Models.swift:field:State.a 2-2 "a" qualified "State.a" in Swift:Models.swift:enum:State#sig:e897b6cb75a2df70
+symbol Swift:Models.swift:struct:Place 4-8 "struct Place"
+symbol Swift:Models.swift:enum:State#sig:e897b6cb75a2df70#2 5-5 "enum State" in Swift:Models.swift:struct:Place
+symbol Swift:Models.swift:field:State.b 5-5 "b" qualified "State.b" in Swift:Models.swift:enum:State#sig:e897b6cb75a2df70#2
+symbol Swift:Models.swift:method:Place.cur 6-6 "func cur() -> State" qualified "Place.cur" in Swift:Models.swift:struct:Place
+symbol Swift:Models.swift:method:Place.other 7-7 "func other() -> Person.State" qualified "Place.other" in Swift:Models.swift:struct:Place
+symbol Swift:Use.swift:function:f 1-1 "func f(_ s: Place.State)"
+symbol Swift:Use.swift:function:g 2-2 "func g(_ s: Person.State)"
+CONTAINS Swift:Models.swift:enum:State#sig:e897b6cb75a2df70#2 -> Swift:Models.swift:field:State.b exact 1 file/symbol
+CONTAINS Swift:Models.swift:enum:State#sig:e897b6cb75a2df70 -> Swift:Models.swift:field:State.a exact 1 file/symbol
+CONTAINS Swift:Models.swift:struct:Person -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70 exact 1 file/symbol
+CONTAINS Swift:Models.swift:struct:Place -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70#2 exact 1 file/symbol
+CONTAINS Swift:Models.swift:struct:Place -> Swift:Models.swift:method:Place.cur exact 1 file/symbol
+CONTAINS Swift:Models.swift:struct:Place -> Swift:Models.swift:method:Place.other exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70 exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70#2 exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:field:State.a exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:field:State.b exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:method:Place.cur exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:method:Place.other exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:struct:Person exact 1 file/symbol
+DEFINES file:Models.swift -> Swift:Models.swift:struct:Place exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:function:f exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:function:g exact 1 file/symbol
+PARAM_TYPE Swift:Use.swift:function:f -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70#2 import_resolved 0.85 module/symbol
+PARAM_TYPE Swift:Use.swift:function:g -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70 import_resolved 0.85 module/symbol
+USES_TYPE Swift:Models.swift:method:Place.cur -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70#2 import_resolved 0.85 module/symbol
+USES_TYPE Swift:Models.swift:method:Place.other -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70 import_resolved 0.85 module/symbol
+USES_TYPE Swift:Use.swift:function:f -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70#2 import_resolved 0.85 module/symbol
+USES_TYPE Swift:Use.swift:function:g -> Swift:Models.swift:enum:State#sig:e897b6cb75a2df70 import_resolved 0.85 module/symbol
+records sha256 afda9a72d742096f3d04d75ccb604dda1268bb6aa9369331b72375010cd260d0

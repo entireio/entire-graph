@@ -1,0 +1,28 @@
+stats files=2 parsed=2 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages C#=semantic
+file "app1/Program.cs" C#
+file "app2/Program.cs" C#
+symbol C#:app1/Program.cs:class:Program 2-5 "public class Program"
+symbol C#:app1/Program.cs:method:Program.Main 3-3 "public static void Main()" qualified "Program.Main" in C#:app1/Program.cs:class:Program
+symbol C#:app1/Program.cs:method:Program.Helper 4-4 "static void Helper()" qualified "Program.Helper" in C#:app1/Program.cs:class:Program
+symbol C#:app2/Program.cs:class:Program 2-6 "public class Program"
+symbol C#:app2/Program.cs:method:Program.Main 3-3 "public static void Main()" qualified "Program.Main" in C#:app2/Program.cs:class:Program
+symbol C#:app2/Program.cs:method:Program.Helper 4-4 "static void Helper()" qualified "Program.Helper" in C#:app2/Program.cs:class:Program
+symbol C#:app2/Program.cs:method:Program.Other 5-5 "static void Other()" qualified "Program.Other" in C#:app2/Program.cs:class:Program
+CALLS C#:app1/Program.cs:method:Program.Main -> C#:app1/Program.cs:method:Program.Helper exact 0.92 file/symbol
+CALLS C#:app2/Program.cs:method:Program.Main -> C#:app2/Program.cs:method:Program.Helper exact 0.92 file/symbol
+CALLS C#:app2/Program.cs:method:Program.Main -> C#:app2/Program.cs:method:Program.Other exact 0.92 file/symbol
+CONTAINS C#:app1/Program.cs:class:Program -> C#:app1/Program.cs:method:Program.Helper exact 1 file/symbol
+CONTAINS C#:app1/Program.cs:class:Program -> C#:app1/Program.cs:method:Program.Main exact 1 file/symbol
+CONTAINS C#:app2/Program.cs:class:Program -> C#:app2/Program.cs:method:Program.Helper exact 1 file/symbol
+CONTAINS C#:app2/Program.cs:class:Program -> C#:app2/Program.cs:method:Program.Main exact 1 file/symbol
+CONTAINS C#:app2/Program.cs:class:Program -> C#:app2/Program.cs:method:Program.Other exact 1 file/symbol
+DEFINES file:app1/Program.cs -> C#:app1/Program.cs:class:Program exact 1 file/symbol
+DEFINES file:app1/Program.cs -> C#:app1/Program.cs:method:Program.Helper exact 1 file/symbol
+DEFINES file:app1/Program.cs -> C#:app1/Program.cs:method:Program.Main exact 1 file/symbol
+DEFINES file:app2/Program.cs -> C#:app2/Program.cs:class:Program exact 1 file/symbol
+DEFINES file:app2/Program.cs -> C#:app2/Program.cs:method:Program.Helper exact 1 file/symbol
+DEFINES file:app2/Program.cs -> C#:app2/Program.cs:method:Program.Main exact 1 file/symbol
+DEFINES file:app2/Program.cs -> C#:app2/Program.cs:method:Program.Other exact 1 file/symbol
+SIMILAR_TO C#:app1/Program.cs:method:Program.Main -> C#:app2/Program.cs:method:Program.Main pattern 0.89 workspace/symbol
+records sha256 76ed613e7684cc65a06bac8cbc2de31e8138d01916bf593f594e797c129f8447

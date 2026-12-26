@@ -1,0 +1,11 @@
+fixture-archive v1
+file "App.svelte" 138
+<script lang="ts">
+import { helper } from './util';
+function greet(name: string) { return helper(name); }
+</script>
+<h1>{greet('x')}</h1>
+
+file "util.ts" 48
+export function helper(s: string) { return s; }
+

@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Report.cs" C#
+symbol C#:Report.cs:class:Report 2-5 "public class Report"
+symbol C#:Report.cs:method:Report.Fault 3-3 "public static Report Fault()" qualified "Report.Fault" in C#:Report.cs:class:Report
+symbol C#:Report.cs:method:Report.Size 4-4 "public int Size()" qualified "Report.Size" in C#:Report.cs:class:Report
+CONSTRUCTS C#:Report.cs:method:Report.Fault -> C#:Report.cs:class:Report import_resolved 0.86 module/symbol
+CONTAINS C#:Report.cs:class:Report -> C#:Report.cs:method:Report.Fault exact 1 file/symbol
+CONTAINS C#:Report.cs:class:Report -> C#:Report.cs:method:Report.Size exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:class:Report exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:Report.Fault exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:Report.Size exact 1 file/symbol
+RETURNS_TYPE C#:Report.cs:method:Report.Fault -> C#:Report.cs:class:Report import_resolved 0.85 module/symbol
+USES_TYPE C#:Report.cs:method:Report.Fault -> C#:Report.cs:class:Report import_resolved 0.85 module/symbol
+records sha256 bec5b9ad99b59bf1079dbc2550f7cc15312b55be065857771063f8f9d6f3c583

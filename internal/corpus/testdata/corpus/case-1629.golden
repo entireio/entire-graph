@@ -1,0 +1,68 @@
+stats files=10 parsed=10 symbols=16 relations=37 partial_failures=0 completeness=ok
+languages Python=semantic
+file "consumer.py" Python
+file "first/__init__.py" Python
+file "first/helpers.py" Python
+file "localimp.py" Python
+file "modalias.py" Python
+file "second/__init__.py" Python
+file "second/helpers.py" Python
+file "shadow.py" Python
+file "validators.py" Python
+file "workspace.py" Python
+external external:import:validators.validate_result import "validators.validate_result"
+external external:import:workspace.Workspace import "workspace.Workspace"
+symbol Python:consumer.py:function:run 6-8 "def run()"
+symbol Python:consumer.py:function:run_duplicate 11-12 "def run_duplicate()"
+symbol Python:first/helpers.py:function:parse_value 1-2 "def parse_value(v)"
+symbol Python:localimp.py:function:uses_local 1-3 "def uses_local()"
+symbol Python:localimp.py:function:no_import_here 6-7 "def no_import_here()"
+symbol Python:modalias.py:function:via_alias 5-6 "def via_alias()"
+symbol Python:modalias.py:function:via_dotted 9-10 "def via_dotted()"
+symbol Python:second/helpers.py:function:parse_value 1-2 "def parse_value(v)"
+symbol Python:shadow.py:function:shadow_param 4-5 "def shadow_param(parse_value)"
+symbol Python:shadow.py:function:shadow_assign 8-10 "def shadow_assign()"
+symbol Python:shadow.py:function:shadow_loop 13-15 "def shadow_loop(fs)"
+symbol Python:shadow.py:function:control_ok 18-19 "def control_ok()"
+symbol Python:validators.py:function:validate_result 1-2 "def validate_result(x)"
+symbol Python:workspace.py:class:Workspace 1-6 "class Workspace"
+symbol Python:workspace.py:method:Workspace.open 2-4 "def open(cls)" qualified "Workspace.open" in Python:workspace.py:class:Workspace
+symbol Python:workspace.py:method:Workspace.close 5-6 "def close(self)" qualified "Workspace.close" in Python:workspace.py:class:Workspace
+CALLS Python:consumer.py:function:run_duplicate -> Python:first/helpers.py:function:parse_value import_resolved 0.86 module/symbol
+CALLS Python:consumer.py:function:run -> Python:validators.py:function:validate_result import_resolved 0.86 module/symbol
+CALLS Python:consumer.py:function:run -> Python:workspace.py:method:Workspace.open type_inferred 0.82 module/symbol
+CALLS Python:localimp.py:function:uses_local -> Python:second/helpers.py:function:parse_value import_resolved 0.86 module/symbol
+CALLS Python:modalias.py:function:via_alias -> Python:first/helpers.py:function:parse_value import_resolved 0.86 module/symbol
+CALLS Python:modalias.py:function:via_dotted -> Python:second/helpers.py:function:parse_value import_resolved 0.86 module/symbol
+CALLS Python:shadow.py:function:control_ok -> Python:first/helpers.py:function:parse_value import_resolved 0.86 module/symbol
+CONTAINS Python:workspace.py:class:Workspace -> Python:workspace.py:method:Workspace.close exact 1 file/symbol
+CONTAINS Python:workspace.py:class:Workspace -> Python:workspace.py:method:Workspace.open exact 1 file/symbol
+DATA_FLOWS Python:first/helpers.py:function:parse_value -> Python:consumer.py:function:run_duplicate import_resolved 0.75 module/symbol
+DATA_FLOWS Python:first/helpers.py:function:parse_value -> Python:shadow.py:function:control_ok import_resolved 0.75 module/symbol
+DATA_FLOWS Python:second/helpers.py:function:parse_value -> Python:localimp.py:function:uses_local import_resolved 0.75 module/symbol
+DEFINES file:consumer.py -> Python:consumer.py:function:run exact 1 file/symbol
+DEFINES file:consumer.py -> Python:consumer.py:function:run_duplicate exact 1 file/symbol
+DEFINES file:first/helpers.py -> Python:first/helpers.py:function:parse_value exact 1 file/symbol
+DEFINES file:localimp.py -> Python:localimp.py:function:no_import_here exact 1 file/symbol
+DEFINES file:localimp.py -> Python:localimp.py:function:uses_local exact 1 file/symbol
+DEFINES file:modalias.py -> Python:modalias.py:function:via_alias exact 1 file/symbol
+DEFINES file:modalias.py -> Python:modalias.py:function:via_dotted exact 1 file/symbol
+DEFINES file:second/helpers.py -> Python:second/helpers.py:function:parse_value exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:control_ok exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:shadow_assign exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:shadow_loop exact 1 file/symbol
+DEFINES file:shadow.py -> Python:shadow.py:function:shadow_param exact 1 file/symbol
+DEFINES file:validators.py -> Python:validators.py:function:validate_result exact 1 file/symbol
+DEFINES file:workspace.py -> Python:workspace.py:class:Workspace exact 1 file/symbol
+DEFINES file:workspace.py -> Python:workspace.py:method:Workspace.close exact 1 file/symbol
+DEFINES file:workspace.py -> Python:workspace.py:method:Workspace.open exact 1 file/symbol
+IMPORTS file:consumer.py -> external:import:validators.validate_result name_only 0.8 external/external
+IMPORTS file:consumer.py -> external:import:workspace.Workspace name_only 0.8 external/external
+IMPORTS file:consumer.py -> file:first/helpers.py import_resolved 0.88 module/file
+IMPORTS file:consumer.py -> file:validators.py import_resolved 0.88 module/file
+IMPORTS file:consumer.py -> file:workspace.py import_resolved 0.88 module/file
+IMPORTS file:localimp.py -> file:second/helpers.py import_resolved 0.88 module/file
+IMPORTS file:modalias.py -> file:first/helpers.py import_resolved 0.88 module/file
+IMPORTS file:modalias.py -> file:second/helpers.py import_resolved 0.88 module/file
+IMPORTS file:shadow.py -> file:first/helpers.py import_resolved 0.88 module/file
+records sha256 406fc82c6197d6893ffaa937df63c6220ed13c230810f01b280b9c2482fcc93f

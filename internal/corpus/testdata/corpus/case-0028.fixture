@@ -1,0 +1,56 @@
+fixture-archive v1
+file "a.jsx" 38
+export function A(){ return <div/>; }
+
+file "b.exs" 36
+defmodule B do
+  def f(), do: 1
+end
+
+file "c.jl" 21
+function cj(x) x end
+
+file "d.qmd" 38
+# Title
+```{python}
+def q(): pass
+```
+
+file "deploy.md" 146
+---
+title: x
+---
+# Deploy Guide
+
+Intro.
+
+## Rollback procedure
+
+```bash
+# Not a heading
+./rollback.sh
+```
+
+### Database
+
+text
+
+## Monitoring
+text
+
+file "e.mdx" 19
+# Mdx Title
+## Sub
+
+file "f.vb" 52
+Public Class F
+  Public Sub G()
+  End Sub
+End Class
+
+file "g.pic" 38
+<?php function pic_fn() { return 1; }
+
+file "h.luau" 23
+local function h() end
+

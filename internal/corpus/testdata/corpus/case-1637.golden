@@ -1,0 +1,126 @@
+stats files=2 parsed=2 symbols=14 relations=72 partial_failures=0 completeness=ok
+languages Python=semantic
+file "repo/a.py" Python
+file "scripts/hook.py" Python
+external external:import:hashlib import "hashlib"
+external external:import:json import "json"
+external external:import:os import "os"
+external external:import:re import "re"
+external external:import:shlex import "shlex"
+external external:import:shutil import "shutil"
+external external:import:signal import "signal"
+external external:import:subprocess import "subprocess"
+external external:import:sys import "sys"
+external external:import:time import "time"
+external external:symbol:hashlib.sha256 symbol "hashlib.sha256"
+external external:symbol:json.dump symbol "json.dump"
+external external:symbol:json.load symbol "json.load"
+external external:symbol:json.loads symbol "json.loads"
+external external:symbol:os.fdopen symbol "os.fdopen"
+external external:symbol:os.getcwd symbol "os.getcwd"
+external external:symbol:os.killpg symbol "os.killpg"
+external external:symbol:os.makedirs symbol "os.makedirs"
+external external:symbol:os.open symbol "os.open"
+external external:symbol:os.path.basename symbol "os.path.basename"
+external external:symbol:os.path.commonpath symbol "os.path.commonpath"
+external external:symbol:os.path.expanduser symbol "os.path.expanduser"
+external external:symbol:os.path.isabs symbol "os.path.isabs"
+external external:symbol:os.path.isfile symbol "os.path.isfile"
+external external:symbol:os.path.join symbol "os.path.join"
+external external:symbol:os.path.realpath symbol "os.path.realpath"
+external external:symbol:os.path.splitdrive symbol "os.path.splitdrive"
+external external:symbol:re.compile symbol "re.compile"
+external external:symbol:re.match symbol "re.match"
+external external:symbol:shlex.split symbol "shlex.split"
+external external:symbol:shutil.which symbol "shutil.which"
+external external:symbol:subprocess.CompletedProcess symbol "subprocess.CompletedProcess"
+external external:symbol:subprocess.Popen symbol "subprocess.Popen"
+external external:symbol:sys.exit symbol "sys.exit"
+external external:symbol:time.monotonic symbol "time.monotonic"
+symbol Python:repo/a.py:function:completed_task 1-2 "def completed_task()"
+symbol Python:scripts/hook.py:function:enabled 38-40 "def enabled(env): # Match the shell gate: ASCII whitespace and case-insensitive boolean spellings."
+symbol Python:scripts/hook.py:function:first_line 43-47 "def first_line(prompt)"
+symbol Python:scripts/hook.py:function:once_marker 50-54 "def once_marker(env, session_id)"
+symbol Python:scripts/hook.py:function:graph_argv 57-72 "def graph_argv(env)"
+symbol Python:scripts/hook.py:function:clean 86-112 "def clean(answer)"
+symbol Python:scripts/hook.py:function:safe_path_executable 115-131 "def safe_path_executable(name, env): # An absolute candidate bypasses Windows' implicit current-directory search."
+symbol Python:scripts/hook.py:function:run_bounded 134-165 "def run_bounded(argv, **kwargs): # Windows process-tree cleanup needs a Job Object. Until that is implemented, # this experimental hook fails open before starting any graph process there."
+symbol Python:scripts/hook.py:function:probe 168-185 "def probe(argv, env)"
+symbol Python:scripts/hook.py:function:write_marker 188-190 "def write_marker(marker, state)"
+symbol Python:scripts/hook.py:function:search 193-208 "def search(argv, query, repo, budget, env, timeout)"
+symbol Python:scripts/hook.py:function:text_field 211-218 "def text_field(event, *keys)"
+symbol Python:scripts/hook.py:function:handle 221-274 "def handle(stdin, stdout, env)"
+symbol Python:scripts/hook.py:function:main 277-283 "def main(stdin=sys.stdin, stdout=sys.stdout, env=os.environ)"
+CALLS Python:scripts/hook.py:function:clean -> external:symbol:re.match import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:graph_argv -> external:symbol:os.path.basename import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:graph_argv -> external:symbol:os.path.isfile import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:graph_argv -> external:symbol:shlex.split import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:graph_argv -> Python:scripts/hook.py:function:safe_path_executable exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> external:symbol:json.dump import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:handle -> external:symbol:json.load import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:handle -> external:symbol:os.fdopen import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:handle -> external:symbol:os.getcwd import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:handle -> external:symbol:os.open import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:clean exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:enabled exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:first_line exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:graph_argv exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:once_marker exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:probe exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:search exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:text_field exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:write_marker exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:main -> Python:scripts/hook.py:function:handle exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:once_marker -> external:symbol:hashlib.sha256 import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:once_marker -> external:symbol:os.makedirs import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:once_marker -> external:symbol:os.path.expanduser import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:once_marker -> external:symbol:os.path.join import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:probe -> external:symbol:json.loads import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:probe -> Python:scripts/hook.py:function:run_bounded exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:run_bounded -> external:symbol:os.killpg import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:run_bounded -> external:symbol:subprocess.CompletedProcess import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:run_bounded -> external:symbol:subprocess.Popen import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:safe_path_executable -> external:symbol:os.getcwd import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:safe_path_executable -> external:symbol:os.path.commonpath import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:safe_path_executable -> external:symbol:os.path.isabs import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:safe_path_executable -> external:symbol:os.path.join import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:safe_path_executable -> external:symbol:os.path.realpath import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:safe_path_executable -> external:symbol:os.path.splitdrive import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:safe_path_executable -> external:symbol:shutil.which import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:search -> external:symbol:time.monotonic import_external 0.78 external/external
+CALLS Python:scripts/hook.py:function:search -> Python:scripts/hook.py:function:run_bounded exact 0.92 file/symbol
+CALLS Python:scripts/hook.py:function:write_marker -> external:symbol:json.dump import_external 0.78 external/external
+CALLS file:scripts/hook.py -> external:symbol:re.compile import_external 0.78 external/external
+CALLS file:scripts/hook.py -> external:symbol:sys.exit import_external 0.78 external/external
+CALLS file:scripts/hook.py -> Python:scripts/hook.py:function:main exact 0.8 file/symbol
+DATA_FLOWS Python:scripts/hook.py:function:graph_argv -> Python:scripts/hook.py:function:safe_path_executable exact 0.7 file/symbol
+DATA_FLOWS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:enabled exact 0.7 file/symbol
+DATA_FLOWS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:main exact 0.75 file/symbol
+DATA_FLOWS Python:scripts/hook.py:function:handle -> Python:scripts/hook.py:function:once_marker exact 0.7 file/symbol
+DATA_FLOWS Python:scripts/hook.py:function:main -> Python:scripts/hook.py:function:handle exact 0.7 file/symbol
+DATA_FLOWS Python:scripts/hook.py:function:run_bounded -> Python:scripts/hook.py:function:search exact 0.75 file/symbol
+DEFINES file:repo/a.py -> Python:repo/a.py:function:completed_task exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:clean exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:enabled exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:first_line exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:graph_argv exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:handle exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:main exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:once_marker exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:probe exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:run_bounded exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:safe_path_executable exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:search exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:text_field exact 1 file/symbol
+DEFINES file:scripts/hook.py -> Python:scripts/hook.py:function:write_marker exact 1 file/symbol
+IMPORTS file:scripts/hook.py -> external:import:hashlib name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:json name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:os name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:re name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:shlex name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:shutil name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:signal name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:subprocess name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:sys name_only 0.8 external/external
+IMPORTS file:scripts/hook.py -> external:import:time name_only 0.8 external/external
+records sha256 e8e6a882d44410cd561958bbebaa6ce12f67f30e421137d252ad6284b3078b93

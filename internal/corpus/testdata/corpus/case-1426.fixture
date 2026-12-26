@@ -1,0 +1,14 @@
+fixture-archive v1
+file "apps/admin/src/lib/helper.ts" 41
+export function tsHelper() { return 9; }
+
+file "apps/web/src/lib/helper.ts" 41
+export function tsHelper() { return 1; }
+
+file "apps/web/src/main.ts" 86
+import { tsHelper } from '@/lib/helper'
+export function boot() { return tsHelper(); }
+
+file "apps/web/tsconfig.json" 73
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } } }
+

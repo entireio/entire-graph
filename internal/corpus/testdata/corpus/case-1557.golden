@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Route 2-3 "#[Attribute] class Route"
+symbol PHP:a.php:method:Route.__construct 3-3 "public function __construct(public string $p)" qualified "Route.__construct" in PHP:a.php:class:Route
+symbol PHP:a.php:class:Marker 4-5 "#[Attribute] class Marker"
+symbol PHP:a.php:class:Ctl 7-14 "#[Route('/api')] #[Marker] class Ctl"
+symbol PHP:a.php:method:Ctl.plain 10-11 "#[Marker] public function plain(): void" qualified "Ctl.plain" in PHP:a.php:class:Ctl
+symbol PHP:a.php:function:free 15-16 "#[Marker] function free(): void"
+CONTAINS PHP:a.php:class:Ctl -> PHP:a.php:method:Ctl.plain exact 1 file/symbol
+CONTAINS PHP:a.php:class:Route -> PHP:a.php:method:Route.__construct exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Ctl exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Marker exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Route exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:free exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Ctl.plain exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Route.__construct exact 1 file/symbol
+USES_TYPE PHP:a.php:class:Ctl -> PHP:a.php:class:Marker import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:class:Ctl -> PHP:a.php:class:Route import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:function:free -> PHP:a.php:class:Marker import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:Ctl.plain -> PHP:a.php:class:Marker import_resolved 0.85 module/symbol
+records sha256 80b59de69d4c5efa9515d28a9af116c1385a33a836b3fbd5507bdfbc862a2cbc

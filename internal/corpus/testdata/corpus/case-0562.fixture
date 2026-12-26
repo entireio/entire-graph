@@ -1,0 +1,41 @@
+fixture-archive v1
+file "A.cs" 601
+public class _Pair {
+    public void Swap() {
+    }
+}
+public class pair {
+    public void Flip() {
+    }
+}
+public class Pair {
+    public void Turn() {
+    }
+}
+public class Other {
+    public void Swap() {
+    }
+    public void Flip() {
+    }
+    public void Turn() {
+    }
+}
+public class U {
+    private _Pair _field;
+    private pair _lower;
+    private Pair _ctl;
+    public void A() {
+        _field.Swap();
+    }
+    public void B() {
+        _lower.Flip();
+    }
+    public void Ctl() {
+        _ctl.Turn();
+    }
+    public void P(_Pair p, pair q) {
+        p.Swap();
+        q.Flip();
+    }
+}
+

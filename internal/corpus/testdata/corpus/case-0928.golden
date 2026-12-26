@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages Markdown=semantic
+file "h.md" Markdown
+symbol Markdown:h.md:section:Title 1-7 "markdown heading Title"
+symbol Markdown:h.md:section:Setup 2-2 "markdown heading Setup" in Markdown:h.md:section:Title
+symbol Markdown:h.md:section:Indented 3-5 "markdown heading Indented" in Markdown:h.md:section:Title
+symbol Markdown:h.md:section:Three 4-5 "markdown heading Three" in Markdown:h.md:section:Indented
+symbol Markdown:h.md:section:C-Guide 6-6 "markdown heading C# Guide" in Markdown:h.md:section:Title
+symbol Markdown:h.md:section:section 7-7 "markdown heading " in Markdown:h.md:section:Title
+CONTAINS Markdown:h.md:section:Indented -> Markdown:h.md:section:Three exact 1 file/symbol
+CONTAINS Markdown:h.md:section:Title -> Markdown:h.md:section:C-Guide exact 1 file/symbol
+CONTAINS Markdown:h.md:section:Title -> Markdown:h.md:section:Indented exact 1 file/symbol
+CONTAINS Markdown:h.md:section:Title -> Markdown:h.md:section:Setup exact 1 file/symbol
+CONTAINS Markdown:h.md:section:Title -> Markdown:h.md:section:section exact 1 file/symbol
+DEFINES file:h.md -> Markdown:h.md:section:C-Guide exact 1 file/symbol
+DEFINES file:h.md -> Markdown:h.md:section:Indented exact 1 file/symbol
+DEFINES file:h.md -> Markdown:h.md:section:Setup exact 1 file/symbol
+DEFINES file:h.md -> Markdown:h.md:section:Three exact 1 file/symbol
+DEFINES file:h.md -> Markdown:h.md:section:Title exact 1 file/symbol
+DEFINES file:h.md -> Markdown:h.md:section:section exact 1 file/symbol
+records sha256 6275e0a2675170c91406a1d360b0822f2ef719e0c2579e4352742e74bd77e6f4

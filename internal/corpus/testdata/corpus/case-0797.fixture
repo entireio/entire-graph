@@ -1,0 +1,15 @@
+fixture-archive v1
+file "packages/a/src/index.py" 61
+def run_a():
+    return helper()
+
+def helper():
+    return 1
+
+file "packages/b/src/index.py" 61
+def run_b():
+    return helper()
+
+def helper():
+    return 2
+

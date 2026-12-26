@@ -1,0 +1,38 @@
+fixture-archive v1
+file "src/Base.java" 56
+package a;
+public class Base<T> { public void go() {} }
+
+file "src/Dependency.java" 38
+package a;
+public class Dependency {}
+
+file "src/Event.java" 33
+package a;
+public class Event {}
+
+file "src/Handler.java" 61
+package a;
+public interface Handler<E> { void handle(E e); }
+
+file "src/Marker.java" 38
+package a;
+public interface Marker {}
+
+file "src/Plain.java" 96
+package a;
+public class Plain extends Dependency implements Runnable {
+  public void run() {}
+}
+
+file "src/PlainH.java" 53
+package a;
+public class PlainH implements Marker {
+}
+
+file "src/Service.java" 120
+package a;
+public class Service extends Base<Dependency> implements Handler<Event> {
+  public void handle(Event e) {}
+}
+

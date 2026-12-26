@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.py" 121
+class Repo:
+    def save(self):
+        return 1
+
+def mid(r: Repo):
+    return r.save()
+
+def top():
+    return mid(None)
+
