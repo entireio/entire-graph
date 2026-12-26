@@ -144,10 +144,11 @@ impl<'a> Calls<'a> {
     /// receiver's type the syntax tree decides, and return the byte offset
     /// of the method name of each such call, Known or Outside alike, which
     /// the text receiver scan leaves alone. A bare `self.m()` that the tree
-    /// binds to a method of the enclosing type is left to the scan's rule
-    /// for `self`, which binds the same method.
+    /// binds to the method the scan's rule for `self` finds in the
+    /// enclosing type is left to that rule.
     pub(super) fn zig_typed_calls(
         &self,
+        idx: &Index<'_>,
         from: &Symbol,
         block: &str,
         offset: usize,
@@ -217,9 +218,15 @@ impl<'a> Calls<'a> {
                     continue;
                 }
             };
-            // The scan's rule for `self` binds only in a container type, not
-            // at the level of a file used as a type.
-            if bare && !from.container_id.is_empty() && to.container_id == from.container_id {
+            // The scan's rule for `self` binds only the methods its index
+            // holds in a container type: not a function an enum declares,
+            // nor one at the level of a file used as a type.
+            if bare
+                && !from.container_id.is_empty()
+                && idx
+                    .lookup(&from.container_id, method)
+                    .is_some_and(|(m, _)| m.id == to.id)
+            {
                 continue;
             }
             decided.insert(at);
@@ -940,6 +947,37 @@ fn lacking(t: *Tok) void {
                 "Tok.zig own -> Tok.zig deinit",
                 "Tok.zig own -> lexer.zig Lexer.deinit"
             ]
+        );
+    }
+
+    // `self.m()` in an enum, whose members are functions the rule for
+    // `self` does not look up, binds as a typed receiver; in a struct the
+    // rule for `self` keeps it.
+    #[test]
+    fn self_in_an_enum_binds_its_member_function() {
+        let all = calls(&[(
+            "lexer.zig",
+            r#"const Color = enum {
+    red,
+    pub fn score(self: Color) i32 {
+        _ = self;
+        return 1;
+    }
+    pub fn reset(self: Color) i32 {
+        return self.score();
+    }
+};
+"#,
+        )]);
+        let reset: Vec<_> = all
+            .iter()
+            .filter(|r| r.contains("reset -> "))
+            .map(|r| r.rsplit(" -> ").next().unwrap())
+            .collect();
+        assert_eq!(
+            reset,
+            ["lexer.zig score 0.83 method call resolved via typed parameter receiver"],
+            "{all:?}"
         );
     }
 

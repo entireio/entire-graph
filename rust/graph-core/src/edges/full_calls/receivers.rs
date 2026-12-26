@@ -743,7 +743,7 @@ impl<'a> Calls<'a> {
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
         // The Zig calls whose receiver's type the syntax tree decides.
         let zig_typed = if from.language == "Zig" {
-            self.zig_typed_calls(from, block, offset, emit)
+            self.zig_typed_calls(idx, from, block, offset, emit)
         } else {
             HashSet::new()
         };
