@@ -260,6 +260,7 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query --repo . --query x | grep -H foo", nil},
 		{"entire graph query --repo . --query x | grep -c foo", nil},
 		{"entire graph query x ;;", nil},
+		{"entire graph query --repo=/w/{app,lib} --query x", nil},
 		{"entire graph query x; }", nil},
 		{"entire graph query x; fi", nil},
 		{"entire graph query x | grep -o .", nil},
@@ -312,6 +313,7 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 		"entire graph query 2>out >&2 | head -5",
 		"entire graph query --query x; CDPATH=/ cd tmp",
 		"entire graph query --repo . --query x; cat README.md 1>&2 2>err.txt",
+		"entire graph query --query a; true | entire graph query --query b",
 		"entire graph query --repo . --query x; cat README.md >/dev/stdout",
 		"entire graph query --repo . --query x; sed -n p README.md >/dev/stderr",
 	} {

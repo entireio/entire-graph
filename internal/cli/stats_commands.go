@@ -115,11 +115,13 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			strings.HasPrefix(cmd.Name, "-") || !textFilters(cmd.Pipe) {
 			// The command may not have run, or not as written. Keep the
 			// output visible without counting a call or pricing a result.
-			words := strings.Join(append([]string{cmd.Name}, cmd.Args...), " ")
-			if _, ok := graphVerbFromCommand(words); ok || isExploringShellCommand(words) {
-				b.conditional = true
+			for _, part := range append([]sem.ShellStage{cmd}, cmd.Pipe...) {
+				words := strings.Join(append([]string{part.Name}, part.Args...), " ")
+				if _, ok := graphVerbFromCommand(words); ok || isExploringShellCommand(words) {
+					b.conditional = true
+				}
 			}
-			if !silentShellCommand(shellCommandWord(stage)) {
+			if len(cmd.Pipe) > 0 || !silentShellCommand(shellCommandWord(stage)) {
 				b.ambiguous = true
 			}
 			// A command run through exec, eval or a nested shell is a
@@ -298,12 +300,13 @@ func textFilters(pipe []sem.ShellStage) bool {
 }
 
 // zshStops reports a word with a leading = or an unquoted glob character,
-// which stop zsh when they match nothing.
+// which stop zsh when they match nothing, or a brace, which expands into
+// several words.
 func zshStops(word string) bool {
 	runes := []rune(word)
 	quoted := shellQuoteMask(runes)
 	for i, r := range runes {
-		if !quoted[i] && (r == '*' || r == '?' || r == '[' || i == 0 && r == '=') {
+		if !quoted[i] && (r == '*' || r == '?' || r == '[' || r == '{' || i == 0 && r == '=') {
 			return true
 		}
 	}

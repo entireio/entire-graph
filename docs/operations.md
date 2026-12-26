@@ -463,9 +463,9 @@ That includes:
   a stray `;;` or a reserved word such as `fi` or `}` out of place;
 - an expansion other than a literal or a simple variable, such as `${X:?}`, an
   ANSI-C string or an unquoted backslash, and a command that spans lines;
-- a quote in the words that select a graph lookup, and an unquoted glob
-  character or a leading `=` in a graph lookup's words, which can stop zsh
-  before it runs;
+- a quote in the words that select a graph lookup, an unquoted brace in a
+  graph lookup's words, and an unquoted glob character or a leading `=` in
+  them, which can stop zsh before it runs;
 - a word after a redirect, a variable, brace, glob or leading `=` in a redirect
   target,
   a duplicate of a descriptor other than 1 or 2 or a closed one, an input
