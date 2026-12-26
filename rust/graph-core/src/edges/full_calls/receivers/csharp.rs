@@ -15,8 +15,10 @@
 //! types its `using static` directives import, where exactly one
 //! declaration answers and a type with a value, or two types, is
 //! ambiguous; the implicit parents of a dotted declaration come before the
-//! next declaration out. A value, a tie or a name the engine cannot read:
-//! no edge.
+//! next declaration out. A value, a tie, a name no step finds, or a level
+//! the engine cannot read whole (the compilation unit when some file holds
+//! a `global using`, a `using static` target named like a repository type
+//! but not one): no edge.
 //!
 //! A base in a base list is looked up the same way from where it is
 //! written, outside its own type's body and finding types only. It counts
@@ -54,8 +56,7 @@ enum Root {
     Type(String),
     // A namespace, by its full path.
     Namespace(String),
-    // A using alias or a name no repository type or namespace has, which
-    // the chain's own resolution follows.
+    // A using alias, which the chain's own resolution follows.
     Path,
 }
 
@@ -292,8 +293,10 @@ impl<'a> Calls<'a> {
         match self.csharp_lookup(&from.file_path, at, root, 0, &caller, Want::Any) {
             Found::Type(path) => Some(Root::Type(path)),
             Found::Namespace(path) => Some(Root::Namespace(path)),
-            Found::Alias(_) | Found::Path => Some(Root::Path),
-            Found::Unknown => None,
+            Found::Alias(_) => Some(Root::Path),
+            // Every repository namespace a simple name reaches was found
+            // above, so the chain's own resolution could only guess.
+            Found::Path | Found::Unknown => None,
         }
     }
 
@@ -347,6 +350,22 @@ impl<'a> Calls<'a> {
             }
             if let Some(target) = level.alias {
                 return Found::Alias(target.to_owned());
+            }
+            // The compilation unit also holds every file's `global using`
+            // directives, which are not read here.
+            if level.namespace.is_empty() && self.type_imports.csharp_global_usings() {
+                return Found::Unknown;
+            }
+            // A static import whose target is named like a repository type
+            // but is not one, as written, may be that type reached another
+            // way; one named like none is a library type, assumed to bring
+            // nothing.
+            if level.statics.iter().any(|target| {
+                let last = target.rsplit_once('.').map_or(*target, |(_, last)| last);
+                self.csharp_parts(target).next().is_none()
+                    && self.csharp_types(last).next().is_some()
+            }) {
+                return Found::Unknown;
             }
             // One level, one answer: the imported types and the static
             // imports' members and nested types together.
@@ -1998,5 +2017,54 @@ mod tests {
             ),
         ]);
         assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_level_the_engine_cannot_read_whole_gives_no_edge() {
+        // A root no step finds is left to no guess: `using MyCo;` imports no
+        // nested namespace, so `Xunit` is not MyCo.Xunit.
+        let edges = calls(&[
+            (
+                "P.cs",
+                "namespace MyCo.Xunit { public static class Assert { public static void Equal() {} } }",
+            ),
+            (
+                "T.cs",
+                "using MyCo; namespace App { class T { void M() { Xunit.Assert.Equal(); } } }",
+            ),
+        ]);
+        assert!(targets(&edges, "T.M").is_empty(), "{edges:?}");
+        // A `global using` alias in another file may name Foo.
+        let edges = calls(&[
+            ("G.cs", "global using Foo = Lib.Bar;"),
+            (
+                "Y.cs",
+                "namespace Y { public class Foo { public class Inner { public static void Ping() {} } } }",
+            ),
+            (
+                "C.cs",
+                "using Y; namespace Q { class C { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+        // `using static Holder;` names Lib.Holder through the outer using,
+        // which the engine does not follow: no edge, not the global Foo.
+        let edges = calls(&[
+            (
+                "L.cs",
+                "namespace Lib { public class Holder { public class Foo { public class Inner { \
+                 public static void Ping() {} } } } }",
+            ),
+            (
+                "G.cs",
+                "public class Foo { public class Inner { public static void Ping() {} } }",
+            ),
+            (
+                "C.cs",
+                "using Lib; namespace App { using static Holder; \
+                 class C { void M() { Foo.Inner.Ping(); } } }",
+            ),
+        ]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
     }
 }

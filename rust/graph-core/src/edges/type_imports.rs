@@ -13,6 +13,8 @@ pub(super) struct Index<'a> {
     csharp_types: HashSet<String>,
     // Every namespace a C# file declares, with its parents.
     csharp_namespaces: HashSet<String>,
+    // Whether some C# file holds a `global using` directive.
+    csharp_global_usings: bool,
 }
 
 struct PythonModule<'a> {
@@ -49,6 +51,9 @@ struct Scope {
     // Each target is kept with its directive text for IMPORTS evidence.
     csharp_static: Vec<(String, String)>,
     csharp_aliases: HashMap<String, (String, String)>,
+    // C#: whether a `global using` directive sits in this scope; it applies
+    // to every file, which no other scope records.
+    csharp_global: bool,
 }
 
 /// One C# namespace declaration, or the compilation unit, around a
@@ -299,6 +304,13 @@ impl Scope {
                             scopes[index].php_imports(raw);
                         } else {
                             scopes[index].csharp_using(raw);
+                            // `global using` is the keyword `global` before
+                            // the directive.
+                            let before = text[..at].trim_end();
+                            scopes[index].csharp_global |= before.ends_with("global")
+                                && !before[..before.len() - "global".len()].ends_with(|c: char| {
+                                    c.is_alphanumeric() || c == '_' || c == '@'
+                                });
                         }
                     }
                 } else if &c[0] == "{" {
@@ -880,8 +892,15 @@ impl<'a> Index<'a> {
         if csharp {
             this.csharp_types = this.names.values().cloned().collect();
             this.csharp_namespaces = namespaces;
+            this.csharp_global_usings = this.scopes.values().flatten().any(|s| s.csharp_global);
         }
         this
+    }
+
+    /// C#: whether some file holds a `global using` directive, which this
+    /// index reads only for its own file.
+    pub(super) fn csharp_global_usings(&self) -> bool {
+        self.csharp_global_usings
     }
 
     /// C#: whether some file declares the namespace `path`.

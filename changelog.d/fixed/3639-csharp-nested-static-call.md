@@ -20,8 +20,11 @@ declared with a verbatim `@` name, as does the implicit `value` of a `set`,
 names (`A.Base`, not every type named `Base`); a library base is assumed to
 hide nothing, while a repository base the lookup cannot settle gives no
 edge; an interface a class or a struct implements, and an explicit interface
-implementation, hide nothing in it. A generic namesake, or two `file` types
-of one path in different files, give no edge. A declaration the caller cannot
+implementation, hide nothing in it. A generic namesake, two `file` types
+of one path in different files, a first segment no step finds, a `global
+using` in some file once the lookup reaches the compilation unit, and a
+`using static` target named like a repository type but not resolved to one
+give no edge. A declaration the caller cannot
 access (a `private` member outside its type, a `protected` one outside its
 type and the types deriving from it, a nested type of an inaccessible type, or
 a `file` type of another file) neither binds, hides nor makes the lookup
