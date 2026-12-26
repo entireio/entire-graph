@@ -873,6 +873,13 @@ fn parse_masked(
         if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
             continue;
         }
+        if pass < 4 && lang == Language::ObjectiveC && root.has_error() {
+            let types = c_family::macros::type_arguments(root, &masked, grammar, None);
+            if !types.is_empty() {
+                c_family::macros::apply(masked.to_mut(), &types);
+                continue;
+            }
+        }
         // TypeScript's declaration mask can hide a real loader followed by
         // a property access, e.g. import("./part").then(...). Only the
         // original tree can establish the scope of such a call.
