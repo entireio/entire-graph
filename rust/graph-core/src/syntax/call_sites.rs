@@ -318,6 +318,7 @@ pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
         Language::Clojure | Language::Go | Language::OCaml => true,
         Language::Ruby => src.windows(3).any(|s| s == b"def"),
+        Language::Scala => src.windows(5).any(|s| s == b"class"),
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),
         Language::Php => src.windows(3).any(|s| s == b"..."),
@@ -404,6 +405,16 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                         }
                     }
                     ranges.push(start..name.end());
+                }
+                false
+            }
+            (Language::Scala, b"class_definition")
+                if children.iter().any(|c| c.ty() == b"class_parameters") =>
+            {
+                // A method's line can start with `class Service(...)`. Exclude
+                // only the declared name so calls in defaults and the body survive.
+                if let Some(name) = n.field(b"name") {
+                    ranges.push(name.start()..name.end());
                 }
                 false
             }
@@ -550,9 +561,8 @@ fn go_scope_end(n: Node) -> Option<usize> {
 pub(crate) fn restore(f: &mut File, full: bool) {
     let parsed = match f.language.as_str() {
         "C" if full => c_family::parse(f),
-        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" | "OCaml" => {
-            parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
-        }
+        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" | "OCaml"
+        | "Scala" => parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions),
         _ => return,
     };
     f.call_exclusions = parsed.call_exclusions;
@@ -593,6 +603,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scala_class_layout_preserves_only_the_real_construction() {
+        let inline = include_str!("../../tests/testdata/scala-constructs/inline/Service.scala");
+        let multiline =
+            include_str!("../../tests/testdata/scala-constructs/multiline/Service.scala");
+        for full in [false, true] {
+            let relations = |src: &str| {
+                let mut inv =
+                    crate::inventory::fixture_files(&[("Service.scala".into(), src.into())]);
+                inv.full = full;
+                crate::populate_with_options(&mut inv, 1, false);
+                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+                assert!(inv.files[0]
+                    .symbols
+                    .iter()
+                    .any(|s| s.qualified_name == "Service.save"));
+                let mut rows = Vec::new();
+                crate::edges::resolve(&inv, &mut |r| {
+                    rows.push((r.kind, r.from_id, r.to_id, r.resolution));
+                });
+                rows.sort();
+                rows
+            };
+            let rows = relations(inline);
+            assert_eq!(rows, relations(multiline), "full={full}");
+            let mut constructs = rows.iter().filter(|r| r.0 == "CONSTRUCTS");
+            let Some((_, from, to, resolution)) = constructs.next() else {
+                panic!("missing new Service(r): {rows:?}");
+            };
+            assert!(from.ends_with(":method:Factory.make"), "{from}");
+            assert!(to.ends_with(":class:Service"), "{to}");
+            assert_eq!(resolution, "exact");
+            assert_eq!(constructs.next(), None);
+        }
+    }
+
+    #[test]
     fn restored_masks_preserve_live_calls_offsets_and_line_breaks() {
         for (path, language, src, excluded) in [
             (
@@ -630,6 +676,12 @@ mod tests {
                 "PHP",
                 "<?php function run(){ $x = ghost(...); live(); }",
                 "...",
+            ),
+            (
+                "Ghost.scala",
+                "Scala",
+                "class Ghost(n: Int) { def copy = new Ghost(live()) }",
+                "Ghost(n:",
             ),
             (
                 "App.kt",
