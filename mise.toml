@@ -37,10 +37,10 @@ run = "go test -timeout 30m ./internal/corpus"
 # internal/sem/testdata/streams and the three representative streams
 # internal/sem/testdata/rust-{provider,mixed,vue-helpdesk}.ndjson.golden.
 # No other golden file is written. Every file a change does not touch is
-# rewritten byte for byte, and a full run deletes the expectations no test
-# wrote, so git diff shows only the fixtures the change touched. Extra
-# arguments reach go test, e.g. -run '^TestX$'; a run narrowed that way
-# deletes nothing.
+# rewritten byte for byte, and the expectations a test that ran in full did
+# not write are deleted, so git diff shows only the fixtures the change
+# touched. Extra arguments reach go test, e.g. -run '^TestX$'; a run narrowed
+# to subtests deletes nothing.
 [tasks."update:streams"]
 description = "Regenerate the stream expectations the current engine produces"
 depends = ["build:rust"]

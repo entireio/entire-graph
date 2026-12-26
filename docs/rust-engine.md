@@ -165,14 +165,18 @@ fixtures with that language.
 These checks include diagnostics and relation evidence. A mismatch names the
 fixture and its file, prints the command that records it, and lists the
 records only the expectation has (`-`) and only the stream has (`+`).
-After a passing run of the whole package, the stream expectations on disk
-must be exactly the files the tests read or wrote: a file left by a renamed
-or deleted test, subtest or profile fails the run and is named. A run
-narrowed with `-run` or `-skip` does not check this. Review the output
-before accepting a change. `-update-streams` rewrites the stream
-expectations of the tests that run, both the files under `testdata/streams`
-and the three representative streams, and no other golden file; a run of
-the whole package with it also deletes the expectations no test wrote.
+After a passing run, every stream expectation of a top-level test that ran
+with all its subtests must be a file that test read or wrote: a file left by
+a renamed or deleted subtest or profile fails the run and is named. This
+holds for the whole package and for a run narrowed to whole tests, such as
+`-run '^TestX$'`; a run that selects subtests or uses `-skip` does not check
+it. A test the platform does not build leaves its expectations to the
+platforms that build it. `TestStreamExpectationsHaveTests` fails on an
+expectation whose top-level test no test file declares, on any platform.
+Review the output before accepting a change. `-update-streams` rewrites the
+stream expectations of the tests that run, both the files under
+`testdata/streams` and the three representative streams, and no other golden
+file; it also deletes the leftovers of the tests that ran completely.
 `mise run update:streams` builds the companion and runs the whole package
 with it, so it records every fixture a change touches, rewrites the rest
 byte for byte and deletes the leftovers; arguments after `--` reach
