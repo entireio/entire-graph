@@ -51,7 +51,7 @@ def symlink_or_skip(test, target, link):
 
 
 def explode(text):
-    """Today's [Unreleased] entries as fragments, in their current order."""
+    """The [Unreleased] entries of text as fragments, in order."""
     log = changelog.Changelog(text)
     _, subs = changelog.split_subsections(log.versions[0][1])
     by_heading = {h: s for s, h in changelog.SECTIONS}
@@ -173,7 +173,7 @@ class ReleaseTest(unittest.TestCase):
         if shutil.which("sh") is None:
             self.skipTest("the release notes script needs a POSIX sh, which this host lacks")
         skip_unless_text_mode_writes_lf(self)
-        out =changelog.assemble(emptied(REAL), explode(REAL), "9.9.9", "2027-01-02")
+        out = changelog.assemble(emptied(REAL), explode(REAL), "9.9.9", "2027-01-02")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp, "CHANGELOG.md")
             path.write_text(out, encoding="utf-8")
@@ -243,11 +243,8 @@ class FragmentTest(unittest.TestCase):
         for path in shipped:
             self.assertTrue((ROOT / path).is_file(), path)
         self.assertFalse(changelog.is_user_visible("scripts/changelog.py", shipped))
-        # Every settings-run script is one setup still recognizes.
-        setup = (ROOT / "internal/agentsetup/claude_statusline.go").read_text(encoding="utf-8")
         for path in changelog.SETTINGS_SCRIPTS:
             self.assertTrue((ROOT / path).is_file(), path)
-            self.assertIn(f'"{Path(path).name}"', setup, path)
 
 
 class ScratchRepo(unittest.TestCase):

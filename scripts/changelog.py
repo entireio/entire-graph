@@ -34,8 +34,7 @@ FRAGMENT_README = FRAGMENT_DIR + "/README.md"
 REPO_URL = "https://github.com/entireio/entire-graph"
 
 # Directory name -> heading, in the order a version section lists them. The
-# order matches the sections CHANGELOG.md already uses: [0.5.0] opens with
-# Removed and ends with Documentation, and [Unreleased] keeps that order.
+# order matches the released [0.5.0] section: Removed first, Documentation last.
 SECTIONS = [
     ("removed", "Removed"),
     ("added", "Added"),
@@ -299,9 +298,8 @@ def merged_unreleased(body, fragments):
         out += lead + [""]
     for heading in order:
         out += ["### " + heading, ""]
-        entries = [f.render() for f in by_section.get(heading, [])]
-        for rendered in entries:
-            out += rendered + [""]
+        for f in by_section.get(heading, []):
+            out += f.render() + [""]
         if existing.get(heading):
             out += existing[heading] + [""]
     return out, any(existing.values()) or bool(lead)
@@ -490,7 +488,7 @@ def check_pr(root, base, head, labels, body):
             changed.append((status, fields[i + 1], fields[i + 1]))
             i += 2
     paths = {p for _, old, new in changed for p in (old, new)}
-    problems = list(validate(revision_fragments(root, head)))
+    problems = validate(revision_fragments(root, head))
     # Only a fragment that did not exist before is a new entry: editing or
     # moving an existing one documents some earlier change, not this one.
     added = [new for s, old, new in changed if is_fragment_path(new) and
