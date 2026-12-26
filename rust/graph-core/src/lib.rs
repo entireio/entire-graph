@@ -109,8 +109,8 @@ fn standalone_limits_parse_memory() {
 fn standalone_memory_probe_parses_linux_files() {
     use std::ffi::{c_char, c_int, CStr, CString};
     extern "C" {
-        fn graph_meminfo_available(meminfo: *const c_char) -> u64;
-        fn graph_cgroup_headroom(limit: *const c_char, usage: *const c_char) -> u64;
+        fn graph_stat_value(text: *const c_char, key: *const c_char) -> u64;
+        fn graph_cgroup_headroom(limit: *const c_char, usage: *const c_char, inactive: u64) -> u64;
         fn graph_cgroup_path(
             text: *const c_char,
             v2: c_int,
@@ -119,11 +119,14 @@ fn standalone_memory_probe_parses_linux_files() {
         ) -> c_int;
     }
     let text = |s: &str| CString::new(s).unwrap();
-    // SAFETY: each parser reads one NUL-terminated string and returns a scalar.
-    let meminfo = |s: &str| unsafe { graph_meminfo_available(text(s).as_ptr()) };
-    // SAFETY: as above, for two NUL-terminated strings.
-    let headroom =
-        |l: &str, u: &str| unsafe { graph_cgroup_headroom(text(l).as_ptr(), text(u).as_ptr()) };
+    // SAFETY: the parsers read NUL-terminated strings and return scalars.
+    let stat =
+        |s: &str, key: &str| unsafe { graph_stat_value(text(s).as_ptr(), text(key).as_ptr()) };
+    let meminfo = |s: &str| stat(s, "MemAvailable:") * 1024;
+    // SAFETY: as above.
+    let headroom = |l: &str, u: &str, inactive: u64| unsafe {
+        graph_cgroup_headroom(text(l).as_ptr(), text(u).as_ptr(), inactive)
+    };
     let path = |s: &str, v2: bool, size: usize| {
         let mut out = vec![0 as c_char; size];
         // SAFETY: out holds size bytes and the parser writes at most that many.
@@ -144,13 +147,32 @@ fn standalone_memory_probe_parses_linux_files() {
     assert_eq!(meminfo("MemTotal: 1024 kB\nMemFree: 512 kB\n"), 0);
     assert_eq!(meminfo("MemAvailable:\n"), 0);
 
-    assert_eq!(headroom("max\n", "123\n"), u64::MAX);
-    assert_eq!(headroom("1073741824\n", "268435456\n"), 805306368);
-    assert_eq!(headroom("100\n", "200\n"), 1);
-    assert_eq!(headroom("1000\n", ""), 1000);
+    // v2 and v1 memory.stat: match whole keys at line starts only.
+    let v2_stat = "anon 104857600\nfile 3221225472\nactive_file 268435456\n\
+        inactive_file 2952790016\n";
+    assert_eq!(stat(v2_stat, "inactive_file "), 2952790016);
+    let v1_stat = "cache 10\ninactive_file 20\ntotal_cache 30\ntotal_inactive_file 40\n";
+    assert_eq!(stat(v1_stat, "total_inactive_file "), 40);
+    assert_eq!(stat(v1_stat, "inactive_file "), 20);
+    assert_eq!(stat(v1_stat, "active_file "), 0);
+
+    assert_eq!(headroom("max\n", "123\n", 0), u64::MAX);
+    assert_eq!(headroom("1073741824\n", "268435456\n", 0), 805306368);
+    assert_eq!(headroom("100\n", "200\n", 0), 1);
+    assert_eq!(headroom("1000\n", "", 0), 1000);
+    // A 4 GiB cgroup full of page cache still has the reclaimable part free.
+    assert_eq!(
+        headroom(
+            "4294967296\n",
+            "4294967296\n",
+            stat(v2_stat, "inactive_file ")
+        ),
+        2952790016
+    );
+    assert_eq!(headroom("1000\n", "300\n", 500), 1000);
     // A cgroup v1 hierarchy without a limit reports a page-rounded maximum.
     assert_eq!(
-        headroom("9223372036854771712\n", "0\n"),
+        headroom("9223372036854771712\n", "0\n", 0),
         9223372036854771712
     );
 
@@ -166,7 +188,7 @@ fn standalone_memory_probe_parses_linux_files() {
     assert_eq!(path("0::/long/path", true, 8), None);
 
     // A 128 MiB container limit on a host with 39 GiB available caps the pool.
-    let available = headroom("134217728\n", "0\n").min(meminfo(full_cache));
+    let available = headroom("134217728\n", "0\n", 0).min(meminfo(full_cache));
     assert_eq!(standalone_workers(16, available), 8);
 }
 

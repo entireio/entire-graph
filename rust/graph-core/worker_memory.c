@@ -8,13 +8,16 @@
 // The Linux probe's parsers take file contents rather than paths, so the
 // tests can run them from fixture text on every platform.
 
-// MemAvailable from /proc/meminfo in bytes, or zero when the line is absent.
-uint64_t graph_meminfo_available(const char *meminfo) {
-    for (const char *line = meminfo; line && *line;) {
-        if (strncmp(line, "MemAvailable:", 13) == 0) {
+// The number after the line that starts with key, as in /proc/meminfo
+// ("MemAvailable:") or a cgroup memory.stat ("inactive_file "). Zero when
+// the line is absent or carries no number.
+uint64_t graph_stat_value(const char *text, const char *key) {
+    size_t len = strlen(key);
+    for (const char *line = text; line && *line;) {
+        if (strncmp(line, key, len) == 0) {
             char *end;
-            unsigned long long kib = strtoull(line + 13, &end, 10);
-            return end == line + 13 ? 0 : (uint64_t)kib * 1024;
+            unsigned long long value = strtoull(line + len, &end, 10);
+            return end == line + len ? 0 : value;
         }
         line = strchr(line, '\n');
         if (line)
@@ -24,9 +27,11 @@ uint64_t graph_meminfo_available(const char *meminfo) {
 }
 
 // Headroom under a cgroup memory limit: UINT64_MAX when there is no limit
-// ("max"), otherwise the limit minus usage. A cgroup at its limit still
-// reports one byte, which yields one worker rather than the unknown default.
-uint64_t graph_cgroup_headroom(const char *limit, const char *usage) {
+// ("max"), otherwise the limit minus usage. Usage counts page cache, so the
+// inactive file pages the kernel can reclaim are not counted as used. A
+// cgroup at its limit still reports one byte, which yields one worker
+// rather than the unknown default.
+uint64_t graph_cgroup_headroom(const char *limit, const char *usage, uint64_t inactive) {
     char *end;
     unsigned long long max = strtoull(limit, &end, 10);
     if (end == limit)
@@ -34,6 +39,7 @@ uint64_t graph_cgroup_headroom(const char *limit, const char *usage) {
     unsigned long long used = strtoull(usage, &end, 10);
     if (end == usage)
         used = 0;
+    used -= inactive < used ? inactive : used;
     return used < max ? max - used : 1;
 }
 
@@ -101,40 +107,50 @@ static int read_text(const char *path, char *buf, size_t size) {
     return n > 0;
 }
 
-static uint64_t headroom_in(const char *dir, const char *limit_file, const char *usage_file) {
-    char path[4200], limit[64], usage[64];
-    snprintf(path, sizeof(path), "%s/%s", dir, limit_file);
+static uint64_t headroom_in(const char *dir, int v2) {
+    char path[4200], limit[64], usage[64], stat[8192];
+    snprintf(path, sizeof(path), "%s/%s", dir, v2 ? "memory.max" : "memory.limit_in_bytes");
     if (!read_text(path, limit, sizeof(limit)))
         return UINT64_MAX;
-    snprintf(path, sizeof(path), "%s/%s", dir, usage_file);
+    snprintf(path, sizeof(path), "%s/%s", dir, v2 ? "memory.current" : "memory.usage_in_bytes");
     if (!read_text(path, usage, sizeof(usage)))
         usage[0] = 0;
-    return graph_cgroup_headroom(limit, usage);
+    // v1 usage is hierarchical, so subtract the hierarchical inactive count.
+    snprintf(path, sizeof(path), "%s/memory.stat", dir);
+    uint64_t inactive = read_text(path, stat, sizeof(stat))
+        ? graph_stat_value(stat, v2 ? "inactive_file " : "total_inactive_file ") : 0;
+    return graph_cgroup_headroom(limit, usage, inactive);
 }
 
-// Headroom under this process's cgroup memory limit, or UINT64_MAX. Try our
-// own cgroup first; a container without a cgroup namespace does not mount
-// that path, and its mount root is then the container's own cgroup.
+// The smallest headroom under this process's cgroup or any ancestor's memory
+// limit, or UINT64_MAX. A container without a cgroup namespace does not mount
+// our own path, and its mount root is then the container's own cgroup.
 static uint64_t cgroup_headroom(int v2) {
     const char *root = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/memory";
-    const char *limit = v2 ? "memory.max" : "memory.limit_in_bytes";
-    const char *usage = v2 ? "memory.current" : "memory.usage_in_bytes";
     char text[8192], self[4096], dir[4200];
+    uint64_t best = UINT64_MAX;
     if (read_text("/proc/self/cgroup", text, sizeof(text))
             && graph_cgroup_path(text, v2, self, sizeof(self))) {
-        snprintf(dir, sizeof(dir), "%s%s", root, self);
-        uint64_t headroom = headroom_in(dir, limit, usage);
-        if (headroom != UINT64_MAX)
-            return headroom;
+        for (;;) {
+            snprintf(dir, sizeof(dir), "%s%s", root, self);
+            uint64_t headroom = headroom_in(dir, v2);
+            if (headroom < best)
+                best = headroom;
+            char *slash = strrchr(self, '/');
+            if (!slash || slash == self)
+                break;
+            *slash = 0;
+        }
     }
-    return headroom_in(root, limit, usage);
+    uint64_t headroom = headroom_in(root, v2);
+    return headroom < best ? headroom : best;
 }
 
 uint64_t graph_available_bytes(void) {
     // MemAvailable counts reclaimable page cache; free pages alone do not.
     char meminfo[16384];
     uint64_t bytes = read_text("/proc/meminfo", meminfo, sizeof(meminfo))
-        ? graph_meminfo_available(meminfo) : 0;
+        ? graph_stat_value(meminfo, "MemAvailable:") * 1024 : 0;
     if (bytes == 0) {
         long pages = sysconf(_SC_AVPHYS_PAGES);
         long size = sysconf(_SC_PAGESIZE);
