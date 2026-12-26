@@ -10,3 +10,11 @@
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+cases/dart-local-function-scope fast,full relation CALLS Dart:lib/accessors/accessors.dart:method:Gauge.peek -> Dart:lib/accessors/accessors.dart:method:Gauge.read # read is a local function of the level getter, not a member; peek cannot see it
+cases/dart-local-function-scope fast,full relation CALLS Dart:lib/accessors/accessors.dart:method:Gauge.peek -> Dart:lib/accessors/accessors.dart:method:Gauge.seed # seed is a local function of the constructor body, not a member; peek cannot see it
+cases/dart-local-function-scope full relation CALLS Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:method:Box.step # step is a local function of Box.run, not a member, so b.step() cannot reach it
+cases/dart-local-function-scope full relation CALLS Dart:lib/members/box.dart:method:Box.poke -> Dart:lib/members/box.dart:method:Box.step # step is a local function of Box.run, not a member, so this.step() cannot reach it
+cases/dart-local-function-scope fast,full relation CALLS Dart:lib/members/box.dart:method:Box.walk -> Dart:lib/members/box.dart:method:Box.step # Box.run's local step is out of scope in walk; the bare call binds to the top-level step
+cases/dart-local-function-scope fast,full relation CALLS Dart:lib/nested/nested.dart:function:other -> Dart:lib/nested/nested.dart:function:helper # helper is local to outer and invisible in other
+cases/dart-local-function-scope fast,full relation CALLS Dart:lib/parts/piece.dart:function:stranger -> Dart:lib/parts/library.dart:function:tool # tool is local to owner; a part file shares top-level names only, not another function's locals
+cases/dart-local-function-scope full relation DATA_FLOWS Dart:lib/accessors/accessors.dart:method:Gauge.read -> Dart:lib/accessors/accessors.dart:method:Gauge.peek # peek's read() cannot be the level getter's local read, so no value flows from it into peek
