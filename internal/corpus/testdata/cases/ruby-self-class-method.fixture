@@ -138,6 +138,48 @@ end
 
 Admin::Client.extend Limits
 
+file "hooks.rb" 405
+module Wrap
+  def limit
+    2
+  end
+end
+
+module PrependHook
+  def self.included(base)
+    base.singleton_class.prepend(Wrap)
+  end
+end
+
+class Prepended
+  include PrependHook
+
+  def self.limit
+    1
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+module QuietHook
+  def self.included(base)
+  end
+end
+
+class Quiet
+  include QuietHook
+
+  def self.limit
+    1
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
 file "more.rb" 44
 class Client
   def self.cap

@@ -22,8 +22,6 @@ enum Target {
 struct Group<'a> {
     /// Class symbol IDs of every reopening.
     ids: Vec<&'a str>,
-    /// A module prepended to the singleton class may override them.
-    prepended: bool,
     /// (namespace, spelling) of each superclass a reopening names.
     supers: Vec<(Vec<String>, String)>,
     /// (reopening ID, call start, kind, module) of each mixin.
@@ -37,7 +35,8 @@ struct Group<'a> {
 
 #[derive(Default)]
 struct Module {
-    /// A hook may run code in the class that mixes the module in.
+    /// A hook may add or replace class methods of the class that mixes
+    /// the module in.
     hook: bool,
     /// Instance methods it defines by name.
     defines: HashSet<String>,
@@ -241,7 +240,6 @@ impl<'a> Classes<'a> {
                     .map(|m| (id, m.at, m.kind, target(&m.constant)))
                     .collect();
                 let group = self.groups.entry(path.clone()).or_default();
-                group.prepended |= facts.prepended.contains(&class.start);
                 match (&class.superclass, &class.nesting) {
                     (Some(s), Some(nesting)) => group.supers.push((nesting.clone(), s.clone())),
                     // Where it is written is unknown, so its superclass is too.
@@ -362,7 +360,15 @@ impl<'a> Classes<'a> {
         let declares = |ancestor: &str| self.namespaces.contains(&join(ancestor, first));
         let (mixins, supers): (Vec<&Target>, &[(Vec<String>, String)]) = match self.groups.get(path)
         {
-            Some(g) => (g.mixins.iter().map(|m| &m.3).collect(), &g.supers),
+            // A module prepended to the singleton class gives no constants.
+            Some(g) => (
+                g.mixins
+                    .iter()
+                    .filter(|m| m.2 != Mix::SingletonPrepend)
+                    .map(|m| &m.3)
+                    .collect(),
+                &g.supers,
+            ),
             None => (
                 self.modules
                     .get(path)
@@ -522,25 +528,34 @@ impl<'a> Classes<'a> {
                 .any(|m| self.module_defines(m, name, seen))
     }
 
-    /// Whether a mixin may give the class the class method `name`: a module
-    /// not found in the repository, one with a hook, or an extended module
-    /// that defines the name.
-    fn mixin_may_define(&self, kind: Mix, target: &Target, name: &str) -> bool {
-        let Some(module) = (match target {
+    /// The module a mixin names, when the repository has it.
+    fn found(&self, target: &Target) -> Option<&Module> {
+        match target {
             Target::Path(path) if !self.unknown.contains(leaf(path)) => self.modules.get(path),
             _ => None,
-        }) else {
+        }
+    }
+
+    /// Whether a mixin may give the class the class method `name`: a module
+    /// not found in the repository, one with a hook, or an extended module,
+    /// or one prepended to the singleton class, that defines the name.
+    fn mixin_may_define(&self, kind: Mix, target: &Target, name: &str) -> bool {
+        let Some(module) = self.found(target) else {
             return true;
         };
         module.hook
-            || (kind == Mix::Extend && self.module_defines(target, name, &mut HashSet::new()))
+            || (matches!(kind, Mix::Extend | Mix::SingletonPrepend)
+                && self.module_defines(target, name, &mut HashSet::new()))
     }
 
     /// Whether nothing in the class's body replaces the class method `name`
     /// after `def`, its winning definition in that class, or anywhere when
     /// the class has none: a call that names it, such as `class_attribute
     /// :limit`, or a mixin that may define it. Source order counts within
-    /// one body; another reopening counts as later.
+    /// one body; another reopening counts as later. A module found in the
+    /// repository whose hook may change class methods, and a module
+    /// prepended to the singleton class, count wherever they are mixed in:
+    /// the hook may prepend to the singleton class too.
     fn settled(&self, group: &Group<'_>, name: &str, def: Option<&Symbol>) -> bool {
         let before = |id: Option<&str>, at: usize| {
             def.is_some_and(|d| id == Some(d.container_id.as_str()) && at < d.source_start_byte)
@@ -549,10 +564,11 @@ impl<'a> Classes<'a> {
             .named
             .iter()
             .all(|(id, at, n)| n != name || before(*id, *at))
-            && group
-                .mixins
-                .iter()
-                .all(|(id, at, kind, m)| before(*id, *at) || !self.mixin_may_define(*kind, m, name))
+            && group.mixins.iter().all(|(id, at, kind, m)| {
+                let hooked = self.found(m).is_some_and(|module| module.hook);
+                let early = *kind != Mix::SingletonPrepend && before(*id, *at);
+                !hooked && (early || !self.mixin_may_define(*kind, m, name))
+            })
     }
 }
 
@@ -580,7 +596,7 @@ impl Calls<'_> {
                 let Some(group) = ruby.groups.get(path) else {
                     break;
                 };
-                if group.prepended || ruby.uncertain(path, name) {
+                if ruby.uncertain(path, name) {
                     break;
                 }
                 let found: Vec<&Symbol> = self
@@ -1164,8 +1180,13 @@ end
         ] {
             let after = modules.to_owned() + &class("", call);
             assert_eq!(binds(&after), kept, "{name} after: {after}");
+            // A hook found in the repository counts before the def too.
             let before = modules.to_owned() + &class(call, "");
-            assert!(binds(&before), "{name} before: {before}");
+            assert_eq!(
+                binds(&before),
+                !name.starts_with("hooked"),
+                "{name} before: {before}"
+            );
         }
         // Without a def of its own, a class whose mixin may define the
         // method hides the superclass's.
@@ -1182,6 +1203,87 @@ end
         assert!(!binds(&(hooked.to_owned() + &sub("  include Hooked"))));
         assert!(!binds(&(defines.to_owned() + &sub("  extend Defines"))));
         assert!(!binds(&sub("  class_attribute :limit")));
+    }
+
+    #[test]
+    fn a_hooked_module_counts_wherever_it_is_mixed_in() {
+        let class = |before: &str, after: &str| {
+            format!(
+                "class Other\n{before}\n  def self.limit\n    1\n  end\n{after}\n  def run\n    self.class.limit\n  end\nend\n"
+            )
+        };
+        let wrap = "module Wrap\n  def limit\n    2\n  end\nend\n";
+        let other = "module Other2\n  def other\n  end\nend\n";
+        for (name, module, kept) in [
+            // The hook prepends to the singleton class, whose method wins.
+            (
+                "singleton_prepend",
+                "module Hooked\n  def self.included(base)\n    base.singleton_class.prepend(Wrap)\n  end\nend\n",
+                false,
+            ),
+            (
+                "singleton_send",
+                "module Hooked\n  def self.included(base)\n    base.singleton_class.send(:prepend, Wrap)\n  end\nend\n",
+                false,
+            ),
+            (
+                "class_methods",
+                "module Hooked\n  extend Concern\n  class_methods do\n    def limit\n      3\n    end\n  end\nend\n",
+                false,
+            ),
+            (
+                "included_scope",
+                "module Hooked\n  included do\n    scope :x\n  end\nend\n",
+                false,
+            ),
+            (
+                "empty_hook",
+                "module Hooked\n  def self.included(base)\n  end\nend\n",
+                true,
+            ),
+            (
+                "unrelated_hook",
+                "module Hooked\n  def self.included(base)\n    Log.info(\"mixed\")\n  end\nend\n",
+                true,
+            ),
+            ("unhooked", "module Hooked\n  def other\n  end\nend\n", true),
+        ] {
+            let modules = format!("{wrap}{module}");
+            for (place, code) in [
+                ("before", modules.clone() + &class("  include Hooked", "")),
+                ("after", modules.clone() + &class("", "  include Hooked")),
+                (
+                    "reopening",
+                    modules.clone() + &class("", "") + "class Other\n  include Hooked\nend\n",
+                ),
+            ] {
+                assert_eq!(binds(&code), kept, "{name} {place}: {code}");
+            }
+        }
+        // A module not found in the repository counts only after the def.
+        assert!(binds(&class("  include External", "")));
+        assert!(!binds(&class("", "  include External")));
+        // A module prepended to the singleton class wins wherever it is
+        // written, for the names it defines, or for any name when it is not
+        // found in the repository.
+        for (name, body) in [
+            ("call", "  singleton_class.prepend(PREPENDED)"),
+            ("self_call", "  self.singleton_class.prepend PREPENDED"),
+            ("singleton", "  class << self\n    prepend PREPENDED\n  end"),
+        ] {
+            for (module, kept) in [("Wrap", false), ("Other2", true), ("External", false)] {
+                let body = body.replace("PREPENDED", module);
+                for code in [class(&body, ""), class("", &body)] {
+                    let code = format!("{wrap}{other}{code}");
+                    assert_eq!(binds(&code), kept, "{name} {module}: {code}");
+                }
+            }
+        }
+        // A module it includes defines the name too.
+        let nested = format!("module Outer\n  include Wrap\nend\n{wrap}");
+        assert!(!binds(
+            &(nested + &class("  singleton_class.prepend(Outer)", ""))
+        ));
     }
 
     // Whether the related classes keep their edges: `Api::Client.run` to

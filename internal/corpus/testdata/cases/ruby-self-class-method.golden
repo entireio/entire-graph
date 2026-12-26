@@ -1,8 +1,9 @@
-stats files=5 parsed=5 symbols=46 relations=92 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=58 relations=114 partial_failures=0 completeness=ok
 languages Ruby=semantic
 file "base.rb" Ruby
 file "client.rb" Ruby
 file "findings.rb" Ruby
+file "hooks.rb" Ruby
 file "more.rb" Ruby
 file "other.rb" Ruby
 external external:type:Limits type "Limits"
@@ -44,6 +45,18 @@ symbol Ruby:findings.rb:method:Client.limit 71-73 "def self.limit" qualified "Cl
 symbol Ruby:findings.rb:method:Client.run 75-77 "def run" qualified "Client.run" in Ruby:findings.rb:class:Client#sig:3359aaba8131c362
 symbol Ruby:findings.rb:module:Admin 81-85 "module Admin"
 symbol Ruby:findings.rb:class:Client#sig:3359aaba8131c362#2 82-84 "class Client" in Ruby:findings.rb:module:Admin
+symbol Ruby:hooks.rb:module:Wrap 1-5 "module Wrap"
+symbol Ruby:hooks.rb:method:Wrap.limit 2-4 "def limit" qualified "Wrap.limit" in Ruby:hooks.rb:module:Wrap
+symbol Ruby:hooks.rb:module:PrependHook 7-11 "module PrependHook"
+symbol Ruby:hooks.rb:method:PrependHook.included 8-10 "def self.included(base)" qualified "PrependHook.included" in Ruby:hooks.rb:module:PrependHook
+symbol Ruby:hooks.rb:class:Prepended 13-23 "class Prepended"
+symbol Ruby:hooks.rb:method:Prepended.limit 16-18 "def self.limit" qualified "Prepended.limit" in Ruby:hooks.rb:class:Prepended
+symbol Ruby:hooks.rb:method:Prepended.run 20-22 "def run" qualified "Prepended.run" in Ruby:hooks.rb:class:Prepended
+symbol Ruby:hooks.rb:module:QuietHook 25-28 "module QuietHook"
+symbol Ruby:hooks.rb:method:QuietHook.included 26-27 "def self.included(base) end" qualified "QuietHook.included" in Ruby:hooks.rb:module:QuietHook
+symbol Ruby:hooks.rb:class:Quiet 30-40 "class Quiet"
+symbol Ruby:hooks.rb:method:Quiet.limit 33-35 "def self.limit" qualified "Quiet.limit" in Ruby:hooks.rb:class:Quiet
+symbol Ruby:hooks.rb:method:Quiet.run 37-39 "def run" qualified "Quiet.run" in Ruby:hooks.rb:class:Quiet
 symbol Ruby:more.rb:class:Client 1-5 "class Client"
 symbol Ruby:more.rb:method:Client.cap 2-4 "def self.cap" qualified "Client.cap" in Ruby:more.rb:class:Client
 symbol Ruby:other.rb:class:Other 1-9 "class Other"
@@ -64,6 +77,7 @@ CALLS Ruby:client.rb:method:Client.outside -> Ruby:client.rb:method:Client.limit
 CALLS Ruby:findings.rb:method:Client.run -> Ruby:findings.rb:method:Client.limit type_inferred 0.88 file/symbol
 CALLS Ruby:findings.rb:method:Early.run -> Ruby:findings.rb:method:Early.limit type_inferred 0.88 file/symbol
 CALLS Ruby:findings.rb:method:Redefined.run -> Ruby:findings.rb:method:Redefined.class type_inferred 0.9 file/symbol
+CALLS Ruby:hooks.rb:method:Quiet.run -> Ruby:hooks.rb:method:Quiet.limit type_inferred 0.88 file/symbol
 CONTAINS Ruby:base.rb:class:Base -> Ruby:base.rb:method:Base.timeout exact 1 file/symbol
 CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.again exact 1 file/symbol
 CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.bare exact 1 file/symbol
@@ -91,6 +105,13 @@ CONTAINS Ruby:findings.rb:class:WithHook -> Ruby:findings.rb:method:WithHook.run
 CONTAINS Ruby:findings.rb:module:Admin -> Ruby:findings.rb:class:Client#sig:3359aaba8131c362#2 exact 1 file/symbol
 CONTAINS Ruby:findings.rb:module:Api -> Ruby:findings.rb:class:Client#sig:3359aaba8131c362 exact 1 file/symbol
 CONTAINS Ruby:findings.rb:module:Hooked -> Ruby:findings.rb:method:Hooked.included exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:class:Prepended -> Ruby:hooks.rb:method:Prepended.limit exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:class:Prepended -> Ruby:hooks.rb:method:Prepended.run exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:class:Quiet -> Ruby:hooks.rb:method:Quiet.limit exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:class:Quiet -> Ruby:hooks.rb:method:Quiet.run exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:module:PrependHook -> Ruby:hooks.rb:method:PrependHook.included exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:module:QuietHook -> Ruby:hooks.rb:method:QuietHook.included exact 1 file/symbol
+CONTAINS Ruby:hooks.rb:module:Wrap -> Ruby:hooks.rb:method:Wrap.limit exact 1 file/symbol
 CONTAINS Ruby:more.rb:class:Client -> Ruby:more.rb:method:Client.cap exact 1 file/symbol
 CONTAINS Ruby:other.rb:class:Extended -> Ruby:other.rb:method:Extended.run exact 1 file/symbol
 CONTAINS Ruby:other.rb:class:Loose -> Ruby:other.rb:method:Loose.run exact 1 file/symbol
@@ -133,6 +154,18 @@ DEFINES file:findings.rb -> Ruby:findings.rb:method:WithHook.run exact 1 file/sy
 DEFINES file:findings.rb -> Ruby:findings.rb:module:Admin exact 1 file/symbol
 DEFINES file:findings.rb -> Ruby:findings.rb:module:Api exact 1 file/symbol
 DEFINES file:findings.rb -> Ruby:findings.rb:module:Hooked exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:class:Prepended exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:class:Quiet exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:PrependHook.included exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Prepended.limit exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Prepended.run exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Quiet.limit exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Quiet.run exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:QuietHook.included exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:method:Wrap.limit exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:module:PrependHook exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:module:QuietHook exact 1 file/symbol
+DEFINES file:hooks.rb -> Ruby:hooks.rb:module:Wrap exact 1 file/symbol
 DEFINES file:more.rb -> Ruby:more.rb:class:Client exact 1 file/symbol
 DEFINES file:more.rb -> Ruby:more.rb:method:Client.cap exact 1 file/symbol
 DEFINES file:other.rb -> Ruby:other.rb:class:Extended exact 1 file/symbol
@@ -144,5 +177,7 @@ DEFINES file:other.rb -> Ruby:other.rb:method:Other.limit exact 1 file/symbol
 DEFINES file:other.rb -> Ruby:other.rb:method:Other.run exact 1 file/symbol
 INHERITS Ruby:findings.rb:class:Client#sig:3359aaba8131c362#2 -> external:type:Limits name_only 0.8 external/external
 INHERITS Ruby:findings.rb:class:WithHook -> Ruby:findings.rb:module:Hooked exact 0.85 file/symbol
+INHERITS Ruby:hooks.rb:class:Prepended -> Ruby:hooks.rb:module:PrependHook exact 0.85 file/symbol
+INHERITS Ruby:hooks.rb:class:Quiet -> Ruby:hooks.rb:module:QuietHook exact 0.85 file/symbol
 INHERITS Ruby:other.rb:class:Extended -> external:type:Timeouts name_only 0.8 external/external
-records sha256 cc71c6c2315e660dda05db6b657ff2684d70652c87057f5a541986e134c87c59
+records sha256 2f3ce3c1fe5a93b687819cc8b06bab9406daa7554cf01fceaca24eac4c3a061b

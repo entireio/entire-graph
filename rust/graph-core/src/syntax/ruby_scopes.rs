@@ -16,6 +16,9 @@ pub(crate) enum Mix {
     /// `extend M`, or `include`/`extend` on the singleton class: the
     /// module's methods become class methods after the class's own.
     Extend,
+    /// `prepend M` on the singleton class: the module's methods win over
+    /// the class's own class methods, wherever the call is written.
+    SingletonPrepend,
 }
 
 #[derive(Debug, PartialEq)]
@@ -62,9 +65,10 @@ pub(crate) struct Class {
     pub(crate) defines_class: bool,
     /// Instance methods a module body defines by name.
     pub(crate) defines: Vec<String>,
-    /// A module body that may run code in the class that mixes it in: an
-    /// `included`, `extended` or `prepended` hook, or an `extend` that may
-    /// bring one.
+    /// A module body that may add or replace class methods of the class
+    /// that mixes it in: an `included`, `extended` or `prepended` hook whose
+    /// body can, or an `extend` that may bring one. A hook whose body
+    /// cannot does not count.
     pub(crate) hook: bool,
 }
 
@@ -93,9 +97,6 @@ pub(crate) struct Facts {
     /// `def self.x`, `def Name.x` inside `class Name`, and `def x` inside
     /// `class << self`.
     pub(crate) class_methods: Vec<usize>,
-    /// Start bytes of classes whose singleton class has a prepended module,
-    /// which can override even their own class methods.
-    pub(crate) prepended: Vec<usize>,
     /// (instance method start byte, method name) for each
     /// `self.class.<name>` call in an instance method declared in a class body.
     pub(crate) class_calls: Vec<(usize, String)>,
@@ -461,6 +462,80 @@ fn singleton_class_call<'s>(call: Node, src: &'s [u8]) -> Option<&'s [u8]> {
     named.then(|| call.field(b"method").map_or(&b""[..], |m| m.text(src)))
 }
 
+// Children of `n` except the node of `field`, such as the method name of
+// a call, which is no reference to a variable.
+fn children_but(n: Node, field: &[u8]) -> Vec<Node> {
+    let skip = n.field(field).map(|f| (f.start(), f.end()));
+    n.children()
+        .into_iter()
+        .filter(|c| Some((c.start(), c.end())) != skip)
+        .collect()
+}
+
+// The name of a hook's first parameter, `base` in `included(base)`,
+// `*args` or `|base|`.
+fn first_parameter(params: Option<Node>, src: &[u8]) -> Option<&[u8]> {
+    let first = params?.children().into_iter().next()?;
+    match first.ty() {
+        b"identifier" => Some(first.text(src)),
+        _ => first.field(b"name").map(|n| n.text(src)),
+    }
+}
+
+// Whether a hook body may add or replace class methods of the class that
+// mixes the module in: it uses the hook's parameter, which is that class,
+// calls something on `singleton_class`, or calls `super`, which passes
+// the class on. In the block form `self` is that class, so a call without
+// a receiver, `self`, `def self.` or `class << self` counts too.
+fn hook_mutates(body: Vec<Node>, param: Option<&[u8]>, on_self: bool, src: &[u8]) -> bool {
+    let mut stack = body;
+    while let Some(n) = stack.pop() {
+        let found = match n.ty() {
+            b"identifier" => {
+                let text = n.text(src);
+                Some(text) == param || text == b"singleton_class" || on_self
+            }
+            b"super" => true,
+            b"self" => on_self,
+            b"call" => on_self && n.field(b"receiver").is_none(),
+            _ => false,
+        };
+        if found {
+            return true;
+        }
+        stack.extend(match n.ty() {
+            b"call" => children_but(n, b"method"),
+            b"method" | b"singleton_method" | b"alias" => children_but(n, b"name"),
+            _ => n.children(),
+        });
+    }
+    false
+}
+
+// `def self.included(base)` and its siblings.
+fn def_hook_mutates(method: Node, src: &[u8]) -> bool {
+    let params = method.field(b"parameters");
+    let param = first_parameter(params, src);
+    let skip: Vec<_> = [method.field(b"name"), method.field(b"object"), params]
+        .into_iter()
+        .flatten()
+        .map(|f| (f.start(), f.end()))
+        .collect();
+    let body = method
+        .children()
+        .into_iter()
+        .filter(|c| !skip.contains(&(c.start(), c.end())))
+        .collect();
+    hook_mutates(body, param, false, src)
+}
+
+// `included do ... end`, whose block runs with the class as `self`.
+fn block_hook_mutates(block: Node, src: &[u8]) -> bool {
+    let params = block.field(b"parameters");
+    let param = first_parameter(params, src);
+    hook_mutates(children_but(block, b"parameters"), param, true, src)
+}
+
 // The name in `self.class.<name>`. The inner call must be exactly
 // `self.class`, without arguments or a block.
 fn class_call_name<'s>(call: Node, src: &'s [u8]) -> Option<&'s [u8]> {
@@ -625,7 +700,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                         Scope::Other
                     }
                     Scope::ModuleSingleton(module) => {
-                        if name.is_some_and(|m| HOOKS.contains(&m)) {
+                        if name.is_some_and(|m| HOOKS.contains(&m)) && def_hook_mutates(n, src) {
                             let i = decls[&module];
                             out.classes[i].hook = true;
                         }
@@ -655,6 +730,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                         if method
                             .as_deref()
                             .is_some_and(|m| HOOKS.contains(&m.as_bytes()))
+                            && def_hook_mutates(n, src)
                         {
                             let i = decls[&module];
                             out.classes[i].hook = true;
@@ -765,7 +841,11 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                         let i = decls[&class];
                         if let Some(method) = singleton_class_call(n, src) {
                             match method {
-                                b"prepend" => out.prepended.push(class),
+                                b"prepend" => out.classes[i].mixins.extend(mixins(
+                                    n,
+                                    src,
+                                    Mix::SingletonPrepend,
+                                )),
                                 b"include" | b"extend" => {
                                     out.classes[i].mixins.extend(mixins(n, src, Mix::Extend))
                                 }
@@ -815,7 +895,11 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                     Scope::Singleton(class) => {
                         let i = decls[&class];
                         match self_call(n, src) {
-                            Some(b"prepend") => out.prepended.push(class),
+                            Some(b"prepend") => {
+                                out.classes[i]
+                                    .mixins
+                                    .extend(mixins(n, src, Mix::SingletonPrepend))
+                            }
                             Some(b"include" | b"extend") => {
                                 out.classes[i].mixins.extend(mixins(n, src, Mix::Extend))
                             }
@@ -859,6 +943,15 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                             match method {
                                 b"include" => entry.mixins.extend(mixins(n, src, Mix::Include)),
                                 b"prepend" => entry.mixins.extend(mixins(n, src, Mix::Prepend)),
+                                // `included do ... end` runs its block on the
+                                // class that mixes the module in.
+                                b"included" | b"extended" | b"prepended"
+                                    if n.field(b"arguments").is_none() =>
+                                {
+                                    entry.hook |= n
+                                        .field(b"block")
+                                        .map_or(true, |block| block_hook_mutates(block, src))
+                                }
                                 _ if HOOK_CALLS.contains(&method) => entry.hook = true,
                                 _ => {}
                             }
@@ -912,8 +1005,6 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
     out.namespaces.sort_unstable();
     out.namespaces.dedup();
     out.class_methods.sort_unstable();
-    out.prepended.sort_unstable();
-    out.prepended.dedup();
     out.class_calls.sort_unstable();
     out.class_calls.dedup();
     out.unknown.sort_unstable();
@@ -1100,7 +1191,24 @@ mod tests {
                 mixin(src, "include helpers", Mix::Include, None),
             ]
         );
-        assert_eq!(facts.prepended, starts(src, &["class F", "class G"]));
+        assert_eq!(
+            class(&facts, src, "class F").mixins,
+            [mixin(
+                src,
+                "prepend Wrapper",
+                Mix::SingletonPrepend,
+                Some("Wrapper")
+            )]
+        );
+        assert_eq!(
+            class(&facts, src, "class G").mixins,
+            [mixin(
+                src,
+                "singleton_class.prepend",
+                Mix::SingletonPrepend,
+                Some("Wrapper")
+            )]
+        );
         let at = |needle: &str| Site::Decl(src.find(needle).unwrap());
         assert_eq!(
             facts.unknown,
@@ -1155,9 +1263,18 @@ mod tests {
     #[test]
     fn module_hooks() {
         let hooked = [
-            "module M\n  def self.included(base); end\nend\n",
-            "module M\n  def self.extended(base); end\nend\n",
-            "module M\n  class << self\n    def prepended(base); end\n  end\nend\n",
+            "module M\n  def self.included(base)\n    base.extend(Limits)\n  end\nend\n",
+            "module M\n  def self.extended(klass)\n    klass.singleton_class.prepend(Wrap)\n  end\nend\n",
+            "module M\n  class << self\n    def prepended(base)\n      Registry.add(base)\n    end\n  end\nend\n",
+            "module M\n  def self.included(*args)\n    args.first.class_eval { }\n  end\nend\n",
+            "module M\n  def self.included(base)\n    super\n  end\nend\n",
+            "module M\n  def self.included(base)\n    class << base\n      def limit; end\n    end\n  end\nend\n",
+            "module M\n  def self.included(base)\n    singleton_class.prepend(Wrap)\n  end\nend\n",
+            "module M\n  included(&setup)\nend\n",
+            "module M\n  included do\n    extend Limits\n  end\nend\n",
+            "module M\n  included do\n    def self.limit; end\n  end\nend\n",
+            "module M\n  included do\n    class << self\n      def limit; end\n    end\n  end\nend\n",
+            "module M\n  included do |base|\n    Registry.add(base)\n  end\nend\n",
             "module M\n  extend Concern\nend\n",
             "module M\n  included do\n    scope :x\n  end\nend\n",
             "module M\n  class_methods do\n    def limit; end\n  end\nend\n",
@@ -1166,6 +1283,17 @@ mod tests {
         ];
         for src in hooked {
             assert!(facts(src.as_bytes()).classes[0].hook, "{src}");
+        }
+        // A hook whose body cannot touch the class's class methods.
+        let inert = [
+            "module M\n  def self.included(base); end\nend\n",
+            "module M\n  def self.extended(base)\n    Log.info(\"mixed\")\n    self.count = 1\n  end\nend\n",
+            "module M\n  class << self\n    def prepended(base)\n      @seen = true\n    end\n  end\nend\n",
+            "module M\n  included do\n  end\nend\n",
+            "module M\n  included { Log.info(\"mixed\") }\nend\n",
+        ];
+        for src in inert {
+            assert!(!facts(src.as_bytes()).classes[0].hook, "{src}");
         }
         let plain = "module M\n  include Other\n  def self.helper; end\n  class << self\n    attr_accessor :config\n  end\n  \
                      def limit; end\nend\n";
