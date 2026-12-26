@@ -182,7 +182,8 @@ pub(crate) enum Returns {
     /// generic arguments: `crate::m::Foo`, `&Foo`, `Box<Foo>` or `Foo<T>`.
     /// `Self::Item` is the type the enclosing `impl` declares for `Item`.
     Named(TypeRef),
-    /// `Result<T, E>` or `Option<T>`, under any path or alias of that name:
+    /// `Result<T, E>` or `Option<T>`, the prelude's or under a path or
+    /// alias of that name in another crate:
     /// what `T` is once `?`, `.unwrap()` or `.expect(..)` unwraps the value,
     /// and nothing before. `?`
     /// unwraps only those two of the types it applies to that are spelled
@@ -194,8 +195,10 @@ pub(crate) enum Returns {
     /// or the future an `async fn` returns.
     Outside,
     /// A return type the tree cannot tell: `impl Trait`, `dyn Trait`, a
-    /// type alias, a generic type other than the smart pointers, an
-    /// associated type the enclosing `impl` does not declare, a qualified
+    /// type alias, a generic type other than the smart pointers, a smart
+    /// pointer, `Result` or `Option` whose name the scope may resolve to a
+    /// type or alias of this repository, an associated type the enclosing
+    /// `impl` does not declare, a qualified
     /// `<T as Trait>` path, or a path that names more than one type.
     Unknown,
 }

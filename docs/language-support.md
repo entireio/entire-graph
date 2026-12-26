@@ -243,14 +243,17 @@ the call. Type arguments are dropped (`Wrapper` for `-> Wrapper<Item>`). A
 reference, `Box<T>`, `Rc<T>`, `Arc<T>` and `Pin<P>` are seen through, nested
 too (`-> Arc<Self>` and `-> Pin<Box<Self>>` are `Self`), because a method call
 dereferences them. `Self::Output` is the type the enclosing `impl` declares
-for `Output`. A declared `Result<T, E>` or `Option<T>`, under any path or alias
-of that name such as `io::Result<T>`, has the type `T` once `?`, `.unwrap()`
+for `Output`. A declared `Result<T, E>` or `Option<T>`, as the prelude's or
+under a path or alias of that name in another crate such as `io::Result<T>`,
+has the type `T` once `?`, `.unwrap()`
 or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
 `let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
 `dyn Trait`, a type alias, any other generic type of another crate such as
 `Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), a
-`Result`, `Option`, `Box`, `Rc`, `Arc` or `Pin` that the scope resolves to a
-type of the repository rather than the prelude or another crate, an
+`Result`, `Option`, `Box`, `Rc`, `Arc` or `Pin` that the scope may resolve to
+a type or alias of the repository rather than the prelude or another crate
+(a declaration, an import or a glob import of the repository that supplies
+the name, also a repository alias of the standard `Result`), an
 associated type the `impl` does not declare, a function the type does not
 declare (such as a derived `default()`), a crate that two packages of the
 repository are named, a prelude name, a name declared twice (as under
