@@ -511,7 +511,7 @@ impl Scopes {
         source: &str,
         symbols: &[Symbol],
         sites: bool,
-        mut visit: impl FnMut(&str, usize, Option<(&str, &str)>),
+        mut visit: impl FnMut(&str, usize, Binding),
     ) -> Self {
         walk(source, symbols, |mut walker, malformed, root| {
             let mut state = Self {
@@ -547,16 +547,10 @@ impl Scopes {
                 if let Some((at, binding)) = sites.next() {
                     // The last branch of a conditional is not necessarily the
                     // active export. Identical imports still denote one target.
-                    let export = match binding {
-                        Binding::Import(pair) => {
-                            let competing = sites.any(|(_, other)| !matches!(other, Binding::Import(prior) if prior == pair));
-                            let ambiguous = competing
-                                && walker.conditional.iter().any(|region| region.contains(at));
-                            (!ambiguous).then_some(*pair)
-                        }
-                        _ => None,
-                    };
-                    visit(name, *at, export);
+                    let ambiguous = matches!(binding, Binding::Import(_) | Binding::Module(_))
+                        && sites.any(|(_, other)| other != binding)
+                        && walker.conditional.iter().any(|region| region.contains(at));
+                    visit(name, *at, if ambiguous { Binding::Other } else { *binding });
                 }
             }
             // Top-level constructor assignments are useful across modules only
@@ -780,7 +774,7 @@ enum Kind {
 }
 
 type Imported<'a> = (&'a str, &'a str);
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Binding<'a> {
     Class(usize),
     Module(&'a str),

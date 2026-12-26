@@ -29,6 +29,7 @@ pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
 
 enum PythonBinding {
     Defined,
+    OpaqueImport,
     Forward(usize, String),
     External(String, String),
 }
@@ -713,21 +714,21 @@ impl<'a> Modules<'a> {
             &file.symbols,
             sites,
             |public, at, binding| {
-                // "from . import util" exposes the submodule itself.
-                if binding.is_some_and(|(member, module)| module == "." && public == member) {
-                    return;
-                }
+                use crate::syntax::python_scopes::Binding;
                 let target = match binding {
-                    Some((member, module)) => match self.resolve(&file.path, module) {
+                    Binding::Module(_) => PythonBinding::OpaqueImport,
+                    // "from . import util" exposes the submodule itself.
+                    Binding::Import((member, ".")) if public == member => return,
+                    Binding::Import((member, module)) => match self.resolve(&file.path, module) {
                         Some((to, ..)) => PythonBinding::Forward(to, member.to_owned()),
                         // A local suffix with multiple possible roots is
                         // unresolved, but it is not a third-party export.
                         None if !module.starts_with('.') && !self.python_module_exists(module) => {
                             PythonBinding::External(module.to_owned(), member.to_owned())
                         }
-                        None => PythonBinding::Defined,
+                        None => PythonBinding::OpaqueImport,
                     },
-                    None => PythonBinding::Defined,
+                    _ => PythonBinding::Defined,
                 };
                 exports.insert(public.to_owned(), (at, target));
             },
@@ -817,6 +818,16 @@ impl<'a> Modules<'a> {
         }
     }
 
+    // The import scanner identifies the module, but a later assignment
+    // or declaration may have replaced the receiver in the module frame.
+    pub(super) fn python_receiver_rebound(&self, path: &str, name: &str) -> bool {
+        self.local
+            .file(path)
+            .and_then(|i| self.python_bindings(i))
+            .and_then(|exports| exports.names.get(name))
+            .is_some_and(|(_, binding)| matches!(binding, PythonBinding::Defined))
+    }
+
     // A read in a function sees the final module binding, even when an
     // import and an assignment in that module have the same spelling.
     pub(super) fn python_value(&self, path: &str, name: &str) -> Option<(&'a str, &str)> {
@@ -830,6 +841,9 @@ impl<'a> Modules<'a> {
         let first = self.python_bindings(start)?;
         if first.stars.is_empty() {
             let (key, (_, binding)) = first.names.get_key_value(name)?;
+            if matches!(binding, PythonBinding::OpaqueImport) {
+                return None;
+            }
             if matches!(binding, PythonBinding::Defined) {
                 return Some(PythonOrigin::Local(start, key));
             }
@@ -880,6 +894,7 @@ impl<'a> Modules<'a> {
                 }
             }
             let origin = result.or_else(|| match binding? {
+                (_, (_, PythonBinding::OpaqueImport)) => None,
                 (key, (_, PythonBinding::Defined)) => Some(PythonOrigin::Local(i, key.as_str())),
                 (_, (_, PythonBinding::Forward(to, original))) => {
                     results.get(&(*to, original.as_str())).copied().flatten()

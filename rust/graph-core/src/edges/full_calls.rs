@@ -2082,6 +2082,38 @@ def method(): Client.open()
     }
 
     #[test]
+    fn python_constant_rebound_module_receiver() {
+        let inv = inventory(
+            &[
+                ("pkg/base.py", "VALUE = 1"),
+                (
+                    "before.py",
+                    "m = replacement\nimport pkg.base as m\ndef live(): return m.VALUE",
+                ),
+                (
+                    "after.py",
+                    "import pkg.base as m\nm = replacement\ndef replaced(): return m.VALUE",
+                ),
+                (
+                    "child.py",
+                    "from pkg import base as m\nm = replacement\ndef child(): return m.VALUE",
+                ),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        rows.retain(|r| r.kind == "READS_FIELD");
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(has_edge(
+            &rows,
+            "READS_FIELD",
+            ":live",
+            "pkg/base.py:variable:VALUE"
+        ));
+    }
+
+    #[test]
     fn python_constant_final_module_binding() {
         let inv = inventory(
             &[

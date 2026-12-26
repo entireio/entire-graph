@@ -1545,6 +1545,9 @@ impl<'p, 'a> Pass<'p, 'a> {
         let file = self.f;
         let constants = self.constants;
         let (source, name) = if let Some(member) = attribute {
+            if modules.python_receiver_rebound(&file.path, local) {
+                return None;
+            }
             let (module, name) = self
                 .bindings()
                 .get(local)?
