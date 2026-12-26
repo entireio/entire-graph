@@ -1,5 +1,7 @@
 //! Resolve only lexical TypeScript namespace receivers. A dotted call
 //! on an ordinary object never becomes a bare workspace name.
+mod properties;
+pub(crate) use properties::PropertyType;
 pub(crate) mod specs;
 pub(crate) mod stores;
 use super::{tree_sitter_tsx, tree_sitter_typescript, ts_tree_root_node, File, Node, Parser};
@@ -442,6 +444,7 @@ pub(crate) struct AliasBinding {
 pub(crate) struct Scan {
     pub(crate) aliases: HashMap<String, Vec<AliasBinding>>,
     pub(crate) dynamic_this: HashSet<usize>,
+    pub(crate) property_types: properties::PropertyFacts,
     pub(crate) renders: Vec<Render>,
     pub(crate) exports: ExportSummary,
     shadows: HashMap<String, Vec<Span>>,
@@ -1098,6 +1101,7 @@ struct LexicalScopes<'a> {
     namespaces: Vec<Namespace>,
     initializers: HashMap<usize, (usize, &'a str, Option<usize>)>,
     dynamic_this: HashSet<usize>,
+    pub(crate) property_types: properties::PropertyFacts,
     hidden: Vec<(&'a str, Span, Option<usize>)>,
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
@@ -1156,6 +1160,7 @@ impl<'a> LexicalScopes<'a> {
         let mut initializers = HashMap::new();
         let mut requires = HashMap::<String, Vec<_>>::new();
         let mut dynamic_this = HashSet::new();
+        let mut properties = properties::Properties::default();
         let mut hidden = Vec::new();
         let mut truncated = false;
         let mut template_refs = HashMap::new();
@@ -1172,6 +1177,9 @@ impl<'a> LexicalScopes<'a> {
             if depth >= super::LIMIT {
                 truncated = true;
                 continue;
+            }
+            if request.aliases {
+                properties.visit(src, n, parent, &ctx);
             }
             if request.aliases && n.ty() == b"this" && ctx.this_owner.is_none() {
                 dynamic_this.insert(n.start());
@@ -1402,8 +1410,24 @@ impl<'a> LexicalScopes<'a> {
         Self {
             requires,
             namespaces,
-            initializers,
             dynamic_this,
+            property_types: properties.finish(
+                hidden
+                    .iter()
+                    .map(|&(name, span, pos)| {
+                        let kind = match pos.and_then(|p| initializers.get(&p)) {
+                            Some(&(end, "this", Some(member))) => {
+                                properties::Binding::This { end, member }
+                            }
+                            _ => properties::Binding::Local,
+                        };
+                        (name, span, kind)
+                    })
+                    .chain(declarations.iter().map(|&(name, _, span, start)| {
+                        (name, span, properties::Binding::Declaration(start))
+                    })),
+            ),
+            initializers,
             hidden,
             declarations,
             template_refs,
@@ -2095,6 +2119,7 @@ impl Scan {
             requires,
             initializers,
             dynamic_this,
+            mut property_types,
             namespaces,
             mut hidden,
             declarations,
@@ -2148,8 +2173,10 @@ impl Scan {
                 .iter()
                 .map(|(pos, line, tag)| (*pos, *line, tag.split('.').collect())),
         );
+        property_types.bind(file);
         let mut result = Self {
             requires,
+            property_types,
             ..Default::default()
         };
         let ScopeRequest {
@@ -2236,6 +2263,7 @@ impl Scan {
             && (!receivers || collisions.is_empty())
             && result.aliases.is_empty()
             && result.dynamic_this.is_empty()
+            && result.property_types.is_empty()
             && result.shadows.is_empty()
             && result.exports.instances.is_empty()
             && result.exports.commonjs_object.is_none()

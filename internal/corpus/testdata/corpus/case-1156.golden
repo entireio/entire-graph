@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=19 relations=47 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=19 relations=48 partial_failures=0 completeness=ok
 languages TypeScript=semantic
 file "repo.ts" TypeScript
 file "svc.ts" TypeScript
@@ -22,6 +22,7 @@ symbol TypeScript:svc.ts:method:Svc.d 12-12 "d()" qualified "Svc.d" in TypeScrip
 symbol TypeScript:svc.ts:method:Svc.e 13-13 "e()" qualified "Svc.e" in TypeScript:svc.ts:class:Svc
 symbol TypeScript:svc.ts:method:Svc.ctl 14-14 "ctl()" qualified "Svc.ctl" in TypeScript:svc.ts:class:Svc
 CALLS TypeScript:svc.ts:method:Svc.a -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8 module/symbol
+CALLS TypeScript:svc.ts:method:Svc.c -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8 module/symbol
 CALLS TypeScript:svc.ts:method:Svc.ctl -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8 module/symbol
 CALLS TypeScript:svc.ts:method:Svc.d -> TypeScript:repo.ts:method:Logger.log type_inferred 0.8 module/symbol
 CONSTRUCTS TypeScript:svc.ts:field:Svc.logger -> TypeScript:repo.ts:class:Logger import_resolved 0.86 module/symbol
@@ -68,4 +69,4 @@ READS_FIELD TypeScript:svc.ts:method:Svc.d -> TypeScript:svc.ts:field:Svc.logger
 USES_TYPE TypeScript:svc.ts:class:Svc -> TypeScript:repo.ts:class:Node2 import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:svc.ts:class:Svc -> TypeScript:repo.ts:class:Repo import_resolved 0.85 module/symbol
 USES_TYPE TypeScript:svc.ts:method:Svc.constructor -> TypeScript:repo.ts:class:Repo import_resolved 0.85 module/symbol
-records sha256 b1488c863e54687ff80da4223c0beec76ee3972fc8282b900c0a3901d1af8b8e
+records sha256 e4585fa6c4283cbed8489700163c0fdfc516f4ea509c6316534b29edf7fb032c
