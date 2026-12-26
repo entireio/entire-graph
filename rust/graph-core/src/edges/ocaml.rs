@@ -151,19 +151,19 @@ impl Files<'_> {
     }
 
     /// The names of the modules from the file down to a container,
-    /// outermost first.
-    fn chain(&self, container: &str) -> Vec<&str> {
+    /// outermost first. None when they nest deeper than NESTING.
+    fn chain(&self, container: &str) -> Option<Vec<&str>> {
         let mut out = Vec::new();
         let mut at = container;
         while let Some(&(name, outer, _, _)) = self.modules.get(at) {
-            if out.len() > 32 {
-                break;
+            if out.len() == NESTING {
+                return None;
             }
             out.push(name);
             at = outer;
         }
         out.reverse();
-        out
+        Some(out)
     }
 
     /// Where a file of that module name declares a module at the path,
@@ -173,7 +173,9 @@ impl Files<'_> {
         ids.iter()
             .filter_map(|&id| {
                 let &(_, _, file, start) = self.modules.get(id)?;
-                (module.eq_ignore_ascii_case(root(file)) && self.chain(id) == path).then_some(start)
+                let chain = self.chain(id);
+                (module.eq_ignore_ascii_case(root(file)) && chain.is_some_and(|c| c == path))
+                    .then_some(start)
             })
             .max()
     }
@@ -537,6 +539,8 @@ impl<'a> Scope<'a> {
 
     fn child_step(&self, view: &View, segment: &str) -> Step<View> {
         match view {
+            // A path nested deeper than NESTING cannot tell.
+            View::File(_, path) if path.len() >= NESTING => Step::Done(Lookup::Unknown),
             View::File(module, path) => {
                 let Some(includes) = self.file_includes(module, path) else {
                     return Step::Done(Lookup::Unknown);
@@ -573,6 +577,8 @@ impl<'a> Scope<'a> {
     fn member_step<'s>(&self, view: &View, candidates: &[&'s Symbol]) -> Step<Vec<&'s Symbol>> {
         let callable = |s: &&Symbol| matches!(s.kind.as_str(), "function" | "method");
         match view {
+            // A path nested deeper than NESTING cannot tell.
+            View::File(_, path) if path.len() >= NESTING => Step::Done(Lookup::Unknown),
             View::File(module, path) => {
                 let Some(includes) = self.file_includes(module, path) else {
                     return Step::Done(Lookup::Unknown);
@@ -585,7 +591,7 @@ impl<'a> Scope<'a> {
                         s.language == "OCaml"
                             && module.eq_ignore_ascii_case(root(&s.file_path))
                             && !self.files.owners.contains(s.container_id.as_str())
-                            && self.files.chain(&s.container_id) == *path
+                            && (self.files.chain(&s.container_id)).is_some_and(|c| c == *path)
                     })
                     .collect();
                 // Each implementation decides its own member: its latest

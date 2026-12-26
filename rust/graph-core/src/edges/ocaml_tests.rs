@@ -1269,3 +1269,26 @@ fn a_wide_recursive_group_is_one_level_deep() {
         );
     }
 }
+
+// A qualifier names every module down to the member, up to the nesting
+// limit; deeper, the engine cannot tell and gives no edge.
+#[test]
+fn a_qualifier_through_deeply_nested_modules_of_another_file() {
+    for (n, bound) in [(34, true), (NESTING - 1, true), (NESTING + 6, false)] {
+        let mut geo = String::new();
+        for i in 1..=n {
+            geo += &format!("module N{i} = struct\n");
+        }
+        geo += "let make x = x\n";
+        geo += &"end\n".repeat(n);
+        let path: Vec<_> = (1..=n).map(|i| format!("N{i}")).collect();
+        let main = format!("let a () = Geo.{}.make 1\n", path.join("."));
+        for full in [false, true] {
+            let found = calls(&[("geo.ml", &geo), ("main.ml", &main)], full);
+            let edge = found
+                .iter()
+                .any(|e| e.starts_with("main.ml:function:a -> geo.ml:"));
+            assert_eq!(edge, bound, "{n}, full={full}: {found:?}");
+        }
+    }
+}
