@@ -644,7 +644,14 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 	commandSyntax(ctx, script, javascript.GetLanguage(), func(n *sitter.Node, src []byte) bool {
 		if parent := n.Parent(); parent != nil && parent.Type() == "program" {
 			switch n.Type() {
-			case "expression_statement", "lexical_declaration", "variable_declaration", "comment", "empty_statement":
+			case "expression_statement", "comment", "empty_statement":
+			case "lexical_declaration", "variable_declaration":
+				// An initialiser other than a literal may run code.
+				for i := 0; i < int(n.NamedChildCount()); i++ {
+					if value := n.NamedChild(i).ChildByFieldName("value"); value != nil && !literalValue(value) {
+						stops, ambiguous = true, true
+					}
+				}
 			default:
 				stops, ambiguous = true, true
 			}
@@ -689,6 +696,28 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 		scripts[i].Unattributed = stops
 	}
 	return scripts, ambiguous
+}
+
+// literalValue reports a string, number, boolean, null, a template without
+// substitutions, or an array or object of such values.
+func literalValue(n *sitter.Node) bool {
+	switch n.Type() {
+	case "string", "number", "true", "false", "null", "comment":
+		return true
+	case "template_string":
+		return !hasChildType(n, "template_substitution")
+	case "pair":
+		key, value := n.ChildByFieldName("key"), n.ChildByFieldName("value")
+		return key != nil && value != nil && key.Type() != "computed_property_name" && literalValue(value)
+	case "array", "object":
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			if !literalValue(n.NamedChild(i)) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // Only a direct display of the command (or its output property) has

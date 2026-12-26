@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
@@ -47,8 +49,9 @@ func codexCommands(ctx context.Context, name string, input json.RawMessage, cwd 
 			if json.Unmarshal(args.Command, &words) == nil {
 				command, unattributed = shellScriptArg(words)
 				if command == "" {
+					// The words are literal: read them as one simple command.
 					for i, word := range words {
-						words[i] = "'" + strings.ReplaceAll(word, "'", "'\\''") + "'"
+						words[i] = argvWord(word)
 					}
 					command = strings.Join(words, " ")
 				}
@@ -86,7 +89,7 @@ func shellScriptArg(words []string) (script string, unattributed bool) {
 	if len(words) < 3 {
 		return "", false
 	}
-	switch filepath.Base(words[0]) {
+	switch tool, _ := commandTool(words[0]); tool {
 	case "sh", "bash", "zsh", "dash":
 		if words[1] == "-c" || words[1] == "-lc" {
 			return words[2], false
@@ -125,7 +128,8 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		// the command it wraps.
 		// The text classifiers below must read the command the shell runs:
 		// a quoted or optional name, or one they skip, is not counted.
-		if unattributed || !cmd.Attributed || commandPrefixes[cmd.Name] || cmd.Name == "timeout" || cmd.Name != shellCommandWord(cmd.Command) ||
+		tool, literal := commandTool(cmd.Name)
+		if unattributed || !cmd.Attributed || !literal || commandPrefixes[tool] || tool == "timeout" || tool != shellCommandWord(cmd.Command) ||
 			strings.HasPrefix(cmd.Name, "-") || !textFilters(cmd.Pipe) {
 			// The command may not have run, or not as written. Keep the
 			// output visible without counting a call or pricing a result.
@@ -192,7 +196,7 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		if strings.ContainsRune(stage, '\n') || len(splitShellSegments(cmd.Command)) != 1 {
 			// The text classifiers must read the one command the parser
 			// found: a word across lines may split differently for them.
-			if _, ok := graphVerbFromCommand(cmd.Name + " " + strings.Join(cmd.Args, " ")); ok || bashExploreCommands[cmd.Name] {
+			if _, ok := graphVerbFromCommand(cmd.Name + " " + strings.Join(cmd.Args, " ")); ok || bashExploreCommands[tool] {
 				b.conditional = true
 			}
 			b.ambiguous = true
@@ -256,7 +260,7 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		}
 		// A counted command whose output went to a file delivered no
 		// bytes of its result, and any other command may have printed.
-		if (reader && cmd.StdoutRedirected) || (!reader && !silentShellCommand(word)) {
+		if (reader && cmd.StdoutRedirected) || (!reader && !silentShellCommand(cmd.Name)) {
 			b.ambiguous = true
 		}
 		return reader
@@ -272,10 +276,11 @@ func textFilters(pipe []sem.ShellStage) bool {
 	for _, stage := range pipe {
 		// A redirect of the filter's own may replace the piped input.
 		// An assignment such as GREP_OPTIONS=-n changes what the filter does.
-		if stage.Redirected || stage.Name != shellCommandWord(stage.Command) || !strings.HasPrefix(stage.Command, stage.Name) {
+		tool, literal := commandTool(stage.Name)
+		if stage.Redirected || !literal || tool != shellCommandWord(stage.Command) || !strings.HasPrefix(stage.Command, stage.Name) {
 			return false
 		}
-		switch stage.Name {
+		switch tool {
 		case "head", "tail":
 			for i, arg := range stage.Args {
 				value := i > 0 && (stage.Args[i-1] == "-n" || stage.Args[i-1] == "-c")
@@ -326,6 +331,25 @@ func textFilters(pipe []sem.ShellStage) bool {
 		}
 	}
 	return true
+}
+
+// commandTool is the tool a command name runs: the name itself, or the last
+// component of a literal path. A name with a quote or an expansion, or a
+// path through .., names no tool.
+func commandTool(name string) (string, bool) {
+	if name == "" || strings.ContainsAny(name, "'\"\\$`*?[{~=") || slices.Contains(strings.Split(name, "/"), "..") {
+		return "", false
+	}
+	return path.Base(name), true
+}
+
+// argvWord spells one word of an argument list for the shell parser: bare
+// when no character of it is special there, otherwise single-quoted.
+func argvWord(word string) string {
+	if word != "" && strings.Trim(word, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./:,+@%") == "" {
+		return word
+	}
+	return "'" + strings.ReplaceAll(word, "'", "'\\''") + "'"
 }
 
 // withoutRepo is a lookup's words, quoted again, without any --repo.

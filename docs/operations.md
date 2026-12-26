@@ -476,21 +476,25 @@ That includes:
 - a glob or brace word in a filter or a `cd` target, an assignment on a
   filter, and a pipe into any other filter;
 - a wrapper such as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the
-  command, or a quoted command name;
+  command, a quoted command name, or a path with `..`, a quote or an expansion
+  in it; a literal path such as `/usr/bin/rg` names the command by its last
+  component;
 - a nested shell started with options other than `-c` or `-lc`, or whose
   script the outer shell expands;
 - in a JavaScript wrapper, any top-level statement other than an expression,
-  a declaration or a comment, such as a `throw`, a `return` or a branch.
+  a comment or a `const`, `let` or `var` declaration whose initialisers are
+  literals (a string, number, boolean, `null`, a template without
+  substitutions, or an array or object of such values), such as a function or
+  class declaration, a computed initialiser, a `throw`, a `return` or a branch.
 
 So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
 count no call, while `cd sub && entire graph query` and
 `entire graph query --query Q | head` do. When no command of a batch is
 confirmed, stats records an `unconfirmed_batches` entry and adds the output to
-`unattributed_returned_bytes` without counting the possible call. In the test
-transcripts of this repository, 52 of 98 distinct commands changed bucket when
-the earlier model of the shell gave way to this rule: 45 from counted to
-unconfirmed, 6 from not counted to unconfirmed and 1, `cd sub && entire graph
-query`, from unconfirmed to counted.
+`unattributed_returned_bytes` without counting the possible call.
+A command given as an argument list rather than a string is read as one simple
+command of those literal words, under the same rule; a list that starts a shell
+with `-c` or `-lc` is read as that shell's script.
 
 Redirects are read from the parsed command, so a here-document body is data
 and never read as commands. A command whose standard output goes to a file is

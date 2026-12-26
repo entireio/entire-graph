@@ -12,9 +12,32 @@ func TestWrappedShellScripts(t *testing.T) {
 	t.Parallel()
 	js := `function later(){tools.exec_command({cmd:'rg hidden'})}; const results=await Promise.all([tools.exec_command({cmd:"rg x"}),tools.exec_command({cmd:'cat foo'})]); if (x) await tools.exec_command({cmd:'cat bad'}); const s="tools.exec_command({cmd:'rg bad'})";`
 	got, ambiguous := WrappedShellScripts(t.Context(), js)
-	// The function declaration and the branch may keep calls from running.
+	// The function declaration, the computed initialiser and the branch are
+	// not top-level statements of the allowed shapes; a literal initialiser is.
 	if !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Unattributed: true}, {Script: "cat foo", Unattributed: true}}) {
 		t.Errorf("scripts: %+v", got)
+	}
+}
+
+// A top-level declaration keeps the wrapper's calls confirmed only when every
+// initialiser is a literal.
+func TestWrappedShellScriptsDeclarations(t *testing.T) {
+	t.Parallel()
+	call := "; text((await tools.exec_command({cmd:'rg x'})).output)"
+	for prefix, unattributed := range map[string]bool{
+		"const n = 1, s = 'a', t = `b`; let u; var o = {a: [1, \"x\", null, true], 'b': false}": false,
+		"const t = `${x}`":   true,
+		"const f = () => 1":  true,
+		"const o = {[k]: 1}": true,
+		"const o = {a}":      true,
+		"const r = await tools.exec_command({cmd:'cat y'})": true,
+		"function f() {}": true,
+		"class A {}":      true,
+	} {
+		got, _ := WrappedShellScripts(t.Context(), prefix+call)
+		if len(got) == 0 || got[len(got)-1].Script != "rg x" || got[len(got)-1].Unattributed != unattributed {
+			t.Errorf("%q: %+v", prefix, got)
+		}
 	}
 }
 

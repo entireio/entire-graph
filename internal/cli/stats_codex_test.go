@@ -358,6 +358,59 @@ func TestStatsCodexWrapperThrowLeavesCallUnconfirmed(t *testing.T) {
 	}
 }
 
+// An argument list is one simple command of literal words, decided as the
+// same command written as a string is.
+func TestStatsCodexArgumentList(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		words []string
+		want  []string
+	}{
+		{[]string{"entire", "graph", "query", "--query", "find the code"}, []string{"entire graph query --query 'find the code'"}},
+		{[]string{"/usr/local/bin/entire-graph", "query", "--query", "x"}, []string{"/usr/local/bin/entire-graph query --query x"}},
+		{[]string{"rg", "foo;bar", "."}, []string{"rg 'foo;bar' ."}},
+		{[]string{"entire", "graph", "query; rg x"}, nil},
+		{[]string{"FOO=1", "rg", "x"}, nil},
+		{[]string{"../bin/rg", "x"}, nil},
+		{[]string{"rg", "$HOME", "*.go"}, []string{"rg '$HOME' '*.go'"}},
+	} {
+		input, err := json.Marshal(map[string][]string{"command": tt.words})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if batch, _ := codexCommands(t.Context(), "shell", input, "/repo"); !reflect.DeepEqual(batch.commands, tt.want) {
+			t.Errorf("%q got %#v want %#v", tt.words, batch.commands, tt.want)
+		}
+	}
+}
+
+// A command named by a literal path is that tool; a path through .., an
+// expansion in it or a name that only resembles the tool is not.
+func TestStatsCodexCommandPath(t *testing.T) {
+	t.Parallel()
+	for cmd, want := range map[string][]string{
+		"/usr/bin/rg foo .":                           {"/usr/bin/rg foo ."},
+		"/usr/local/bin/entire-graph query --query x": {"/usr/local/bin/entire-graph query --query x"},
+		"bin/entire graph query --query x":            {"bin/entire graph query --query x"},
+		"rg x | /usr/bin/head -5":                     {"rg x"},
+		"../bin/entire graph query --query x":         nil,
+		"bin/../entire graph query --query x":         nil,
+		"$BIN/entire graph query --query x":           nil,
+		"~/bin/rg foo":                                nil,
+		"/usr/bin/rgx foo":                            nil,
+		"/usr/bin/entire-graph-old query --query x":   nil,
+	} {
+		var batch codexBatch
+		batch.shellBatch(t.Context(), cmd, 0)
+		if !reflect.DeepEqual(batch.commands, want) {
+			t.Errorf("%q got %#v want %#v", cmd, batch.commands, want)
+		}
+		if want == nil && strings.Contains(cmd, "entire graph") && !batch.conditional {
+			t.Errorf("%q: lookup neither counted nor unconfirmed", cmd)
+		}
+	}
+}
+
 // Exit 2 or 3 from a lookup is an answer, as for Claude Code.
 func TestStatsCodexLookupOutcomeIsNotAnError(t *testing.T) {
 	t.Parallel()
