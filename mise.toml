@@ -33,6 +33,15 @@ depends = ["build:rust"]
 env = { ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./internal/corpus"
 
+# Replays the fixture corpus through a build of the merge base with origin/main
+# and a build of the working tree, in every profile, and fails when a symbol or
+# relation the merge base records is gone and not listed as intended. The same
+# comparison CI's merge-base compare workflow runs; see
+# tools/mergebasecompare/README.md. Arguments after -- go to the script.
+[tasks."compare:merge-base"]
+description = "Compare the fixture corpus records of the working tree against its merge base"
+run = "python3 scripts/merge-base-compare.py"
+
 # Rewrite the worker-order stream expectations: the files under
 # internal/sem/testdata/streams and the three representative streams
 # internal/sem/testdata/rust-{provider,mixed,vue-helpdesk}.ndjson.golden.
@@ -128,8 +137,8 @@ run = ["python3 -I scripts/changelog_test.py", "python3 -I scripts/changelog.py 
 # `check` runs the Go tests CI requires and no more: the plain suite, the one
 # race test and the nojsonv2 cache step. The full race run is `test:race`.
 [tasks.check]
-description = "Run formatting, vet, the Go tests CI runs, Rust tests, and build"
-depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "build"]
+description = "Run formatting, vet, the Go tests CI runs, Rust tests and lints, and build"
+depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "lint:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "build"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"
@@ -138,3 +147,12 @@ run = "python3 scripts/graph-core.py build"
 [tasks."test:rust"]
 description = "Check formatting and run Rust unit tests"
 run = "python3 scripts/graph-core.py test"
+
+[tasks."lint:rust"]
+description = "Fail on unwrap or expect calls in the Rust engine that are not on its allow-list"
+run = ["python3 -B scripts/unwrap-allowlist_test.py", "python3 -B scripts/unwrap-allowlist.py check"]
+
+# Needs PyYAML, so CI runs it (security workflow) rather than `check`.
+[tasks."lint:actions"]
+description = "Check that every GitHub Action is pinned to a commit SHA (needs PyYAML)"
+run = ["python3 -B scripts/check-action-pins-test.py", "python3 -B scripts/check-action-pins.py .github/workflows/*.yml .github/actions/*/action.yml action.yml"]
