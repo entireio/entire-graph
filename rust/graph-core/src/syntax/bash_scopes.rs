@@ -223,10 +223,9 @@ struct Events {
     sources: Vec<Option<(String, Base)>>,
     paths: HashMap<usize, (String, usize)>,
     sites: usize,
-    // The sites whose path is not quoted, and whether the file assigns
-    // `IFS`, which splits them; so may a file it sources.
+    // The sites whose path is not quoted, which splits on a space in the
+    // directory or on any `IFS`.
     split: HashSet<usize>,
-    splits: bool,
 }
 
 // One assignment, for arithmetic that may evaluate its value later: the
@@ -544,14 +543,10 @@ impl Events {
                     }
                     claimed.insert(v.start());
                     let name = text(v).to_owned();
-                    // `CDPATH` changes where every `cd` goes, and `IFS` how an
-                    // unquoted path splits; a prefix such as `CDPATH= cd`
-                    // sets them for that command only.
-                    if parent.ty() != b"command" {
-                        ev.splits |= name == "IFS";
-                        if name == "CDPATH" {
-                            ev.push(span.clone(), &scope, Kind::Opaque);
-                        }
+                    // `CDPATH` changes where every `cd` goes; a prefix such as
+                    // `CDPATH= cd` sets it for that command only.
+                    if parent.ty() != b"command" && name == "CDPATH" {
+                        ev.push(span.clone(), &scope, Kind::Opaque);
                     }
                     let value = n.field(b"value");
                     if let Some(value) = value {
@@ -1018,9 +1013,7 @@ impl Events {
                 _ => {}
             }
         }
-        // A file it sources may assign `IFS` too.
-        let splits = self.splits || !self.sources.is_empty();
-        for site in self.split.iter().filter(|_| splits) {
+        for site in &self.split {
             sites[*site].trusted = false;
         }
         sites

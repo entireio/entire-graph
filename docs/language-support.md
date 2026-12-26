@@ -429,8 +429,8 @@ shows the path holds the directory, and none when it cannot tell:
   `trap` code that is computed or does not parse, defines an `alias` or a
   function named `dirname`, `pwd` or `cd`, or runs `bind`, `complete`,
   `compgen` or `mapfile -C`. `command -v`, `command -V`, `type`, `hash` and `which` only look
-  a name up. A file that assigns `IFS` or runs `source` or `.` gives no edge for an
-  unquoted path.
+  a name up. An unquoted path such as `bash $here/b.sh` gives no edge: it
+  splits on a space in the directory or on any `IFS`.
 - A variable holds the directory only when every mention of its name in the
   file is an assignment of the directory or a read. Any other assignment,
   `unset`, a name in arithmetic (`(( ))`, `$(( ))`, `let`, a subscript,
