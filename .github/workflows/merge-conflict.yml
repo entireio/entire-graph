@@ -3,22 +3,48 @@ name: merge-conflict
 # GitHub does not run `pull_request` workflows for a pull request that
 # conflicts with its base branch. Such a pull request shows a handful of checks
 # from other triggers and no test run, and nothing on it says why. This
-# workflow runs on every push to a branch and fails, naming the conflicting
-# files, when the branch cannot be merged into its base branch cleanly.
+# workflow fails, naming the conflicting files, when a branch cannot be merged
+# into its base branch cleanly.
 #
-# WHY `push`: a pull request that conflicts gets no `pull_request` run, and
-# the default Actions event policy blocks `pull_request_target` on public
-# repositories, so a run of that trigger ends in a startup failure before any
-# job starts. A push to a branch still starts a run, and its check is reported
-# on the pushed commit, which is the pull request's head, so the pull request
-# shows it. The run checks the commit against the base branch of every open
-# pull request from that branch, or against the default branch when there is
-# none yet (the base a new pull request gets).
+# WHEN it runs:
 #
-# Limits of this trigger: it runs the workflow file as it is in the pushed
-# commit, so a branch that does not contain this file gets no check until it
-# merges the default branch; and a pull request from a fork pushes to the fork,
-# so it gets no check here.
+#   * on every push to a branch. A conflicting pull request gets no
+#     `pull_request` run, and the default Actions event policy blocks
+#     `pull_request_target` on public repositories (a run of that trigger ends
+#     in a startup failure before any job starts). A push still starts a run,
+#     and its check is reported on the pushed commit, which is the pull
+#     request's head, so the pull request shows it;
+#   * on a pull request's opening, reopening and edits (an edit includes a
+#     changed base). These `pull_request` runs refresh a result the push run
+#     computed before the pull request existed or before its base changed. The
+#     run uses the workflow file from the pull request's merge commit and a
+#     read-only token. `synchronize` is left out: the push run already checks
+#     every new commit.
+#
+# WHAT it checks: scripts/merge-conflict-check.py looks up, when the run
+# starts, the open pull requests whose head is this branch and checks the head
+# commit against the current base branch of each, or against the default
+# branch when there is none (the base a new pull request gets). Both triggers
+# run this one job with the same inputs, so they report one check name and, at
+# the same moment, the same answer. Runs for the same head commit are queued
+# one after another (the concurrency group below), so the newest run, the one
+# whose result GitHub uses for that check, is also the one that finished last
+# and saw the newest bases. Apart from a branch deletion, which leaves no head
+# to check, no event runs a skipped copy of the job, which would put a neutral
+# result beside a failure; the script's own tests live in
+# merge-conflict-script.yml for that reason.
+#
+# Limits:
+#
+#   * a pull request that already conflicts when it is opened, reopened or
+#     retargeted gets no `pull_request` run, so its head keeps the push run's
+#     result until the next push or a re-run of that job, which looks the
+#     bases up again. The same holds when the base branch moves without a push
+#     to this branch;
+#   * a branch that does not contain this file gets no check until it merges
+#     the default branch;
+#   * a pull request from a fork gets no push run here; it is checked only on
+#     opening, reopening and edits while it still merges.
 #
 # The job never builds or executes code from the branch beyond the check script
 # itself, which comes from the same commit as this file:
@@ -27,8 +53,10 @@ name: merge-conflict
 #     credentials persisted;
 #   * the branch is merged in memory by `git merge-tree`, which writes no
 #     working tree, runs no hooks and uses only built-in merge drivers;
-#   * the token is read-only, is given only to the step's Git (through its
-#     environment) and to the pull request lookup, and the job uses no secrets.
+#   * the token is read-only, is given only to the script's Git (through its
+#     environment) and to the pull request lookup, and the job uses no secrets;
+#   * branch names reach the step only through its environment and are
+#     passed to the script as single arguments.
 #
 # The check does not slow a clean pull request down: it gates nothing, runs
 # beside the test workflow and takes well under a minute.
@@ -39,25 +67,20 @@ name: merge-conflict
 on:
   push:
     branches-ignore: [main]
-  # The script's own tests, on pull requests that change it.
   pull_request:
-    paths:
-      - "scripts/merge-conflict-check.py"
-      - "scripts/merge-conflict-check-test.py"
-      - "scripts/check-action-pins.py"
-      - ".github/workflows/merge-conflict.yml"
+    types: [opened, reopened, edited]
 
 permissions:
   contents: read
 
 concurrency:
-  group: merge-conflict-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: merge-conflict-${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: false
 
 jobs:
   merge-conflict:
     name: Merges cleanly into the base branch
-    if: github.event_name == 'push' && !github.event.deleted
+    if: ${{ !github.event.deleted }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -72,21 +95,18 @@ jobs:
           sparse-checkout: scripts/merge-conflict-check.py
           sparse-checkout-cone-mode: false
 
-      - name: Merge the branch into its base branch in memory
+      - name: Merge the branch into each base branch in memory
         env:
-          BRANCH: ${{ github.ref_name }}
+          # On `pull_request` the head is the pull request's head, not the
+          # merge commit the run is checked out at.
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          HEAD_OWNER: ${{ github.event.pull_request.head.repo.owner.login || github.repository_owner }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          HEAD_SHA: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The base branches: those of the open pull requests from this
-          # branch, or the default branch when there is none yet.
-          bases="$(gh api -X GET "repos/${GITHUB_REPOSITORY}/pulls" \
-            -f state=open -f head="${GITHUB_REPOSITORY_OWNER}:${BRANCH}" \
-            --jq '.[].base.ref' | sort -u)"
-          if [ -z "$bases" ]; then bases="$DEFAULT_BRANCH"; fi
-          # Authenticate this step's fetches, including the blobs that the
+          # Authenticate the script's fetches, including the blobs that the
           # partial clone fetches lazily during the merge, with the read-only
           # token, so a private repository works too. It is set in this step's
           # environment only and never written to the repository's config.
@@ -95,30 +115,9 @@ jobs:
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
           export GIT_CONFIG_VALUE_0="$auth"
-          status=0
-          while IFS= read -r base; do
-            # Fetch the base branch as it is now, not as it was when the
-            # push happened, so a re-run sees a conflict that has since been
-            # resolved on the base branch.
-            git fetch --no-tags --filter=blob:none origin \
-              "+refs/heads/${base}:refs/remotes/merge-check/base"
-            python3 -I scripts/merge-conflict-check.py \
-              --base refs/remotes/merge-check/base \
-              --head "$HEAD_SHA" \
-              --base-name "$base" || status=1
-          done <<< "$bases"
-          exit "$status"
-
-  script-tests:
-    name: Merge-conflict check script tests
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: python3 -I scripts/merge-conflict-check-test.py
-      # The privileged job pins its actions to commit SHAs; keep it that way.
-      # The system python3 carries PyYAML, which the pin check needs.
-      - run: /usr/bin/python3 scripts/check-action-pins.py .github/workflows/merge-conflict.yml
+          python3 -I scripts/merge-conflict-check.py \
+            --head "$HEAD_SHA" \
+            --branch "$BRANCH" \
+            --head-owner "$HEAD_OWNER" \
+            --repository "$GITHUB_REPOSITORY" \
+            --default-branch "$DEFAULT_BRANCH"
