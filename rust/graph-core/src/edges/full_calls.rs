@@ -480,7 +480,14 @@ impl Calls<'_> {
             .then(|| modules::mask_codegen(block))
             .flatten();
         let ruby = (lang == "Ruby").then(|| ruby::mask(block));
-        let block = ruby.as_deref().or(template.as_deref()).unwrap_or(block);
+        let zig_mask = (lang == "Zig")
+            .then(|| self.zig_mask(block, offset))
+            .flatten();
+        let block = ruby
+            .as_deref()
+            .or(template.as_deref())
+            .or(zig_mask.as_deref())
+            .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let mut tokens = self.sites.map(|_| scip::Tokens::default());

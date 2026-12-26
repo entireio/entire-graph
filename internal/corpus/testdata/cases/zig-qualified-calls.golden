@@ -1,15 +1,41 @@
-stats files=5 parsed=5 symbols=18 relations=41 partial_failures=0 completeness=ok
+stats files=8 parsed=8 symbols=57 relations=105 partial_failures=0 completeness=ok
 languages Lua=semantic Zig=semantic
 file "box.zig" Zig
 file "control.lua" Lua
 file "lib/sub.zig" Zig
+file "local.zig" Zig
 file "main.zig" Zig
+file "plugin.zig" Zig
+file "using.zig" Zig
 file "util.zig" Zig
 external external:import:m import "m"
 symbol Zig:box.zig:function:open 1-3 "pub fn open() u8"
 symbol Lua:control.lua:function:eql 1-5 "local function eql(a, b)"
 symbol Lua:control.lua:function:run 5-9 "function run()"
 symbol Zig:lib/sub.zig:function:run 1-3 "pub fn run() u8"
+symbol Zig:local.zig:struct:L#sig:ce2d50d7bcc90393 1-3 "const L = struct { fn lf() void {} }"
+symbol Zig:local.zig:method:L.lf#sig:91a86baa05fd1289 2-2 "fn lf() void" qualified "L.lf" in Zig:local.zig:struct:L#sig:ce2d50d7bcc90393
+symbol Zig:local.zig:function:lf 4-4 "fn lf() void"
+symbol Zig:local.zig:function:outer 5-10 "fn outer() void"
+symbol Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#2 6-8 "const L = struct { fn lf() void {} }" in Zig:local.zig:function:outer
+symbol Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#2 7-7 "fn lf() void" qualified "L.lf" in Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#2
+symbol Zig:local.zig:function:lacks 11-16 "fn lacks() void"
+symbol Zig:local.zig:struct:M 12-14 "const M = struct { fn other() void {} }" in Zig:local.zig:function:lacks
+symbol Zig:local.zig:method:M.other 13-13 "fn other() void" qualified "M.other" in Zig:local.zig:struct:M
+symbol Zig:local.zig:function:siblings 17-29 "fn siblings(x: bool) void"
+symbol Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e 19-21 "const K = struct { fn lf() void {} }" in Zig:local.zig:function:siblings
+symbol Zig:local.zig:method:K.lf#sig:91a86baa05fd1289 20-20 "fn lf() void" qualified "K.lf" in Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e
+symbol Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e#2 24-26 "const K = struct { fn lf() void {} }" in Zig:local.zig:function:siblings
+symbol Zig:local.zig:method:K.lf#sig:91a86baa05fd1289#2 25-25 "fn lf() void" qualified "K.lf" in Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e#2
+symbol Zig:local.zig:function:before 30-36 "fn before() void"
+symbol Zig:local.zig:struct:N 32-34 "const N = struct { fn lf() void {} }" in Zig:local.zig:function:before
+symbol Zig:local.zig:method:N.lf 33-33 "fn lf() void" qualified "N.lf" in Zig:local.zig:struct:N
+symbol Zig:local.zig:function:beforeOuter 37-43 "fn beforeOuter() void"
+symbol Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#3 39-41 "const L = struct { fn lf() void {} }" in Zig:local.zig:function:beforeOuter
+symbol Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#3 40-40 "fn lf() void" qualified "L.lf" in Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#3
+symbol Zig:local.zig:function:declaresOnly 44-49 "fn declaresOnly() void"
+symbol Zig:local.zig:struct:P 45-47 "const P = struct { fn lf() void {} }" in Zig:local.zig:function:declaresOnly
+symbol Zig:local.zig:method:P.lf 46-46 "fn lf() void" qualified "P.lf" in Zig:local.zig:struct:P
 symbol Zig:main.zig:function:eql 7-9 "fn eql(a: u8, b: u8) bool"
 symbol Zig:main.zig:function:init 11-13 "fn init() u8"
 symbol Zig:main.zig:function:helper 15-17 "fn helper() u8"
@@ -23,8 +49,28 @@ symbol Zig:main.zig:function:qualified 39-44 "fn qualified() bool"
 symbol Zig:main.zig:function:bare 46-48 "fn bare() bool"
 symbol Zig:main.zig:function:imported 50-54 "fn imported() u8"
 symbol Zig:main.zig:function:local 56-60 "fn local() u8"
+symbol Zig:plugin.zig:function:plugged 1-1 "pub fn plugged() void"
+symbol Zig:using.zig:struct:T 2-4 "const T = struct { pub usingnamespace @import(\"plugin.zig\"); }"
+symbol Zig:using.zig:struct:Base 5-7 "const Base = struct { pub fn based() void {} }"
+symbol Zig:using.zig:method:Base.based 6-6 "pub fn based() void" qualified "Base.based" in Zig:using.zig:struct:Base
+symbol Zig:using.zig:struct:U 8-10 "const U = struct { pub usingnamespace Base; }"
+symbol Zig:using.zig:struct:V 12-14 "const V = struct { pub usingnamespace BaseAlias; }"
+symbol Zig:using.zig:struct:W 15-17 "const W = struct { pub usingnamespace U; }"
+symbol Zig:using.zig:struct:X 18-20 "const X = struct { pub usingnamespace std.mem; }"
+symbol Zig:using.zig:function:zap 21-21 "fn zap() void"
+symbol Zig:using.zig:function:nothere 22-22 "fn nothere() void"
+symbol Zig:using.zig:function:viaImport 23-25 "fn viaImport() void"
+symbol Zig:using.zig:function:viaContainer 26-28 "fn viaContainer() void"
+symbol Zig:using.zig:function:viaAlias 29-31 "fn viaAlias() void"
+symbol Zig:using.zig:function:viaTwoLevels 32-34 "fn viaTwoLevels() void"
+symbol Zig:using.zig:function:viaPackage 35-37 "fn viaPackage() void"
+symbol Zig:using.zig:function:viaMissing 38-40 "fn viaMissing() void"
 symbol Zig:util.zig:function:eql 3-5 "pub fn eql(a: u8, b: u8) bool"
 CALLS Lua:control.lua:function:run -> Lua:control.lua:function:eql exact 0.92 file/symbol
+CALLS Zig:local.zig:function:beforeOuter -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289 exact 0.92 file/symbol
+CALLS Zig:local.zig:function:outer -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#2 type_inferred 0.82 file/symbol
+CALLS Zig:local.zig:function:siblings -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289 exact 0.92 file/symbol
+CALLS Zig:local.zig:function:siblings -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289#2 exact 0.92 file/symbol
 CALLS Zig:main.zig:function:bare -> Zig:main.zig:function:eql exact 0.92 file/symbol
 CALLS Zig:main.zig:function:imported -> Zig:box.zig:function:open import_resolved 0.86 module/symbol
 CALLS Zig:main.zig:function:imported -> Zig:lib/sub.zig:function:run import_resolved 0.86 module/symbol
@@ -33,15 +79,59 @@ CALLS Zig:main.zig:function:local -> Zig:main.zig:function:helper exact 0.92 fil
 CALLS Zig:main.zig:function:local -> Zig:main.zig:function:init exact 0.92 file/symbol
 CALLS Zig:main.zig:function:local -> Zig:main.zig:method:Inner.init exact 0.92 file/symbol
 CALLS Zig:main.zig:method:A.make -> Zig:main.zig:method:Inner.init exact 0.92 file/symbol
+CALLS Zig:using.zig:function:viaAlias -> Zig:using.zig:method:Base.based exact 0.92 file/symbol
+CALLS Zig:using.zig:function:viaContainer -> Zig:using.zig:method:Base.based exact 0.92 file/symbol
+CALLS Zig:using.zig:function:viaImport -> Zig:plugin.zig:function:plugged import_resolved 0.86 module/symbol
+CALLS Zig:using.zig:function:viaPackage -> Zig:using.zig:function:zap exact 0.92 file/symbol
+CALLS Zig:using.zig:function:viaTwoLevels -> Zig:using.zig:method:Base.based exact 0.92 file/symbol
+CONTAINS Zig:local.zig:function:beforeOuter -> Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#3 exact 1 file/symbol
+CONTAINS Zig:local.zig:function:before -> Zig:local.zig:struct:N exact 1 file/symbol
+CONTAINS Zig:local.zig:function:declaresOnly -> Zig:local.zig:struct:P exact 1 file/symbol
+CONTAINS Zig:local.zig:function:lacks -> Zig:local.zig:struct:M exact 1 file/symbol
+CONTAINS Zig:local.zig:function:outer -> Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#2 exact 1 file/symbol
+CONTAINS Zig:local.zig:function:siblings -> Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e exact 1 file/symbol
+CONTAINS Zig:local.zig:function:siblings -> Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e#2 exact 1 file/symbol
+CONTAINS Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e#2 -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289#2 exact 1 file/symbol
+CONTAINS Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289 exact 1 file/symbol
+CONTAINS Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#2 -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#2 exact 1 file/symbol
+CONTAINS Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#3 -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#3 exact 1 file/symbol
+CONTAINS Zig:local.zig:struct:L#sig:ce2d50d7bcc90393 -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289 exact 1 file/symbol
+CONTAINS Zig:local.zig:struct:M -> Zig:local.zig:method:M.other exact 1 file/symbol
+CONTAINS Zig:local.zig:struct:N -> Zig:local.zig:method:N.lf exact 1 file/symbol
+CONTAINS Zig:local.zig:struct:P -> Zig:local.zig:method:P.lf exact 1 file/symbol
 CONTAINS Zig:main.zig:struct:A -> Zig:main.zig:method:A.make exact 1 file/symbol
 CONTAINS Zig:main.zig:struct:A -> Zig:main.zig:struct:Inner exact 1 file/symbol
 CONTAINS Zig:main.zig:struct:ArenaAllocator -> Zig:main.zig:method:ArenaAllocator.init exact 1 file/symbol
 CONTAINS Zig:main.zig:struct:Inner -> Zig:main.zig:method:Inner.init exact 1 file/symbol
+CONTAINS Zig:using.zig:struct:Base -> Zig:using.zig:method:Base.based exact 1 file/symbol
 DATA_FLOWS Zig:main.zig:function:eql -> Zig:main.zig:function:bare exact 0.75 file/symbol
 DEFINES file:box.zig -> Zig:box.zig:function:open exact 1 file/symbol
 DEFINES file:control.lua -> Lua:control.lua:function:eql exact 1 file/symbol
 DEFINES file:control.lua -> Lua:control.lua:function:run exact 1 file/symbol
 DEFINES file:lib/sub.zig -> Zig:lib/sub.zig:function:run exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:function:before exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:function:beforeOuter exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:function:declaresOnly exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:function:lacks exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:function:lf exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:function:outer exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:function:siblings exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289#2 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#2 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#3 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:method:M.other exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:method:N.lf exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:method:P.lf exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:struct:K#sig:b00b4a12c3e5b28e#2 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:struct:L#sig:ce2d50d7bcc90393 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#2 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:struct:L#sig:ce2d50d7bcc90393#3 exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:struct:M exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:struct:N exact 1 file/symbol
+DEFINES file:local.zig -> Zig:local.zig:struct:P exact 1 file/symbol
 DEFINES file:main.zig -> Zig:main.zig:function:bare exact 1 file/symbol
 DEFINES file:main.zig -> Zig:main.zig:function:eql exact 1 file/symbol
 DEFINES file:main.zig -> Zig:main.zig:function:helper exact 1 file/symbol
@@ -55,6 +145,22 @@ DEFINES file:main.zig -> Zig:main.zig:method:Inner.init exact 1 file/symbol
 DEFINES file:main.zig -> Zig:main.zig:struct:A exact 1 file/symbol
 DEFINES file:main.zig -> Zig:main.zig:struct:ArenaAllocator exact 1 file/symbol
 DEFINES file:main.zig -> Zig:main.zig:struct:Inner exact 1 file/symbol
+DEFINES file:plugin.zig -> Zig:plugin.zig:function:plugged exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:function:nothere exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:function:viaAlias exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:function:viaContainer exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:function:viaImport exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:function:viaMissing exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:function:viaPackage exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:function:viaTwoLevels exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:function:zap exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:method:Base.based exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:struct:Base exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:struct:T exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:struct:U exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:struct:V exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:struct:W exact 1 file/symbol
+DEFINES file:using.zig -> Zig:using.zig:struct:X exact 1 file/symbol
 DEFINES file:util.zig -> Zig:util.zig:function:eql exact 1 file/symbol
 IMPORTS file:control.lua -> external:import:m name_only 0.8 external/external
 RETURNS_TYPE Zig:main.zig:method:A.make -> Zig:main.zig:struct:A exact 0.85 file/symbol
@@ -65,4 +171,4 @@ USES_TYPE Zig:main.zig:method:A.make -> Zig:main.zig:struct:A exact 0.85 file/sy
 USES_TYPE Zig:main.zig:method:A.make -> Zig:main.zig:struct:Inner exact 0.85 file/symbol
 USES_TYPE Zig:main.zig:method:ArenaAllocator.init -> Zig:main.zig:struct:ArenaAllocator exact 0.85 file/symbol
 USES_TYPE Zig:main.zig:method:Inner.init -> Zig:main.zig:struct:Inner exact 0.85 file/symbol
-records sha256 f7602a6ce372e61d8bbd7801b60871deebb3191a7b3316c4618951f015ffe215
+records sha256 c82500f70a8ba5b834850d53875653714de543c17c4a988412f3923728024f66

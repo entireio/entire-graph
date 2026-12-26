@@ -531,9 +531,15 @@ declaration in the innermost scope that encloses the use and declares that
 name, then outwards to the file level. Two structs that each declare a nested
 `Inner` therefore keep their `Inner.init` calls and type relations apart. A
 same-file type declared only in a scope that does not enclose the use is out
-of scope there and gets no edge. A call `T.m()` through a type that two
+of scope there and gets no edge. A container declared in a function body or
+block is visible from its declaration to the end of that block, as a local
+constant is: `L.m()` after `const L = struct { ... };` in the same body binds
+to that `L`'s `m`, also where the file declares another `L`, and gives no edge
+when that `L` lacks `m`. Before its declaration the name is looked up further
+out. A call `T.m()` through a type that two
 sibling blocks of one function each declare binds to the `m` of the block
-that encloses the call. Where scopes cannot tell candidates apart (the file
+that encloses the call. The declaration `fn m()` of such a container is not a
+call of a file-level `m`. Where scopes cannot tell candidates apart (the file
 declares the name once, or a signature names a type that equally deep scopes
 declare), and for a name the file does not declare, the general lookup
 decides as before.
@@ -549,15 +555,26 @@ read from the syntax tree, in every profile that resolves it:
   `const util = @import("util.zig");` binds to `util.zig`'s `eql`;
 - a path through a `const` alias of a path is that path: `mem.eql()` after
   `const mem = std.mem;` is `std.mem.eql()`, and `@This()` is the container
-  that encloses it, or the file at file level.
+  that encloses it, or the file at file level;
+- a member a container or file brings in with `usingnamespace`: where the
+  operand names a file `@import` brings in or a container of the file, also
+  through an alias or a further `usingnamespace`, `T.m()` binds to the `m`
+  declared there.
+
+A prefix type operator before a path in a signature applies to the whole
+path: `?A.Inner`, `!A.Inner`, `E!A.Inner`, `*const A.Inner`, `[*]A.Inner`,
+`[]const A.Inner`, `[4]A.Inner` and any nesting of them name `A.Inner`, as
+`A.Inner` does. The names an error set such as `error{X}` lists are not types.
 
 A path rooted in `@import("std")` or `@import("builtin")`
 names nothing in the repository and gives no edge,
 so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never bind to a
 local `eql`, `init` or `ArenaAllocator`, and a parameter of type
 `std.mem.Allocator` never to a local `Allocator`. A member no container or
-file declares gives no edge either, unless that container or file has a
-`usingnamespace`, which may bring the name in: then the general rules decide.
+file declares, and no `usingnamespace` there brings in, gives no edge either.
+Where the operand of such a `usingnamespace` names neither a file nor a
+container of the repository, as `usingnamespace std.mem;` does, it may bring
+in any name: then the general rules decide.
 A module imported by a name the build declares (`@import("mylib")`, or
 `@import("root")`, the build's root source file) may be in the repository, so
 a path from it,

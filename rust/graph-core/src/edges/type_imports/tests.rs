@@ -4054,10 +4054,16 @@ test "eql" {
         // A module the build declares may be in the repository: the general
         // rules decide, as for any other name.
         assert_eq!(of("package"), [call("name_only", "mylib.parse")]);
-        // `@import("root")` is the build's root source file, and a member a
-        // file brings in through `usingnamespace` may be there: the general
-        // rules decide both.
-        let reexported: Vec<_> = of("reexported").into_iter().map(|(_, _, to)| to).collect();
+        // `@import("root")` is the build's root source file: the general
+        // rules decide. A member a file brings in through `usingnamespace`
+        // of another file of the workspace is that file's.
+        let reexported = of("reexported");
+        assert!(
+            reexported.contains(&call("import_resolved", "extra.extra")),
+            "{reexported:?}"
+        );
+        let mut reexported: Vec<_> = reexported.into_iter().map(|(_, _, to)| to).collect();
+        reexported.sort_unstable();
         assert_eq!(
             reexported,
             [mark("handler"), mark("extra.extra")],
@@ -4207,5 +4213,297 @@ fn zig_deep_paths_and_nesting_index_without_a_crash() {
         found.sort_unstable();
         found.dedup();
         assert_eq!(found, expected, "full={full} {:?}", inv.failures);
+    }
+}
+
+// The relations leaving each symbol of a set of Zig files, by the file and
+// line of the symbol, as (relation, resolution, target file and line).
+fn zig_edges(
+    full: bool,
+    files: &[(&str, &str)],
+) -> impl Fn(&str, usize) -> Vec<(String, String, (String, usize))> {
+    let inv = inventory(
+        full,
+        &files
+            .iter()
+            .map(|&(p, s)| (p, "Zig", s))
+            .collect::<Vec<_>>(),
+    );
+    let symbols: HashMap<_, _> = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.clone(), (s.file_path.to_string(), s.relation_start())))
+        .collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    if full {
+        signature::resolve(&inv, &mut |r| edges.push(r));
+    }
+    move |file, line| {
+        let mut found: Vec<_> = edges
+            .iter()
+            .filter(|r| {
+                symbols
+                    .get(&r.from_id)
+                    .is_some_and(|(f, l)| f == file && *l == line)
+            })
+            .filter_map(|r| {
+                Some((
+                    r.kind.to_string(),
+                    r.resolution.to_string(),
+                    symbols.get(&r.to_id)?.clone(),
+                ))
+            })
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+// The line of `needle` in `source`, which must hold it once.
+fn line_of(source: &str, needle: &str) -> usize {
+    let found: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains(needle))
+        .map(|(i, _)| i + 1)
+        .collect();
+    assert_eq!(found.len(), 1, "{needle}");
+    found[0]
+}
+
+// A prefix type operator before a path (`?A.Inner`, `*const A.Inner`,
+// `E!A.Inner`, ...) applies to the whole path: the signature names A's
+// Inner, as without the operator, never a file-level Inner, and the path
+// still names it where the file declares no namesake.
+#[test]
+fn zig_prefix_type_operators_apply_to_the_whole_path() {
+    let operators = [
+        "?",
+        "!",
+        "E!",
+        "*",
+        "*const ",
+        "[*]",
+        "[*:0]",
+        "[]",
+        "[]const ",
+        "[4]",
+        "?*",
+        "?[]const ",
+        "anyerror!?*",
+    ];
+    for namesake in [true, false] {
+        let mut source = "const A = struct {\n    const Inner = struct { x: u8 };\n};\n".to_owned();
+        if namesake {
+            source.push_str("const Inner = struct { x: u8 }; // file\n");
+        }
+        let mut spellings: Vec<(String, String)> = operators
+            .iter()
+            .map(|op| (format!("{op}A.Inner"), (*op).to_owned()))
+            .collect();
+        spellings.push(("?(A.Inner)".into(), "paren".into()));
+        spellings.push(("A.Inner".into(), "none".into()));
+        for (i, (ty, _)) in spellings.iter().enumerate() {
+            source.push_str(&format!("fn r{i}() {ty} {{ unreachable; }}\n"));
+            source.push_str(&format!("fn p{i}(x: {ty}) void {{ _ = x; }}\n"));
+        }
+        let of = zig_edges(true, &[("w.zig", &source)]);
+        let at = |line| ("w.zig".to_owned(), line);
+        let (a, inner) = (1, 2);
+        for (i, (ty, op)) in spellings.iter().enumerate() {
+            for (decl, kind) in [
+                (format!("fn r{i}("), "RETURNS_TYPE"),
+                (format!("fn p{i}("), "PARAM_TYPE"),
+            ] {
+                let mut want: Vec<_> = [
+                    (kind, a),
+                    (kind, inner),
+                    ("USES_TYPE", a),
+                    ("USES_TYPE", inner),
+                ]
+                .into_iter()
+                .map(|(k, l)| (k.to_owned(), "exact".to_owned(), at(l)))
+                .collect();
+                want.sort_unstable();
+                assert_eq!(
+                    of("w.zig", line_of(&source, &decl)),
+                    want,
+                    "{ty} ({op}), namesake={namesake}"
+                );
+            }
+        }
+    }
+}
+
+// A member a container lacks may come from a `usingnamespace` in it. Where
+// the operand names a file or a container of the workspace, directly, through
+// an alias or through another `usingnamespace`, the member is looked up
+// there, and a member none of them declares gives no edge. An operand that
+// names neither, such as a part of a package outside the repository, leaves
+// the call to the general rules.
+#[test]
+fn zig_usingnamespace_in_a_container_brings_in_members() {
+    let plugin = "pub fn plugged() void {}\n";
+    let using = r#"const std = @import("std");
+const T = struct {
+    pub usingnamespace @import("plugin.zig");
+};
+const Base = struct {
+    pub fn based() void {}
+};
+const U = struct {
+    pub usingnamespace Base;
+};
+const BaseAlias = Base;
+const V = struct {
+    pub usingnamespace BaseAlias;
+};
+const W = struct {
+    pub usingnamespace U;
+};
+const X = struct {
+    pub usingnamespace std.mem;
+};
+fn zap() void {}
+fn nothere() void {}
+fn viaImport() void {
+    T.plugged();
+}
+fn viaContainer() void {
+    U.based();
+}
+fn viaAlias() void {
+    V.based();
+}
+fn viaTwoLevels() void {
+    W.based();
+}
+fn viaPackage() void {
+    X.zap();
+}
+fn viaMissing() void {
+    U.nothere();
+}
+"#;
+    let line = |needle: &str| line_of(using, needle);
+    for full in [true, false] {
+        let of = zig_edges(full, &[("plugin.zig", plugin), ("using.zig", using)]);
+        let call = |res: &str, file: &str, at: usize| {
+            vec![("CALLS".to_owned(), res.to_owned(), (file.to_owned(), at))]
+        };
+        let from = |name: &str| of("using.zig", line(&format!("fn {name}(")));
+        assert_eq!(
+            from("viaImport"),
+            call("import_resolved", "plugin.zig", 1),
+            "full={full}"
+        );
+        let based = call("exact", "using.zig", line("fn based("));
+        for name in ["viaContainer", "viaAlias", "viaTwoLevels"] {
+            assert_eq!(from(name), based, "{name} full={full}");
+        }
+        // The edge the general rules give.
+        assert_eq!(
+            from("viaPackage"),
+            call("exact", "using.zig", line("fn zap(")),
+            "full={full}"
+        );
+        assert_eq!(from("viaMissing"), [], "full={full}");
+    }
+}
+
+// A container declared in a function body is found from the innermost block
+// outwards, visible from its declaration to the end of its block, as Zig
+// scopes a local constant: `L.lf()` names the local L's lf, sibling blocks
+// each their own K, and a container declared after the call is not visible
+// there. A declaration `fn lf()` in such a container is not a call of the
+// file-level `lf`, nor is a member a container lacks.
+#[test]
+fn zig_containers_declared_in_a_function_body_scope_by_block() {
+    let source = r#"const L = struct {
+    fn lf() void {} // file L
+};
+fn lf() void {} // file
+fn outer() void {
+    const L = struct {
+        fn lf() void {} // outer L
+    };
+    L.lf();
+}
+fn lacks() void {
+    const M = struct {
+        fn other() void {}
+    };
+    M.lf();
+}
+fn siblings(x: bool) void {
+    if (x) {
+        const K = struct {
+            fn lf() void {} // first K
+        };
+        K.lf();
+    } else {
+        const K = struct {
+            fn lf() void {} // second K
+        };
+        K.lf();
+    }
+}
+fn before() void {
+    N.lf();
+    const N = struct {
+        fn lf() void {}
+    };
+    _ = N;
+}
+fn beforeOuter() void {
+    L.lf();
+    const L = struct {
+        fn lf() void {}
+    };
+    _ = L;
+}
+fn declaresOnly() void {
+    const P = struct {
+        fn lf() void {}
+    };
+    _ = P;
+}
+"#;
+    let line = |needle: &str| line_of(source, needle);
+    for full in [true, false] {
+        let of = zig_edges(full, &[("local.zig", source)]);
+        let from = |name: &str| of("local.zig", line(&format!("fn {name}(")));
+        let call = |res: &str, mark: &str| {
+            (
+                "CALLS".to_owned(),
+                res.to_owned(),
+                ("local.zig".to_owned(), line(mark)),
+            )
+        };
+        // The receiver pass of the full profile binds the local L.
+        let outer = if full {
+            vec![call("type_inferred", "// outer L")]
+        } else {
+            vec![]
+        };
+        assert_eq!(from("outer"), outer, "full={full}");
+        assert_eq!(from("lacks"), [], "full={full}");
+        assert_eq!(
+            from("siblings"),
+            [call("exact", "// first K"), call("exact", "// second K")],
+            "full={full}"
+        );
+        assert_eq!(from("before"), [], "full={full}");
+        // The local L is declared after the call: the file-level L is the
+        // one in scope there.
+        assert_eq!(
+            from("beforeOuter"),
+            [call("exact", "// file L")],
+            "full={full}"
+        );
+        assert_eq!(from("declaresOnly"), [], "full={full}");
     }
 }

@@ -53,7 +53,7 @@ cases/zig-nested-type-lookup A Zig nested type name binds from the innermost enc
 - Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c
 + Swift:control.swift:method:Right.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2
 
-cases/zig-qualified-calls A Zig call through a path binds only to what the path names, never to a same-file namesake of its last name, and a Lua control keeps its calls
+cases/zig-qualified-calls A Zig call through a path binds only to what the path names, never to a same-file namesake of its last name, also through a usingnamespace and a container declared in a function body, and a Lua control keeps its calls
 - Zig:main.zig:function:qualified -> Zig:main.zig:function:eql
 - Zig:main.zig:function:qualified -> Zig:main.zig:function:init
 - Zig:main.zig:function:qualified -> Zig:main.zig:method:ArenaAllocator.init
@@ -67,6 +67,23 @@ cases/zig-qualified-calls A Zig call through a path binds only to what the path 
 + Zig:main.zig:function:local -> Zig:main.zig:method:Inner.init
 + Zig:main.zig:method:A.make -> Zig:main.zig:method:Inner.init
 - Zig:main.zig:method:A.make -> Zig:main.zig:function:init
++ Zig:local.zig:function:outer -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#2
+- Zig:local.zig:function:outer -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289
+- Zig:local.zig:function:outer -> Zig:local.zig:function:lf
+- Zig:local.zig:function:lacks -> Zig:local.zig:function:lf
++ Zig:local.zig:function:siblings -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289
++ Zig:local.zig:function:siblings -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289#2
+- Zig:local.zig:function:siblings -> Zig:local.zig:function:lf
+- Zig:local.zig:function:before -> Zig:local.zig:method:N.lf
+- Zig:local.zig:function:before -> Zig:local.zig:function:lf
++ Zig:local.zig:function:beforeOuter -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289
+- Zig:local.zig:function:declaresOnly -> Zig:local.zig:function:lf
++ Zig:using.zig:function:viaImport -> Zig:plugin.zig:function:plugged
++ Zig:using.zig:function:viaContainer -> Zig:using.zig:method:Base.based
++ Zig:using.zig:function:viaAlias -> Zig:using.zig:method:Base.based
++ Zig:using.zig:function:viaTwoLevels -> Zig:using.zig:method:Base.based
++ Zig:using.zig:function:viaPackage -> Zig:using.zig:function:zap
+- Zig:using.zig:function:viaMissing -> Zig:using.zig:function:nothere
 + Lua:control.lua:function:run -> Lua:control.lua:function:eql
 
 corpus/case-0038 Clojure resolves a qualified helper through its namespace alias

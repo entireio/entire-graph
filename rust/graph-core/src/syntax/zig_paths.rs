@@ -46,6 +46,19 @@ pub(crate) struct TypeUse {
     pub(crate) returned: bool,
 }
 
+/// Where a `const` declaration is.
+#[derive(Debug)]
+pub(crate) struct Constant {
+    /// The declaration's first byte.
+    pub(crate) at: usize,
+    /// The block, container or file that declares it.
+    pub(crate) scope: Range<usize>,
+    /// Whether that scope is a block, where a declaration is visible only
+    /// after it, rather than a container or the file, where every
+    /// declaration is visible throughout.
+    pub(crate) ordered: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Facts {
     /// Calls through a field access, keyed by the byte offset of the called
@@ -55,9 +68,12 @@ pub(crate) struct Facts {
     pub(crate) aliases: Vec<Alias>,
     /// The scope (block, container or file) of every `const` declaration,
     /// by name, with the declaration's first byte.
-    pub(crate) constants: HashMap<String, Vec<(usize, Range<usize>)>>,
-    /// The block, container or file holding each `usingnamespace`.
-    pub(crate) usings: Vec<Range<usize>>,
+    pub(crate) constants: HashMap<String, Vec<Constant>>,
+    /// The block, container or file holding each `usingnamespace`, with the
+    /// path its operand spells (`None` for any other expression).
+    pub(crate) usings: Vec<(Range<usize>, Option<Path>)>,
+    /// The bytes of the name of every function declaration.
+    pub(crate) functions: Vec<Range<usize>>,
     /// Every test declaration, also those inside a container.
     pub(crate) tests: Vec<Range<usize>>,
     /// The types each function declaration's signature names, by the bytes
@@ -74,14 +90,13 @@ impl Facts {
             .min_by_key(|a| a.scope.len())
     }
 
-    /// The scope of the `const` declaration of `name` that starts in
-    /// `span`, the bytes of its symbol.
-    pub(crate) fn scope(&self, name: &str, span: Range<usize>) -> Option<&Range<usize>> {
+    /// The `const` declaration of `name` that starts in `span`, the bytes
+    /// of its symbol.
+    pub(crate) fn constant(&self, name: &str, span: Range<usize>) -> Option<&Constant> {
         self.constants
             .get(name)?
             .iter()
-            .find(|(at, _)| span.contains(at))
-            .map(|(_, scope)| scope)
+            .find(|c| span.contains(&c.at))
     }
 
     /// The types named by the signature of the function declared at
@@ -106,6 +121,18 @@ fn path(n: Node, src: &[u8]) -> Option<Path> {
 /// Like `path`, with `Err(true)` for a chain of more than `LIMIT` members,
 /// which spells no path, and `Err(false)` for any other expression.
 fn spell(n: Node, src: &[u8]) -> Result<Path, bool> {
+    let (members, n) = chain(n, src)?;
+    Ok(Path {
+        root: root(n, src)?,
+        members,
+        at: n.start(),
+    })
+}
+
+/// The member names of a field access chain, in order, and the expression
+/// at its root. `Err(true)` for a chain of more than `LIMIT` members,
+/// `Err(false)` for a member that is not a name.
+fn chain(n: Node, src: &[u8]) -> Result<(Vec<String>, Node), bool> {
     // Walk from the outermost member down to the root, without recursion.
     let mut members = vec![];
     let mut n = n;
@@ -121,7 +148,12 @@ fn spell(n: Node, src: &[u8]) -> Result<Path, bool> {
         n = n.field(b"object").ok_or(false)?;
     }
     members.reverse();
-    let root = match n.ty() {
+    Ok((members, n))
+}
+
+/// Where a path whose root expression is `n` starts.
+fn root(n: Node, src: &[u8]) -> Result<Root, bool> {
+    Ok(match n.ty() {
         b"identifier" => Root::Name(text(n, src)),
         b"builtin_function" => {
             let kids = n.children();
@@ -147,35 +179,81 @@ fn spell(n: Node, src: &[u8]) -> Result<Path, bool> {
             }
         }
         _ => return Err(false),
-    };
-    Ok(Path {
-        root,
-        members,
-        at: n.start(),
     })
+}
+
+/// The type a prefix type operator applies to, with the error set of an
+/// error union, which is a type of its own. The syntax tree puts every such
+/// operator (`?`, `!`, `E!`, any pointer, slice or array, and their
+/// `const`, `volatile`, `allowzero`, `align` and `addrspace` qualifiers)
+/// above the operand that directly follows it, so `?A.Inner` reads as the
+/// member `Inner` of `?A`; the operand is its last child. `None` for any
+/// other node.
+fn wrapped(n: Node) -> Option<(Node, Option<Node>)> {
+    match n.ty() {
+        b"nullable_type" | b"pointer_type" | b"slice_type" | b"array_type" | b"anyframe_type" => {
+            Some((*n.all_children().last()?, None))
+        }
+        b"error_union_type" => Some((n.field(b"ok")?, n.field(b"error"))),
+        _ => None,
+    }
 }
 
 /// The outermost paths in a type expression, such as `std.mem.Allocator`
 /// and `Inner` in `?*const std.ArrayList(Inner)`. A chain of more than
-/// `LIMIT` members names no type, nor does anything inside it.
+/// `LIMIT` members names no type, nor does anything inside it. The prefix
+/// type operators at the root of a chain apply to the whole path:
+/// `?*const A.Inner` names `A.Inner`. A member of a chain whose root is any
+/// other expression, such as `Slice` in `std.ArrayList(Inner).Slice`, names
+/// nothing on its own; the root's own paths still count. The names an error
+/// set lists are not types.
 fn type_paths(n: Node, src: &[u8], returned: bool, out: &mut Vec<TypeUse>) {
     let mut stack = vec![(n, 0u32)];
     while let Some((n, depth)) = stack.pop() {
         if depth >= LIMIT {
             continue;
         }
-        if matches!(
-            n.ty(),
-            b"identifier" | b"field_expression" | b"builtin_function"
-        ) {
-            match spell(n, src) {
+        match n.ty() {
+            b"identifier" | b"builtin_function" => match spell(n, src) {
                 Ok(path) => {
                     out.push(TypeUse { path, returned });
                     continue;
                 }
                 Err(true) => continue,
                 Err(false) => {}
+            },
+            b"field_expression" => {
+                let Ok((members, mut base)) = chain(n, src) else {
+                    continue;
+                };
+                // Peel the operators off the root, at most `LIMIT` of them.
+                let mut peeled = 0;
+                while let Some((operand, error)) = wrapped(base) {
+                    peeled += 1;
+                    if peeled > LIMIT {
+                        break;
+                    }
+                    stack.extend(error.map(|e| (e, depth + 1)));
+                    base = operand;
+                }
+                match root(base, src) {
+                    Ok(root) if peeled <= LIMIT => out.push(TypeUse {
+                        path: Path {
+                            root,
+                            members,
+                            at: base.start(),
+                        },
+                        returned,
+                    }),
+                    // Not a path: only the root expression's own paths count.
+                    _ if peeled == 0 => stack.push((base, depth + 1)),
+                    _ => {}
+                }
+                continue;
             }
+            // `error{A, B}` lists error names, not types.
+            b"error_set_declaration" => continue,
+            _ => {}
         }
         stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1)));
     }
@@ -187,6 +265,8 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
     let tree = parser.parse(src)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     let mut facts = Facts::default();
+    // The spans of the blocks, the scopes whose declarations are ordered.
+    let mut blocks = std::collections::HashSet::new();
     let mut stack = vec![(root, 0..src.len(), 0u32)];
     while let Some((n, scope, depth)) = stack.pop() {
         if depth >= LIMIT {
@@ -218,7 +298,11 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                         .constants
                         .entry(text(*name, src))
                         .or_default()
-                        .push((n.start(), scope.clone()));
+                        .push(Constant {
+                            at: n.start(),
+                            scope: scope.clone(),
+                            ordered: blocks.contains(&(scope.start, scope.end)),
+                        });
                     if let Some(value) = value {
                         facts.aliases.push(Alias {
                             name: text(*name, src),
@@ -229,8 +313,20 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                 }
             }
             b"test_declaration" => facts.tests.push(n.start()..n.end()),
-            b"using_namespace_declaration" => facts.usings.push(scope.clone()),
+            b"using_namespace_declaration" => {
+                // The operand follows the keyword.
+                let operand = n
+                    .all_children()
+                    .into_iter()
+                    .skip_while(|c| c.ty() != b"usingnamespace")
+                    .nth(1)
+                    .and_then(|o| path(o, src));
+                facts.usings.push((scope.clone(), operand));
+            }
             b"function_declaration" => {
+                if let Some(name) = n.field(b"name") {
+                    facts.functions.push(name.start()..name.end());
+                }
                 let mut uses = vec![];
                 if let Some(params) = n.children().into_iter().find(|c| c.ty() == b"parameters") {
                     for p in params.children() {
@@ -255,6 +351,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                 | b"union_declaration"
                 | b"opaque_declaration"
         ) {
+            if n.ty() == b"block" {
+                blocks.insert((n.start(), n.end()));
+            }
             n.start()..n.end()
         } else {
             scope
@@ -365,7 +464,95 @@ const A = struct {
         assert_eq!(facts.tests, [test..close]);
         // A's body holds the `usingnamespace`.
         let body = src.find("struct {\n    test").unwrap();
-        assert_eq!(facts.usings, [body..src.len() - 2]);
+        let usings: Vec<_> = facts
+            .usings
+            .iter()
+            .map(|(scope, operand)| (scope.clone(), operand.as_ref().map(|p| p.root.clone())))
+            .collect();
+        assert_eq!(
+            usings,
+            [(body..src.len() - 2, Some(Root::Import("more.zig".into())))]
+        );
+    }
+
+    // The syntax tree reads `?A.Inner` as the member `Inner` of `?A`. The
+    // prefix type operators at the root of a path apply to the whole path,
+    // and the error set of an error union is a type of its own. A member of
+    // a chain whose root is not a path names nothing on its own.
+    #[test]
+    fn prefix_type_operators_apply_to_the_whole_path() {
+        let path = |root: &str| (name(root), vec!["Inner".to_owned()]);
+        for (ty, want) in [
+            ("?A.Inner", vec![path("A")]),
+            ("!A.Inner", vec![path("A")]),
+            ("E!A.Inner", vec![path("A"), (name("E"), vec![])]),
+            ("*A.Inner", vec![path("A")]),
+            ("*const A.Inner", vec![path("A")]),
+            ("*align(4) volatile allowzero A.Inner", vec![path("A")]),
+            ("*addrspace(.generic) A.Inner", vec![path("A")]),
+            ("[*]A.Inner", vec![path("A")]),
+            ("[*:0]const A.Inner", vec![path("A")]),
+            ("[*c]A.Inner", vec![path("A")]),
+            ("[]A.Inner", vec![path("A")]),
+            ("[:0]align(8) const A.Inner", vec![path("A")]),
+            ("[4]A.Inner", vec![path("A")]),
+            ("?*A.Inner", vec![path("A")]),
+            ("?[]const A.Inner", vec![path("A")]),
+            ("anyerror!?*A.Inner", vec![path("A")]),
+            ("error{X}!A.Inner", vec![path("A")]),
+            ("anyframe->A.Inner", vec![path("A")]),
+            ("?(A.Inner)", vec![path("A")]),
+            (
+                "?A.Inner.Deep",
+                vec![(name("A"), vec!["Inner".into(), "Deep".into()])],
+            ),
+            (
+                "?@import(\"a.zig\").Inner",
+                vec![(Root::Import("a.zig".into()), vec!["Inner".into()])],
+            ),
+            (
+                "std.ArrayList(Inner).Slice",
+                vec![
+                    (name("std"), vec!["ArrayList".into()]),
+                    (name("Inner"), vec![]),
+                ],
+            ),
+        ] {
+            for src in [
+                format!("fn f() {ty} {{}}\n"),
+                format!("fn f(x: {ty}) void {{ _ = x; }}\n"),
+            ] {
+                let facts = read(src.as_bytes()).unwrap();
+                let [(_, uses)] = facts.signatures.as_slice() else {
+                    panic!("{src}")
+                };
+                let uses: Vec<_> = uses
+                    .iter()
+                    .map(|u| (u.path.root.clone(), u.path.members.clone()))
+                    .collect();
+                assert_eq!(uses, want, "{src}");
+            }
+        }
+    }
+
+    // A local constant is visible only after its declaration in its block;
+    // a declaration in a container or at file level is visible throughout.
+    #[test]
+    fn declarations_in_a_block_are_ordered() {
+        let src = "const A = struct { const B = struct {}; };\nfn f() void { const C = struct {}; _ = C; }\n";
+        let facts = read(src.as_bytes()).unwrap();
+        let ordered = |n: &str| {
+            facts.constants[n]
+                .iter()
+                .map(|c| c.ordered)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ordered("A"), [false]);
+        assert_eq!(ordered("B"), [false]);
+        assert_eq!(ordered("C"), [true]);
+        // The names of the declared functions.
+        let names: Vec<_> = facts.functions.iter().map(|r| &src[r.clone()]).collect();
+        assert_eq!(names, ["f"]);
     }
 
     #[test]

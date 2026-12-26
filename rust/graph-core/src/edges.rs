@@ -1300,6 +1300,10 @@ impl Calls<'_> {
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let ruby = (lang == "Ruby").then(|| ruby::mask(block));
         let block = ruby.as_deref().unwrap_or(block);
+        let zig_mask = (lang == "Zig")
+            .then(|| self.zig_mask(block, offset))
+            .flatten();
+        let block = zig_mask.as_deref().unwrap_or(block);
         let mut names = if julia_mask.is_some() {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {

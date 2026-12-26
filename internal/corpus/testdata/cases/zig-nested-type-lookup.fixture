@@ -75,3 +75,74 @@ const E = struct {
     }
 };
 
+file "wrapped.zig" 1296
+const Wrap = struct {
+    const Part = struct { x: u8 };
+};
+const Part = struct { x: u8 };
+fn r_base() Wrap.Part { unreachable; }
+fn p_base(x: Wrap.Part) void { _ = x; }
+fn r0() ?Wrap.Part { unreachable; }
+fn p0(x: ?Wrap.Part) void { _ = x; }
+fn r1() !Wrap.Part { unreachable; }
+fn p1(x: !Wrap.Part) void { _ = x; }
+fn r2() E!Wrap.Part { unreachable; }
+fn p2(x: E!Wrap.Part) void { _ = x; }
+fn r3() *Wrap.Part { unreachable; }
+fn p3(x: *Wrap.Part) void { _ = x; }
+fn r4() *const Wrap.Part { unreachable; }
+fn p4(x: *const Wrap.Part) void { _ = x; }
+fn r5() [*]Wrap.Part { unreachable; }
+fn p5(x: [*]Wrap.Part) void { _ = x; }
+fn r6() [*:0]Wrap.Part { unreachable; }
+fn p6(x: [*:0]Wrap.Part) void { _ = x; }
+fn r7() []Wrap.Part { unreachable; }
+fn p7(x: []Wrap.Part) void { _ = x; }
+fn r8() []const Wrap.Part { unreachable; }
+fn p8(x: []const Wrap.Part) void { _ = x; }
+fn r9() [4]Wrap.Part { unreachable; }
+fn p9(x: [4]Wrap.Part) void { _ = x; }
+fn r10() ?*Wrap.Part { unreachable; }
+fn p10(x: ?*Wrap.Part) void { _ = x; }
+fn r11() ?[]const Wrap.Part { unreachable; }
+fn p11(x: ?[]const Wrap.Part) void { _ = x; }
+fn r12() anyerror!?*Wrap.Part { unreachable; }
+fn p12(x: anyerror!?*Wrap.Part) void { _ = x; }
+fn r_paren() ?(Wrap.Part) { unreachable; }
+fn p_paren(x: ?(Wrap.Part)) void { _ = x; }
+
+file "wrapped_only.zig" 1327
+const Holder = struct {
+    const Only = struct { x: u8 };
+};
+fn r_base() Holder.Only { unreachable; }
+fn p_base(x: Holder.Only) void { _ = x; }
+fn r0() ?Holder.Only { unreachable; }
+fn p0(x: ?Holder.Only) void { _ = x; }
+fn r1() !Holder.Only { unreachable; }
+fn p1(x: !Holder.Only) void { _ = x; }
+fn r2() E!Holder.Only { unreachable; }
+fn p2(x: E!Holder.Only) void { _ = x; }
+fn r3() *Holder.Only { unreachable; }
+fn p3(x: *Holder.Only) void { _ = x; }
+fn r4() *const Holder.Only { unreachable; }
+fn p4(x: *const Holder.Only) void { _ = x; }
+fn r5() [*]Holder.Only { unreachable; }
+fn p5(x: [*]Holder.Only) void { _ = x; }
+fn r6() [*:0]Holder.Only { unreachable; }
+fn p6(x: [*:0]Holder.Only) void { _ = x; }
+fn r7() []Holder.Only { unreachable; }
+fn p7(x: []Holder.Only) void { _ = x; }
+fn r8() []const Holder.Only { unreachable; }
+fn p8(x: []const Holder.Only) void { _ = x; }
+fn r9() [4]Holder.Only { unreachable; }
+fn p9(x: [4]Holder.Only) void { _ = x; }
+fn r10() ?*Holder.Only { unreachable; }
+fn p10(x: ?*Holder.Only) void { _ = x; }
+fn r11() ?[]const Holder.Only { unreachable; }
+fn p11(x: ?[]const Holder.Only) void { _ = x; }
+fn r12() anyerror!?*Holder.Only { unreachable; }
+fn p12(x: anyerror!?*Holder.Only) void { _ = x; }
+fn r_paren() ?(Holder.Only) { unreachable; }
+fn p_paren(x: ?(Holder.Only)) void { _ = x; }
+

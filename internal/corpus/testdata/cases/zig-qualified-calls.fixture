@@ -20,6 +20,57 @@ pub fn run() u8 {
     return 2;
 }
 
+file "local.zig" 752
+const L = struct {
+    fn lf() void {}
+};
+fn lf() void {}
+fn outer() void {
+    const L = struct {
+        fn lf() void {}
+    };
+    L.lf();
+}
+fn lacks() void {
+    const M = struct {
+        fn other() void {}
+    };
+    M.lf();
+}
+fn siblings(x: bool) void {
+    if (x) {
+        const K = struct {
+            fn lf() void {}
+        };
+        K.lf();
+    } else {
+        const K = struct {
+            fn lf() void {}
+        };
+        K.lf();
+    }
+}
+fn before() void {
+    N.lf();
+    const N = struct {
+        fn lf() void {}
+    };
+    _ = N;
+}
+fn beforeOuter() void {
+    L.lf();
+    const L = struct {
+        fn lf() void {}
+    };
+    _ = L;
+}
+fn declaresOnly() void {
+    const P = struct {
+        fn lf() void {}
+    };
+    _ = P;
+}
+
 file "main.zig" 956
 const std = @import("std");
 const mem = std.mem;
@@ -80,6 +131,51 @@ fn local() u8 {
     _ = Self.helper();
     _ = Alias.init();
     return Self.init();
+}
+
+file "plugin.zig" 25
+pub fn plugged() void {}
+
+file "using.zig" 662
+const std = @import("std");
+const T = struct {
+    pub usingnamespace @import("plugin.zig");
+};
+const Base = struct {
+    pub fn based() void {}
+};
+const U = struct {
+    pub usingnamespace Base;
+};
+const BaseAlias = Base;
+const V = struct {
+    pub usingnamespace BaseAlias;
+};
+const W = struct {
+    pub usingnamespace U;
+};
+const X = struct {
+    pub usingnamespace std.mem;
+};
+fn zap() void {}
+fn nothere() void {}
+fn viaImport() void {
+    T.plugged();
+}
+fn viaContainer() void {
+    U.based();
+}
+fn viaAlias() void {
+    V.based();
+}
+fn viaTwoLevels() void {
+    W.based();
+}
+fn viaPackage() void {
+    X.zap();
+}
+fn viaMissing() void {
+    U.nothere();
 }
 
 file "util.zig" 90
