@@ -730,6 +730,72 @@ int insideSwitch(int (*callback)(), int key) {
 }
 
 #[test]
+fn namespace_callbacks_hide_outer_functions_from_their_declaration_across_reopenings() {
+    let src = r#"int pulse() { return 1; }
+int source() { return 2; }
+namespace bay {
+    int before() { return pulse(); }
+    int (*pulse)() = source;
+    int initial() { return pulse(); }
+}
+namespace dock { int sibling() { return pulse(); } }
+namespace bay {
+    int reopened() { return pulse(); }
+    int direct() { return ::pulse(); }
+    namespace inner { int nested() { return pulse(); } }
+    struct Gauge { int pulse() { return 3; } int measure() { return pulse(); } };
+}
+int outside() { return pulse(); }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Gauge.measure -> Gauge.pulse",
+                "before -> pulse",
+                "direct -> pulse",
+                "outside -> pulse",
+                "sibling -> pulse",
+            ]
+        );
+    }
+}
+
+#[test]
+fn reopened_namespaces_keep_declared_values_but_not_prototype_parameters() {
+    let src = r#"int pick(int n) { return n; }
+int adjust(int n) { return n + 1; }
+struct Local { int read() { return 1; } };
+namespace kit {
+    namespace sensors {
+        int (*pick)(int) = adjust;
+        int probe(int adjust);
+        Local meter;
+    }
+}
+namespace kit::sensors {
+    int sample() { return pick(1) + adjust(2) + meter.read(); }
+    int value = pick(3);
+}
+namespace other::sensors { int fallback() { return pick(4); } }
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "fallback -> pick",
+                "sample -> Local.read",
+                "sample -> adjust"
+            ]
+        );
+    }
+}
+
+#[test]
 fn callback_fields_hide_free_functions_throughout_the_class() {
     let field = "int (*signal)() = other;";
     for (before, after) in [(field, ""), ("", field)] {

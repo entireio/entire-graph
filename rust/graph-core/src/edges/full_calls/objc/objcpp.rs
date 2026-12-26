@@ -26,15 +26,21 @@ impl Calls<'_> {
         let scope = |s: &Symbol| facts.scopes.get(&s.source_start_byte).map(String::as_str);
         // Search outwards for a bare call. A namespace initializer has
         // a lexical scope even though the edge starts at the file.
-        let owner = site.owner.as_deref().or_else(|| {
-            let mut enclosing = from.and_then(scope).or(site.initializer_scope.as_deref())?;
-            loop {
-                if native.clone().any(|s| scope(s) == Some(enclosing)) {
-                    return Some(enclosing);
+        let mut owner = site.owner.as_deref();
+        if owner.is_none() {
+            owner = from.and_then(scope).or(site.initializer_scope.as_deref());
+            while let Some(enclosing) = owner {
+                // A value here blocks fallback to outer functions, but a
+                // nearer member or namespace function wins first.
+                if facts.namespace_value(enclosing, name, site.at).is_some() {
+                    return None;
                 }
-                enclosing = enclosing.rsplit_once("::")?.0;
+                if native.clone().any(|s| scope(s) == Some(enclosing)) {
+                    break;
+                }
+                owner = enclosing.rsplit_once("::").map(|p| p.0);
             }
-        });
+        }
         // An explicit leading :: with no owner selects file scope even
         // when a field or method in the enclosing class has the same name.
         let owner = owner.filter(|o| !o.is_empty());

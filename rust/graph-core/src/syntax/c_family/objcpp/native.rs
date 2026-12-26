@@ -132,15 +132,97 @@ fn declared_type(n: Node, src: &[u8]) -> Option<&str> {
         .map(|c| text(c, src))
 }
 
-fn bindings(n: Node, end: usize, global: bool, src: &[u8], scope: &str, names: &mut Names<'_>) {
+impl Facts {
+    fn bind_namespace_value(
+        &mut self,
+        scope: &str,
+        name: String,
+        start: usize,
+        ty: Option<String>,
+    ) {
+        self.namespace_values
+            .entry(scope.to_owned())
+            .or_default()
+            .entry(name)
+            .or_insert(NamespaceValue { start, ty });
+    }
+
+    pub(crate) fn namespace_value(
+        &self,
+        scope: &str,
+        name: &str,
+        at: usize,
+    ) -> Option<&NamespaceValue> {
+        self.namespace_values
+            .get(scope)?
+            .get(name)
+            .filter(|value| value.start <= at)
+    }
+
+    fn enclosing_value(&self, mut scope: &str, name: &str, at: usize) -> Option<&NamespaceValue> {
+        loop {
+            if let Some(value) = self.namespace_value(scope, name, at) {
+                return Some(value);
+            }
+            scope = scope.rsplit_once("::")?.0;
+        }
+    }
+}
+
+// In a namespace the C++ grammar can parse `int (*cb)() = f;` as
+// nested calls. Only accept a primitive type, a single pointer or
+// reference to an identifier and an empty parameter list.
+fn namespace_callback(statement: Node) -> Option<(Node, usize)> {
+    if statement.has_error() {
+        return None;
+    }
+    let named = |n: Node| n.children().into_iter().filter(|c| c.ty() != b"comment");
+    let only_child = |n: Node| {
+        let mut children = named(n);
+        let child = children.next()?;
+        children.next().is_none().then_some(child)
+    };
+    let mut decl = only_child(statement)?;
+    if decl.ty() == b"assignment_expression" && decl.field(b"operator")?.ty() == b"=" {
+        decl = decl.field(b"left")?;
+    }
+    if decl.ty() != b"call_expression" || named(decl.field(b"arguments")?).next().is_some() {
+        return None;
+    }
+    let inner = decl.field(b"function")?;
+    if inner.ty() != b"call_expression" || inner.field(b"function")?.ty() != b"primitive_type" {
+        return None;
+    }
+    let pointer = only_child(inner.field(b"arguments")?)?;
+    if pointer.ty() != b"pointer_expression" {
+        return None;
+    }
+    let id = pointer.field(b"argument")?;
+    (id.ty() == b"identifier").then_some((id, decl.end()))
+}
+
+fn bindings(
+    n: Node,
+    end: usize,
+    global: bool,
+    src: &[u8],
+    scope: &str,
+    names: &mut Names<'_>,
+    facts: &mut Facts,
+) {
     for d in declarators(n) {
         // The inner declarator distinguishes a callback variable (which
         // shadows a free function) from a prototype for that function.
         if let Some((name, false)) = binding(d, src, false) {
             let name_end = d.field(b"declarator").unwrap_or(d).end();
+            let ty = declared_type(n, src).map(|ty| names.owner(scope, ty));
+            if global && !scope.is_empty() && n.ty() == b"declaration" {
+                facts.bind_namespace_value(scope, name, name_end, ty);
+                continue;
+            }
             names.values.push(Binding {
                 name,
-                ty: declared_type(n, src).map(|ty| names.owner(scope, ty)),
+                ty,
                 visible: name_end..end,
                 global,
             });
@@ -254,6 +336,8 @@ fn call(
                         names.owner(scope, field?)
                     } else if let Some((class, true)) = objc {
                         class?.to_owned()
+                    } else if let Some(value) = facts.enclosing_value(scope, name, n.start()) {
+                        value.ty.clone()?
                     } else {
                         let field = facts
                             .objc
@@ -399,9 +483,15 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                         }
                     }
                 }
-                bindings(n, end, global, src, &scope, &mut names);
+                bindings(n, end, global, src, &scope, &mut names, facts);
                 // Parameters inside a prototype are local to that declaration.
                 end = n.end();
+            }
+            b"expression_statement" if global && !scope.is_empty() => {
+                if let Some((id, start)) = namespace_callback(n) {
+                    facts.bind_namespace_value(&scope, text(id, src).into(), start, None);
+                    initializer = true;
+                }
             }
             b"field_declaration" => {
                 end = n.end();

@@ -18,10 +18,19 @@ pub(crate) struct Facts {
     // C++ symbol names omit the enclosing namespace. Keep the parsed owner
     // separate from the public names, including for out-of-line definitions.
     pub scopes: HashMap<usize, String>,
+    // Namespace blocks can reopen. Unlike class fields, these values
+    // become visible only at their point of declaration.
+    namespace_values: HashMap<String, HashMap<String, NamespaceValue>>,
     pub prototypes: HashMap<String, Option<Parameters>>,
     pub parameters: HashMap<usize, Parameters>,
     pub exported: HashSet<usize>,
     ivars: HashMap<String, HashMap<String, String>>,
+}
+
+#[derive(Debug)]
+pub(crate) struct NamespaceValue {
+    start: usize,
+    ty: Option<String>,
 }
 
 #[derive(Debug)]
