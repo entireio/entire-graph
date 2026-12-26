@@ -180,6 +180,32 @@ when they define functions. In a nonrecursive `let`, the right-hand side
 can still call an earlier definition. For example, the call in
 `let solo x = solo x` resolves to the preceding `let solo x = x`.
 
+## OCaml qualified calls
+
+The Rust engine binds a module-qualified call such as `Square.make 1` to
+the member of a module declared in the same file, at confidence 0.92 (0.8
+from top-level code such as `let () = ...`). The qualifier decides:
+`Circle.make` never reaches `Square.make`. Nested modules are followed one
+name at a time, as in `Outer.Inner.make`. The first name must be a module
+declared before the call as an item of the file or of a module that encloses
+the call, a functor's body included. Such a module hides another file of the
+same name. A module inside a functor argument, a first-class module, a
+constrained module expression or a signature declares nothing in scope.
+
+Some calls get no `CALLS` edge:
+
+- calls into an alias (`module S = Square`), a functor or a functor
+  application
+- calls through a module name that a later `open` or `include`, a local open,
+  a `let module`, a `(module M : S)` pattern or a functor parameter may have
+  rebound
+- calls to a member that a later `include` in its module may replace.
+
+A module that has no member of that name but holds a single `include` of a
+plain path is followed through it. `module Square = Square` declares nothing
+new. Without a module of that name in scope, and in a file with a syntax
+error, the qualifier names another file, as in `Geo.Square.make`.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including

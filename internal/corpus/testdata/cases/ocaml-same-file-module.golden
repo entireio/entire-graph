@@ -1,0 +1,57 @@
+stats files=2 parsed=2 symbols=19 relations=33 partial_failures=0 completeness=ok
+languages OCaml=semantic Python=semantic
+file "shapes.ml" OCaml
+file "shapes.py" Python
+symbol OCaml:shapes.ml:module:Square 1-4 "module Square = struct let make s = s let area s = s * s end"
+symbol OCaml:shapes.ml:method:Square.make 2-2 "let make s = s" qualified "Square.make" in OCaml:shapes.ml:module:Square
+symbol OCaml:shapes.ml:method:Square.area 3-3 "let area s = s * s" qualified "Square.area" in OCaml:shapes.ml:module:Square
+symbol OCaml:shapes.ml:module:Circle 6-8 "module Circle = struct let make r = r + 1 end"
+symbol OCaml:shapes.ml:method:Circle.make 7-7 "let make r = r + 1" qualified "Circle.make" in OCaml:shapes.ml:module:Circle
+symbol OCaml:shapes.ml:module:Outer 10-15 "module Outer = struct module Inner = struct let make x = x + 2 end let build () = Inner.make 3 end"
+symbol OCaml:shapes.ml:module:Inner 11-13 "module Inner = struct let make x = x + 2 end" in OCaml:shapes.ml:module:Outer
+symbol OCaml:shapes.ml:method:Inner.make 12-12 "let make x = x + 2" qualified "Inner.make" in OCaml:shapes.ml:module:Inner
+symbol OCaml:shapes.ml:method:Outer.build 14-14 "let build () = Inner.make 3" qualified "Outer.build" in OCaml:shapes.ml:module:Outer
+symbol OCaml:shapes.ml:module:S 17-17 "module S = Square"
+symbol OCaml:shapes.ml:function:run 19-19 "let run () = Square.make 1"
+symbol OCaml:shapes.ml:function:both 20-20 "let both () = Circle.make 2"
+symbol OCaml:shapes.ml:function:nested 21-21 "let nested () = Outer.Inner.make 4"
+symbol OCaml:shapes.ml:function:via_alias 22-22 "let via_alias () = S.make 5"
+symbol Python:shapes.py:class:Square 1-4 "class Square"
+symbol Python:shapes.py:method:Square.make 2-4 "def make(s)" qualified "Square.make" in Python:shapes.py:class:Square
+symbol Python:shapes.py:class:Circle 7-10 "class Circle"
+symbol Python:shapes.py:method:Circle.make 8-10 "def make(r)" qualified "Circle.make" in Python:shapes.py:class:Circle
+symbol Python:shapes.py:function:run 13-14 "def run()"
+CALLS OCaml:shapes.ml:function:both -> OCaml:shapes.ml:method:Circle.make exact 0.92 file/symbol
+CALLS OCaml:shapes.ml:function:nested -> OCaml:shapes.ml:method:Inner.make exact 0.92 file/symbol
+CALLS OCaml:shapes.ml:function:run -> OCaml:shapes.ml:method:Square.make exact 0.92 file/symbol
+CALLS OCaml:shapes.ml:method:Outer.build -> OCaml:shapes.ml:method:Inner.make exact 0.92 file/symbol
+CALLS Python:shapes.py:function:run -> Python:shapes.py:method:Square.make exact 0.82 file/symbol
+CALLS file:shapes.ml -> OCaml:shapes.ml:method:Square.area exact 0.8 file/symbol
+CONTAINS OCaml:shapes.ml:module:Circle -> OCaml:shapes.ml:method:Circle.make exact 1 file/symbol
+CONTAINS OCaml:shapes.ml:module:Inner -> OCaml:shapes.ml:method:Inner.make exact 1 file/symbol
+CONTAINS OCaml:shapes.ml:module:Outer -> OCaml:shapes.ml:method:Outer.build exact 1 file/symbol
+CONTAINS OCaml:shapes.ml:module:Outer -> OCaml:shapes.ml:module:Inner exact 1 file/symbol
+CONTAINS OCaml:shapes.ml:module:Square -> OCaml:shapes.ml:method:Square.area exact 1 file/symbol
+CONTAINS OCaml:shapes.ml:module:Square -> OCaml:shapes.ml:method:Square.make exact 1 file/symbol
+CONTAINS Python:shapes.py:class:Circle -> Python:shapes.py:method:Circle.make exact 1 file/symbol
+CONTAINS Python:shapes.py:class:Square -> Python:shapes.py:method:Square.make exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:function:both exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:function:nested exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:function:run exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:function:via_alias exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Circle.make exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Inner.make exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Outer.build exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Square.area exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:method:Square.make exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:module:Circle exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:module:Inner exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:module:Outer exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:module:S exact 1 file/symbol
+DEFINES file:shapes.ml -> OCaml:shapes.ml:module:Square exact 1 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:class:Circle exact 1 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:class:Square exact 1 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:function:run exact 1 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:method:Circle.make exact 1 file/symbol
+DEFINES file:shapes.py -> Python:shapes.py:method:Square.make exact 1 file/symbol
+records sha256 5932a7b7c4713a46612c259b6a5c9a03329f2ffbd755e1fa1f73c4862f2fe549

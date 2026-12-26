@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=8 relations=12 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=8 relations=13 partial_failures=0 completeness=ok
 languages OCaml=semantic
 file "a.ml" OCaml
 symbol OCaml:a.ml:function:even 1-2 "let rec even n = if n = 0 then true else odd (n - 1) and odd n = if n = 0 then false else even (n - 1)"
@@ -11,6 +11,7 @@ symbol OCaml:a.ml:function:use 15-15 "let use z = M.inner z"
 symbol OCaml:a.ml:function:use2 16-16 "let use2 z = even z"
 CALLS OCaml:a.ml:function:even2 -> OCaml:a.ml:function:even exact 0.92 file/symbol
 CALLS OCaml:a.ml:function:use2 -> OCaml:a.ml:function:even exact 0.92 file/symbol
+CALLS OCaml:a.ml:function:use -> OCaml:a.ml:method:M.inner exact 0.92 file/symbol
 CALLS OCaml:a.ml:method:M.inner -> OCaml:a.ml:function:even exact 0.92 file/symbol
 CONTAINS OCaml:a.ml:module:M -> OCaml:a.ml:method:M.inner exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:function:even exact 1 file/symbol
@@ -21,4 +22,4 @@ DEFINES file:a.ml -> OCaml:a.ml:method:M.inner exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:module:M exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:type:a exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:type:c exact 1 file/symbol
-records sha256 c19fb2ae49675bf8308072163999f05d1f27406af1e1a752e2e46ec25eb492ec
+records sha256 da076dd8e9bb5fd9d73f09d3918d0746bdb6f05a4ab3507f71bc5c9ae79b34b5

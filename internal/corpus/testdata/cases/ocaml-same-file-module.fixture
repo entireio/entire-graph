@@ -1,0 +1,42 @@
+fixture-archive v1
+file "shapes.ml" 394
+module Square = struct
+  let make s = s
+  let area s = s * s
+end
+
+module Circle = struct
+  let make r = r + 1
+end
+
+module Outer = struct
+  module Inner = struct
+    let make x = x + 2
+  end
+  let build () = Inner.make 3
+end
+
+module S = Square
+
+let run () = Square.make 1
+let both () = Circle.make 2
+let nested () = Outer.Inner.make 4
+let via_alias () = S.make 5
+let () = ignore (Square.area 6)
+
+file "shapes.py" 177
+class Square:
+    @staticmethod
+    def make(s):
+        return s
+
+
+class Circle:
+    @staticmethod
+    def make(r):
+        return r + 1
+
+
+def run():
+    return Square.make(1)
+
