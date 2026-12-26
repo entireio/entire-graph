@@ -74,6 +74,10 @@ TARGETS = {
         "cachePlatform": "Windows-x64",
         "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
+        # Twice the median Windows shard job; run_shard.py's watchdog stops a
+        # hung test (5m) or the whole shard (9m) before the job is cut.
+        "shardTimeout": 11,
+        "watchdog": ["--test-timeout 5m", "--shard-budget 9m"],
     },
     "linux": {
         "check": "test (ubuntu-latest)",
@@ -88,6 +92,8 @@ TARGETS = {
         "cachePlatform": "Linux-x64-ubuntu24",
         "components": ["prepare", "core", "shards", "other"],
         "otherName": "non-heavy packages and vet",
+        "shardTimeout": 35,
+        "watchdog": [],
     },
     "macos": {
         "check": "test (macos-latest)",
@@ -104,11 +110,14 @@ TARGETS = {
         # once the plan exists only the shards compete for hosted macOS runners.
         "components": ["prepare", "core", "shards", "other"],
         "otherName": "non-heavy packages and vet",
+        "shardTimeout": 35,
+        "watchdog": [],
     },
 }
-# Job timeouts, with the reasoning in the workflow comment: a hung shard or
-# non-heavy run is cut soon after the harness's own 30-minute package timeout.
-TIMEOUTS = {"prepare": 15, "shards": 35, "other": 35, "vet": 10, "aggregate": 10}
+# Job timeouts, with the reasoning in the workflow comment: a hung non-heavy
+# run, or a Linux or macOS shard, is cut soon after the harness's own 30-minute
+# package timeout. A shard's timeout is per target (`shardTimeout`).
+TIMEOUTS = {"prepare": 15, "other": 35, "vet": 10, "aggregate": 10}
 
 
 def checkout(**extra):
@@ -277,6 +286,7 @@ def launch(prefix, target, script, output, shard):
     ]
     if shard:
         lines.append("  --shard-index '${{ matrix.shard }}' `")
+        lines += [f"  {argument} `" for argument in target["watchdog"]]
     lines += ["  --expected-repository-sha '${{ github.sha }}'", "exit $LASTEXITCODE"]
     return "\n".join(lines) + "\n"
 
@@ -330,7 +340,7 @@ def shards_job(prefix, target):
         "name": f"{target['check']} / shard ${{{{ matrix.shard }}}}",
         "needs": [f"{prefix}-test-prepare", f"{prefix}-test-core"],
         "runs-on": target["runners"]["shards"],
-        "timeout-minutes": TIMEOUTS["shards"],
+        "timeout-minutes": target["shardTimeout"],
         "strategy": {
             "fail-fast": False,
             "max-parallel": target["shardCount"],
@@ -720,7 +730,10 @@ def per_target_mutations(prefix):
         prepare, "${{ steps.shard-matrix.outputs.value }}", "'[0]'"
     )
     yield "shards do not need the plan", replace_in_job(shards, f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n", "")
-    yield "shard job timeout raised", replace_in_job(shards, "    timeout-minutes: 35\n", "    timeout-minutes: 105\n")
+    yield "shard job timeout raised", replace_in_job(
+        shards, f"    timeout-minutes: {target['shardTimeout']}\n", "    timeout-minutes: 105\n"
+    )
+
     yield "verifier escapes with || true", replace_in_job(
         aggregate, verify_tail, verify_tail.rstrip("\n") + " || true\n"
     )
@@ -781,6 +794,15 @@ def workflow_mutations():
     mutations += [
         ("windows vet job continue-on-error", replace_in_job(
             "windows-test-vet", "    timeout-minutes: 10\n", "    timeout-minutes: 10\n    continue-on-error: true\n"
+        )),
+        ("windows shard per-test timeout dropped", replace_in_job(
+            "windows-test-shards", "            --test-timeout 5m `\n", ""
+        )),
+        ("windows shard per-test timeout raised", replace_in_job(
+            "windows-test-shards", "            --test-timeout 5m `\n", "            --test-timeout 30m `\n"
+        )),
+        ("windows shard budget dropped", replace_in_job(
+            "windows-test-shards", "            --shard-budget 9m `\n", ""
         )),
         ("windows shard exit code discarded", replace_in_job("windows-test-shards", "          exit $LASTEXITCODE\n", "          exit 0\n")),
         ("windows prepare exit code unchecked", replace_in_job(

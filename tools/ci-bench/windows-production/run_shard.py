@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 import targets
+import watchdog
 
 
 PLAN_SCHEMA = "entire-graph.windows-ci.shard-plan.v1"
@@ -268,6 +269,14 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--expected-repository-sha", required=True)
     parser.add_argument("--go-command", default="go")
     parser.add_argument("--target", default=targets.DEFAULT.name, choices=sorted(targets.TARGETS))
+    parser.add_argument(
+        "--test-timeout",
+        help="stop a launch whose test runs longer than this (<n>s or <n>m), naming it",
+    )
+    parser.add_argument(
+        "--shard-budget",
+        help="stop the shard once this long (<n>s or <n>m) has passed since it started",
+    )
     return parser.parse_args(argv)
 
 
@@ -276,7 +285,14 @@ def run(
     metadata: dict[str, Any],
     heartbeat_interval: float = HEARTBEAT_INTERVAL_SECONDS,
 ) -> int:
+    run_started = time.monotonic()
     target = targets.resolve(getattr(args, "target", targets.DEFAULT.name))
+    test_timeout_text = getattr(args, "test_timeout", None)
+    shard_budget_text = getattr(args, "shard_budget", None)
+    test_timeout = None if test_timeout_text is None else watchdog.parse_duration(test_timeout_text)
+    shard_budget = None if shard_budget_text is None else watchdog.parse_duration(shard_budget_text)
+    watched = test_timeout is not None or shard_budget is not None
+    deadline = None if shard_budget is None else run_started + shard_budget
     if sys.platform != target.host_platform:
         raise RuntimeError(f"run_shard.py must run on native {target.host_label}")
     repository = args.repository.resolve(strict=True)
@@ -351,6 +367,9 @@ def run(
             "goMaxProcs": go_max_procs,
         }
     )
+    if watched:
+        metadata["testTimeout"] = test_timeout_text
+        metadata["shardBudget"] = shard_budget_text
     combined_events = output / "shard-events.jsonl"
     combined_events.write_bytes(b"")
     final_exit = 0
@@ -435,35 +454,55 @@ def run(
             detail = f"package={json.dumps(package)} roots={len(roots)}"
             print(f"{prefix} start {detail}", file=sys.stderr, flush=True)
             started = time.monotonic()
-            with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
-                heartbeat_stop, heartbeat = start_heartbeat(
-                    prefix, detail, started, heartbeat_interval
+            if watched:
+                result = watchdog.run(
+                    [go, *command_arguments],
+                    cwd=package_directory,
+                    env=direct_environment,
+                    stdout_path=stdout_path,
+                    stderr_path=stderr_path,
+                    label=prefix,
+                    detail=detail,
+                    started=started,
+                    test_timeout=test_timeout,
+                    deadline=deadline,
+                    heartbeat_interval=heartbeat_interval,
                 )
-                failure = None
-                try:
-                    completed = subprocess.run(
-                        [go, *command_arguments],
-                        cwd=package_directory,
-                        env=direct_environment,
-                        stdout=stdout,
-                        stderr=stderr,
-                        check=False,
+                duration = time.monotonic() - started
+                completed = subprocess.CompletedProcess([go, *command_arguments], result.returncode)
+                heartbeat_stopped = True
+                if result.report is not None:
+                    write_json(output / f"{stem}.watchdog.json", result.report)
+            else:
+                with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
+                    heartbeat_stop, heartbeat = start_heartbeat(
+                        prefix, detail, started, heartbeat_interval
                     )
-                except BaseException as error:
-                    # Report only the class: the message can carry argv or paths.
-                    failure = type(error).__name__
-                    raise
-                finally:
-                    duration = time.monotonic() - started
-                    heartbeat_stopped = stop_heartbeat(heartbeat_stop, heartbeat)
-                    if failure is not None and heartbeat_stopped:
-                        # The heartbeat is joined, so this line is terminal.
-                        print(
-                            f"{prefix} end {detail} elapsed={duration:.3f}s "
-                            f"exit=exception:{failure}",
-                            file=sys.stderr,
-                            flush=True,
+                    failure = None
+                    try:
+                        completed = subprocess.run(
+                            [go, *command_arguments],
+                            cwd=package_directory,
+                            env=direct_environment,
+                            stdout=stdout,
+                            stderr=stderr,
+                            check=False,
                         )
+                    except BaseException as error:
+                        # Report only the class: the message can carry argv or paths.
+                        failure = type(error).__name__
+                        raise
+                    finally:
+                        duration = time.monotonic() - started
+                        heartbeat_stopped = stop_heartbeat(heartbeat_stop, heartbeat)
+                        if failure is not None and heartbeat_stopped:
+                            # The heartbeat is joined, so this line is terminal.
+                            print(
+                                f"{prefix} end {detail} elapsed={duration:.3f}s "
+                                f"exit=exception:{failure}",
+                                file=sys.stderr,
+                                flush=True,
+                            )
             if heartbeat_stopped:
                 print(
                     f"{prefix} end {detail} elapsed={duration:.3f}s exit={completed.returncode}",
@@ -493,6 +532,12 @@ def run(
                 )[0]
                 == str(go_tool_directory),
             }
+            if watched:
+                invocation["watchdog"] = {
+                    "fired": None if result.fired is None else result.fired.reason,
+                    "tests": [] if result.fired is None else result.fired.tests,
+                    "readerDetached": result.reader_detached,
+                }
             if target.posix:
                 invocation.update(argument_area)
                 invocation["executableBitRestored"] = executable_bit_restored
@@ -500,6 +545,15 @@ def run(
             write_json(output / "shard-metadata.json", metadata)
             if completed.returncode != 0 and final_exit == 0:
                 final_exit = completed.returncode
+            if watched and result.fired is not None and result.fired.reason == "shard-budget":
+                skipped = [item.get("importPath") for item in assignments[position + 1 :]]
+                metadata["skippedAfterShardBudget"] = skipped
+                print(
+                    f"shard {args.shard_index} shard budget spent; not launched: {json.dumps(skipped)}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                break
         return final_exit
     finally:
         require_tracked_worktree_clean(repository, environment, "tracked worktree postcondition")

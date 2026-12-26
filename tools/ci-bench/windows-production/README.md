@@ -169,10 +169,26 @@ of YAML the workflow is written in and refuses anything else with the line
 number. Where Ruby is installed, a test checks that it parses the workflow
 exactly as Ruby's YAML parser does.
 
-Job timeouts follow from the harness's 30-minute package timeout: a shard or
-the non-heavy job is cut at 35 minutes, so a hung test is normally reported by
-the test binary's own timeout and goroutine dump, and a hang cannot hold a
-required check much longer than that.
+Job timeouts follow from the harness's 30-minute package timeout: a Linux or
+macOS shard, or a non-heavy job, is cut at 35 minutes, so a hung test is
+normally reported by the test binary's own timeout and goroutine dump, and a
+hang cannot hold a required check much longer than that.
+
+Windows shards are cut at 11 minutes, twice their median job time. A job cut by
+its timeout keeps neither its log nor its evidence, and on Windows nothing
+outside a test binary can make it print its goroutines, so `run_shard.py`
+watches each launch itself (`watchdog.py`, enabled by `--test-timeout 5m
+--shard-budget 9m` in the workflow). It reads the test2json stream as it
+arrives and stops the launch when one test has run over the per-test timeout
+(time paused for `t.Parallel` does not count), when no test is running and the
+stream has been silent that long, or when the shard is nine minutes old. It
+then reports the overdue tests by name as a workflow error, dumps every
+running test with its last output lines and the launch's process tree (with
+workflow commands suspended), writes the same report to
+`<launch>.watchdog.json` in the shard evidence, kills the tree, and fails the
+shard. A spent shard budget also skips the shard's remaining launches. The
+heartbeat line names the longest-running test. Without those two options the
+runner launches exactly as before, which is how Linux and macOS shards run.
 
 ## Semantics
 

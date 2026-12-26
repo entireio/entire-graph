@@ -38,6 +38,7 @@ TEST_MODULES = [
     "test_verify_results",
     "test_verifier_guarantees",
     "test_runner_guarantees",
+    "test_watchdog",
 ]
 
 ROOT = 'if run_count != 1 or sum(terminals.values()) != 1 or terminals["fail"] != 0:'
@@ -94,6 +95,11 @@ MUTATIONS = [
  ("verify_results.py", "shard cmdline budget skipped", [('                or not 1 <= command_units <= plan["settings"]["commandLineLimit"]\n            ):\n                failures.append(f"shard {index}', '                or False\n            ):\n                failures.append(f"shard {index}')]),
  ("targets.py", "argument area evidence always valid", [('    if not target.posix:\n        return True\n    if not isinstance(record, dict):', '    return True\n    if not isinstance(record, dict):')]),
  ("targets.py", "argument area never enforced at launch", [('    if used > maximum:', '    if False:')]),
+ ("watchdog.py", "stopped launch may exit 0", [('        if fired is not None and returncode == 0:\n            returncode = WATCHDOG_EXIT', '        pass')]),
+ ("watchdog.py", "time paused for t.Parallel counted", [('            elif action == "pause" and state is not None and state.resumed_at is not None:', '            elif False:')]),
+ ("watchdog.py", "hung test's process tree left running", [('                kill_tree(tree, process)', '                process.kill()')]),
+ ("watchdog.py", "workflow commands not suspended in the dump", [('    lines = [f"::stop-commands::{token}"]', '    lines = []')]),
+ ("run_shard.py", "spent shard budget does not stop the shard", [('                break\n        return final_exit', '\n        return final_exit')]),
  ("run_shard.py", "binary hash mismatch not refused", [('if actual_binary_hash != expected_binary_hash:', 'if False:')]),
  ("run_shard.py", "command budget not enforced", [('if command_units > command_limit:', 'if False:')]),
  ("run_shard.py", "repo sha mismatch not refused", [('if repository_sha != args.expected_repository_sha or repository_sha != plan.get("repositorySha"):', 'if False:')]),

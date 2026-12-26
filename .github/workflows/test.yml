@@ -512,12 +512,18 @@ jobs:
   # passing run:
   #   - A shard launches its packages' test binaries one after another, each
   #     with the harness's 30-minute `-test.timeout`, the same package budget as
-  #     `go test -timeout 30m ./...`. A hung test is therefore reported by the
-  #     test binary itself, with its goroutine dump, after 30 minutes. The job
-  #     timeout of 35 leaves room for setup and the packages that ran first, so
-  #     the dump is normally what fails the shard, and a second hanging package
-  #     cannot add another 30 minutes. A whole shard takes two to four minutes
-  #     today, so 35 is about ten times the slowest one measured.
+  #     `go test -timeout 30m ./...`. On Linux and macOS a hung test is reported
+  #     by the test binary itself, with its goroutine dump, after 30 minutes; the
+  #     job timeout of 35 leaves room for setup and the packages that ran first.
+  #   - A Windows shard job takes about five and a half minutes (median of 384
+  #     passing jobs; the slowest took nine and a half), so it is cut at 11, twice
+  #     the median. Within that, run_shard.py watches every launch: a test that
+  #     runs over five minutes (the slowest passing test takes under four), a
+  #     launch silent outside any test for as long, or a shard still running nine
+  #     minutes after it started is stopped, and the shard fails with the test
+  #     names, their last output and the process tree in the log. A job cut by
+  #     its timeout keeps neither its log nor its evidence, so the watchdog has to
+  #     fire first.
   #   - The non-heavy job runs `go test` with the same 30-minute budget for
   #     packages that take under a minute, so it gets the same 35.
   #   - compile-and-plan and vet have no package budget; 15 and 10 minutes are
@@ -618,7 +624,7 @@ jobs:
     name: test (windows-latest) / shard ${{ matrix.shard }}
     needs: [windows-test-prepare, windows-test-core]
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 11
     strategy:
       fail-fast: false
       max-parallel: 16
@@ -659,6 +665,8 @@ jobs:
             --bundle $bundle `
             --output $output `
             --shard-index '${{ matrix.shard }}' `
+            --test-timeout 5m `
+            --shard-budget 9m `
             --expected-repository-sha '${{ github.sha }}'
           exit $LASTEXITCODE
       - name: Upload shard evidence
