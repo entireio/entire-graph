@@ -1312,6 +1312,7 @@ type sourceContext struct {
 	commit     string
 	tree       string
 	paths      []string
+	emptyFiles map[string]bool
 	read       contentReader
 	readPrefix prefixReader
 	oversize   oversizeReader
@@ -1546,9 +1547,8 @@ func registrationBindableKind(kind string) bool {
 //
 // The cost is confined to repositories that ship a registration table: with no
 // commands/<name>.json the map is empty and this returns immediately. Where
-// there is one, every file is read and tokenized once more, and only the files
-// that MENTION a handler name -- the identifier has to appear for the file to
-// define it -- are parsed a second time.
+// there is one, files not known to be empty are read and tokenized once more.
+// Only files that mention a handler name are parsed a second time.
 func registrationCandidateCounts(
 	ctx context.Context,
 	sc sourceContext,
@@ -1563,6 +1563,11 @@ func registrationCandidateCounts(
 	}
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
 		func(workerCtx context.Context, index int, path string) providerFileResult {
+			// An empty input cannot mention a handler. Its normal pass still
+			// owns any file record or diagnostic.
+			if sc.emptyFiles[path] {
+				return providerFileResult{index: index, path: path}
+			}
 			content, readable := sc.read(path)
 			if !readable || !mentionsRegistrationHandlerInFile(path, content, aliasesByHandler) {
 				return providerFileResult{index: index, path: path}
@@ -2523,6 +2528,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		commit:      commit,
 		tree:        tree,
 		paths:       paths,
+		emptyFiles:  opened.emptyFiles,
 		read:        opened.read,
 		readPrefix:  opened.readPrefix,
 		oversize:    opened.oversize,
@@ -14410,6 +14416,7 @@ type sourceOptions struct {
 // listing-level warnings.
 type openedSource struct {
 	paths      []string
+	emptyFiles map[string]bool // only paths the listing proved empty
 	read       contentReader
 	readPrefix prefixReader
 	oversize   oversizeReader
@@ -14445,6 +14452,7 @@ type openedSource struct {
 // sourceOptions.maxFiles, with a W_FILE_LIMIT warning when that truncates.
 func openSource(ctx context.Context, repo, committedRevision string, options sourceOptions) (openedSource, error) {
 	maxReadBytes := int64(options.maxReadBytes)
+	emptyFiles := make(map[string]bool)
 	if committedRevision != "" {
 		var ignores ignoreMatcher
 		var err error
@@ -14461,7 +14469,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// Regular files only. A tracked symlink is a blob whose content is its
 		// target path, so listing one as source hands that path to a parser as
 		// if it were code; the worktree branch below already refuses them.
-		paths, links, err := gitutil.ListTreeFiles(ctx, repo, committedRevision)
+		paths, links, err := gitutil.ListTreeFiles(ctx, repo, committedRevision, emptyFiles)
 		if err != nil {
 			return openedSource{}, err
 		}
@@ -14616,10 +14624,21 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		}
 		aliases, skipped := resolveTreeLinks(links, paths, ignores, vendored, read, skipped)
 		prime := func(paths []string) error {
-			unsafeTreePaths := make([]string, 0, len(paths))
+			var unsafeTreePaths []string
 			for _, path := range paths {
+				if batch.IsPathSafe(path) {
+					continue
+				}
+				// Priming asks Git for the size of every line-unsafe blob.
+				// Its listing already settled that for empty inputs. Keep
+				// recognised sources in the batch for the normal read path.
+				if emptyFiles[path] {
+					if _, known := fallback.route.forPath(path); !known {
+						continue
+					}
+				}
 				treePath := treePathPrefix + path
-				if !batch.IsPathSafe(path) && gitutil.IsCanonicalGitTreePath(treePath) {
+				if gitutil.IsCanonicalGitTreePath(treePath) {
 					unsafeTreePaths = append(unsafeTreePaths, treePath)
 				}
 			}
@@ -14627,6 +14646,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		}
 		return openedSource{
 			paths:       paths,
+			emptyFiles:  emptyFiles,
 			read:        read,
 			readPrefix:  readPrefix,
 			oversize:    oversize,
@@ -14651,7 +14671,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 	if options.trackRepoIgnored {
 		worktreeLedger = &repoIgnoreLedger{listingLimit: resolveMaxSourceFiles(options.maxFiles)}
 	}
-	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, &ignores, len(options.includeFiles) > 0, worktreeLedger)
+	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, &ignores, len(options.includeFiles) > 0, worktreeLedger, emptyFiles)
 	if err != nil {
 		return openedSource{}, err
 	}
@@ -14709,6 +14729,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// repo-controlled exclusion goes unreported, which is the silence this
 		// report exists to close.
 		confined := openManuallyConfinedWorktreeSource(repo, paths, ignores, warnings, maxReadBytes)
+		confined.emptyFiles = emptyFiles
 		confined.repoIgnored = worktreeLedger.report()
 		return refuseWorktreeMountReads(confined, mounts), nil
 	}
@@ -14780,6 +14801,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 	}
 	return refuseWorktreeMountReads(openedSource{
 		paths:      paths,
+		emptyFiles: emptyFiles,
 		read:       read,
 		readPrefix: readPrefix,
 		oversize:   registry.lookup,
@@ -20652,6 +20674,10 @@ var errGitWorktreeFallbackUnsafe = errors.New("filesystem worktree fallback cann
 type gitWorktreePreflightBudget struct {
 	worktreeWalkBudget
 	traversalSteps int
+	// The filesystem fallback can reuse sizes inspected during this
+	// bounded traversal, including when a skipped mount requires the
+	// stricter reader that can only stat a file after opening it.
+	emptyFiles map[string]bool
 }
 
 func (b *gitWorktreePreflightBudget) admitTraversalStep(ctx context.Context) bool {
@@ -20678,6 +20704,10 @@ func (b *gitWorktreePreflightBudget) admitTraversalStep(ctx context.Context) boo
 // traversal cannot vouch for what it would find there. The filesystem fallback
 // may still run, but only by pruning every returned mount point unread.
 func gitWorktreeSafeBeforeListing(ctx context.Context, repo string) ([]string, error) {
+	return preflightWorktree(ctx, repo, nil)
+}
+
+func preflightWorktree(ctx context.Context, repo string, empty map[string]bool) ([]string, error) {
 	repoAbs, err := filepath.Abs(repo)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w: resolve selected root: %v", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe, err)
@@ -20692,7 +20722,7 @@ func gitWorktreeSafeBeforeListing(ctx context.Context, repo string) ([]string, e
 	}
 	defer root.Close()
 
-	var budget gitWorktreePreflightBudget
+	budget := gitWorktreePreflightBudget{emptyFiles: empty}
 	if !budget.admitDirectory("") {
 		return nil, fmt.Errorf("%w: %w: selected root exceeds the directory ceiling", errGitWorktreePreflight, errGitWorktreeFallbackUnsafe)
 	}
@@ -20707,7 +20737,11 @@ func gitWorktreeSafeBeforeListing(ctx context.Context, repo string) ([]string, e
 // directory first, and the caller's walker must preserve its ordinary skip
 // behavior for those local paths.
 func EnsureWorktreeSafeForFilesystemTraversal(ctx context.Context, repo string) ([]string, error) {
-	mounts, err := gitWorktreeSafeBeforeListing(ctx, repo)
+	return worktreeWalkPreflight(ctx, repo, nil)
+}
+
+func worktreeWalkPreflight(ctx context.Context, repo string, empty map[string]bool) ([]string, error) {
+	mounts, err := preflightWorktree(ctx, repo, empty)
 	if errors.Is(err, errGitWorktreeFallbackUnsafe) {
 		return nil, err
 	}
@@ -20848,6 +20882,9 @@ func gitWorktreeSafeBeforeListingFromDirectories(
 					}
 					continue
 				}
+				if budget.emptyFiles != nil && info.Mode().IsRegular() && info.Size() == 0 {
+					budget.emptyFiles[child] = true
+				}
 				if !info.IsDir() {
 					continue
 				}
@@ -20919,9 +20956,10 @@ func walkWorktreeFilesAfterGitFailure(
 	dirTracked func(string) bool,
 	ledger *repoIgnoreLedger,
 	hasGitIndex bool,
+	empty map[string]bool,
 	cause error,
 ) ([]string, []ProviderWarning, []string, error) {
-	paths, warnings, mounts, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, hasGitIndex)
+	paths, warnings, mounts, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, hasGitIndex, empty)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -21015,7 +21053,7 @@ func repositoryHasGitMetadata(repo string) bool {
 type worktreeFilesLister func(context.Context, string) ([]string, error)
 
 func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := worktreeSourceListing(ctx, repo, &ignores, hasIncludeFiles, ledger)
+	paths, warnings, _, err := worktreeSourceListing(ctx, repo, &ignores, hasIncludeFiles, ledger, nil)
 	return paths, warnings, err
 }
 
@@ -21023,8 +21061,8 @@ func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher
 // skipped, repo-relative with forward slashes. A source that reads the working
 // tree must refuse every path at or below one of them, because the listing's
 // guarantee that nothing beneath a mount point is read depends on it.
-func worktreeSourceListing(ctx context.Context, repo string, ignores *ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
-	return worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, gitutil.ListWorktreeFiles)
+func worktreeSourceListing(ctx context.Context, repo string, ignores *ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger, empty map[string]bool) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
+	return worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, empty, gitutil.ListWorktreeFiles)
 }
 
 func worktreeSourceFilesWithLister(
@@ -21035,7 +21073,7 @@ func worktreeSourceFilesWithLister(
 	ledger *repoIgnoreLedger,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, &ignores, hasIncludeFiles, ledger, listWorktreeFiles)
+	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, &ignores, hasIncludeFiles, ledger, nil, listWorktreeFiles)
 	return paths, warnings, err
 }
 
@@ -21045,6 +21083,7 @@ func worktreeSourceListingWithLister(
 	effective *ignoreMatcher,
 	hasIncludeFiles bool,
 	ledger *repoIgnoreLedger,
+	empty map[string]bool,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, []string, error) {
 	ignores := *effective
@@ -21054,7 +21093,7 @@ func worktreeSourceListingWithLister(
 		// directory as potentially tracked so unsafe metadata cannot cause source
 		// omissions, and the warning reports the Git-only policy that is unavailable.
 		dirTracked := func(string) bool { return true }
-		return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, false, err)
+		return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, false, empty, err)
 	}
 	trackedDirs, trackedErr := trackedDirSet(ctx, repo)
 	if trackedErr != nil {
@@ -21063,10 +21102,10 @@ func worktreeSourceListingWithLister(
 		}
 		if repositoryHasGitMetadata(repo) {
 			dirTracked := func(string) bool { return true }
-			return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, false, trackedErr)
+			return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, false, empty, trackedErr)
 		}
 		dirTracked := func(string) bool { return false }
-		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false)
+		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false, empty)
 	}
 	dirTracked := func(rel string) bool {
 		_, ok := trackedDirs[rel]
@@ -21079,7 +21118,7 @@ func worktreeSourceListingWithLister(
 		if errors.Is(err, errGitWorktreeFallbackUnsafe) {
 			return nil, nil, nil, err
 		}
-		return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, true, err)
+		return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, true, empty, err)
 	}
 	listed, err := listWorktreeFiles(ctx, repo)
 	if err != nil {
@@ -21091,9 +21130,9 @@ func worktreeSourceListingWithLister(
 			return nil, nil, nil, fmt.Errorf("list Git worktree paths: %w", err)
 		}
 		if repositoryHasGitMetadata(repo) {
-			return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, true, err)
+			return walkWorktreeFilesAfterGitFailure(ctx, repo, ignores, dirTracked, ledger, true, empty, err)
 		}
-		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false)
+		return walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false, empty)
 	}
 	// Git listed the tree, so it has already applied the checkout's own
 	// .git/info/exclude to the only content that list governs — untracked files.
@@ -21215,6 +21254,9 @@ func worktreeSourceListingWithLister(
 			// whatever it looks like on this filesystem.
 		case info.Mode()&fs.ModeSymlink == 0 && info.Mode().IsRegular():
 			kinds[index] = listedPathRegular
+			if empty != nil && info.Size() == 0 {
+				empty[filepath.ToSlash(entry)] = true
+			}
 		}
 	}
 	gitDirs := newGitDirExcluder(ctx, repo)
@@ -21459,7 +21501,7 @@ func listingOrderKey(entry fs.DirEntry) string {
 // narrower test, and not every ignored path, is what this mode can disclose
 // honestly.
 func walkWorktreeFiles(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false)
+	paths, warnings, _, err := walkWorktreeFilesWithGitScope(ctx, repo, ignores, dirTracked, ledger, false, nil)
 	return paths, warnings, err
 }
 
@@ -21469,13 +21511,13 @@ func walkWorktreeFiles(ctx context.Context, repo string, ignores ignoreMatcher, 
 //
 // It also returns the mount points the walk pruned, for the source reader that
 // must refuse them too.
-func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger, hasGitIndex bool) ([]string, []ProviderWarning, []string, error) {
+func walkWorktreeFilesWithGitScope(ctx context.Context, repo string, ignores ignoreMatcher, dirTracked func(string) bool, ledger *repoIgnoreLedger, hasGitIndex bool, empty map[string]bool) ([]string, []ProviderWarning, []string, error) {
 	// Every filesystem fallback enters through here, including paths selected
 	// before Git's index listing succeeds. Require the same complete held-root
 	// safety proof so an earlier Git failure cannot bypass mount detection.
 	// The mount points that proof skipped are handed to the walk, which prunes
 	// them unread; the walk itself does not detect mounts.
-	mounts, err := EnsureWorktreeSafeForFilesystemTraversal(ctx, repo)
+	mounts, err := worktreeWalkPreflight(ctx, repo, empty)
 	if err != nil {
 		return nil, nil, nil, err
 	}
