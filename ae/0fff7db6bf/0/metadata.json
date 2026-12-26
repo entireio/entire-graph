@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ae0fff7db6bf",
+  "session_id": "432ae4a1-4954-45b0-9841-66140e3144b6",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T05:36:31.787183Z",
+  "branch": "graph/3637-rust-same-expression-receiver",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3637-rust-same-expression-receiver.md",
+    "docs/language-support.md",
+    "internal/corpus/corpus_test.go",
+    "internal/corpus/testdata/calls.txt",
+    "internal/corpus/testdata/cases/rust-same-expression-receiver.fixture",
+    "internal/corpus/testdata/cases/rust-same-expression-receiver.golden",
+    "internal/corpus/testdata/corpus/case-0280.golden",
+    "internal/corpus/testdata/corpus/case-0281.golden",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/rust_receivers.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "1021079f38c5",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 209,
+    "cache_creation_tokens": 199845,
+    "cache_read_tokens": 14061460,
+    "output_tokens": 64027,
+    "api_call_count": 104
+  },
+  "session_token_usage": {
+    "input_tokens": 209,
+    "cache_creation_tokens": 199845,
+    "cache_read_tokens": 14061460,
+    "output_tokens": 64027,
+    "api_call_count": 104
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

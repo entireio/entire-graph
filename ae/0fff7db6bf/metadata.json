@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ae0fff7db6bf",
+  "strategy": "manual-commit",
+  "branch": "graph/3637-rust-same-expression-receiver",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3637-rust-same-expression-receiver.md",
+    "docs/language-support.md",
+    "internal/corpus/corpus_test.go",
+    "internal/corpus/testdata/calls.txt",
+    "internal/corpus/testdata/cases/rust-same-expression-receiver.fixture",
+    "internal/corpus/testdata/cases/rust-same-expression-receiver.golden",
+    "internal/corpus/testdata/corpus/case-0280.golden",
+    "internal/corpus/testdata/corpus/case-0281.golden",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/rust_receivers.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ae/0fff7db6bf/0/metadata.json",
+      "transcript": "/ae/0fff7db6bf/0/full.jsonl",
+      "compact_transcript": "/ae/0fff7db6bf/0/transcript.jsonl",
+      "content_hash": "/ae/0fff7db6bf/0/content_hash.txt",
+      "prompt": "/ae/0fff7db6bf/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 209,
+    "cache_creation_tokens": 199845,
+    "cache_read_tokens": 14061460,
+    "output_tokens": 64027,
+    "api_call_count": 104
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "16e5414e84112af78589ee0bebe6d5ab84030a41"
+  ]
+}
