@@ -257,7 +257,7 @@ pub(crate) fn resolve_masked_with_sites(
     let mut vue = vue::Vue::new(inv, &modules);
     vue.script_members(inv, emit);
     let mut vue_scripts = std::mem::take(&mut vue.scripts);
-    let go = inv.full.then(|| {
+    let go = inv.files.iter().any(|f| f.language == "Go").then(|| {
         let mut go = full_go::Index::new(inv);
         go.index_dispatch(inv, masks, emit, site_sink);
         go
@@ -410,13 +410,26 @@ pub(crate) fn resolve_masked_with_sites(
         );
     }
 
+    // Files whose module facts could not be parsed, reported in path order.
+    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    // Each JavaScript or TypeScript file's module facts, among them where
+    // it declares global names, parsed once for the hierarchy and calls.
+    let js_scripts = std::cell::RefCell::new(HashMap::new());
     let mut extra = inv.full.then(|| {
-        full_calls::Index::new(inv, &vue, &modules, &mut failures, |path| {
-            prepared
-                .get(path)
-                .map(|p| &p.0)
-                .or_else(|| deferred.get(path).map(|p| &p.0))
-        })
+        full_calls::Index::new(
+            inv,
+            &vue,
+            &modules,
+            &mut failures,
+            &scope_failures,
+            &js_scripts,
+            |path| {
+                prepared
+                    .get(path)
+                    .map(|p| &p.0)
+                    .or_else(|| deferred.get(path).map(|p| &p.0))
+            },
+        )
     });
     let apex = apex::Index::new(inv);
     let powershell = powershell::Index::new(inv);
@@ -464,10 +477,6 @@ pub(crate) fn resolve_masked_with_sites(
         .filter(|s| s.kind == "function" || is_type(s) || inv.full && s.kind == "macro")
         .collect();
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
-    // Where each JavaScript or TypeScript file declares global names.
-    let js_scripts = std::cell::RefCell::new(HashMap::new());
-    // Files whose module facts could not be parsed, reported in path order.
-    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
     // Each Rust file's chained calls and return types, parsed once per
@@ -630,6 +639,8 @@ pub(crate) fn resolve_masked_with_sites(
             .as_ref()
             .filter(|_| matches!(f.language.as_str(), "C" | "C++"));
         let go = go.as_ref().filter(|_| f.language == "Go");
+        let mut literals = go.map_or_else(Default::default, |go| go.composites(f, sites, inv.full));
+        let go = go.filter(|_| inv.full);
         if let Some(index) = go {
             index.values(f, &source, emit, sites);
         }
@@ -691,6 +702,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             objc: Default::default(),
+            alias_gate: Default::default(),
             rust_facts: &rust_facts,
             rust_macros: &rust_macros,
             dart_locals: Default::default(),
@@ -727,6 +739,7 @@ pub(crate) fn resolve_masked_with_sites(
         let downstream = &mut *emit;
         let emit = &mut |mut relation| {
             renders.merge(&mut relation);
+            literals.merge(&mut relation);
             downstream(relation)
         };
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
@@ -767,9 +780,9 @@ pub(crate) fn resolve_masked_with_sites(
             {
                 continue;
             }
-            // Preserve package initializer calls and registration evidence
-            // on the file, including multi-name Go declarations.
-            if f.language == "Go" && from.kind == "variable" {
+            // Keep initializer calls on the file for Go registrations and
+            // Python's module-scoped import bindings.
+            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable" {
                 continue;
             }
             let range = if (js(&f.language)
@@ -1148,6 +1161,7 @@ pub(crate) fn resolve_masked_with_sites(
             signature::extensions(f, &global, emit);
         }
         renders.flush(downstream);
+        literals.flush(downstream);
         if let Some((sites, sink)) = positions.zip(sink) {
             if module {
                 // Both script masks preserve original byte offsets. The paired
@@ -1244,6 +1258,7 @@ struct Calls<'a> {
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    alias_gate: js_calls::AliasGate,
     // Rust chained calls and return types per file, parsed on first use.
     rust_facts: &'a std::cell::RefCell<
         HashMap<String, Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>>>,
@@ -1488,9 +1503,14 @@ impl Calls<'_> {
                 // The local binding shadows the import; no external fallback.
                 continue;
             }
+            let bound = self.bindings.get(name);
+            let member = bound.and_then(|b| b.member.as_deref());
             let local_name = name;
-            let member = self.bindings.get(name).and_then(|b| b.member.as_deref());
             let name = member.unwrap_or(name);
+            if let Some((to, c, reason, _, resolution)) = self.alias_edge(from, name, bound) {
+                add(to, c, reason, resolution);
+                continue;
+            }
             let bound_targets = targets
                 .into_iter()
                 .flatten()

@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=7 relations=15 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=8 relations=16 partial_failures=0 completeness=ok
 languages Python=semantic TypeScript=semantic
 file "a.py" Python
 file "b.py" Python
@@ -8,6 +8,7 @@ external external:import:a.Foo import "a.Foo"
 external external:import:a.used import "a.used"
 symbol Python:a.py:class:Foo 1-2 "class Foo"
 symbol Python:a.py:function:used 4-5 "def used()"
+symbol Python:b.py:variable:HANDLERS 2-2 "HANDLERS"
 symbol Python:b.py:function:call_it 4-5 "def call_it()"
 symbol TypeScript:c.ts:class:Widget 1-1 "class Widget"
 symbol TypeScript:c.ts:function:mk 2-2 "function mk(): number"
@@ -20,6 +21,7 @@ DATA_FLOWS TypeScript:c.ts:function:mk -> TypeScript:d.ts:function:z import_reso
 DEFINES file:a.py -> Python:a.py:class:Foo exact 1 file/symbol
 DEFINES file:a.py -> Python:a.py:function:used exact 1 file/symbol
 DEFINES file:b.py -> Python:b.py:function:call_it exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:variable:HANDLERS exact 1 file/symbol
 DEFINES file:c.ts -> TypeScript:c.ts:class:Widget exact 1 file/symbol
 DEFINES file:c.ts -> TypeScript:c.ts:function:mk exact 1 file/symbol
 DEFINES file:d.ts -> TypeScript:d.ts:function:z exact 1 file/symbol
@@ -28,4 +30,4 @@ IMPORTS file:b.py -> external:import:a.Foo name_only 0.8 external/external
 IMPORTS file:b.py -> external:import:a.used name_only 0.8 external/external
 IMPORTS file:b.py -> file:a.py import_resolved 0.88 module/file
 IMPORTS file:d.ts -> file:c.ts import_resolved 0.95 module/file
-records sha256 ccabe6ff9dc20a390262c9e8058c817aaa364240d00d4a9f3aa5d47181505184
+records sha256 3fa09512db823a67085e652f98e634abd6c2d59cf954b9ea70dd9795619a9eed

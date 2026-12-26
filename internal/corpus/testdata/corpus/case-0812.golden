@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=9 relations=22 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=9 relations=24 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "app/app.go" Go
 file "go.mod" Go Module
@@ -18,6 +18,8 @@ CALLS Go:app/app.go:function:UseChain -> Go:pkg/base.go:method:Base.Ping type_in
 CALLS Go:app/app.go:function:UseErr -> Go:pkg/base.go:function:NewBaseErr import_resolved 0.84 module/symbol
 CALLS Go:app/app.go:function:UseVar -> Go:pkg/base.go:function:NewBase import_resolved 0.84 module/symbol
 CALLS Go:app/app.go:function:UseVar -> Go:pkg/base.go:method:Base.Ping type_inferred 0.77 module/symbol
+CONSTRUCTS Go:pkg/base.go:function:NewBaseErr -> Go:pkg/base.go:type:Base exact 0.92 file/symbol
+CONSTRUCTS Go:pkg/base.go:function:NewBase -> Go:pkg/base.go:type:Base exact 0.92 file/symbol
 CONTAINS Go:pkg/base.go:type:Base -> Go:pkg/base.go:method:Base.Ping exact 1 file/symbol
 DEFINES file:app/app.go -> Go:app/app.go:function:Control exact 1 file/symbol
 DEFINES file:app/app.go -> Go:app/app.go:function:UseChain exact 1 file/symbol
@@ -34,4 +36,4 @@ RETURNS_TYPE Go:pkg/base.go:function:NewBase -> Go:pkg/base.go:type:Base exact 0
 USES_TYPE Go:pkg/base.go:function:NewBaseErr -> Go:pkg/base.go:type:Base exact 0.85 file/symbol
 USES_TYPE Go:pkg/base.go:function:NewBase -> Go:pkg/base.go:type:Base exact 0.85 file/symbol
 USES_TYPE Go:pkg/base.go:method:Base.Ping -> Go:pkg/base.go:type:Base exact 0.85 file/symbol
-records sha256 289db2aba4ce45a8d71d40bea084349d82fe69cee632881471005d3a495222a8
+records sha256 5913bdba2797007b0a18925843c9954a2d4274ddf1adc3d5c713fb5db60ae93f

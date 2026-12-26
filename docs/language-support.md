@@ -146,6 +146,21 @@ config governing a source references it.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 
+A top-level `const` whose initialiser is a single identifier, as in
+`export const run = baseRun` or `const Store = BaseStore; export { Store }`,
+is an alias of what that identifier names: a call, a `new` expression or a
+class's `extends` clause that names the alias, in the same file or through
+an import, leads to the aliased function or class. The alias is a value, so
+an interface's `extends`, an `implements` clause and a type annotation keep
+naming the type of that name. Chains of such aliases are
+followed for at most eight steps; a longer chain, a cycle or an alias the
+importing file cannot see (one its module does not export under the
+imported name, exports only as a type, one reached through a type-only
+import or re-export, or one a nested binding of the same name hides at the
+call, `new` expression or `extends` clause) leads nowhere. A `const` initialised by a
+call, a member access, a type assertion or any other expression is a value
+of its own, not an alias.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
@@ -166,6 +181,26 @@ variable annotation before a generic initializer, and a Python annotation
 before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
+
+## Go composite literals
+
+In the fast and full profiles, the Rust engine links a named composite
+literal to its type with `CONSTRUCTS`. For example, `&Batch[Item]{First: Item{}}`
+constructs both `Batch` and `Item`. The enclosing function, method or type
+declaration owns the edge. A package initializer or an alias declaration
+without its own symbol uses the file as its owner.
+An alias to a named type resolves to that type in the alias's declaration scope.
+
+Repeated literals from the same owner to the same type share one edge.
+When a conversion already produces that `CONSTRUCTS` edge, it retains its
+evidence alongside the literal sites. A qualified conversion reported as
+`CALLS` keeps its separate edge. In full, `composite_literal` evidence records
+the line and spelling of the written name, up to eight items per edge.
+
+The type must resolve to one visible declaration in lexical scope, the
+package or an imported package. A type parameter hides a package type with
+the same name. An empty `[]Item{}` constructs no `Item`, and an elided
+element such as `{}` in `[]Item{{}}` has no written name to resolve.
 
 ## OCaml local bindings
 
