@@ -260,6 +260,8 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query --repo . --query x | grep -H foo", nil},
 		{"entire graph query --repo . --query x | grep -c foo", nil},
 		{"entire graph query x ;;", nil},
+		{"cd 0</dev/null\nentire graph query --repo . x", nil},
+		{"entire graph query --query x 0</dev/null", nil},
 		{"entire graph query x; { }", nil},
 		{"entire graph query x; if true; then fi", nil},
 		{"entire graph query x; while true; do done", nil},

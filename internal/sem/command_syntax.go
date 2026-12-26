@@ -288,10 +288,44 @@ func leadingRedirect(c *sitter.Node) bool {
 // here-document redirect, and no escape the text classifiers may read
 // differently: an ANSI-C string or an unquoted backslash.
 func plainWords(statement *sitter.Node, src []byte) bool {
+	if misreadDescriptor(statement) {
+		return false
+	}
+	return plainParts(statement, src)
+}
+
+// misreadDescriptor reports a number that touches the redirect after it,
+// as in 0</dev/null: the parser reads it as an argument, while the shell
+// reads it as the descriptor of that redirect.
+func misreadDescriptor(statement *sitter.Node) bool {
+	redirects := map[uint32]bool{}
+	var numbers []uint32
+	var walk func(*sitter.Node)
+	walk = func(n *sitter.Node) {
+		switch {
+		case strings.HasSuffix(n.Type(), "redirect"):
+			redirects[n.StartByte()] = true
+		case n.Type() == "number":
+			numbers = append(numbers, n.EndByte())
+		}
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			walk(n.NamedChild(i))
+		}
+	}
+	walk(statement)
+	for _, end := range numbers {
+		if redirects[end] {
+			return true
+		}
+	}
+	return false
+}
+
+func plainParts(statement *sitter.Node, src []byte) bool {
 	for i := 0; i < int(statement.NamedChildCount()); i++ {
 		child := statement.NamedChild(i)
 		if statement.Type() == "redirected_statement" && child.Type() == "command" && child.StartByte() == statement.StartByte() {
-			if !plainWords(child, src) {
+			if !plainParts(child, src) {
 				return false
 			}
 		} else if !plainWord(child, src) {
