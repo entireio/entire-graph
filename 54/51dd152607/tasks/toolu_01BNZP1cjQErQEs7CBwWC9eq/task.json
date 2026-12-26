@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01BNZP1cjQErQEs7CBwWC9eq",
+  "agent_id": "abe0890d71776011c",
+  "subagent_type": "general-purpose",
+  "task_description": "Cold check of fix diff",
+  "token_usage": {
+    "input_tokens": 25,
+    "cache_creation_tokens": 76282,
+    "cache_read_tokens": 713709,
+    "output_tokens": 17702,
+    "api_call_count": 13
+  },
+  "started_at": "2026-12-25T21:37:03.042258-08:00",
+  "completed_at": "2026-12-25T21:40:03.609301-08:00"
+}

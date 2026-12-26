@@ -1,0 +1,83 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "5451dd152607",
+  "strategy": "manual-commit",
+  "branch": "codex/3408-codex-stats",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/merge-base-compare.yml",
+    "NOTICES",
+    "changelog.d/changed/3664-compress.md",
+    "changelog.d/changed/573-quick-xml.md",
+    "changelog.d/changed/576-entire-cli.md",
+    "changelog.d/fixed/3632-property-receivers.md",
+    "go.mod",
+    "go.sum",
+    "internal/corpus/testdata/corpus/case-0344.gap",
+    "internal/corpus/testdata/corpus/case-0344.golden",
+    "internal/corpus/testdata/corpus/case-1156.golden",
+    "internal/corpus/testdata/corpus/case-1159.golden",
+    "internal/corpus/testdata/corpus/case-1161.gap",
+    "internal/corpus/testdata/corpus/case-1161.golden",
+    "internal/corpus/testdata/corpus/case-1163.gap",
+    "internal/corpus/testdata/corpus/case-1163.golden",
+    "rust/graph-core/Cargo.lock",
+    "rust/graph-core/Cargo.toml",
+    "rust/graph-core/src/dotnet/markup.rs",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs",
+    "rust/graph-core/src/edges/full_calls/variables.rs",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/manifests.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/js_scopes/properties.rs",
+    "tools/mergebasecompare/README.md",
+    "tools/mergebasecompare/ci-inputs.sh",
+    "tools/mergebasecompare/ci_inputs_test.go",
+    "tools/mergebasecompare/intended-removals.txt"
+  ],
+  "sessions": [
+    {
+      "metadata": "/54/51dd152607/0/metadata.json",
+      "transcript": "/54/51dd152607/0/full.jsonl",
+      "compact_transcript": "/54/51dd152607/0/transcript.jsonl",
+      "content_hash": "/54/51dd152607/0/content_hash.txt",
+      "prompt": "/54/51dd152607/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 32,
+    "cache_creation_tokens": 14748,
+    "cache_read_tokens": 2173854,
+    "output_tokens": 8951,
+    "api_call_count": 16,
+    "subagent_tokens": {
+      "input_tokens": 25,
+      "cache_creation_tokens": 76282,
+      "cache_read_tokens": 713709,
+      "output_tokens": 17702,
+      "api_call_count": 13
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 6,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 6,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "6fbde21092d87fd478a28d985b640ac16f4fe58f"
+  ]
+}
