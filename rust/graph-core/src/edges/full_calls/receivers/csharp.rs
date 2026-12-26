@@ -152,6 +152,8 @@ pub(in crate::edges) struct CsharpFacts {
     // verbatim.
     global_usings: bool,
     global_verbatim: bool,
+    // Whether a C# file cannot be parsed, so its namespaces are unknown.
+    unread: bool,
     // The namespaces declared with a verbatim segment, with their parents.
     verbatim_namespaces: HashSet<String>,
     // The files whose type paths may lack their namespace: one that cannot
@@ -418,12 +420,15 @@ impl<'a> Calls<'a> {
 
     // Whether some file declares the namespace `path`; one declared with a
     // verbatim segment trips the verbatim guard.
+    // A file that cannot be parsed may declare it: a namespace not found
+    // then makes the lookup uncertain too.
     fn csharp_namespace(&self, path: &str) -> bool {
         let facts = self.csharp_facts();
-        if facts.verbatim_namespaces.contains(path) {
+        let found = facts.namespaces.contains(path);
+        if facts.verbatim_namespaces.contains(path) || !found && facts.unread {
             self.csharp_verbatim.set(true);
         }
-        facts.namespaces.contains(path)
+        found
     }
 
     // The facts of every C# file's tree, read on the first lookup from the
@@ -440,6 +445,7 @@ impl<'a> Calls<'a> {
         };
         for &path in &trees.paths {
             let Some(scopes) = self.lexical(path) else {
+                facts.unread = true;
                 facts.global_usings = true;
                 facts.uncertain_files.insert(path.to_owned());
                 continue;
@@ -2801,5 +2807,33 @@ mod tests {
                 "{file}"
             );
         }
+
+        // A namespace an unread file declares may answer a lookup before
+        // an outer level does: in N.M, `Outer` may be the namespace N.M.Outer
+        // of U.cs, not the type N.Outer.
+        let unread = format!(
+            "namespace N.M.Outer {{ public class Inner {{ public static void Ping() {{}} }} }}\n{padding}"
+        );
+        let sources = [
+            ("U.cs", unread.as_str()),
+            (
+                "F.cs",
+                "namespace N { public class Outer { public class Inner { \
+                 public static void Ping() {} } } }",
+            ),
+            (
+                "C.cs",
+                "namespace N.M { class C { void K() { Outer.Inner.Ping(); } } }",
+            ),
+        ];
+        parse_counter::starve(&["U.cs"]);
+        let (edges, failed) = resolved(&sources);
+        parse_counter::starve(&[]);
+        let edges: Vec<_> = edges.into_iter().map(|(f, t, _)| (f, t)).collect();
+        assert!(targets(&edges, "C.K").is_empty(), "{edges:?}");
+        assert_eq!(failed.len(), 1, "{failed:?}");
+        // Read whole, U.cs's namespace answers: N.M.Outer.Inner.Ping.
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "C.K"), ["U.cs:Inner.Ping"], "{edges:?}");
     }
 }
