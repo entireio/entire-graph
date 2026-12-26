@@ -137,11 +137,9 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		words := shellArgWords(stage)
 		word := shellCommandWord(cmd.Command)
 		if writingShellStage(word, cmd.Command, cmd.StdoutRedirected, cmd.Heredoc) {
-			// A heredoc is data, but cat can still print it alongside a
-			// subsequent lookup. It must not turn into a located path.
-			if !cmd.StdoutRedirected {
-				b.ambiguous = true
-			}
+			// A write is not a located path. Its target may still be the
+			// agent's own output, such as /dev/stdout, so it is not priced.
+			b.ambiguous = true
 			return false
 		}
 		switch cmd.Name {
