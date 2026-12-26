@@ -1540,7 +1540,9 @@ mod tests {
             let inv = fixture(path, source);
             assert_eq!(inv.files[0].language, language, "{path}");
             assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
-            assert_eq!(inv.files[0].symbols[0].kind, "document", "{path}");
+            // MATLAB is parsed; GLSL and Forth are inventoried.
+            let kind = if language == "MATLAB" { "function" } else { "document" };
+            assert_eq!(inv.files[0].symbols[0].kind, kind, "{path}");
         }
         // Controls keep the extension's parsed language.
         let inv = fixture(
