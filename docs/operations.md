@@ -482,17 +482,17 @@ That includes:
 - a nested shell started with options other than `-c` or `-lc`, or whose
   script the outer shell expands;
 - in a JavaScript wrapper, any top-level statement other than a comment, an
-  expression or a `const`, `let` or `var` declaration that gives each new
-  plain name a literal (a string, number, boolean, `null`, a template without
-  substitutions, or an array or object of such values), such as a function or
-  class declaration, a computed initialiser, a pattern, a repeated name or a
-  name the wrapper calls through such as `tools` or `text`, a `throw`, a
-  `return` or a branch; and a call that ends after code in a top-level
-  expression other than a direct call of `exec_command`, `text`, `notify` or
-  `Promise.all` of one array, under `await` or parentheses at most, with
-  literals, such calls or their `.output` as arguments and a literal `cmd`
-  for each command, such as an assignment, another call or a computed option
-  of the call itself.
+  expression or a `const`, `let` or `var` declaration of new plain names,
+  such as a function or class declaration, a pattern, a repeated name, a
+  declaration without a value or of a name the wrapper calls through such as
+  `tools` or `text`, a `throw`, a `return` or a branch; and a call that ends
+  after a top-level initialiser other than a literal (a string, number,
+  boolean, `null`, a template without substitutions, or an array or object of
+  such values), or after code in a top-level expression other than a direct
+  call of `exec_command`, `text`, `notify` or `Promise.all` of one array,
+  under `await` or parentheses at most, with literals, such calls or their
+  `.output` as arguments and a literal `cmd` for each command, such as an
+  assignment, another call or a computed option of the call itself.
 
 So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
 count no call, while `cd sub && entire graph query` and

@@ -653,18 +653,24 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 					stopFrom, ambiguous = min(stopFrom, at), true
 				}
 			case "lexical_declaration", "variable_declaration":
-				// An initialiser other than a literal may run code, a pattern
-				// may throw, a repeated name is a syntax error and a wrapper
-				// name, such as tools or text, replaces what the calls use.
 				for i := 0; i < int(n.NamedChildCount()); i++ {
 					decl := n.NamedChild(i)
 					name, value := decl.ChildByFieldName("name"), decl.ChildByFieldName("value")
-					if name == nil || name.Type() != "identifier" || value == nil || !literalValue(value) ||
-						declared[name.Content(src)] || wrapperNames[name.Content(src)] {
+					plain := name != nil && name.Type() == "identifier" && !declared[name.Content(src)] && !wrapperNames[name.Content(src)]
+					switch {
+					case !plain || value == nil:
+						// A pattern may bind a name the calls use, which reaches
+						// the calls before it too, and a repeated or reserved
+						// name or a const without a value is a syntax error.
 						stops, ambiguous = true, true
-						continue
+					case !literalValue(value):
+						// An initialiser that runs code may stop the calls
+						// after it.
+						stopFrom, ambiguous = min(stopFrom, decl.StartByte()), true
 					}
-					declared[name.Content(src)] = true
+					if plain {
+						declared[name.Content(src)] = true
+					}
 				}
 			default:
 				stops, ambiguous = true, true

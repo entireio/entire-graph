@@ -64,7 +64,17 @@ func TestWrappedShellScriptsLaterExpression(t *testing.T) {
 			t.Errorf("%q: scripts %+v ambiguous=%v", stop, got, ambiguous)
 		}
 	}
-	got, _ := WrappedShellScripts(t.Context(), "await Promise.all([tools.exec_command({cmd:'rg x'}), tools.exec_command({cmd:'rg y'})]); text('done')")
+	// A computed initialiser stops the calls after it; a wrapper name, bound
+	// before its declaration runs, reaches the calls before it too.
+	got, _ := WrappedShellScripts(t.Context(), "text((await tools.exec_command({cmd:'rg x'})).output); const r = await tools.exec_command({cmd:'rg y'}); text(r.output)")
+	if !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x"}, {Script: "rg y", Unattributed: true}}) {
+		t.Errorf("computed initialiser: %+v", got)
+	}
+	got, _ = WrappedShellScripts(t.Context(), "await tools.exec_command({cmd:'rg x'}); let tools = 1")
+	if !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Unattributed: true}}) {
+		t.Errorf("later wrapper name: %+v", got)
+	}
+	got, _ = WrappedShellScripts(t.Context(), "await Promise.all([tools.exec_command({cmd:'rg x'}), tools.exec_command({cmd:'rg y'})]); text('done')")
 	if !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x"}, {Script: "rg y"}}) {
 		t.Errorf("wrapper calls only: %+v", got)
 	}
