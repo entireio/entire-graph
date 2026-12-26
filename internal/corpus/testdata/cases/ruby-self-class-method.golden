@@ -1,0 +1,77 @@
+stats files=4 parsed=4 symbols=22 relations=47 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "base.rb" Ruby
+file "client.rb" Ruby
+file "more.rb" Ruby
+file "other.rb" Ruby
+external external:type:Timeouts type "Timeouts"
+symbol Ruby:base.rb:class:Base 1-5 "class Base"
+symbol Ruby:base.rb:method:Base.timeout 2-4 "def self.timeout" qualified "Base.timeout" in Ruby:base.rb:class:Base
+symbol Ruby:client.rb:class:Client 1-41 "class Client < Base"
+symbol Ruby:client.rb:method:Client.limit 2-4 "def self.limit" qualified "Client.limit" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.bare 6-8 "def self.bare" qualified "Client.bare" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.again 10-12 "def self.again" qualified "Client.again" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch 14-16 "def fetch" qualified "Client.fetch" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch_parens 18-20 "def fetch_parens" qualified "Client.fetch_parens" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch_inherited 22-24 "def fetch_inherited" qualified "Client.fetch_inherited" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch_reopened 26-28 "def fetch_reopened" qualified "Client.fetch_reopened" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.fetch_missing 30-32 "def fetch_missing" qualified "Client.fetch_missing" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.hidden 34-36 "def hidden" qualified "Client.hidden" in Ruby:client.rb:class:Client
+symbol Ruby:client.rb:method:Client.outside 38-40 "def outside" qualified "Client.outside" in Ruby:client.rb:class:Client
+symbol Ruby:more.rb:class:Client 1-5 "class Client"
+symbol Ruby:more.rb:method:Client.cap 2-4 "def self.cap" qualified "Client.cap" in Ruby:more.rb:class:Client
+symbol Ruby:other.rb:class:Other 1-9 "class Other"
+symbol Ruby:other.rb:method:Other.limit 2-4 "def limit" qualified "Other.limit" in Ruby:other.rb:class:Other
+symbol Ruby:other.rb:method:Other.run 6-8 "def run" qualified "Other.run" in Ruby:other.rb:class:Other
+symbol Ruby:other.rb:class:Extended 11-17 "class Extended < Base"
+symbol Ruby:other.rb:method:Extended.run 14-16 "def run" qualified "Extended.run" in Ruby:other.rb:class:Extended
+symbol Ruby:other.rb:class:Loose 19-23 "class Loose < External"
+symbol Ruby:other.rb:method:Loose.run 20-22 "def run" qualified "Loose.run" in Ruby:other.rb:class:Loose
+CALLS Ruby:client.rb:method:Client.again -> Ruby:client.rb:method:Client.limit type_inferred 0.9 file/symbol
+CALLS Ruby:client.rb:method:Client.bare -> Ruby:client.rb:method:Client.limit type_inferred 0.85 file/symbol
+CALLS Ruby:client.rb:method:Client.fetch_inherited -> Ruby:base.rb:method:Base.timeout type_inferred 0.83 module/symbol
+CALLS Ruby:client.rb:method:Client.fetch_parens -> Ruby:client.rb:method:Client.limit type_inferred 0.88 file/symbol
+CALLS Ruby:client.rb:method:Client.fetch_reopened -> Ruby:more.rb:method:Client.cap type_inferred 0.88 module/symbol
+CALLS Ruby:client.rb:method:Client.fetch -> Ruby:client.rb:method:Client.limit type_inferred 0.88 file/symbol
+CALLS Ruby:client.rb:method:Client.hidden -> Ruby:client.rb:method:Client.limit type_inferred 0.88 file/symbol
+CALLS Ruby:client.rb:method:Client.outside -> Ruby:client.rb:method:Client.limit exact 0.82 file/symbol
+CONTAINS Ruby:base.rb:class:Base -> Ruby:base.rb:method:Base.timeout exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.again exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.bare exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_inherited exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_missing exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_parens exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_reopened exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.hidden exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.limit exact 1 file/symbol
+CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.outside exact 1 file/symbol
+CONTAINS Ruby:more.rb:class:Client -> Ruby:more.rb:method:Client.cap exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Extended -> Ruby:other.rb:method:Extended.run exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Loose -> Ruby:other.rb:method:Loose.run exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Other -> Ruby:other.rb:method:Other.limit exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Other -> Ruby:other.rb:method:Other.run exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:class:Base exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:method:Base.timeout exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:class:Client exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.again exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.bare exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_inherited exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_missing exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_parens exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_reopened exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.hidden exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.limit exact 1 file/symbol
+DEFINES file:client.rb -> Ruby:client.rb:method:Client.outside exact 1 file/symbol
+DEFINES file:more.rb -> Ruby:more.rb:class:Client exact 1 file/symbol
+DEFINES file:more.rb -> Ruby:more.rb:method:Client.cap exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:class:Extended exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:class:Loose exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:class:Other exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Extended.run exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Loose.run exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Other.limit exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Other.run exact 1 file/symbol
+INHERITS Ruby:other.rb:class:Extended -> external:type:Timeouts name_only 0.8 external/external
+records sha256 37600da33803369a77d496084b2a68f22570643d62af3497268c586a8be9d245

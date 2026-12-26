@@ -1,0 +1,83 @@
+fixture-archive v1
+file "base.rb" 47
+class Base
+  def self.timeout
+    30
+  end
+end
+
+file "client.rb" 451
+class Client < Base
+  def self.limit
+    10
+  end
+
+  def self.bare
+    limit
+  end
+
+  def self.again
+    self.limit
+  end
+
+  def fetch
+    self.class.limit
+  end
+
+  def fetch_parens
+    self.class.limit()
+  end
+
+  def fetch_inherited
+    self.class.timeout
+  end
+
+  def fetch_reopened
+    self.class.cap
+  end
+
+  def fetch_missing
+    self.class.unknown
+  end
+
+  private def hidden
+    self.class.limit
+  end
+
+  def outside
+    Client.limit
+  end
+end
+
+file "more.rb" 44
+class Client
+  def self.cap
+    5
+  end
+end
+
+file "other.rb" 230
+class Other
+  def limit
+    1
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+class Extended < Base
+  extend Timeouts
+
+  def run
+    self.class.timeout
+  end
+end
+
+class Loose < External
+  def run
+    self.class.timeout
+  end
+end
+
