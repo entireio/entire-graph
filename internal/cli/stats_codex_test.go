@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -78,6 +79,25 @@ func TestStatsCodexReverseCompletion(t *testing.T) {
 	}
 }
 
+func TestStatsCodexSameReportForEitherEngineWithoutCompanion(t *testing.T) {
+	dir := t.TempDir()
+	writeTranscript(t, dir, "engine.jsonl", codexHeader("s", "/repo"),
+		codexExec("a", "entire graph query --query A; rg x ."), codexOutput("a", "a.go:1\nmatch"),
+		codexExec("b", "entire graph impact --symbol B"), codexOutput("b", "Process exited with code 0\nOutput:\nb.go:2"),
+		codexExec("c", "cat b.go"), codexOutput("c", "body"),
+		`{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":40,"cached_input_tokens":10,"output_tokens":5}}}}`)
+	// Stats is a host report: it must not need the companion under either engine.
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing"))
+	args := []string{"--sessions-dir", dir, "--since", "all", "--format", "json", "--no-cache"}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	withGo := runStatsJSON(t, args...)
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	withRust := runStatsJSON(t, args...)
+	if withGo.GraphCalls != 2 || withGo.ExplorationCalls != 2 || withGo.SessionTokens.Total != 45 || !reflect.DeepEqual(withGo, withRust) {
+		t.Fatalf("engine changed stats:\ngo   %+v\nrust %+v", withGo, withRust)
+	}
+}
+
 func TestStatsCodexBatchAndWait(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -103,12 +123,19 @@ func TestStatsCodexCommands(t *testing.T) {
 	}{
 		{"entire graph query --query 'a; rg x' | head; cat x 2>/dev/null\nrg foo | tail", []string{"entire graph query --query 'a; rg x'", "cat x 2>/dev/null", "rg foo"}},
 		{"false && entire graph impact; true || rg foo; for i in a b; do cat x; done; if test x; then rg x; fi", nil},
-		{"cat <<'END' >out\nentire graph def x; rg foo\nEND\nsed -i 's/foo/bar/' x; echo 'rg x'; cat y > z; rg x > log", nil},
+		{"cat <<'END' >out\nentire graph def x; rg foo\nEND\nsed -i 's/foo/bar/' x; echo 'rg x'; cat y > z; rg x > log", []string{"rg x > log"}},
 		{"bash -lc 'entire graph def x; grep x y'; x=$(entire graph neighbors)", []string{"entire graph def x", "grep x y", "entire graph neighbors"}},
 		{"set -e; rg x; entire graph query", []string{"rg x"}},
 		{"set -o errexit; true; entire graph query; cat file", []string{"entire graph query"}},
 		{"set -e; set +e; rg x; entire graph query", []string{"rg x", "entire graph query"}},
 		{"echo x | grep foo; go test ./... | tail -40", nil},
+		{"cat <<'END'\nif n > 0 { x -> y }\nEND\nentire graph query", []string{"entire graph query"}},
+		{"entire graph query > q.json; cat q.json", []string{"entire graph query > q.json", "cat q.json"}},
+		{"set -euo pipefail; rg -q x | head -1; entire graph query", []string{"rg -q x"}},
+		{"set -e; rg -q x 2>/dev/null; entire graph query", []string{"rg -q x 2>/dev/null"}},
+		{"cd sub 2>/dev/null; entire graph query --repo .", []string{"cd sub; entire graph query --repo ."}},
+		{"(cd sub; entire graph query --repo .)", []string{"pushd; entire graph query --repo ."}},
+		{"! rg -n TODO x.go; entire graph query", []string{"rg -n TODO x.go", "entire graph query"}},
 	}
 	for _, tt := range cases {
 		var batch codexBatch
@@ -420,6 +447,44 @@ func TestStatsCodexDroppedLookupLeavesOutputUnattributed(t *testing.T) {
 	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
 	if r.ExplorationCalls != 2 || r.GraphCalls != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 2 || r.UnattributedReturnedBytes != 16 || r.UnconfirmedBatches != 0 {
 		t.Fatalf("dropped lookup: %+v", r)
+	}
+}
+
+func TestStatsCodexRedirectedOutputIsUnattributed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTranscript(t, dir, "redirect.jsonl", codexHeader("s", "/repo"),
+		codexExec("a", "cat <<'END'\nif n > 0 { x -> y }\nEND\nentire graph query --query foo"), codexOutput("a", "if n > 0 { x -> y }\nx.go:3"),
+		codexExec("b", "entire graph query --query foo > q.json; cat q.json"), codexOutput("b", "x.go:1"))
+	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
+	if r.GraphCalls != 2 || r.ExplorationCalls != 1 || r.GraphReturnedBytes != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 3 || r.UnattributedReturnedBytes != 32 {
+		t.Fatalf("redirected output: %+v", r)
+	}
+}
+
+func TestStatsCodexWrappedWorkdir(t *testing.T) {
+	t.Parallel()
+	repo, dir := t.TempDir(), t.TempDir()
+	sub := filepath.Join(repo, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "x.go"), []byte(strings.Repeat("x", 100)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "x.go"), []byte(strings.Repeat("x", 300)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	input, err := json.Marshal(fmt.Sprintf("text((await tools.exec_command({cmd:'entire graph query --repo .', workdir:%q})).output)", sub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTranscript(t, dir, "workdir.jsonl", codexHeader("s", repo),
+		fmt.Sprintf(`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"w","input":%s}}`, input),
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"w","output":{"type":"text","text":"x.go:1"}}}`)
+	r := runStatsJSON(t, "--repo", repo, "--sessions-dir", dir, "--since", "all", "--format", "json")
+	if r.GraphCalls != 1 || r.GraphReturnedBytes != 6 || r.GrossCoveredBytes != 94 {
+		t.Fatalf("wrapped workdir: %+v", r)
 	}
 }
 

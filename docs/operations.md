@@ -439,14 +439,23 @@ It counts separate unconditional commands in a batch and examines the leading
 stage of each pipeline. Writes, uncalled function bodies, loops, conditional
 branches and dynamically constructed commands can be absent from the counts.
 The scanner stops at simple top-level exits and an explicit `false` under
-`set -e`. It cannot predict arbitrary exit statuses or JavaScript data flow.
+`set -e`. After `set -e`, any later top-level command or pipeline other than
+`set`, `true`, `:`, `false`, `exit` or `return` might fail and end the script,
+so the lookups and reads after it are unconfirmed, as in a conditional batch:
+`set -euo pipefail; cd repo; entire graph query` counts no call. It cannot
+predict arbitrary exit statuses or JavaScript data flow. Redirects are read
+from the parsed command, so a here-document body is data. A command whose
+standard output goes to a file is counted, but the delivered output is
+unattributed because none of it is that command's result.
 A batch occupies one follow-up slot. The window starts after the final
 delivery, excluding already-issued calls, waits and polls. When a Codex item
 has only a completion record, its first observable call is at completion.
 
-A literal `cd sub; entire graph query --repo .` prices files under `sub`.
-A dynamic directory such as `cd "$TARGET"` leaves the root unknown, so the
-result contributes no gross covered bytes. For a conditional batch like
+A literal `cd sub; entire graph query --repo .` prices files under `sub`, as
+does a literal `workdir` on a wrapped `exec_command`. A dynamic directory such
+as `cd "$TARGET"`, or a `cd` inside a list, group, subshell or pipeline, leaves
+the root of later lookups unknown, so their results contribute no gross covered
+bytes. For a conditional batch like
 `cd sub && entire graph query`, stats cannot tell whether the shell reached
 the lookup. When no lookup or exploration command is confirmed, it records
 an `unconfirmed_batches` entry and adds the output to

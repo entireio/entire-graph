@@ -45,16 +45,27 @@ func walkCommandSyntax(ctx context.Context, root *sitter.Node, source []byte, vi
 // ShellStage is one leading pipeline stage. Outer masks command substitutions
 // which the walk visits separately, so the consumer can classify each once.
 type ShellStage struct {
-	Source      string
-	Outer       string
-	TopLevel    bool
+	Source string
+	Outer  string
+	// Command is the command without its redirects or heredoc bodies.
+	Command string
+	// TopLevel is a statement of the script itself, redirected or not.
+	TopLevel bool
+	// PipelineHead leads a pipeline that is itself a statement of the script.
+	PipelineHead bool
+	// StdoutRedirected sends standard output to a file rather than to the
+	// agent, through this command's own redirect or an enclosing one.
+	StdoutRedirected bool
+	// Heredoc feeds the command a here-document.
+	Heredoc     bool
 	Conditional bool // right side of a short-circuit list, execution unconfirmed
 }
 
 // WalkShellStages visits pipeline heads and flags conditional branches.
-// A redirect can exclude a whole pipeline. Returning false from visit
-// skips nested substitutions. The result flags ambiguous output sources.
-func WalkShellStages(ctx context.Context, script string, skipRedirect func(string) bool, visit func(ShellStage) bool) (ambiguous bool) {
+// Redirects are read from the syntax tree, so a heredoc body is data even
+// when it contains a ">". Returning false from visit skips nested
+// substitutions. The result flags ambiguous output sources.
+func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) bool) (ambiguous bool) {
 	commandSyntax(ctx, script, bash.GetLanguage(), func(n *sitter.Node, src []byte) bool {
 		parent := n.Parent()
 		if parent != nil && n.PrevNamedSibling() != nil {
@@ -70,8 +81,8 @@ func WalkShellStages(ctx context.Context, script string, skipRedirect func(strin
 		case "list", "if_statement", "case_statement", "for_statement", "while_statement", "c_style_for_statement":
 			ambiguous = true
 			return n.Type() == "list"
-		case "redirected_statement":
-			return !skipRedirect(n.Content(src))
+		case "redirected_statement", "negated_command":
+			return true
 		case "command_substitution":
 			// These bytes go to the outer shell, not directly to the agent.
 			ambiguous = true
@@ -85,18 +96,73 @@ func WalkShellStages(ctx context.Context, script string, skipRedirect func(strin
 			if n.HasError() {
 				return false
 			}
+			stage := ShellStage{Command: n.Content(src)}
+			statement := n
 			if parent != nil && parent.Type() == "redirected_statement" {
-				n = parent
+				statement = parent
+				stage.Heredoc = hasChildType(parent, "heredoc_redirect")
 			}
-			return visit(ShellStage{
-				Source:   n.Content(src),
-				Outer:    maskCommandSubstitutions(ctx, n, src),
-				TopLevel: parent != nil && parent.Type() == "program",
-			})
+			stage.Source, stage.Outer = statement.Content(src), maskCommandSubstitutions(ctx, statement, src)
+			stage.StdoutRedirected = stdoutRedirected(statement, src)
+			if up := statement.Parent(); up != nil {
+				stage.TopLevel = up.Type() == "program"
+				if up.Type() == "pipeline" {
+					if outer := up.Parent(); outer != nil && outer.Type() == "redirected_statement" {
+						up = outer
+					}
+					stage.PipelineHead = up.Parent() != nil && up.Parent().Type() == "program"
+				}
+			}
+			return visit(stage)
 		}
 		return false
 	})
 	return ambiguous
+}
+
+func hasChildType(n *sitter.Node, kind string) bool {
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if n.NamedChild(i).Type() == kind {
+			return true
+		}
+	}
+	return false
+}
+
+// stdoutRedirected reports whether standard output of the statement goes to
+// a file: through its own file redirect or one on an enclosing statement.
+// "2>" and descriptor duplication (">&2") leave standard output alone.
+func stdoutRedirected(n *sitter.Node, src []byte) bool {
+	for ; n != nil; n = n.Parent() {
+		if n.Type() != "redirected_statement" {
+			continue
+		}
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			redirect := n.NamedChild(i)
+			if redirect.Type() != "file_redirect" {
+				continue
+			}
+			descriptor, operator := "", ""
+			for j := 0; j < int(redirect.ChildCount()); j++ {
+				child := redirect.Child(j)
+				switch {
+				case child.Type() == "file_descriptor":
+					descriptor = child.Content(src)
+				case !child.IsNamed() && operator == "":
+					operator = child.Type()
+				}
+			}
+			switch operator {
+			case "&>", "&>>":
+				return true
+			case ">", ">>", ">|":
+				if descriptor == "" || strings.TrimLeft(descriptor, "0") == "1" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Use syntax ranges rather than replacing matching strings, which could
@@ -121,9 +187,15 @@ func maskCommandSubstitutions(ctx context.Context, n *sitter.Node, src []byte) s
 	return out.String()
 }
 
+// WrappedScript is one literal exec_command input of a JavaScript wrapper.
+// Workdir is its literal working directory, empty when none is given.
+type WrappedScript struct {
+	Script, Workdir string
+}
+
 // WrappedShellScripts extracts literal exec_command inputs from JavaScript
 // wrappers and flags outputs that cannot be attributed to one command.
-func WrappedShellScripts(ctx context.Context, script string) (scripts []string, ambiguous bool) {
+func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedScript, ambiguous bool) {
 	outputs := 0
 	commandSyntax(ctx, script, javascript.GetLanguage(), func(n *sitter.Node, src []byte) bool {
 		switch n.Type() {
@@ -149,7 +221,7 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []string, 
 				}
 			case "Promise.all", "Promise.allSettled":
 			case "tools.exec_command", "functions.exec_command", "exec_command":
-				if cmd := wrappedCommand(args, src); cmd != "" {
+				if cmd, ok := wrappedCommand(args, src); ok {
 					scripts = append(scripts, cmd)
 				} else {
 					ambiguous = true
@@ -199,16 +271,19 @@ func directShellOutput(args *sitter.Node, src []byte) bool {
 	return false
 }
 
-// A spread, computed key or duplicate cmd could replace a literal.
-func wrappedCommand(args *sitter.Node, src []byte) string {
+// A spread, computed key or duplicate cmd or workdir could replace a
+// literal. A working directory that is not literal cannot be priced.
+func wrappedCommand(args *sitter.Node, src []byte) (WrappedScript, bool) {
+	var none WrappedScript
 	if args.NamedChildCount() == 0 {
-		return ""
+		return none, false
 	}
 	obj := args.NamedChild(0)
 	if obj.Type() != "object" {
-		return ""
+		return none, false
 	}
-	var cmd string
+	var wrapped WrappedScript
+	seenWorkdir := false
 	for i := 0; i < int(obj.NamedChildCount()); i++ {
 		pair := obj.NamedChild(i)
 		if pair.Type() == "comment" {
@@ -216,19 +291,29 @@ func wrappedCommand(args *sitter.Node, src []byte) string {
 		}
 		key, value := pair.ChildByFieldName("key"), pair.ChildByFieldName("value")
 		if key == nil || value == nil || key.Type() == "computed_property_name" {
-			return ""
+			return none, false
 		}
-		if strings.Trim(key.Content(src), "'\"") == "cmd" {
-			if cmd != "" {
-				return ""
+		switch strings.Trim(key.Content(src), "'\"") {
+		case "cmd":
+			if wrapped.Script != "" {
+				return none, false
 			}
-			cmd = literalCommand(value, src)
-			if cmd == "" {
-				return ""
+			wrapped.Script = literalCommand(value, src)
+			if wrapped.Script == "" {
+				return none, false
+			}
+		case "workdir":
+			if seenWorkdir {
+				return none, false
+			}
+			seenWorkdir = true
+			wrapped.Workdir = literalCommand(value, src)
+			if wrapped.Workdir == "" {
+				return none, false
 			}
 		}
 	}
-	return cmd
+	return wrapped, wrapped.Script != ""
 }
 
 func literalCommand(node *sitter.Node, src []byte) string {

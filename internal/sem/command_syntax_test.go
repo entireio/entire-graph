@@ -10,7 +10,7 @@ func TestWrappedShellScripts(t *testing.T) {
 	t.Parallel()
 	js := `function later(){tools.exec_command({cmd:'rg hidden'})}; const results=await Promise.all([tools.exec_command({cmd:"rg x"}),tools.exec_command({cmd:'cat foo'})]); if (x) await tools.exec_command({cmd:'cat bad'}); const s="tools.exec_command({cmd:'rg bad'})";`
 	got, ambiguous := WrappedShellScripts(t.Context(), js)
-	if !ambiguous || !reflect.DeepEqual(got, []string{"rg x", "cat foo"}) {
+	if !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x"}, {Script: "cat foo"}}) {
 		t.Errorf("scripts: %q", got)
 	}
 }
@@ -18,18 +18,54 @@ func TestWrappedShellScripts(t *testing.T) {
 func TestWalkShellStages(t *testing.T) {
 	t.Parallel()
 	var stages []ShellStage
-	ambiguous := WalkShellStages(t.Context(), "cd sub && rg x; cat $(entire graph query) | head", func(string) bool { return false }, func(stage ShellStage) bool {
+	ambiguous := WalkShellStages(t.Context(), "cd sub && rg x; cat $(entire graph query) | head", func(stage ShellStage) bool {
 		stages = append(stages, stage)
 		return true
 	})
 	want := []ShellStage{
-		{Source: "cd sub", Outer: "cd sub"},
+		{Source: "cd sub", Outer: "cd sub", Command: "cd sub"},
 		{Source: "rg x", Conditional: true},
-		{Source: "cat $(entire graph query)", Outer: "cat _"},
-		{Source: "entire graph query", Outer: "entire graph query"},
+		{Source: "cat $(entire graph query)", Outer: "cat _", Command: "cat $(entire graph query)", PipelineHead: true},
+		{Source: "entire graph query", Outer: "entire graph query", Command: "entire graph query"},
 	}
 	if !ambiguous || !reflect.DeepEqual(stages, want) {
 		t.Fatalf("ambiguous=%v, stages=%+v", ambiguous, stages)
+	}
+}
+
+func TestWalkShellStagesRedirects(t *testing.T) {
+	t.Parallel()
+	type got struct {
+		command                       string
+		top, head, stdout, heredoc, _ bool
+	}
+	var stages []got
+	script := "cat <<'END'\nif n > 0 { x -> y }\nEND\nrg x 2>/dev/null >&2; rg y >> out | head\n{ cat a; } &> log\n! rg z\nrg w 1>f"
+	WalkShellStages(t.Context(), script, func(stage ShellStage) bool {
+		stages = append(stages, got{stage.Command, stage.TopLevel, stage.PipelineHead, stage.StdoutRedirected, stage.Heredoc, false})
+		return true
+	})
+	want := []got{
+		{command: "cat", top: true, heredoc: true},
+		{command: "rg x", top: true},
+		{command: "rg y", head: true, stdout: true},
+		{command: "cat a", stdout: true},
+		{command: "rg z"},
+		{command: "rg w", top: true, stdout: true},
+	}
+	if !reflect.DeepEqual(stages, want) {
+		t.Fatalf("stages %+v\nwant   %+v", stages, want)
+	}
+}
+
+func TestWrappedShellScriptsWorkdir(t *testing.T) {
+	t.Parallel()
+	got, ambiguous := WrappedShellScripts(t.Context(), `text((await tools.exec_command({cmd:"rg x", workdir:"/repo/sub"})).output)`)
+	if ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Workdir: "/repo/sub"}}) {
+		t.Fatalf("scripts %q ambiguous=%v", got, ambiguous)
+	}
+	if got, ambiguous := WrappedShellScripts(t.Context(), "tools.exec_command({cmd:'rg x', workdir:dir})"); !ambiguous || len(got) != 0 {
+		t.Fatalf("computed workdir: %q ambiguous=%v", got, ambiguous)
 	}
 }
 
@@ -38,7 +74,7 @@ func TestWalkShellStagesCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	visits := 0
-	WalkShellStages(ctx, "rg a; rg b", func(string) bool { return false }, func(ShellStage) bool {
+	WalkShellStages(ctx, "rg a; rg b", func(ShellStage) bool {
 		visits++
 		cancel()
 		return true

@@ -37,7 +37,7 @@ func codexCommands(ctx context.Context, name string, input json.RawMessage, cwd 
 		}
 	}
 	var batch codexBatch
-	var scripts []string
+	var scripts []sem.WrappedScript
 	switch name {
 	case "exec_command", "functions.exec_command", "Bash", "shell", "shell_command", "local_shell":
 		command := args.Cmd
@@ -53,7 +53,7 @@ func codexCommands(ctx context.Context, name string, input json.RawMessage, cwd 
 				}
 			}
 		}
-		scripts = []string{command}
+		scripts = []sem.WrappedScript{{Script: command}}
 	case "exec", "functions.exec":
 		script := args.Input
 		if script == "" {
@@ -65,7 +65,14 @@ func codexCommands(ctx context.Context, name string, input json.RawMessage, cwd 
 		scripts, batch.ambiguous = sem.WrappedShellScripts(ctx, script)
 	}
 	for _, script := range scripts {
-		batch.shellBatch(ctx, script, 0)
+		var dirPrefix string
+		if script.Workdir != "" {
+			// The wrapped call runs in its own directory. Price it as a
+			// literal cd before the script, which the root logic resolves
+			// against the outer working directory.
+			dirPrefix = "cd '" + strings.ReplaceAll(script.Workdir, "'", "'\\''") + "'; "
+		}
+		batch.shellBatchIn(ctx, script.Script, 0, dirPrefix)
 	}
 	return batch, cwd
 }
@@ -94,7 +101,7 @@ func (b *codexBatch) shellBatch(ctx context.Context, script string, depth int) {
 
 func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string) {
 	var stop, errexit, unconfirmed bool
-	ambiguous := sem.WalkShellStages(ctx, script, hasStdoutRedirect, func(cmd sem.ShellStage) bool {
+	ambiguous := sem.WalkShellStages(ctx, script, func(cmd sem.ShellStage) bool {
 		if stop {
 			return false
 		}
@@ -110,25 +117,48 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			return false
 		}
 		words := shellArgWords(stage)
-		if errexit && cmd.TopLevel && len(words) != 0 {
+		// Under pipefail a failing pipeline head also stops the script, so
+		// treat it as fallible too rather than assume it succeeded.
+		if errexit && (cmd.TopLevel || cmd.PipelineHead) && len(words) != 0 {
 			switch words[0] {
 			case "set", "true", ":", "false", "exit", "return":
 			default:
 				unconfirmed = true
 			}
 		}
-		if isWritingShellStage(stage) || hasStdoutRedirect(stage) {
+		var writing bool
+		switch shellCommandWord(cmd.Command) {
+		case "tee":
+			writing = true
+		case "cat":
+			writing = cmd.StdoutRedirected || cmd.Heredoc
+		case "sed":
+			writing = cmd.StdoutRedirected || hasInPlaceFlag(cmd.Command)
+		}
+		if writing {
 			// A heredoc is data, but cat can still print it alongside a
 			// subsequent lookup. It must not turn into a located path.
-			if !hasStdoutRedirect(stage) {
+			if !cmd.StdoutRedirected {
 				b.ambiguous = true
 			}
 			return false
 		}
-		if _, _, ok := shellDirectoryCommand(words); ok && cmd.TopLevel {
-			// Keep the original spelling for graphCallRootFromCommand: it
-			// knows which cd targets are literal and which cannot be priced.
-			dirPrefix += stage + "; "
+		if cmd.StdoutRedirected {
+			// The command ran and is counted, but its output went to a
+			// file: no delivered bytes are its result.
+			b.ambiguous = true
+		}
+		if _, _, ok := shellDirectoryCommand(words); ok {
+			if cmd.TopLevel {
+				// Keep the original spelling for graphCallRootFromCommand: it
+				// knows which cd targets are literal and which cannot be priced.
+				dirPrefix += cmd.Command + "; "
+			} else {
+				// In a list, group, subshell or pipeline the move may not
+				// apply to later commands. A bare pushd has no literal
+				// target, so their root becomes unknown instead of wrong.
+				dirPrefix += "pushd; "
+			}
 			return true
 		}
 		if cmd.TopLevel && len(words) > 0 {
