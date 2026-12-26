@@ -58,7 +58,12 @@ companion the change builds (`mise run build:rust`):
       go test ./internal/corpus -run 'TestCorpus[0-9]+/corpus/case-0042$' -update
 
 Use `-run 'TestCorpus[0-9]+'` to regenerate every golden file, and commit the
-goldens together with the change that moved them. The corpus is split into the
+goldens together with the change that moved them. A regenerated golden does not by
+itself show what the change removed: the `merge-base compare` check replays
+this corpus through builds of the change and of its merge base and fails on a
+symbol or relation the merge base records and the change drops, unless the
+change lists it in `tools/mergebasecompare/intended-removals.txt` with a
+reason (`mise run compare:merge-base` runs it locally). The corpus is split into the
 top-level tests `TestCorpus00` to `TestCorpus15`, one per CI shard, so a
 fixture's test name is `TestCorpusNN/<fixture>`. In one process the shards run
 in parallel and share one bound on concurrent builds.
