@@ -73,6 +73,8 @@ type ShellStage struct {
 	// Attributed is a stage of an allowed shape (see WalkShellStages): it
 	// runs whenever the script runs.
 	Attributed bool
+	// Statement is the index of the top-level statement holding the stage.
+	Statement int
 	// Redirected reports a redirect of the command's own, here-strings
 	// included.
 	Redirected bool
@@ -124,7 +126,11 @@ func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) 
 			continue
 		}
 		if clean && !background(n) {
-			if keep, ok := attributedStatement(n, src, visit); ok {
+			statement := i
+			if keep, ok := attributedStatement(n, src, func(stage ShellStage) bool {
+				stage.Statement = statement
+				return visit(stage)
+			}); ok {
 				clean = keep
 				continue
 			}
@@ -132,7 +138,9 @@ func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) 
 		clean, ambiguous = false, true
 		walkCommandSyntax(ctx, n, src, func(node *sitter.Node, src []byte) bool {
 			if node.Type() == "command" && !pipeTail(node) {
-				visit(shellStage(node, src))
+				stage := shellStage(node, src)
+				stage.Statement = i
+				visit(stage)
 			}
 			return true
 		})

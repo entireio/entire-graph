@@ -224,9 +224,9 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"'X=1' grep -rn foo .", nil},
 		{"'sudo' grep -rn foo .", nil},
 		{"command -pv rg foo", nil},
-		{"entire graph query --repo=~/proj", []string{"pushd; entire graph query --repo=~/proj"}},
-		{"entire graph query \"--repo\" ~/x foo", []string{"pushd; entire graph query \"--repo\" ~/x foo"}},
-		{"export Q=--repo=/other; entire graph query $Q --query x", []string{"pushd; entire graph query $Q --query x"}},
+		{"entire graph query --repo=~/proj", []string{"pushd; entire 'graph' 'query'"}},
+		{"entire graph query \"--repo\" ~/x foo", []string{"pushd; entire 'graph' 'query' 'foo'"}},
+		{"export Q=--repo=/other; entire graph query $Q --query x", []string{"pushd; entire 'graph' 'query' '$Q' '--query' 'x'"}},
 		{"export Y=' /etc/passwd'; entire graph query --query x | grep a$Y", nil},
 		{"echo $'\\'; entire graph query y #'", nil},
 		{"echo a\\; rg y", nil},
@@ -291,11 +291,13 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"export V='; exit 0'; bash -c \"true $V; entire graph query --repo . x\"", nil},
 		{"bash -c 'true $V; entire graph query --repo . x'", []string{"entire graph query --repo . x"}},
 		{"command pushd sub && entire graph query --repo .", nil},
-		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire graph query --repo $R"}},
-		{"entire graph query --repo ~/proj", []string{"pushd; entire graph query --repo ~/proj"}},
+		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire 'graph' 'query'"}},
+		{"entire graph query --repo ~/proj", []string{"pushd; entire 'graph' 'query'"}},
 		// Allowed shapes.
-		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"pushd; entire graph query --query \"$Q\""}},
-		{"cd sub && entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
+		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"pushd; entire 'graph' 'query' '--query' '$Q'"}},
+		{"cd sub && entire graph query --repo .", []string{"cd sub; entire graph query --repo ."}},
+		{"cd sub && rg x; entire graph query --repo .", []string{"rg x", "pushd; entire graph query --repo ."}},
+		{"export FLAGS='--repo /other'; entire graph query --repo /repo $FLAGS --query Q", []string{"pushd; entire 'graph' 'query' '$FLAGS' '--query' 'Q'"}},
 		{"echo start >&2; export A=1; true; : x && entire graph query", []string{"entire graph query"}},
 		{"entire graph query || true; rg x", []string{"entire graph query", "rg x"}},
 	}
@@ -339,6 +341,19 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 		if len(batch.commands) != 1 || !batch.ambiguous {
 			t.Errorf("%q: commands %q ambiguous %v", cmd, batch.commands, batch.ambiguous)
 		}
+	}
+}
+
+// Exit 2 or 3 from a lookup is an answer, as for Claude Code.
+func TestStatsCodexLookupOutcomeIsNotAnError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTranscript(t, dir, "s.jsonl", codexHeader("s", "/repo"),
+		codexExec("a", "entire graph impact --symbol X"), codexOutput("a", "Process exited with code 3\nOutput:\nx.go:1 X"),
+		codexExec("b", "entire graph neighbors --symbol Y"), codexOutput("b", "Process exited with code 1\nOutput:\nerr"))
+	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json", "--no-cache")
+	if r.GraphCalls != 2 || r.GraphLocateError != 1 {
+		t.Fatalf("lookup outcome: %+v", r)
 	}
 }
 
@@ -719,8 +734,8 @@ func TestStatsCodexConditionalAndWorkingDirectory(t *testing.T) {
 		codexExec("c", "cd sub && entire graph query --repo ."), codexOutput("c", "x.go:3"))
 	r := runStatsJSON(t, "--repo", repo, "--sessions-dir", dir, "--since", "all", "--format", "json")
 	// A cd to a variable is not neutral, so the lookup after it is unconfirmed.
-	// After cd in a list the root is unknown, so only the first call covers bytes.
-	if r.GraphCalls != 2 || r.GrossCoveredBytes != 94 || r.UnconfirmedBatches != 1 || r.UnattributedReturnedBytes != 6 || r.GraphReturnedBytes != 12 {
+	// A cd before && moves the rest of its list, so both lookups cover bytes.
+	if r.GraphCalls != 2 || r.GrossCoveredBytes != 188 || r.UnconfirmedBatches != 1 || r.UnattributedReturnedBytes != 6 || r.GraphReturnedBytes != 12 {
 		t.Fatalf("cwd attribution: %+v", r)
 	}
 }

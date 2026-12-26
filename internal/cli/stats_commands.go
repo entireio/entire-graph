@@ -38,13 +38,14 @@ func codexCommands(ctx context.Context, name string, input json.RawMessage, cwd 
 	}
 	var batch codexBatch
 	var scripts []sem.WrappedScript
+	var unattributed bool
 	switch name {
 	case "exec_command", "functions.exec_command", "Bash", "shell", "shell_command", "local_shell":
 		command := args.Cmd
 		if command == "" && json.Unmarshal(args.Command, &command) != nil {
 			var words []string
 			if json.Unmarshal(args.Command, &words) == nil {
-				command = shellScriptArg(words)
+				command, unattributed = shellScriptArg(words)
 				if command == "" {
 					for i, word := range words {
 						words[i] = "'" + strings.ReplaceAll(word, "'", "'\\''") + "'"
@@ -72,46 +73,57 @@ func codexCommands(ctx context.Context, name string, input json.RawMessage, cwd 
 			// against the outer working directory.
 			dirPrefix = "cd '" + strings.ReplaceAll(script.Workdir, "'", "'\\''") + "'; "
 		}
-		batch.shellBatchIn(ctx, script.Script, 0, dirPrefix)
+		batch.shellBatchIn(ctx, script.Script, 0, dirPrefix, unattributed)
 	}
 	return batch, cwd
 }
 
 // A literal shell -c argument is itself a script. An arbitrary argv list is
-// not one: a quoted separator passed to a program must remain data.
-func shellScriptArg(words []string) string {
+// not one: a quoted separator passed to a program must remain data. Other
+// options, such as -e or -u, change how the script runs, so its commands
+// are unattributed.
+func shellScriptArg(words []string) (script string, unattributed bool) {
 	if len(words) < 3 {
-		return ""
+		return "", false
 	}
 	switch filepath.Base(words[0]) {
 	case "sh", "bash", "zsh", "dash":
 		if words[1] == "-c" || words[1] == "-lc" {
-			return words[2]
+			return words[2], false
 		}
 		if strings.HasPrefix(words[1], "-") && strings.HasSuffix(words[1], "c") {
-			// Other options such as -e or -u act as a set in the script,
-			// which leaves its commands unconfirmed.
-			return "set " + strings.TrimSuffix(words[1], "c") + "; " + words[2]
+			return words[2], true
 		}
 	}
-	return ""
+	return "", false
 }
 
 // Reuse the stats classifiers for each pipeline head. Keep redirects
 // attached so writes and heredoc producers stay excluded. Only a stage of an
 // allowed shape is counted; see sem.WalkShellStages.
 func (b *codexBatch) shellBatch(ctx context.Context, script string, depth int) {
-	b.shellBatchIn(ctx, script, depth, "")
+	b.shellBatchIn(ctx, script, depth, "", false)
 }
 
-func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string) {
+// shellBatchIn reads one script. unattributed counts none of its commands,
+// as for a nested script that runs under options or after expansion.
+func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string, unattributed bool) {
+	// A cd in an && list moves the later members of that list, which run
+	// only if it did. The statements after the list may run without it.
+	listStatement, listPrefix := -1, ""
+	prefixFor := func(cmd sem.ShellStage) string {
+		if cmd.Statement == listStatement {
+			return listPrefix
+		}
+		return dirPrefix
+	}
 	ambiguous := sem.WalkShellStages(ctx, script, func(cmd sem.ShellStage) bool {
 		stage := cmd.Source
 		// A wrapper such as time, env, sudo or timeout may print, move or not run
 		// the command it wraps.
 		// The text classifiers below must read the command the shell runs:
 		// a quoted or optional name, or one they skip, is not counted.
-		if !cmd.Attributed || commandPrefixes[cmd.Name] || cmd.Name == "timeout" || cmd.Name != shellCommandWord(cmd.Command) ||
+		if unattributed || !cmd.Attributed || commandPrefixes[cmd.Name] || cmd.Name == "timeout" || cmd.Name != shellCommandWord(cmd.Command) ||
 			strings.HasPrefix(cmd.Name, "-") || !textFilters(cmd.Pipe) {
 			// The command may not have run, or not as written. Keep the
 			// output visible without counting a call or pricing a result.
@@ -129,12 +141,12 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			// A command run through exec, eval or a nested shell is a
 			// possible call too. The set keeps all of it unconfirmed.
 			args := shellArgWords(strings.Join(cmd.Args, " "))
-			inner := shellScriptArg(append([]string{cmd.Name}, args...))
+			inner, _ := shellScriptArg(append([]string{cmd.Name}, args...))
 			if cmd.Name == "exec" || cmd.Name == "eval" {
 				inner = strings.Join(args, " ")
 			}
 			if inner != "" && depth < maxSubstitutionDepth {
-				b.shellBatchIn(ctx, "set -e; "+inner, depth+1, dirPrefix)
+				b.shellBatchIn(ctx, inner, depth+1, prefixFor(cmd), true)
 			}
 			return false
 		}
@@ -153,9 +165,17 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 				// knows which cd targets are literal and which cannot be priced.
 				dirPrefix += cmd.Command + "; "
 			} else {
-				// In a list the move may not apply to later commands, and
-				// popd has no literal target, so their root becomes unknown
-				// instead of wrong. pushd and popd print the stack.
+				if cmd.Statement != listStatement {
+					listStatement, listPrefix = cmd.Statement, dirPrefix
+				}
+				if cmd.Name == "cd" && cmd.Neutral() {
+					listPrefix += cmd.Command + "; "
+				} else {
+					listPrefix += "pushd; "
+				}
+				// The statements after the list may run without the move,
+				// and popd has no literal target, so their root becomes
+				// unknown instead of wrong. pushd and popd print the stack.
 				dirPrefix += "pushd; "
 			}
 			// pushd, popd and a cd that is not neutral, such as cd -, print.
@@ -176,7 +196,7 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			b.ambiguous = true
 			return false
 		}
-		if nested := shellScriptArg(words); nested != "" && depth < maxSubstitutionDepth {
+		if nested, options := shellScriptArg(words); nested != "" && depth < maxSubstitutionDepth {
 			if cmd.StdoutRedirected {
 				b.ambiguous = true
 			}
@@ -184,11 +204,11 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 				// The outer shell expands a variable outside single quotes
 				// before the nested script is read.
 				if strings.Contains(arg, "$") && !(len(arg) > 1 && arg[0] == '\'' && strings.IndexByte(arg[1:], '\'') == len(arg)-2) {
-					nested = "set -e; " + nested
+					options = true
 					break
 				}
 			}
-			b.shellBatchIn(ctx, nested, depth+1, dirPrefix)
+			b.shellBatchIn(ctx, nested, depth+1, prefixFor(cmd), unattributed || options)
 			return false
 		}
 		reader := true
@@ -207,7 +227,9 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 					return false
 				}
 			}
-			prefix := dirPrefix
+			// The text classifiers read the root from the words: without the
+			// redirects, whose targets they could take for --repo.
+			prefix, recorded := prefixFor(cmd), append([]string{cmd.Name}, cmd.Args...)
 			// The root logic reads the words unquoted, so judge them that way.
 			unquoted := shellArgWords(strings.Join(cmd.Args, " "))
 			for i, arg := range unquoted {
@@ -218,13 +240,13 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 					repo, ok = unquoted[i+1], true
 				}
 				if strings.Contains(arg, "$") || ok && (strings.Contains(repo, "$") || strings.HasPrefix(repo, "~")) {
-					prefix += "pushd; "
+					// A literal --repo beside it would still name a root, so
+					// none is recorded.
+					prefix, recorded = prefix+"pushd; ", withoutRepo(cmd.Name, unquoted)
 					break
 				}
 			}
-			// The text classifiers read the root from the words: without the
-			// redirects, whose targets they could take for --repo.
-			b.commands = append(b.commands, prefix+strings.Join(append([]string{cmd.Name}, cmd.Args...), " "))
+			b.commands = append(b.commands, prefix+strings.Join(recorded, " "))
 		} else if bashExploreCommands[shellCommandWord(stage)] {
 			b.commands = append(b.commands, stage)
 		} else {
@@ -302,6 +324,21 @@ func textFilters(pipe []sem.ShellStage) bool {
 		}
 	}
 	return true
+}
+
+// withoutRepo is a lookup's words, quoted again, without any --repo.
+func withoutRepo(name string, words []string) []string {
+	out := []string{name}
+	for i := 0; i < len(words); i++ {
+		switch {
+		case words[i] == "--repo":
+			i++
+		case strings.HasPrefix(words[i], "--repo="):
+		default:
+			out = append(out, "'"+strings.ReplaceAll(words[i], "'", "'\\''")+"'")
+		}
+	}
+	return out
 }
 
 // zshStops reports a word with a leading = or an unquoted glob character,

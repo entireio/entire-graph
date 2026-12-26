@@ -27,8 +27,8 @@ func TestWalkShellStages(t *testing.T) {
 	want := []ShellStage{
 		{Source: "cd sub", Command: "cd sub", Name: "cd", Args: []string{"sub"}, Attributed: true},
 		{Source: "rg x", Command: "rg x", Name: "rg", Args: []string{"x"}, Attributed: true},
-		{Source: "cat $(entire graph query)", Command: "cat $(entire graph query)", Name: "cat", Args: []string{"$(entire graph query)"}},
-		{Source: "entire graph query", Command: "entire graph query", Name: "entire", Args: []string{"graph", "query"}},
+		{Source: "cat $(entire graph query)", Command: "cat $(entire graph query)", Name: "cat", Args: []string{"$(entire graph query)"}, Statement: 1},
+		{Source: "entire graph query", Command: "entire graph query", Name: "entire", Args: []string{"graph", "query"}, Statement: 1},
 	}
 	if !ambiguous || !reflect.DeepEqual(stages, want) {
 		t.Fatalf("ambiguous=%v, stages=%+v", ambiguous, stages)

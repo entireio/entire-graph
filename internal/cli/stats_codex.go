@@ -420,7 +420,12 @@ func (c *statsCollector) summariseCodex(ctx context.Context, file transcriptFile
 			continue
 		}
 		run.output.WriteString(e.Result.Output)
-		run.failed = run.failed || e.Result.Status == transcript.ToolStatusError
+		// Exit 2 or 3 from a lookup is an answer, not a failure.
+		failed := e.Result.Status == transcript.ToolStatusError
+		if code := e.Result.ExitCode; code != nil && (*code == ExitNoMatch || *code == ExitAmbiguous) {
+			failed = false
+		}
+		run.failed = run.failed || failed
 		if e.Partial {
 			continue
 		}
