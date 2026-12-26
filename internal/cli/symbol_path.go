@@ -110,10 +110,8 @@ func parsePathFlags(args []string) (pathFlags, error) {
 			if err != nil {
 				return flags, err
 			}
-			for _, part := range strings.Split(item, ",") {
-				if part = strings.ToUpper(strings.TrimSpace(part)); part != "" {
-					flags.Relations = append(flags.Relations, part)
-				}
+			if flags.Relations, err = appendRelationFilter(flags.Relations, item); err != nil {
+				return flags, err
 			}
 		case "--max-depth":
 			if flags.MaxDepth, index, err = searchPositiveIntFlag(args, index); err != nil {

@@ -34,7 +34,7 @@ Load at `:155-161`; answer built by `buildNeighborResponseFromReader` `:335-499`
 | Endpoint index | `:340-349` | **scan of all `Files`, `Symbols`, `Externals`** into an ID map; only relation endpoints are looked up in it |
 | Name resolution | `:350-355` | `parseSymbolRef` + `resolveFocusSymbolsOrFuzzy` (see shared rows) over `Symbols`, `Files` |
 | Disambiguation | `:409-419` | more than one focus: matched symbols only, no relations |
-| Hop 1 | `:432-452` | **scan of all `Relations`**: `Type` matches `--relation` (`CALLS` also admits `CONSTRUCTS`, `neighborRelationMatches` `:621-626`); `ToID` in focus for `in`, `FromID` in focus for `out` |
+| Hop 1 | `:432-452` | **scan of all `Relations`**: `Type` matches any `--relation` type listed (`CALLS` also admits `CONSTRUCTS`, `neighborRelationMatches` `:621-626`); `ToID` in focus for `in`, `FromID` in focus for `out` |
 | Relation fields | `edgeForRelation` `:639-646` | `Type`, `Confidence`, `Resolution`, `Reason`, `Evidence`, `WarningCodes`, `EvidenceDropped` |
 | Endpoint fields | `endpointForSymbol` `:501-507`, `endpointForFile` `:509-514`, `endpointForExternal` `:628-637` | other end's `ID`, `Name`, `QualifiedName`, `Kind`, `FilePath`, `StartLine`, `EndLine`, `Language`; file `Path`, `Language`; external `Value`, `Kind`, `FilePath`, `StartLine` |
 | `--depth 2` | `:475-490` | **no second hop**: paths are the product of the focus's hop-1 incoming and outgoing edges |
@@ -143,7 +143,7 @@ expands the same frontier again.
 
 | Verb | `Names` | `Hops` | `Kinship` |
 | --- | --- | --- | --- |
-| neighbors | `--symbol` | hop 1: `--relation` (+`CONSTRUCTS` for `CALLS`); `In` unless `--direction out`, `Out` unless `--direction in` | no |
+| neighbors | `--symbol` | hop 1: every `--relation` type listed (+`CONSTRUCTS` when `CALLS` is listed); `In` unless `--direction out`, `Out` unless `--direction in` | no |
 | impact | `--symbol` | terminal: `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `DATA_FLOWS`, `In`+`Out`; terminal: `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `Out` (callees); then `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `In` (callers), once per level of `--depth` | yes |
 | def | every `defQualifiedNameForms` form of every name | hop 1: `CONTAINS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`, `In`+`Out`; hop 2: `OVERRIDES`, `Out` | yes |
 | explain | the candidate names | none | yes |

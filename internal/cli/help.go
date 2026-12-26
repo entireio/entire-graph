@@ -15,6 +15,7 @@ import (
 const (
 	stalledOutputNote  = "A stalled stdout reader can block output indefinitely. Resume reading or press Ctrl+C to interrupt the command."
 	streamOutputNote   = "\n\n" + stalledOutputNote + " An NDJSON stream without its final summary is incomplete."
+	relationFilterNote = "\n\n--relation takes relation types in any case, comma-separated or repeated, and keeps the union. An unknown type is an error that lists the valid ones, as is a value that names no type; capabilities --json lists them as supported_relation_types."
 	analysisBudgetNote = " If --max-seconds cuts analysis short, the partial result includes W_ANALYSIS_BUDGET_EXCEEDED warnings about skipped work."
 	diffComparisonNote = "\n\nBy default the two tips are compared (base..head), so work that reached base after head branched off is listed as head's change, often as removals. <base>...<head> or --merge-base compares head with the merge base of base and head instead, like `git diff base...head`, and notes it as W_MERGE_BASE_COMPARISON. When head was merged into base, that range is empty, so head is compared with its merge base with the first parent of the merge that brought it in (all of head's own commits, none of base's) and W_MERGED_BRANCH_FALLBACK says so; a head on base's first-parent history (no commits of its own, or fast-forwarded) leaves no record of its range, so nothing is compared. A shallow clone missing the merge base is reported as such. Changed files the diff does not analyze (lockfiles and other files outside the graph index, inventory-only languages, files with no parser) are listed under \"Changed, not analysed\" and carried in --json as W_CHANGED_NOT_ANALYZED or the warning that skipped them."
 )
@@ -265,17 +266,17 @@ var commandDocs = []commandDoc{
 		name:    "neighbors",
 		group:   groupInspect,
 		summary: "Who calls this / what does it call (targeted relations)",
-		usage:   []string{"entire graph neighbors --symbol NAME|<file>:<line> --repo . [--relation CALLS] [--direction both|in|out] [--depth 1|2] [--limit 20]"},
+		usage:   []string{"entire graph neighbors --symbol NAME|<file>:<line> --repo . [--relation TYPE[,TYPE...]] [--direction both|in|out] [--depth 1|2] [--limit 20]"},
 		long: "Direct incoming/outgoing relations for one symbol, with definition locations, plus bounded two-hop paths at --depth 2. Use it when you want one specific relation/direction; for the full blast radius of a change, prefer impact.\n\n" +
 			"Select a definition with --symbol <file>:<line>, or --symbol NAME plus --file/--line/--kind when a name is ambiguous. The ambiguity error prints the exact selector for each definition it found.\n\n" +
-			"Repeat --symbol to ask about several symbols in one call: each is answered as its own lookup, in order (JSON one object per line, text under a \"== name ==\" header), and --max-context-bytes is shared evenly. JSON answers carry next_steps: follow-up commands derived from the answer.",
+			"Repeat --symbol to ask about several symbols in one call: each is answered as its own lookup, in order (JSON one object per line, text under a \"== name ==\" header), and --max-context-bytes is shared evenly. JSON answers carry next_steps: follow-up commands derived from the answer." + relationFilterNote,
 		flags: []flagDoc{
 			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to inspect (required; repeatable)"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--file", arg: "path", desc: "Disambiguate an ambiguous name by file"},
 			{name: "--line", arg: "n", desc: "Disambiguate by line"},
 			{name: "--kind", arg: "kind", desc: "Disambiguate by symbol kind"},
-			{name: "--relation", arg: "CALLS", def: "CALLS", desc: "Relation family to follow"},
+			{name: "--relation", arg: "TYPE[,TYPE...]", def: "CALLS", desc: "Relation types to follow (case-insensitive; CALLS includes CONSTRUCTS)"},
 			{name: "--direction", arg: "both|in|out", def: "both", desc: "in = callers, out = callees"},
 			{name: "--depth", arg: "1|2", def: "1", desc: "Hops to traverse"},
 			{name: "--limit", arg: "n", def: "20", desc: "Max neighbors per direction"},
@@ -339,12 +340,12 @@ var commandDocs = []commandDoc{
 		name:    "path",
 		group:   groupInspect,
 		summary: "The shortest recorded path between two symbols",
-		usage:   []string{"entire graph path --from NAME|<file>:<line> --to NAME|<file>:<line> --repo . [--relation CALLS,...] [--max-depth 8] [--undirected]"},
-		long:    "Breadth-first search over recorded relations from --from to --to, reporting each hop's relation, confidence, resolution and, for a call, its line in the caller. Both ends resolve exactly as neighbors does; a name with several definitions starts from all of them. The default relations are the call family (CALLS, CONSTRUCTS, ASYNC_CALLS). When no path runs from --from to --to but one runs the other way, that path is shown and marked reverse. --undirected crosses relations in either direction. A missing path is not proof that none exists: static relations can be incomplete. JSON answers carry next_steps.",
+		usage:   []string{"entire graph path --from NAME|<file>:<line> --to NAME|<file>:<line> --repo . [--relation TYPE[,TYPE...]] [--max-depth 8] [--undirected]"},
+		long:    "Breadth-first search over recorded relations from --from to --to, reporting each hop's relation, confidence, resolution and, for a call, its line in the caller. Both ends resolve exactly as neighbors does; a name with several definitions starts from all of them. The default relations are the call family (CALLS, CONSTRUCTS, ASYNC_CALLS). When no path runs from --from to --to but one runs the other way, that path is shown and marked reverse. --undirected crosses relations in either direction. A missing path is not proof that none exists: static relations can be incomplete. JSON answers carry next_steps." + relationFilterNote,
 		flags: append([]flagDoc{
 			{name: "--from", arg: "NAME|<file>:<line>", desc: "Start symbol (required)"},
 			{name: "--to", arg: "NAME|<file>:<line>", desc: "End symbol (required)"},
-			{name: "--relation", arg: "TYPE[,TYPE...]", def: "CALLS,CONSTRUCTS,ASYNC_CALLS", desc: "Relation types to walk"},
+			{name: "--relation", arg: "TYPE[,TYPE...]", def: "CALLS,CONSTRUCTS,ASYNC_CALLS", desc: "Relation types to walk (case-insensitive)"},
 			{name: "--max-depth", arg: "n", def: "8", desc: "Max hops"},
 			{name: "--undirected", desc: "Walk relations in either direction"},
 		}, graphLookupFlagDocs...),
@@ -426,7 +427,7 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "Stream every relation (bulk NDJSON)",
 		usage:   []string{"entire graph edges --repo . --format ndjson [--worktree] [--to ID|NAME] [--from ID|NAME] [--relation TYPE[,TYPE...]] [--min-confidence F] [--confidence-below F] [--resolution R[,R...]] [--provenance P[,P...]]"},
-		long:    "A bulk NDJSON stream of every relation record across all relation types (CALLS, IMPORTS, EXTENDS, HANDLES_ROUTE, ...), each tagged with resolution and confidence. For one symbol's callers/callees use neighbors instead. The trailing summary record carries aggregate stats and completeness.\n\nThe filters combine: every one given must hold. --confidence-below 0.8 lists the relations below a confidence; --resolution name_only,import_external selects by how the target was resolved; --provenance AMBIGUOUS selects by the provenance label each record carries." + streamOutputNote,
+		long:    "A bulk NDJSON stream of every relation record across all relation types (CALLS, IMPORTS, EXTENDS, HANDLES_ROUTE, ...), each tagged with resolution and confidence. For one symbol's callers/callees use neighbors instead. The trailing summary record carries aggregate stats and completeness.\n\nThe filters combine: every one given must hold. --confidence-below 0.8 lists the relations below a confidence; --resolution name_only,import_external selects by how the target was resolved; --provenance AMBIGUOUS selects by the provenance label each record carries." + relationFilterNote + streamOutputNote,
 		flags: append([]flagDoc{
 			{name: "--to", arg: "ID|NAME", desc: "Keep relations whose destination matches a stable ID or trailing symbol name"},
 			{name: "--from", arg: "ID|NAME", desc: "Keep relations whose source matches a stable ID or trailing symbol name"},
@@ -461,14 +462,14 @@ var commandDocs = []commandDoc{
 		summary: "Query a compact snapshot without rebuilding the graph",
 		usage: []string{
 			"entire graph snapshot-query --input graph.compact.ndjson --symbol NAME [--format ndjson]",
-			"entire graph snapshot-query --input graph.compact.ndjson --from STABLE_ID [--relation TYPE] [--format ndjson]",
+			"entire graph snapshot-query --input graph.compact.ndjson --from STABLE_ID [--relation TYPE[,TYPE...]] [--format ndjson]",
 		},
-		long: "Loads a compact-ndjson v1 snapshot from disk and emits deterministically ordered native NDJSON symbol or relation records. At least one of --symbol or --from is required; --relation narrows a --from query and cannot be used alone.",
+		long: "Loads a compact-ndjson v1 snapshot from disk and emits deterministically ordered native NDJSON symbol or relation records. At least one of --symbol or --from is required; --relation narrows a --from query and cannot be used alone." + relationFilterNote,
 		flags: []flagDoc{
 			{name: "--input", arg: "path", desc: "Compact snapshot file to query (required)"},
 			{name: "--symbol", arg: "name", desc: "Return symbols matching a stable ID, qualified name, or name"},
 			{name: "--from", arg: "stable-id", desc: "Return relations whose source has this stable ID"},
-			{name: "--relation", arg: "type", desc: "Restrict a --from query to one relation type"},
+			{name: "--relation", arg: "TYPE[,TYPE...]", desc: "Restrict a --from query to these relation types (case-insensitive)"},
 			{name: "--format", arg: "ndjson", def: "ndjson", desc: "Required output format"},
 		},
 		examples: []string{
@@ -534,12 +535,12 @@ var commandDocs = []commandDoc{
 		name:    "relation-diff",
 		group:   groupAnalyze,
 		summary: "Relation-level change list between two views of the repository",
-		usage:   []string{"entire graph relation-diff --repo . [--base REV] [--head REV] [--relation TYPE,...] [--file path] [--limit 100] [--format text|json]"},
-		long:    "Compares the relations of two views, keyed by relation type and the stable IDs of both ends: added, removed, and changed (same relation, different confidence or resolution). --base defaults to HEAD and --head to the working tree, so the default answer is what uncommitted edits did to the graph; give two revisions to compare commits. HEAD's commit is read from the index cache; any other commit is built from its tree without a cache, which takes as long as a cold index. DEFINES, CONTAINS and FILE_CHANGES_WITH are not compared unless --relation names them: the first two restate the symbol list diff already compares, and the third comes from history. --file keeps relations with an end in the file. Stable IDs survive ordinary edits, so a moved function keeps its relations; a renamed one shows removed and added relations. JSON answers carry next_steps.",
+		usage:   []string{"entire graph relation-diff --repo . [--base REV] [--head REV] [--relation TYPE[,TYPE...]] [--file path] [--limit 100] [--format text|json]"},
+		long:    "Compares the relations of two views, keyed by relation type and the stable IDs of both ends: added, removed, and changed (same relation, different confidence or resolution). --base defaults to HEAD and --head to the working tree, so the default answer is what uncommitted edits did to the graph; give two revisions to compare commits. HEAD's commit is read from the index cache; any other commit is built from its tree without a cache, which takes as long as a cold index. DEFINES, CONTAINS and FILE_CHANGES_WITH are not compared unless --relation names them: the first two restate the symbol list diff already compares, and the third comes from history. --file keeps relations with an end in the file. Stable IDs survive ordinary edits, so a moved function keeps its relations; a renamed one shows removed and added relations. JSON answers carry next_steps." + relationFilterNote,
 		flags: []flagDoc{
 			{name: "--base", arg: "REV", def: "HEAD", desc: "Base revision"},
 			{name: "--head", arg: "REV", desc: "Head revision (default: the working tree)"},
-			{name: "--relation", arg: "TYPE[,TYPE...]", desc: "Compare only these relation types"},
+			{name: "--relation", arg: "TYPE[,TYPE...]", desc: "Compare only these relation types (case-insensitive)"},
 			{name: "--file", arg: "path", desc: "Keep relations with an end in this file (repeatable)"},
 			{name: "--limit", arg: "n", def: "100", desc: "Max entries per list"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},

@@ -198,7 +198,7 @@ func verifyCompactQueries(index *sem.CompactSnapshotIndex, native snapshotProjec
 			return relations[i].ToID < relations[j].ToID
 		})
 		want := relations[0]
-		got := index.Query(sem.CompactSnapshotQuery{FromID: want.FromID, Relation: want.Type}).Relations
+		got := index.Query(sem.CompactSnapshotQuery{FromID: want.FromID, Relations: []string{want.Type}}).Relations
 		matched := false
 		for _, relation := range got {
 			if samePublicProjection([]any{relation}, []any{want}) {

@@ -28,9 +28,17 @@ func TestLoadCompactSnapshotQueriesSymbolsAndRelations(t *testing.T) {
 	if got := index.Query(CompactSnapshotQuery{Symbol: "sym"}).Symbols; len(got) != 0 {
 		t.Fatalf("partial lookup = %#v", got)
 	}
-	got := index.Query(CompactSnapshotQuery{FromID: "symbol-id", Relation: "CALLS"}).Relations
+	got := index.Query(CompactSnapshotQuery{FromID: "symbol-id", Relations: []string{"calls"}}).Relations
 	if len(got) != 1 || got[0].Type != "CALLS" {
 		t.Fatalf("relation lookup = %#v", got)
+	}
+	got = index.Query(CompactSnapshotQuery{FromID: "symbol-id", Relations: []string{"IMPORTS", "Calls"}}).Relations
+	if len(got) != 2 || got[0].Type != "CALLS" || got[1].Type != "IMPORTS" {
+		t.Fatalf("relation list lookup = %#v", got)
+	}
+	got = index.Query(CompactSnapshotQuery{FromID: "symbol-id", Relations: []string{"EXTENDS"}}).Relations
+	if len(got) != 0 {
+		t.Fatalf("unmatched relation lookup = %#v", got)
 	}
 	got = index.Query(CompactSnapshotQuery{FromID: "symbol-id"}).Relations
 	if len(got) != 2 || got[0].Type != "CALLS" || got[1].Type != "IMPORTS" {

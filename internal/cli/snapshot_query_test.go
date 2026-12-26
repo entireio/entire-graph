@@ -29,7 +29,7 @@ func TestSnapshotQueryCommandLoadsCompactArtifact(t *testing.T) {
 	if len(index.Snapshot.Symbols) == 0 || len(index.Snapshot.Relations) == 0 {
 		t.Fatalf("fixture did not produce symbols and relations")
 	}
-	want := index.Query(sem.CompactSnapshotQuery{Symbol: index.Snapshot.Symbols[0].ID, FromID: index.Snapshot.Relations[0].FromID, Relation: index.Snapshot.Relations[0].Type})
+	want := index.Query(sem.CompactSnapshotQuery{Symbol: index.Snapshot.Symbols[0].ID, FromID: index.Snapshot.Relations[0].FromID, Relations: []string{index.Snapshot.Relations[0].Type}})
 	var out bytes.Buffer
 	if err := Run(t.Context(), Options{Stdout: &out}, []string{"snapshot-query", "--input", path, "--symbol", index.Snapshot.Symbols[0].ID, "--from", index.Snapshot.Relations[0].FromID, "--relation", index.Snapshot.Relations[0].Type, "--format", "ndjson"}); err != nil {
 		t.Fatal(err)
