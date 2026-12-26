@@ -39,6 +39,10 @@ var unbudgetedParseAllowlist = map[string]string{
 	// providerRecordsKeyForVersions (which also takes the cache version, so a
 	// test can address an earlier build's entry). Same no-context fallback.
 	"records_cache.go.providerRecordsKeyForVersions": "ctx := context.Background()",
+	// The search key lists the tree's paths for the identity revisions of its
+	// languages (identity_keys.go); like the records key it falls back to
+	// Background only when the caller supplied no context. It never parses.
+	"search_cache.go.searchSnapshotKeyForVersions": "ctx := context.Background()",
 }
 
 // TestTF142R6NoUnbudgetedParseContext closes the CLASS the three round-six

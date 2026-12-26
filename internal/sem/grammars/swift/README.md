@@ -32,7 +32,9 @@ vendored files exactly, including the `tree_sitter/` headers, which come from
 that generator rather than upstream's committed copies. A newer ref uses the latest
 tree-sitter-cli and stops if the patch no longer applies; reconcile the patch,
 then run it again. No generation or download occurs when building or running
-Graph. Update the identity revision whenever the resulting parser changes.
+Graph. Bump the Swift identity revision
+(`internal/identity/revisions/languages/swift`) whenever the resulting parser
+changes.
 
 Regression coverage lives in `internal/sem/swift_grammar_regression_test.go`;
 `swift_test.go` also protects the newer Swift Testing macro support.

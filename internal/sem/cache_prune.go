@@ -38,9 +38,9 @@ var cacheVersionFamilies = []struct {
 	current string
 	prefix  string
 }{
-	{family: "extraction", current: extractionVersion, prefix: ""},
-	{family: "search", current: searchSnapshotCacheVersion, prefix: "search-snapshot-"},
-	{family: "records", current: providerRecordsCacheVersion, prefix: "provider-records-"},
+	{family: "extraction", current: extractionVersion(), prefix: ""},
+	{family: "search", current: searchSnapshotCacheVersion(), prefix: "search-snapshot-"},
+	{family: "records", current: providerRecordsCacheVersion(), prefix: "provider-records-"},
 }
 
 // cacheVersionMaintenance throttles marking and pruning inside one process, so

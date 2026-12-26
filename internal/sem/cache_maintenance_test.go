@@ -291,12 +291,12 @@ func TestNoteCacheVersionUseSweepsOnlyWhenItRefreshesTheMarker(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cacheDir := t.TempDir()
-			version := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion)
+			version := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion())
 			stale := plantCacheFile(t, version, testStagingName, 48*time.Hour)
 			if tc.marker >= 0 {
 				plantCacheFile(t, version, cacheVersionUseMarkerName, tc.marker)
 			}
-			noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+			noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
 			assertCacheFile(t, stale, tc.survive)
 			entries, err := os.ReadDir(cacheDir)
 			if err != nil || len(entries) != 1 || entries[0].Name() != "search" {
@@ -336,11 +336,11 @@ func TestCacheMaintenanceSkipsDirectoriesThatAreNotGeneratedVersions(t *testing.
 // marker's hourly limit.
 func TestIndexCacheVersionUseSweepsDespiteAFreshMarker(t *testing.T) {
 	cacheDir := t.TempDir()
-	version := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion)
+	version := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion())
 	plantCacheFile(t, version, cacheVersionUseMarkerName, time.Minute)
 	stale := plantCacheFile(t, version, testStagingName2, 72*time.Hour)
-	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
 	assertCacheFile(t, stale, true)
-	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
 	assertCacheFile(t, stale, false)
 }

@@ -37,8 +37,8 @@ type IndexEntry struct{ Root, Relative string }
 // HEAD's entries are the committed-tree search cache entries under each of headIndexedProfiles,
 // with the repository's default policy inputs (its .graphignore, no explicit ignore or include
 // files). Any one of them existing means HEAD is indexed. Deriving them resolves the remote
-// URLs and the checkout scope through git, and any failure among them is an error rather than a
-// fallback key term; checking them (AnyIndexEntryExists) runs no git, which is what lets the status
+// URLs, the checkout scope and the languages of each tree through git, and any failure among them
+// is an error rather than a fallback key term; checking them (AnyIndexEntryExists) runs no git, which is what lets the status
 // line keep the entries and re-check them every render.
 //
 // An empty cacheDir has no entries. An empty commit or tree, or metadata git may not be run on, is
@@ -77,13 +77,14 @@ func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, comm
 		for _, profile := range headIndexedProfiles {
 			options := policy
 			options.Profile = profile
-			// searchSnapshotKey's terms, with the strict scope in place of cacheCheckoutScope.
-			key, err := searchSnapshotKeyForScope(searchSnapshotCacheVersion, SchemaVersion, absRepo, repositoryKey,
-				providerVersion, tree, options, func() string { return scope })
+			// searchSnapshotKey's terms, with the strict scope in place of cacheCheckoutScope, and
+			// strict about the tree's languages: a tree that cannot be listed is an error.
+			key, err := searchSnapshotKeyForScope(ctx, searchSnapshotCacheVersion(), SchemaVersion, absRepo, repositoryKey,
+				providerVersion, tree, options, func() string { return scope }, true)
 			if err != nil {
 				return nil, err
 			}
-			entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+			entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), key)
 			if err != nil {
 				return nil, err
 			}
@@ -104,7 +105,12 @@ func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, comm
 	if walkErr != nil {
 		return head, nil, walkErr, nil
 	}
+	child := tree
 	for _, ancestor := range chain[1:] {
+		// Each ancestor's language set comes from its child's and one tree comparison, so the
+		// render lists HEAD's tree once rather than every tree of the walk.
+		deriveTreeKeyLanguages(ctx, absRepo, child, ancestor.Tree)
+		child = ancestor.Tree
 		entries, err := entriesFor(ancestor.Tree)
 		if err != nil {
 			// HEAD's entries were derived the same way, so this is the walk's failure alone.
@@ -244,11 +250,16 @@ func HeadKeyWithoutGit(repo string) (key string, unborn, ok bool) {
 // writeHeadEngineKey keeps a status line hit independent of the companion's
 // size. Check the open file's identity to catch atomic upgrades even when size
 // and mtime are preserved. An in-place edit preserving both can leave the
-// displayed index state stale. Actual snapshot, store and record keys always
-// use the content digest, computed once per transaction on the full path.
+// displayed index state stale. Outside a release, the actual snapshot, store
+// and record keys use the content digest, computed once per transaction on the
+// full path. A release keys on the engine's name alone, as every cache key
+// does (see writeCacheEngine).
 func writeHeadEngineKey(hash io.Writer) bool {
 	if digest := pinnedCompanionDigest(); digest != nil {
-		writeCacheKeyField(hash, "rust-engine-sha256", digest)
+		writeCacheKeyString(hash, "engine", "rust")
+		if !releaseEngine() {
+			writeCacheKeyField(hash, "rust-engine-sha256", digest)
+		}
 		return true
 	}
 	path, err := rustEnginePath()

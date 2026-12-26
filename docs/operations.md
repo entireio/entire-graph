@@ -210,8 +210,8 @@ queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
 
 On a new tree, the native indexer can reuse declarations from the previous
-index across commits and branches. A local pack under `extraction/v2-<identity revision>`
-matches each path, language and SHA-256 of the source bytes within the same
+index across commits and branches. A local pack under `extraction/v3-<core identity revision>`
+matches each path, language, that language's identity revision and SHA-256 of the source bytes within the same
 repository, engine and index settings. It also retains type parameter scopes and Go
 value references before target lookup. Files with diagnostics, registration aliases
 or unsupported private metadata may need a fresh parse. Spooling builds skip

@@ -100,8 +100,9 @@ corpus is gone at the head, unless you list it with a reason in
   the copies and the patch still apply; when upstream has moved on, the tool
   stops and the entry must be updated. The manifest accepts only keys the
   tool knows. Check the entry's `note`, regenerate
-  `NOTICES`, and bump `IdentityRevision` in `internal/sem/provider.go` in the
-  same commit when parse results change.
+  `NOTICES`, and bump the grammar's language identity revision under
+  `internal/identity/revisions/languages/` in the same commit when parse
+  results change (see "Which identity revision to bump" in `AGENTS.md`).
 - **User-visible behavior** gets a changelog fragment: one file,
   `changelog.d/<section>/<name>.md`, holding the entry without its leading
   `- `. Do not edit `CHANGELOG.md`; the `changelog` pull request check fails a

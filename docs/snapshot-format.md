@@ -236,7 +236,9 @@ The signal is the `identity_revision` header field, described in
 must store `identity_revision` alongside them and re-index when it changes**;
 comparing the complete opaque string for equality is the whole protocol. A
 consumer that ignores it will silently serve IDs that no longer resolve, and
-entire-graph's own on-disk caches are namespaced by it for exactly this reason.
+entire-graph's own on-disk caches are keyed by the revisions it is derived
+from for exactly this reason (per language and core; see
+[ADR 0001](adr/0001-ga-schema-contract.md#parser-identity-corrections-and-consumer-upgrades)).
 
 Note that a correction moves IDs in both directions. Removing a phantom symbol
 can move a *real* symbol back to a shorter ID, because the phantom was forcing a

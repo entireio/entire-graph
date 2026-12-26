@@ -8,6 +8,8 @@ import (
 
 	sitter "github.com/smacker/go-tree-sitter"
 	"github.com/smacker/go-tree-sitter/c"
+
+	"github.com/entireio/entire-graph/internal/identity"
 )
 
 // Every shape the text finder misread in review is one the parse tree names exactly. Each case is a
@@ -114,8 +116,8 @@ func TestSearchSnapshotCachePreservesNameLine(t *testing.T) {
 		t.Fatalf("a symbol without a name line restored %d", got)
 	}
 	var revision int
-	if _, err := fmt.Sscanf(searchSnapshotCacheVersion, "search-snapshot-v%d-", &revision); err != nil || revision < 18 {
-		t.Fatalf("cache version %q: entries written before the current name-line producer must be retired", searchSnapshotCacheVersion)
+	if _, err := fmt.Sscanf(searchSnapshotCacheVersion(), "search-snapshot-v%d-", &revision); err != nil || revision < 18 {
+		t.Fatalf("cache version %q: entries written before the current name-line producer must be retired", searchSnapshotCacheVersion())
 	}
 }
 
@@ -362,7 +364,7 @@ func TestSearchSnapshotFromEarlierNameLineProducerIsNotReused(t *testing.T) {
 	if !validCachedSearchSnapshot(current, "repo", "dev", "tree", options) {
 		t.Fatal("control: a current-namespace entry does not validate, so the rejection below would prove nothing")
 	}
-	for _, old := range []string{"search-snapshot-v16-" + IdentityRevision, "search-snapshot-v17-" + IdentityRevision} {
+	for _, old := range []string{"search-snapshot-v16-" + identity.Core(), "search-snapshot-v17-" + identity.Core()} {
 		stale := current
 		stale.CacheVersion = old
 		if validCachedSearchSnapshot(stale, "repo", "dev", "tree", options) {

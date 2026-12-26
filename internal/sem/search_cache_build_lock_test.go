@@ -76,7 +76,7 @@ func TestColdBuildLockChild(t *testing.T) {
 		}
 		fmt.Printf("COLD-BUILD-LOCK-RESULT hit=%v results=%d\n", result.Stats.IndexCacheHit, len(result.Results))
 	case coldBuildLockRoleHold:
-		file, err := openCompleteBuildLockFile(cacheDir, "search", searchSnapshotCacheVersion, os.Getenv("COLD_BUILD_LOCK_KEY"))
+		file, err := openCompleteBuildLockFile(cacheDir, "search", searchSnapshotCacheVersion(), os.Getenv("COLD_BUILD_LOCK_KEY"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -218,12 +218,12 @@ func coldBuildLockKey(t *testing.T, repo string) string {
 	if _, err := SearchRepository(t.Context(), repo, "test-version", "Format ledger entry", options); err != nil {
 		t.Fatal(err)
 	}
-	locks, err := filepath.Glob(filepath.Join(probe, "search", searchSnapshotCacheVersion, "*.build.lock"))
+	locks, err := filepath.Glob(filepath.Join(probe, "search", searchSnapshotCacheVersion(), "*.build.lock"))
 	if err != nil || len(locks) != 1 {
 		t.Fatalf("want exactly one build lock beside the complete entry, got %v (err %v)", locks, err)
 	}
 	key := strings.TrimSuffix(filepath.Base(locks[0]), ".build.lock")
-	if _, err := os.Stat(filepath.Join(probe, "search", searchSnapshotCacheVersion, key+".json.gz")); err != nil {
+	if _, err := os.Stat(filepath.Join(probe, "search", searchSnapshotCacheVersion(), key+".json.gz")); err != nil {
 		t.Fatalf("the build lock is not named after the complete entry it guards: %v", err)
 	}
 	return key
@@ -231,7 +231,7 @@ func coldBuildLockKey(t *testing.T, repo string) string {
 
 func holdColdBuildLock(t *testing.T, cacheDir, key string) {
 	t.Helper()
-	file, err := openCompleteBuildLockFile(cacheDir, "search", searchSnapshotCacheVersion, key)
+	file, err := openCompleteBuildLockFile(cacheDir, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +305,7 @@ func TestColdBuildLockLeftByKilledHolderIsFree(t *testing.T) {
 	waitForFiles(t, ready)
 
 	// Premise: the helper really holds the lock.
-	probe, err := openCompleteBuildLockFile(cacheDir, "search", searchSnapshotCacheVersion, key)
+	probe, err := openCompleteBuildLockFile(cacheDir, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +319,7 @@ func TestColdBuildLockLeftByKilledHolderIsFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = holder.Wait()
-	lockPath := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion, key+".build.lock")
+	lockPath := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion(), key+".build.lock")
 	if _, err := os.Stat(lockPath); err != nil {
 		t.Fatalf("premise lost: the killed holder's lock file is gone: %v", err)
 	}
@@ -376,7 +376,7 @@ func TestColdBuildLockUnusableFallsBackToBuilding(t *testing.T) {
 	repo := selectiveFilterFixture(t)
 	key := coldBuildLockKey(t, repo)
 	cacheDir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(cacheDir, "search", searchSnapshotCacheVersion, key+".build.lock"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(cacheDir, "search", searchSnapshotCacheVersion(), key+".build.lock"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	options := coldBuildLockQueryOptions
@@ -402,18 +402,18 @@ func TestCompleteQueryWaitsOnColdBuildLockThenHits(t *testing.T) {
 	if _, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test-version", options, probe, false); err != nil || hit {
 		t.Fatalf("premise lost: probe build hit=%v err=%v", hit, err)
 	}
-	entries, err := filepath.Glob(filepath.Join(probe, "search", searchSnapshotCacheVersion, "*.build.lock"))
+	entries, err := filepath.Glob(filepath.Join(probe, "search", searchSnapshotCacheVersion(), "*.build.lock"))
 	if err != nil || len(entries) != 1 {
 		t.Fatalf("want exactly one build lock beside the complete entry, got %v (err %v)", entries, err)
 	}
 	key := strings.TrimSuffix(filepath.Base(entries[0]), ".build.lock")
-	published, err := os.ReadFile(filepath.Join(probe, "search", searchSnapshotCacheVersion, key+".json.gz"))
+	published, err := os.ReadFile(filepath.Join(probe, "search", searchSnapshotCacheVersion(), key+".json.gz"))
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	cacheDir := t.TempDir()
-	file, err := openCompleteBuildLockFile(cacheDir, "search", searchSnapshotCacheVersion, key)
+	file, err := openCompleteBuildLockFile(cacheDir, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -443,7 +443,7 @@ func TestCompleteQueryWaitsOnColdBuildLockThenHits(t *testing.T) {
 	case <-time.After(300 * time.Millisecond):
 	}
 	// The holder publishes, then releases.
-	if err := os.WriteFile(filepath.Join(cacheDir, "search", searchSnapshotCacheVersion, key+".json.gz"), published, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(cacheDir, "search", searchSnapshotCacheVersion(), key+".json.gz"), published, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := unlockBuildLockFile(file); err != nil {

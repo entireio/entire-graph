@@ -656,7 +656,13 @@ func readSearchStoreMetaKey(ctx context.Context, db *sql.DB, key string, value a
 		}
 		return err
 	}
-	return json.Unmarshal([]byte(encoded), value)
+	if err := json.Unmarshal([]byte(encoded), value); err != nil {
+		return err
+	}
+	if header, ok := value.(*SnapshotHeader); ok && key == "header" {
+		restampIdentityRevision(header)
+	}
+	return nil
 }
 
 // readSearchStoreGenerated restores FileRecord.Generated's source list; both

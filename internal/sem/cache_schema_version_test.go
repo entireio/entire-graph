@@ -171,7 +171,7 @@ func TestSearchSnapshotCacheMissesPersistedEntryFromAnotherSchemaVersion(t *test
 		Profile:         string(ProfileFull),
 	}
 	cacheDir := t.TempDir()
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, strings.Repeat("a", 64))
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), strings.Repeat("a", 64))
 	if err != nil {
 		t.Fatal(err)
 	}

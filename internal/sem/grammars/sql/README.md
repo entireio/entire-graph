@@ -50,8 +50,9 @@ location and extension differ by platform), so a second checkout of this
 grammar can silently reuse the first one's parser. Give each checkout its own
 cache by running `test` with `TREE_SITTER_LIBDIR` set to a separate directory,
 for example `TREE_SITTER_LIBDIR=$PWD/.tslib`. No generation or download occurs
-when building or running Graph. Update the identity revision whenever the
-resulting parser changes.
+when building or running Graph. Bump the SQL identity revision
+(`internal/identity/revisions/languages/sql`) whenever the resulting parser
+changes.
 
 Regression coverage lives in `internal/sem/sql_grammar_regression_test.go`;
 the PostgreSQL masking tests in `parser_postgres_regression_test.go` and

@@ -12,6 +12,7 @@ import (
 	"sort"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
+	"github.com/entireio/entire-graph/internal/identity"
 )
 
 // Provider records (the streamed snapshot/symbols/edges NDJSON emitted by the
@@ -79,7 +80,10 @@ import (
 // an inner #![cfg(test)] in an inline module to that module.
 // v54 retires snapshots listed before submodules, symlinks and the built-in
 // directory rule were reported, and before a rule could re-include that directory.
-const providerRecordsCacheVersion = "provider-records-v54-" + IdentityRevision
+// v55 keys every entry by the revisions of the languages in its tree and
+// names the directory after the core identity revision, which replaced the
+// one global identity revision.
+func providerRecordsCacheVersion() string { return "provider-records-v55-" + identity.Core() }
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+
@@ -114,6 +118,11 @@ type cachedProviderRecords struct {
 	// validated.
 	RecordsDigest string           `json:"records_digest"`
 	Summary       *SnapshotSummary `json:"summary,omitempty"`
+	// IdentityRevision is the identity_revision the stored header line
+	// carries. The key holds the revisions of the tree's languages only, so
+	// an entry survives a bump of another language; Load restamps that one
+	// field to this build's revision (restampProviderRecordsIdentityRevision).
+	IdentityRevision string `json:"identity_revision"`
 }
 
 // providerRecordsKey derives the cache key for a record stream. It intentionally
@@ -139,7 +148,7 @@ func providerRecordsKey(absRepo, repositoryKey, providerVersion, commit, tree, m
 // address the entry a build at another schema would have written. Production
 // reaches it only through providerRecordsKey, which supplies SchemaVersion.
 func providerRecordsKeyForSchema(schemaVersion, absRepo, repositoryKey, providerVersion, commit, tree, mode string, options ProviderSnapshotOptions, contexts ...context.Context) (string, error) {
-	return providerRecordsKeyForVersions(providerRecordsCacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, commit, tree, mode, options, contexts...)
+	return providerRecordsKeyForVersions(providerRecordsCacheVersion(), schemaVersion, absRepo, repositoryKey, providerVersion, commit, tree, mode, options, contexts...)
 }
 
 // providerRecordsKeyForVersions also takes the cache version explicitly, so a test
@@ -179,13 +188,19 @@ func providerRecordsKeyForVersions(cacheVersion, schemaVersion, absRepo, reposit
 	writeCacheKeyString(hash, "provider-version", providerVersion)
 	writeCacheKeyString(hash, "commit", commit)
 	writeCacheKeyString(hash, "tree", tree)
+	// The identity revisions of the tree's languages (identity_keys.go).
+	ctx := context.Background()
+	if len(contexts) > 0 && contexts[0] != nil {
+		ctx = contexts[0]
+	}
+	if tree != "" {
+		if err := writeLanguageRevisionsKey(ctx, hash, absRepo, tree, false); err != nil {
+			return "", err
+		}
+	}
 	if resolveProfile(options.Profile).emits("FILE_CHANGES_WITH") {
 		captured := options.historyCochanges
 		if captured == nil {
-			ctx := context.Background()
-			if len(contexts) > 0 && contexts[0] != nil {
-				ctx = contexts[0]
-			}
 			captured = &capturedFileCochanges{unavailable: true}
 			if gitMetadataSafeForSubprocessContext(ctx, absRepo) {
 				if pairs, err := gitutil.FileCochanges(ctx, absRepo, commit, 256); err == nil {
@@ -297,15 +312,15 @@ func BeginProviderRecordsCache(ctx context.Context, repo, providerVersion, commi
 	if err != nil {
 		return nil, err
 	}
-	transaction.entry, err = newCacheEntry(cacheDir, "records", providerRecordsCacheVersion, key)
+	transaction.entry, err = newCacheEntry(cacheDir, "records", providerRecordsCacheVersion(), key)
 	if err != nil {
 		return nil, err
 	}
-	transaction.streamEntry, err = newCacheStreamEntry(cacheDir, "records", providerRecordsCacheVersion, key)
+	transaction.streamEntry, err = newCacheStreamEntry(cacheDir, "records", providerRecordsCacheVersion(), key)
 	if err != nil {
 		return nil, err
 	}
-	noteCacheVersionUse(cacheDir, "records", providerRecordsCacheVersion)
+	noteCacheVersionUse(cacheDir, "records", providerRecordsCacheVersion())
 	transaction.enabled = true
 	return transaction, nil
 }
@@ -360,6 +375,10 @@ func (transaction *ProviderRecordsCacheTransaction) Load() ([]byte, *SnapshotSum
 	if !ok {
 		return nil, nil, false
 	}
+	records, ok = restampProviderRecordsIdentityRevision(records, cache.IdentityRevision, IdentityRevision())
+	if !ok {
+		return nil, nil, false
+	}
 	return records, cache.Summary, true
 }
 
@@ -389,6 +408,37 @@ const PortableRepoRoot = "."
 // header whose repo_root is PortableRepoRoot.
 const PortableRepoRootFeature = "portable_repo_root"
 
+// restampProviderRecordsIdentityRevision rewrites the header line's
+// identity_revision from the value the entry recorded to this build's, the
+// same literal way restampProviderRecordsRepoRoot rewrites repo_root. A header
+// that recorded no revision holds none to restamp and replays as stored; a
+// header line without exactly one field holding the recorded one is a miss.
+//
+// The result grows by append rather than from a capacity summed from input
+// lengths: code scanning flags a length sum used as an allocation size.
+func restampProviderRecordsIdentityRevision(records []byte, from, to string) ([]byte, bool) {
+	if from == "" || from == to {
+		return records, true
+	}
+	end := bytes.IndexByte(records, '\n')
+	if end < 0 {
+		return nil, false
+	}
+	field := func(value string) []byte {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil
+		}
+		return append([]byte(`"identity_revision":`), encoded...)
+	}
+	oldField, newField := field(from), field(to)
+	if oldField == nil || newField == nil || bytes.Count(records[:end], oldField) != 1 {
+		return nil, false
+	}
+	header := bytes.Replace(records[:end], oldField, newField, 1)
+	return append(append([]byte(nil), header...), records[end:]...), true
+}
+
 // restampProviderRecordsRepoRoot rewrites the header line's repo_root from the
 // checkout a stream was built in to the one replaying it, the only absolute path
 // a stream carries. Every other record is repository-relative.
@@ -399,6 +449,9 @@ const PortableRepoRootFeature = "portable_repo_root"
 // escaping). Anything short of exactly one match in that line is a miss rather
 // than a guess, which also covers a root whose encoding the terminal-safety
 // wrapper altered.
+//
+// The result grows by append rather than from a capacity summed from input
+// lengths: code scanning flags a length sum used as an allocation size.
 func restampProviderRecordsRepoRoot(records []byte, from, to string) ([]byte, bool) {
 	if from == to {
 		return records, true
@@ -420,9 +473,7 @@ func restampProviderRecordsRepoRoot(records []byte, from, to string) ([]byte, bo
 		return nil, false
 	}
 	header := bytes.Replace(records[:end], oldField, newField, 1)
-	restamped := make([]byte, 0, len(header)+len(records)-end)
-	restamped = append(restamped, header...)
-	return append(restamped, records[end:]...), true
+	return append(append([]byte(nil), header...), records[end:]...), true
 }
 
 func providerRecordsRepoRootField(root string) []byte {
@@ -467,6 +518,12 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		spool.Abandon()
 		return ErrRunDependentSnapshotNotCacheable
 	}
+	if summary != nil {
+		if err := refuseUncoveredLanguages(transaction.tree, summary.Languages); err != nil {
+			spool.Abandon()
+			return err
+		}
+	}
 	if observed.SchemaVersion != SchemaVersion ||
 		observed.Tree != transaction.tree ||
 		observed.Commit != transaction.commit ||
@@ -490,7 +547,7 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		return err
 	}
 	cache := cachedProviderRecords{
-		CacheVersion:    providerRecordsCacheVersion,
+		CacheVersion:    providerRecordsCacheVersion(),
 		SchemaVersion:   SchemaVersion,
 		ProviderVersion: transaction.providerVersion,
 		Commit:          transaction.commit,
@@ -502,6 +559,8 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		RepoScope:       cacheCheckoutScope(transaction.absRepo, transaction.ctx),
 		RecordsDigest:   digest.String(),
 		Summary:         summary,
+		// The stream's header line was written from observed.
+		IdentityRevision: observed.IdentityRevision,
 	}
 	return writeProviderRecords(transaction.entry, cache)
 }
@@ -521,7 +580,7 @@ func LoadProviderRecords(ctx context.Context, repo, providerVersion, commit, tre
 }
 
 func validCachedProviderRecords(cache cachedProviderRecords, providerVersion, commit, tree, mode string, options ProviderSnapshotOptions) bool {
-	return cache.CacheVersion == providerRecordsCacheVersion &&
+	return cache.CacheVersion == providerRecordsCacheVersion() &&
 		// The record bytes are replayed VERBATIM, so the schema they were serialized
 		// under is the schema the caller receives. Nothing else here separates two
 		// schemas: providerRecordsCacheVersion tracks the caching machinery, and
