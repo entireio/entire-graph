@@ -19,3 +19,5 @@ repository type by name; a call whose type cannot be told, such as
 repository's own `macro_rules!` macros and of `macro_rules!` bodies no longer
 give edges, and a call inside a nested function item is no longer also
 attributed to the enclosing function.
+The Rust identity revision rises to 2, so caches built before this change are
+not served for Rust files.
