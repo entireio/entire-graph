@@ -33,6 +33,47 @@ pub(super) fn local_declarers(f: &File) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
+impl Calls<'_> {
+    /// Report whether a name-resolved call or flow in `from` may bind the
+    /// local function `to`. A Dart local is visible only inside its
+    /// declaring block after its declaration: `from` must own a call site
+    /// of it within that scope, as the module pass records them.
+    pub(super) fn local_reachable(&self, from: &Symbol, to: &Symbol) -> bool {
+        if to.language != "Dart" {
+            return js_calls::reachable(from, to);
+        }
+        let f = self.source;
+        let Some(sites) = f.module_sites.as_deref() else {
+            return false;
+        };
+        let Some(scopes) = sites.locals.get(to.name.as_str()) else {
+            return false;
+        };
+        let owns = |at: usize| {
+            from.source_start_byte <= at
+                && at < from.source_end_byte
+                && !f.symbols.iter().any(|s| {
+                    matches!(s.kind.as_str(), "function" | "method")
+                        && s.id != from.id
+                        && from.source_start_byte <= s.source_start_byte
+                        && s.source_end_byte <= from.source_end_byte
+                        && s.source_start_byte <= at
+                        && at < s.source_end_byte
+                })
+        };
+        scopes
+            .iter()
+            .filter(|local| local.function == Some(to.source_start_byte))
+            .any(|local| {
+                sites.calls.iter().any(|call| {
+                    call.name == to.name
+                        && local.scope.contains(&call.span.start)
+                        && owns(call.span.start)
+                })
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -60,6 +101,10 @@ mod tests {
     /// Calls of one Dart file as `caller -> callee` qualified names and
     /// lines, with each call's resolution, for both profiles.
     fn calls(src: &str) -> [Vec<String>; 2] {
+        relations(src, &["CALLS", "ASYNC_CALLS"])
+    }
+
+    fn relations(src: &str, kinds: &[&str]) -> [Vec<String>; 2] {
         [false, true].map(|full| {
             let mut inv = Inventory {
                 full,
@@ -80,10 +125,14 @@ mod tests {
             };
             let mut rows = Vec::new();
             resolve(&inv, &mut |r| {
-                if matches!(r.kind.as_str(), "CALLS" | "ASYNC_CALLS") {
+                if kinds.contains(&r.kind.as_str()) {
                     rows.push(format!(
                         "{}{} -> {} {}",
-                        if r.kind == "CALLS" { "" } else { "async " },
+                        match r.kind.as_str() {
+                            "CALLS" => "",
+                            "ASYNC_CALLS" => "async ",
+                            _ => "flow ",
+                        },
                         line(&r.from_id),
                         line(&r.to_id),
                         r.resolution
@@ -166,6 +215,28 @@ mod tests {
                 "void outer() {\n  final g = () {\n    void gone() {}\n  };\n  gone();\n  g();\n}\n",
             ),
             &["inner@1 -> deep@3 exact"],
+        );
+    }
+
+    #[test]
+    fn a_local_function_flows_into_its_caller_only_in_scope() {
+        let [fast, full] = relations(
+            concat!(
+                "int f() {\n  int inF() => 1;\n  return inF();\n}\n",
+                "class Box {\n  int m() {\n    int inM() => 1;\n    return inM();\n  }\n\n",
+                "  int get g {\n    int inG() => 2;\n    return inG();\n  }\n\n",
+                "  int w() {\n    return inM();\n  }\n}\n",
+            ),
+            &["DATA_FLOWS"],
+        );
+        assert!(fast.is_empty(), "{fast:?}");
+        assert_eq!(
+            full,
+            [
+                "flow Box.inG@12 -> Box.g@11 exact",
+                "flow Box.inM@7 -> Box.m@6 exact",
+                "flow inF@2 -> f@1 exact",
+            ]
         );
     }
 

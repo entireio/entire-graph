@@ -1285,7 +1285,7 @@ impl Calls<'_> {
                 && (methods || s.kind != "method")
                 && (lang != "PHP" || !is_type(s))
                 && &s.id != id
-                && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
+                && (!s.local || from.is_some_and(|p| self.local_reachable(p, s)))
         };
         let python = (lang == "Python").then(|| python::mask(block));
         let template = (lang == "Rust")

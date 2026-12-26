@@ -452,7 +452,7 @@ corpus/case-1688 A TypeScript parameter shadows an unrelated class of the same n
 corpus/case-1732 C++ function prototypes do not create file-level invocations
 - file:ui/text.hpp -> C++:ui/text.cpp:function:text_size
 
-cases/dart-local-function-scope Dart binds a call to a local function only inside the declaring block after its declaration, and never through another function or a receiver
+cases/dart-local-function-scope Dart binds a call to a local function only inside the declaring block after its declaration, and never through another function, a part file or a receiver
 + Dart:lib/nested/nested.dart:function:outer -> Dart:lib/nested/nested.dart:function:helper exact
 - Dart:lib/nested/nested.dart:function:other -> Dart:lib/nested/nested.dart:function:helper
 + Dart:lib/blocks/blocks.dart:function:inside -> Dart:lib/blocks/blocks.dart:function:inner exact
@@ -465,6 +465,12 @@ cases/dart-local-function-scope Dart binds a call to a local function only insid
 - Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:method:Box.step
 + Dart:lib/closures/closures.dart:function:inner -> Dart:lib/closures/closures.dart:function:deep exact
 - Dart:lib/closures/closures.dart:function:outer -> Dart:lib/closures/closures.dart:function:hidden
++ Dart:lib/parts/library.dart:function:owner -> Dart:lib/parts/library.dart:function:tool exact
+- Dart:lib/parts/piece.dart:function:stranger -> Dart:lib/parts/library.dart:function:tool
++ Dart:lib/accessors/accessors.dart:method:Gauge.Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.seed exact
++ Dart:lib/accessors/accessors.dart:method:Gauge.level -> Dart:lib/accessors/accessors.dart:method:Gauge.read exact
+- Dart:lib/accessors/accessors.dart:method:Gauge.peek -> Dart:lib/accessors/accessors.dart:method:Gauge.read
+- Dart:lib/accessors/accessors.dart:method:Gauge.peek -> Dart:lib/accessors/accessors.dart:method:Gauge.seed
 
 cases/dart-local-function-shadow A Dart local function shadows a same-named top-level function only inside its own scope
 + Dart:lib/shadow.dart:function:outer -> Dart:lib/shadow.dart:function:helper#sig:f6822f6ea2992a9a#2 exact

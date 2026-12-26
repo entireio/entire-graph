@@ -1,4 +1,23 @@
 fixture-archive v1
+file "lib/accessors/accessors.dart" 208
+class Gauge {
+  final int start;
+
+  Gauge() : start = 0 {
+    int seed() => 1;
+    seed();
+  }
+
+  int get level {
+    int read() => 2;
+    return read();
+  }
+
+  int peek() {
+    return read() + seed();
+  }
+}
+
 file "lib/blocks/blocks.dart" 187
 void inside(bool a) {
   if (a) {
@@ -66,6 +85,21 @@ void outer() {
 
 void other() {
   helper();
+}
+
+file "lib/parts/library.dart" 64
+part 'piece.dart';
+
+void owner() {
+  void tool() {}
+  tool();
+}
+
+file "lib/parts/piece.dart" 55
+part of 'library.dart';
+
+void stranger() {
+  tool();
 }
 
 file "pubspec.yaml" 10

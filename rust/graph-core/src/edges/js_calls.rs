@@ -20,9 +20,7 @@ pub(super) fn collisions<'a>(file: &'a File, bindings: &'a imports::Bindings) ->
 }
 
 pub(super) fn reachable(from: &Symbol, to: &Symbol) -> bool {
-    // Dart binds a call to a local function from its call site, in the
-    // module pass: only there are the declaring block and position known.
-    if from.file_path != to.file_path || to.language == "Dart" {
+    if from.file_path != to.file_path {
         return false;
     }
     if js(&from.language)
