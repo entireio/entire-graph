@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "7e22cae5b688",
+  "session_id": "7edb8878-9a31-4818-b592-a9512d556106",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T09:36:24.40841Z",
+  "branch": "graph/3644-gdscript-typed-receivers",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3644-gdscript-typed-receivers.md",
+    "docs/language-support.md",
+    "docs/semantic-provider-requirements.md",
+    "internal/sem/provider.go",
+    "internal/sem/script_languages_test.go",
+    "internal/sem/testdata/langmatrix/gdscript/ledger.gd",
+    "rust/graph-core/src/fallback/scripts.rs",
+    "rust/graph-core/src/fallback/scripts/game.rs",
+    "rust/graph-core/unwrap-allowlist.txt"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "115862e36c67",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 139,
+    "cache_creation_tokens": 186178,
+    "cache_read_tokens": 9132066,
+    "output_tokens": 65146,
+    "api_call_count": 70
+  },
+  "session_token_usage": {
+    "input_tokens": 139,
+    "cache_creation_tokens": 186178,
+    "cache_read_tokens": 9132066,
+    "output_tokens": 65146,
+    "api_call_count": 70
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
