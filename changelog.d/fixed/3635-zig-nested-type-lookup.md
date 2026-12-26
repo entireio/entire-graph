@@ -16,3 +16,5 @@ path the syntax tree cannot decide, such as a call through a variable a
 container declares (`N.cache.clear()`), keeps the edges it had. The
 declaration of a function in a container declared in a function body is no
 longer a call of a file-level function of the same name.
+The Zig identity revision is raised, so cached Zig results from before this
+change are rebuilt.
