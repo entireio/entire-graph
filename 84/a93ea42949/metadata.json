@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "84a93ea42949",
+  "strategy": "manual-commit",
+  "branch": "codex/3516-header-parsing-rust-tests",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/syntax/c_family/macros.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/84/a93ea42949/0/metadata.json",
+      "transcript": "/84/a93ea42949/0/full.jsonl",
+      "compact_transcript": "/84/a93ea42949/0/transcript.jsonl",
+      "content_hash": "/84/a93ea42949/0/content_hash.txt",
+      "prompt": "/84/a93ea42949/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 24229,
+    "cache_read_tokens": 3176216,
+    "output_tokens": 11738,
+    "api_call_count": 21,
+    "subagent_tokens": {
+      "input_tokens": 20,
+      "cache_creation_tokens": 41808,
+      "cache_read_tokens": 365854,
+      "output_tokens": 7788,
+      "api_call_count": 10
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "5ae982cb9c20b7392714e1c6902d74cd2fb2535e"
+  ]
+}
