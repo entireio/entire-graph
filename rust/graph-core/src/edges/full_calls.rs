@@ -2082,6 +2082,30 @@ def method(): Client.open()
     }
 
     #[test]
+    fn python_constant_initializer_keeps_module_calls() {
+        for full in [true, false] {
+            let calls = |lhs: &str| {
+                let rows = snapshot(
+                    &[
+                        ("util.py", "def build(): pass"),
+                        (
+                            "app.py",
+                            &format!("from util import build as assemble\n{lhs} = [assemble()]"),
+                        ),
+                    ],
+                    full,
+                );
+                has_edge(&rows, "CALLS", "file:app.py", "util.py:function:build")
+            };
+            let ordinary = calls("handlers");
+            assert_eq!(calls("HANDLERS"), ordinary, "full={full}");
+            if full {
+                assert!(ordinary);
+            }
+        }
+    }
+
+    #[test]
     fn python_constant_wildcard_aliases() {
         let inv = inventory(
             &[

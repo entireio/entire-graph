@@ -760,9 +760,9 @@ pub(crate) fn resolve_masked_with_sites(
             {
                 continue;
             }
-            // Preserve package initializer calls and registration evidence
-            // on the file, including multi-name Go declarations.
-            if f.language == "Go" && from.kind == "variable" {
+            // Keep initializer calls on the file for Go registrations and
+            // Python's module-scoped import bindings.
+            if matches!(f.language.as_str(), "Go" | "Python") && from.kind == "variable" {
                 continue;
             }
             let range = if (js(&f.language)
