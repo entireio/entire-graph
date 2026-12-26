@@ -187,7 +187,9 @@ entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--session
 ```
 
 Local report over the coding-agent session transcripts already on disk
-(`~/.claude/projects/<path-slug>/*.jsonl`; `--sessions-dir` overrides the lookup). Reports graph
+(`~/.claude/projects/<path-slug>/*.jsonl` and Codex rollouts for this checkout
+under `$CODEX_HOME/sessions/`, default `~/.codex/sessions/`). `--sessions-dir`
+overrides the lookup. Reports graph
 calls per verb vs. exploration calls (`Read` whole-file / `Read` line-range / `Grep` / `Glob` /
 shell `grep|find|cat|head|tail|sed|awk`), observed result bytes, session tokens reported by transcript
 `usage`, and **observed follow-up** rates with a signed modeled balance, explicitly not measured savings.
@@ -209,6 +211,10 @@ call. Path overlap is a suffix match on extension-bearing paths named by result 
 coverage diagnostics, VERIFY and source-body mentions name no located file. One read is
 span-attributed to one result and counted as shared for other results naming that file.
 
+Codex batches count recognizable commands separately. Polls and waits do not
+consume follow-up slots. Incomplete and ambiguous output stays outside the model.
+Codex subagents have separate session IDs. See [report limits](docs/operations.md#command-and-output-attribution).
+
 The legacy 1:1 model (`--verbose`, `estimated_savings_*`) assumes each observed locate result replaces ONE
 exploration result, priced using that session's average exploration bytes/result, then subtracts
 graph result bytes. The 1:1 substitution is unvalidated; bytes/4 is only a rough token estimate.
@@ -220,7 +226,7 @@ Legacy positive-only savings, percentage and graph-first JSON fields remain for 
 they are not human-facing evidence of savings or behavior. No network; local parse-cache writes
 can be disabled with `--no-cache`.
 `--transcript <path>` narrows
-the whole report to one session (that transcript plus its `<session>/subagents/*.jsonl`), which is
+the whole report to one session (including `<session>/subagents/*.jsonl` for Claude Code), which is
 the scope `entire graph statusline` renders as a live Claude Code status line, in tokens only,
 after the indexed graph's size (`N nodes | M edges`, shown only when HEAD itself is indexed).
 The status line is opt-in: `entire graph setup` asks at a terminal (default no) before installing

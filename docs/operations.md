@@ -404,6 +404,97 @@ A read shared by multiple results is a follow-up for all of them, with its span
 attributed to one result. All classes reconcile to the observed-result denominator.
 An absent follow-up is not proof of an avoided call.
 
+### Claude Code and Codex discovery
+
+Stats reads Claude Code's project directory and checks rollout headers under
+`$CODEX_HOME/sessions/` (default `~/.codex/sessions/`). It includes Codex sessions
+whose recorded working directory is the requested checkout or an existing
+subdirectory within it. Automatic discovery skips links, nested checkouts and
+files without a recognizable header or absolute working directory. Use
+`--sessions-dir <path>` to scan a directory tree explicitly, including other
+checkouts, or `--transcript <path>` for a single rollout. Codex subagents have
+separate session IDs. A Claude transcript still includes its subagent files.
+
+Automatic Codex discovery opens headers of files modified within the
+`--since` window. When one of them matches, it also opens the headers of older
+rollouts and reads those of a matching session, for the usage baseline and the
+original calls of a replay; records before the cutoff do not count. The shared
+reader needs a complete
+rollout in memory, so directory reports skip Codex files larger than 256 MiB
+and show their count in text and `oversized_codex_transcripts_skipped`.
+An explicit `--transcript` over this limit returns an error. This size limit
+applies only to Codex rollouts.
+
+The shared Entire CLI transcript reader supplies Codex calls, deliveries and
+usage. Cached input is separate from uncached input. Output already includes
+reasoning tokens. When one rollout is a prefix of another for the same session,
+stats prefers the longer timeline so that a later completion or read survives.
+For overlapping copies, stats takes the highest cumulative value of each usage
+counter for the session. With `--since`, it subtracts the highest known values
+before the cutoff once, even if only one copy contains the earlier snapshots.
+Calls belong to the window in which they were issued.
+
+### Command and output attribution
+
+Stats inspects literal shell commands, including direct `exec_command` calls and
+literal commands in JavaScript wrappers. It never executes transcript text.
+It counts separate unconditional commands in a batch and examines the leading
+stage of each pipeline. Writes, uncalled function bodies, loops, conditional
+branches and dynamically constructed commands can be absent from the counts.
+The scanner stops at simple top-level exits and an explicit `false` under
+`set -e`. After `set -e`, a command other than `set`, `true` or `:` might fail
+and end its shell when it is not tested: not before `&&` or `||`, not after
+`!`, not in a declaration such as `export x=$(cmd)`, not in a condition and
+not in a background job. This includes the last command of a list, a bare
+`x=$(cmd)`, a command in a group, a subshell, a branch or loop body, and the
+head of a pipeline. A list in a subshell can fail even when its last command
+is `true`. An `exit`, a `return` or an `exec` of a command in a list, group,
+branch, loop body or called function may end its shell without `set -e` too.
+`set -e` and `set +e` apply from where they run, in groups as well, and in a
+subshell only until it ends. A set that may not have run leaves errexit
+unknown. Every command after such a stop, at any depth, is unconfirmed, as
+in a conditional batch; a stop inside a subshell reaches past the subshell
+only when the shell around it may run under `set -e`:
+`set -euo pipefail; cd repo; entire graph query | head` counts no call, and
+`(set -e; false); entire graph query` counts the lookup. A `cd` that may not
+have run, or runs in a group, subshell, background job or function, leaves
+the root of later lookups unknown.
+If such a command could print, the delivered output is unattributed, so
+`set -e; entire graph query; echo note` prices nothing as the lookup's result.
+It cannot
+predict arbitrary exit statuses or JavaScript data flow. Redirects are read
+from the parsed command, so a here-document body is data. A command whose
+standard output goes to a file is counted, but the delivered output is
+unattributed because none of it is that command's result.
+A batch occupies one follow-up slot. The window starts after the final
+delivery, excluding already-issued calls, waits and polls. When a Codex item
+has only a completion record, its first observable call is at completion.
+
+A literal `cd sub; entire graph query --repo .` prices files under `sub`, as
+does a literal `workdir` on a wrapped `exec_command`. A dynamic directory such
+as `cd "$TARGET"`, or a `cd` inside a list, group, subshell or pipeline, leaves
+the root of later lookups unknown, so their results contribute no gross covered
+bytes. For a conditional batch like
+`cd sub && entire graph query`, stats cannot tell whether the shell reached
+the lookup. When no lookup or exploration command is confirmed, it records
+an `unconfirmed_batches` entry and adds the output to
+`unattributed_returned_bytes` without counting the possible call.
+
+Complete attributable results include all their delivered chunks. For Codex,
+JSON reports `incomplete_calls` and `partial_returned_bytes` for commands
+awaiting completion. If a cumulative command snapshot does not extend an
+earlier one, the call stays incomplete. `conflicting_snapshots` counts these
+calls, and only the known partial bytes count. `orphan_results` counts deliveries
+without a matching call. Their bytes are unattributed. A matching copy of
+the same delivery in another transcript of that session resolves the orphan.
+For combined output with unclear boundaries, `ambiguous_calls` counts affected
+commands and `unattributed_returned_bytes` counts the output once. This includes
+shell substitutions, a heredoc mixed with a lookup and wrappers that print
+additional text. Only complete, attributable results contribute to follow-up
+rates and the model. Text reports flag these gaps too. Stats runs in the Go host with either engine selected.
+
+### Interpreting the model
+
 The signed modeled balance assumes each no-follow-up result replaced one average
 exploration result of its session, subtracts all locate-result bytes and converts
 bytes/4 to estimated tokens. It retains losses and states its credited population.

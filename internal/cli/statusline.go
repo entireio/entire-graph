@@ -184,7 +184,7 @@ func renderStatusline(ctx context.Context, opts Options, cacheDir string) (lines
 	if distance == 0 {
 		size.symbols, size.relations, size.ok = sem.IndexEntryCounts(current)
 	}
-	figures, ok := statuslineFiguresFor(input.TranscriptPath, repo, tree, cacheDir, opts.Version)
+	figures, ok := statuslineFiguresFor(ctx, input.TranscriptPath, repo, tree, cacheDir, opts.Version)
 	if !ok || ctx.Err() != nil {
 		return nil, usedCacheDir
 	}
@@ -323,7 +323,7 @@ type statuslineGraphSize struct {
 // tree and this binary are unchanged, and otherwise runs the stats collector and caches the result.
 // The collector resumes a transcript that only grew from where the last render stopped
 // (transcriptResume), so it parses only the appended lines.
-func statuslineFiguresFor(transcript, repo, tree, cacheDir, version string) (statuslineFigures, bool) {
+func statuslineFiguresFor(ctx context.Context, transcript, repo, tree, cacheDir, version string) (statuslineFigures, bool) {
 	files, err := listTranscriptFiles(transcript, true)
 	if err != nil || len(files) == 0 {
 		return statuslineFigures{}, false
@@ -350,7 +350,10 @@ func statuslineFiguresFor(transcript, repo, tree, cacheDir, version string) (sta
 	collector := newStatsCollector()
 	collector.cache = openStatsCacheIn(cacheDir, "statusline", transcript, version, files)
 	collector.resume = newTranscriptResume(cacheDir, version)
-	collector.run(files, time.Time{})
+	collector.run(ctx, files, time.Time{})
+	if ctx.Err() != nil {
+		return statuslineFigures{}, false
+	}
 	report := statsResponse{RepoRoot: repo}
 	collector.finish(&report, time.Time{})
 	figures := statuslineFigures{
