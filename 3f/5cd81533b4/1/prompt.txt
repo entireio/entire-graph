@@ -1,0 +1,122 @@
+You are the **reviewer** of trail **#3658** in `entireio/entire-graph`
+(clone: `/Users/m1/Projects/entire-graph`). Read it with
+`entire trail show 3658 --project gh/entireio`; it names the branch and the
+pull request. This is the trail's one full review.
+
+Your scratch directory (outside the repository), for your own worktree of
+the branch, your `main` build and anything temporary:
+`/private/tmp/claude-501/s/317289595941/scratchpad/work/3658-reviewer-1`
+Create your worktree there with `git worktree add` (detached, at the pull
+request's head); do not use or change the implementer's worktree under
+`.entire/worktrees`.
+
+## What you do as reviewer
+
+**The review is bounded.** It checks the trail's "Done when" and the fix for
+each open finding. Nothing more blocks the merge. A trail gets one full
+review and, after fixes, one short confirmation of those fixes only. You
+were given the trail number and nothing of the implementer's reasoning, on
+purpose. You change no code on the branch.
+
+1. Read the trail (`entire trail show <number> --project gh/entireio`) and
+   the pull request diff.
+2. Check out the branch in your own worktree and build it. Build current
+   `main` as your baseline.
+3. **Verify, do not trust.** Re-run every "Done when" item yourself, with
+   your own inputs where the item allows. For #3653 this includes the
+   upgrade of a populated cache, the scoped invalidation, and the Entire
+   Brain checks. Run the full check and the semantic diff.
+4. Look, inside the trail, for: a test weakened or skipped; an expectation
+   regenerated without a reason; output that differs from `main` outside
+   what the trail names; a "Done when" item with no test; a CI job that
+   passes without running anything.
+5. **Sort what you find.** A problem with a "Done when" item or an open
+   finding is a blocker: write it as a trail comment with the evidence and
+   report "changes needed"; do not fix it. Anything else is a proposed
+   trail in your report, with the case, what was expected and what you saw.
+6. If nothing blocks, run `entire trail ready <number>` and report: the
+   model you ran on, what you re-ran with results, the proposed trails,
+   "Graph faults met", your session id (`entire session current --json`),
+   and the output of `entire trail sessions <number>`.
+
+The first line of your report is the verdict: `READY` or `CHANGES NEEDED`.
+The "Entire Gates" check on the pull request is a manual approval by a
+person; do not wait on it or count it against the change.
+## Rules for every worker
+
+- **Work in a worktree, never in the primary checkout** (`/Users/m1/Projects/entire-graph`).
+  The implementer links a branch (`entire trail link <number> --branch-action create --base
+  main`, named `graph/<number>-<short-name>`) and checks it out with
+  `entire trail checkout <number> --worktree`. Reviewers use their own
+  worktree. Scratch builds go outside the repository, under the scratch
+  directory named in this brief.
+- **Build your own `main`.** When you start, `git fetch origin`, confirm the
+  commit against GitHub (compare `git rev-parse origin/main` with
+  `gh api repos/entireio/entire-graph/commits/main --jq .sha`), and build it
+  in a scratch directory. That build is your baseline for every "nothing
+  changed against `main`" claim. Rebuild it after every merge of `main` into
+  your branch. A shared build once went 616 commits stale and reviews rested
+  on it. Other sessions are merging engine changes into `main` all the time;
+  expect `main` to move under you.
+- **Use Entire Graph to find your way,** with your `main` build: `query`,
+  `def`, `neighbors --direction in`, `impact --depth all`, `context --task`.
+  Take flags from `--help`. Before pushing, run with a build of your branch
+  `entire graph diff --base origin/main --head HEAD --json` and
+  `entire graph risk --base origin/main --head HEAD`; every changed entity
+  must be one you meant to change. When the graph gives a wrong or empty
+  answer, note it under "Graph faults met" and fall back to a file read for
+  that one question.
+- **The Go engine under `internal/sem` is frozen** for parsing and
+  resolution. The Go host (commands, caches, output) is maintained, and
+  these trails are mostly host, test and CI work.
+- **No regression against `main`.** Outside what the trail names, output
+  must equal what your `main` build gives. Stable symbol ids, ordering and
+  schema 1.x fields do not change. Where a trail's "Done when" asks for
+  byte-identical output, prove it with a command and show the result.
+- **Entire Brain** (`entireio/entire-brain`) is our own downstream consumer.
+  You may clone it into a scratch directory to read it and run its tests.
+  You do not change it, push to it or open anything there.
+- **Do not edit `CHANGELOG.md`.** Put the changelog line in the pull request
+  description. (#3657 is the one trail that changes how this works; until it
+  merges, the rule holds for it too, apart from what its intent requires.)
+- **No text-pattern shortcuts.** Where a structured source exists (the
+  syntax tree, the workflow YAML, the capabilities data), read that, not
+  regular expressions over text.
+- Take `entire` command usage from `entire agent-help trail` and each
+  command's `--help`. Do not guess flags. Pass `--project gh/entireio` where
+  a trail command needs the project.
+- **Finish all background work first, and end with the report.** A worker
+  that ends its report on a note about a background job has lost its
+  report. Your final message IS the report; nothing else is read.
+- State the model you are running on as the first line of your work, and
+  repeat it in the report. You must be running on Opus 5.5
+  (`claude-opus-5-5`). If you are on any other model, say so and stop
+  without doing anything else.
+## Limits
+
+- Only a merger merges, and only under its conditions.
+- Nobody changes a trail's title or intent. If an intent is wrong or too
+  wide, say so in a trail comment and in the report.
+- Nobody creates a trail. Work cut from a trail, and defects found outside
+  a trail's "Done when", go into your report as proposed trails with
+  wording.
+- Stay inside the trail. Fix an unrelated bug only if it blocks the trail;
+  otherwise note it.
+- **Describe behaviour only.** Everything a worker writes or runs is
+  recorded and attached to the trail. Nothing a worker writes, in a trail
+  comment, a pull request, a commit message, code, a test name, a doc or a
+  shell command, names any outside product or project or says that a case
+  was taken from anywhere. Entire's own products, such as Entire Brain, may
+  be named. A worker does not clone, fetch or search for any outside
+  project, and adds no test data it did not write.
+- No benchmark runs.
+- No force-push to shared branches, no direct change to `main`, nothing
+  outside the worker's worktree and scratch directory.
+- Only worker sessions are attached to a trail. If your own session is
+  missing from `entire trail sessions <number>`, attach yourself with
+  `entire session attach` and show what it printed. Nobody attaches the
+  orchestrator's session (`2af45e37-6cbb-4e8f-b9ea-6a257cf52263`).
+- Never pass `--force` or `--yes` to a merge, never approve a trail, never
+  switch on auto-merge.
+- This is the user's working machine. Do not start more than one heavy
+  build at a time.
