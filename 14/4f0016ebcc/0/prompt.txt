@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>bs10eo1hk</task-id>
+<tool-use-id>toolu_01JzergqHwijN9mJmRyzsgcw</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/bs10eo1hk.output</output-file>
+<status>completed</status>
+<summary>Background command "Get shared main build" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bg3f8tx8o</task-id>
+<tool-use-id>toolu_012TkLRqMcpd8zL2Akgg9FxU</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/bg3f8tx8o.output</output-file>
+<status>completed</status>
+<summary>Background command "Run full internal/sem package tests via lock" completed (exit code 0)</summary>
+</task-notification>

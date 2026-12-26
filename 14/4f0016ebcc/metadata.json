@@ -1,0 +1,58 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "144f0016ebcc",
+  "strategy": "manual-commit",
+  "branch": "graph/3653-identity-revision-per-language",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/release-scoping.yml",
+    "AGENTS.md",
+    "changelog.d/changed/3653-identity-revision-per-language.md",
+    "cmd/grammar-refresh/main.go",
+    "internal/gitutil/worktree_paths.go",
+    "internal/identity/revisions/core",
+    "internal/sem/cache_key.go",
+    "internal/sem/engine_cache_key_test.go",
+    "internal/sem/head_indexed.go",
+    "internal/sem/identity_keys.go",
+    "internal/sem/identity_keys_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/index_extraction.go",
+    "internal/sem/jsx_ampersand_test.go",
+    "internal/sem/julia_signature_review_test.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "tools/releasescoping/releasescoping_test.go",
+    "tools/releasescoping/run_task.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/14/4f0016ebcc/0/metadata.json",
+      "transcript": "/14/4f0016ebcc/0/full.jsonl",
+      "compact_transcript": "/14/4f0016ebcc/0/transcript.jsonl",
+      "content_hash": "/14/4f0016ebcc/0/content_hash.txt",
+      "prompt": "/14/4f0016ebcc/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 184,
+    "cache_creation_tokens": 180740,
+    "cache_read_tokens": 12340133,
+    "output_tokens": 54843,
+    "api_call_count": 91
+  },
+  "redaction": {
+    "replacements": 11,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 11,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

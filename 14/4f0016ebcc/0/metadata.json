@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "144f0016ebcc",
+  "session_id": "c300be9d-7539-4189-a6bc-04263f49a2e3",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T08:51:36.632098Z",
+  "branch": "graph/3653-identity-revision-per-language",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/release-scoping.yml",
+    "AGENTS.md",
+    "changelog.d/changed/3653-identity-revision-per-language.md",
+    "cmd/grammar-refresh/main.go",
+    "internal/gitutil/worktree_paths.go",
+    "internal/identity/revisions/core",
+    "internal/sem/cache_key.go",
+    "internal/sem/engine_cache_key_test.go",
+    "internal/sem/head_indexed.go",
+    "internal/sem/identity_keys.go",
+    "internal/sem/identity_keys_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/index_extraction.go",
+    "internal/sem/jsx_ampersand_test.go",
+    "internal/sem/julia_signature_review_test.go",
+    "internal/sem/records_cache.go",
+    "internal/sem/search_cache.go",
+    "tools/releasescoping/releasescoping_test.go",
+    "tools/releasescoping/run_task.py"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "44bd6157b9c9",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 184,
+    "cache_creation_tokens": 180740,
+    "cache_read_tokens": 12340133,
+    "output_tokens": 54843,
+    "api_call_count": 91
+  },
+  "session_token_usage": {
+    "input_tokens": 184,
+    "cache_creation_tokens": 180740,
+    "cache_read_tokens": 12340133,
+    "output_tokens": 54843,
+    "api_call_count": 91
+  },
+  "redaction": {
+    "replacements": 11,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 11,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
