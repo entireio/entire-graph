@@ -225,6 +225,10 @@ struct Events {
     // it names may run at any point from there on.
     uses: Vec<(String, usize, Scope)>,
     defines: HashSet<String>,
+    // The names `alias` defines, which replace commands only with
+    // `shopt -s expand_aliases`, and whether the file sets it.
+    aliases: Vec<String>,
+    expands: bool,
     loops: Vec<Range<usize>>,
     sources: Vec<Option<(String, Base)>>,
     paths: HashMap<usize, (String, usize)>,
@@ -738,6 +742,10 @@ impl Events {
             }
         }
         ev.list.sort_by_key(|e| e.at);
+        let aliases = std::mem::take(&mut ev.aliases);
+        if ev.expands {
+            ev.defines.extend(aliases);
+        }
         ev
     }
 
@@ -974,8 +982,8 @@ impl Events {
                     name_in(&word, &mut writes);
                 }
             }
-            // A computed command they run may be `eval`, unless a `/` in
-            // it makes it a file.
+            // A computed command they run is not known, unless a `/` in it
+            // makes it a file.
             "exec" | "env" | "nohup" | "sudo" | "xargs" => {
                 opaque |= wrapped(name, args, src)
                     .is_some_and(|c| unquoted(*c, src).is_none() && !runs_file(*c, src));
@@ -1014,10 +1022,12 @@ impl Events {
             // shell, which the scopes here take for a child shell.
             "shopt" => {
                 let words: Vec<_> = args.iter().map(|a| unquoted(*a, src)).collect();
-                opaque |= words
-                    .iter()
-                    .any(|w| w.is_none() || w.as_deref() == Some("lastpipe"))
-                    && words.iter().any(|w| w.as_deref() == Some("-s"));
+                let set = words.iter().any(|w| w.as_deref() == Some("-s"));
+                opaque |=
+                    set && (words.iter()).any(|w| w.is_none() || w.as_deref() == Some("lastpipe"));
+                // Aliases replace commands only once a script expands them.
+                self.expands |=
+                    set && (words.iter()).any(|w| w.as_deref() == Some("expand_aliases"));
             }
             // Text these run as code later: computed when it starts with an
             // expansion, and otherwise any name in it may be assigned.
@@ -1035,10 +1045,15 @@ impl Events {
                     for word in parts.iter().filter_map(|p| unquoted(*p, src)) {
                         writes.extend(operands(&word).map(String::from));
                     }
-                    // `alias python3=...` defines a command of that name.
+                    // `alias g='cd /tmp'` defines a command of that name, whose
+                    // text runs like trap code wherever it is used.
                     let defined = unquoted(*arg, src).filter(|_| name == "alias");
-                    if let Some((alias, _)) = defined.as_deref().and_then(|w| w.split_once('=')) {
-                        self.defines.insert(alias.to_owned());
+                    if let Some((alias, code)) = defined.as_deref().and_then(|w| w.split_once('='))
+                    {
+                        self.aliases.push(alias.to_owned());
+                        if let Some(code) = Events::parse(code) {
+                            self.adopt(code, span.clone(), scope);
+                        }
                     }
                 }
             }
@@ -1228,7 +1243,7 @@ impl Events {
             .any(|(u, _)| !visible.iter().any(|(c, ..)| u.at < c.at && c.at < at));
         let reaches = |q: &Instance| {
             visible.iter().any(|(c, of, ..)| match &c.scope.function {
-                None => of.iter().any(|i| flow.before(i, q, false)),
+                None => of.iter().any(|i| flow.ahead(i, q)),
                 Some(f) => Some(f) == function && c.at < at,
             })
         };
@@ -1356,8 +1371,8 @@ impl<'a> Flow<'a> {
 
     // Each point where the function with body `f` may be called: each
     // call, through the functions that call it in turn, and any point from
-    // each other use of its name on. A function the script never calls runs
-    // only after it.
+    // each other use of its name on, or of a `source` that may call it. A
+    // function the script never calls runs only after it.
     fn entry(&mut self, f: &Range<usize>, active: &mut HashSet<usize>) -> Vec<Instance> {
         if let Some(found) = self.entries.get(&f.start) {
             return found.clone();
@@ -1378,6 +1393,24 @@ impl<'a> Flow<'a> {
             .filter(|name| !name.is_empty());
         let calls = (events.calls.iter()).map(|c| (c, false));
         let mut found = vec![];
+        // A file it sources may call any of its functions defined by then,
+        // from there on; a `source` in the function itself runs only once
+        // it is called.
+        let defined = |e: &Event| {
+            f.start < e.at
+                || e.scope.function.is_some()
+                || (events.loops.iter()).any(|l| l.contains(&e.at) && l.contains(&f.start))
+        };
+        let sources: Vec<_> = (events.list.iter())
+            .filter(|e| matches!(e.kind, Kind::Source) && name.is_some())
+            .filter(|e| !f.contains(&e.at) && defined(e))
+            .collect();
+        // The sourced file runs once the command's own words are expanded.
+        for e in sources {
+            for i in self.at(e.end, &e.scope, active) {
+                found.push(i.onward());
+            }
+        }
         for ((word, at, scope), onward) in calls.chain(events.uses.iter().map(|u| (u, true))) {
             if Some(word.as_str()) != name {
                 continue;
@@ -1432,8 +1465,25 @@ impl<'a> Flow<'a> {
             (Place::Outside, Place::Outside) => true,
             (Place::Outside, _) => false,
             (_, Place::Outside | Place::Onward(_)) => true,
-            (Place::Onward(from), Place::At(path)) => path.first().is_some_and(|at| at > from),
+            (Place::Onward(from), Place::At(path)) => path.first().is_some_and(|at| {
+                at > from
+                    || (loops
+                        && (self.events.loops.iter()).any(|l| l.contains(from) && l.contains(at)))
+            }),
             (Place::At(a), Place::At(q)) => a <= q || (loops && self.looped(a, q)),
+        }
+    }
+
+    // Whether top-level code at `a` has run before code that starts at `q`,
+    // wherever `q` runs: code that runs from a point on runs only after what
+    // comes before that point, and code that runs after the script after
+    // all of it.
+    fn ahead(&self, a: &Instance, q: &Instance) -> bool {
+        match (&a.place, &q.place) {
+            (_, Place::Outside) => true,
+            (Place::At(a), Place::Onward(from)) => a.first().is_some_and(|a| a <= from),
+            (Place::At(a), Place::At(q)) => a <= q,
+            _ => false,
         }
     }
 

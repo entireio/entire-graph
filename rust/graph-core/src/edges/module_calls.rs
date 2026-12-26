@@ -1675,7 +1675,11 @@ mod tests {
     // use of its name on. One never called runs nothing in the script.
     #[test]
     fn function_bodies_run_where_they_are_called() {
-        let targets = [("scripts/b.sh", "echo b\n")];
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/callgo.sh", "go\n"),
+            ("scripts/quiet.sh", "x=1\n"),
+        ];
         let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
         let cases: &[(&str, &[(&str, &str)])] = &[
             (
@@ -1691,6 +1695,17 @@ mod tests {
             ("here=$(dirname \"$0\")\nrun() { eval \"$1\"; }\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\nr() { r; }\nr\n\"$here/b.sh\"\n", b),
             ("run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n", b),
+            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ntrap run ERR\n", b),
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\ngo() { cd /tmp; }\nsource \"$here/callgo.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/callgo.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+            ("here=$(dirname \"$0\")\n\"$here/b.sh\"\nalias g='cd /tmp'\n", b),
+            // A file sourced before a function is defined cannot call it.
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/callgo.sh\"\ngo() { cd /tmp; }\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/callgo.sh"), ("CALLS", "scripts/b.sh")],
+            ),
             // A call before the read, directly, through another function,
             // or by a name handed on; a read before its capture.
             ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\ngo\n\"$here/b.sh\"\n", &[]),
@@ -1703,6 +1718,23 @@ mod tests {
             ("here=$(dirname \"$0\")\nr() { cd x; r; }\n\"$here/b.sh\"\nr\n", &[]),
             ("run() { \"$here/b.sh\"; }\nrun\nhere=$(dirname \"$0\")\n", &[]),
             ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ngo() { cd /tmp; }\ngo\nrun\n", &[]),
+            // A read in code that may run from a point on, before its
+            // capture.
+            ("run() { \"$here/b.sh\"; }\ntrap run ERR\nfalse\nhere=$(dirname \"$0\")\n", &[]),
+            ("run() { \"$here/b.sh\"; }\nhook=run\nhere=$(dirname \"$0\")\n", &[]),
+            // A file it sources may call its functions.
+            (
+                "here=$(dirname \"$0\")\ngo() { cd /tmp; }\nsource \"$here/callgo.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/callgo.sh")],
+            ),
+            (
+                // A write that may run takes the name everywhere.
+                "here=$(dirname \"$0\")\nreset() { here=/opt; }\nsource \"$here/quiet.sh\"\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            // An alias runs its text where it is used.
+            ("shopt -s expand_aliases\nhere=$(dirname \"$0\")\ngo() { cd /tmp; }\nalias g=go\ng\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nalias g='cd /tmp'\ng\n\"$here/b.sh\"\n", &[]),
         ];
         own_dir_cases(&targets, cases);
     }
@@ -1730,6 +1762,10 @@ mod tests {
             // Code that moves, assigns, runs unknown code, or is computed
             // or does not parse.
             ("here=$(dirname \"$0\")\ntrap 'cd /tmp' ERR\n\"$here/b.sh\"\n", &[]),
+            (
+                "here=$(dirname \"$0\")\nfor i in 1 2; do\n  \"$here/b.sh\"\n  trap 'cd /tmp' ERR\n  false\ndone\n",
+                &[],
+            ),
             ("trap 'cd /tmp' INT\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\ntrap 'go; exit 1' INT\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\ntrap 'here=/opt' INT\n\"$here/b.sh\"\n", &[]),
@@ -1754,7 +1790,10 @@ mod tests {
         ];
         let cases: &[(&str, &[(&str, &str)])] = &[
             ("python3() { echo \"$1\"; }\npython3 tool.py\n", &[]),
-            ("alias python3=python3.12\npython3 tool.py\n", &[]),
+            (
+                "shopt -s expand_aliases\nalias python3=python3.12\npython3 tool.py\n",
+                &[],
+            ),
             ("bash() { :; }\nbash \"$(dirname \"$0\")/b.sh\"\n", &[]),
             ("source() { :; }\nsource c.sh\n", &[]),
             (
@@ -1768,6 +1807,11 @@ mod tests {
             ),
             (
                 "python() { :; }\npython3 tool.py\n",
+                &[("CALLS", "scripts/tool.py")],
+            ),
+            // A script expands no alias unless it asks to.
+            (
+                "alias python3=python3.12\npython3 tool.py\n",
                 &[("CALLS", "scripts/tool.py")],
             ),
         ];

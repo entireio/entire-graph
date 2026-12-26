@@ -250,9 +250,10 @@ form and a variable, pass the same checks:
 - A function body runs where the function is called: at each call, through
   the functions that call it in turn, and at any point after a use of its
   name other than as a command, such as an argument (to `trap`, `xargs` or a
-  function that takes a callback) or a value (`hook=cleanup`). A call in a
-  subshell stays there. A function the script never calls does nothing in
-  it. Literal `trap` code for any signal other than `EXIT` alone is read
+  function that takes a callback) or a value (`hook=cleanup`), and at any
+  point after a `source`, whose file may call it. A call in a subshell stays
+  there. A function the script never calls does nothing in it. The text of
+  an `alias` is read the same way, from the `alias` on. Literal `trap` code for any signal other than `EXIT` alone is read
   the same way, as code that may run at any point after its `trap`, so
   `trap cleanup EXIT INT TERM` or `trap 'echo failed' ERR` changes nothing
   when the code changes nothing; code for `EXIT` alone runs after every
@@ -324,10 +325,10 @@ so `BASH_SOURCE` is the exact form there.
 followed by a script path as their first argument are a `CALLS` edge to that
 file when it exists in the interpreter's language (Python, JavaScript, Ruby
 or Bash). An option before the path, as in `python3 -u tool.py`, gives no
-edge. A function or alias of the command's name, defined in the script or in
-a file it sources, runs instead: `python3() { ...; }` then `python3 tool.py`
-gives no edge to the file, and the same holds for `bash`, `sh`, `source`
-and `.`.
+edge. A function of the command's name, or an alias of it in a script that
+sets `shopt -s expand_aliases`, defined in the script or in a file it
+sources, runs instead: `python3() { ...; }` then `python3 tool.py` gives no
+edge to the file, and the same holds for `bash`, `sh`, `source` and `.`.
 
 ## Verilog and SystemVerilog
 
