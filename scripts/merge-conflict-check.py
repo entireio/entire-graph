@@ -1,25 +1,37 @@
 #!/usr/bin/env python3
-"""Fail when a pull request cannot be merged into its base branch cleanly.
+"""Fail when a branch cannot be merged into its base branch cleanly.
 
-Usage: scripts/merge-conflict-check.py --base <rev> --head <rev> [--base-name NAME]
+Usage:
+  scripts/merge-conflict-check.py --base <rev> --head <rev> [--base-name NAME]
+  scripts/merge-conflict-check.py --head <rev> --branch NAME --head-owner OWNER
+      --repository OWNER/REPO --default-branch NAME [--remote NAME]
 
-Run inside a Git repository that holds both revisions (a partial clone is
+Run inside a Git repository that holds the head revision (a partial clone is
 enough; Git fetches the blobs the merge needs). The merge is the one GitHub
-would make for the pull request: ``git merge-tree --write-tree`` merges the
-two commits in memory, writes no working tree and runs no repository code.
+would make for a pull request: ``git merge-tree --write-tree`` merges the two
+commits in memory, writes no working tree and runs no repository code.
 
-Exit status: 0 when the merge is clean, 1 when it conflicts, 2 when Git could
-not compute the merge. On a conflict the conflicting files are named on
-stdout, as GitHub Actions error annotations and, when GITHUB_STEP_SUMMARY is
-set, in the job summary.
+With ``--base`` the head is checked against that one revision. With
+``--branch`` the script picks the bases itself: it asks the GitHub API (through
+``gh``) for the open pull requests whose head is OWNER:BRANCH and checks the
+head against the base branch of each, once per distinct base, or against the
+default branch when there is none (the base a new pull request gets). Each base
+is fetched from the remote as it is now; a base that cannot be fetched is
+reported and the others are still checked.
+
+Exit status: 0 when every merge is clean, 1 when one conflicts, 2 when Git or
+the pull request lookup failed (an error outranks a conflict). On a conflict
+the conflicting files are named on stdout, as GitHub Actions error
+annotations and, when GITHUB_STEP_SUMMARY is set, in the job summary.
 
 Why this check exists: GitHub does not run ``pull_request`` workflows for a
 pull request that conflicts with its base branch, and nothing on the pull
-request says so. This check runs from ``pull_request_target``, which does run,
-so the missing test run becomes a visible failure.
+request says so. The workflow runs this check on every push to a branch, and
+on a pull request's opening, reopening and edits (such as a changed base) while
+it still merges, so the missing test run becomes a visible failure.
 
 Standard library only; it needs Git 2.38 or later for ``merge-tree
---write-tree``.
+--write-tree`` and the GitHub CLI for ``--branch``.
 """
 import argparse
 import html
@@ -113,7 +125,7 @@ def report_conflict(files, kinds, base_name):
     count = len(files)
     noun = "file conflicts" if count == 1 else "files conflict"
     headline = (
-        f"This pull request cannot be merged into {base_name} cleanly: "
+        f"This branch cannot be merged into {base_name} cleanly: "
         f"{count} {noun}. GitHub does not start the test workflow for a pull "
         f"request that conflicts with its base branch, so no test has run on "
         f"this commit."
@@ -148,24 +160,94 @@ def report_conflict(files, kinds, base_name):
             out.write("\n" + html.escape(remedy) + "\n")
 
 
-def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", required=True, help="base branch revision")
-    parser.add_argument("--head", required=True, help="pull request head revision")
-    parser.add_argument("--base-name", help="base branch name for messages")
-    args = parser.parse_args(argv)
-    base_name = args.base_name or args.base
-
-    status, files, kinds, error = merge(args.base, args.head)
+def check(base, head, base_name):
+    """Check head against one base revision and report the result."""
+    status, files, kinds, error = merge(base, head)
     if status == ERROR:
         print(f"::error title=Merge check failed::{escape_data(error)}")
-        print(f"Could not merge {plain(args.head)} into {plain(base_name)}: {plain(error)}")
+        print(f"Could not merge {plain(head)} into {plain(base_name)}: {plain(error)}")
         return ERROR
     if status == CONFLICT:
         report_conflict(files, kinds, base_name)
         return CONFLICT
-    print(f"Merges into {plain(base_name)} without conflicts: {plain(args.head)}")
+    print(f"Merges into {plain(base_name)} without conflicts: {plain(head)}")
     return CLEAN
+
+
+def open_pull_request_bases(repository, owner, branch):
+    """Return (bases, error): the distinct base branches, sorted, of the open
+    pull requests whose head is owner:branch."""
+    proc = subprocess.run(
+        ["gh", "api", "--paginate", "-X", "GET", f"repos/{repository}/pulls",
+         "-f", "state=open", "-f", f"head={owner}:{branch}", "--jq", ".[].base.ref"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if proc.returncode != 0:
+        error = proc.stderr.decode("utf-8", "replace").strip()
+        return None, error or f"gh api exited {proc.returncode}"
+    names = proc.stdout.decode("utf-8", "backslashreplace").splitlines()
+    return sorted({name for name in names if name}), ""
+
+
+def check_branch(head, branch, owner, repository, default_branch, remote):
+    """Check head against the base of every open pull request from branch, or
+    against the default branch when there is none. Returns the highest status."""
+    bases, error = open_pull_request_bases(repository, owner, branch)
+    if bases is None:
+        print(f"::error title=Merge check failed::Could not list the open pull "
+              f"requests from {escape_data(branch)}: {escape_data(error)}")
+        print(f"Could not list the open pull requests from {plain(branch)}: {plain(error)}")
+        return ERROR
+    if not bases:
+        print(f"No pull request is open from {plain(branch)}: checking against the "
+              f"default branch {plain(default_branch)}, the base a new pull request "
+              f"gets. Opening a pull request runs this check again against its base.")
+        bases = [default_branch]
+    status = CLEAN
+    for index, base in enumerate(bases):
+        # Fetch the base branch as it is now, so a re-run sees a conflict that
+        # has since been resolved on the base branch. A fixed local ref keeps
+        # the base's name out of the destination.
+        ref = f"refs/remotes/merge-check/base-{index}"
+        fetch = subprocess.run(
+            ["git", "fetch", "--no-tags", "--filter=blob:none", remote,
+             f"+refs/heads/{base}:{ref}"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        if fetch.returncode != 0:
+            error = fetch.stderr.decode("utf-8", "replace").strip()
+            print(f"::error title=Merge check failed::Could not fetch the base branch "
+                  f"{escape_data(base)}: {escape_data(error)}")
+            print(f"Could not fetch the base branch {plain(base)}: {plain(error)}")
+            status = max(status, ERROR)
+            continue
+        status = max(status, check(ref, head, base))
+    return status
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--head", required=True, help="head revision to check")
+    parser.add_argument("--base", help="one base revision to check against")
+    parser.add_argument("--base-name", help="base branch name for messages (with --base)")
+    parser.add_argument("--branch", help="pick the bases from the open pull requests of this branch")
+    parser.add_argument("--head-owner", help="owner of the repository that holds --branch")
+    parser.add_argument("--repository", help="OWNER/REPO whose pull requests are listed")
+    parser.add_argument("--default-branch", help="base used when no pull request is open")
+    parser.add_argument("--remote", default="origin", help="remote to fetch the bases from")
+    args = parser.parse_args(argv)
+
+    if (args.base is None) == (args.branch is None):
+        parser.error("give exactly one of --base and --branch")
+    if args.base is not None:
+        return check(args.base, args.head, args.base_name or args.base)
+    for name in ("head_owner", "repository", "default_branch"):
+        if not getattr(args, name):
+            parser.error(f"--branch needs --{name.replace('_', '-')}")
+    return check_branch(args.head, args.branch, args.head_owner, args.repository,
+                        args.default_branch, args.remote)
 
 
 if __name__ == "__main__":

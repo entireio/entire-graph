@@ -12,6 +12,8 @@ mod encoding;
 mod fallback;
 mod gradle;
 mod hcl;
+#[cfg(test)]
+mod hostile_input_tests;
 mod identity;
 mod incremental;
 mod inventory;
