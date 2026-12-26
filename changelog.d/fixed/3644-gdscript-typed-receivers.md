@@ -8,3 +8,7 @@ which `capabilities` now lists for GDScript, and a call on an autoload
 singleton declared in `project.godot` resolves to its script. An untyped
 receiver, an inferred one given another kind of value, or one in a node path
 such as `$Name`, still gives no edge.
+A function body written on its signature line resolves like the same
+statements on the following lines, and lambdas nested past the limit on one
+line report a partial failure. GDScript's identity revision rises, so cached
+GDScript extractions are rebuilt once.
