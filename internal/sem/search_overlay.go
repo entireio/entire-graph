@@ -58,7 +58,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	if err != nil {
 		return ProviderSnapshot{}, false
 	}
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, digest)
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), digest)
 	if err != nil {
 		return ProviderSnapshot{}, false
 	}
@@ -70,7 +70,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 	}
 	full := cache.Snapshot
 	h := full.Header
-	if h.IdentityRevision != IdentityRevision || len(full.Files) != h.Stats.Files || len(full.Symbols) != h.Stats.Symbols || partialFailuresTruncated(h.PartialFailures) {
+	if h.IdentityRevision != IdentityRevision() || len(full.Files) != h.Stats.Files || len(full.Symbols) != h.Stats.Symbols || partialFailuresTruncated(h.PartialFailures) {
 		return ProviderSnapshot{}, false
 	}
 	if h.RepoRoot != abs && cache.RepoScope != cacheCheckoutScope(abs, ctx) {
