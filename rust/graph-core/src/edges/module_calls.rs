@@ -237,11 +237,15 @@ impl Modules<'_> {
                 "Lua" | "Dart" if shadow.is_some() => {
                     // A parameter or local value has no static target. Suppress
                     // bare-name fallback for it, but keep a nested function.
+                    // A Dart call in that function's scope binds it even
+                    // though its local flag hides it from every other site.
                     if let Some(pos) = shadow.and_then(|s| s.function).filter(|_| rest.is_empty()) {
-                        selected.extend(
-                            candidates
-                                .filter(|s| s.file_path == f.path && s.source_start_byte == pos),
-                        );
+                        selected.extend(global.get(member).into_iter().flatten().filter(|s| {
+                            s.language == lang
+                                && (lang == "Dart" || !s.local)
+                                && s.file_path == f.path
+                                && s.source_start_byte == pos
+                        }));
                     }
                 }
                 "Perl" | "Elixir" => {

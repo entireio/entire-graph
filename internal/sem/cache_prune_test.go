@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"github.com/entireio/entire-graph/internal/identity"
 	"os"
 	"path/filepath"
 	"testing"
@@ -78,11 +79,11 @@ func TestPruneStaleCacheVersionsRemovesOnlyOlderIdleVersions(t *testing.T) {
 	kept := []string{
 		cachePruneDir(t, cacheDir, "search", previousSearchVersion, old),
 		cachePruneDir(t, cacheDir, "records", previousRecordsVersion, old),
-		cachePruneDir(t, cacheDir, "search", searchSnapshotCacheVersion, old),
-		cachePruneDir(t, cacheDir, "records", providerRecordsCacheVersion, old),
+		cachePruneDir(t, cacheDir, "search", searchSnapshotCacheVersion(), old),
+		cachePruneDir(t, cacheDir, "records", providerRecordsCacheVersion(), old),
 		// A newer build's cache: both counters, then each alone, ahead of ours.
 		cachePruneDir(t, cacheDir, "search", "search-snapshot-v99999-99999", old),
-		cachePruneDir(t, cacheDir, "search", "search-snapshot-v99999-"+IdentityRevision, old),
+		cachePruneDir(t, cacheDir, "search", "search-snapshot-v99999-"+identity.Core(), old),
 		cachePruneDir(t, cacheDir, "search", "search-snapshot-v1-99999", old),
 		cachePruneDir(t, cacheDir, "records", "provider-records-v99999-99999", old),
 		// Not orderable, so not provably older.
@@ -183,7 +184,7 @@ func TestCacheVersionStoreReadMarksButOnlyLookupPrunes(t *testing.T) {
 	fixture := indexFocusFixture(t)
 	cachePruneDir(t, fixture.cacheDir, "search", previousSearchVersion, cachePruneIdleTime())
 	stale := cachePruneDir(t, fixture.cacheDir, "search", olderSearchVersion, cachePruneIdleTime())
-	marker := filepath.Join(fixture.cacheDir, "search", searchSnapshotCacheVersion, cacheVersionUseMarkerName)
+	marker := filepath.Join(fixture.cacheDir, "search", searchSnapshotCacheVersion(), cacheVersionUseMarkerName)
 	// Simulate a new command after the index build.
 	cacheVersionMaintenance.Clear()
 	if _, err := DescribeSearchStore(t.Context(), fixture.repo, fixture.version, fixture.cacheDir, fixture.options); err != nil {
@@ -239,26 +240,26 @@ func TestMarkCacheVersionUsedIsThrottledAndNeverCreatesTheCache(t *testing.T) {
 	cacheDir := t.TempDir()
 	now := time.Now()
 
-	markCacheVersionUsed(cacheDir, "search", searchSnapshotCacheVersion, now)
-	markCacheVersionUsed(filepath.Join(cacheDir, "absent"), "search", searchSnapshotCacheVersion, now)
+	markCacheVersionUsed(cacheDir, "search", searchSnapshotCacheVersion(), now)
+	markCacheVersionUsed(filepath.Join(cacheDir, "absent"), "search", searchSnapshotCacheVersion(), now)
 	if entries, err := os.ReadDir(cacheDir); err != nil || len(entries) != 0 {
 		t.Fatalf("marking an absent version created %v (err=%v)", entries, err)
 	}
 
-	version := cachePruneDir(t, cacheDir, "search", searchSnapshotCacheVersion, time.Time{})
+	version := cachePruneDir(t, cacheDir, "search", searchSnapshotCacheVersion(), time.Time{})
 	marker := filepath.Join(version, cacheVersionUseMarkerName)
-	markCacheVersionUsed(cacheDir, "search", searchSnapshotCacheVersion, now)
+	markCacheVersionUsed(cacheDir, "search", searchSnapshotCacheVersion(), now)
 	cachePruneExpectKept(t, marker)
 
 	young := now.Add(-cacheVersionUseMarkInterval / 2).Truncate(time.Second)
 	cachePruneBackdate(t, marker, young)
-	markCacheVersionUsed(cacheDir, "search", searchSnapshotCacheVersion, now)
+	markCacheVersionUsed(cacheDir, "search", searchSnapshotCacheVersion(), now)
 	if info, err := os.Stat(marker); err != nil || !info.ModTime().Equal(young) {
 		t.Fatalf("a marker inside the interval was rewritten: %v (err=%v)", info, err)
 	}
 
 	cachePruneBackdate(t, marker, now.Add(-2*cacheVersionUseMarkInterval))
-	markCacheVersionUsed(cacheDir, "search", searchSnapshotCacheVersion, now)
+	markCacheVersionUsed(cacheDir, "search", searchSnapshotCacheVersion(), now)
 	if info, err := os.Stat(marker); err != nil || now.Sub(info.ModTime()) > time.Minute {
 		t.Fatalf("a marker older than the interval was not refreshed: %v (err=%v)", info, err)
 	}
@@ -361,7 +362,7 @@ func TestPruneStaleCacheVersionsIgnoresAnAbsentCache(t *testing.T) {
 	PruneStaleCacheVersions("")
 	absent := filepath.Join(t.TempDir(), "does-not-exist")
 	PruneStaleCacheVersions(absent)
-	noteCacheVersionUse(absent, "search", searchSnapshotCacheVersion)
+	noteCacheVersionUse(absent, "search", searchSnapshotCacheVersion())
 	cachePruneExpectGone(t, absent)
 
 	empty := t.TempDir()
@@ -413,5 +414,5 @@ func TestCacheVersionsArePrunedOnlyByCommandsThatUseTheCache(t *testing.T) {
 	if _, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test-version", options, cacheDir); err != nil || !hit {
 		t.Fatalf("second preindex: hit=%v err=%v", hit, err)
 	}
-	cachePruneExpectKept(t, filepath.Join(cacheDir, "search", searchSnapshotCacheVersion, cacheVersionUseMarkerName))
+	cachePruneExpectKept(t, filepath.Join(cacheDir, "search", searchSnapshotCacheVersion(), cacheVersionUseMarkerName))
 }
