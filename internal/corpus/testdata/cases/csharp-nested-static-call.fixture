@@ -40,6 +40,20 @@ public class Foo
     }
 }
 
+file "Ns/Elsewhere.cs" 185
+namespace Elsewhere
+{
+    public class Nested
+    {
+        public static void Ping() {}
+
+        public class Deep
+        {
+            public static void Ping() {}
+        }
+    }
+}
+
 file "Ns/Outer.cs" 474
 namespace App.Core
 {

@@ -698,7 +698,8 @@ impl<'a> Calls<'a> {
                 .get(&(offset + open))
                 .map(String::as_str)
         };
-        // The C# file's lexical scopes, parsed at its first dotted receiver.
+        // The C# file's lexical scopes, held here so a receiver chain can
+        // borrow from them; `lexical` parses the file once per source file.
         let csharp_scopes = std::cell::OnceCell::new();
         let mut calls = Vec::new();
         let mut object_calls = Vec::new();
@@ -803,22 +804,29 @@ impl<'a> Calls<'a> {
                     }
                 }
             }
-            let mut receiver = self.qualified_receiver(&stripped, raw);
-            if from.language == "C#" {
+            let receiver = if from.language == "C#" {
                 let before = stripped[..raw.start()].trim_end();
-                // After a dot only a type path, as in `Outer.Inner.Ping()`,
-                // is a receiver this pass can type.
                 if before.ends_with('.') {
+                    // After a dot only a type path, as in `Outer.Inner.Ping()`,
+                    // is a receiver this pass can type. Its last segment is
+                    // a declared type; only then is the file's tree read.
+                    if !self.named(raw.as_str()).any(is_type) {
+                        continue;
+                    }
                     let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
                     let at = offset + raw.start();
                     match self.csharp_type_receiver(idx, from, scopes.as_deref(), at) {
-                        Some(path) => receiver = path,
+                        Some(path) => path,
                         None => continue,
                     }
                 } else if before.ends_with(['?', ')', ']']) {
                     continue;
+                } else {
+                    self.qualified_receiver(&stripped, raw)
                 }
-            }
+            } else {
+                self.qualified_receiver(&stripped, raw)
+            };
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
             if python && self.python_object_name(idx, receiver) {

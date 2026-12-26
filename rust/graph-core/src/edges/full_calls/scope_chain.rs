@@ -28,7 +28,7 @@ impl Calls<'_> {
             match lexical::scopes(f, &source, self.scope_timeout) {
                 Ok(scopes) => Some(Rc::new(scopes)),
                 Err(mut d) => {
-                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls, Rust path calls through imports in this file, and Java static-import calls to its methods get no import-resolved edge".into();
+                    d.effect_on_semantic_completeness = "relation-phase scope parse failed; C# using static calls, Rust path calls through imports in this file, and Java static-import calls to its methods get no import-resolved edge, and C# calls through a nested type path such as Outer.Inner.Ping() get no edge".into();
                     self.scope_failures
                         .borrow_mut()
                         .entry(path.to_owned())

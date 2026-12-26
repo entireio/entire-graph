@@ -1,8 +1,9 @@
-stats files=5 parsed=5 symbols=34 relations=83 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=38 relations=90 partial_failures=0 completeness=ok
 languages C#=semantic
 file "Bar.cs" C#
 file "Caller.cs" C#
 file "Foo.cs" C#
+file "Ns/Elsewhere.cs" C#
 file "Ns/Outer.cs" C#
 file "Static.cs" C#
 symbol C#:Bar.cs:class:Bar 1-7 "public class Bar"
@@ -25,6 +26,10 @@ symbol C#:Foo.cs:class:Foo 1-9 "public class Foo"
 symbol C#:Foo.cs:method:Foo.Top 3-3 "public static void Top()" qualified "Foo.Top" in C#:Foo.cs:class:Foo
 symbol C#:Foo.cs:class:Inner 5-8 "public class Inner" in C#:Foo.cs:class:Foo
 symbol C#:Foo.cs:method:Inner.Ping 7-7 "public static void Ping()" qualified "Inner.Ping" in C#:Foo.cs:class:Inner
+symbol C#:Ns/Elsewhere.cs:class:Nested 3-11 "public class Nested"
+symbol C#:Ns/Elsewhere.cs:method:Nested.Ping 5-5 "public static void Ping()" qualified "Nested.Ping" in C#:Ns/Elsewhere.cs:class:Nested
+symbol C#:Ns/Elsewhere.cs:class:Deep 7-10 "public class Deep" in C#:Ns/Elsewhere.cs:class:Nested
+symbol C#:Ns/Elsewhere.cs:method:Deep.Ping 9-9 "public static void Ping()" qualified "Deep.Ping" in C#:Ns/Elsewhere.cs:class:Deep
 symbol C#:Ns/Outer.cs:class:Outer 3-18 "public class Outer"
 symbol C#:Ns/Outer.cs:method:Outer.Top 5-5 "public static void Top()" qualified "Outer.Top" in C#:Ns/Outer.cs:class:Outer
 symbol C#:Ns/Outer.cs:class:Nested 7-15 "public class Nested" in C#:Ns/Outer.cs:class:Outer
@@ -71,6 +76,9 @@ CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.ParameterHides 
 CONTAINS C#:Foo.cs:class:Foo -> C#:Foo.cs:class:Inner exact 1 file/symbol
 CONTAINS C#:Foo.cs:class:Foo -> C#:Foo.cs:method:Foo.Top exact 1 file/symbol
 CONTAINS C#:Foo.cs:class:Inner -> C#:Foo.cs:method:Inner.Ping exact 1 file/symbol
+CONTAINS C#:Ns/Elsewhere.cs:class:Deep -> C#:Ns/Elsewhere.cs:method:Deep.Ping exact 1 file/symbol
+CONTAINS C#:Ns/Elsewhere.cs:class:Nested -> C#:Ns/Elsewhere.cs:class:Deep exact 1 file/symbol
+CONTAINS C#:Ns/Elsewhere.cs:class:Nested -> C#:Ns/Elsewhere.cs:method:Nested.Ping exact 1 file/symbol
 CONTAINS C#:Ns/Outer.cs:class:Deep -> C#:Ns/Outer.cs:method:Deep.Ping exact 1 file/symbol
 CONTAINS C#:Ns/Outer.cs:class:Holder -> C#:Ns/Outer.cs:field:Holder.Inner exact 1 file/symbol
 CONTAINS C#:Ns/Outer.cs:class:Item -> C#:Ns/Outer.cs:method:Item.Ping exact 1 file/symbol
@@ -101,6 +109,10 @@ DEFINES file:Foo.cs -> C#:Foo.cs:class:Foo exact 1 file/symbol
 DEFINES file:Foo.cs -> C#:Foo.cs:class:Inner exact 1 file/symbol
 DEFINES file:Foo.cs -> C#:Foo.cs:method:Foo.Top exact 1 file/symbol
 DEFINES file:Foo.cs -> C#:Foo.cs:method:Inner.Ping exact 1 file/symbol
+DEFINES file:Ns/Elsewhere.cs -> C#:Ns/Elsewhere.cs:class:Deep exact 1 file/symbol
+DEFINES file:Ns/Elsewhere.cs -> C#:Ns/Elsewhere.cs:class:Nested exact 1 file/symbol
+DEFINES file:Ns/Elsewhere.cs -> C#:Ns/Elsewhere.cs:method:Deep.Ping exact 1 file/symbol
+DEFINES file:Ns/Elsewhere.cs -> C#:Ns/Elsewhere.cs:method:Nested.Ping exact 1 file/symbol
 DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:class:Deep exact 1 file/symbol
 DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:class:Holder exact 1 file/symbol
 DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:class:Item exact 1 file/symbol
@@ -122,4 +134,4 @@ READS_FIELD C#:Caller.cs:method:Caller.ParameterHides -> C#:Ns/Outer.cs:field:Ho
 USES_TYPE C#:Caller.cs:method:Caller.ParameterHides -> C#:Foo.cs:class:Foo import_resolved 0.85 module/symbol
 USES_TYPE C#:Caller.cs:method:Caller.ParameterHides -> C#:Ns/Outer.cs:class:Holder import_resolved 0.85 module/symbol
 USES_TYPE C#:Ns/Outer.cs:class:Holder -> C#:Ns/Outer.cs:class:Item import_resolved 0.85 module/symbol
-records sha256 019374e96af647766d038a5f2be9c52de91aea7a070b19d5eb9d2dc1520eb97c
+records sha256 e2af6e6301aea50384bc88615ee357ae0756d16e43dc242da37187bff45625df
