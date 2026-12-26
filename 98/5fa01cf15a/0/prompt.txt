@@ -1,0 +1,17 @@
+<task-notification>
+<task-id>b9wan90i1</task-id>
+<tool-use-id>toolu_01X7C2gVRsFffaHP5PYLMK55</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/eb23ff77-2055-4ba6-9f8c-d90c71cba87e/tasks/b9wan90i1.output</output-file>
+<status>completed</status>
+<summary>Background command "Vet and run internal/cli tests through lock" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bylijuuan</task-id>
+<tool-use-id>toolu_01JPgL4Qczfvtw2HASPdmbZe</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/eb23ff77-2055-4ba6-9f8c-d90c71cba87e/tasks/bylijuuan.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for package test result" completed (exit code 0)</summary>
+</task-notification>
