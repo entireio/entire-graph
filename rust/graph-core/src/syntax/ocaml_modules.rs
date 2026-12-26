@@ -1,5 +1,6 @@
-//! The modules an OCaml implementation declares, read from its syntax tree,
-//! so a qualified call such as `Square.make 1` can bind inside the file.
+//! The modules an OCaml implementation declares and the modules it opens,
+//! read from its syntax tree, so a call such as `Square.make 1`, or `make 1`
+//! after `open Square`, binds to the module that is in scope.
 use super::*;
 use std::ops::Range;
 
@@ -11,10 +12,14 @@ pub(crate) struct Modules {
     /// argument, a first-class module, a constrained module expression or a
     /// signature declares nothing in scope and is not listed.
     pub declared: Vec<Module>,
-    /// Where something other than a module definition can bind a module
-    /// name: an `open` or `include` from itself to the end of its scope, a
-    /// local open, a `let module`, a `(module M : S)` pattern and a functor
-    /// parameter in its functor.
+    /// The `open` and `include` items of the file and of each declared
+    /// structure. Each brings the names of its module into scope for the
+    /// rest of the structure that holds it.
+    pub opens: Vec<Open>,
+    /// Where something other than an item can bind a module name: a local
+    /// open, a `let module`, a `(module M : S)` pattern in the binding,
+    /// function, match case, method or class it is a parameter of, and a
+    /// functor parameter in its functor.
     pub rebinds: Vec<Range<usize>>,
 }
 
@@ -24,13 +29,37 @@ pub(crate) struct Module {
     pub range: Range<usize>,
     /// The start of the declared module whose structure holds this one.
     pub owner: Option<usize>,
-    /// `module M = struct ... end`: its own members are what `M.member`
-    /// names. False for an alias, a functor, a functor application, a
-    /// constrained expression or a member of a `module rec ... and` group.
-    pub structure: bool,
+    pub body: Body,
     /// Each `include` among the structure's own items: its start, and its
     /// module path when it includes a plain path.
     pub includes: Vec<(usize, Option<String>)>,
+}
+
+/// What a module definition binds its name to.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Body {
+    /// `module M = struct ... end`: its own members are what `M.member`
+    /// names.
+    Structure,
+    /// `module M (X : S) = struct ... end` or `functor (X : S) -> ...`: its
+    /// structure holds the members of each application.
+    Functor,
+    /// `module S = Square`: the module path it names.
+    Alias(String),
+    /// `module M = Make (X)`: the module path of the functor applied.
+    Application(String),
+    /// Anything else, such as a constrained expression, an unpacked
+    /// first-class module or a member of a `module rec ... and` group.
+    Other,
+}
+
+pub(crate) struct Open {
+    /// The `open` or `include` item.
+    pub range: Range<usize>,
+    /// The end of the structure the item is in effect for.
+    pub scope: usize,
+    /// The module path it opens, when it opens a plain path.
+    pub path: Option<String>,
 }
 
 /// None when the tree has an error, so no module of the file is known.
@@ -54,15 +83,22 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     while let Some((container, owner)) = items.pop() {
         for n in container.children() {
             match n.ty() {
-                b"include_module" => {
-                    if let Some(owner) = owner {
-                        let path = n
-                            .children()
-                            .into_iter()
-                            .find(|c| c.ty() == b"module_path")
-                            .map(text);
-                        out.declared[owner].includes.push((n.start(), path));
+                b"open_module" | b"include_module" => {
+                    let path = n
+                        .children()
+                        .into_iter()
+                        .find(|c| c.ty() == b"module_path")
+                        .map(text);
+                    if n.ty() == b"include_module" {
+                        if let Some(owner) = owner {
+                            out.declared[owner].includes.push((n.start(), path.clone()));
+                        }
                     }
+                    out.opens.push(Open {
+                        range: n.start()..n.end(),
+                        scope: container.end(),
+                        path,
+                    });
                 }
                 b"module_definition" => {
                     let bindings: Vec<_> = n
@@ -82,15 +118,23 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                         let functor = binding
                             .children()
                             .iter()
-                            .any(|c| c.ty() == b"module_parameter");
-                        let structure = bindings.len() == 1
-                            && !functor
-                            && body.is_some_and(|b| b.ty() == b"structure");
+                            .any(|c| c.ty() == b"module_parameter")
+                            || body.is_some_and(|b| b.ty() == b"functor");
+                        let kind = match body {
+                            _ if bindings.len() > 1 => Body::Other,
+                            Some(_) if functor => Body::Functor,
+                            Some(b) if b.ty() == b"structure" => Body::Structure,
+                            Some(b) if b.ty() == b"module_path" => Body::Alias(text(b)),
+                            Some(b) if b.ty() == b"module_application" => {
+                                applied(b).map_or(Body::Other, |f| Body::Application(text(f)))
+                            }
+                            _ => Body::Other,
+                        };
                         out.declared.push(Module {
                             name,
                             range: n.start()..n.end(),
                             owner: owner.map(|i| out.declared[i].range.start),
-                            structure,
+                            body: kind,
                             includes: Vec::new(),
                         });
                         // A functor's body holds its own declarations.
@@ -110,25 +154,56 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         match n.ty() {
-            b"open_module" | b"include_module" => {
-                out.rebinds
-                    .push(n.start()..n.parent().map_or(n.end(), Node::end));
-            }
             b"module_parameter" => {
                 let scope = n.parent().map_or(n.end(), Node::end);
                 out.rebinds.push(n.start()..scope);
+            }
+            // The pattern binds its name in what it is a parameter or a
+            // case of, a method of a class included.
+            b"package_pattern" => {
+                let mut scope = n;
+                while let Some(p) = scope.parent() {
+                    scope = p;
+                    if matches!(
+                        p.ty(),
+                        b"let_binding"
+                            | b"class_binding"
+                            | b"class_function"
+                            | b"fun_expression"
+                            | b"match_case"
+                            | b"method_definition"
+                    ) {
+                        break;
+                    }
+                }
+                out.rebinds.push(n.start()..scope.end());
             }
             b"let_open_expression"
             | b"let_open_class_expression"
             | b"local_open_expression"
             | b"local_open_pattern"
-            | b"let_module_expression"
-            | b"package_pattern" => {
+            | b"let_module_expression" => {
                 out.rebinds.push(n.start()..n.end());
             }
             _ => {}
         }
         stack.extend(n.children());
     }
+    out.opens.sort_by_key(|o| o.range.start);
     Some(out)
+}
+
+/// The functor of an application, `Make` in `Make (A) (B)`, when it is a
+/// plain module path.
+fn applied(mut n: Node) -> Option<Node> {
+    while n.ty() == b"module_application" || n.ty() == b"parenthesized_module_expression" {
+        n = if n.ty() == b"module_application" {
+            n.field(b"functor")?
+        } else {
+            n.children()
+                .into_iter()
+                .find(|c| !matches!(c.ty(), b"(" | b")"))?
+        };
+    }
+    (n.ty() == b"module_path").then_some(n)
 }

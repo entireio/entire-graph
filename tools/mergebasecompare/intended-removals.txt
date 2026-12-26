@@ -10,3 +10,9 @@
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:square -> OCaml:geo.ml:function:make # Geo.Square.make names make in module Square of geo.ml, not its top-level make.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:square -> OCaml:geo.ml:method:Circle.make # Geo.Square.make names module Square of geo.ml; Circle is another module.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:top -> OCaml:geo.ml:method:Circle.make # Geo.make names the top-level make of geo.ml, not a member of its module Circle.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:top -> OCaml:geo.ml:method:Square.make # Geo.make names the top-level make of geo.ml, not a member of its module Square.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:opened.ml:function:shadowed -> OCaml:opened.ml:function:area # open Square after the file-level area shadows it, so area means Square.area.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:shapes.ml:function:via_library -> OCaml:names.ml:function:add # Names is a module of the file, an application of a functor outside the repository; it does not name names.ml.

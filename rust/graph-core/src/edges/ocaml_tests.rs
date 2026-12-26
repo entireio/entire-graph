@@ -1,5 +1,7 @@
-// A module-qualified call binds to the member of a module declared in the
-// same file; the qualifier decides between same-named members (trail #3642).
+// A module-qualified call binds to the member of the module every name of the
+// qualifier leads to, in the same file or another; an open brings a module's
+// bindings into scope; aliases and functor applications are followed
+// (trail #3642).
 use super::*;
 
 fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
@@ -161,9 +163,10 @@ fn a_module_of_the_file_hides_a_file_of_the_same_name() {
 }
 
 #[test]
-fn modules_the_engine_cannot_see_into_give_no_edge() {
-    // An alias, a functor and its application. Before `Late` is declared,
-    // the name is another file's module.
+fn an_alias_and_a_functor_application_are_followed() {
+    // Before `Late` is declared, the name is another file's module. A
+    // functor itself has no members, and an application has only those of
+    // the functor's structure.
     let source = r#"module Square = struct
   let make s = s
 end
@@ -173,12 +176,17 @@ module Make (X : ARG) = struct
   let make n = n + X.base
 end
 module Ten = Make (struct let base = 10 end)
+module F = Make
+module Twenty = F (struct let base = 20 end)
+module T = Ten
 
 let early () = Late.make 1
 let via_alias () = S.make 1
 let via_functor () = Make.make 1
 let via_application () = Ten.make 1
 let via_argument () = 1 |> Ten.base
+let via_aliased_functor () = Twenty.make 2
+let via_aliased_application () = T.make 3
 
 module Late = struct
   let make x = x
@@ -192,12 +200,61 @@ end
             ("ten.ml", "let make s = s\nlet base = 1\n"),
             ("late.ml", "let make s = s\n"),
         ],
-        &["shapes.ml:function:early -> late.ml:function:make"],
+        &[
+            "shapes.ml:function:early -> late.ml:function:make",
+            "shapes.ml:function:via_alias -> shapes.ml:method:Square.make",
+            "shapes.ml:function:via_aliased_application -> shapes.ml:method:Make.make",
+            "shapes.ml:function:via_aliased_functor -> shapes.ml:method:Make.make",
+            "shapes.ml:function:via_application -> shapes.ml:method:Make.make",
+        ],
     );
 }
 
 #[test]
-fn an_open_or_include_after_the_module_gives_no_edge() {
+fn a_functor_body_that_takes_a_member_from_its_parameter_gives_no_edge() {
+    let source = r#"module type S = sig val make : int -> int end
+module Base = struct
+  let make s = s
+end
+module Wrap (X : S) = struct
+  include X
+end
+module W = Wrap (Base)
+module E = Map.Make (String)
+let run () = W.make 1
+let find () = E.find 1
+"#;
+    // `Map` is not in the repository.
+    assert_calls(&[("main.ml", source), ("make.ml", "let find x = x\n")], &[]);
+}
+
+#[test]
+fn a_functor_or_alias_of_another_file_is_followed() {
+    let geo = r#"module Square = struct
+  let make s = s
+end
+module type ARG = sig end
+module Make (X : ARG) = struct
+  let make n = n
+end
+let make x = x
+"#;
+    let main = r#"module G = Geo.Square
+module Ten = Geo.Make (struct end)
+let a () = G.make 1
+let b () = Ten.make 2
+"#;
+    assert_calls(
+        &[("geo.ml", geo), ("main.ml", main)],
+        &[
+            "main.ml:function:a -> geo.ml:method:Square.make",
+            "main.ml:function:b -> geo.ml:method:Make.make",
+        ],
+    );
+}
+
+#[test]
+fn an_open_rebinds_a_module_name_but_a_local_open_gives_no_edge() {
     let opened = r#"module Square = struct
   let make s = s
 end
@@ -238,7 +295,10 @@ let second () = Second.make 2
 "#;
     assert_calls(
         &[("opened.ml", opened)],
-        &["opened.ml:function:before -> opened.ml:method:Square.make@2"],
+        &[
+            "opened.ml:function:after -> opened.ml:method:Square.make@6",
+            "opened.ml:function:before -> opened.ml:method:Square.make@2",
+        ],
     );
     assert_calls(
         &[("local.ml", local)],
@@ -305,16 +365,175 @@ fn a_file_with_a_syntax_error_keeps_the_lookup_by_file_name() {
 }
 
 #[test]
-fn qualified_calls_into_other_files_are_unchanged() {
+fn qualified_calls_into_other_files_use_every_name() {
+    let geo = r#"module Square = struct
+  let make s = s
+end
+module Circle = struct
+  let make r = r
+end
+module Outer = struct
+  module Inner = struct
+    let make x = x
+  end
+end
+let make x = x
+"#;
+    let cross = r#"let square () = Geo.Square.make 1
+let circle () = Geo.Circle.make 2
+let top () = Geo.make 3
+let inner () = Geo.Outer.Inner.make 4
+let missing () = Geo.Tri.make 5
+let skipped () = Geo.Inner.make 6
+"#;
     assert_calls(
+        &[("geo/geo.ml", geo), ("cross.ml", cross)],
         &[
-            (
-                "geo/geo.ml",
-                "module Square = struct\n  let make s = s\nend\n",
-            ),
-            ("cross.ml", "let cross () = Geo.Square.make 1\n"),
+            "cross.ml:function:circle -> geo/geo.ml:method:Circle.make",
+            "cross.ml:function:inner -> geo/geo.ml:method:Inner.make",
+            "cross.ml:function:square -> geo/geo.ml:method:Square.make",
+            "cross.ml:function:top -> geo/geo.ml:function:make",
         ],
-        &["cross.ml:function:cross -> geo/geo.ml:method:Square.make"],
+    );
+}
+
+#[test]
+fn an_open_brings_a_modules_bindings_into_scope() {
+    // A later open shadows an earlier one and a file-level binding before
+    // it; a file-level binding after it shadows the open, and a local name
+    // shadows both.
+    let source = r#"module Square = struct
+  let make s = s
+  let area s = s * s
+end
+module Circle = struct
+  let make r = r
+end
+let area s = s
+open Square
+let a () = make 1
+let b () = area 2
+let area s = s + 1
+let c () = area 3
+open Circle
+let d () = make 4
+let e () = area 5
+let local () = let make x = x in make 6
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &[
+            "main.ml:function:a -> main.ml:method:Square.make",
+            "main.ml:function:b -> main.ml:method:Square.area",
+            "main.ml:function:c -> main.ml:function:area@12",
+            "main.ml:function:d -> main.ml:method:Circle.make",
+            "main.ml:function:e -> main.ml:function:area@12",
+        ],
+    );
+}
+
+#[test]
+fn an_open_inside_a_module_is_in_effect_only_there() {
+    let source = r#"module Square = struct
+  let make s = s
+end
+module User = struct
+  open Square
+  let inside () = make 1
+end
+let outside () = make 2
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &["main.ml:method:User.inside -> main.ml:method:Square.make"],
+    );
+}
+
+#[test]
+fn an_open_of_another_file_offers_only_its_top_level_bindings() {
+    let geo = r#"module Square = struct
+  let make s = s
+  let area s = s * s
+end
+let make x = x
+"#;
+    let main = r#"open Geo
+let a () = make 1
+let b () = area 2
+open Geo.Square
+let c () = area 3
+"#;
+    assert_calls(
+        &[("geo.ml", geo), ("main.ml", main)],
+        &[
+            "main.ml:function:a -> geo.ml:function:make",
+            "main.ml:function:c -> geo.ml:method:Square.area",
+        ],
+    );
+}
+
+#[test]
+fn an_alias_opened_is_followed() {
+    let source = r#"module Square = struct
+  let make s = s
+end
+module S = Square
+open S
+let run () = make 1
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &["main.ml:function:run -> main.ml:method:Square.make"],
+    );
+}
+
+#[test]
+fn opens_the_engine_cannot_tell_apart_give_no_edge() {
+    // `B` may get another `make` from its include. The bindings of an
+    // anonymous structure opened are indexed as the file's own.
+    let unknown = r#"module A = struct
+  let make x = x
+end
+module B = struct
+  let make x = x + 1
+  include A
+end
+open A
+open B
+let run () = make 1
+"#;
+    let anonymous = r#"module A = struct
+  let make x = x
+end
+open A
+open struct
+  let make x = x + 1
+end
+let run () = make 1
+"#;
+    assert_calls(&[("unknown.ml", unknown)], &[]);
+    assert_calls(
+        &[("anonymous.ml", anonymous)],
+        &["anonymous.ml:function:run -> anonymous.ml:function:make"],
+    );
+}
+
+#[test]
+fn a_packed_module_parameter_of_a_class_hides_the_module() {
+    let source = r#"module Square = struct
+  let make s = s
+end
+module type SHAPE = sig val make : int -> int end
+class c (module Square : SHAPE) = object
+  method m = Square.make 1
+end
+class d = object
+  method m = Square.make 2
+end
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &["main.ml:method:d.m -> main.ml:method:Square.make"],
     );
 }
 
