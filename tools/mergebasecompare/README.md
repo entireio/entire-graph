@@ -58,9 +58,11 @@ records added, removed and changed by language and record type (the relation
 type for relations), lists every blocking removal, every removal accepted with
 its reason, and the other differences, each difference in one list only.
 
-The comparison runs on Linux and macOS. On Windows it stops before building
-anything, because the step that writes each fixture to disk cannot create
-some of the corpus's file names there.
+The comparison runs on Linux and macOS, with the system temporary directory
+outside every Git repository. Otherwise the tool refuses with one message
+before any fixture is written; the local task has already built both trees
+by then. On Windows the step that writes each fixture to disk cannot create
+some of the corpus's file names.
 
 ## Intended removals
 

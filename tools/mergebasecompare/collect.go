@@ -411,7 +411,9 @@ func probe(ctx context.Context, s snapshotter, label, work string) error {
 // scratchDir creates the scratch directory work, or a new temporary
 // directory when work is empty, and returns its absolute path and a cleanup
 // that removes it if it was created here. It refuses a directory inside a
-// Git repository.
+// Git repository. That refusal is a host guard and is untested by decision;
+// README.md ("The comparison runs on Linux and macOS ...") states what the
+// local task supports.
 func scratchDir(work string) (string, func(), error) {
 	cleanup := func() {}
 	if work == "" {
@@ -434,9 +436,12 @@ func scratchDir(work string) (string, func(), error) {
 	return work, cleanup, nil
 }
 
-// errWindows refuses the comparison on Windows before any build or fixture
-// is touched: the step that writes each fixture to disk cannot create some
-// of the corpus's file names there. CI runs the comparison on Linux.
+// errWindows refuses the comparison on Windows before any fixture is
+// written: the step that writes each fixture to disk cannot create some of
+// the corpus's file names there. The local script has already built both
+// trees by then. CI runs the comparison on Linux. Like the scratchDir
+// refusal, this is a host guard and is untested by decision; README.md
+// states what the local task supports.
 var errWindows = errors.New("the step that writes each corpus fixture to disk cannot create some of its file names on Windows; run the comparison on Linux or macOS (CI runs it on Linux)")
 
 // collectFlags are shared by collect and run.
