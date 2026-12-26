@@ -1,0 +1,170 @@
+**Your one job: merge trail #3654 if, and only if, every condition holds.**
+You change no code. Then end.
+
+Trail **#3654** in `entireio/entire-graph`
+(`entire trail show 3654 --project gh/entireio`), pull request #569,
+branch `graph/3654-golden-per-fixture`, head `7e0aab533`. It passed its
+full review (READY at `e74c2b2a3`) and a confirmation review of the fix
+commits (CONFIRMED at `7e0aab533`); the owner has approved it.
+
+0. Every check on `7e0aab533` had passed at 03:14 CET and the confirmation
+   review is in (CONFIRMED). Another trail (#3655) may merge into `main`
+   around the same time: if the pull request then conflicts with `main`
+   or the dry run asks for an update, do not merge and report that.
+1. **Confirm freshly, with commands, and show the output:**
+   - the head is still `7e0aab533` (`gh pr view 569 --json headRefOid`);
+   - no open finding for the current head
+     (`entire trail finding list 3654 --project gh/entireio`), every agent
+     run on this head finished
+     (`entire project agent run list --project gh/entireio --trail <trail id from entire trail show> --limit 20`),
+     and no unanswered review comment on the pull request;
+   - every check on the pull request passed, none pending or cancelled,
+     and they ran on the current head. "Entire Gates" is a person's
+     approval: report its state. A `merge-conflict` run that ended in
+     `startup_failure` is a known defect on `main` being fixed by pull
+     request #572; it creates no check: mention it, do not count it;
+   - the current `main` commit's own checks are not failing.
+2. `entire trail merge 3654 --dry-run` (flags from
+   `entire agent-help trail merge`).
+3. If a condition fails or the dry run refuses, **do not merge**; report
+   which gate blocked it, with the output.
+4. If everything passes: `entire trail merge 3654`. Confirm it shows as
+   merged and that the checks on the new `main` commit started; give that
+   commit's id.
+5. Never pass `--force` or `--yes` to the merge, never approve a trail,
+   never switch on auto-merge.
+
+First line of the report: `MERGED`, or `NOT MERGED:` followed by the gate
+that blocked it.
+
+Scratch directory: `/private/tmp/claude-501/s/317289595941/scratchpad/work/3654-merge-1`
+
+
+## Rules for every worker
+
+You have exactly **one job**, named at the top of this brief. Do that job,
+then end with your report. Do not take on the next step; another worker
+will be started for it. Do not wait for CI, for review agents or for `main`
+unless your job says so.
+
+- **Model.** State the model you run on as the first line of your work and
+  in the report. It must be Opus 5.5 (`claude-opus-5-5`); if not, say so
+  and stop.
+- **Never work in the primary checkout** `/Users/m1/Projects/entire-graph`
+  (you may run read-only `entire`, `gh` and `git fetch` commands from it).
+  Implementers work in the trail's worktree under `.entire/worktrees/`;
+  reviewers in their own worktree under their scratch directory
+  (`git worktree add --detach`). Before your first commit in a worktree,
+  adopt your session there as the repository's AGENTS.md says
+  ("Working in a scratch worktree"), so the commit is linked to your own
+  session.
+- **CI is the full test.** Do not run `mise run check`, `mise run test`,
+  `mise run test:rust`, `go test ./...` or a whole-crate `cargo test`
+  locally. Run narrow checks of what you changed (the tests of the package
+  or script you touched, a YAML parse of a workflow you edited, the task it
+  calls), push, and let CI run. Only if your own change touches Go or Rust
+  code may you run the full check, once for the head you push, through the
+  lock; it is not required before pushing.
+- **One heavy command at a time on this machine.** Every build and every
+  multi-package test run goes through the lock, which waits its turn and
+  then runs the command in the current directory:
+  `/private/tmp/claude-501/s/317289595941/scratchpad/orch/heavy.sh <command>`
+  A single-package or single-test run does not need it.
+- **Do not build `main`.** The build of `origin/main` is shared. Run
+  `/private/tmp/claude-501/s/317289595941/scratchpad/orch/shared-main.sh`:
+  it fetches, confirms `origin/main` against GitHub, builds that commit
+  once if nobody has yet, and prints a directory holding a clean checkout
+  of it with `./entire-graph` and `./standalone-graph`. Use that binary
+  for every "what does `main` do" question and for Entire Graph queries
+  (`query`, `def`, `neighbors`, `impact`; flags from `--help`). Do not
+  write into that directory.
+- **Do not merge `main` into the branch** unless the branch conflicts with
+  `main` or needs a fix that landed there, or your job is to do so. Each
+  merge costs a full CI run. No rebase, no force-push.
+- **Wait on a result, not on a clock.** If you must wait for something,
+  use a command that returns when it ends (`gh pr checks <n> --watch`, or
+  a loop on a log). Never `sleep` for minutes and then look.
+- **Batch.** All fixes go into one push.
+- **The Go engine under `internal/sem` is frozen** for parsing and
+  resolution; the maintained engine is `rust/graph-core`. The Go host
+  (commands, caches, output) is maintained.
+- **No regression against `main`.** Outside what the trail names, output
+  equals what the shared `main` build gives. Stable symbol ids, ordering
+  and schema 1.x fields do not change.
+- **Entire Brain** (`entireio/entire-brain`) is our own downstream
+  consumer. You may clone it into your scratch directory to read it and
+  run its tests. You do not change it, push to it or open anything there.
+- **Do not edit `CHANGELOG.md`.** Since trail #3657 merged (02:39 CET,
+  26 Dec), a change adds its changelog line as one fragment file under
+  `changelog.d/`, as `AGENTS.md` and `changelog.d/README.md` on `main`
+  describe, and a CI check (`changelog`) fails a user-visible change
+  without one. A branch gets that folder and check when it merges `main`.
+  If your branch has them, add or keep exactly one fragment for the trail
+  (or the documented opt-out if the change is not user-visible) and keep
+  the line in the pull request description too.
+- **No text-pattern shortcuts** where a structured source exists (the
+  syntax tree, the workflow YAML, the capabilities data).
+- **Findings.** Fix a finding, resolve it with
+  `entire trail finding resolve`, and after the push run
+  `entire trail rerun-review <number>`. If a finding is wrong, reply with
+  the evidence and leave it open. Post feedback as findings, not comments.
+- **If CI is red,** compare with `main`: a check that also fails on the
+  current `main` commit is not caused by the branch; say so with both
+  results and carry on.
+- The pull request check "Entire Gates" is a person's approval. Never wait
+  on it or count it as failing.
+- Take `entire` command usage from `entire agent-help trail` and each
+  command's `--help`. Do not guess flags. Pass `--project gh/entireio`
+  where a trail command needs the project.
+- **Finish all background work first, and end with the report.** Your
+  final message is the report; nothing else is read. Every report gives:
+  the model; your session id (`entire session current --json`); what you
+  did with the commands that prove it; the head you left on the branch;
+  "Graph faults met"; proposed trails (with wording) for anything outside
+  the trail's "Done when"; anything left open; and the output of
+  `entire trail sessions <number>`. If your session is missing from that
+  list, run `entire session attach` for it (reviewers add `--review`)
+  and show what it printed. If it refuses without `--force` and its
+  message says that git history is not changed or that the pushed commit
+  won't be changed, rerun it with `--force`: the user has approved that.
+  If the message says a commit would be amended or history rewritten, do
+  not force it; report that.
+
+- **Never print, encode or copy a credential.** Do not run a workflow step,
+  script or command that echoes a token, an auth header or anything derived
+  from one (for example a `::add-mask::` line, `gh auth token`,
+  `git credential fill`, `env`/`printenv` with secrets set, a `curl -v` with
+  an Authorization header). To check what a workflow step does, read it as
+  YAML and run its logic with a stub in place of `gh` and of any token, or
+  with the credential lines removed. If a credential does appear in your
+  output anyway, stop, do not attach your session to any trail, and say so
+  as the first line of your report without repeating the value.
+
+## Limits
+
+- Only a merger merges, and only under its conditions.
+- Nobody changes a trail's title or intent. If an intent is wrong or too
+  wide, say so in a trail comment and in the report.
+- Nobody creates a trail. Work cut from a trail, and defects found outside
+  a trail's "Done when", go into your report as proposed trails with
+  wording.
+- Stay inside the trail. Fix an unrelated bug only if it blocks the trail;
+  otherwise note it.
+- **Describe behaviour only.** Everything a worker writes or runs is
+  recorded and attached to the trail. Nothing a worker writes, in a trail
+  comment, a pull request, a commit message, code, a test name, a doc or a
+  shell command, names any outside product or project or says that a case
+  was taken from anywhere. Entire's own products, such as Entire Brain, may
+  be named. A worker does not clone, fetch or search for any outside
+  project, and adds no test data it did not write.
+- No benchmark runs.
+- No force-push to shared branches, no direct change to `main`, nothing
+  outside the worker's worktree and scratch directory.
+- Only worker sessions are attached to a trail. If your own session is
+  missing from `entire trail sessions <number>`, attach yourself with
+  `entire session attach` and show what it printed. Nobody attaches the
+  orchestrator's session (`2af45e37-6cbb-4e8f-b9ea-6a257cf52263`).
+- Never pass `--force` or `--yes` to a merge, never approve a trail, never
+  switch on auto-merge.
+- This is the user's working machine. Do not start more than one heavy
+  build at a time.

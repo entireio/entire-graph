@@ -2,7 +2,7 @@
   "cli_version": "0.14.1",
   "checkpoint_id": "c26ad08076f1",
   "strategy": "manual-commit",
-  "checkpoints_count": 2,
+  "checkpoints_count": 3,
   "files_touched": [
     "changelog.d/changed/3654-golden-per-fixture.md",
     "docs/rust-engine.md",
@@ -26,24 +26,31 @@
       "compact_transcript": "/c2/6ad08076f1/1/transcript.jsonl",
       "content_hash": "/c2/6ad08076f1/1/content_hash.txt",
       "prompt": "/c2/6ad08076f1/1/prompt.txt"
+    },
+    {
+      "metadata": "/c2/6ad08076f1/2/metadata.json",
+      "transcript": "/c2/6ad08076f1/2/full.jsonl",
+      "compact_transcript": "/c2/6ad08076f1/2/transcript.jsonl",
+      "content_hash": "/c2/6ad08076f1/2/content_hash.txt",
+      "prompt": "/c2/6ad08076f1/2/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 142,
-    "cache_creation_tokens": 173766,
-    "cache_read_tokens": 5226568,
-    "output_tokens": 39760,
-    "api_call_count": 70
+    "input_tokens": 172,
+    "cache_creation_tokens": 214173,
+    "cache_read_tokens": 5929972,
+    "output_tokens": 44353,
+    "api_call_count": 85
   },
   "redaction": {
-    "replacements": 16,
+    "replacements": 22,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 16,
+      "entropy": 22,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
