@@ -344,3 +344,41 @@ class Unknown {
     assert_calls(&calls, "Unknown.run", &[]);
     assert_calls(&resolve_calls(&files, false), "One.run", &[]);
 }
+
+#[test]
+fn nullable_conflicting_and_declared_property_types() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class A { save() {} }
+class B { save() {} }
+class Svc {
+    nullable: A | null;
+    optional?: undefined | B;
+    mixed: A | B;
+    declared: B;
+    constructor(b: B) {
+        this.declared = b;
+        this.conflict = new A();
+        this.unknown = new A();
+    }
+    reset(input: any) {
+        this.conflict = new B();
+        this.unknown = input;
+    }
+    useNullable() { if (this.nullable) this.nullable.save(); }
+    useOptional() { if (this.optional) this.optional.save(); }
+    useMixed() { this.mixed.save(); }
+    useDeclared() { this.declared.save(); }
+    useConflict() { this.conflict.save(); }
+    useUnknown() { this.unknown.save(); }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.useNullable", &["A.save"]);
+    assert_calls(&calls, "Svc.useOptional", &["B.save"]);
+    assert_calls(&calls, "Svc.useMixed", &[]);
+    assert_calls(&calls, "Svc.useDeclared", &["B.save"]);
+    assert_calls(&calls, "Svc.useConflict", &[]);
+    assert_calls(&calls, "Svc.useUnknown", &[]);
+}

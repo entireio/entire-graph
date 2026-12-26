@@ -33,16 +33,33 @@ fn declared(src: &[u8], node: Node) -> Option<&str> {
     let Some(annotation) = node.field(b"type") else {
         return constructed(src, node.field(b"value")?);
     };
-    let ty = annotation
-        .children()
-        .into_iter()
-        .find(|n| n.ty() != b"comment")?;
-    let ty = if ty.ty() == b"generic_type" {
-        ty.field(b"name")?
-    } else {
-        ty
-    };
-    matches!(ty.ty(), b"type_identifier" | b"nested_type_identifier").then(|| text(src, ty))
+    // A nullable type still identifies one receiver. Never select an
+    // arbitrary member of a union of distinct types.
+    let mut pending = annotation.children();
+    let mut result = None;
+    while let Some(ty) = pending.pop() {
+        let name = match ty.ty() {
+            b"comment" => continue,
+            b"union_type" | b"parenthesized_type" => {
+                pending.extend(ty.children());
+                continue;
+            }
+            b"literal_type" | b"predefined_type"
+                if matches!(text(src, ty), "null" | "undefined") =>
+            {
+                continue
+            }
+            b"generic_type" => ty.field(b"name")?,
+            b"type_identifier" | b"nested_type_identifier" => ty,
+            _ => return None,
+        };
+        let name = text(src, name);
+        if result.is_some_and(|old| old != name) {
+            return None;
+        }
+        result = Some(name);
+    }
+    result
 }
 
 impl<'a> Properties<'a> {
