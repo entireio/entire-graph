@@ -281,14 +281,25 @@ pub(crate) fn join(namespace: &str, name: &str) -> String {
     }
 }
 
-// A receiver without parentheses around it.
+// A receiver without the parentheses around it, at any depth: `((self))`
+// is `self`. `None` for parentheses around other than one statement.
 fn unwrapped(node: Node) -> Option<Node> {
-    if node.ty() != b"parenthesized_statements" {
-        return Some(node);
+    let mut node = node;
+    while node.ty() == b"parenthesized_statements" {
+        let mut inner = node.children().into_iter();
+        let first = inner.next()?;
+        if inner.next().is_some() {
+            return None;
+        }
+        node = first;
     }
-    let mut inner = node.children().into_iter();
-    let first = inner.next()?;
-    inner.next().is_none().then_some(first)
+    Some(node)
+}
+
+// Whether a receiver is `self`, inside any parentheses. Every check for a
+// `self` receiver goes through here.
+fn is_self(node: Node) -> bool {
+    unwrapped(node).is_some_and(|n| n.ty() == b"self")
 }
 
 // A constant path as written, `Api::Client` or `::Client`, when every
@@ -377,15 +388,19 @@ fn on_class(role: Role) -> bool {
     matches!(role, Role::Body | Role::Block | Role::Singleton(_))
 }
 
-// `self.class` exactly, without arguments or a block.
+// `self.class` exactly, without arguments or a block, inside any
+// parentheses: `(self.class)` and `(self).class` too. Every check for a
+// `self.class` receiver goes through here.
 fn is_self_class(node: Node, src: &[u8]) -> bool {
-    node.ty() == b"call"
-        && node.field(b"receiver").is_some_and(|r| r.ty() == b"self")
-        && node
-            .field(b"method")
-            .is_some_and(|m| m.text(src) == b"class")
-        && node.field(b"arguments").is_none()
-        && node.field(b"block").is_none()
+    unwrapped(node).is_some_and(|node| {
+        node.ty() == b"call"
+            && node.field(b"receiver").is_some_and(is_self)
+            && node
+                .field(b"method")
+                .is_some_and(|m| m.text(src) == b"class")
+            && node.field(b"arguments").is_none()
+            && node.field(b"block").is_none()
+    })
 }
 
 // The name in `self.class.<name>`.
@@ -399,7 +414,7 @@ fn class_call_name(call: Node, src: &[u8]) -> Option<String> {
 // Blocks evaluated with another `self`: the receiver, or a new class.
 fn rebinds_self(call: Node, src: &[u8]) -> bool {
     let method = call.field(b"method").map_or(&b""[..], |m| m.text(src));
-    let receiver = call.field(b"receiver").map(|r| {
+    let receiver = call.field(b"receiver").and_then(unwrapped).map(|r| {
         let name = r.field(b"name").filter(|_| r.field(b"scope").is_none());
         name.unwrap_or(r).text(src)
     });
@@ -487,6 +502,14 @@ pub(crate) fn facts(
             at.role,
             Role::Body | Role::Block | Role::Singleton(_) | Role::Class
         );
+        // Top-level code outside a method runs on the main object, which no
+        // class's methods depend on.
+        let main = on_class(at.role) && at.nest.as_ref().is_some_and(|n| n.first().is_none());
+        // A receiver other than `self`, `self.class` or a constant may be
+        // `self` under another name: a local assigned from it, `itself`,
+        // `then`, a `send` of a name not written. A change through it counts
+        // as metaprogramming on the class or module whose code makes it.
+        let unknown = !main && (self_is_class || matches!(at.role, Role::Instance(_)));
         match n.ty() {
             b"class" | b"module" => {
                 let module = n.ty() == b"module";
@@ -561,11 +584,9 @@ pub(crate) fn facts(
             }
             b"singleton_class" => {
                 let value = n.field(b"value");
-                if value.is_some_and(|v| v.ty() == b"self") && self_is_class {
+                if value.is_some_and(is_self) && self_is_class {
                     inner.role = Role::Singleton(at.role == Role::Body);
-                } else if value.is_some_and(|v| v.ty() == b"self")
-                    && matches!(at.role, Role::Instance(_))
-                {
+                } else if value.is_some_and(is_self) && matches!(at.role, Role::Instance(_)) {
                     // `class << self` in an instance method changes the
                     // instance, such as its `class`.
                     add(&mut out, Fact::Meta);
@@ -582,6 +603,9 @@ pub(crate) fn facts(
                             inner.role = Role::Singleton(false);
                         }
                         Some(Err(name)) => out.unplaced.push(name),
+                        // `class << object` may open the singleton class
+                        // of `self`.
+                        None if unknown => add(&mut out, Fact::Meta),
                         None => {}
                     }
                 }
@@ -608,13 +632,11 @@ pub(crate) fn facts(
             b"singleton_method" => {
                 let object = n.field(b"object");
                 let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
-                if object.is_some_and(|o| o.ty() == b"self") && self_is_class {
+                if object.is_some_and(is_self) && self_is_class {
                     let plain = (at.role == Role::Body).then_some(n.start());
                     add(&mut out, Fact::Singleton(name, plain));
                     inner.role = Role::Class;
-                } else if object.is_some_and(|o| o.ty() == b"self")
-                    && matches!(at.role, Role::Instance(_))
-                {
+                } else if object.is_some_and(is_self) && matches!(at.role, Role::Instance(_)) {
                     // `def self.class` in an instance method changes the
                     // instance, or whatever extends the module.
                     add(&mut out, Fact::Meta);
@@ -633,6 +655,8 @@ pub(crate) fn facts(
                             inner.role = Role::Class;
                         }
                         Some(Err(name)) => out.unplaced.push(name),
+                        // `def object.limit` may define it on `self`.
+                        None if unknown => add(&mut out, Fact::Meta),
                         None => {}
                     }
                 }
@@ -719,23 +743,32 @@ pub(crate) fn facts(
                 // there that may change it, such as defining `class` on
                 // it, counts as one on the class or module.
                 let on_self = self_is_class || matches!(at.role, Role::Instance(_));
+                let own = || on_self.then(|| at.owner.clone()).flatten().map(Ok);
+                // With whether the receiver is known; on another, see
+                // `unknown`.
                 let subject = |receiver: Option<Node>| match receiver {
-                    None => on_self.then(|| at.owner.clone()).flatten().map(Ok),
-                    Some(r) if r.ty() == b"self" => {
-                        on_self.then(|| at.owner.clone()).flatten().map(Ok)
+                    None => (own(), true),
+                    Some(r) if is_self(r) => (own(), true),
+                    Some(r)
+                        if is_self_class(r, src)
+                            && at.class
+                            && matches!(at.role, Role::Instance(_)) =>
+                    {
+                        (at.owner.clone().map(Ok), true)
                     }
-                    Some(r) if is_self_class(r, src) && matches!(at.role, Role::Instance(_)) => {
-                        at.class.then(|| at.owner.clone()).flatten().map(Ok)
-                    }
-                    Some(r) => written(r, src, at.nest.as_ref())
-                        .map(|w| w.map(|w| Rc::new(Owner::Constant(w)))),
+                    Some(r) => match written(r, src, at.nest.as_ref()) {
+                        Some(w) => (Some(w.map(|w| Rc::new(Owner::Constant(w)))), true),
+                        None => (unknown.then(|| at.owner.clone()).flatten().map(Ok), false),
+                    },
                 };
                 // Any call on the singleton class.
-                let singleton = match receiver {
-                    Some(r) if r.ty() == b"identifier" && r.text(src) == b"singleton_class" => {
+                let singleton = match receiver.map(unwrapped) {
+                    Some(Some(r))
+                        if r.ty() == b"identifier" && r.text(src) == b"singleton_class" =>
+                    {
                         Some(subject(None))
                     }
-                    Some(r)
+                    Some(Some(r))
                         if r.ty() == b"call"
                             && r.field(b"method")
                                 .is_some_and(|m| m.text(src) == b"singleton_class") =>
@@ -744,16 +777,19 @@ pub(crate) fn facts(
                     }
                     _ => None,
                 };
-                let (target, mut facts) = match singleton {
+                let ((target, known), mut facts) = match singleton {
                     Some(target) => (target, vec![Fact::Meta]),
                     None => (
                         subject(receiver),
                         classify(method, &arguments(n), src, at.nest.as_ref()),
                     ),
                 };
+                if !known && !facts.is_empty() {
+                    facts = vec![Fact::Meta];
+                }
                 // `private` in `class << self`, bare or on `self`, hides
                 // class methods.
-                if receiver.map_or(true, |r| r.ty() == b"self")
+                if receiver.map_or(true, is_self)
                     && facts.is_empty()
                     && matches!(at.role, Role::Singleton(_))
                     && matches!(method, b"private" | b"protected")
@@ -762,7 +798,7 @@ pub(crate) fn facts(
                 }
                 // Every call on the class in its body, bare or on `self`,
                 // is named too, whatever else it does.
-                if receiver.map_or(true, |r| r.ty() == b"self") && on_class(at.role) {
+                if receiver.map_or(true, is_self) && on_class(at.role) {
                     let name = String::from_utf8_lossy(method).into_owned();
                     facts.insert(0, Fact::Macro(name));
                 }
@@ -878,6 +914,47 @@ mod tests {
             .facts
             .iter()
             .any(|(o, f)| (&**o, f) == (&outside.0, &outside.1)));
+    }
+
+    #[test]
+    fn receivers_in_parentheses_and_receivers_not_known() {
+        // Each parses cleanly and is metaprogramming on `C`.
+        for code in [
+            "  def initialize\n    (self).define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    ((self)).define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    (self.class).define_singleton_method(:limit) { 2 }\n  end",
+            "  def initialize\n    (self).class.define_singleton_method(:limit) { 2 }\n  end",
+            "  def initialize\n    me = self\n    me.define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    itself.define_singleton_method(:class) { Target }\n  end",
+            "  def initialize\n    send(name).include(Spoof)\n  end",
+            "  def initialize\n    me = self\n    def me.class\n      Target\n    end\n  end",
+            "  def initialize\n    def (self).class\n      Target\n    end\n  end",
+            "  def initialize\n    class << (self)\n      def class\n        Target\n      end\n    end\n  end",
+            "  me = self\n  class << me\n    def limit\n    end\n  end",
+            "  (singleton_class).prepend(Wrap)",
+        ] {
+            let src = format!("class C\n{code}\nend\n");
+            assert!(owned(&src, "C").contains(&Fact::Meta), "{code}");
+        }
+        // `class << (self)` and `def ((self)).x` in the body define class
+        // methods; `(self).attr_reader` is a helper call naming `size`.
+        let src = "class C\n  class << (self)\n    def size; end\n  end\n  def ((self)).cap; end\n  \
+                   (self).attr_reader :size\n  def run\n    (self).class.limit\n    ((self.class)).cap\n  end\nend\n";
+        let facts = owned(src, "C");
+        assert!(!facts.contains(&Fact::Meta), "{facts:?}");
+        for fact in [
+            Fact::Singleton("size".into(), Some(src.find("def size").unwrap())),
+            Fact::Singleton("cap".into(), Some(src.find("def ((self))").unwrap())),
+            Fact::Macro("attr_reader".into()),
+            Fact::Named("size".into()),
+        ] {
+            assert!(facts.contains(&fact), "{fact:?} in {facts:?}");
+        }
+        let names: Vec<_> = parsed(src).calls.into_iter().map(|(_, _, n)| n).collect();
+        assert_eq!(names, ["cap", "limit"]);
+        // Top-level code outside a method runs on the main object.
+        let top = "me = self\nme.define_singleton_method(:class) { Target }\n";
+        assert!(!owned(top, "Object").contains(&Fact::Meta));
     }
 
     #[test]

@@ -219,6 +219,13 @@ its reopenings:
   as `define_singleton_method(:class)`, `extend` or `class << self`, which may
   change the instance's `class`.
 
+`self` and `self.class` are the same receivers inside any parentheses, as in
+`(self).define_singleton_method`, `((self))` or `(self).class.limit`. In the
+class body and its methods, a metaprogramming call on any other receiver
+that is not a constant counts as one on `self`, since it may be `self` under
+another name: a local variable assigned from `self`, `itself`, a block
+parameter of `then`, or the result of `send` with a computed name.
+
 The repository's superclasses above the defining class, reopenings of
 `Object`, `BasicObject`, `Kernel`, `Module` and `Class`, and top-level code
 must not define `class` or a hook either, nor a method named like a core
@@ -241,8 +248,9 @@ is nested in 64 or more declarations cannot be placed, which leaves calls in
 every class of that name unbound.
 
 Stated limits: a superclass outside the repository above the defining class is
-not checked; a change made through a variable that holds the class, or by a
-method that evaluates the calling block with another `self`, is not seen; and
+not checked; a change made through a variable that holds another class, by
+top-level code outside a method through a variable, or by a method that
+evaluates the calling block with another `self`, is not seen; and
 a subclass that redefines the class method is not followed.
 
 ## Overrides and interface calls

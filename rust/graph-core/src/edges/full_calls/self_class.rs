@@ -1080,6 +1080,118 @@ end
         assert_eq!(found(plain), ["C.limit:11"]);
     }
 
+    // `self` and `self.class` inside any parentheses are those receivers;
+    // a receiver that may be `self` under another name counts as one that
+    // changes the class.
+    #[test]
+    fn a_receiver_in_parentheses_or_not_known_to_be_another_counts_as_self() {
+        let found = |code: &str| -> Vec<String> {
+            let edges = calls(&[("c.rb", code)]);
+            targets(&edges, "C.run")
+                .into_iter()
+                .filter(|t| t.contains(".limit:"))
+                .collect()
+        };
+        let c = |body: &str, run: &str| {
+            format!(
+                "class Target\n  def self.limit\n    2\n  end\nend\n\
+                 class C\n  def self.limit\n    1\n  end\n{body}\n  def run\n    {run}\n  end\nend\n"
+            )
+        };
+        let initialize = |line: &str| format!("  def initialize\n    {line}\n  end");
+        // The reproduction: `C.new.run` calls `Target.limit`.
+        let reproduction = c(
+            &initialize("(self).define_singleton_method(:class) { Target }"),
+            "self.class.limit",
+        );
+        assert_eq!(found(&reproduction), Vec::<String>::new());
+        for line in [
+            "((self)).define_singleton_method(:class) { Target }",
+            "(self.class).define_singleton_method(:limit) { 2 }",
+            "(self).class.define_singleton_method(:limit) { 2 }",
+            "((self).class).singleton_class.prepend(Wrap)",
+            "(singleton_class).define_method(:class) { Target }",
+            "(self).singleton_class.define_method(:class) { Target }",
+            "(self).send(:define_singleton_method, :class) { Target }",
+            // Receivers that may be `self` under another name.
+            "me = self\n    me.define_singleton_method(:class) { Target }",
+            "itself.define_singleton_method(:class) { Target }",
+            "self.then { |s| s.define_singleton_method(:class) { Target } }",
+            "send(name).define_singleton_method(:class) { Target }",
+            "@me.send(name)",
+            "instance_exec { define_singleton_method(:class) { Target } }",
+            "class << (self)\n      def class\n        Target\n      end\n    end",
+            "def (self).class\n      Target\n    end",
+            "me = self\n    class << me\n      def class\n        Target\n      end\n    end",
+            "me = self\n    def me.class\n      Target\n    end",
+        ] {
+            assert_eq!(
+                found(&c(&initialize(line), "self.class.limit")),
+                Vec::<String>::new(),
+                "{line}"
+            );
+        }
+        // In the class body too. `class << (self)` and `def ((self)).x`
+        // are `class << self` and `def self.x`: the later `limit` binds.
+        for (body, line) in [
+            (
+                "  class << (self)\n    def limit\n      2\n    end\n  end",
+                11,
+            ),
+            ("  def ((self)).limit\n    2\n  end", 10),
+        ] {
+            assert_eq!(
+                found(&c(body, "self.class.limit")),
+                [format!("C.limit:{line}")],
+                "{body}"
+            );
+        }
+        for body in [
+            "  me = self\n  me.define_singleton_method(:limit) { 2 }",
+            "  then { |k| k.class_eval { } }",
+        ] {
+            assert_eq!(
+                found(&c(body, "self.class.limit")),
+                Vec::<String>::new(),
+                "{body}"
+            );
+        }
+        // A module's `self.class` is whatever class mixes it in.
+        let module = "module Spoof\n  def setup\n    (self.class).define_singleton_method(:limit) { 2 }\n  end\nend\n";
+        assert_eq!(
+            found(&(module.to_owned() + &c("  include Spoof", "self.class.limit"))),
+            Vec::<String>::new()
+        );
+        // Controls: the call itself in parentheses binds, and so do a
+        // parenthesised `self` in a helper call and calls that change
+        // nothing on a receiver that is not known.
+        for run in [
+            "self.class.limit",
+            "(self.class).limit",
+            "(self).class.limit",
+            "((self)).class.limit",
+        ] {
+            assert_eq!(
+                found(&c(&initialize("@x = helper(1)"), run)),
+                ["C.limit:7"],
+                "{run}"
+            );
+        }
+        for body in [
+            "  (self).attr_reader :size",
+            "  (self).private :run",
+            &initialize("Logger.new.info(:x)\n    items.each { |i| i.strip }"),
+        ] {
+            assert_eq!(found(&c(body, "self.class.limit")), ["C.limit:7"], "{body}");
+        }
+        // Top-level code outside a method changes the main object only.
+        let top = "me = self\nme.define_singleton_method(:class) { Target }\n";
+        assert_eq!(
+            found(&(top.to_owned() + &c("", "self.class.limit"))),
+            ["C.limit:9"]
+        );
+    }
+
     // Rule (e): the call is in an instance method directly in the class.
     #[test]
     fn only_instance_methods_directly_in_the_class_bind() {
