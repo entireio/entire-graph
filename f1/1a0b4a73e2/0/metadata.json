@@ -1,0 +1,69 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "f11a0b4a73e2",
+  "session_id": "01a2b0b9-a4a2-7662-952b-68da84f6b888",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T06:22:32.86774Z",
+  "branch": "graph/3491-import-cycles",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/added/3491-import-cycles.md",
+    "docs/commands.md",
+    "internal/cli/argnorm.go",
+    "internal/cli/cycles.go",
+    "internal/cli/cycles_test.go",
+    "internal/cli/help.go",
+    "internal/cli/help_test.go",
+    "internal/cli/lookup_common.go",
+    "internal/cli/root.go",
+    "internal/cli/stats.go",
+    "internal/cli/stats_displacement.go",
+    "internal/corpus/corpus_test.go",
+    "internal/corpus/testdata/corpus/case-1734.gap",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/import_forms.rs",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/fallback/components.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/syntax.rs",
+    "rust/graph-core/src/syntax/call_sites.rs",
+    "rust/graph-core/src/syntax/import_context.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/module_sites.rs",
+    "rust/graph-core/src/syntax/python_scopes.rs",
+    "tools/mergebasecompare/intended-removals.txt"
+  ],
+  "agent": "Codex",
+  "model": "gpt-6.3-astra",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 715380,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 65697357,
+    "output_tokens": 150656,
+    "api_call_count": 434
+  },
+  "session_token_usage": {
+    "input_tokens": 715380,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 65697357,
+    "output_tokens": 150656,
+    "api_call_count": 434
+  },
+  "redaction": {
+    "replacements": 56,
+    "layers": {
+      "betterleaks": 144,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 36,
+      "entropy": 17,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
