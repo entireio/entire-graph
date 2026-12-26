@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "139a91cfb7da",
+  "strategy": "manual-commit",
+  "branch": "codex/3632-rebuild",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs",
+    "rust/graph-core/src/syntax/js_scopes/properties.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/13/9a91cfb7da/0/metadata.json",
+      "transcript": "/13/9a91cfb7da/0/full.jsonl",
+      "compact_transcript": "/13/9a91cfb7da/0/transcript.jsonl",
+      "content_hash": "/13/9a91cfb7da/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 4565,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 1374490,
+    "output_tokens": 1330,
+    "api_call_count": 7
+  },
+  "redaction": {
+    "replacements": 237,
+    "layers": {
+      "betterleaks": 48,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 1,
+      "credentialed_uri": 12,
+      "entropy": 224,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "2a19c8f2dc23f1f271cff0b09b285e0000d81b2c"
+  ]
+}
