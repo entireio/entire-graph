@@ -444,7 +444,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                 }
             }
             b"range_clause" => {
-                if n.children().iter().any(|c| c.ty() == b":=") {
+                if go_placement::has_short_define(n) {
                     if let Some(left) = n.field(b"left") {
                         for item in go_placement::list_items(left) {
                             let item = go_placement::unparen(item);
@@ -455,15 +455,23 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                     }
                 }
             }
-            b"type_switch_guard" => {
-                if let Some(alias) = n.field(b"alias") {
-                    locals.push((text(alias), end, None));
+            b"type_switch_statement" => {
+                if go_placement::has_short_define(n) {
+                    if let Some(alias) = n.field(b"alias") {
+                        for item in go_placement::list_items(alias) {
+                            let item = go_placement::unparen(item);
+                            if item.ty() == b"identifier" {
+                                locals.push((text(item), end, None));
+                            }
+                        }
+                    }
                 }
             }
             b"receive_statement" => {
-                if n.children().iter().any(|c| c.ty() == b":=") {
+                if go_placement::has_short_define(n) {
                     if let Some(left) = n.field(b"left") {
                         for item in go_placement::list_items(left) {
+                            let item = go_placement::unparen(item);
                             if item.ty() == b"identifier" {
                                 locals.push((text(item), end, None));
                             }
@@ -547,33 +555,44 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                         &placements.imports,
                         is_shadowed,
                     ) {
-                        let key = (function_name, name);
                         if fw == "http" {
+                            let hidden = placements.hidden.contains(&decl_start);
+                            let served = placements.served.contains(&decl_start);
                             if is_short {
                                 deferred_roots.push((apply_at, name, true));
-                                deferred_unknowns.push((
+                                deferred_unknowns.push((apply_at, name, hidden));
+                                deferred_routers.push((
                                     apply_at,
                                     name,
-                                    placements.hidden.contains(&key),
+                                    end,
+                                    (!hidden).then(|| String::new()),
+                                    !(served || !mux_escapes(scope_node, src, name, n.end())),
+                                    true,
+                                    decl_start,
                                 ));
                             } else {
                                 roots.insert(name);
                                 unknown.remove(name);
-                                if placements.hidden.contains(&key) {
+                                if hidden {
                                     unknown.insert(name);
                                 }
+                                routers.push_binding(
+                                    name,
+                                    end,
+                                    (!hidden).then(|| String::new()),
+                                    !(served || !mux_escapes(scope_node, src, name, n.end())),
+                                    true,
+                                    decl_start,
+                                );
                             }
-                            if !placements.hidden.contains(&key)
-                                && (placements.served.contains(&key)
-                                    || !mux_escapes(scope_node, src, name, n.end()))
-                            {
+                            if !hidden && (served || !mux_escapes(scope_node, src, name, n.end())) {
                                 placed_roots.insert(name);
                             }
                         } else {
                             // A mountable router that escapes to return or Mount/StripPrefix
                             // gets its placement from Placements::collect.
                             let _ = mountable;
-                            let prefix = placements.mounted_path(key);
+                            let prefix = placements.mounted_path(decl_start);
                             if is_short {
                                 deferred_routers
                                     .push((apply_at, name, end, prefix, false, false, decl_start));
@@ -618,17 +637,17 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                             }
                         }
                     } else if right.ty() == b"identifier" {
-                        // Alias of a local router/group variable, e.g. `alias := api`.
+                        // Alias of a local router/group/ServeMux variable, e.g. `alias := api` or `a := m`.
                         if let Some(src_b) = routers.lookup(text(right)) {
-                            let key = (function_name, name);
                             let mut prefix = src_b.prefix.clone();
                             let unplaced = src_b.unplaced;
                             let is_http = src_b.is_http;
-                            if placements.hidden.contains(&key)
+                            if placements.hidden.contains(&decl_start)
+                                || placements.hidden.contains(&src_b.decl_start)
                                 || placements.rewritten_decls.contains(&src_b.decl_start)
                             {
                                 prefix = None;
-                            } else if let Some(mounted) = placements.mounted_path(key) {
+                            } else if let Some(mounted) = placements.mounted_path(decl_start) {
                                 if !mounted.is_empty() {
                                     prefix = Some(mounted);
                                 }
@@ -638,10 +657,16 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                                     apply_at, name, end, prefix, unplaced, is_http, decl_start,
                                 ));
                                 deferred_unknowns.push((apply_at, name, false));
+                                if is_http {
+                                    deferred_roots.push((apply_at, name, true));
+                                }
                             } else {
                                 routers
                                     .push_binding(name, end, prefix, unplaced, is_http, decl_start);
                                 unknown.remove(name);
+                                if is_http {
+                                    roots.insert(name);
+                                }
                             }
                         } else {
                             if is_short {
@@ -682,7 +707,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             }
             b"parameter_declaration" => {
                 if let Some(t) = n.field(b"type") {
-                    let names = go_placement::param_names(n, src);
+                    let nodes = go_placement::param_nodes(n, src);
                     let in_body = n.start()
                         >= scope_node
                             .field(b"body")
@@ -690,7 +715,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                     let in_receiver = scope_node
                         .field(b"receiver")
                         .is_some_and(|r| n.start() >= r.start() && n.end() <= r.end());
-                    for pname in names {
+                    for (pname, decl_start) in nodes {
                         if pname == "_" {
                             continue;
                         }
@@ -700,9 +725,9 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                             // pushed at the enclosing call, otherwise shadow locally.
                             if !routers
                                 .lookup(pname)
-                                .is_some_and(|b| b.decl_start == n.start())
+                                .is_some_and(|b| b.decl_start == decl_start)
                             {
-                                routers.push_binding(pname, end, None, false, false, n.start());
+                                routers.push_binding(pname, end, None, false, false, decl_start);
                             }
                             continue;
                         }
@@ -712,29 +737,32 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                         if let Some((fw, type_unplaced)) =
                             go_placement::param_root_type(t, src, &placements.imports)
                         {
-                            let key = (function_name, pname);
                             if fw == "http" {
-                                if placements.hidden.contains(&key) {
+                                let hidden = placements.hidden.contains(&decl_start);
+                                let served = placements.served.contains(&decl_start);
+                                if hidden {
                                     unknown.insert(pname);
                                 } else {
                                     roots.insert(pname);
-                                    if placements.served.contains(&key) {
+                                    if served {
                                         placed_roots.insert(pname);
                                     }
                                 }
-                            } else {
-                                let prefix =
-                                    (!placements.hidden.contains(&key)).then(|| String::new());
-                                let unplaced =
-                                    type_unplaced || placements.unplaced_params.contains(&key);
                                 routers.push_binding(
                                     pname,
                                     end,
-                                    prefix,
-                                    unplaced,
-                                    false,
-                                    n.start(),
+                                    (!hidden).then(|| String::new()),
+                                    !served,
+                                    true,
+                                    decl_start,
                                 );
+                            } else {
+                                let prefix = (!placements.hidden.contains(&decl_start))
+                                    .then(|| String::new());
+                                let unplaced = type_unplaced
+                                    || placements.unplaced_params.contains(&decl_start);
+                                routers
+                                    .push_binding(pname, end, prefix, unplaced, false, decl_start);
                                 unknown.remove(pname);
                             }
                         } else if matches!(
@@ -785,7 +813,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                                     Some(String::new()),
                                     false,
                                     false,
-                                    n.start(),
+                                    decl_start,
                                 );
                             }
                         }
@@ -821,12 +849,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                     if let Some(param) = closure
                         .field(b"parameters")
                         .and_then(|p| p.children().first().copied())
-                        .and_then(|p| {
-                            go_placement::param_names(p, src)
-                                .into_iter()
-                                .next()
-                                .map(|pname| (pname, p.start()))
-                        })
+                        .and_then(|p| go_placement::param_nodes(p, src).into_iter().next())
                     {
                         let recv_node = (fun.ty() == b"selector_expression")
                             .then(|| fun.field(b"operand"))
@@ -837,9 +860,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                                 match routers.prefix(text(rn)) {
                                     Some((p, unp, ih, ds))
                                         if !placements.rewritten_decls.contains(&ds)
-                                            && !placements
-                                                .hidden
-                                                .contains(&(function_name, text(rn))) =>
+                                            && !placements.hidden.contains(&ds) =>
                                     {
                                         (Some(p), unp, ih)
                                     }
@@ -938,7 +959,6 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
         });
         if recv.is_empty()
             || unknown.contains(recv)
-            || placements.hidden.contains(&(function_name, recv))
             || chained_parts.is_none()
                 && recv.contains('.')
                 && field_info.is_none()
@@ -951,11 +971,14 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                 continue;
             }
         }
-        // Check if a local router/group binding is shadowed (prefix: None)
-        // or was rewritten/addressed inside a closure.
+        // Check if a local router/group/ServeMux binding is hidden, shadowed
+        // (prefix: None), or was rewritten/addressed inside a closure.
         if chained_parts.is_none() && field_info.is_none() {
             if let Some(b) = routers.lookup(recv) {
-                if b.prefix.is_none() || placements.rewritten_decls.contains(&b.decl_start) {
+                if b.prefix.is_none()
+                    || placements.hidden.contains(&b.decl_start)
+                    || placements.rewritten_decls.contains(&b.decl_start)
+                {
                     continue;
                 }
             }
@@ -996,14 +1019,13 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             let (prefix, unp) = if let Some((grp_recv, grp_arg)) = chained_parts {
                 let parent_info = if grp_recv.ty() == b"identifier" {
                     let gname = text(grp_recv);
-                    if placements.hidden.contains(&(function_name, gname)) {
-                        None
-                    } else {
-                        routers
-                            .prefix(gname)
-                            .filter(|&(_, _, _, ds)| !placements.rewritten_decls.contains(&ds))
-                            .map(|(p, unp, _, _)| (p, unp))
-                    }
+                    routers
+                        .prefix(gname)
+                        .filter(|&(_, _, _, ds)| {
+                            !placements.hidden.contains(&ds)
+                                && !placements.rewritten_decls.contains(&ds)
+                        })
+                        .map(|(p, unp, _, _)| (p, unp))
                 } else if let Some((field, _fw)) = go_placement::field_router(
                     grp_recv,
                     src,
