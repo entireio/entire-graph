@@ -134,7 +134,7 @@ func TestWalkShellStagesRedirects(t *testing.T) {
 		top, stdout, heredoc bool
 	}
 	var stages []got
-	script := "cat <<'END'\nif n > 0 { x -> y }\nEND\nrg x 2>/dev/null >&2; rg y >> out | head\n{ cat a; } &> log\nrg w 1>f"
+	script := "cat <<'END'\nif n > 0 { x -> y }\nEND\nrg x 2>/dev/null >&2; rg y >> out | head\ncat a &> log\nrg w 1>f"
 	WalkShellStages(t.Context(), script, func(stage ShellStage) bool {
 		stages = append(stages, got{stage.Command, stage.TopLevel, stage.StdoutRedirected, stage.Heredoc})
 		return true
@@ -143,8 +143,8 @@ func TestWalkShellStagesRedirects(t *testing.T) {
 		{command: "cat", top: true, heredoc: true},
 		{command: "rg x", top: true, stdout: true}, // >&2 after 2>/dev/null
 		{command: "rg y", stdout: true},
-		{command: "cat a", stdout: true},
-		{command: "rg w", stdout: true},
+		{command: "cat a", top: true, stdout: true},
+		{command: "rg w", top: true, stdout: true},
 	}
 	if !reflect.DeepEqual(stages, want) {
 		t.Fatalf("stages %+v\nwant   %+v", stages, want)

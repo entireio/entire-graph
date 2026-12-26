@@ -101,8 +101,8 @@ var shellStateCommands = map[string]bool{
 // before it neutral or a stage that visit accepted by returning true.
 // Neutral are cd, pushd and popd, echo and printf with a redirect, true and
 // :, and as a statement of its own an export of plain values. A parse
-// error, a function definition or a shell-state command anywhere leaves
-// every stage unattributed, as does
+// error, a function definition, a compound command or a shell-state
+// command anywhere leaves every stage unattributed, as does
 // any other statement before it. Unattributed stages are visited too, also
 // in compound commands, function bodies and substitutions. The result flags
 // output that may come from a command no attributed stage stands for.
@@ -225,7 +225,7 @@ func neutral(s ShellStage) bool {
 		return true
 	case "echo", "printf":
 		// printf -v assigns a variable.
-		return s.Redirected && (s.Name == "echo" || len(s.Args) == 0 || !strings.HasPrefix(s.Args[0], "-"))
+		return s.Redirected && (s.Name == "echo" || len(s.Args) == 0 || !strings.HasPrefix(strings.TrimLeft(s.Args[0], "'\"\\"), "-"))
 	case "cd":
 		// One unquoted literal target without a glob: cd -, a CDPATH
 		// assignment and a home directory print or move elsewhere.
@@ -451,14 +451,18 @@ func strayCaseEnd(n *sitter.Node) bool {
 	return false
 }
 
-// shellState reports a function definition or a shell-state command.
+// shellState reports a function definition, a compound command or a
+// shell-state command.
 func shellState(ctx context.Context, root *sitter.Node, src []byte) (found bool) {
 	if strayCaseEnd(root) {
 		return true
 	}
 	walkCommandSyntax(ctx, root, src, func(n *sitter.Node, src []byte) bool {
 		switch n.Type() {
-		case "function_definition":
+		case "function_definition", "if_statement", "while_statement", "for_statement",
+			"c_style_for_statement", "case_statement", "compound_statement", "subshell":
+			// The parser accepts compound commands the shell rejects with
+			// the whole script, such as an empty body.
 			found = true
 		case "command":
 			name, _ := commandWords(n, src)

@@ -455,10 +455,11 @@ counted command in an allowed shape.
 Everything else leaves the command unconfirmed, without a list of its own.
 That includes:
 
-- a function definition, `set`, `trap`, `exec`, `eval`, `source` or `.`,
-  `exit`, `return`, `alias`, `shopt` or a coprocess anywhere in the script;
-- a branch, loop, `case`, group, subshell, background job, negation, command
-  or process substitution around the command;
+- a function definition, a branch, loop, `case`, group or subshell, `set`,
+  `trap`, `exec`, `eval`, `source` or `.`, `exit`, `return`, `alias`, `shopt`
+  or a coprocess anywhere in the script;
+- a background job, negation, command or process substitution around the
+  command;
 - any other command before it, and a script that does not parse, including
   a stray `;;` or a reserved word such as `fi` or `}` out of place;
 - an expansion other than a literal or a simple variable, such as `${X:?}`, an
