@@ -1083,6 +1083,227 @@ mod tests {
         }
     }
 
+    // Each source is parsed as C and as Objective-C; `clean` is whether
+    // each language reports no failure, in that order.
+    fn assert_declaration_macro_cases(cases: &[(&str, &str, [bool; 2])]) {
+        for (case, src, clean) in cases {
+            for (language, clean) in ["C", "Objective-C"].into_iter().zip(clean) {
+                let parsed = raw(language, src);
+                assert_eq!(
+                    parsed.failures.is_empty(),
+                    *clean,
+                    "{case}: {language}: {src}: {parsed:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn declaration_macro_calls_fit_the_definition() {
+        // A call is recovered only when its argument count fits: equal to
+        // the parameters, or at least the named ones for a variadic macro.
+        // Arguments split at top-level commas; only parentheses nest. An
+        // empty list is one empty argument. A call that does not fit masks
+        // nothing, so it reads as the grammar reads it.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        const INIT: &str = "#define INIT(name, t, v) static t *name = v\n";
+        const V: &str = "#define V(t, name, ...) static t *name\n";
+        assert_declaration_macro_cases(&[
+            ("exact", &format!("{VAR}VAR(p, int *);\n"), [true, true]),
+            (
+                "too many",
+                &format!("{VAR}VAR(p, int *, extra);\n"),
+                [false, false],
+            ),
+            ("too few", &format!("{VAR}VAR(int *);\n"), [true, true]),
+            (
+                "too few, function",
+                "#define FN(name, t) void name(t)\nFN(char *);\n",
+                [true, true],
+            ),
+            (
+                "variadic, no extra",
+                &format!("{V}V(int *, p);\n"),
+                [true, true],
+            ),
+            (
+                "variadic, extra",
+                &format!("{V}V(int *, p, 1, 2);\n"),
+                [true, true],
+            ),
+            (
+                "variadic, too few",
+                &format!("{V}V(int *);\n"),
+                [true, true],
+            ),
+            (
+                "named variadic",
+                "#define NV(name, t...) static t *name\nNV(p, int *);\n",
+                [true, true],
+            ),
+            (
+                "empty list, one parameter",
+                "#define P(t) static t *one\nP();\n",
+                [true, true],
+            ),
+            (
+                "braces split",
+                &format!("{INIT}INIT(p, int *, {{1, 2}});\n"),
+                [false, false],
+            ),
+            (
+                "brackets split",
+                &format!("{INIT}INIT(p, int *, a[1, 2]);\n"),
+                [false, false],
+            ),
+            (
+                "parentheses group",
+                &format!("{INIT}INIT(p, int *, (1, 2));\n"),
+                [true, true],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_definition_in_effect_at_the_call() {
+        // The definitions that may be in effect at a call follow the
+        // preprocessor structure up to the call. A definition in straight
+        // code replaces the one before; under a condition that cannot be
+        // decided it adds to it after the conditional, while code in the
+        // same branch sees it alone, so an include guard keeps the fix.
+        // Every possible definition must accept the call alike.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        const TYPE: &str = "#define D(name, t) static t *name\n";
+        const VALUE: &str = "#define D(name, v) static int name = v\n";
+        const USE: &str = "D(p, int *);\n";
+        assert_declaration_macro_cases(&[
+            (
+                "#ifdef, type then value",
+                &format!("#ifdef A\n{TYPE}#else\n{VALUE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#ifdef, value then type",
+                &format!("#ifdef A\n{VALUE}#else\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#ifdef, both take the type",
+                &format!(
+                    "#ifdef A\n{TYPE}#else\n#define D(name, t) static const t *name\n#endif\n{USE}"
+                ),
+                [true, true],
+            ),
+            (
+                "#if 0",
+                &format!("#if 0\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#if 1 keeps the value body",
+                &format!("#if 1\n{VALUE}#else\n{TYPE}#endif\n{USE}"),
+                [false, false],
+            ),
+            (
+                "#else of #if 0",
+                &format!("#if 0\n#else\n{TYPE}#endif\n{USE}"),
+                [true, true],
+            ),
+            ("#undef", &format!("{TYPE}#undef D\n{USE}"), [false, false]),
+            (
+                "redefined to take the type",
+                &format!("{VALUE}{TYPE}{USE}"),
+                [true, true],
+            ),
+            (
+                "redefined to take a value",
+                &format!("{TYPE}{VALUE}{USE}"),
+                [false, false],
+            ),
+            (
+                "defined after the call",
+                &format!("{USE}{TYPE}"),
+                [false, false],
+            ),
+            (
+                "include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{VAR}VAR(p, int *);\n#endif\n"),
+                [true, true],
+            ),
+            (
+                "after an include guard",
+                &format!("#ifndef SAMPLE_H\n#define SAMPLE_H\n{VAR}#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+            (
+                "only under #ifdef",
+                &format!("#ifdef A\n{VAR}#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+            (
+                "#undef under #ifdef",
+                &format!("{VAR}#ifdef A\n#undef VAR\n#endif\nVAR(p, int *);\n"),
+                [false, false],
+            ),
+        ]);
+    }
+
+    #[test]
+    fn declaration_macro_misuses_read_as_before() {
+        // Calls this recovery must leave alone, each as the grammar reads it
+        // without the recovery.
+        const VAR: &str = "#define VAR(name, t) static t *name\n";
+        assert_declaration_macro_cases(&[
+            (
+                "call argument",
+                "#define CALL(name, v) static int name = f(v)\nCALL(x, int *);\n",
+                [false, false],
+            ),
+            (
+                "operand",
+                "#define OP(name, v) static int name = 1 + v\nOP(x, int *);\n",
+                [false, false],
+            ),
+            (
+                "type and cast",
+                "#define BOTH(name, t) static t name = (t)0\nBOTH(p, int *);\n",
+                [false, false],
+            ),
+            (
+                "type and sizeof",
+                "#define BOTH(name, t) static t name[sizeof(t)]\nBOTH(p, int *);\n",
+                [false, false],
+            ),
+            (
+                "not a declaration",
+                "#define NOTDECL(t) t + 1\nNOTDECL(int *);\n",
+                [true, true],
+            ),
+            (
+                "a call body",
+                "#define CALLIT(f, t) f(t)\nCALLIT(h, int *);\n",
+                [false, false],
+            ),
+            (
+                "wrapped in another macro",
+                &format!("{VAR}#define OUTER(name, t) VAR(name, t)\nOUTER(p, int *);\n"),
+                [false, false],
+            ),
+            // The two grammars read this nested call differently without
+            // the recovery as well.
+            (
+                "call as an argument",
+                &format!("{VAR}VAR(p, VAR(q, int *));\n"),
+                [true, false],
+            ),
+            (
+                "variadic values",
+                "#define V(name, ...) static int name[] = { __VA_ARGS__ }\nV(a, int *, char *);\n",
+                [false, false],
+            ),
+        ]);
+    }
+
     #[test]
     fn header_objective_c_with_declaration_macro() {
         let (f, parsed) = header(concat!(

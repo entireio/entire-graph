@@ -5,7 +5,9 @@
 //! the file's `#define` and `#undef` nodes in source order, the macro body
 //! parsed as a declaration, and each argument parsed as a parameter type.
 //! Only an argument whose parameter the body uses as a type alone is masked,
-//! so an argument that stands for a value keeps its parse error.
+//! so an argument that stands for a value keeps its parse error. A call is
+//! recovered only when every definition that may be in effect there accepts
+//! its argument count and takes a type in the same positions.
 use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -18,6 +20,20 @@ enum Token {
     // only as types, when the body is a declaration.
     Define(usize, Vec<u8>, Option<Types>),
     Undefine(usize, Vec<u8>),
+    // A conditional the preprocessor keeps: it opens, each branch starts
+    // with what is known of its condition, and it closes after `#endif`.
+    // The body of a branch the preprocessor removes is not visited.
+    Open(usize),
+    Branch(usize, Condition),
+    Close(usize),
+}
+
+// What is known of a branch's condition. `#else` is taken when reached.
+#[derive(Clone, Copy, PartialEq)]
+enum Condition {
+    Taken,
+    Skipped,
+    Unknown,
 }
 
 // Per parameter, whether the body uses it only as a type. The last flag of a
@@ -28,6 +44,22 @@ struct Types {
 }
 
 impl Types {
+    // Whether a call with `args` arguments fits: as many as there are
+    // parameters, or for a variadic macro at least the named ones. An empty
+    // argument list is one empty argument unless the macro takes none.
+    fn fits(&self, args: usize) -> bool {
+        let args = if args == 0 {
+            self.params.len().min(1)
+        } else {
+            args
+        };
+        if self.variadic {
+            args + 1 >= self.params.len()
+        } else {
+            args == self.params.len()
+        }
+    }
+
     fn masks(&self, index: usize) -> bool {
         let last = self.params.len().saturating_sub(1);
         let index = if self.variadic {
@@ -43,12 +75,29 @@ impl Token {
     fn start(&self) -> usize {
         match self {
             Token::Leaf(r) => r.start,
-            Token::Define(at, ..) | Token::Undefine(at, _) => *at,
+            Token::Define(at, ..)
+            | Token::Undefine(at, _)
+            | Token::Open(at)
+            | Token::Branch(at, _)
+            | Token::Close(at) => *at,
         }
+    }
+
+    // At one offset a conditional closes before the next one opens, and
+    // opens before its first branch starts.
+    fn order(&self) -> (usize, u8) {
+        let rank = match self {
+            Token::Close(_) => 0,
+            Token::Open(_) => 1,
+            Token::Branch(..) => 2,
+            _ => 3,
+        };
+        (self.start(), rank)
     }
 }
 
-// The leaves of a tree, or with `directives` its macro definitions only.
+// The leaves of a tree, or with `directives` its macro definitions and the
+// structure of its conditionals.
 fn tokens(root: Node, src: &[u8], grammar: *const c_void, directives: bool, out: &mut Vec<Token>) {
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
@@ -95,6 +144,28 @@ fn tokens(root: Node, src: &[u8], grammar: *const c_void, directives: bool, out:
         if ty.starts_with(b"preproc_") && !conditional {
             continue;
         }
+        if conditional && directives {
+            // The same literal conditions `disabled` decides.
+            let condition = match ty {
+                b"preproc_else" => Condition::Taken,
+                b"preproc_if" | b"preproc_elif" => {
+                    match n
+                        .field(b"condition")
+                        .and_then(|c| literal_condition(c, src))
+                    {
+                        Some(true) => Condition::Taken,
+                        Some(false) => Condition::Skipped,
+                        None => Condition::Unknown,
+                    }
+                }
+                _ => Condition::Unknown,
+            };
+            if ty.starts_with(b"preproc_if") {
+                out.push(Token::Open(n.start()));
+                out.push(Token::Close(n.end()));
+            }
+            out.push(Token::Branch(n.start(), condition));
+        }
         // A conditional's own test is not code in the file.
         let test = [n.field(b"condition"), n.field(b"name")]
             .into_iter()
@@ -131,18 +202,25 @@ fn parse_clean(grammar: *const c_void, snippet: &[u8]) -> Option<Tree> {
 // marked; so is one used inside an initializer or array size, such as in a
 // cast or `sizeof(t)`, which with `t` undeclared parses as an expression.
 fn type_parameters(def: Node, value: Node, src: &[u8], grammar: *const c_void) -> Option<Types> {
-    // The body names the arguments of `...` as `__VA_ARGS__`.
-    let params: Vec<&[u8]> = def
-        .field(b"parameters")?
-        .all_children()
-        .into_iter()
-        .filter_map(|p| match p.ty() {
-            b"identifier" => Some(p.text(src)),
-            b"..." => Some(&b"__VA_ARGS__"[..]),
-            _ => None,
-        })
-        .collect();
-    let variadic = params.last() == Some(&&b"__VA_ARGS__"[..]);
+    // The body names the arguments of `...` as `__VA_ARGS__`, and those of
+    // a named variadic parameter `rest...` as `rest`. The C grammar reads
+    // that `...` as an error node, the Objective-C grammar as a token.
+    let mut params: Vec<&[u8]> = Vec::new();
+    let mut variadic = false;
+    let mut named = false;
+    for p in def.field(b"parameters")?.all_children() {
+        match p.ty() {
+            b"identifier" => params.push(p.text(src)),
+            b"..." | b"ERROR" if p.text(src) == b"..." => {
+                if !named {
+                    params.push(b"__VA_ARGS__");
+                }
+                variadic = true;
+            }
+            _ => {}
+        }
+        named = p.ty() == b"identifier";
+    }
     let snippet = [value.text(src).trim_ascii(), b";"].concat();
     let tree = parse_clean(grammar, &snippet)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -265,34 +343,62 @@ pub(in crate::syntax) fn type_arguments(
         return Vec::new();
     }
     tokens(root, src, grammar, false, &mut all);
-    all.sort_by_key(Token::start);
-    let mut active = HashMap::<&[u8], &Types>::new();
+    all.sort_by_key(Token::order);
+    let mut state = State::new();
+    let mut frames = Vec::<Frame>::new();
     let mut out = Vec::new();
     let mut i = 0;
     while i < all.len() {
         match &all[i] {
             Token::Define(_, name, types) => {
-                active.remove(name.as_slice());
-                if let Some(types) = types {
-                    active.insert(name, types);
-                }
+                state.insert(name, vec![types.as_ref().map(|_| i)]);
             }
             Token::Undefine(_, name) => {
-                active.remove(name.as_slice());
+                state.remove(name.as_slice());
+            }
+            Token::Open(_) => frames.push(Frame {
+                before: state.clone(),
+                after: None,
+                counts: false,
+                exhaustive: false,
+            }),
+            Token::Branch(_, condition) => {
+                if let Some(frame) = frames.last_mut() {
+                    frame.finish(&state);
+                    state = frame.before.clone();
+                    frame.counts = *condition != Condition::Skipped && !frame.exhaustive;
+                    frame.exhaustive |= *condition == Condition::Taken;
+                }
+            }
+            Token::Close(_) => {
+                if let Some(mut frame) = frames.pop() {
+                    frame.finish(&state);
+                    if !frame.exhaustive {
+                        let before = frame.before.clone();
+                        frame.finish_with(before);
+                    }
+                    state = frame.after.unwrap_or(frame.before);
+                }
             }
             Token::Leaf(name) => {
                 let open =
                     matches!(all.get(i + 1), Some(Token::Leaf(r)) if &src[r.clone()] == b"(");
-                if let Some(&types) = active.get(&src[name.clone()]).filter(|_| open) {
+                // Every definition that may be in effect, when each is a
+                // declaration macro.
+                let definitions =
+                    state
+                        .get(&src[name.clone()])
+                        .filter(|_| open)
+                        .and_then(|bound| {
+                            bound
+                                .iter()
+                                .map(|b| b.and_then(|at| definition(&all, at)))
+                                .collect::<Option<Vec<_>>>()
+                        });
+                if let Some(definitions) = definitions {
                     let (args, end) = arguments(&all, i + 2, src);
-                    for (index, arg) in args.into_iter().enumerate() {
-                        let Some(arg) = arg else { continue };
-                        if types.masks(index)
-                            && src[arg.clone()].contains(&b'*')
-                            && pointer_type(&src[arg.clone()], grammar)
-                        {
-                            out.push(arg);
-                        }
+                    if let Some(args) = args {
+                        out.extend(recovered(&definitions, args, src, grammar));
                     }
                     i = end;
                     continue;
@@ -304,36 +410,118 @@ pub(in crate::syntax) fn type_arguments(
     out
 }
 
+// Per macro name, the definitions that may be in effect where the replay
+// stands: an index into the tokens of a declaration macro, or None for
+// anything else (undefined, object-like, or a body that declares nothing).
+// A name not in the map is not defined.
+type State<'a> = HashMap<&'a [u8], Vec<Option<usize>>>;
+
+fn union<'a>(mut a: State<'a>, b: &State<'a>) -> State<'a> {
+    for name in b.keys() {
+        a.entry(name).or_insert_with(|| vec![None]);
+    }
+    for (name, bound) in a.iter_mut() {
+        for &d in b.get(name).map_or(&[None][..], Vec::as_slice) {
+            if !bound.contains(&d) {
+                bound.push(d);
+            }
+        }
+    }
+    a
+}
+
+// One open conditional: what was in effect before it, the union of what its
+// finished branches leave, whether the current branch can be taken, and
+// whether a taken branch (`#else` or a true literal) means one always is.
+struct Frame<'a> {
+    before: State<'a>,
+    after: Option<State<'a>>,
+    counts: bool,
+    exhaustive: bool,
+}
+
+impl<'a> Frame<'a> {
+    fn finish(&mut self, state: &State<'a>) {
+        if self.counts {
+            self.finish_with(state.clone());
+        }
+    }
+
+    fn finish_with(&mut self, state: State<'a>) {
+        self.after = Some(match self.after.take() {
+            Some(after) => union(after, &state),
+            None => state,
+        });
+    }
+}
+
+fn definition(all: &[Token], at: usize) -> Option<&Types> {
+    match all.get(at) {
+        Some(Token::Define(_, _, types)) => types.as_ref(),
+        _ => None,
+    }
+}
+
+// The pointer-type arguments of one call to mask: none unless every
+// definition accepts the argument count and takes a type in the same
+// positions as the others.
+fn recovered(
+    definitions: &[&Types],
+    args: Vec<Option<Range<usize>>>,
+    src: &[u8],
+    grammar: *const c_void,
+) -> Vec<Range<usize>> {
+    let Some((first, rest)) = definitions.split_first() else {
+        return Vec::new();
+    };
+    let agree = definitions.iter().all(|d| d.fits(args.len()))
+        && (0..args.len()).all(|index| rest.iter().all(|d| d.masks(index) == first.masks(index)));
+    if !agree {
+        return Vec::new();
+    }
+    args.into_iter()
+        .enumerate()
+        .filter_map(|(index, arg)| arg.filter(|_| first.masks(index)))
+        .filter(|arg| src[arg.clone()].contains(&b'*') && pointer_type(&src[arg.clone()], grammar))
+        .collect()
+}
+
 // Top-level arguments of a call whose "(" precedes `start`, and the index
-// after its ")". An empty argument keeps its position as None, and an
-// unbalanced call yields no arguments.
-fn arguments(all: &[Token], start: usize, src: &[u8]) -> (Vec<Option<Range<usize>>>, usize) {
+// after its ")". As in the preprocessor, only parentheses nest, so a comma
+// inside braces or brackets separates arguments. An empty argument keeps its
+// position as None, `()` has no arguments, and a call that is unbalanced or
+// crosses a directive yields None.
+fn arguments(
+    all: &[Token],
+    start: usize,
+    src: &[u8],
+) -> (Option<Vec<Option<Range<usize>>>>, usize) {
     let mut args = Vec::new();
     let mut depth = 0usize;
     let mut current: Option<Range<usize>> = None;
     for (i, token) in all.iter().enumerate().skip(start) {
         let Token::Leaf(r) = token else {
-            return (Vec::new(), i);
+            return (None, i);
         };
         match &src[r.clone()] {
-            b"(" | b"[" | b"{" => depth += 1,
+            b"(" => depth += 1,
             b")" if depth == 0 => {
                 if current.is_some() || !args.is_empty() {
                     args.push(current);
                 }
-                return (args, i + 1);
+                return (Some(args), i + 1);
             }
-            b")" | b"]" | b"}" => depth = depth.saturating_sub(1),
+            b")" => depth -= 1,
             b"," if depth == 0 => {
                 args.push(current.take());
                 continue;
             }
-            b";" => return (Vec::new(), i),
+            b";" => return (None, i),
             _ => {}
         }
         current = Some(current.map_or(r.clone(), |c| c.start..r.end));
     }
-    (Vec::new(), all.len())
+    (None, all.len())
 }
 
 /// Replaces each range by one identifier, keeping offsets and line breaks.
