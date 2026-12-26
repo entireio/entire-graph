@@ -1,0 +1,51 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "30cc7d8059b0",
+  "strategy": "manual-commit",
+  "branch": "graph/3639-csharp-nested-static-call",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3639-csharp-nested-static-call.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/30/cc7d8059b0/0/metadata.json",
+      "transcript": "/30/cc7d8059b0/0/full.jsonl",
+      "compact_transcript": "/30/cc7d8059b0/0/transcript.jsonl",
+      "content_hash": "/30/cc7d8059b0/0/content_hash.txt",
+      "prompt": "/30/cc7d8059b0/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 18,
+    "cache_creation_tokens": 16638,
+    "cache_read_tokens": 1591535,
+    "output_tokens": 6435,
+    "api_call_count": 9,
+    "subagent_tokens": {
+      "input_tokens": 13,
+      "cache_creation_tokens": 66843,
+      "cache_read_tokens": 246050,
+      "output_tokens": 4064,
+      "api_call_count": 7
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "9cd3b417d7f5581bc39c419417668c9cc795f72d"
+  ]
+}
