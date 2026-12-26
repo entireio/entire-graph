@@ -23,6 +23,7 @@ const (
 )
 
 type neighborFlags struct {
+	In              sem.DirectoryScope
 	Repo            string
 	Symbol          string
 	File            string
@@ -205,6 +206,10 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
+	snapshot = flags.scopedSnapshot(snapshot)
+	if flags.In != "" && len(snapshot.Files) == 0 {
+		return flags.In.EmptyError()
+	}
 	rewrites := &quotedRewrites{}
 	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
@@ -216,7 +221,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
 	if len(response.Matches) == 0 {
-		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentionsIn(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol, flags.In)
 	}
 	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)
@@ -279,6 +284,12 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 				return flags, valueErr
 			}
 			flags.Repo = item
+		case "--in":
+			dir, next, err := directoryScopeFlag(args, index)
+			if err != nil {
+				return flags, err
+			}
+			flags.In, index = dir, next
 		case "--symbol":
 			item, valueErr := value()
 			if valueErr != nil {
@@ -393,6 +404,31 @@ func parseNeighborFlags(args []string) (neighborFlags, error) {
 		return flags, errors.New("neighbors --direction must be both, in, or out")
 	}
 	return flags, nil
+}
+
+// scopedSnapshot keeps the original graph's resolutions. Only endpoints in
+// the directory enter the lookup, so other definitions cannot cause ambiguity
+// or crowd out a fuzzy match, and other edges consume no limit or path slots.
+// The focused loader also supplies every file, even on an exact symbol miss.
+func (flags neighborFlags) scopedSnapshot(snapshot sem.ProviderSnapshot) sem.ProviderSnapshot {
+	if flags.In == "" || flags.In == "." {
+		return snapshot
+	}
+	snapshot.Files = recordsInDirectory(snapshot.Files, flags.In, func(f sem.FileRecord) string { return f.Path })
+	snapshot.Symbols = recordsInDirectory(snapshot.Symbols, flags.In, func(s sem.SymbolRecord) string { return s.FilePath })
+	snapshot.Externals = recordsInDirectory(snapshot.Externals, flags.In, func(e sem.ExternalRecord) string { return e.FilePath })
+	return snapshot
+}
+
+// A focused snapshot is read-only. Leave its backing arrays untouched.
+func recordsInDirectory[T any](records []T, dir sem.DirectoryScope, path func(T) string) []T {
+	var kept []T
+	for _, record := range records {
+		if dir.Contains(path(record)) {
+			kept = append(kept, record)
+		}
+	}
+	return kept
 }
 
 func buildNeighborResponseFromReader(

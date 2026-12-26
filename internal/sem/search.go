@@ -62,6 +62,8 @@ const (
 // SearchOptions controls local issue-to-code retrieval. Search reads the same
 // HEAD/worktree view and ignore rules as provider snapshots.
 type SearchOptions struct {
+	// In limits the search corpus before preselection, ranking and expansion.
+	In DirectoryScope
 	// Ranking is "current" (also the zero value) or experimental "graph".
 	Ranking           string
 	RankingComponents bool // include per-result score diagnostics for JSON
@@ -1495,7 +1497,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// A complete preindex can supply cached parse output, but search derives the
 	// exact selective graph so cache presence cannot change relation expansion.
 	onlyFiles := selectedFiles
-	if options.IndexAllFiles || len(selectedFiles) == selection.filesScanned {
+	if selection.filesScanned == selection.repositoryFiles && (options.IndexAllFiles || len(selectedFiles) == selection.filesScanned) {
 		// Canonicalize complete snapshots to the query-independent cache key so
 		// `graph index` and all-files search share one durable artifact.
 		onlyFiles = nil
@@ -1504,7 +1506,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	snapshotOptions.OnlyFiles = onlyFiles
 	snapshotOptions.coldComplete = coldCompletePolicy{
 		disabled:    explicitIndexedFileBound || options.coldCompleteUnavailable,
-		sourceFiles: selection.filesScanned,
+		sourceFiles: selection.repositoryFiles,
 		required:    selection.coldCompleteRoute,
 	}
 	var derivedFromComplete *SnapshotHeader
@@ -1607,16 +1609,25 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	queryReads := &searchContentReadTracker{read: read}
 	read = cachedContentReader(decodedContentReader(queryReads.Read))
-	// The repository-wide literal lookup two blocks share. It reuses the per-term posting lists
+	// The literal lookup shared by two blocks. It reuses the scoped per-term posting lists
 	// preselection already built, so it adds no corpus pass; see search_needle.go for the three
 	// sources and why it answers nothing when none of them is exact.
-	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations}
+	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations, dir: options.In}
 	needleIndex.termFiles, needleIndex.termFileTotals = selection.termPostings.snapshot()
 	if selection.gitGrepUsable {
 		if selection.byteOrderMarkedKnown {
 			needleIndex.grep = newSearchNeedleGrepWithMarks(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles, selection.byteOrderMarked, selection.byteOrderUnrecorded)
 		} else {
 			needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
+		}
+		// Git can return paths outside the inventory. Scope those hits before
+		// pricing a literal or counting sites in a closed set.
+		if dir := options.In; dir != "" {
+			grep := needleIndex.grep
+			needleIndex.grep = func(pattern string) ([]string, bool) {
+				paths, ok := grep(pattern)
+				return dir.keepPaths(paths), ok
+			}
 		}
 	}
 
@@ -2744,6 +2755,9 @@ func applySearchFileCoverage(files []searchFileCandidate, q searchQuery, matched
 }
 
 type searchFileSelection struct {
+	// Size before --in. A complete directory is still a selective snapshot,
+	// and the cost of building a whole-tree cache depends on the whole tree.
+	repositoryFiles           int
 	files                     []string
 	sparseFiles               []string
 	sparseCandidates          []searchCandidate
@@ -2839,11 +2853,17 @@ func preselectSearchFiles(
 	if source.close != nil {
 		defer source.close()
 	}
+	repositoryFiles := len(source.paths)
+	source.paths = options.In.keepPaths(source.paths)
+	if options.In != "" && len(source.paths) == 0 {
+		return searchFileSelection{}, options.In.EmptyError()
+	}
 	// Keep the exact matcher that admitted source.paths. Re-reading policy files
 	// here could give the whole-tree Git-grep route a different verdict and let
 	// it name a path the corpus listing denied, even when caching is bypassed.
 	ignores := source.ignores
 	selection := searchFileSelection{
+		repositoryFiles:           repositoryFiles,
 		ignores:                   ignores,
 		repoRoot:                  source.absRepo,
 		repoKey:                   source.key,
@@ -2896,7 +2916,7 @@ func preselectSearchFiles(
 	// which made the first answer for a query differ from every later one.
 	// Selection still precedes the build, so a query nothing matches builds nothing.
 	coldCompleteFollows := options.coldCompleteEligible && source.commit != "" &&
-		coldCompleteSnapshotFits(len(source.paths))
+		coldCompleteSnapshotFits(repositoryFiles)
 	grepPatterns, grepSafe := searchGitGrepPatterns(q.terms)
 	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		var matches []string

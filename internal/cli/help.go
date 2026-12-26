@@ -225,7 +225,7 @@ var commandDocs = []commandDoc{
 		group:   groupInspect,
 		summary: "Find the code for a task from a plain-language query (start here)",
 		usage: []string{
-			`entire graph query --query "issue or concept" --repo . [--top-k 10] [--format text|json|ndjson|agent] [--head] [--profile fast|full] [--deep]`,
+			`entire graph query --query "issue or concept" --repo . [--in <dir>] [--top-k 10] [--format text|json|ndjson|agent] [--head] [--profile fast|full] [--deep]`,
 			`entire graph query [flags] "issue or concept"`,
 		},
 		long: "Ranked source regions for a plain-language description, with source and file:line inline, budgeted to drop straight into context. This is the first move for almost every locate task.\n\n" +
@@ -236,6 +236,7 @@ var commandDocs = []commandDoc{
 		flags: []flagDoc{
 			{name: "--query", arg: "text", desc: "The task or bug in one plain sentence; alternatively supply one final argument"},
 			{name: "--repo", arg: "path", desc: "Repository to search (default: current repo)"},
+			{name: "--in", arg: "dir", desc: "Search under this repository-relative directory before ranking. Exit 1 if no files are indexed there"},
 			{name: "--top-k", arg: "n", def: "10", desc: "Maximum normal results, including related/covering entries (--callee-hop may add helpers)"},
 			{name: "--format", arg: "text|json|ndjson|agent", def: "json", desc: "Output format; text is tiered for reading, agent is compact"},
 			{name: "--head", desc: "Search committed objects directly. The default checks working-tree inputs before reusing the committed cache"},
@@ -260,19 +261,21 @@ var commandDocs = []commandDoc{
 			`entire graph query --repo . --format text "token refresh returns 401"`,
 			`entire graph query --repo . --query "token refresh returns 401" --format text --top-k 8`,
 			`entire graph query --repo . --query "csv export ordering" --profile full`,
+			`entire graph query --repo . --in internal/cli --top-k 3 "parse arguments"`,
 		},
 	},
 	{
 		name:    "neighbors",
 		group:   groupInspect,
 		summary: "Who calls this / what does it call (targeted relations)",
-		usage:   []string{"entire graph neighbors --symbol NAME|<file>:<line> --repo . [--relation TYPE[,TYPE...]] [--direction both|in|out] [--depth 1|2] [--limit 20]"},
+		usage:   []string{"entire graph neighbors --symbol NAME|<file>:<line> --repo . [--in <dir>] [--relation TYPE[,TYPE...]] [--direction both|in|out] [--depth 1|2] [--limit 20]"},
 		long: "Direct incoming/outgoing relations for one symbol, with definition locations, plus bounded two-hop paths at --depth 2. Use it when you want one specific relation/direction; for the full blast radius of a change, prefer impact.\n\n" +
 			"Select a definition with --symbol <file>:<line>, or --symbol NAME plus --file/--line/--kind when a name is ambiguous. The ambiguity error prints the exact selector for each definition it found.\n\n" +
 			"Repeat --symbol to ask about several symbols in one call: each is answered as its own lookup, in order (JSON one object per line, text under a \"== name ==\" header), and --max-context-bytes is shared evenly. JSON answers carry next_steps: follow-up commands derived from the answer." + relationFilterNote,
 		flags: []flagDoc{
 			{name: "--symbol", arg: "NAME|<file>:<line>", desc: "Symbol to inspect (required; repeatable)"},
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+			{name: "--in", arg: "dir", desc: "Limit definitions and neighbors to this repository-relative directory. Exit 1 if no files are indexed there"},
 			{name: "--file", arg: "path", desc: "Disambiguate an ambiguous name by file"},
 			{name: "--line", arg: "n", desc: "Disambiguate by line"},
 			{name: "--kind", arg: "kind", desc: "Disambiguate by symbol kind"},
@@ -292,6 +295,7 @@ var commandDocs = []commandDoc{
 		examples: []string{
 			"entire graph neighbors --repo . --symbol validateToken --relation CALLS --direction in",
 			"entire graph neighbors --repo . --symbol validateToken --direction out --depth 2",
+			"entire graph neighbors --repo . --in internal/cli --symbol parseNeighborFlags --direction in",
 		},
 	},
 	{

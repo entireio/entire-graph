@@ -19,7 +19,7 @@ import (
 // search has already done; all that is added is the line numbers, read from at most
 // searchNeedleMaxReads files. A needle is only ever looked up through a query term it CONTAINS,
 // so the posting list for that term is a superset of the needle's own occurrences and the
-// repository-wide total is exact rather than sampled.
+// total covers the entire search scope.
 //
 // Three sources, in order of cost, and NONE of them is a repository walk:
 //
@@ -119,6 +119,7 @@ func (postings *searchTermPostings) snapshot() (map[string][]string, map[string]
 // searchNeedleIndex answers "where does this exact string occur" from whichever of the three
 // sources above this search actually has.
 type searchNeedleIndex struct {
+	dir            DirectoryScope
 	read           contentReader
 	termFiles      map[string][]string
 	termFileTotals map[string]int
@@ -197,7 +198,7 @@ func (index *searchNeedleIndex) candidatePathsFromPostings(needle string) ([]str
 	return best, best != nil
 }
 
-// searchNeedleScan is what one lookup found: the sampled hits plus the exact repository-wide counts.
+// searchNeedleScan holds the sampled hits and exact counts across the search scope.
 type searchNeedleScan struct {
 	hits []searchNeedleHit
 	// matchingPaths is every file behind the exact aggregate counts, not only
