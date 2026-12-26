@@ -13,6 +13,7 @@ on:
       - ".github/workflows/ready-conflicts.yml"
       - "scripts/check-action-pins.py"
       - ".github/workflows/merge-conflict.yml"
+      - ".github/workflows/semantic-diff.yml"
       - ".github/workflows/merge-conflict-script.yml"
 
 permissions:
@@ -37,4 +38,5 @@ jobs:
       - run: /usr/bin/python3 -I scripts/ready-conflicts-test.py
       - run: |
           /usr/bin/python3 scripts/check-action-pins.py .github/workflows/merge-conflict.yml \
-            .github/workflows/merge-conflict-script.yml .github/workflows/ready-conflicts.yml
+            .github/workflows/merge-conflict-script.yml .github/workflows/ready-conflicts.yml \
+            .github/workflows/semantic-diff.yml

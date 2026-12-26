@@ -1,10 +1,12 @@
 name: merge-conflict
 
 # Only pull_request events tell us whether a branch update belongs to a
-# draft. Keep push checks for the merge queue. For ready PRs this job can
-# name conflicting files when a base moves or a branch targets multiple
-# bases. GitHub suppresses pull_request events for existing conflicts, so
-# ready-conflicts.yml reports those from the default branch using API data.
+# draft. Keep push checks for the merge queue. A direct synchronize event
+# cancels the previous run without starting a runner. On that event the
+# existing semantic-diff checkout checks the merge parents and calls this
+# workflow for file diagnostics if the base moved, another base is ready
+# or the comparison was inconclusive. GitHub suppresses pull_request events
+# for existing conflicts, so ready-conflicts.yml reports those by API.
 #
 # The job never builds or executes code from the branch beyond the check script
 # itself, which comes from the same commit as this file:
@@ -22,6 +24,11 @@ on:
     branches: ['gh-readonly-queue/**']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+  workflow_call:
+    inputs:
+      check_update:
+        type: boolean
+        required: true
 
 permissions:
   contents: read
@@ -33,10 +40,11 @@ concurrency:
 jobs:
   merge-conflict:
     name: Merges cleanly into the base branch
-    # A deletion has no head. Both lookups below use the local repository
-    # owner, so a fork could match an unrelated branch of the same name.
+    # A deletion has no head. The lookup uses the local repository owner,
+    # so a fork could match an unrelated branch of the same name.
     if: >-
       ${{ !github.event.deleted && !github.event.pull_request.draft &&
+      !(github.event.action == 'synchronize' && !inputs.check_update) &&
       (github.event_name != 'pull_request' ||
       github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: ubuntu-24.04
@@ -45,28 +53,7 @@ jobs:
       contents: read
       pull-requests: read
     steps:
-      # On an ordinary update GitHub has already merged this exact pair.
-      # A moved base, another ready base or uncertain data needs the full check.
-      - name: Compare ready bases with the tested merge
-        if: github.event.action == 'synchronize'
-        id: bases
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          if parents=$(gh api "$repo/git/commits/$GITHUB_SHA" --jq '[.parents[].sha] | @tsv') &&
-             ready=$(gh api --paginate -X GET "$repo/pulls" -f state=open \
-               -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_HEAD_REF" \
-               --jq '.[] | select(.draft == false) | [.base.sha, .head.sha] | @tsv') &&
-             [[ "$parents" == *$'\t'"$HEAD_SHA" && "$parents" == "$ready" ]]; then
-            echo "GitHub already merged this head with its only ready base."
-            echo "checked=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.bases.outputs.checked != 'true'
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -75,7 +62,6 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - name: Check the head against each applicable base in memory
-        if: steps.bases.outputs.checked != 'true'
         env:
           # On `pull_request` the head is the pull request's head, not the
           # merge commit the run is checked out at.

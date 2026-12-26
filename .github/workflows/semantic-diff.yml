@@ -16,8 +16,12 @@ jobs:
   analyze:
     if: ${{ !github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       report: ${{ steps.risk.outputs.report }}
+      merge_checked: ${{ steps.bases.outputs.checked }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
@@ -26,6 +30,25 @@ jobs:
           persist-credentials: false
           # Compare the test merge with its base, including on a private repo.
           fetch-depth: 0
+
+      # Reuse this checkout on updates. Only one ready base and head, both
+      # matching the actual merge parents, prove there is no work left.
+      - name: Compare ready bases with the tested merge
+        if: github.event.action == 'synchronize' && steps.checkout.outcome == 'success'
+        id: bases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if parents=$(git show -s --format=%P "$GITHUB_SHA") &&
+             ready=$(gh api --paginate -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+               -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_HEAD_REF" \
+               --jq '.[] | select(.draft == false) | [.base.sha, .head.sha] | join(" ")') &&
+             [[ "$parents" == *" $HEAD_SHA" && "$parents" == "$ready" ]]; then
+            echo "GitHub already merged this head with its only ready base."
+            echo "checked=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: go
@@ -57,6 +80,21 @@ jobs:
           # detect truncation and leave diagnostic logs in the workflow run.
           encoded=$(head -c 60001 "$report" | base64 | tr -d '\n')
           echo "report=$encoded" >> "$GITHUB_OUTPUT"
+
+  # Missing evidence (including a failed checkout) needs the full diagnostic.
+  # Keep its result independent of the advisory report and its write token.
+  check-update:
+    needs: analyze
+    if: >-
+      ${{ !cancelled() && !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.action == 'synchronize' && needs.analyze.outputs.merge_checked != 'true' }}
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/merge-conflict.yml
+    with:
+      check_update: true
 
   # Only this job can post comments. It never checks out or runs PR code.
   comment:
