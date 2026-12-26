@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "de0404ce4450",
+  "strategy": "manual-commit",
+  "branch": "graph/3637-rust-same-expression-receiver",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/full_calls/receivers/declared.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/declared_tests.rs",
+    "rust/graph-core/src/syntax/rust_receivers.rs",
+    "rust/graph-core/src/syntax/rust_receivers_tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/de/0404ce4450/0/metadata.json",
+      "transcript": "/de/0404ce4450/0/full.jsonl",
+      "compact_transcript": "/de/0404ce4450/0/transcript.jsonl",
+      "content_hash": "/de/0404ce4450/0/content_hash.txt",
+      "prompt": "/de/0404ce4450/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 44,
+    "cache_creation_tokens": 33499,
+    "cache_read_tokens": 5538546,
+    "output_tokens": 16959,
+    "api_call_count": 22,
+    "subagent_tokens": {
+      "input_tokens": 24,
+      "cache_creation_tokens": 61923,
+      "cache_read_tokens": 462424,
+      "output_tokens": 12262,
+      "api_call_count": 12
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 4,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "174e051b7344adc6eea380c54bb9559ef4ca03b1"
+  ]
+}
