@@ -95,19 +95,35 @@ var commandDocs = []commandDoc{
 	{
 		name:    "setup",
 		group:   groupSetup,
-		summary: "Install the coding-agent guide into AGENTS.md/CLAUDE.md",
-		usage:   []string{"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline] [--dry-run]"},
-		long:    "Writes one shared operating guide and managed AGENTS.md/CLAUDE.md references. Preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\nAlso registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\nThe Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.\n\n--dry-run runs the same checks and decisions and lists, as absolute paths, every file and directory a real run with the same flags would create or change, the exclude file included, then writes nothing. A repository setup refuses is refused the same way. It never asks: a status line setup would ask about is named as undecided, and --statusline or --no-statusline decides it.",
+		summary: "Install the shared agent guide or manage a Codex-only installation",
+		usage: []string{
+			"entire graph setup [--repo path] [--strict | --normal] [--no-claude-hook] [--statusline | --no-statusline] [--dry-run]",
+			"entire graph setup detect",
+			"entire graph setup install codex [--repo path] [--dry-run]",
+			"entire graph setup uninstall codex [--repo path] [--dry-run]",
+		},
+		long: "setup detect checks for codex on PATH without running it. You can install or remove the guide even if Codex is absent.\n\n" +
+			"setup install codex manages AGENTS.md and .entire/agent-guide.md. setup uninstall codex undoes only what that installation owns. " +
+			"Each action leaves CLAUDE.md, Claude Code settings and .git/info/exclude alone. Use --dry-run to preview which paths it would create, update or remove.\n\n" +
+			"Standard setup writes a shared guide and managed references in AGENTS.md and CLAUDE.md. It preserves repository Graph/Brain activation and the saved guidance mode. --strict saves mandatory tool-use rules for all enabled products; --normal resets to normal guidance. New repositories default to normal. A file that already holds the rendered bytes is not rewritten or opened for writing, a managed block that differs only by blank lines at its edges is kept, an AGENTS.md or CLAUDE.md that is not UTF-8 is refused, and the row says when the guide it replaced held hand edits. Without --repo the home folder is never taken as the repository.\n\n" +
+			"Standard setup also registers a Claude Code SubagentStart hook (entire graph hook claude-subagent-start) in the per-user .claude/settings.local.json (in a linked worktree, the main checkout's, which Claude Code reads there, unless the main checkout is the home folder), merged into existing settings and added once. When no repository ignore rule matches that file, setup adds it to .git/info/exclude so it stays untracked. Claude Code's Explore and Plan subagents do not load CLAUDE.md; the hook gives them the graph directive. --no-claude-hook skips it.\n\n" +
+			"The Claude Code status line (entire graph statusline: this session's estimated graph tokens, never prices) is opt-in and goes in the same file. At a terminal setup asks before installing it, defaulting to no; without a terminal it installs it only with --statusline. It does not ask when ours is already installed, or when .claude/settings.local.json, .claude/settings.json or ~/.claude/settings.json already defines another: a project-local status line overrides the shared and user ones, so setup keeps that one and writes nothing. --statusline installs ours anyway, overriding a shared or user line in this repository; a status line already in settings.local.json is never replaced. A settings file that cannot be read skips the status line (not the guides) unless --statusline is given. --no-statusline skips it without reading any settings, and a skip never removes a status line installed earlier.\n\n" +
+			"For standard setup, --dry-run lists the absolute paths that setup would create or change, including .git/info/exclude when needed. It performs the same checks without writing or prompting. If setup would ask about the status line, the preview marks it undecided. Pass --statusline or --no-statusline to choose.",
 		flags: []flagDoc{
-			{name: "--repo", arg: "path", desc: "Repository to install into (default: current repo)"},
+			{name: "--repo", arg: "path", desc: "Repository to update (default: current repo)"},
 			{name: "--strict", desc: "Save strict guidance for all enabled products (exclusive with --normal)"},
 			{name: "--normal", desc: "Save normal guidance for all enabled products (exclusive with --strict)"},
 			{name: "--no-claude-hook", desc: "Do not register the Claude Code SubagentStart hook in .claude/settings.local.json"},
 			{name: "--statusline", desc: "Install the status line without asking, even when .claude/settings.json or ~/.claude/settings.json defines another (exclusive with --no-statusline)"},
 			{name: "--no-statusline", desc: "Do not install the Claude Code status line in .claude/settings.local.json"},
-			{name: "--dry-run", desc: "List every path setup would create or change, and write nothing"},
+			{name: "--dry-run", desc: "List the paths this action would create, update or remove without writing"},
 		},
-		examples: []string{"entire graph setup --repo .", "entire graph setup --repo . --dry-run"},
+		examples: []string{
+			"entire graph setup --repo .",
+			"entire graph setup --repo . --dry-run",
+			"entire graph setup install codex --repo . --dry-run",
+			"entire graph setup uninstall codex --repo . --dry-run",
+		},
 	},
 	{
 		name:     "hook",
@@ -602,10 +618,10 @@ var commandDocs = []commandDoc{
 	{
 		name:     "help",
 		group:    groupMeta,
-		summary:  "Show this command listing",
-		usage:    []string{"entire graph help"},
-		long:     "Prints the grouped command listing. Run `entire graph <command> --help` for details on any single command.",
-		examples: []string{"entire graph help"},
+		summary:  "List commands or show help for one command",
+		usage:    []string{"entire graph help [command]"},
+		long:     "Without a command, prints the grouped command listing. With a command, shows the same details as `entire graph <command> --help`.",
+		examples: []string{"entire graph help", "entire graph help setup"},
 	},
 	{
 		name:    "doctor",

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -50,6 +51,19 @@ func TestWarnPrefixPaintsOnlyUnderColor(t *testing.T) {
 	var out bytes.Buffer
 	if got := warnPrefix(&out, "warning:"); got != "warning:" {
 		t.Fatalf("pipe prefix must stay plain, got %q", got)
+	}
+
+	// Forced color bypasses device detection. Run's cancellation wrapper
+	// must preserve the automatic choice for the underlying character device.
+	t.Setenv("TERM", "xterm")
+	device, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer device.Close()
+	wrapped := contextChunkWriterFor(t.Context(), device)
+	if got, want := warnPrefix(wrapped, "warning:"), warnPrefix(device, "warning:"); got != want {
+		t.Fatalf("cancellation wrapper changed the warning prefix from %q to %q", want, got)
 	}
 
 	t.Setenv("ENTIRE_GRAPH_FORCE_COLOR", "1")

@@ -74,7 +74,7 @@ above a Markdown heading of the same name.
 
 | Command | What it does |
 | --- | --- |
-| `setup` | Writes `.entire/agent-guide.md` and managed blocks in `AGENTS.md`/`CLAUDE.md`. Registers a Claude Code `SubagentStart` hook by default and offers an optional status line. See [agent activation](agents.md). |
+| `setup` | Standard setup writes the shared guide and managed blocks in `AGENTS.md` and `CLAUDE.md`, registers a Claude Code `SubagentStart` hook by default and offers an optional status line. `setup detect` checks for Codex on `PATH`. [`setup install codex` and `setup uninstall codex`](agents.md#codex) manage only `AGENTS.md` and `.entire/agent-guide.md`. Preview either action with `--dry-run`. |
 | `agent-guide` | Prints the operating guide `setup` installs, for inspection or piping elsewhere. |
 | `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). `--strict` exits 4 on any structural failure, after caching the partial graph. |
 | `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON. Feature-detect with this before relying on a relation family. |
@@ -447,7 +447,7 @@ Stream and record formats are specified in
 | `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). Fails when the Rust engine is missing, does not start, or does not complete a provider exchange of this wrapper's protocol version, and warns about a second `entire` on PATH. `--repo DIR` also fails when that repository's guide or Claude Code hook is missing, stale or unresolvable, including from a linked worktree. `--assert "<command line>"` validates flags without running the command. |
 | `cache prune` | Removes cache artifacts unwritten for `--older-than` (default `30d`), staging files left by killed runs, and older idle version directories. `--dry-run` reports without removing. |
 | `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
-| `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
+| `help` | Lists public commands. Use `help setup` or `setup --help` to see setup actions and flags. |
 
 ## Report
 

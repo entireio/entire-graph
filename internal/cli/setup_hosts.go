@@ -71,8 +71,8 @@ func runHostSetup(opts Options, args []string) error {
 	}
 	if repo == "" {
 		if outer := agentsetup.OuterRepo(root); outer != "" && !isHomeDir(outer) {
-			fmt.Fprintf(opts.Stderr, "warning: %s is a git repository inside %s. To target the outer repository, run:\n    entire graph setup %s --repo %s\n",
-				termsafe.Line(root), termsafe.Line(outer), label, shellQuotedRepoDir(outer))
+			fmt.Fprintf(opts.Stderr, "%s %s is a git repository inside %s. To target the outer repository, run:\n    entire graph setup %s --repo %s\n",
+				warnPrefix(opts.Stderr, "warning:"), termsafe.Line(root), termsafe.Line(outer), label, shellQuotedRepoDir(outer))
 		}
 	}
 	changes, err := agentsetup.SetupHost(root, host, agentsetup.HostOptions{Uninstall: action == "uninstall", DryRun: *dryRun})

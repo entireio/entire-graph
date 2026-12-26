@@ -3,8 +3,8 @@
 This page is the reference for `entire graph setup`: what it writes, how
 reruns behave, how Claude inheritance is handled, how to verify that a coding
 agent loaded the guide, and how to recover from invalid instruction files.
-For the named installer, see [Codex](#codex). For standard setup, run
-`entire graph setup --help` for the flags in your installed version.
+For the named installer, see [Codex](#codex). Run `entire graph setup --help`
+to see the actions and flags supported by your installed version.
 
 See [the coordination contract](agent-coordination.md) for generation-time mode
 selection, read-only previews, legacy-guide migration, and configuration removal.

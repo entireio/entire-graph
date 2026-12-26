@@ -200,6 +200,28 @@ func TestSetupHostExplicitEmptyRepo(t *testing.T) {
 	}
 }
 
+func TestSetupHostHelp(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{{"help", "setup"}, {"setup", "--help"}} {
+		var out bytes.Buffer
+		if err := Run(t.Context(), Options{Stdout: &out}, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		for _, want := range []string{
+			"entire graph setup detect",
+			"entire graph setup install codex [--repo path] [--dry-run]",
+			"entire graph setup uninstall codex [--repo path] [--dry-run]",
+			"AGENTS.md and .entire/agent-guide.md",
+			"leaves CLAUDE.md, Claude Code settings and .git/info/exclude alone",
+			"For standard setup, --dry-run",
+		} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("%v help missing %q", args, want)
+			}
+		}
+	}
+}
+
 func TestSetupHostNestedDryRun(t *testing.T) {
 	outer := t.TempDir()
 	inner := filepath.Join(outer, "inner")
@@ -209,14 +231,25 @@ func TestSetupHostNestedDryRun(t *testing.T) {
 		}
 	}
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outer))
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "")
 	before := hostTree(t, outer)
-	for _, action := range []string{"install", "uninstall"} {
-		var warning bytes.Buffer
-		opts := Options{Env: EntireEnv{RepoRoot: inner}, Stderr: &warning}
-		err := Run(t.Context(), opts, []string{"setup", action, "codex", "--dry-run"})
-		want := "entire graph setup " + action + " codex --dry-run --repo " + shellQuotedRepoDir(outer)
-		if err != nil || !strings.Contains(warning.String(), want) || !maps.Equal(before, hostTree(t, outer)) {
-			t.Fatalf("unsafe nested preview: %v, %s", err, &warning)
+	for _, tc := range []struct{ force, prefix string }{
+		{"", "warning: "},
+		{"1", "\x1b[33mwarning:\x1b[0m "},
+	} {
+		t.Setenv("ENTIRE_GRAPH_FORCE_COLOR", tc.force)
+		for _, action := range []string{"install", "uninstall"} {
+			var warning bytes.Buffer
+			opts := Options{Env: EntireEnv{RepoRoot: inner}, Stderr: &warning}
+			err := Run(t.Context(), opts, []string{"setup", action, "codex", "--dry-run"})
+			want := "entire graph setup " + action + " codex --dry-run --repo " + shellQuotedRepoDir(outer)
+			if err != nil || !strings.Contains(warning.String(), want) || !maps.Equal(before, hostTree(t, outer)) {
+				t.Fatalf("unsafe nested preview: %v, %s", err, &warning)
+			}
+			if !strings.HasPrefix(warning.String(), tc.prefix) {
+				t.Errorf("%s warning prefix: got %q, want %q", action, warning.String(), tc.prefix)
+			}
 		}
 	}
 }
