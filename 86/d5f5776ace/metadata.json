@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "86d5f5776ace",
+  "strategy": "manual-commit",
+  "branch": "graph/3653-identity-revision-per-language",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "changelog.d/changed/3653-identity-revision-per-language.md",
+    "docs/adr/0001-ga-schema-contract.md",
+    "docs/rust-engine.md",
+    "internal/cli/root.go",
+    "internal/sem/cache_key.go",
+    "internal/sem/engine_cache_key_test.go",
+    "internal/sem/head_indexed.go",
+    "internal/sem/identity_keys_test.go",
+    "internal/sem/index_extraction.go",
+    "internal/sem/index_extraction_test.go",
+    "internal/sem/rust_engine.go",
+    "internal/sem/search_cache.go",
+    "mise.toml",
+    "tools/releasescoping/releasescoping_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/86/d5f5776ace/0/metadata.json",
+      "transcript": "/86/d5f5776ace/0/full.jsonl",
+      "compact_transcript": "/86/d5f5776ace/0/transcript.jsonl",
+      "content_hash": "/86/d5f5776ace/0/content_hash.txt",
+      "prompt": "/86/d5f5776ace/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 200,
+    "cache_creation_tokens": 183269,
+    "cache_read_tokens": 13236747,
+    "output_tokens": 63602,
+    "api_call_count": 99
+  },
+  "redaction": {
+    "replacements": 23,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 23,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
