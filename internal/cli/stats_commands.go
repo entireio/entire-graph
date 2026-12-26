@@ -218,7 +218,9 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 					break
 				}
 			}
-			b.commands = append(b.commands, prefix+stage)
+			// The text classifiers read the root from the words: without the
+			// redirects, whose targets they could take for --repo.
+			b.commands = append(b.commands, prefix+strings.Join(append([]string{cmd.Name}, cmd.Args...), " "))
 		} else if bashExploreCommands[shellCommandWord(stage)] {
 			b.commands = append(b.commands, stage)
 		} else {

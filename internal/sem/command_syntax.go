@@ -358,13 +358,13 @@ func plainWord(n *sitter.Node, src []byte) bool {
 		if destinations > 1 {
 			return false
 		}
-		// A duplicate of a descriptor other than 0, 1 or 2, or a closed one,
+		// A duplicate of a descriptor other than 1 or 2, or a closed one,
 		// may fail or lose the output.
 		if _, operator, destination := redirectParts(n, src); operator == ">&-" || operator == "<&-" {
 			return false
 		} else if operator == ">&" || operator == "<&" {
 			fd := strings.TrimLeft(destination, "0")
-			if destination == "" || destination == "-" || digits(destination) && (len(fd) > 1 || fd > "2") {
+			if destination == "" || destination == "-" || digits(destination) && fd != "1" && fd != "2" {
 				return false
 			}
 		}
@@ -381,8 +381,7 @@ func plainWord(n *sitter.Node, src []byte) bool {
 		}
 	case "command_name", "number", "raw_string", "string", "string_content", "concatenation", "simple_expansion", "variable_name",
 		"special_variable_name", "variable_assignment", "file_descriptor",
-		"heredoc_start", "heredoc_body", "heredoc_content", "heredoc_end",
-		"herestring_redirect":
+		"heredoc_start", "heredoc_body", "heredoc_content", "heredoc_end":
 	default:
 		return false
 	}
