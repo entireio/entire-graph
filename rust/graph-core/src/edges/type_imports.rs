@@ -49,6 +49,17 @@ struct Scope {
     csharp_aliases: HashMap<String, (String, String)>,
 }
 
+/// One C# namespace declaration, or the compilation unit, around a
+/// position: its namespace, the target of its using alias of the name
+/// looked up, the namespaces its `using` directives open and the types its
+/// `using static` directives import.
+pub(super) struct CsharpLevel<'s> {
+    pub(super) namespace: &'s str,
+    pub(super) alias: Option<&'s str>,
+    pub(super) opened: Vec<&'s str>,
+    pub(super) statics: Vec<&'s str>,
+}
+
 pub(super) enum Choice<'a> {
     Unconstrained,
     Bound(&'a Symbol),
@@ -706,23 +717,22 @@ impl<'a> Index<'a> {
             .flat_map(|s| s.csharp_static.iter().map(|(target, _)| target.as_str()))
     }
 
-    /// C#: each namespace declaration around `at`, innermost first, as its
-    /// namespace, the target of its using alias `name`, if any, and the
-    /// types its `using static` directives import.
-    pub(super) fn csharp_directives<'s>(
+    /// C#: each namespace declaration around `at`, innermost first (the
+    /// compilation unit last), with the directives it holds for `name`.
+    pub(super) fn csharp_levels<'s>(
         &'s self,
         path: &str,
         at: usize,
         name: &'s str,
-    ) -> impl Iterator<Item = (&'s str, Option<&'s str>, Vec<&'s str>)> {
-        self.csharp_scopes(path, at).map(move |s| {
-            (
-                s.namespace.as_str(),
-                s.csharp_aliases
-                    .get(name)
-                    .map(|(target, _)| target.as_str()),
-                s.csharp_static.iter().map(|(t, _)| t.as_str()).collect(),
-            )
+    ) -> impl Iterator<Item = CsharpLevel<'s>> {
+        self.csharp_scopes(path, at).map(move |s| CsharpLevel {
+            namespace: s.namespace.as_str(),
+            alias: s
+                .csharp_aliases
+                .get(name)
+                .map(|(target, _)| target.as_str()),
+            opened: s.opened.iter().map(String::as_str).collect(),
+            statics: s.csharp_static.iter().map(|(t, _)| t.as_str()).collect(),
         })
     }
 

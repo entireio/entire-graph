@@ -29,6 +29,32 @@ pub(crate) fn csharp_name(n: Node, src: &str) -> Option<&str> {
     Some(if verbatim(n, src) { &text[1..] } else { text })
 }
 
+/// Whether two C# names are one name: a verbatim `@` spells the plain name,
+/// so `@Foo` and `Foo` are the same. Symbol and type-path segments keep
+/// the `@` they were declared with; names read through `csharp_name` have
+/// none. Every comparison of a looked-up C# name with a declared name or a
+/// symbol name goes through this function or `same_path`.
+pub(crate) fn same_name(a: &str, b: &str) -> bool {
+    bare(a) == bare(b)
+}
+
+/// Whether two dotted C# paths name the same path, segment by segment.
+pub(crate) fn same_path(a: &str, b: &str) -> bool {
+    a.split('.').count() == b.split('.').count()
+        && a.split('.').zip(b.split('.')).all(|(a, b)| same_name(a, b))
+}
+
+/// The two names a symbol declared as the C# name `name` can carry, plain
+/// and verbatim, so a lookup by name finds it either way.
+pub(crate) fn spellings(name: &str) -> [String; 2] {
+    let name = bare(name);
+    [name.to_owned(), format!("@{name}")]
+}
+
+fn bare(name: &str) -> &str {
+    name.strip_prefix('@').unwrap_or(name)
+}
+
 /// The keyword of `CONTEXTUAL` that `n` is, as opposed to a verbatim
 /// identifier of the same letters: an accessor name by its token's kind,
 /// and `global` by the kind of the token its `identifier` wraps. `@global`

@@ -330,7 +330,7 @@ impl<'a> Calls<'a> {
     }
     fn receiver_types<'s>(
         &'s self,
-        idx: Option<&'s Index<'_>>,
+        csharp_access: bool,
         source: &File,
         from: &Symbol,
         name: &str,
@@ -346,15 +346,17 @@ impl<'a> Calls<'a> {
             )))
             .filter(|s| is_type(s));
         // A C# type the caller cannot access takes no part in the lookup.
-        let caller = idx.filter(|_| source.language == "C#").and_then(|idx| {
-            let scopes = self.lexical(&from.file_path)?;
-            let caller = self.csharp_caller(source, &scopes, from.source_start_byte)?;
-            Some((idx, std::rc::Rc::new(caller)))
-        });
+        let caller = (csharp_access && source.language == "C#")
+            .then(|| {
+                let scopes = self.lexical(&from.file_path)?;
+                self.csharp_caller(source, &scopes, from.source_start_byte)
+            })
+            .flatten()
+            .map(std::rc::Rc::new);
         let candidates = candidates.filter(move |s| {
             caller
                 .as_ref()
-                .is_none_or(|(idx, caller)| self.csharp_type_accessible(idx, s, caller))
+                .is_none_or(|caller| self.csharp_type_accessible(s, caller))
         });
         let choice = self.type_imports.choose(
             source,
@@ -393,7 +395,7 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let name: String = cap[1].split_whitespace().collect();
-            let (choice, _) = self.receiver_types(None, self.source, from, &name);
+            let (choice, _) = self.receiver_types(false, self.source, from, &name);
             choice.emit_constructor(|to, confidence, reason, resolution| {
                 let first = seen.insert(&to.id);
                 if !first && self.sites.is_none() {
@@ -442,7 +444,7 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&from.file_path)?
         };
-        let (choice, candidates) = self.receiver_types(Some(idx), source, from, name);
+        let (choice, candidates) = self.receiver_types(true, source, from, name);
         let owner = choice.or_else(|| {
             candidates.clone().min_by_key(|s| {
                 (
@@ -822,7 +824,7 @@ impl<'a> Calls<'a> {
                     // After a dot only a type path, as in `Outer.Inner.Ping()`,
                     // is a receiver this pass can type. Its last segment is
                     // a declared type; only then is the file's tree read.
-                    if !self.named(raw.as_str()).any(is_type) {
+                    if self.csharp_types(raw.as_str()).next().is_none() {
                         continue;
                     }
                     let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
@@ -1050,8 +1052,7 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let (choice, mut types) =
-                self.receiver_types(Some(idx), self.source, from, call.receiver);
+            let (choice, mut types) = self.receiver_types(true, self.source, from, call.receiver);
             if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;
