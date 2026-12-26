@@ -1699,9 +1699,11 @@ func typed_lambda():
         // A member is written once only by its declaration: a write in any
         // method of its class, bare or through `self`, leaves it without
         // the class or script its initializer gives. A `const` is never
-        // written. A parent script's `var` names no script in its subclass,
+        // written. A write at class level counts wherever it stands: in an
+        // accessor's body, also after a header, or in an initializer's
+        // lambda. A parent script's `var` names no script in its subclass,
         // whose writes are not read with it; its `const` does.
-        let boss = |write: &str| {
+        let boss = |tail: &str| {
             format!(
                 r#"class_name Boss
 var m = Enemy.new()
@@ -1714,24 +1716,44 @@ func run():
     var e = S.new()
     e.hurt()
     C.new().hurt()
-func reset():
-    {write}
-"#
+{tail}"#
             )
         };
-        let calls = |write: &str| {
-            let boss = boss(write);
+        let calls = |tail: &str| {
+            let boss = boss(tail);
             let mut found = gd_calls(&[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
             found.retain(|(_, to)| to.starts_with("Enemy."));
             found
         };
         let run = |n: usize| vec![("Boss.run".to_owned(), "Enemy.hurt".to_owned()); n];
-        assert_eq!(calls("pass"), run(5));
+        let method = |write: &str| format!("func reset():\n    {write}\n");
+        let accessor = "var hp: int:\n    set(v):\n        hp = v\n";
+        assert_eq!(calls(&method("pass")), run(5));
+        assert_eq!(calls(accessor), run(5));
         for write in ["m = null", "self.m = null", "m += 1", "for m in []: pass"] {
-            assert_eq!(calls(write), run(4), "{write}");
+            assert_eq!(calls(&method(write)), run(4), "{write}");
         }
         for write in ["S = null", "self.S = null", "if ready: S = null"] {
-            assert_eq!(calls(write), run(2), "{write}");
+            assert_eq!(calls(&method(write)), run(2), "{write}");
+        }
+        let class_level = [
+            "{accessor}        if v <= 0: {name} = null\n",
+            "var hp: int:\n    set(v): if v: {name} = null\n",
+            "{accessor}        for {name} in []: pass\n",
+            "{accessor}        match v:\n            [var {name}]: pass\n",
+            "{accessor}        var {name} = Enemy.new()\n",
+            "var cb = func(): {name} = null\n",
+            "var cb = func(): self.{name} = null\n",
+            "@onready var cb := func(): if ready: {name} += 1\n",
+            "var cb = func():\n    {name} = null\n",
+        ];
+        for (name, left) in [("m", 4), ("S", 2)] {
+            for shape in class_level {
+                let tail = shape
+                    .replace("{accessor}", accessor)
+                    .replace("{name}", name);
+                assert_eq!(calls(&tail), run(left), "{tail}");
+            }
         }
         let base = "class_name Base\nvar S = preload(\"res://enemy.gd\")\nconst C = preload(\"res://enemy.gd\")\n";
         let kid = "class_name Kid\nextends Base\nfunc run():\n    S.new().hurt()\n    C.new().hurt()\n    S.hurt()\n    C.hurt()\n";

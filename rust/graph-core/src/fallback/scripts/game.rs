@@ -973,6 +973,8 @@ fn statement(
             ..Record::new(indent, &name, class.filter(|_| import.is_none()), typed)
         };
         if early {
+            // It may be an arm's pattern variable, which writes the name.
+            vars.write(b.class, Target::Name(record.name.clone()));
             vars.declare(record);
             return expression(b, a + 2, end, indent, vars, out);
         }
@@ -1352,6 +1354,9 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
         if b.word(k) == Some("static") {
             k += 1;
         }
+        // The declaration a member line starts with, and its initializer's
+        // `=`, which are no writes.
+        let mut own = None;
         match b.word(k) {
             Some("var" | "const" | "enum") => {
                 if let Some(name) = b.word(k + 1) {
@@ -1359,10 +1364,17 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
                         .insert(format!("{}.{name}", out.defs[b.class].name));
                 }
                 if b.word(k) != Some("enum") {
-                    if let Some((name, class, typed, _)) = declaration(b, k, stop) {
-                        vars.members
-                            .insert((b.class, name.clone()), vars.records.len());
-                        vars.records.push(Record::new(0, &name, class, typed));
+                    if let Some((name, class, typed, value)) = declaration(b, k, stop) {
+                        own = Some((k, value.map(|v| v - 1)));
+                        // A second declaration of the name, such as a local
+                        // of an accessor's body, writes the member.
+                        let key = (b.class, name.clone());
+                        if vars.members.contains_key(&key) {
+                            vars.written.insert(key);
+                        } else {
+                            vars.members.insert(key, vars.records.len());
+                            vars.records.push(Record::new(0, &name, class, typed));
+                        }
                     }
                 }
             }
@@ -1373,15 +1385,45 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
                     continue;
                 }
             }
-            _ => {
-                if let Some(op) = b.find(a, stop, |t| matches!(t, Kind::Assign | Kind::Update)) {
-                    if let Some(target) = b.target(a, op) {
-                        vars.write(b.class, target);
-                    }
-                }
-            }
+            _ => {}
+        }
+        if b.word(k) != Some("enum") {
+            class_writes(b, a, stop, own, vars);
         }
         a = stop + 1;
+    }
+}
+
+// Counts every write on a class-level statement, wherever it stands in
+// it: in an accessor's body after a header such as `if c:`, or in a lambda
+// of an initializer. An assignment or compound assignment to a bare name
+// or `self.name`, and a loop or pattern variable of a name, write that
+// member. `own` is the declaration the statement starts with and its
+// initializer's `=`.
+fn class_writes(
+    b: &Body,
+    a: usize,
+    end: usize,
+    own: Option<(usize, Option<usize>)>,
+    vars: &mut Vars,
+) {
+    for j in a..end {
+        if b.is(j, Kind::Assign) || b.is(j, Kind::Update) {
+            if j == a || own.is_some_and(|(_, op)| op == Some(j)) || b.word(j - 1).is_none() {
+                continue;
+            }
+            let h = b.head(j - 1);
+            if let Some(target) = (!b.foreign(h))
+                .then(|| target(&b.names(h, j - 1)))
+                .flatten()
+            {
+                vars.write(b.class, target);
+            }
+        } else if matches!(b.word(j), Some("for" | "var")) && own.is_none_or(|(k, _)| k != j) {
+            if let Some(name) = b.word(j + 1) {
+                vars.write(b.class, Target::Name(name.to_owned()));
+            }
+        }
     }
 }
 
