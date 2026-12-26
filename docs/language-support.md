@@ -834,6 +834,87 @@ no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
 keeps its own naming.
 
+## Zig nested types and qualified calls
+
+A Zig container (`struct`, `enum`, `union`), a function body and a test body,
+also a test inside a container, are scopes. In the full profile a bare type
+name, as in `Inner.init()` or a parameter or return type `Inner`, binds to the
+declaration in the innermost scope that encloses the use and declares that
+name, then outwards to the file level. The first scope that declares the name
+decides, whatever the declaration is: a container's own `Inner` hides a
+file-level `const Inner = @import("helper.zig");`, which still decides outside
+that container. Two declarations of the name in one scope leave it unknown.
+Two structs that each declare a nested `Inner` therefore keep their
+`Inner.init` calls and type relations apart. A same-file type declared only in
+a scope that does not enclose the use is out of scope there: a type relation
+gets no edge, and a call through it is unknown, so the general rules decide
+as before. So does a call through a value, such as a parameter `x: Inner` in
+`x.init()`. A container declared in a function body or
+block is visible from its declaration to the end of that block, as a local
+constant is: `L.m()` after `const L = struct { ... };` in the same body binds
+to that `L`'s `m`, also where the file declares another `L`, and gives no edge
+when that `L` lacks `m`. Before its declaration the name is looked up further
+out. A call `T.m()` through a type that two
+sibling blocks of one function each declare binds to the `m` of the block
+that encloses the call. The declaration `fn m()` of such a container is not a
+call of a file-level `m`. Where scopes cannot tell candidates apart (the file
+declares the name once, or a signature names a type that equally deep scopes
+declare), and for a name the file does not declare, the general lookup
+decides as before.
+
+A call or a signature type through a path binds only to what the path names,
+read from the syntax tree, in every profile that resolves it:
+
+- a member of a container declared in the file: `A.Inner.init()` and a return
+  type `A.Inner` bind to the `Inner` of `A`, never to another `Inner` or to a
+  file-level `init`;
+- a member of a file `@import` brings in when the path leads there, also
+  through a `const` alias the imported file declares: `util.eql()` after
+  `const util = @import("util.zig");` binds to `util.zig`'s `eql`;
+- a path through a `const` alias of a path is that path: `mem.eql()` after
+  `const mem = std.mem;` is `std.mem.eql()`, and `@This()` is the container
+  that encloses it, or the file at file level;
+- a member a container or file brings in with `usingnamespace`: where the
+  operand names a file `@import` brings in or a container of the file, also
+  through an alias or a further `usingnamespace`, `T.m()` binds to the `m`
+  declared there.
+
+A prefix type operator or parentheses before a path in a signature apply to
+the whole path: `?A.Inner`, `!A.Inner`, `E!A.Inner`, `*const A.Inner`,
+`[*]A.Inner`, `[]const A.Inner`, `[4]A.Inner`, `(A).Inner` and any nesting of
+them name `A.Inner`, as `A.Inner` does. The names an error set such as
+`error{X}` lists are not types.
+
+The lookup gives one of three answers for a path, each with one consequence:
+
+- Known: the path names a declaration of the repository, which is bound, or
+  names none, as a member no container or file declares and no
+  `usingnamespace` there brings in: no edge.
+- Outside: the root certainly names something outside the repository: no
+  edge, never a local function or type of the same last name. That is a path
+  rooted in `@import("builtin")`, or in `@import("std")` where the files read
+  hold none in a directory named `std` (a standard library of the repository
+  itself), so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never
+  bind to a local `eql`, `init` or `ArenaAllocator`, and a parameter of type
+  `std.mem.Allocator` never to a local `Allocator`; a file path that climbs
+  above the repository's root; and a member a container could only bring in
+  through a `usingnamespace` of such a path, as `usingnamespace std.mem;`.
+- Unknown: every other path the lookup cannot resolve; the general rules
+  decide as before. That is a path rooted in a value (a variable, parameter
+  or field, as in `list.append()` or `self.helper()`) or in a call
+  (`Gen(u8).Inner`), a member that is a variable, field or constant a
+  container or file declares (`N.cache.clear()`), a file path in the
+  repository that names no Zig file the inventory read (a generated file, a
+  skipped one, a `.zon` file, a spelling that differs only in case), a
+  committed link to a Zig file in another directory (a link beside its
+  target names the target), a package or module (`@import("mylib")`), since
+  the build step that maps it to a file of the repository may be anywhere,
+  `@import("root")`, the build's root source file, two equally near
+  declarations of the name, and a path past a walk limit, also in a file the
+  walk limit cut off.
+
+A bare call such as `eql(...)` still binds to the local `eql`.
+
 ## Source encodings
 
 The default Rust engine parses UTF-8. Before parsing, it decodes two kinds of
