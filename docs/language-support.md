@@ -186,6 +186,35 @@ The Rust engine excludes method definition names from call scans, including
 methods in nested classes and modules. In the full profile, a resolved
 `Invoice.new` call targets the class’s `initialize` method.
 
+## Ruby `self.class` calls
+
+In the full profile, `self.class.limit` in an instance method declared
+directly in a class body calls the class method `limit` of that class, or of
+the nearest superclass that defines it. The edge is emitted only when, for
+each class from the enclosing one up to the one that defines `limit`, in all
+its reopenings:
+
+- every superclass written is exactly one class in the repository;
+- every module it includes, extends or prepends is one repository module
+  that defines no hook, no `limit` and no `class`, and mixes in only such modules;
+- it defines no instance method `class`, no hook as a class method, and
+  `limit` only as `def self.limit` or in `class << self`;
+- no call on it, from its body or outside, uses metaprogramming such as
+  `define_method`, `class_eval`, `send` with a computed name, or
+  `class_attribute :limit`.
+
+The repository's superclasses above the defining class, reopenings of
+`Object`, `BasicObject` and `Kernel`, and top-level code must not define
+`class` or a hook either. A module from outside the repository, such as
+`include Comparable`, leaves the call unbound.
+
+Stated limits: a class-body macro the repository does not define, such as
+`has_many` or `validates`, is taken to define no class method; a superclass
+outside the repository above the defining class is not checked; a change made
+through a variable that holds the class, or by a method that evaluates the
+calling block with another `self`, is not seen; and a subclass that redefines
+the class method is not followed.
+
 ## Overrides and interface calls
 
 In the full profile, a method that redefines a method of a supertype gets an

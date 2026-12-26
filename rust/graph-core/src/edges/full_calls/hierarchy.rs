@@ -334,6 +334,9 @@ impl<'a> Index<'a> {
                     .declared
                     .collect(file, type_imports, inv.scope_timeout.as_ref(), failures);
             }
+            if file.language == "Ruby" && !file.skip {
+                index.ruby.collect(file);
+            }
             if file.language == "Swift" && !file.skip {
                 let (props, cases) = receivers::swift_annotations(file);
                 index.properties.insert(&file.path, props);
@@ -394,6 +397,7 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        index.ruby.finish();
         vue.merge(&mut index.methods);
         for file in files {
             if file.language == "Vue" {

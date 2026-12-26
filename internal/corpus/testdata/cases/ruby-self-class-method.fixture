@@ -1,0 +1,214 @@
+fixture-archive v1
+file "base.rb" 47
+class Base
+  def self.timeout
+    30
+  end
+end
+
+file "class_body_changes.rb" 850
+class Redefined
+  def self.limit
+    1
+  end
+
+  def class
+    Target
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+class Macro
+  def self.limit
+    1
+  end
+
+  class_attribute :limit
+
+  def run
+    self.class.limit
+  end
+end
+
+class Cattr
+  def self.limit
+    1
+  end
+
+  cattr_accessor :limit
+
+  def run
+    self.class.limit
+  end
+end
+
+module Hooked
+  def self.included(base)
+    base.define_singleton_method(:limit) { 7 }
+  end
+end
+
+class WithHook
+  def self.limit
+    1
+  end
+
+  include Hooked
+
+  def run
+    self.class.limit
+  end
+end
+
+class Early
+  cattr_accessor :limit
+
+  def self.limit
+    1
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+module Api
+  class Client
+    def self.limit
+      1
+    end
+
+    def run
+      self.class.limit
+    end
+  end
+end
+
+module Admin
+  class Client
+    extend Limits
+  end
+end
+
+Admin::Client.extend Limits
+
+file "client.rb" 451
+class Client < Base
+  def self.limit
+    10
+  end
+
+  def self.bare
+    limit
+  end
+
+  def self.again
+    self.limit
+  end
+
+  def fetch
+    self.class.limit
+  end
+
+  def fetch_parens
+    self.class.limit()
+  end
+
+  def fetch_inherited
+    self.class.timeout
+  end
+
+  def fetch_reopened
+    self.class.cap
+  end
+
+  def fetch_missing
+    self.class.unknown
+  end
+
+  private def hidden
+    self.class.limit
+  end
+
+  def outside
+    Client.limit
+  end
+end
+
+file "hooks.rb" 405
+module Wrap
+  def limit
+    2
+  end
+end
+
+module PrependHook
+  def self.included(base)
+    base.singleton_class.prepend(Wrap)
+  end
+end
+
+class Prepended
+  include PrependHook
+
+  def self.limit
+    1
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+module QuietHook
+  def self.included(base)
+  end
+end
+
+class Quiet
+  include QuietHook
+
+  def self.limit
+    1
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+file "more.rb" 44
+class Client
+  def self.cap
+    5
+  end
+end
+
+file "other.rb" 230
+class Other
+  def limit
+    1
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+class Extended < Base
+  extend Timeouts
+
+  def run
+    self.class.timeout
+  end
+end
+
+class Loose < External
+  def run
+    self.class.timeout
+  end
+end
+

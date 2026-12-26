@@ -1,0 +1,763 @@
+//! Ruby facts for `self.class.<name>` calls, read from the syntax tree: what
+//! each class and module declares, mixes in and calls, keyed by its lexical
+//! path, or by the constant a call outside its body names. Offsets are node
+//! starts, matching the symbols' source start bytes.
+use super::*;
+use std::rc::Rc;
+
+/// Methods Ruby runs when a module is mixed in, a class is subclassed or a
+/// method is added, and lookup fallbacks. A class or module that defines
+/// one may change class methods, so it binds nothing.
+pub(crate) const HOOKS: &[&str] = &[
+    "included",
+    "extended",
+    "prepended",
+    "inherited",
+    "append_features",
+    "prepend_features",
+    "extend_object",
+    "method_added",
+    "singleton_method_added",
+    "method_missing",
+    "respond_to_missing?",
+    "const_missing",
+    "included_modules",
+];
+
+// Calls that may define, replace or hide any method of their receiver.
+const META: &[&[u8]] = &[
+    b"define_method",
+    b"define_singleton_method",
+    b"remove_method",
+    b"undef_method",
+    b"private_class_method",
+    b"public_class_method",
+    b"class_eval",
+    b"class_exec",
+    b"module_eval",
+    b"module_exec",
+    b"instance_eval",
+    b"instance_exec",
+    b"delegate",
+    b"def_delegator",
+    b"def_delegators",
+    b"class_methods",
+    b"included",
+    b"extended",
+    b"prepended",
+];
+
+// Calls that define or alias the methods their literal arguments name.
+const NAMING: &[&[u8]] = &[
+    b"alias_method",
+    b"attr",
+    b"attr_reader",
+    b"attr_writer",
+    b"attr_accessor",
+    b"cattr_reader",
+    b"cattr_writer",
+    b"cattr_accessor",
+    b"mattr_reader",
+    b"mattr_writer",
+    b"mattr_accessor",
+    b"class_attribute",
+];
+
+/// A constant as written, with the lexical paths it is looked up in,
+/// innermost first and without the top level.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Written {
+    pub(crate) nesting: Vec<String>,
+    pub(crate) spelling: String,
+}
+
+/// The class or module a fact is about.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Owner {
+    /// Declared at this lexical path, from inside its body.
+    Path(String),
+    /// Named by a constant outside its body, as in `Client.extend Limits`.
+    Constant(Written),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Fact {
+    /// A class declaration and its superclass: `None` when none is
+    /// written, `Some(None)` when it is not a constant.
+    Class(Option<Option<Written>>),
+    Module,
+    /// `include`, `extend` or `prepend`, in the body, in `class << self` or
+    /// from outside; `None` for an argument that is not a constant.
+    Mixin(Option<Written>),
+    /// An instance method.
+    Method(String),
+    /// A singleton method, with its start byte when written `def self.x`
+    /// in the class body or `def x` directly in its `class << self`.
+    Singleton(String, Option<usize>),
+    /// A call that may change any method, or the singleton class.
+    Meta,
+    /// A call that defines or aliases this method, such as `alias` or
+    /// `class_attribute :limit`.
+    Named(String),
+    /// Another receiver-less call in the body, such as `has_many`.
+    Macro(String),
+}
+
+#[derive(Default, Debug, PartialEq)]
+pub(crate) struct Facts {
+    pub(crate) facts: Vec<(Owner, Fact)>,
+    /// Lexical paths of classes, modules and assigned constants, with
+    /// their prefixes.
+    pub(crate) namespaces: Vec<String>,
+    /// Names of classes and modules the tree cannot place: declared with a
+    /// compact name inside another declaration, or named in a file that
+    /// does not parse.
+    pub(crate) unplaced: Vec<String>,
+    /// (instance method start, class path, name) of each `self.class.<name>`
+    /// call in an instance method declared directly in a class body.
+    pub(crate) calls: Vec<(usize, String, String)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    /// Directly in a class or module body.
+    Body,
+    /// In a block of a class or module body, where `self` is usually
+    /// still the class.
+    Block,
+    /// In `class << self`, `true` directly in the class body, or in
+    /// `class << Name`.
+    Singleton(bool),
+    /// In a singleton method, where `self` is the class.
+    Class,
+    /// In an instance method, with its start when declared directly in a
+    /// class body.
+    Instance(Option<usize>),
+    /// Where `self` is no known class or module.
+    Other,
+}
+
+#[derive(Clone)]
+struct At {
+    owner: Option<Rc<Owner>>,
+    /// The owner is a class declared here, not a module.
+    class: bool,
+    role: Role,
+    /// Lexical paths of the enclosing declarations, innermost first;
+    /// unknown inside one whose path is unknown.
+    nest: Option<Rc<Vec<String>>>,
+    /// The node is the target of an assignment, which calls the setter.
+    assigned: bool,
+}
+
+fn text(node: Node, src: &[u8]) -> String {
+    String::from_utf8_lossy(node.text(src)).into_owned()
+}
+
+fn leaf(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+fn join(namespace: &str, name: &str) -> String {
+    if namespace.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{namespace}::{name}")
+    }
+}
+
+// A receiver without parentheses around it.
+fn unwrapped(node: Node) -> Option<Node> {
+    if node.ty() != b"parenthesized_statements" {
+        return Some(node);
+    }
+    let mut inner = node.children().into_iter();
+    let first = inner.next()?;
+    inner.next().is_none().then_some(first)
+}
+
+// A constant path as written, `Api::Client` or `::Client`, when every
+// segment is a constant.
+fn spelled(node: Node, src: &[u8]) -> Option<String> {
+    let whole = match node.ty() {
+        b"constant" => true,
+        b"scope_resolution" => {
+            node.field(b"name").is_some_and(|n| n.ty() == b"constant")
+                && node
+                    .field(b"scope")
+                    .map_or(true, |scope| spelled(scope, src).is_some())
+        }
+        _ => false,
+    };
+    whole.then(|| text(node, src))
+}
+
+// The constant a node names, where it is written: `Err` with its name alone
+// inside a declaration whose path is unknown.
+fn written(
+    node: Node,
+    src: &[u8],
+    nest: Option<&Rc<Vec<String>>>,
+) -> Option<Result<Written, String>> {
+    let spelling = spelled(unwrapped(node)?, src)?;
+    Some(match nest {
+        Some(nest) => Ok(Written {
+            nesting: nest.to_vec(),
+            spelling,
+        }),
+        None => Err(leaf(&spelling).to_owned()),
+    })
+}
+
+// A literal method name: `:limit`, `:"limit"` or `"limit"`.
+fn literal_name(node: Node, src: &[u8]) -> Option<String> {
+    match node.ty() {
+        b"simple_symbol" => Some(text(node, src).trim_start_matches(':').to_owned()),
+        b"string" | b"delimited_symbol" => {
+            let parts = node.children();
+            if parts.iter().any(|p| p.ty() != b"string_content") {
+                return None;
+            }
+            Some(parts.iter().map(|p| text(*p, src)).collect())
+        }
+        _ => None,
+    }
+}
+
+fn arguments(call: Node) -> Vec<Node> {
+    call.field(b"arguments")
+        .map_or_else(Vec::new, |a| a.children())
+}
+
+// What a call with these arguments does to its receiver, by the tables.
+// `send(:name, ...)` counts as the call it names; with a name that is not
+// literal it may do anything.
+fn classify(method: &[u8], args: &[Node], src: &[u8], nest: Option<&Rc<Vec<String>>>) -> Vec<Fact> {
+    if META.contains(&method) {
+        return vec![Fact::Meta];
+    }
+    if matches!(method, b"send" | b"public_send" | b"__send__") {
+        return match args.split_first() {
+            Some((first, rest)) => match literal_name(*first, src) {
+                Some(name) => classify(name.as_bytes(), rest, src, nest),
+                None => vec![Fact::Meta],
+            },
+            None => vec![Fact::Meta],
+        };
+    }
+    if matches!(method, b"include" | b"extend" | b"prepend") {
+        return args
+            .iter()
+            .map(|a| Fact::Mixin(written(*a, src, nest).and_then(Result::ok)))
+            .collect();
+    }
+    if NAMING.contains(&method) {
+        return args
+            .iter()
+            .filter(|a| !matches!(a.ty(), b"pair" | b"hash"))
+            .map(|a| literal_name(*a, src).map_or(Fact::Meta, Fact::Named))
+            .collect();
+    }
+    Vec::new()
+}
+
+// `self.class` exactly, without arguments or a block.
+fn is_self_class(node: Node, src: &[u8]) -> bool {
+    node.ty() == b"call"
+        && node.field(b"receiver").is_some_and(|r| r.ty() == b"self")
+        && node
+            .field(b"method")
+            .is_some_and(|m| m.text(src) == b"class")
+        && node.field(b"arguments").is_none()
+        && node.field(b"block").is_none()
+}
+
+// The name in `self.class.<name>`.
+fn class_call_name(call: Node, src: &[u8]) -> Option<String> {
+    let method = call.field(b"method").filter(|m| m.ty() == b"identifier")?;
+    call.field(b"receiver")
+        .is_some_and(|r| is_self_class(r, src))
+        .then(|| text(method, src))
+}
+
+// Blocks evaluated with another `self`: the receiver, or a new class.
+fn rebinds_self(call: Node, src: &[u8]) -> bool {
+    let method = call.field(b"method").map_or(&b""[..], |m| m.text(src));
+    let receiver = call.field(b"receiver").map(|r| {
+        let name = r.field(b"name").filter(|_| r.field(b"scope").is_none());
+        name.unwrap_or(r).text(src)
+    });
+    matches!(
+        method,
+        b"instance_eval"
+            | b"instance_exec"
+            | b"class_eval"
+            | b"class_exec"
+            | b"module_eval"
+            | b"module_exec"
+    ) || matches!(
+        (method, receiver),
+        (b"new", Some(b"Class" | b"Module" | b"Struct")) | (b"define", Some(b"Data"))
+    )
+}
+
+/// A file that does not parse cleanly yields no facts, so no edge depends
+/// on a recovered tree. Every constant it names is unplaced instead.
+pub(crate) fn facts(src: &[u8]) -> Facts {
+    let mut out = Facts::default();
+    let mut parser = Parser::new(unsafe { tree_sitter_ruby() });
+    let Some(tree) = parser.parse(src) else {
+        return out;
+    };
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        let mut stack = vec![root];
+        while let Some(n) = stack.pop() {
+            if n.ty() == b"constant" {
+                out.unplaced.push(text(n, src));
+            }
+            stack.extend(n.children());
+        }
+        out.unplaced.sort_unstable();
+        out.unplaced.dedup();
+        return out;
+    }
+    // Top-level code runs on `Object`: a `def` or `include` there gives
+    // every class a method or an ancestor.
+    let top = At {
+        owner: Some(Rc::new(Owner::Path("Object".into()))),
+        class: false,
+        role: Role::Body,
+        nest: Some(Rc::new(Vec::new())),
+        assigned: false,
+    };
+    let mut stack = vec![(root, top)];
+    while let Some((n, at)) = stack.pop() {
+        let mut inner = At {
+            assigned: false,
+            ..at.clone()
+        };
+        let mut rebound = None;
+        let add = |out: &mut Facts, fact: Fact| {
+            if let Some(owner) = &at.owner {
+                out.facts.push(((**owner).clone(), fact));
+            }
+        };
+        let self_is_class = matches!(
+            at.role,
+            Role::Body | Role::Block | Role::Singleton(_) | Role::Class
+        );
+        match n.ty() {
+            b"class" | b"module" => {
+                let module = n.ty() == b"module";
+                let name = n.field(b"name");
+                let spelling = name.map_or_else(String::new, |name| text(name, src));
+                let compact = name.is_some_and(|name| name.ty() == b"scope_resolution");
+                let outer = at.nest.as_deref().map(Vec::as_slice);
+                // A compact name such as `class Api::Client` inside another
+                // declaration may be nested or top level: unplaced.
+                let path = match (spelling.strip_prefix("::"), outer) {
+                    (Some(absolute), _) => Some(absolute.to_owned()),
+                    (None, Some([])) => Some(spelling.clone()),
+                    (None, Some([cref, ..])) if !compact => Some(join(cref, &spelling)),
+                    _ => None,
+                };
+                let Some(path) = path else {
+                    out.unplaced.push(leaf(&spelling).to_owned());
+                    inner = At {
+                        owner: None,
+                        class: false,
+                        role: Role::Other,
+                        nest: None,
+                        assigned: false,
+                    };
+                    stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
+                    continue;
+                };
+                let mut known = Some(path.as_str());
+                while let Some(namespace) = known {
+                    out.namespaces.push(namespace.to_owned());
+                    known = namespace.rsplit_once("::").map(|(parent, _)| parent);
+                }
+                let fact = if module {
+                    Fact::Module
+                } else {
+                    Fact::Class(n.field(b"superclass").map(|s| {
+                        s.children()
+                            .into_iter()
+                            .next()
+                            .and_then(|s| written(s, src, at.nest.as_ref()))
+                            .and_then(Result::ok)
+                    }))
+                };
+                out.facts.push((Owner::Path(path.clone()), fact));
+                // A compact name opens only the declaration, not its scope.
+                let nest = outer.map(|outer| {
+                    let mut chain = vec![path.clone()];
+                    chain.extend(outer.iter().cloned());
+                    Rc::new(chain)
+                });
+                inner = At {
+                    owner: Some(Rc::new(Owner::Path(path))),
+                    class: !module,
+                    role: Role::Body,
+                    nest,
+                    assigned: false,
+                };
+            }
+            b"singleton_class" => {
+                let value = n.field(b"value");
+                if value.is_some_and(|v| v.ty() == b"self") && self_is_class {
+                    inner.role = Role::Singleton(at.role == Role::Body);
+                } else {
+                    inner.owner = None;
+                    inner.role = Role::Other;
+                    match value.and_then(|v| written(v, src, at.nest.as_ref())) {
+                        // `class << Client` opens that class from outside.
+                        Some(Ok(w)) => {
+                            inner.owner = Some(Rc::new(Owner::Constant(w)));
+                            inner.class = false;
+                            inner.role = Role::Singleton(false);
+                        }
+                        Some(Err(name)) => out.unplaced.push(name),
+                        None => {}
+                    }
+                }
+            }
+            b"method" => {
+                let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
+                inner.role = match at.role {
+                    Role::Body => {
+                        add(&mut out, Fact::Method(name));
+                        Role::Instance(at.class.then_some(n.start()))
+                    }
+                    Role::Singleton(plain) => {
+                        add(&mut out, Fact::Singleton(name, plain.then_some(n.start())));
+                        Role::Class
+                    }
+                    Role::Block | Role::Class | Role::Instance(_) => {
+                        add(&mut out, Fact::Method(name.clone()));
+                        add(&mut out, Fact::Singleton(name, None));
+                        Role::Instance(None)
+                    }
+                    Role::Other => Role::Other,
+                };
+            }
+            b"singleton_method" => {
+                let object = n.field(b"object");
+                let name = n.field(b"name").map_or_else(String::new, |m| text(m, src));
+                if object.is_some_and(|o| o.ty() == b"self") && self_is_class {
+                    let plain = (at.role == Role::Body).then_some(n.start());
+                    add(&mut out, Fact::Singleton(name, plain));
+                    inner.role = Role::Class;
+                } else {
+                    inner.owner = None;
+                    inner.role = Role::Other;
+                    // `def Client.limit` replaces that class method.
+                    match object.and_then(|o| written(o, src, at.nest.as_ref())) {
+                        Some(Ok(w)) => {
+                            let owner = Owner::Constant(w);
+                            out.facts.push((owner.clone(), Fact::Singleton(name, None)));
+                            inner.owner = Some(Rc::new(owner));
+                            inner.class = false;
+                            inner.role = Role::Class;
+                        }
+                        Some(Err(name)) => out.unplaced.push(name),
+                        None => {}
+                    }
+                }
+            }
+            b"block" | b"do_block" => {
+                inner.role = match at.role {
+                    Role::Body | Role::Block => Role::Block,
+                    Role::Singleton(_) => Role::Singleton(false),
+                    role => role,
+                }
+            }
+            b"alias" => {
+                for field in [&b"name"[..], b"alias"] {
+                    if let Some(name) = n.field(field) {
+                        let name = literal_name(name, src).unwrap_or_else(|| text(name, src));
+                        add(&mut out, Fact::Named(name));
+                    }
+                }
+            }
+            b"undef" => add(&mut out, Fact::Meta),
+            // A bare `private` in `class << self` hides the class methods
+            // after it.
+            b"identifier"
+                if matches!(at.role, Role::Singleton(_))
+                    && matches!(n.text(src), b"private" | b"protected") =>
+            {
+                add(&mut out, Fact::Meta)
+            }
+            b"assignment" | b"operator_assignment" => {
+                // `Base = Class.new` inside `module Web` is the constant
+                // `Web::Base`, which lexical lookup finds first.
+                let left = n.field(b"left");
+                if let (Some(left), Some(nest)) = (left, &at.nest) {
+                    if matches!(left.ty(), b"constant" | b"scope_resolution") {
+                        let name = text(left, src);
+                        out.namespaces.push(match name.strip_prefix("::") {
+                            Some(absolute) => absolute.to_owned(),
+                            None => join(nest.first().map_or("", String::as_str), &name),
+                        });
+                    }
+                }
+                if let Some(left) = left {
+                    for child in n.children().into_iter().rev() {
+                        let target = child.start() == left.start() && child.end() == left.end();
+                        stack.push((
+                            child,
+                            At {
+                                assigned: target,
+                                ..at.clone()
+                            },
+                        ));
+                    }
+                    continue;
+                }
+            }
+            b"call" => {
+                let method = n.field(b"method").map_or(&b""[..], |m| m.text(src));
+                let receiver = n.field(b"receiver");
+                // The class or module whose methods a call on this receiver
+                // may change.
+                let subject = |receiver: Option<Node>| match receiver {
+                    None => self_is_class.then(|| at.owner.clone()).flatten().map(Ok),
+                    Some(r) if r.ty() == b"self" => {
+                        self_is_class.then(|| at.owner.clone()).flatten().map(Ok)
+                    }
+                    Some(r) if is_self_class(r, src) && matches!(at.role, Role::Instance(_)) => {
+                        at.class.then(|| at.owner.clone()).flatten().map(Ok)
+                    }
+                    Some(r) => written(r, src, at.nest.as_ref())
+                        .map(|w| w.map(|w| Rc::new(Owner::Constant(w)))),
+                };
+                // Any call on the singleton class.
+                let singleton = match receiver {
+                    Some(r) if r.ty() == b"identifier" && r.text(src) == b"singleton_class" => {
+                        Some(subject(None))
+                    }
+                    Some(r)
+                        if r.ty() == b"call"
+                            && r.field(b"method")
+                                .is_some_and(|m| m.text(src) == b"singleton_class") =>
+                    {
+                        Some(subject(r.field(b"receiver")))
+                    }
+                    _ => None,
+                };
+                let (target, mut facts) = match singleton {
+                    Some(target) => (target, vec![Fact::Meta]),
+                    None => (
+                        subject(receiver),
+                        classify(method, &arguments(n), src, at.nest.as_ref()),
+                    ),
+                };
+                if receiver.is_none() && facts.is_empty() {
+                    match at.role {
+                        Role::Body | Role::Block => {
+                            facts.push(Fact::Macro(String::from_utf8_lossy(method).into_owned()))
+                        }
+                        // `private` in `class << self` hides class methods.
+                        Role::Singleton(_) if matches!(method, b"private" | b"protected") => {
+                            facts.push(Fact::Meta)
+                        }
+                        _ => {}
+                    }
+                }
+                match target {
+                    Some(Ok(owner)) => out
+                        .facts
+                        .extend(facts.into_iter().map(|f| ((*owner).clone(), f))),
+                    Some(Err(name)) if !facts.is_empty() => out.unplaced.push(name),
+                    _ => {}
+                }
+                if let (Role::Instance(Some(start)), false) = (at.role, at.assigned) {
+                    if let (Some(name), Some(Owner::Path(path))) =
+                        (class_call_name(n, src), at.owner.as_deref())
+                    {
+                        out.calls.push((start, path.clone(), name));
+                    }
+                }
+                if rebinds_self(n, src) {
+                    rebound = n.field(b"block").map(|b| (b.start(), b.end()));
+                }
+            }
+            _ => {}
+        }
+        // Every target of `a, self.class.x = ...` is assigned too.
+        let targets = at.assigned
+            && matches!(
+                n.ty(),
+                b"left_assignment_list" | b"destructured_left_assignment" | b"rest_assignment"
+            );
+        // Reversed, so the stack visits the tree in source order.
+        for child in n.children().into_iter().rev() {
+            let mut scope = At {
+                assigned: targets,
+                ..inner.clone()
+            };
+            if rebound == Some((child.start(), child.end())) {
+                scope.owner = None;
+                scope.role = Role::Other;
+            }
+            stack.push((child, scope));
+        }
+    }
+    out.namespaces.sort_unstable();
+    out.namespaces.dedup();
+    out.unplaced.sort_unstable();
+    out.unplaced.dedup();
+    out.calls.sort_unstable();
+    out.calls.dedup();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn owned(src: &str, path: &str) -> Vec<Fact> {
+        facts(src.as_bytes())
+            .facts
+            .into_iter()
+            .filter(|(o, _)| *o == Owner::Path(path.into()))
+            .map(|(_, f)| f)
+            .collect()
+    }
+
+    fn named(nesting: &[&str], spelling: &str) -> Written {
+        Written {
+            nesting: nesting.iter().map(|n| n.to_string()).collect(),
+            spelling: spelling.into(),
+        }
+    }
+
+    #[test]
+    fn class_method_forms_and_their_placement() {
+        let src = "class Client < Base\n  def self.limit; end\n  def run; end\n  class << self\n    def size; end\n  end\n  \
+                   [1].each { def self.made; end }\nend\ndef Client.cap; end\n";
+        let at = |needle: &str| Some(src.find(needle).unwrap());
+        let mut facts = owned(src, "Client");
+        facts.sort_by_key(|f| format!("{f:?}"));
+        assert_eq!(
+            facts,
+            [
+                Fact::Class(Some(Some(named(&[], "Base")))),
+                Fact::Method("run".into()),
+                Fact::Singleton("limit".into(), at("def self.limit")),
+                Fact::Singleton("made".into(), None),
+                Fact::Singleton("size".into(), at("def size")),
+            ]
+        );
+        let outside = (
+            Owner::Constant(named(&[], "Client")),
+            Fact::Singleton("cap".into(), None),
+        );
+        assert!(super::facts(src.as_bytes()).facts.contains(&outside));
+    }
+
+    #[test]
+    fn self_class_calls_in_instance_methods_only() {
+        let src = "class Client\n  def fetch\n    self.class.limit\n    self.class.cap(1)\n    \
+                   items.each { self.class.each_item }\n    self.class.setter = 1\n    self.class.count += 1\n    \
+                   a, self.class.pair = 1, 2\n    \
+                   self.class().bad\n    self.class(1).bad\n    other.class.bad\n    \
+                   instance_eval { self.class.bad }\n    Class.new { self.class.bad }\n    \
+                   ::Struct.new(:x) { self.class.bad }\n  end\n  \
+                   def self.build\n    self.class.bad\n  end\n  class << self\n    def make\n      self.class.bad\n    end\n  end\n  \
+                   private def hidden\n    self.class.secret\n  end\n  included do\n    def inner\n      self.class.bad\n    end\n  end\nend\n\
+                   module Mixin\n  def mixed\n    self.class.bad\n  end\nend\n";
+        let calls = facts(src.as_bytes()).calls;
+        let names: Vec<_> = calls.iter().map(|(_, p, n)| format!("{p}.{n}")).collect();
+        assert_eq!(
+            names,
+            [
+                "Client.cap",
+                "Client.each_item",
+                "Client.limit",
+                "Client.secret"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_tables_classify_calls_on_the_class() {
+        let src = "class C\n  include Plain, helpers\n  extend Api::Tools\n  class << self\n    prepend Wrap\n    private\n  end\n  \
+                   class_attribute :limit, default: 1\n  attr_accessor *NAMES\n  alias_method :size, :count\n  has_many :things\n  \
+                   define_method(:x) { }\n  send(:include, Sent)\n  send(name)\n  singleton_class.prepend(Wrap)\n  alias class other\nend\n";
+        let scopes = &["C"];
+        assert_eq!(
+            owned(src, "C")[1..],
+            [
+                Fact::Mixin(Some(named(scopes, "Plain"))),
+                Fact::Mixin(None),
+                Fact::Mixin(Some(named(scopes, "Api::Tools"))),
+                Fact::Mixin(Some(named(scopes, "Wrap"))),
+                Fact::Meta,
+                Fact::Named("limit".into()),
+                Fact::Meta,
+                Fact::Named("size".into()),
+                Fact::Named("count".into()),
+                Fact::Macro("has_many".into()),
+                Fact::Meta,
+                Fact::Mixin(Some(named(scopes, "Sent"))),
+                Fact::Meta,
+                Fact::Meta,
+                Fact::Named("class".into()),
+                Fact::Named("other".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn calls_on_a_constant_are_facts_about_it() {
+        let src = "C.include M\nC.define_method(:class) { Target }\nC.send(:extend, N)\nC.new\nC.limit\n\
+                   class << C\n  def limit; end\nend\nmodule Api\n  C.singleton_class.prepend(W)\nend\n";
+        let found: Vec<_> = facts(src.as_bytes()).facts;
+        let top = Owner::Constant(named(&[], "C"));
+        assert_eq!(
+            found,
+            [
+                (top.clone(), Fact::Mixin(Some(named(&[], "M")))),
+                (top.clone(), Fact::Meta),
+                (top.clone(), Fact::Mixin(Some(named(&[], "N")))),
+                (top, Fact::Singleton("limit".into(), None)),
+                (Owner::Path("Api".into()), Fact::Module),
+                (Owner::Constant(named(&["Api"], "C")), Fact::Meta),
+            ]
+        );
+    }
+
+    #[test]
+    fn paths_nesting_and_unplaced_declarations() {
+        let src = "module Api\n  class D < Base\n  end\n  class Web::G\n    class I\n    end\n  end\nend\n\
+                   class Top::H\nend\nmodule Web\n  Base = Class.new\nend\n";
+        let found = facts(src.as_bytes());
+        assert_eq!(
+            owned(src, "Api::D"),
+            [Fact::Class(Some(Some(named(&["Api"], "Base"))))]
+        );
+        assert_eq!(found.unplaced, ["G", "I"]);
+        assert_eq!(
+            found.namespaces,
+            ["Api", "Api::D", "Top", "Top::H", "Web", "Web::Base"]
+        );
+        // A compact name opens only the declaration.
+        let src = "class Api::Outer\n  include Plain\nend\n";
+        assert_eq!(
+            owned(src, "Api::Outer")[1],
+            Fact::Mixin(Some(named(&["Api::Outer"], "Plain")))
+        );
+    }
+
+    #[test]
+    fn a_tree_with_errors_yields_only_its_constants() {
+        let src = "class A\n  def self.x; end\n  def y\n    Api::B.new\n  end\n  def (\nend\n";
+        let found = facts(src.as_bytes());
+        assert_eq!(found.unplaced, ["A", "Api", "B"]);
+        assert!(found.facts.is_empty() && found.calls.is_empty());
+    }
+}

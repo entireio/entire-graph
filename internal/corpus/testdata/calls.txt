@@ -26,6 +26,27 @@ cases/py-inherited-method Python finds an inherited method on a newly constructe
 cases/ruby-superclass Ruby resolves calls to inherited methods alongside mixed-in methods
 + Ruby:a.rb:method:Kid.run -> Ruby:a.rb:method:Base.go
 
+cases/ruby-self-class-method Ruby self.class in an instance method calls a class method of the class, a reopening or a known superclass
++ Ruby:client.rb:method:Client.fetch -> Ruby:client.rb:method:Client.limit type_inferred
++ Ruby:client.rb:method:Client.fetch_parens -> Ruby:client.rb:method:Client.limit type_inferred
++ Ruby:client.rb:method:Client.fetch_inherited -> Ruby:base.rb:method:Base.timeout type_inferred
++ Ruby:client.rb:method:Client.fetch_reopened -> Ruby:more.rb:method:Client.cap type_inferred
++ Ruby:client.rb:method:Client.hidden -> Ruby:client.rb:method:Client.limit type_inferred
++ Ruby:client.rb:method:Client.bare -> Ruby:client.rb:method:Client.limit
++ Ruby:client.rb:method:Client.again -> Ruby:client.rb:method:Client.limit
++ Ruby:client.rb:method:Client.outside -> Ruby:client.rb:method:Client.limit
+- Ruby:other.rb:method:Other.run -> Ruby:other.rb:method:Other.limit
+- Ruby:other.rb:method:Extended.run -> Ruby:base.rb:method:Base.timeout
+- Ruby:other.rb:method:Loose.run -> Ruby:base.rb:method:Base.timeout
+- Ruby:class_body_changes.rb:method:Redefined.run -> Ruby:class_body_changes.rb:method:Redefined.limit
+- Ruby:class_body_changes.rb:method:Macro.run -> Ruby:class_body_changes.rb:method:Macro.limit
+- Ruby:class_body_changes.rb:method:Cattr.run -> Ruby:class_body_changes.rb:method:Cattr.limit
+- Ruby:class_body_changes.rb:method:WithHook.run -> Ruby:class_body_changes.rb:method:WithHook.limit
+- Ruby:class_body_changes.rb:method:Early.run -> Ruby:class_body_changes.rb:method:Early.limit
++ Ruby:class_body_changes.rb:method:Client.run -> Ruby:class_body_changes.rb:method:Client.limit type_inferred
+- Ruby:hooks.rb:method:Prepended.run -> Ruby:hooks.rb:method:Prepended.limit
+- Ruby:hooks.rb:method:Quiet.run -> Ruby:hooks.rb:method:Quiet.limit
+
 cases/swift Swift resolves Self and stored-property receivers to the declared type
 + Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget
 + Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty -> Swift:Sources/Demo/Engine.swift:method:Engine.target
