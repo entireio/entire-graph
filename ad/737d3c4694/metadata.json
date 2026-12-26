@@ -2,8 +2,7 @@
   "cli_version": "0.14.1",
   "checkpoint_id": "ad737d3c4694",
   "strategy": "manual-commit",
-  "branch": "graph/3655-merge-base-compare",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "tools/mergebasecompare/README.md",
     "tools/mergebasecompare/collect.go"
@@ -15,27 +14,35 @@
       "compact_transcript": "/ad/737d3c4694/0/transcript.jsonl",
       "content_hash": "/ad/737d3c4694/0/content_hash.txt",
       "prompt": "/ad/737d3c4694/0/prompt.txt"
+    },
+    {
+      "metadata": "/ad/737d3c4694/1/metadata.json",
+      "transcript": "/ad/737d3c4694/1/full.jsonl",
+      "compact_transcript": "/ad/737d3c4694/1/transcript.jsonl",
+      "content_hash": "/ad/737d3c4694/1/content_hash.txt",
+      "prompt": "/ad/737d3c4694/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 26,
-    "cache_creation_tokens": 55432,
-    "cache_read_tokens": 686224,
-    "output_tokens": 4153,
-    "api_call_count": 13
+    "input_tokens": 80,
+    "cache_creation_tokens": 124649,
+    "cache_read_tokens": 2426020,
+    "output_tokens": 16868,
+    "api_call_count": 40
   },
   "redaction": {
-    "replacements": 4,
+    "replacements": 8,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 4,
+      "entropy": 8,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
     }
-  }
+  },
+  "has_review": true
 }
