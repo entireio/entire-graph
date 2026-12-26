@@ -330,6 +330,7 @@ impl<'a> Calls<'a> {
     }
     fn receiver_types<'s>(
         &'s self,
+        idx: Option<&'s Index<'_>>,
         source: &File,
         from: &Symbol,
         name: &str,
@@ -344,6 +345,17 @@ impl<'a> Calls<'a> {
                 name,
             )))
             .filter(|s| is_type(s));
+        // A C# type the caller cannot access takes no part in the lookup.
+        let caller = idx.filter(|_| source.language == "C#").and_then(|idx| {
+            let scopes = self.lexical(&from.file_path)?;
+            let caller = self.csharp_caller(source, &scopes, from.source_start_byte)?;
+            Some((idx, std::rc::Rc::new(caller)))
+        });
+        let candidates = candidates.filter(move |s| {
+            caller
+                .as_ref()
+                .is_none_or(|(idx, caller)| self.csharp_type_accessible(idx, s, caller))
+        });
         let choice = self.type_imports.choose(
             source,
             Some(from),
@@ -381,7 +393,7 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let name: String = cap[1].split_whitespace().collect();
-            let (choice, _) = self.receiver_types(self.source, from, &name);
+            let (choice, _) = self.receiver_types(None, self.source, from, &name);
             choice.emit_constructor(|to, confidence, reason, resolution| {
                 let first = seen.insert(&to.id);
                 if !first && self.sites.is_none() {
@@ -430,7 +442,7 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&from.file_path)?
         };
-        let (choice, candidates) = self.receiver_types(source, from, name);
+        let (choice, candidates) = self.receiver_types(Some(idx), source, from, name);
         let owner = choice.or_else(|| {
             candidates.clone().min_by_key(|s| {
                 (
@@ -1038,7 +1050,8 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let (choice, mut types) = self.receiver_types(self.source, from, call.receiver);
+            let (choice, mut types) =
+                self.receiver_types(Some(idx), self.source, from, call.receiver);
             if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;

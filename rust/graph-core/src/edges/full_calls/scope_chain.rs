@@ -109,7 +109,7 @@ impl Calls<'_> {
                     // Every member kind, read from the part's syntax tree:
                     // events, constants, delegates and nested types have no
                     // member symbol to find above.
-                    if declared.members.iter().any(|m| m == name) {
+                    if declared.members.iter().any(|m| m.name == name) {
                         return true;
                     }
                     // A type declared as `@Base` keeps the `@` in its

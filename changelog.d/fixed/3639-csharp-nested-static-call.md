@@ -11,4 +11,8 @@ get their own callers, and a value named like the outer type still hides it:
 a local, parameter, field, property, method, event, constant or enum member,
 also one inherited from a base or brought in by `using static`, and also when
 declared with a verbatim `@` name, as does the implicit `value` of a `set`,
-`init`, `add` or `remove` accessor.
+`init`, `add` or `remove` accessor. A
+declaration the caller cannot access (a `private` member outside its type, a
+`protected` one outside its type and the types deriving from it, or a nested
+type of an inaccessible type) neither binds, hides nor makes the lookup
+ambiguous, also among the nested types a `using static` brings.

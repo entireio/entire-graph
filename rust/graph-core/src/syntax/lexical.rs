@@ -18,15 +18,39 @@ pub(crate) struct Container {
     /// Base types named in a C# base list, by their last segment, without
     /// the `@` of a verbatim identifier.
     pub(crate) bases: Vec<String>,
-    /// Names a C# type declares directly, of every member kind a simple
+    /// What a C# type declares directly, of every member kind a simple
     /// name can denote: methods, properties, fields and constants, events
     /// (field-like and with accessors), delegates and nested types.
     /// Constructors, finalizers, indexers and operators have no such name.
-    pub(crate) members: Vec<String>,
+    pub(crate) members: Vec<Declared>,
+    /// Whether a C# type is a record, whose primary-constructor parameters
+    /// are public properties; a class's or a struct's are visible only in
+    /// its own body.
+    pub(crate) record: bool,
     pub(crate) module: bool,
     /// A Rust inline module whose own body imports its parent with
     /// `use super::*;`.
     pub(crate) glob_super: bool,
+}
+
+/// One member a C# type declares: its name, without a verbatim `@`, the
+/// accessibility its modifiers give it, and whether it is a nested type.
+pub(crate) struct Declared {
+    pub(crate) name: String,
+    pub(crate) access: Access,
+    pub(crate) nested: bool,
+}
+
+/// The accessibility of a C# member or nested type, as its modifiers
+/// declare it or, with none, as its kind defaults it. `internal` is
+/// `Public`: the inventory is one assembly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Access {
+    Private,
+    PrivateProtected,
+    Protected,
+    ProtectedInternal,
+    Public,
 }
 
 #[derive(Default)]
@@ -210,6 +234,35 @@ fn name_of(n: Node) -> Option<Node> {
     })
 }
 
+/// The accessibility a C# declaration's own modifiers give it, read from
+/// the modifier tokens' kinds; None when it has no access modifier.
+fn csharp_access(declaration: Node) -> Option<Access> {
+    let words = declaration
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() == b"modifier")
+        .flat_map(|m| m.all_children())
+        .map(|token| token.ty());
+    let (mut public, mut private, mut protected, mut internal) = (false, false, false, false);
+    for word in words {
+        match word {
+            b"public" => public = true,
+            b"private" => private = true,
+            b"protected" => protected = true,
+            b"internal" => internal = true,
+            _ => {}
+        }
+    }
+    Some(match (public, private, protected, internal) {
+        (true, ..) | (false, false, false, true) => Access::Public,
+        (_, true, true, _) => Access::PrivateProtected,
+        (_, true, false, _) => Access::Private,
+        (_, false, true, true) => Access::ProtectedInternal,
+        (_, false, true, false) => Access::Protected,
+        (false, false, false, false) => return None,
+    })
+}
+
 // The names one C# member declaration introduces into its type.
 fn csharp_member_names(member: Node) -> Vec<Node> {
     match member.ty() {
@@ -272,13 +325,39 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                     Some(name(base_name))
                 })
                 .collect();
+            // An interface's members are public without a modifier; a
+            // class's, a struct's and a record's are private.
+            let default = if ty == b"interface_declaration" {
+                Access::Public
+            } else {
+                Access::Private
+            };
             let members = n
                 .children()
                 .into_iter()
                 .filter(|c| c.ty() == b"declaration_list")
                 .flat_map(|list| list.children())
-                .flat_map(|member| csharp_member_names(member))
-                .map(name)
+                .flat_map(|member| {
+                    let access = csharp_access(member).unwrap_or(default);
+                    let nested = matches!(
+                        member.ty(),
+                        b"class_declaration"
+                            | b"struct_declaration"
+                            | b"interface_declaration"
+                            | b"enum_declaration"
+                            | b"record_declaration"
+                            | b"record_struct_declaration"
+                            | b"delegate_declaration"
+                    );
+                    csharp_member_names(member)
+                        .into_iter()
+                        .map(move |n| (n, access, nested))
+                })
+                .map(|(n, access, nested)| Declared {
+                    name: name(n),
+                    access,
+                    nested,
+                })
                 .collect();
             if let Some(type_name) = name_of(n) {
                 // As written, `@` included, the way the type's symbol is
@@ -289,6 +368,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                     name: written.unwrap_or_default().to_owned(),
                     bases,
                     members,
+                    record: matches!(ty, b"record_declaration" | b"record_struct_declaration"),
                     module: false,
                     glob_super: false,
                 });
@@ -417,6 +497,7 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                     name: rust_name(text(name)),
                     bases: vec![],
                     members: vec![],
+                    record: false,
                     module: true,
                     glob_super: body
                         .children()

@@ -10,8 +10,12 @@
 //! turn, values before nested types at each level; (3) each namespace
 //! declaration, innermost out: its types, aliases, `using static` values;
 //! (4) the type its usings import. A value, tie or unread name: no edge.
+//!
+//! `csharp_accessible` alone decides whether a declaration takes part in a
+//! lookup: one the caller cannot access neither binds, nor hides, nor makes
+//! a lookup ambiguous, at every step above and in the import step.
 use super::*;
-use crate::syntax::lexical::Scopes;
+use crate::syntax::lexical::{Access, Scopes};
 
 // What the first segment of a receiver chain names.
 enum Root {
@@ -28,6 +32,12 @@ enum Member {
     Value,
     // A nested type, by its full path.
     Type(String),
+}
+
+/// Where a C# lookup is made from: the full paths of the types around the
+/// caller, innermost first.
+pub(super) struct Caller {
+    types: Vec<String>,
 }
 
 impl Calls<'_> {
@@ -55,6 +65,133 @@ impl Calls<'_> {
         }
     }
 
+    /// The types around file byte `at` of `file`, whose lexical scopes are
+    /// `scopes`; None when one of them has no symbol.
+    pub(super) fn csharp_caller(&self, file: &File, scopes: &Scopes, at: usize) -> Option<Caller> {
+        let types = scopes
+            .enclosing(at)
+            .filter(|c| !c.module)
+            .map(|container| {
+                let ty = file.symbols.iter().find(|s| {
+                    is_type(s)
+                        && s.name == container.name
+                        && container.span.contains(&s.source_start_byte)
+                })?;
+                self.type_imports.type_path(&ty.id).map(str::to_owned)
+            })
+            .collect::<Option<_>>()?;
+        Some(Caller { types })
+    }
+
+    /// Whether `caller` can access a declaration with `access` made
+    /// directly in the type at `declaring`, or a top-level type for None:
+    /// `public` and `internal` (one assembly) and `protected internal`
+    /// always; `private` from inside the declaring type, at any depth;
+    /// `protected` and `private protected` also from a type deriving from
+    /// it. A declaration is never more accessible than its declaring type.
+    pub(super) fn csharp_accessible(
+        &self,
+        idx: &Index<'_>,
+        declaring: Option<&str>,
+        access: Access,
+        caller: &Caller,
+    ) -> bool {
+        let Some(declaring) = declaring else {
+            return true;
+        };
+        let inside = || caller.types.iter().any(|t| t == declaring);
+        let allowed = match access {
+            Access::Public | Access::ProtectedInternal => true,
+            Access::Private => inside(),
+            Access::Protected | Access::PrivateProtected => {
+                inside()
+                    || caller
+                        .types
+                        .iter()
+                        .any(|t| self.csharp_derives(idx, t, declaring))
+            }
+        };
+        allowed && {
+            let (parent, access) = self.csharp_type_access(declaring);
+            self.csharp_accessible(idx, parent, access, caller)
+        }
+    }
+
+    /// Whether `caller` can access the C# type `ty`.
+    pub(super) fn csharp_type_accessible(
+        &self,
+        idx: &Index<'_>,
+        ty: &Symbol,
+        caller: &Caller,
+    ) -> bool {
+        let Some(path) = self.type_imports.type_path(&ty.id) else {
+            return true;
+        };
+        let (parent, access) = self.csharp_type_access(path);
+        self.csharp_accessible(idx, parent, access, caller)
+    }
+
+    // The type that declares the type at `path`, None for a top-level type,
+    // and the accessibility its modifiers give it, the most permissive over
+    // its partial parts (parts that name one must agree; the others take
+    // the default). A type whose declaration cannot be read counts as
+    // top-level, as the lookups treated every type before.
+    fn csharp_type_access<'p>(&self, path: &'p str) -> (Option<&'p str>, Access) {
+        let Some((parent, last)) = path.rsplit_once('.') else {
+            return (None, Access::Public);
+        };
+        let own = last.strip_prefix('@').unwrap_or(last);
+        let mut access = None;
+        for part in self
+            .csharp_types(last)
+            .filter(|s| self.type_imports.type_path(&s.id) == Some(path))
+        {
+            let Some(scopes) = self.lexical(&part.file_path) else {
+                continue;
+            };
+            // A nested type never shares its declaring type's name, so the
+            // innermost type of another name around it declares it.
+            let Some(declaring) = scopes
+                .enclosing(part.source_start_byte)
+                .find(|c| !c.module && c.name != part.name)
+            else {
+                return (None, Access::Public);
+            };
+            access = declaring
+                .members
+                .iter()
+                .filter(|m| m.nested && m.name == own)
+                .map(|m| m.access)
+                .chain(access)
+                .max();
+        }
+        match access {
+            Some(access) => (Some(parent), access),
+            None => (None, Access::Public),
+        }
+    }
+
+    // Whether the type at `path` derives from the type at `base`, through
+    // any number of levels.
+    fn csharp_derives(&self, idx: &Index<'_>, path: &str, base: &str) -> bool {
+        let mut level = self.csharp_bases(idx, path);
+        let mut seen = HashSet::new();
+        for _ in 0..32 {
+            level.retain(|p| seen.insert(p.clone()));
+            if level.is_empty() {
+                return false;
+            }
+            if level.iter().any(|p| p == base) {
+                return true;
+            }
+            level = level
+                .iter()
+                .flat_map(|p| self.csharp_bases(idx, p))
+                .collect();
+        }
+        false
+    }
+
     // What `root` names at file byte `at` in `from`, by the order in the
     // module doc: a type, or a path (an alias, or a name no type has, which
     // can be a namespace) that the chain's own resolution follows; None when
@@ -72,14 +209,9 @@ impl Calls<'_> {
             return None;
         }
         // 2. The enclosing types, innermost first, each with its bases.
-        for container in scopes.enclosing(at).filter(|c| !c.module) {
-            let ty = self.source.symbols.iter().find(|s| {
-                is_type(s)
-                    && s.name == container.name
-                    && container.span.contains(&s.source_start_byte)
-            })?;
-            let path = self.type_imports.type_path(&ty.id)?;
-            match self.csharp_member(idx, path, root) {
+        let caller = &self.csharp_caller(self.source, scopes, at)?;
+        for path in &caller.types {
+            match self.csharp_member(idx, path, root, caller) {
                 Some(Member::Value) => return None,
                 Some(Member::Type(nested)) => return Some(Root::Type(nested)),
                 None => {}
@@ -90,7 +222,9 @@ impl Calls<'_> {
         // alias (both at once are ambiguous), before its `using static`
         // members; and the implicit parents of a dotted declaration before
         // the next declaration out.
-        let types = self.csharp_types(root);
+        let types = self
+            .csharp_types(root)
+            .filter(move |s| self.csharp_type_accessible(idx, s, caller));
         let member = |namespace: &str| {
             let path = match namespace {
                 "" => root.to_owned(),
@@ -116,7 +250,7 @@ impl Calls<'_> {
             }
             // `using static T;` imports the members T declares itself.
             for target in statics {
-                if let Some(Member::Value) = self.csharp_declared(idx, target, root, &mut vec![]) {
+                if let Some(Member::Value) = self.csharp_declared(idx, target, root, caller) {
                     return None;
                 }
             }
@@ -158,8 +292,15 @@ impl Calls<'_> {
 
     // C# member lookup of `name` in the type at `path` and its bases, most
     // derived level first, so a value at one level hides the nested types
-    // of every level beyond it. None when no level declares `name`.
-    fn csharp_member(&self, idx: &Index<'_>, path: &str, name: &str) -> Option<Member> {
+    // of every level beyond it. None when no level declares `name` that
+    // `caller` can access.
+    fn csharp_member(
+        &self,
+        idx: &Index<'_>,
+        path: &str,
+        name: &str,
+        caller: &Caller,
+    ) -> Option<Member> {
         let mut level = vec![path.to_owned()];
         let mut seen = HashSet::new();
         for _ in 0..32 {
@@ -168,9 +309,8 @@ impl Calls<'_> {
                 return None;
             }
             let mut nested = Vec::new();
-            let mut bases = Vec::new();
             for path in &level {
-                match self.csharp_declared(idx, path, name, &mut bases) {
+                match self.csharp_declared(idx, path, name, caller) {
                     Some(Member::Value) => return Some(Member::Value),
                     Some(Member::Type(ty)) => nested.push(ty),
                     None => {}
@@ -179,7 +319,12 @@ impl Calls<'_> {
             nested.sort();
             nested.dedup();
             match nested.len() {
-                0 => level = bases,
+                0 => {
+                    level = level
+                        .iter()
+                        .flat_map(|p| self.csharp_bases(idx, p))
+                        .collect()
+                }
                 1 => return nested.pop().map(Member::Type),
                 _ => return Some(Member::Value),
             }
@@ -188,62 +333,25 @@ impl Calls<'_> {
         Some(Member::Value)
     }
 
-    // What the type at `path` declares under `name` itself, in any of its
-    // partial parts; adds the paths of its bases to `bases`. A member with
-    // no symbol, such as an event, is read from the parts' syntax trees.
-    fn csharp_declared(
-        &self,
-        idx: &Index<'_>,
-        path: &str,
-        name: &str,
-        bases: &mut Vec<String>,
-    ) -> Option<Member> {
+    // The paths of the direct bases of the type at `path`, over all its
+    // partial parts.
+    fn csharp_bases(&self, idx: &Index<'_>, path: &str) -> Vec<String> {
         let path_of = |id: &str| self.type_imports.type_path(id);
-        let nested = format!("{path}.{name}");
-        let found = self
-            .csharp_types(name)
-            .any(|s| path_of(&s.id) == Some(nested.as_str()))
-            .then_some(Member::Type(nested));
         let last = path.rsplit_once('.').map_or(path, |(_, last)| last);
-        // A member never shares its type's name, so a symbol of that name is
-        // a constructor, which simple-name lookup does not find.
-        let own_name = last.strip_prefix('@').unwrap_or(last);
+        let mut bases = Vec::new();
         for part in self
             .csharp_types(last)
             .filter(|s| path_of(&s.id) == Some(path))
         {
-            let file = if part.file_path == self.source.path {
-                Some(self.source)
-            } else {
-                self.modules.file(&part.file_path)
-            };
-            // The indexing pipeline may attach the members of every partial
-            // declaration to one part, so compare the container's path.
-            let member = |m: &Symbol| {
-                m.name == name
-                    && name != own_name
-                    && !is_type(m)
-                    && (m.container_id == part.id || path_of(&m.container_id) == Some(path))
-            };
-            if file.is_some_and(|f| f.symbols.iter().any(member)) {
-                return Some(Member::Value);
-            }
             if let Some(base) = idx.parent.get(part.id.as_str()).and_then(|b| path_of(b)) {
                 bases.push(base.to_owned());
             }
             let Some(scopes) = self.lexical(&part.file_path) else {
-                return Some(Member::Value);
+                continue;
             };
-            // An enum is no container; its members have symbols.
             let Some(declared) = scopes.container(&part.name, part.source_start_byte) else {
                 continue;
             };
-            if found.is_none()
-                && (declared.members.iter().any(|m| m == name)
-                    || scopes.declares_directly(name, &declared.span))
-            {
-                return Some(Member::Value);
-            }
             // A type declared as `@Base` keeps the `@` in its symbol name;
             // a base list may spell it either way.
             for base in &declared.bases {
@@ -257,7 +365,76 @@ impl Calls<'_> {
                 );
             }
         }
-        found
+        bases
+    }
+
+    // What the type at `path` declares under `name` itself, in any of its
+    // partial parts, that `caller` can access. Members are read from the
+    // parts' syntax trees; an enum, which is no container there, from its
+    // member symbols.
+    fn csharp_declared(
+        &self,
+        idx: &Index<'_>,
+        path: &str,
+        name: &str,
+        caller: &Caller,
+    ) -> Option<Member> {
+        let path_of = |id: &str| self.type_imports.type_path(id);
+        let last = path.rsplit_once('.').map_or(path, |(_, last)| last);
+        // A member never shares its type's name, so a symbol of that name is
+        // a constructor, which simple-name lookup does not find.
+        if name == last.strip_prefix('@').unwrap_or(last) {
+            return None;
+        }
+        let accessible = |access| self.csharp_accessible(idx, Some(path), access, caller);
+        // The nested type `name`, the most permissive over the parts.
+        let mut nested = None;
+        for part in self
+            .csharp_types(last)
+            .filter(|s| path_of(&s.id) == Some(path))
+        {
+            let Some(scopes) = self.lexical(&part.file_path) else {
+                return Some(Member::Value);
+            };
+            let Some(declared) = scopes.container(&part.name, part.source_start_byte) else {
+                // An enum's members are public.
+                let file = if part.file_path == self.source.path {
+                    Some(self.source)
+                } else {
+                    self.modules.file(&part.file_path)
+                };
+                let member = |m: &Symbol| {
+                    m.name == name
+                        && !is_type(m)
+                        && (m.container_id == part.id || path_of(&m.container_id) == Some(path))
+                };
+                if file.is_some_and(|f| f.symbols.iter().any(member)) && accessible(Access::Public)
+                {
+                    return Some(Member::Value);
+                }
+                continue;
+            };
+            for m in declared.members.iter().filter(|m| m.name == name) {
+                if m.nested {
+                    nested = nested.max(Some(m.access));
+                } else if accessible(m.access) {
+                    return Some(Member::Value);
+                }
+            }
+            // A type parameter or a primary-constructor parameter, which a
+            // record also declares as a public property.
+            let access = if declared.record {
+                Access::Public
+            } else {
+                Access::Private
+            };
+            if scopes.declares_directly(name, &declared.span) && accessible(access) {
+                return Some(Member::Value);
+            }
+        }
+        nested
+            .filter(|&access| accessible(access))
+            .map(|_| Member::Type(format!("{path}.{name}")))
     }
 }
 
@@ -978,5 +1155,182 @@ mod tests {
             "{edges:?}"
         );
         assert_eq!(targets(&edges, "D.M"), ["Use.cs:Inner.Ping"], "{edges:?}");
+    }
+
+    // A public Lib.Foo and Lib.Holder with a field Inner, for the
+    // accessibility tests: `Foo.Inner.Ping()` binds Lib.cs:Inner.Ping
+    // through `using Lib;` unless a nearer accessible declaration hides it.
+    const LIB: (&str, &str) = (
+        "Lib.cs",
+        "namespace Lib { public class Foo { public static void Ping() {} \
+         public class Inner { public static void Ping() {} } }\n\
+         public class Holder { public Item Inner; }\n\
+         public class Item { public void Ping() {} } }",
+    );
+
+    fn edges_of(sources: &[(&str, String)]) -> Vec<(String, String)> {
+        let sources: Vec<_> = sources.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        calls(&sources)
+    }
+
+    #[test]
+    fn an_inaccessible_nested_type_of_a_static_import_neither_binds_nor_blocks() {
+        // `using static S;` imports only the nested types the caller can
+        // access, so the private S.Foo does not make Foo ambiguous with
+        // Lib.Foo, as an accessible one does; inside S it is what Foo names.
+        let source = |access: &str| {
+            vec![
+                (LIB.0, LIB.1.to_owned()),
+                (
+                    "S.cs",
+                    format!(
+                        "public static class S {{ {access} class Foo {{ public static void Ping() {{}} }} \
+                         static void Inside() {{ Foo.Ping(); }} }}"
+                    ),
+                ),
+                (
+                    "Use.cs",
+                    "using Lib;\nusing static S;\nclass U { void M() { Foo.Ping(); } }".to_owned(),
+                ),
+            ]
+        };
+        let edges = edges_of(&source("private"));
+        assert_eq!(targets(&edges, "U.M"), ["Lib.cs:Foo.Ping"], "{edges:?}");
+        assert_eq!(targets(&edges, "S.Inside"), ["S.cs:Foo.Ping"], "{edges:?}");
+        let edges = edges_of(&source("public"));
+        assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_private_member_hides_only_inside_its_declaring_type() {
+        // A private member of a base, of a base of a base, or of a type a
+        // `using static` imports does not hide the path from a caller
+        // outside that type, and does from a caller inside it.
+        let members = [
+            ("field", "private static Lib.Holder Foo;"),
+            ("property", "private static Lib.Holder Foo { get; set; }"),
+            ("method", "private static Lib.Holder Foo() => null;"),
+            ("nested type", "private class Foo { }"),
+        ];
+        let inside = "static void Inside() { Foo.Inner.Ping(); }";
+        let call = "void M() { Foo.Inner.Ping(); }";
+        for (kind, decl) in members {
+            for level in ["base", "base of base", "using static"] {
+                let use_cs = match level {
+                    "base" => format!(
+                        "using Lib;\npublic class B0 {{ {decl} {inside} }}\n\
+                         public class U : B0 {{ {call} }}"
+                    ),
+                    "base of base" => format!(
+                        "using Lib;\npublic class B1 {{ {decl} {inside} }}\n\
+                         public class B0 : B1 {{ }}\npublic class U : B0 {{ {call} }}"
+                    ),
+                    _ => format!(
+                        "using Lib;\nusing static B0;\n\
+                         public static class B0 {{ {decl} {inside} }}\npublic class U {{ {call} }}"
+                    ),
+                };
+                let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs)]);
+                // The member pass may still type the inherited private field
+                // (Lib.cs:Item.Ping); only the type path is asserted here.
+                assert!(
+                    targets(&edges, "U.M").contains(&"Lib.cs:Inner.Ping"),
+                    "{kind} at {level}: {edges:?}"
+                );
+                let found: Vec<_> = edges
+                    .iter()
+                    .filter(|(from, to)| from.ends_with(".Inside") && to == "Lib.cs:Inner.Ping")
+                    .collect();
+                assert!(found.is_empty(), "{kind} at {level}: {edges:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_protected_member_hides_for_a_derived_caller_only() {
+        // `protected` and `private protected` reach a type deriving from
+        // the declaring type, and a type nested in one; `protected internal`
+        // reaches every caller.
+        for access in ["protected", "private protected", "protected internal"] {
+            let use_cs = format!(
+                "using Lib;\nusing static B;\n\
+                 public class B {{ {access} static Lib.Holder Foo; }}\n\
+                 public class D : B {{ void M() {{ Foo.Inner.Ping(); }} \
+                 class N {{ void M() {{ Foo.Inner.Ping(); }} }} }}\n\
+                 public class V {{ void M() {{ Foo.Inner.Ping(); }} }}"
+            );
+            let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs)]);
+            for from in ["D.M", "N.M"] {
+                assert!(
+                    !targets(&edges, from).contains(&"Lib.cs:Inner.Ping"),
+                    "{access} from {from}: {edges:?}"
+                );
+            }
+            let unrelated = targets(&edges, "V.M");
+            if access == "protected internal" {
+                assert!(unrelated.is_empty(), "{access}: {edges:?}");
+            } else {
+                assert_eq!(unrelated, ["Lib.cs:Inner.Ping"], "{access}: {edges:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_private_member_of_an_enclosing_type_hides() {
+        // The caller is inside the enclosing type, at any depth.
+        let use_cs = "using Lib;\n\
+            public class O { private Lib.Holder Foo; \
+            public class U { void M() { Foo.Inner.Ping(); } \
+            public class W { void M() { Foo.Inner.Ping(); } } } }";
+        let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs.to_owned())]);
+        for from in ["U.M", "W.M"] {
+            assert!(
+                !targets(&edges, from).contains(&"Lib.cs:Inner.Ping"),
+                "{from}: {edges:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn default_accessibility_of_nested_and_top_level_types() {
+        // Without a modifier a nested type of a class or a struct is
+        // private, one of an interface public, and a top-level type internal,
+        // which every caller of the one assembly reaches. A private type's
+        // public nested type is no more accessible than it is.
+        let use_cs = |stat: &str| {
+            format!(
+                "using Lib;\nusing static {stat};\n\
+                 public static class C {{ class Foo {{ public class Inner {{ public static void Ping() {{}} }} }} }}\n\
+                 public struct T {{ class Foo {{ public class Inner {{ public static void Ping() {{}} }} }} }}\n\
+                 public interface I {{ class Foo {{ public class Inner {{ public static void Ping() {{}} }} }} }}\n\
+                 public static class P {{ class Hidden {{ public class Foo {{ public class Inner {{ \
+                 public static void Ping() {{}} }} }} }} }}\n\
+                 public class U {{ void M() {{ Foo.Inner.Ping(); }} }}"
+            )
+        };
+        for stat in ["C", "T", "P.Hidden"] {
+            let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs(stat))]);
+            assert_eq!(
+                targets(&edges, "U.M"),
+                ["Lib.cs:Inner.Ping"],
+                "{stat}: {edges:?}"
+            );
+        }
+        // The interface's public Foo and Lib.Foo are both imported.
+        let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs("I"))]);
+        assert!(targets(&edges, "U.M").is_empty(), "{edges:?}");
+        // A top-level type without a modifier binds from another file.
+        let edges = edges_of(&[
+            (
+                "Top.cs",
+                "namespace App { class Top { public class Inner { public static void Ping() {} } } }"
+                    .to_owned(),
+            ),
+            (
+                "Use.cs",
+                "using App;\nclass U { void M() { Top.Inner.Ping(); } }".to_owned(),
+            ),
+        ]);
+        assert_eq!(targets(&edges, "U.M"), ["Top.cs:Inner.Ping"], "{edges:?}");
     }
 }
