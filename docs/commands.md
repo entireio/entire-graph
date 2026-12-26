@@ -29,7 +29,7 @@ was built with the same policy.
 | Code | Meaning |
 | --- | --- |
 | 0 | The command succeeded. This includes `cycles` finding no cycles. |
-| 1 | Error: bad arguments, no repository, no commits, a failed build. |
+| 1 | Error: bad arguments (an unknown `--relation` type among them), no repository, no commits, a failed build. |
 | 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. |
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
 | 4 | Incomplete: `index --strict` or `health --strict` found a file that failed to analyze, or health other than `ok`. The partial graph is still cached and reported. |
@@ -77,7 +77,7 @@ above a Markdown heading of the same name.
 | `setup` | Writes `.entire/agent-guide.md` and managed blocks in `AGENTS.md`/`CLAUDE.md`. Registers a Claude Code `SubagentStart` hook by default and offers an optional status line. See [agent activation](agents.md). |
 | `agent-guide` | Prints the operating guide `setup` installs, for inspection or piping elsewhere. |
 | `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). `--strict` exits 4 on any structural failure, after caching the partial graph. |
-| `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON. Feature-detect with this before relying on a relation family. |
+| `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON, plus `identity_revisions`: the core identity revision and each language's own, from which `identity_revision` is derived. Feature-detect with this before relying on a relation family. |
 
 ## Inspect
 
@@ -148,6 +148,18 @@ is rejected before indexing or writing output. Zero remains unbounded. JSON
 requests also fail when their complete structural envelope cannot fit.
 
 The default `neighbors --relation CALLS` includes both `CALLS` and `CONSTRUCTS`.
+Every command that takes `--relation` (`neighbors`, `path`, `edges`,
+`relation-diff`, `snapshot-query`, and `snapshot` and `symbols`, which share the
+`edges` flags) reads it as one or more relation types, comma-separated or
+repeated, in any case, and keeps the union. An unknown type is an error that
+lists the valid ones (`capabilities --json` lists them as
+`supported_relation_types`); it is never answered as an empty result. So is a
+value that names no type, such as `--relation ""`. `snapshot-query` also
+accepts any type the loaded snapshot carries, since a newer-minor snapshot can
+hold types this build does not emit. The `neighbors` JSON `relation` field
+reports the list it followed, upper-case and comma-joined, for example
+`"relation":"CALLS,IMPORTS"`; with a list, agent and text output tag each edge
+outside `CALLS` with its type.
 The caller and callee lists in `impact` also include `ASYNC_CALLS`.
 `impact` on a constant lists the code that reads it (`READS_FIELD`) under
 `Readers`; JSON carries a `readers` section only when there is one. `risk`

@@ -6,7 +6,7 @@ mod platform;
 mod shared;
 mod vendor;
 
-use crate::model::{Diagnostic, File, Inventory};
+use crate::model::{digest_hex, Diagnostic, File, Inventory};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
@@ -176,7 +176,7 @@ fn read_blob(r: &mut impl BufRead, oid: &str) -> io::Result<Contents> {
             r.consume(n);
             left -= n;
         }
-        Some(format!("{:x}", h.finalize()))
+        Some(digest_hex(&h.finalize()))
     } else {
         None
     };
@@ -672,7 +672,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
             Ok(None) => {}
             Ok(Some(text)) => {
                 // The file record names the bytes on disk, not their decoding.
-                digest.get_or_insert_with(|| format!("{:x}", Sha256::digest(&data)));
+                digest.get_or_insert_with(|| digest_hex(&Sha256::digest(&data)));
                 data = text;
             }
             Err(problem) if problem.marked => {
@@ -714,7 +714,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         record_type: "file",
         id: format!("{}:file:{}", inv.key, path),
         path: path.into(),
-        blob: digest.unwrap_or_else(|| format!("{:x}", Sha256::digest(&data))),
+        blob: digest.unwrap_or_else(|| digest_hex(&Sha256::digest(&data))),
         language: language.into(),
         bytes: size,
         content: data,
@@ -1175,7 +1175,7 @@ mod tests {
             assert_eq!(names(&inv), names(&twin));
             // The file record still describes the bytes on disk.
             assert_eq!(inv.files[0].bytes, data.len());
-            assert_eq!(inv.files[0].blob, format!("{:x}", Sha256::digest(&data)));
+            assert_eq!(inv.files[0].blob, digest_hex(&Sha256::digest(&data)));
         }
         // Unmarked text in another encoding (a byte Windows-1252 leaves
         // unassigned; Shift-JIS punctuation 、。 is 81 41 81 42) is parsed as

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
@@ -105,8 +106,8 @@ var (
 // own incoming and outgoing edges, so it needs no second hop.
 // repo is the repository the verb loads.
 func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
-	types := []string{flags.Relation}
-	if flags.Relation == "CALLS" {
+	types := flags.relations()
+	if slices.Contains(types, "CALLS") && !slices.Contains(types, "CONSTRUCTS") {
 		types = append(types, "CONSTRUCTS")
 	}
 	file, kind := focusSelectors(repo, flags.File, flags.Kind)
