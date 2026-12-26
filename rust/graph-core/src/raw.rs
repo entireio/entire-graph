@@ -117,7 +117,7 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         } else {
             language
         };
-        let file = File {
+        let mut file = File {
             path,
             language,
             content,
@@ -136,7 +136,9 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 failures: undecodable.take().into_iter().collect(),
                 ..Default::default()
             },
-            "C" | "C++" => crate::syntax::c_family::parse(&file),
+            // The host sends a sniffed header language; the grammar can still
+            // find Objective-C in a header it sent as C.
+            "C" | "C++" => crate::syntax::c_family::parse_refined(&mut file),
             _ => crate::parse_keeping(&file, Some(&mut tree)),
         };
         if !unclassified {
