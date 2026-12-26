@@ -288,7 +288,13 @@ impl Scopes {
     /// The type a path written in `scope` names.
     fn type_at(&self, scope: usize, segments: &[String]) -> Option<TypeRef> {
         self.steps.set(0);
-        match self.resolve(scope, segments, 0, true) {
+        let found = self.resolve(scope, segments, 0, true);
+        // Past the budget, a lookup that gave up may have let an outer
+        // namesake through: no type.
+        if self.steps.get() > MAX_STEPS {
+            return None;
+        }
+        match found {
             Found::Type(ty) => Some(ty),
             _ => None,
         }
@@ -311,7 +317,7 @@ impl Scopes {
             "super" => self.parent(self.scopes[scope].module),
             // `Self::Item` is an associated item, never a module.
             "Self" => Found::Unknown,
-            name => self.lookup(scope, name, rest.is_empty(), depth, globs),
+            name => self.lookup(scope, name, depth, globs),
         };
         for (i, segment) in rest.iter().enumerate() {
             let last = i + 1 == rest.len();
@@ -334,12 +340,9 @@ impl Scopes {
 
     /// `name` as the first segment of a path in `scope`: declared in the
     /// scope or an enclosing one up to its module, imported there, or
-    /// brought in by a glob import from a module of this file. Otherwise a
-    /// capitalised last segment names a type of another file only through
-    /// the one glob import in scope that leads to a module of this crate;
-    /// anything else (another crate, the prelude, a macro's output) names
-    /// nothing the tree can tell.
-    fn lookup(&self, scope: usize, name: &str, last: bool, depth: u8, globs: bool) -> Found {
+    /// brought in by a glob import. Anything else (another crate, the
+    /// prelude, a macro's output) names nothing the tree can tell.
+    fn lookup(&self, scope: usize, name: &str, depth: u8, globs: bool) -> Found {
         let mut chain = vec![scope];
         let mut s = scope;
         while self.scopes[s].module != s {
@@ -356,33 +359,11 @@ impl Scopes {
                 return found;
             }
         }
-        if !last || !globs || !crate::unicode::capitalised(name) {
-            return Found::Unknown;
-        }
-        let mut modules = Vec::new();
-        for &s in &chain {
-            for glob in &self.scopes[s].globs {
-                match self.resolve(s, glob, depth + 1, false) {
-                    Found::Outside(path) => modules.push(path),
-                    // Searched by `member`.
-                    Found::Module(_) => {}
-                    // Another crate's glob may supply the name.
-                    _ => return Found::Unknown,
-                }
-            }
-        }
-        match (&self.module, modules.as_slice()) {
-            (Some((krate, _)), [path]) => Found::Type(TypeRef::Elsewhere {
-                name: name.to_owned(),
-                module: (krate.clone(), path.clone()),
-                exact: true,
-            }),
-            _ => Found::Unknown,
-        }
+        Found::Unknown
     }
 
     /// `name` declared or imported directly in `scope`, or brought in by one
-    /// of its glob imports from a module of this file.
+    /// of its glob imports.
     fn member(&self, scope: usize, name: &str, depth: u8, globs: bool) -> Option<Found> {
         let s = &self.scopes[scope];
         if let Some(item) = s.items.get(name) {
@@ -413,17 +394,35 @@ impl Scopes {
         if !globs {
             return None;
         }
-        let mut found =
-            s.globs
-                .iter()
-                .filter_map(|glob| match self.resolve(scope, glob, depth + 1, false) {
-                    Found::Module(m) if m != scope => self.member(m, name, depth + 1, false),
-                    _ => None,
-                });
-        match (found.next(), found.next()) {
-            (Some(one), None) => Some(one),
-            (Some(_), Some(_)) => Some(Found::Unknown),
-            _ => None,
+        // A glob import shadows the names of enclosing scopes, so one this
+        // scope cannot follow leaves the name unknown here.
+        let mut found = Vec::new();
+        let mut outside = Vec::new();
+        let mut unknown = false;
+        for glob in &s.globs {
+            match self.resolve(scope, glob, depth + 1, false) {
+                Found::Module(m) if m == scope => {}
+                Found::Module(m) => found.extend(self.member(m, name, depth + 1, false)),
+                Found::Outside(path) => outside.push(path),
+                // Another crate's module, an enum's variants, or a glob
+                // past the bounds.
+                _ => unknown = true,
+            }
+        }
+        match (found.len(), outside.as_slice(), unknown) {
+            (0, [], false) => None,
+            (1, [], false) => found.pop(),
+            // The one glob into another file of the crate: only a type
+            // declared at that module will do.
+            (0, [path], false) => Some(match &self.module {
+                Some((krate, _)) => Found::Type(TypeRef::Elsewhere {
+                    name: name.to_owned(),
+                    module: (krate.clone(), path.clone()),
+                    exact: true,
+                }),
+                None => Found::Unknown,
+            }),
+            _ => Some(Found::Unknown),
         }
     }
 

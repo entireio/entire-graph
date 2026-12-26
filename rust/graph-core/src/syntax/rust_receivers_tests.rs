@@ -217,10 +217,18 @@ fn f() { Vec3::new().len(); Vec::new().push(1); Box::new(1).leak(); }
 fn g() -> glam::Vec3 { todo!() }
 mod one { use crate::shapes::*; fn f() { Circle {}.area(); } }
 mod two { use crate::shapes::*; use glam::*; fn f() { Circle {}.area(); } }
-mod three { use crate::shapes::*; use crate::forms::*; fn f() { Circle {}.area(); } }";
+mod three { use crate::shapes::*; use crate::forms::*; fn f() { Circle {}.area(); } }
+struct Circle;
+fn four() { use crate::shapes::*; Circle {}.area(); }
+fn five() { use glam::*; Circle {}.area(); }";
+    // A glob in a block shadows the module's own `Circle`; one that cannot
+    // be followed leaves it unknown.
     assert_eq!(
         read(src),
-        [row("area", "Circle in src/::shapes only", "{}")]
+        [
+            row("area", "Circle in src/::shapes only", "{}"),
+            row("area", "Circle in src/::shapes only", "{}"),
+        ]
     );
     let found = parse("src/lib.rs", src);
     assert!(found.returns.iter().all(|(_, r)| *r == Returns::Unknown));
@@ -382,8 +390,11 @@ fn aliases_leading_through_one_another_stay_bounded() {
         src.push_str(&format!("use self::{hops} as a{n};\n"));
     }
     src.push_str("fn f() { a0::Foo::new().bar(); Foo {}.baz(); }\n");
+    // A glob the budget cannot follow must not let the outer `Foo` through.
+    src.push_str("mod inner { pub struct Foo; }\nfn g() { use a0::inner::*; Foo {}.go(); }\n");
     let started = std::time::Instant::now();
     let found = read(&src);
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert!(found.contains(&row("baz", "Foo@1", "{}")), "{found:?}");
+    assert!(!found.iter().any(|(m, _, _)| m == "go"), "{found:?}");
 }
