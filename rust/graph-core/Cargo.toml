@@ -9,7 +9,7 @@ serde = {version = "1", features = ["derive"]}
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 regex = "1"
-quick-xml = "0.32"
+quick-xml = "0.41"
 # Package manifests are read with a TOML parser, never by scanning text.
 toml = { version = "1.2", default-features = false, features = ["std", "parse"] }
 html-escape = { version = "0.3", default-features = false }

@@ -128,8 +128,8 @@ run = ["python3 -I scripts/changelog_test.py", "python3 -I scripts/changelog.py 
 # `check` runs the Go tests CI requires and no more: the plain suite, the one
 # race test and the nojsonv2 cache step. The full race run is `test:race`.
 [tasks.check]
-description = "Run formatting, vet, the Go tests CI runs, Rust tests, and build"
-depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "build"]
+description = "Run formatting, vet, the Go tests CI runs, Rust tests and lints, and build"
+depends = ["fmt", "vet", "test", "test:race:guard", "test:nojsonv2", "test:rust", "lint:rust", "test:statusline", "test:prompt-context", "test:action", "test:changelog", "test:merge-conflict", "build"]
 
 [tasks."build:rust"]
 description = "Build the native graph companion"
@@ -138,3 +138,12 @@ run = "python3 scripts/graph-core.py build"
 [tasks."test:rust"]
 description = "Check formatting and run Rust unit tests"
 run = "python3 scripts/graph-core.py test"
+
+[tasks."lint:rust"]
+description = "Fail on unwrap or expect calls in the Rust engine that are not on its allow-list"
+run = ["python3 -B scripts/unwrap-allowlist_test.py", "python3 -B scripts/unwrap-allowlist.py check"]
+
+# Needs PyYAML, so CI runs it (security workflow) rather than `check`.
+[tasks."lint:actions"]
+description = "Check that every GitHub Action is pinned to a commit SHA (needs PyYAML)"
+run = ["python3 -B scripts/check-action-pins-test.py", "python3 -B scripts/check-action-pins.py .github/workflows/*.yml .github/actions/*/action.yml action.yml"]
