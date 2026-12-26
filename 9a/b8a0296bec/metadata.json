@@ -3,15 +3,24 @@
   "checkpoint_id": "9ab8a0296bec",
   "strategy": "manual-commit",
   "branch": "graph/3584-objective-cpp",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "changelog.d/added/3584-objective-cpp.md",
     "docs/language-support.md",
     "docs/snapshot-format.md",
     "internal/corpus/corpus_test.go",
+    "internal/corpus/testdata/cases/objc-control.fixture",
+    "internal/corpus/testdata/cases/objc-control.golden",
+    "internal/corpus/testdata/cases/objcpp-mixed.fixture",
+    "internal/corpus/testdata/cases/objcpp-mixed.golden",
+    "internal/corpus/testdata/cases/objcpp-parity.fixture",
+    "internal/corpus/testdata/cases/objcpp-parity.golden",
+    "internal/corpus/testdata/cases/objcpp-partial.fixture",
+    "internal/corpus/testdata/cases/objcpp-partial.golden",
     "internal/sem/identity_revision_test.go",
     "internal/sem/language_matrix_test.go",
     "internal/sem/provider.go",
+    "internal/sem/testdata/langmatrix/objcpp/Scale.mm",
     "rust/graph-core/src/edges.rs",
     "rust/graph-core/src/edges/full_calls/objc.rs",
     "rust/graph-core/src/edges/full_calls/objc/objcpp.rs",
@@ -22,7 +31,8 @@
     "rust/graph-core/src/syntax/c_family.rs",
     "rust/graph-core/src/syntax/c_family/objcpp.rs",
     "rust/graph-core/src/syntax/c_family/objcpp/native.rs",
-    "rust/graph-core/src/syntax/c_family/objcpp/tests.rs"
+    "rust/graph-core/src/syntax/c_family/objcpp/tests.rs",
+    "tools/mergebasecompare/intended-removals.txt"
   ],
   "sessions": [
     {
@@ -31,6 +41,13 @@
       "compact_transcript": "/9a/b8a0296bec/0/transcript.jsonl",
       "content_hash": "/9a/b8a0296bec/0/content_hash.txt",
       "prompt": "/9a/b8a0296bec/0/prompt.txt"
+    },
+    {
+      "metadata": "/9a/b8a0296bec/1/metadata.json",
+      "transcript": "/9a/b8a0296bec/1/full.jsonl",
+      "compact_transcript": "/9a/b8a0296bec/1/transcript.jsonl",
+      "content_hash": "/9a/b8a0296bec/1/content_hash.txt",
+      "prompt": "/9a/b8a0296bec/1/prompt.txt"
     }
   ],
   "token_usage": {
@@ -41,14 +58,14 @@
     "api_call_count": 3
   },
   "redaction": {
-    "replacements": 55,
+    "replacements": 71,
     "layers": {
-      "betterleaks": 146,
+      "betterleaks": 194,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 3,
-      "credentialed_uri": 36,
-      "entropy": 14,
+      "credential_value": 4,
+      "credentialed_uri": 48,
+      "entropy": 17,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
