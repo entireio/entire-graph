@@ -180,7 +180,7 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			for _, arg := range cmd.Args {
 				// The outer shell expands a variable outside single quotes
 				// before the nested script is read.
-				if strings.Contains(arg, "$") && !(strings.HasPrefix(arg, "'") && strings.HasSuffix(arg, "'")) {
+				if strings.Contains(arg, "$") && !(len(arg) > 1 && arg[0] == '\'' && strings.IndexByte(arg[1:], '\'') == len(arg)-2) {
 					nested = "set -e; " + nested
 					break
 				}

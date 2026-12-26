@@ -343,7 +343,8 @@ func plainWord(n *sitter.Node, src []byte) bool {
 		for i := 0; i < int(n.NamedChildCount()); i++ {
 			if child := n.NamedChild(i); child.Type() != "file_descriptor" {
 				destinations++
-				if child.Type() != "raw_string" && child.Type() != "string" && strings.ContainsAny(child.Content(src), "*?[{") {
+				// zsh also expands a leading = to a command path.
+				if target := child.Content(src); child.Type() != "raw_string" && child.Type() != "string" && (strings.ContainsAny(target, "*?[{") || strings.HasPrefix(target, "=")) {
 					return false
 				}
 			}
