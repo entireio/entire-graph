@@ -1,6 +1,7 @@
 package main
 
 import (
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,10 +15,12 @@ import (
 
 // TestCIInputs runs ci-inputs.sh, which the workflow uses to read the
 // corpus and the intended-removals lists from the merge base and the head,
-// on a repository whose head deleted a fixture and has no
-// tools/mergebasecompare at all: the head's corpus holds only the corpus,
-// the merge base's copy of the deleted fixture is still replayed, a missing
-// list reads as empty and a commit that cannot be read fails.
+// on a repository whose merge base holds the single list of a commit from
+// before the directory of lists, whose next commit holds that directory, and
+// whose head deleted a fixture and has no tools/mergebasecompare at all: the
+// head's corpus holds only the corpus, the merge base's copy of the deleted
+// fixture is still replayed, each list is copied under its own name, a
+// missing list reads as none and a commit that cannot be read fails.
 func TestCIInputs(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the workflow runs the script on Linux")
@@ -74,6 +77,13 @@ func TestCIInputs(t *testing.T) {
 	write("tools/mergebasecompare/intended-removals.txt", []byte(list))
 	write("README.md", []byte("outside the corpus\n"))
 	base := commit()
+	must("git", "rm", "--quiet", "tools/mergebasecompare/intended-removals.txt")
+	fragments := map[string]string{"1-a.txt": list, "2-b.txt": "corpus/case-0001 full symbol a # gone too\n"}
+	for name, data := range fragments {
+		write("tools/mergebasecompare/intended-removals/"+name, []byte(data))
+	}
+	write("tools/mergebasecompare/intended-removals/notes.md", []byte("not a list\n"))
+	split := commit()
 	must("git", "rm", "--quiet", "-r", "tools", "internal/corpus/testdata/corpus/case-0002.fixture")
 	fixture("case-0003", "def c():\n    pass\n")
 	head := commit()
@@ -102,21 +112,32 @@ func TestCIInputs(t *testing.T) {
 		t.Errorf("replayed fixtures %v, want %v", names, want)
 	}
 
-	read := func(rev string) string {
+	read := func(rev string) map[string]string {
 		t.Helper()
-		out := filepath.Join(t.TempDir(), "intended.txt")
+		out := filepath.Join(t.TempDir(), "intended")
 		must("bash", script, "intended", rev, out)
-		data, err := os.ReadFile(out)
+		entries, err := os.ReadDir(out)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return string(data)
+		got := map[string]string{}
+		for _, e := range entries {
+			data, err := os.ReadFile(filepath.Join(out, e.Name()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got[e.Name()] = string(data)
+		}
+		return got
 	}
-	if got := read(base); got != list {
-		t.Errorf("merge base's list %q, want %q", got, list)
+	if got, want := read(base), map[string]string{"intended-removals.txt": list}; !maps.Equal(got, want) {
+		t.Errorf("merge base's lists %q, want %q", got, want)
 	}
-	if got := read(head); got != "" {
-		t.Errorf("a head without the list read %q, want it empty", got)
+	if got := read(split); !maps.Equal(got, fragments) {
+		t.Errorf("the directory's lists read %q, want %q", got, fragments)
+	}
+	if got := read(head); len(got) != 0 {
+		t.Errorf("a head without lists read %q, want none", got)
 	}
 	if out, err := run("bash", script, "intended", strings.Repeat("0", 40), filepath.Join(t.TempDir(), "x")); err == nil {
 		t.Errorf("an unreadable commit read as a list, want a failure; output %q", out)

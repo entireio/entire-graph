@@ -1,10 +1,140 @@
 package sem
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+// Count at the provider boundary. Merely checking which records survive
+// would miss a prefix probe for every discarded file, twice on index.
+func TestEmptyUnknownFilesNeedNoReads(t *testing.T) {
+	repo := t.TempDir()
+	initRepo(t, repo)
+	const unknown = 64
+	for i := range unknown {
+		name := fmt.Sprintf("data/%02d.unmapped", i)
+		if runtime.GOOS != "windows" {
+			switch i {
+			case 0:
+				name = "data/line\nbreak.unmapped"
+			case 1:
+				name += "\r"
+			}
+		}
+		writeFile(t, repo, name, "")
+	}
+	writeFile(t, repo, "empty", "")
+	writeFile(t, repo, "unsupported.for", "")
+	writeFile(t, repo, "empty.py", "")
+	writeFile(t, repo, "main.py", "def run():\n    return 1\n")
+	// An unfamiliar suffix and mode 0644 do not rule out a script.
+	const script = "#!/usr/bin/env python3\ndef tool():\n    return 2\n"
+	writeFile(t, repo, "tool.unmapped", script)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-m", "empty and routed files")
+	// The two views must each trust their own listing.
+	writeFile(t, repo, "tool.unmapped", "")
+	writeFile(t, repo, "empty", script)
+
+	for _, tc := range []struct {
+		name, scriptPath string
+		worktree         bool
+	}{
+		{"committed", "tool.unmapped", false},
+		{"worktree", "empty", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc, err := prepareSource(t.Context(), repo, ProviderSnapshotOptions{Worktree: tc.worktree})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sc.close()
+			if len(sc.paths) != unknown+5 {
+				t.Fatalf("listing lost paths: %v", sc.paths)
+			}
+			read, prefix := sc.read, sc.readPrefix
+			var reads, probes int
+			sc.read = func(path string) (string, bool) {
+				reads++
+				return read(path)
+			}
+			sc.readPrefix = func(path string, limit int) (string, bool) {
+				probes++
+				return prefix(path, limit)
+			}
+			for i, path := range sc.paths {
+				reads, probes = 0, 0
+				got := readProviderFile(t.Context(), sc, profileSpec{}, 1024, i, path, true)
+				switch path {
+				case "empty.py", "main.py", tc.scriptPath:
+					if got.file == nil || got.language != "Python" || reads != 1 || len(got.failures) != 0 {
+						t.Fatalf("%s: file=%v reads=%d failures=%v", path, got.file, reads, got.failures)
+					}
+					if path == tc.scriptPath && (probes != 1 || !shebangRouted(sc, path)) {
+						t.Fatal("script must be recognised by both snapshot and skip report")
+					}
+				default:
+					if got.file != nil || shebangRouted(sc, path) || reads != 0 || probes != 0 {
+						t.Fatalf("%s: file=%v reads=%d prefix probes=%d", path, got.file, reads, probes)
+					}
+					if path == "unsupported.for" {
+						if len(got.failures) != 1 || got.failures[0].Code != "E_UNSUPPORTED_LANGUAGE" {
+							t.Fatalf("unsupported file lost its diagnostic: %v", got.failures)
+						}
+					} else if len(got.failures) != 0 {
+						t.Fatalf("unexpected failure for %s: %v", path, got.failures)
+					}
+				}
+			}
+			// The rollback engine performs an extra pass when a commands
+			// table registers a handler. It must still count the handler.
+			var emptyReads int
+			sc.read = func(path string) (string, bool) {
+				if sc.emptyFiles[path] {
+					emptyReads++
+				}
+				return read(path)
+			}
+			counts, err := registrationCandidateCounts(t.Context(), sc, resolveProfile(ProfileFull), 1024, 1, map[string][]string{"run": {"start"}})
+			if err != nil || counts["run"] != 1 || emptyReads != 0 {
+				t.Fatalf("handler counts=%v empty reads=%d err=%v", counts, emptyReads, err)
+			}
+		})
+	}
+	report, err := CommittedSkipReport(t.Context(), repo, "", ProviderSnapshotOptions{}, nil)
+	if err != nil || report.Total != unknown+1 || report.ByReason[SkipUnrecognizedExtension] != unknown+1 {
+		t.Fatalf("skip report=%+v err=%v", report, err)
+	}
+}
+
+func TestFilesystemWalkReportsEmptyFilesBeforeReading(t *testing.T) {
+	// A plain directory uses the same preflight as a Git worktree whose
+	// mount points require the filesystem walk. A check inside the prefix
+	// reader would be too late for the mount-aware reader.
+	repo := t.TempDir()
+	writeFile(t, repo, "dir/empty.unmapped", "")
+	writeFile(t, repo, "dir/tool.unmapped", "#!/bin/sh\nexit 0\n")
+	sc, err := prepareSource(t.Context(), repo, ProviderSnapshotOptions{Worktree: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sc.close()
+	if len(sc.paths) != 2 || !sc.emptyFiles["dir/empty.unmapped"] || sc.emptyFiles["dir/tool.unmapped"] {
+		t.Fatalf("paths=%v empty=%v", sc.paths, sc.emptyFiles)
+	}
+	var probes []string
+	prefix := sc.readPrefix
+	sc.readPrefix = func(path string, limit int) (string, bool) {
+		probes = append(probes, path)
+		return prefix(path, limit)
+	}
+	if shebangRouted(sc, "dir/empty.unmapped") || !shebangRouted(sc, "dir/tool.unmapped") ||
+		len(probes) != 1 || probes[0] != "dir/tool.unmapped" {
+		t.Fatalf("unexpected script routing or probes: %v", probes)
+	}
+}
 
 func TestLanguageForShebang(t *testing.T) {
 	cases := []struct {

@@ -1,0 +1,2 @@
+Clojure resolves a qualified helper through its namespace alias
++ Clojure:src/app/core.clj:function:run -> Clojure:src/app/b.clj:function:helper

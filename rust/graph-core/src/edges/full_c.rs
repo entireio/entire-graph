@@ -757,6 +757,7 @@ pub(super) fn scoped_locals(
                         ty.split_whitespace().collect()
                     },
                     source: Source::Local,
+                    rust: None,
                 });
             }
             continue;
@@ -798,6 +799,7 @@ pub(super) fn scoped_locals(
                 range: pos..block.len(),
                 ty: ty.split_whitespace().collect(),
                 source: Source::Local,
+                rust: None,
             });
             continue;
         }

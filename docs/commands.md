@@ -10,7 +10,11 @@ the commands by task and records the defaults that matter most. Every command
 in `internal/cli` fails when the two differ. Warning and failure codes are
 listed in [diagnostic codes](diagnostics.md).
 
-Pass `--repo .` (or a path) when running outside an Entire session.
+Pass `--repo .` (or a path) when running outside an Entire session. Range
+commands (`diff`, `analyze`, `commit`, `checkpoint`, `relation-diff`, and `risk`)
+require `--repo` to name the checkout root: subdirectories are rejected with
+exit 1 before any snapshot is built. Run from inside a subdirectory with no
+`--repo` to analyze the whole checkout with root-relative paths.
 
 Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
@@ -85,7 +89,7 @@ above a Markdown heading of the same name.
 
 | Command | What it does |
 | --- | --- |
-| `setup` | Writes `.entire/agent-guide.md` and managed blocks in `AGENTS.md`/`CLAUDE.md`. Registers a Claude Code `SubagentStart` hook by default and offers an optional status line. See [agent activation](agents.md). |
+| `setup` | Standard setup writes the shared guide and managed blocks in `AGENTS.md` and `CLAUDE.md`, registers a Claude Code `SubagentStart` hook by default and offers an optional status line. `setup detect` checks for Codex on `PATH`. [`setup install codex` and `setup uninstall codex`](agents.md#codex) manage only `AGENTS.md` and `.entire/agent-guide.md`. Preview either action with `--dry-run`. |
 | `agent-guide` | Prints the operating guide `setup` installs, for inspection or piping elsewhere. |
 | `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). `--strict` exits 4 on any structural failure, after caching the partial graph. |
 | `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON, plus `identity_revisions`: the core identity revision and each language's own, from which `identity_revision` is derived. Feature-detect with this before relying on a relation family. |
@@ -102,6 +106,30 @@ default**; `--head` switches to the committed tree.
 | `explain` | Resolves symbols named by a failing build or test into definitions and context. |
 | `neighbors` | Direct relations of one symbol (`--relation`, `--direction`, `--depth 1\|2`). Ambiguous names return a definition list; disambiguate with `--file`. |
 | `impact` | By default, two hops of callers plus callees, types, readers of a constant, data flows, co-change and siblings, and the files that import the symbol when any do. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
+
+Use `--in <dir>` with `query` or `neighbors` to search one directory and its
+descendants. The directory is relative to `--repo`. Paths in the answer
+remain relative to that same root. For example, `--in api` includes
+`api/worker/nest.py` and excludes `api-old/legacy.py`.
+
+```sh
+entire graph query --repo . --in internal/cli --top-k 3 "parse arguments"
+entire graph neighbors --repo . --in internal/cli --symbol parseNeighborFlags --direction in
+```
+
+`query` limits the search corpus before selecting files and ranking results.
+`neighbors` limits both the matching definitions and the endpoints of
+recorded relations before disambiguation, limits and two-hop paths. Keep
+`--file` relative to the repository root. Omit `--in` to follow relations
+across the directory boundary. The JSON response keeps repository-wide
+diagnostics. `completeness_scope` still classifies them by the language of
+the matching definitions.
+
+Both commands check the selected view after ignore rules. A directory
+with no indexed files, including a missing directory or a file passed as
+a directory, gives an error (exit 1). A valid directory with no matching
+result or definition gives the usual miss (exit 2). Use `--in .` for the
+whole repository. Absolute paths and paths that escape the root are invalid.
 
 `neighbors` and `impact` accept `--symbol` more than once. Each name is
 answered as its own lookup, in order: JSON as one object per line, text under
@@ -318,8 +346,8 @@ same profile, cache directory, and ignore/include policy. See the
 | `commit <ref>` | Entity-level change list for a commit vs its first parent, with heuristic dependent counts. |
 | `diff --base A --head B` | The same between two refs. `analyze` is an alias of `diff`. By default it compares the two tips, so work that reached `A` after `B` branched off is listed as `B`'s change, often as removals. `diff A...B` or `--merge-base` compares `B` with the merge base of `A` and `B`, like `git diff A...B`, and notes it as `W_MERGE_BASE_COMPARISON`; `A..B` is the tip-to-tip form. When `B` was merged into `A` that range is empty, so `B` is compared with its merge base with the first parent of the merge that brought it in, which lists all of `B`'s own commits and none of `A`'s even when `B`'s tip merged `A`, and `W_MERGED_BRANCH_FALLBACK` says so. A `B` on `A`'s first-parent history (no commits of its own, or fast-forwarded into `A`) leaves no record of its range, so nothing is compared and the note says why. In a shallow clone whose history stops before the merge base, the error says so and suggests fetching more history. Changed files the diff does not analyze (lockfiles and other files outside the graph index, inventory-only languages, files with no parser) are listed under "Changed, not analysed" and carried in JSON as `W_CHANGED_NOT_ANALYZED` or the warning that skipped them; past 200 files one record counts the rest. Comments and the whitespace between tokens never count as a change, except comments that tools read (a shebang; a comment that opens with a symbol, or whose first word joins two parts with a colon or is a known tool key or pragma, such as `//go:build`, `// +build`, `//  @ts-check`, `{$IFDEF}`, `# type: ignore` or `// synopsys translate_off`; Rust inner doc comments; SQL executable comments and optimizer hints such as `/*!80000 ... */`, `/*+ ... */` and `--+`; linter, formatter and coverage suppressions such as `noqa`, `nolint`, `eslint-disable`, `prettier-ignore` and `istanbul ignore`; and Go's cgo preamble; prose labels such as `SAFETY:` or `Note:` are ordinary comments). Which edits count as real follows the fail-safe rule in [What diff counts as a change](#what-diff-counts-as-a-change). An edit inside a method reports the method, not its class. Renaming or reordering members also changes the class, since a member's kind and name mark its place in the class's key. In languages parsed with a bundled grammar, a changed attribute, decorator, annotation or doc comment is reported as `decoration_changed`. A file with a generated-code marker (`Code generated ... DO NOT EDIT.`, `@generated`, `<auto-generated>`) gets an info warning `W_GENERATED_FILE` in JSON and a `generated` label beside its path in text, and its `risk` entries are labelled `generated`. |
 | `checkpoint <id>` | Analyzes the commit behind an Entire-Checkpoint trailer. |
-| `relation-diff` | Relation-level change list: relations added, removed, or changed (same type and ends, different confidence or resolution), keyed by type and the stable IDs of both ends. `--base` defaults to `HEAD` and `--head` to the working tree; any other commit is built from its tree without a cache. `DEFINES`, `CONTAINS` and `FILE_CHANGES_WITH` are compared only when `--relation` names them. `--file` keeps relations with an end in the file. |
-| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B`, a `A..B` range, a merge-base `A...B` range (or `--merge-base`, as for `diff`) or `--checkpoint <id>` to select the change. Changed files the diff does not analyze are listed under `CHANGED, NOT ANALYSED`. Tests that call a changed entity are listed separately and do not raise its level. A change with nothing to judge, such as an empty range or one only in inventory-only languages, reports `NOT ASSESSED` with the reason instead of a level. Files the graph could not fully read are listed once per report under `PARTIAL FAILURES` (JSON `partial_failures`, at most ten, with `partial_failures_omitted` counting the rest). An entity carries an "evidence may be incomplete" limitation only when such a file shares its language family or a relation links it to the entity's file; otherwise the failures are marked repository-wide (`partial_failure_scope`). `--fail-on low|medium|high` and `--max-dependents N` turn the report into a gate: after writing it, the command exits 5 when the overall level is at or above `--fail-on`, or when an analyzed entity has more than `N` graph dependents: its production direct callers plus the distinct production symbols that use it as a type (`incoming_type_consumers`; types the entity itself uses do not count), not the diff's short-name dependent count. A `NOT ASSESSED` change never meets `--fail-on`, an entity the graph did not resolve (JSON `graph_resolved: false`) has no count for `--max-dependents`, and entities beyond `--max-entities` are not judged; each case is a note in the gate (JSON `gate`, with `failed`, `reasons` and `notes`). `--format markdown` writes the report as a pull-request comment or job summary, escaping repository text and staying under 60,000 bytes. The [GitHub Action](risk-gate-action.md) runs this on pull requests and keeps one comment up to date. |
+| `relation-diff` | Relation-level change list: relations added, removed, or changed (same type and ends, different confidence or resolution), keyed by type and the stable IDs of both ends. `--base` defaults to `HEAD` and `--head` to the working tree; any other commit is built from its tree without a cache. `DEFINES`, `CONTAINS` and `FILE_CHANGES_WITH` are compared only when `--relation` names them. `--file` keeps relations with an end in the file. `--repo` must name the checkout root; subdirectories are rejected with exit 1 before building a snapshot. |
+| `risk` | Combines semantic diff and impact to classify risk and recommend tests. Defaults to `HEAD~1` through `HEAD` and up to five entities. Use `--base A --head B`, a `A..B` range, a merge-base `A...B` range (or `--merge-base`, as for `diff`) or `--checkpoint <id>` to select the change. `--repo` must name the checkout root; subdirectories are rejected with exit 1 before building a snapshot. Changed files the diff does not analyze are listed under `CHANGED, NOT ANALYSED`. Tests that call a changed entity are listed separately and do not raise its level. A change with nothing to judge, such as an empty range or one only in inventory-only languages, reports `NOT ASSESSED` with the reason instead of a level. Files the graph could not fully read are listed once per report under `PARTIAL FAILURES` (JSON `partial_failures`, at most ten, with `partial_failures_omitted` counting the rest). An entity carries an "evidence may be incomplete" limitation only when such a file shares its language family or a relation links it to the entity's file; otherwise the failures are marked repository-wide (`partial_failure_scope`). `--fail-on low|medium|high` and `--max-dependents N` turn the report into a gate: after writing it, the command exits 5 when the overall level is at or above `--fail-on`, or when an analyzed entity has more than `N` graph dependents: its production direct callers plus the distinct production symbols that use it as a type (`incoming_type_consumers`; types the entity itself uses do not count), not the diff's short-name dependent count. A `NOT ASSESSED` change never meets `--fail-on`, an entity the graph did not resolve (JSON `graph_resolved: false`) has no count for `--max-dependents`, and entities beyond `--max-entities` are not judged; each case is a note in the gate (JSON `gate`, with `failed`, `reasons` and `notes`). `--format markdown` writes the report as a pull-request comment or job summary, escaping repository text and staying under 60,000 bytes. The [GitHub Action](risk-gate-action.md) runs this on pull requests and keeps one comment up to date. |
 
 ### What diff counts as a change
 
@@ -470,7 +498,7 @@ Stream and record formats are specified in
 | `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). Fails when the Rust engine is missing, does not start, or does not complete a provider exchange of this wrapper's protocol version, and warns about a second `entire` on PATH. `--repo DIR` also fails when that repository's guide or Claude Code hook is missing, stale or unresolvable, including from a linked worktree. `--assert "<command line>"` validates flags without running the command. |
 | `cache prune` | Removes cache artifacts unwritten for `--older-than` (default `30d`), staging files left by killed runs, and older idle version directories. `--dry-run` reports without removing. |
 | `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
-| `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
+| `help` | Lists public commands. Use `help setup` or `setup --help` to see setup actions and flags. |
 
 ## Report
 

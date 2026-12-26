@@ -1,4 +1,4 @@
-stats files=7 parsed=7 symbols=35 relations=76 partial_failures=0 completeness=ok
+stats files=7 parsed=7 symbols=35 relations=78 partial_failures=0 completeness=ok
 languages C++=semantic C=semantic Dart=semantic Go=semantic Java=semantic
 file "c/util.c" C
 file "c/util.h" C
@@ -50,6 +50,8 @@ CALLS Go:go/s.go:function:Use -> Go:go/s.go:function:NewStore exact 0.92 file/sy
 CALLS Java:java/App.java:method:App.main -> Java:java/Circle.java:method:Circle.area type_inferred 0.85 module/symbol
 CONSTRUCTS C++:cpp/shape.cpp:function:main -> C++:cpp/shape.cpp:class:geo.Square import_resolved 0.86 module/symbol
 CONSTRUCTS Dart:dart/w.dart:function:run -> Dart:dart/w.dart:class:Button exact 0.92 file/symbol
+CONSTRUCTS Go:go/s.go:function:NewStore -> Go:go/s.go:type:Store exact 0.92 file/symbol
+CONSTRUCTS Go:go/s.go:function:Use -> Go:go/s.go:type:Store exact 0.92 file/symbol
 CONTAINS C++:cpp/shape.cpp:class:geo.Shape -> C++:cpp/shape.cpp:method:geo.Shape.area exact 1 file/symbol
 CONTAINS C++:cpp/shape.cpp:class:geo.Square -> C++:cpp/shape.cpp:field:geo.Square.s_ exact 1 file/symbol
 CONTAINS C++:cpp/shape.cpp:class:geo.Square -> C++:cpp/shape.cpp:method:geo.Square.Square exact 1 file/symbol
@@ -118,4 +120,4 @@ READS_FIELD Go:go/s.go:function:Use -> Go:go/s.go:field:Store.n type_inferred 0.
 RETURNS_TYPE Go:go/s.go:function:NewStore -> Go:go/s.go:type:Store exact 0.85 file/symbol
 USES_TYPE Go:go/s.go:function:NewStore -> Go:go/s.go:type:Store exact 0.85 file/symbol
 WRITES_FIELD Java:java/Circle.java:method:Circle.Circle -> Java:java/Circle.java:field:Circle.r type_inferred 0.9 file/symbol
-records sha256 1ebfe9efa6bfe032ab373c5a715c0ff08dd8e759384d35f260dd17170069badb
+records sha256 dd22d3490d3544a38d71ad9848580aea3aa3976f17c04be78b6debfe747f889d

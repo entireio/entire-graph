@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=53 relations=141 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=53 relations=142 partial_failures=0 completeness=ok
 languages Go=semantic Kotlin=semantic PHP=semantic Rust=semantic Swift=semantic
 file "a.go" Go
 file "a.kt" Kotlin
@@ -58,6 +58,7 @@ symbol Swift:a.swift:field:SwImpl.prop 7-7 "prop SwArg" qualified "SwImpl.prop" 
 symbol Swift:a.swift:method:SwImpl.name 8-8 "func name() -> String" qualified "SwImpl.name" in Swift:a.swift:class:SwImpl
 symbol Swift:a.swift:method:SwImpl.run 9-9 "func run(a: SwArg) -> SwRet" qualified "SwImpl.run" in Swift:a.swift:class:SwImpl
 symbol Swift:a.swift:method:SwArg.name 11-11 "func name() -> String" qualified "SwArg.name" in Swift:a.swift:struct:SwArg
+CONSTRUCTS Go:a.go:function:GoRun -> Go:a.go:type:GoRet exact 0.92 file/symbol
 CONSTRUCTS Kotlin:a.kt:field:KtImpl.prop -> Kotlin:a.kt:class:KtArg exact 0.92 file/symbol
 CONSTRUCTS Kotlin:a.kt:method:KtImpl.run -> Kotlin:a.kt:class:KtRet exact 0.92 file/symbol
 CONSTRUCTS PHP:a.php:method:Demo.PhImpl.run -> PHP:a.php:class:Demo.PhRet import_resolved 0.86 module/symbol
@@ -199,4 +200,4 @@ USES_TYPE Rust:a.rs:struct:RsImpl -> Rust:a.rs:struct:RsArg exact 0.85 file/symb
 USES_TYPE Swift:a.swift:class:SwImpl -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
 USES_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwRet exact 0.85 file/symbol
-records sha256 ec6d35f9ddd7c39d7b69a15e930ccf17b8c89a1f5f8706fa50bf6da9372a412c
+records sha256 0a72e551763a9edf24e28da1bb7182f453edc7879ae4b9228e5b4d30919da41e

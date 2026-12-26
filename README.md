@@ -75,7 +75,17 @@ Ubuntu 22.04. Each archive carries a signed build provenance attestation; see
 
 ### Activate it for your agent
 
-Activation is per repository:
+Activation is per repository. Choose the installation that fits your team.
+
+- **Codex only.** Use `entire graph setup detect` to check for Codex on
+  `PATH`. Run `entire graph setup install codex --repo .` to add the guide
+  and its `AGENTS.md` pointer. Undo that named installation with
+  `entire graph setup uninstall codex --repo .`. Both actions accept
+  `--dry-run` and leave Claude Code settings and hooks alone. See
+  [Codex installation and removal](docs/agents.md#codex).
+- **Standard setup.** This already covers Codex through `AGENTS.md` and
+  **Claude Code** through `CLAUDE.md` and its local settings. To enable both,
+  run the following command.
 
 ```sh
 entire graph setup --repo .
@@ -269,11 +279,12 @@ The interactive query family (`query`, `def`, `explain`, `neighbors`, and
 `impact`) reads the working tree by default. The installed agent guide explicitly
 uses `--head` to query the committed tree. Drop that flag when uncommitted
 edits affect the answer. Bulk streams
-(`snapshot`, `symbols`, `edges`) and ref-based analysis (`diff`, `commit`)
-default to committed state.
+(`snapshot`, `symbols`, `edges`) and ref-based analysis (`diff`, `commit`,
+`checkpoint`, `risk`) default to committed state.
 
-Range commands (`diff`, its alias `analyze`, `commit`, and `checkpoint`) require
-`--repo` to name the checkout root, including the root of a linked worktree.
+Range commands (`diff`, its alias `analyze`, `commit`, `checkpoint`,
+`relation-diff`, and `risk`) require `--repo` to name the checkout root,
+including the root of a linked worktree.
 They reject subdirectories rather than silently analyzing the entire checkout.
 To narrow a diff, use root-relative path filters, for example
 `entire graph diff --repo /path/to/checkout --base main --head HEAD -- src/`.

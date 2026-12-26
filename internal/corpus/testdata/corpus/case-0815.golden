@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=10 relations=21 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=10 relations=24 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "app/a.go" Go
 file "go.mod" Go Module
@@ -17,6 +17,9 @@ CALLS Go:app/a.go:function:Control -> Go:pkg/t.go:method:T.M type_inferred 0.85 
 CALLS Go:app/a.go:function:Cross -> Go:pkg/t.go:method:T.M type_inferred 0.77 module/symbol
 CALLS Go:app/a.go:function:Ptr -> Go:pkg/t.go:method:T.P type_inferred 0.77 module/symbol
 CALLS Go:app/a.go:function:Same -> Go:app/a.go:method:L.M type_inferred 0.77 file/symbol
+CONSTRUCTS Go:app/a.go:function:Cross -> Go:pkg/t.go:type:T import_resolved 0.84 module/symbol
+CONSTRUCTS Go:app/a.go:function:Ptr -> Go:pkg/t.go:type:T import_resolved 0.84 module/symbol
+CONSTRUCTS Go:app/a.go:function:Same -> Go:app/a.go:type:L exact 0.92 file/symbol
 CONTAINS Go:app/a.go:type:L -> Go:app/a.go:method:L.M exact 1 file/symbol
 CONTAINS Go:pkg/t.go:type:T -> Go:pkg/t.go:method:T.M exact 1 file/symbol
 CONTAINS Go:pkg/t.go:type:T -> Go:pkg/t.go:method:T.P exact 1 file/symbol
@@ -34,4 +37,4 @@ IMPORTS file:app/a.go -> file:pkg/t.go import_resolved 0.93 module/file
 USES_TYPE Go:app/a.go:method:L.M -> Go:app/a.go:type:L exact 0.85 file/symbol
 USES_TYPE Go:pkg/t.go:method:T.M -> Go:pkg/t.go:type:T exact 0.85 file/symbol
 USES_TYPE Go:pkg/t.go:method:T.P -> Go:pkg/t.go:type:T exact 0.85 file/symbol
-records sha256 bf666d4ef6c6a55cfc179de22491a3b0a3951dab80c9c57a92eb58272f79f72f
+records sha256 de74c3cf4c8735a2bbd2662fb396211ff122b7bcfae55171b2dc6deb53a392e6

@@ -17749,7 +17749,9 @@ $$ LANGUAGE PLPGSQL;
 
 func TestZigBareAndReceiverCallsResolve(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "analysis.zig", `const analysis = struct {};
+	// `analysis` names the file itself, so `analysis.f()` calls the file's
+	// own f. A call through a container that declares no f gives no edge.
+	writeFile(t, repo, "analysis.zig", `const analysis = @This();
 
 const Type = struct {
     pub fn lookupSymbol(self: *Type) void {
@@ -17767,6 +17769,12 @@ fn resolveVarDeclAlias(t: Type) void {
 fn definitionToken() void {
     analysis.resolveVarDeclAlias(Type{});
 }
+
+const empty = struct {};
+
+fn throughEmpty() void {
+    empty.resolveTypeOfNode();
+}
 `)
 
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true})
@@ -17781,6 +17789,12 @@ fn definitionToken() void {
 	}
 	if !hasRelationBySymbolName(snapshot, "CALLS", "resolveVarDeclAlias", "lookupSymbol") {
 		t.Errorf("missing Zig receiver CALLS resolveVarDeclAlias->lookupSymbol: %#v", relationsOfType(snapshot.Relations, "CALLS"))
+	}
+	if !slices.ContainsFunc(snapshot.Symbols, func(s SymbolRecord) bool { return s.Name == "throughEmpty" }) {
+		t.Fatalf("missing Zig symbol throughEmpty: %#v", snapshot.Symbols)
+	}
+	if hasRelationBySymbolName(snapshot, "CALLS", "throughEmpty", "resolveTypeOfNode") {
+		t.Errorf("unexpected Zig CALLS throughEmpty->resolveTypeOfNode through a container without it: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
 }
 
@@ -18164,7 +18178,7 @@ def caller():
 // is NOT defined in the imported submodule must not fabricate an edge to a
 // globally unique same-named symbol elsewhere in the workspace (here the
 // package __init__.py). The dedicated path never reaches the globally-unique
-// fallback; with no module-scoped local target it emits only the external edge.
+// fallback. A known local module with no such export gives no call edge.
 func TestPythonDottedCallDoesNotFabricateGloballyUniqueEdge(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "acme/__init__.py", `def zonk():
@@ -18184,26 +18198,10 @@ def call_it():
 	if err != nil {
 		t.Fatal(err)
 	}
-	symbolsByID := map[string]SymbolRecord{}
-	for _, s := range snapshot.Symbols {
-		symbolsByID[s.ID] = s
-	}
 	for _, r := range snapshot.Relations {
-		if r.Type != "CALLS" || lastSegment(r.FromID) != "call_it" {
-			continue
+		if r.Type == "CALLS" && lastSegment(r.FromID) == "call_it" {
+			t.Fatalf("unexpected call to missing local attribute acme.service.zonk: %#v", r)
 		}
-		if to, ok := symbolsByID[r.ToID]; ok && to.Name == "zonk" {
-			t.Fatalf("dotted call fabricated wrong edge call_it -> zonk @ %s (service.py has no zonk)", to.FilePath)
-		}
-	}
-	found := false
-	for _, r := range snapshot.Relations {
-		if r.Type == "CALLS" && lastSegment(r.FromID) == "call_it" && r.ToID == externalID("symbol", "acme.service.zonk") {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatalf("missing external CALLS call_it -> acme.service.zonk: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
 }
 

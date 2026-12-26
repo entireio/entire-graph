@@ -105,7 +105,7 @@ func TestFixtureCommitIgnoresUserGitFiles(t *testing.T) {
 // checks fails at once. A lacks check names the line it expects a fix to
 // add, so a fix that spells that line differently (another kind, name or
 // signature suffix) leaves it holding: only shows checks are certain to
-// notice a fix, and 88 notes have none because the gap is a missing line.
+// notice a fix, and a note whose gap is a missing line has none.
 func TestGapNotesStillHold(t *testing.T) {
 	notes := 0
 	fixtures := listFixtures(t)
@@ -135,7 +135,7 @@ func TestGapNotesStillHold(t *testing.T) {
 			kind, prefix, _ := strings.Cut(rest, " ")
 			if edge, isCall := strings.CutPrefix(prefix, "CALLS "); isCall {
 				if want, ok := calls[name].want[edge]; !ok || want != (kind == "lacks") {
-					t.Errorf("testdata/%s.gap: %q needs the corresponding desired call in calls.txt", name, line)
+					t.Errorf("testdata/%s.gap: %q needs the corresponding desired call in testdata/%s.calls", name, line, name)
 				}
 				// A call to helper2 does not satisfy a check for helper.
 				prefix += " "

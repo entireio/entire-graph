@@ -1,0 +1,3 @@
+C++ resolves a qualified pointer receiver within its namespace
+- C++:liba/use.cc:function:use_conn -> C++:liba/aaa_other.cc:method:other.Conn.close#sig:ef2c267c11d1d3ab
++ C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:method:net.Conn.close#sig:ef2c267c11d1d3ab

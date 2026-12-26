@@ -1,0 +1,19 @@
+Dart binds a call to a local function only inside the declaring block after its declaration, and never through another function, a part file or a receiver
++ Dart:lib/nested/nested.dart:function:outer -> Dart:lib/nested/nested.dart:function:helper exact
+- Dart:lib/nested/nested.dart:function:other -> Dart:lib/nested/nested.dart:function:helper
++ Dart:lib/blocks/blocks.dart:function:inside -> Dart:lib/blocks/blocks.dart:function:inner exact
+- Dart:lib/blocks/blocks.dart:function:after -> Dart:lib/blocks/blocks.dart:function:gone
+- Dart:lib/blocks/blocks.dart:function:early -> Dart:lib/blocks/blocks.dart:function:late0
++ Dart:lib/members/box.dart:method:Box.run -> Dart:lib/members/box.dart:method:Box.step exact
+- Dart:lib/members/box.dart:method:Box.walk -> Dart:lib/members/box.dart:method:Box.step
++ Dart:lib/members/box.dart:method:Box.walk -> Dart:lib/members/box.dart:function:step exact
+- Dart:lib/members/box.dart:method:Box.poke -> Dart:lib/members/box.dart:method:Box.step
+- Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:method:Box.step
++ Dart:lib/closures/closures.dart:function:inner -> Dart:lib/closures/closures.dart:function:deep exact
+- Dart:lib/closures/closures.dart:function:outer -> Dart:lib/closures/closures.dart:function:hidden
++ Dart:lib/parts/library.dart:function:owner -> Dart:lib/parts/library.dart:function:tool exact
+- Dart:lib/parts/piece.dart:function:stranger -> Dart:lib/parts/library.dart:function:tool
++ Dart:lib/accessors/accessors.dart:method:Gauge.Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.seed exact
++ Dart:lib/accessors/accessors.dart:method:Gauge.level -> Dart:lib/accessors/accessors.dart:method:Gauge.read exact
+- Dart:lib/accessors/accessors.dart:method:Gauge.peek -> Dart:lib/accessors/accessors.dart:method:Gauge.read
+- Dart:lib/accessors/accessors.dart:method:Gauge.peek -> Dart:lib/accessors/accessors.dart:method:Gauge.seed

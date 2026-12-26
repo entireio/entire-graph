@@ -13,6 +13,34 @@ pub(super) struct Index<'a> {
     python: HashMap<&'a str, PythonModule<'a>>,
     // Full paths of C# types, for nested types that hide a using alias.
     csharp_types: HashSet<String>,
+    // Every namespace an F# file declares, with its parents, which a C#
+    // type path may name.
+    fsharp_namespaces: HashSet<String>,
+    // The name paths of each Zig file, read from its syntax tree.
+    zig: HashMap<&'a str, (&'a File, crate::syntax::zig_paths::Facts)>,
+    // Whether the workspace holds a Zig file in a directory named `std`,
+    // which may be part of a standard library of its own.
+    zig_std: bool,
+    // Each committed symlink to a Zig file of the workspace in the same
+    // directory: link -> target.
+    zig_links: HashMap<&'a str, &'a str>,
+    // The Zig files a committed symlink in another directory names, which
+    // may be compiled from there.
+    zig_linked_away: HashSet<&'a str>,
+    // The signature of each Zig declaration, by symbol id: its index in the
+    // `signatures` of its file's name paths.
+    zig_signatures: HashMap<&'a str, usize>,
+}
+
+// The directory of `path`.
+fn zig_dir(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+// Whether `path` lies in a directory named `std`, as every file of a Zig
+// standard library does (`std/std.zig`, `std/mem.zig`, `std/os/linux.zig`).
+fn zig_std_file(path: &str) -> bool {
+    path.starts_with("std/") || path.contains("/std/")
 }
 
 struct PythonModule<'a> {
@@ -778,6 +806,10 @@ impl<'a> Index<'a> {
                 if types.clone().next().is_some() {
                     fsharp::visit_scopes(file, types, |ty, namespace, mut path, _| {
                         register_namespace(namespace);
+                        let mut level = namespace;
+                        while !level.is_empty() && this.fsharp_namespaces.insert(level.to_owned()) {
+                            level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+                        }
                         if !path.is_empty() {
                             path.push('.');
                         }
@@ -785,6 +817,10 @@ impl<'a> Index<'a> {
                         this.names.insert(&ty.id, path);
                     });
                 }
+                continue;
+            }
+            if file.language == "Zig" {
+                this.zig_owners(file);
                 continue;
             }
             if !matches!(
@@ -857,7 +893,42 @@ impl<'a> Index<'a> {
         if csharp {
             this.csharp_types = this.names.values().cloned().collect();
         }
+        // A link in another directory than its target imports relative to
+        // the link, so the target's own imports may name other files: only a
+        // link beside its target names it.
+        for (link, target) in &inv.aliases {
+            if let Some(&(file, _)) = this.zig.get(target.as_str()) {
+                this.zig_std |= zig_std_file(link);
+                if zig_dir(link) == zig_dir(target) {
+                    this.zig_links.insert(link, &file.path);
+                } else {
+                    this.zig_linked_away.insert(&file.path);
+                }
+            }
+        }
         this
+    }
+
+    /// The namespaces of the F# files, with their parents.
+    pub(super) fn fsharp_namespaces(&self) -> &HashSet<String> {
+        &self.fsharp_namespaces
+    }
+
+    /// C#: the namespaces the directive scanner read in the file at `path`,
+    /// which prefix the type paths of its types.
+    pub(super) fn csharp_path_namespaces(&self, path: &str) -> HashSet<&str> {
+        self.scopes
+            .get(path)
+            .into_iter()
+            .flatten()
+            .map(|s| s.namespace.as_str())
+            .filter(|n| !n.is_empty())
+            .collect()
+    }
+
+    /// C#: whether `path` is the full path of a type, as written.
+    pub(super) fn csharp_type(&self, path: &str) -> bool {
+        self.csharp_types.contains(path)
     }
 
     pub(super) fn partial_class<'s>(
@@ -956,6 +1027,158 @@ impl<'a> Index<'a> {
         }
     }
 
+    // A Zig declaration belongs to the innermost container (struct, enum,
+    // union), function or test whose declaration span encloses it. Record
+    // that span for each type; a type with no entry is declared at file level.
+    // Tests come from the syntax tree, which also has those in a container.
+    fn zig_owners(&mut self, file: &'a File) {
+        self.zig_std |= zig_std_file(&file.path);
+        // A file the inventory skipped has no syntax facts: what a path into
+        // it names is unknown.
+        if file.skip {
+            return;
+        }
+        // The file's own bytes, which symbol byte ranges count.
+        let facts = crate::syntax::zig_paths::read(&file.content);
+        let tests = facts
+            .iter()
+            .flat_map(|f| &f.tests)
+            .map(|t| (t.clone(), None));
+        let mut scopes: Vec<_> = file
+            .symbols
+            .iter()
+            .filter(|s| is_type(s) || matches!(s.kind.as_str(), "function" | "method" | "test"))
+            .map(|s| (s.source_start_byte..s.source_end_byte, Some(s)))
+            .chain(tests)
+            .collect();
+        scopes.sort_unstable_by_key(|(span, _)| (span.start, std::cmp::Reverse(span.end)));
+        let mut open: Vec<std::ops::Range<usize>> = vec![];
+        for (span, s) in scopes {
+            while open.last().is_some_and(|owner| owner.end <= span.start) {
+                open.pop();
+            }
+            if let (Some(owner), Some(s)) = (open.last(), s.filter(|s| is_type(s))) {
+                self.owners.insert(&s.id, owner.clone());
+            }
+            open.push(span);
+        }
+        if let Some(facts) = facts {
+            let mut spans: Vec<_> = file
+                .symbols
+                .iter()
+                .map(|s| (s.id.as_str(), s.source_start_byte..s.source_end_byte))
+                .collect();
+            spans.sort_by_key(|(_, span)| span.start);
+            self.zig_signatures
+                .extend(facts.signature_table(&spans, &mut 0));
+            self.zig.insert(&file.path, (file, facts));
+        }
+    }
+
+    // The types the signature of the Zig declaration `s` names.
+    pub(super) fn zig_signature(&self, s: &Symbol) -> Option<&[crate::syntax::zig_paths::TypeUse]> {
+        let i = *self.zig_signatures.get(s.id.as_str())?;
+        let (_, uses) = self.zig(&s.file_path)?.signatures.get(i)?;
+        Some(uses)
+    }
+
+    // Whether the workspace may hold a standard library of its own, which
+    // `@import("std")` may name: a call into it can bind only to a file the
+    // workspace holds, so one in a directory named `std` decides.
+    pub(super) fn zig_std(&self) -> bool {
+        self.zig_std
+    }
+
+    // Whether a committed symlink in another directory names the Zig file at
+    // `path`: compiled through it, the file's relative imports name files
+    // beside the link.
+    pub(super) fn zig_linked_away(&self, path: &str) -> bool {
+        self.zig_linked_away.contains(path)
+    }
+
+    // The Zig file of the workspace with syntax facts that the path `path`
+    // names: that file, or the target of a link beside it.
+    pub(super) fn zig_source(&self, path: &str) -> Option<&'a str> {
+        match self.zig.get(path) {
+            Some((file, _)) => Some(&file.path),
+            None => self.zig_links.get(path).copied(),
+        }
+    }
+
+    // The name paths of a Zig file, read from its syntax tree.
+    pub(super) fn zig(&self, path: &str) -> Option<&crate::syntax::zig_paths::Facts> {
+        self.zig.get(path).map(|(_, facts)| facts)
+    }
+
+    // A Zig file of the workspace, with its name paths.
+    pub(super) fn zig_file(
+        &self,
+        path: &str,
+    ) -> Option<(&'a File, &crate::syntax::zig_paths::Facts)> {
+        self.zig.get(path).map(|(file, facts)| (*file, facts))
+    }
+
+    // Whether a Zig type is declared at file level.
+    pub(super) fn zig_top_level(&self, ty: &Symbol) -> bool {
+        !self.owners.contains_key(ty.id.as_str())
+    }
+
+    // The declaration span that encloses a Zig type, `None` at file level.
+    pub(super) fn zig_owner(&self, ty: &Symbol) -> Option<&std::ops::Range<usize>> {
+        self.owners.get(ty.id.as_str())
+    }
+
+    // Whether a Zig type is in scope at byte `at` of its file.
+    pub(super) fn zig_visible(&self, ty: &Symbol, at: usize) -> bool {
+        self.owners
+            .get(ty.id.as_str())
+            .is_none_or(|owner| owner.contains(&at))
+    }
+
+    // A bare Zig type name is looked up from the innermost scope enclosing
+    // the use outwards to the file level. A same-file namesake declared in a
+    // scope that does not enclose the use is out of scope, so it can neither
+    // be chosen nor hand the name to another file. Where scopes cannot tell
+    // the candidates apart (one same-file declaration, or several in equally
+    // deep scopes such as sibling blocks), the general lookup decides.
+    fn zig_type<'s>(
+        &self,
+        file: &File,
+        from: Option<&Symbol>,
+        spelling: &str,
+        candidates: impl Iterator<Item = &'s Symbol> + Clone,
+    ) -> Choice<'s> {
+        if spelling.contains('.') {
+            return Choice::Unconstrained;
+        }
+        let mut count = 0;
+        let mut best: Option<(usize, &'s Symbol)> = None;
+        let mut tied = false;
+        for s in candidates.filter(|s| s.file_path == file.path) {
+            count += 1;
+            // Code outside every declaration sees only file-level types.
+            let span = match (self.owners.get(s.id.as_str()), from) {
+                (None, _) => usize::MAX,
+                (Some(owner), Some(from)) if owner.contains(&from.source_start_byte) => owner.len(),
+                (Some(_), _) => continue,
+            };
+            match best {
+                Some((inner, _)) if inner < span => {}
+                Some((inner, _)) if inner == span => tied = true,
+                _ => {
+                    best = Some((span, s));
+                    tied = false;
+                }
+            }
+        }
+        match best {
+            Some((_, ty)) if !tied && count > 1 => Choice::Bound(ty),
+            Some(_) => Choice::Unconstrained,
+            None if count > 0 => Choice::Blocked,
+            None => Choice::Unconstrained,
+        }
+    }
+
     pub(super) fn choose<'s>(
         &self,
         file: &File,
@@ -975,6 +1198,9 @@ impl<'a> Index<'a> {
                 spelling,
                 candidates,
             );
+        }
+        if lang == "Zig" {
+            return self.zig_type(file, from, spelling, candidates);
         }
         if !matches!(
             lang,
@@ -1115,7 +1341,10 @@ impl<'a> Index<'a> {
             let csharp = lang == "C#";
             if !scope.opened.is_empty()
                 || !scope.namespace.is_empty()
-                || csharp && (spelling.contains('.') || candidates.clone().nth(1).is_some())
+                || csharp
+                    && (spelling.contains('.')
+                        || candidates.clone().nth(1).is_some()
+                        || self.csharp_static_types(&file.path, at).next().is_some())
             {
                 let mut active = scopes
                     .iter()
@@ -1133,9 +1362,13 @@ impl<'a> Index<'a> {
                     // its declarations. A.B includes an implicit A scope,
                     // which has no directives unless lexically present.
                     if let Some(level) = active.next_if(|s| s.namespace == namespace) {
-                        let imported = candidates
-                            .clone()
-                            .filter(|s| in_ns(s).is_some_and(|n| level.opened.contains(n)));
+                        // `using static T;` also brings T's nested types.
+                        let imported = candidates.clone().filter(|s| {
+                            in_ns(s).is_some_and(|n| {
+                                level.opened.contains(n)
+                                    || level.csharp_static.iter().any(|(t, _)| t == n)
+                            })
+                        });
                         if let Some(first) = imported.clone().next() {
                             if imported.clone().any(|s| in_ns(s) != in_ns(first)) {
                                 return Blocked;
@@ -1230,8 +1463,9 @@ impl<'a> Calls<'a> {
         binding: Option<&imports::Binding<'_>>,
         eligible: impl Fn(&&Symbol) -> bool + Clone,
     ) -> Choice<'a> {
-        // PHP's explicit new expressions are resolved separately.
-        if self.source.language == "PHP" {
+        // PHP's explicit new expressions are resolved separately. A Zig
+        // type name in a call is a receiver, which the receiver pass binds.
+        if matches!(self.source.language.as_str(), "PHP" | "Zig") {
             return Choice::Unconstrained;
         }
         // An alias names a type, but a callable of the alias's own spelling

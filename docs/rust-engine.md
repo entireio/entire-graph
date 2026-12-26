@@ -145,17 +145,37 @@ the Go fallback's exclusion of these files.
 ```sh
 mise run build
 ./entire-graph symbols --repo . --worktree
-mise run check
 ```
 
-`mise run check` is the local gate. It runs the Go tests CI runs: the plain
-suite, the race-detector equivalence guard
-(`TestLookupsAnswerIdenticallyFromSidecarAndFullLoad`, as
-`mise run test:race:guard`) and the cache-encoder tests built with
-`GOEXPERIMENT=nojsonv2`. It does not run the whole suite under the race
-detector, which outlasts the 30-minute package limit on an 8-core machine.
-After changing Go code that shares state across goroutines, also run
-`mise run test:race`.
+Both `check` and `check:full` in [mise.toml](../mise.toml) run formatting,
+vet, builds, Rust tests and lints, and script tests. They differ in Go coverage.
+
+- `check` selects `test:local` for language behavior, golden output, the
+  engine boundary, CLI commands, corpus replay and the small packages.
+- `check:full` runs the plain Go suite once across both tiers, plus the
+  sidecar and full-load equivalence guard under the race detector
+  (`test:race:guard`) and the cache encoder with `GOEXPERIMENT=nojsonv2`
+  (`test:nojsonv2`). CI runs both tiers through its existing native shards
+  and package jobs, plus those two steps. The whole race suite (`test:race`)
+  remains opt-in.
+
+For a change in a CI-tier area, use the matching task to exercise it separately.
+
+| Affected behavior | Task |
+| --- | --- |
+| Search, including exact-name sweeps | `mise run test:search` |
+| Repository and worktree access, including Git operations | `mise run test:repo` |
+| Caches, records, stores and indexes | `mise run test:cache` |
+| Diff, risk and comparison tooling | `mise run test:diff-risk` |
+| Robustness, resource limits and the benchmark command | `mise run test:robustness` |
+
+Each Go test file has one entry in the [tier list](../scripts/go-test-tiers.txt).
+Use `local` or the area name following `test:` in the table. Update the list
+when a file is added, moved or removed. `mise run test:tiers` validates it on
+every host, including files excluded by build tags. To inspect the selected
+commands without running tests, use `python3 -B scripts/go_test_tiers.py -plan`.
+The selection follows the target's Go build constraints and includes all
+subtests of a selected root.
 
 For a local edit, run a named regression, for example
 `mise run test:focus -- ./internal/sem TestCacheEngineTracksCompanionContents`.

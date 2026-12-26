@@ -1,0 +1,11 @@
+A Zig method a type declares as an alias of a function, directly or through another alias, binds to that function when called on a value of the type, two types whose aliases share a name stay apart, an alias the tree cannot follow or that names no function gets no edge and no call of a same-file namesake, and a Go control keeps its typed receiver
++ Zig:lexer.zig:function:viaAlias -> Zig:lexer.zig:method:Impl.cleanup type_inferred
++ Zig:lexer.zig:function:viaChain -> Zig:lexer.zig:method:Impl.cleanup type_inferred
++ Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:method:Impl.cleanup type_inferred
++ Zig:lexer.zig:function:viaBuffer -> Zig:lexer.zig:method:Impl.release type_inferred
+- Zig:lexer.zig:function:viaBuffer -> Zig:lexer.zig:method:Impl.cleanup
+- Zig:lexer.zig:function:viaAlias -> Zig:lexer.zig:method:Impl.release
+- Zig:lexer.zig:function:viaPackage -> Zig:lexer.zig:function:drop
+- Zig:lexer.zig:function:viaMissing -> Zig:lexer.zig:function:lost
+- Zig:lexer.zig:function:viaType -> Zig:lexer.zig:function:kind
++ Go:control.go:function:use -> Go:control.go:method:Lexer.Close type_inferred

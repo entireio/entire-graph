@@ -1,0 +1,4 @@
+C++ handles shadowing in one translation unit and ordinary calls in another
+- C++:lam.cpp:function:lamcaller -> C++:lam.cpp:function:process
++ C++:a.cpp:function:caller -> C++:a.cpp:function:real exact
++ C++:control.cpp:function:callerc -> C++:control.cpp:function:real2

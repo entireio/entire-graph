@@ -187,7 +187,9 @@ entire graph stats --repo . [--since 30d|7d|all] [--format text|json] [--session
 ```
 
 Local report over the coding-agent session transcripts already on disk
-(`~/.claude/projects/<path-slug>/*.jsonl`; `--sessions-dir` overrides the lookup). Reports graph
+(`~/.claude/projects/<path-slug>/*.jsonl` and Codex rollouts for this checkout
+under `$CODEX_HOME/sessions/`, default `~/.codex/sessions/`). `--sessions-dir`
+overrides the lookup. Reports graph
 calls per verb vs. exploration calls (`Read` whole-file / `Read` line-range / `Grep` / `Glob` /
 shell `grep|find|cat|head|tail|sed|awk`), observed result bytes, session tokens reported by transcript
 `usage`, and **observed follow-up** rates with a signed modeled balance, explicitly not measured savings.
@@ -209,6 +211,10 @@ call. Path overlap is a suffix match on extension-bearing paths named by result 
 coverage diagnostics, VERIFY and source-body mentions name no located file. One read is
 span-attributed to one result and counted as shared for other results naming that file.
 
+Codex batches count recognizable commands separately. Polls and waits do not
+consume follow-up slots. Incomplete and ambiguous output stays outside the model.
+Codex subagents have separate session IDs. See [report limits](docs/operations.md#command-and-output-attribution).
+
 The legacy 1:1 model (`--verbose`, `estimated_savings_*`) assumes each observed locate result replaces ONE
 exploration result, priced using that session's average exploration bytes/result, then subtracts
 graph result bytes. The 1:1 substitution is unvalidated; bytes/4 is only a rough token estimate.
@@ -220,7 +226,7 @@ Legacy positive-only savings, percentage and graph-first JSON fields remain for 
 they are not human-facing evidence of savings or behavior. No network; local parse-cache writes
 can be disabled with `--no-cache`.
 `--transcript <path>` narrows
-the whole report to one session (that transcript plus its `<session>/subagents/*.jsonl`), which is
+the whole report to one session (including `<session>/subagents/*.jsonl` for Claude Code), which is
 the scope `entire graph statusline` renders as a live Claude Code status line, in tokens only,
 after the indexed graph's size (`N nodes | M edges`, shown only when HEAD itself is indexed).
 The status line is opt-in: `entire graph setup` asks at a terminal (default no) before installing
@@ -288,16 +294,28 @@ mise run test:focus -- ./internal/sem TestRev2FinderLanguages   # one package an
 mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
-mise run check   # fmt + vet + the Go tests CI runs + Rust tests and lints + build
 mise run compare:merge-base   # corpus records of the working tree vs its merge base with origin/main
 ```
 
-`check` runs the Go tests CI runs and no more: the plain suite (`test`), the
-one race test CI runs (`test:race:guard`, the sidecar/full-load equivalence
-guard) and the cache-encoder step without the jsonv2 experiment
-(`test:nojsonv2`). The whole suite under the race detector is the opt-in
-`mise run test:race`; it takes over 30 minutes on an 8-core machine. Run it
-when you change Go code that shares state across goroutines.
+The `check` task runs formatting, vet, builds, Rust tests and lints, script
+tests and the local Go tier. That tier covers language behavior, goldens,
+the engine boundary, the CLI command surface, corpus replay and small
+packages. The `check:full` task replaces the local selection with the full
+Go suite (`test`) and CI's two additional steps, the equivalence race guard
+(`test:race:guard`) and the cache encoder without jsonv2 (`test:nojsonv2`).
+The whole race suite (`test:race`) stays opt-in outside both gates.
+
+For changes in the CI tier, select the affected area with `mise run` and
+one of `test:search` (including exact-name sweeps), `test:repo` (repository
+access and Git), `test:cache` (including records and stores), `test:diff-risk`
+(diff, risk and comparison tooling) or `test:robustness` (resource limits,
+failure handling and the benchmark command). Use named tests for a narrower
+check. CI continues to run both tiers.
+
+When adding, renaming or removing a Go test file, update the path in
+[`scripts/go-test-tiers.txt`](scripts/go-test-tiers.txt). Every test file
+gets one row, including platform-specific files and test helpers. Run
+`mise run test:tiers` to check the assignments without running either tier.
 
 For local iteration, pass one package and one or more literal Go test names to
 `test:focus`. It compiles once, checks the roots, shows available historical CI
@@ -314,8 +332,8 @@ It builds the merge base with `origin/main` and the working tree, replays the
 fixture corpus through both in every profile, and fails on a symbol or
 relation the merge base records and the working tree drops. CI runs the same
 check as `merge-base compare` on every pull request. A removal you intend goes
-into `tools/mergebasecompare/intended-removals.txt` with its reason, in the
-same change; see `tools/mergebasecompare/README.md`.
+into a new file of `tools/mergebasecompare/intended-removals/` with its
+reason, in the same change; see `tools/mergebasecompare/README.md`.
 
 Select by behavior. Go tests cover CLI output, caching, Git and the maintained
 Rust engine as well as explicit Go rollback. For a language change, include

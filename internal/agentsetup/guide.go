@@ -1,9 +1,16 @@
 package agentsetup
 
-import _ "embed"
+import (
+	_ "embed"
+	"strings"
+)
 
 //go:embed brain-reference.md
-var brainReference string
+var embeddedBrainReference string
+
+// A CRLF source checkout must still render an LF guide. The rest of the
+// guide comes from Go literals, and setup restores checkout endings separately.
+var brainReference = strings.ReplaceAll(embeddedBrainReference, "\r\n", "\n")
 
 // TWO KINDS OF WORDING LIVE IN THIS PACKAGE, AND THEY MUST NOT BE UNIFIED.
 //

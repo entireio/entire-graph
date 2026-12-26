@@ -1,0 +1,2 @@
+PHP avoids binding a dynamic method to a same-named free function in another scope
+- PHP:a.php:method:SessionStore.h -> PHP:a.php:function:helper

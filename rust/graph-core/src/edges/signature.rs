@@ -336,6 +336,83 @@ fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str
         .collect()
 }
 
+// How a Zig signature spells `name` among the types its syntax tree names
+// for the declaration `s`, in the part of the signature `kind` reads: as a
+// bare name, as a member of a path the lookup knows (`found`), or where what
+// it names is unknown (`unknown`): a member of a path from a value (`T.Inner`
+// for a parameter `T`) or a call (`Gen(u8).Inner`), past a walk limit, or a
+// spelling the tree does not read as a type. A member of a path outside the
+// repository, such as `std.mem.Allocator`, or of a path that names nothing
+// in the workspace, gives nothing. `None` when the tree did not read the
+// signature.
+struct ZigTypes<'a> {
+    found: Vec<(&'a Symbol, &'static str)>,
+    bare: bool,
+    unknown: bool,
+}
+
+fn zig_types<'a>(
+    types: &type_imports::Index<'a>,
+    all: &ByName<'a>,
+    f: &'a File,
+    s: &Symbol,
+    name: &str,
+    kind: &str,
+) -> Option<ZigTypes<'a>> {
+    use crate::syntax::zig_paths::{Path, Root};
+    use zig_paths::Named;
+    let uses = types.zig_signature(s)?;
+    let paths = zig_paths::Paths::new(types, all);
+    let mut out = ZigTypes {
+        found: vec![],
+        bare: false,
+        unknown: false,
+    };
+    let mut spelled = false;
+    for u in uses.iter().filter(|u| match kind {
+        "PARAM_TYPE" => !u.returned,
+        "RETURNS_TYPE" => u.returned,
+        _ => true,
+    }) {
+        if matches!(&u.path.root, Root::Name(root) if root == name) {
+            spelled = true;
+            out.bare = true;
+        }
+        if u.path.root == Root::Unknown {
+            if u.path.members.iter().any(|m| m == name) {
+                spelled = true;
+                out.unknown = true;
+            }
+            continue;
+        }
+        for (k, member) in u.path.members.iter().enumerate() {
+            if member != name {
+                continue;
+            }
+            spelled = true;
+            let prefix = Path {
+                root: u.path.root.clone(),
+                members: u.path.members[..=k].to_vec(),
+                at: u.path.at,
+            };
+            match paths.named(f, &prefix) {
+                Named::To(to) if is_type(to) && to.id != s.id => {
+                    let res = if to.file_path == s.file_path {
+                        "exact"
+                    } else {
+                        "import_resolved"
+                    };
+                    out.found.push((to, res));
+                }
+                Named::Unknown => out.unknown = true,
+                _ => {}
+            }
+        }
+    }
+    out.unknown |= !spelled;
+    Some(out)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn select<'a>(
     s: &Symbol,
@@ -348,6 +425,7 @@ pub(super) fn select<'a>(
     qualified: Option<&[&str]>,
     test: bool,
     accept: fn(&Symbol) -> bool,
+    scoped: bool,
 ) -> Option<(&'a Symbol, &'static str)> {
     use crate::syntax::python_scopes::Annotation;
     let type_imports = &modules.type_imports;
@@ -385,6 +463,10 @@ pub(super) fn select<'a>(
         let spelling = qualified.map_or(name, |q| q[0]);
         let choice = if let Some(Annotation::Imported { module, member }) = annotation {
             type_imports.python_type(modules, file, s, module, member, candidates.clone())
+        } else if file.language == "Zig" && !scoped {
+            // A Zig spelling whose meaning is unknown, such as `T.Inner` for
+            // a parameter `T`: the general rules decide.
+            type_imports::Choice::Unconstrained
         } else {
             type_imports.choose(
                 file,
@@ -400,6 +482,10 @@ pub(super) fn select<'a>(
                     && to.file_path == file.path
                     && to.qualified_name == name =>
             {
+                return Some((to, "exact"))
+            }
+            // Zig binds a type by lexical scope within the file, never through an import.
+            type_imports::Choice::Bound(to) if file.language == "Zig" => {
                 return Some((to, "exact"))
             }
             type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
@@ -836,6 +922,9 @@ pub(crate) fn resolve_with_sites<'a>(
                             )
                         })
                     } else {
+                        None
+                    };
+                    let pick = |scoped| {
                         select(
                             s,
                             f,
@@ -847,44 +936,71 @@ pub(crate) fn resolve_with_sites<'a>(
                             qualified,
                             test,
                             is_type,
+                            scoped,
                         )
                     };
-                    let Some((to, res)) = target else {
-                        return;
-                    };
-                    // Both Item and B.Item can denote the same target.
-                    if (apex || dotted || php) && !seen.insert((kind, to.id.as_str())) {
-                        return;
-                    }
-                    let confidence = if test {
-                        0.8
-                    } else if matches!(res, "exact" | "import_resolved") {
-                        0.85
+                    let targets: Vec<_> = if apex {
+                        target.into_iter().collect()
+                    } else if f.language == "Zig" {
+                        // Each spelling of the name in a Zig signature, from
+                        // its syntax tree: a bare name by scope, a member of a
+                        // path by what the path names, and an unknown one, a
+                        // test name or a signature the tree did not read by
+                        // the general rules.
+                        let zig = (!test)
+                            .then(|| zig_types(&modules.type_imports, &all, f, s, name, kind))
+                            .flatten();
+                        match zig {
+                            Some(zig) => zig
+                                .found
+                                .into_iter()
+                                .chain(zig.bare.then(|| pick(true)).flatten())
+                                .chain(zig.unknown.then(|| pick(false)).flatten())
+                                .collect(),
+                            None => pick(false).into_iter().collect(),
+                        }
                     } else {
-                        0.75
+                        pick(true).into_iter().collect()
                     };
-                    let scope = if !test && res == "exact" {
-                        "file"
-                    } else {
-                        "module"
-                    };
-                    let mut r = resolved_call(s, to, confidence, reason, scope, res);
-                    r.kind = kind.into();
-                    if let Some(sink) = site_sink {
-                        scip::declared_type(f, s, to, &r, sink, |alias| match alias {
-                            _ if f.language != "Go" => spelling == to.name && qualified.is_none(),
-                            Some(module) => bindings
-                                .get(module)
-                                .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
-                            None => directory(&f.path) == directory(&to.file_path),
-                        });
+                    for (to, res) in targets {
+                        // Both Item and B.Item can denote the same target.
+                        if (apex || dotted || php || f.language == "Zig")
+                            && !seen.insert((kind, to.id.as_str()))
+                        {
+                            continue;
+                        }
+                        let confidence = if test {
+                            0.8
+                        } else if matches!(res, "exact" | "import_resolved") {
+                            0.85
+                        } else {
+                            0.75
+                        };
+                        let scope = if !test && res == "exact" {
+                            "file"
+                        } else {
+                            "module"
+                        };
+                        let mut r = resolved_call(s, to, confidence, reason, scope, res);
+                        r.kind = kind.into();
+                        if let Some(sink) = site_sink {
+                            scip::declared_type(f, s, to, &r, sink, |alias| match alias {
+                                _ if f.language != "Go" => {
+                                    spelling == to.name && qualified.is_none()
+                                }
+                                Some(module) => bindings
+                                    .get(module)
+                                    .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
+                                None => directory(&f.path) == directory(&to.file_path),
+                            });
+                        }
+                        r.evidence.push(Evidence::symbol(
+                            if test { "test_name" } else { "signature" },
+                            s,
+                            name,
+                        ));
+                        emit(r)
                     }
-                    r.evidence.push(Evidence::symbol(
-                        if test { "test_name" } else { "signature" },
-                        s,
-                        name,
-                    ));
-                    emit(r)
                 };
                 if apex {
                     // Preserve dotted names inside nested generics. Parameter

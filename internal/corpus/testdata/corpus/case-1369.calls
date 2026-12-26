@@ -1,0 +1,4 @@
+Nested local function calls retain their respective callers in each language
++ TypeScript:a.ts:function:Outer -> TypeScript:a.ts:function:inner
++ Python:b.py:function:outer -> Python:b.py:function:inner
++ JavaScript:c.js:function:Outer2 -> JavaScript:c.js:function:inner2

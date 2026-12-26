@@ -1,0 +1,2 @@
+C# resolves a static call on a constructed generic type
++ C#:a.cs:method:User.A -> C#:a.cs:method:Bag.Make

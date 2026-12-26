@@ -15,7 +15,7 @@ CALLS C++:one.cpp:function:outer2 -> C++:one.cpp:method:A.base type_inferred 0.8
 CALLS C++:one.cpp:function:outer -> C++:one.cpp:function:ns.nfree import_resolved 0.86 module/symbol
 CALLS C++:one.cpp:function:outer -> C++:one.cpp:method:A.base type_inferred 0.83 file/symbol
 CALLS C++:one.cpp:function:outer -> C++:one.cpp:method:A.stat exact 0.92 file/symbol
-CALLS C++:one.cpp:method:B.run -> C++:one.cpp:method:A.base exact 0.92 file/symbol
+CALLS C++:one.cpp:method:B.run -> C++:one.cpp:method:A.base type_inferred 0.9 file/symbol
 CALLS C++:one.cpp:method:B.run -> C++:one.cpp:method:A.stat exact 0.92 file/symbol
 CONTAINS C++:one.cpp:class:A -> C++:one.cpp:method:A.base exact 1 file/symbol
 CONTAINS C++:one.cpp:class:A -> C++:one.cpp:method:A.stat exact 1 file/symbol
@@ -39,4 +39,4 @@ PARAM_TYPE C++:one.cpp:function:outer2 -> C++:one.cpp:class:A exact 0.85 file/sy
 PARAM_TYPE C++:one.cpp:function:outer -> C++:one.cpp:class:A exact 0.85 file/symbol
 USES_TYPE C++:one.cpp:function:outer2 -> C++:one.cpp:class:A exact 0.85 file/symbol
 USES_TYPE C++:one.cpp:function:outer -> C++:one.cpp:class:A exact 0.85 file/symbol
-records sha256 fcc2ea3ab5d683feef202cd20fbf19e57e33f2de7b83bca6b15c50ab633dd25d
+records sha256 9e4acf4ff5ede89184f1a28bd78719f50459db5f0b02bf9223df0391966f59f1

@@ -1,4 +1,4 @@
-stats files=3 parsed=3 symbols=28 relations=74 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=28 relations=73 partial_failures=0 completeness=ok
 languages C++=semantic
 file "entity.h" C++
 file "physics.cpp" C++
@@ -32,8 +32,7 @@ symbol C++:physics.h:struct:game.Vec 19-19 "struct Vec" qualified "game.Vec" in 
 symbol C++:physics.h:field:game.Vec.x 19-19 "x float" qualified "game.Vec.x" in C++:physics.h:struct:game.Vec
 symbol C++:physics.h:method:game.Vec.len#sig:3b327214be8d8087 19-19 "float len() const" qualified "game.Vec.len" in C++:physics.h:struct:game.Vec
 symbol C++:physics.h:enum:game.Mode 20-20 "enum class Mode" qualified "game.Mode" in C++:physics.h:namespace:game
-CALLS C++:physics.cpp:function:game.Physics.prot -> C++:physics.cpp:function:game.helper import_resolved 0.86 module/symbol
-CALLS C++:physics.cpp:function:game.Physics.step -> C++:physics.cpp:function:game.Physics.secret import_resolved 0.86 module/symbol
+CALLS C++:physics.cpp:function:game.Physics.step -> C++:physics.cpp:function:game.Physics.secret type_inferred 0.9 module/symbol
 CALLS C++:physics.cpp:function:game.update -> C++:physics.cpp:function:game.Physics.step type_inferred 0.85 file/symbol
 CONTAINS C++:entity.h:class:game.Base -> C++:entity.h:method:game.Base.tick#sig:7eb56777e0bdf2f0 exact 1 file/symbol
 CONTAINS C++:entity.h:namespace:game -> C++:entity.h:class:game.Base exact 1 file/symbol
@@ -60,7 +59,7 @@ CONTAINS C++:physics.h:namespace:game -> C++:physics.h:enum:game.Mode exact 1 fi
 CONTAINS C++:physics.h:namespace:game -> C++:physics.h:struct:game.Vec exact 1 file/symbol
 CONTAINS C++:physics.h:struct:game.Vec -> C++:physics.h:field:game.Vec.x exact 1 file/symbol
 CONTAINS C++:physics.h:struct:game.Vec -> C++:physics.h:method:game.Vec.len#sig:3b327214be8d8087 exact 1 file/symbol
-DATA_FLOWS C++:physics.cpp:function:game.Physics.secret -> C++:physics.cpp:function:game.Physics.step import_resolved 0.75 module/symbol
+DATA_FLOWS C++:physics.cpp:function:game.Physics.secret -> C++:physics.cpp:function:game.Physics.step type_inferred 0.75 module/symbol
 DEFINES file:entity.h -> C++:entity.h:class:game.Base exact 1 file/symbol
 DEFINES file:entity.h -> C++:entity.h:class:game.Entity exact 1 file/symbol
 DEFINES file:entity.h -> C++:entity.h:method:game.Base.tick#sig:7eb56777e0bdf2f0 exact 1 file/symbol
@@ -106,4 +105,4 @@ USES_TYPE C++:physics.cpp:function:game.Physics.~Physics -> C++:physics.h:class:
 USES_TYPE C++:physics.cpp:function:game.Vec.len -> C++:physics.h:struct:game.Vec import_resolved 0.85 module/symbol
 USES_TYPE C++:physics.h:method:game.Physics.operator==#sig:5663d17bc3348436 -> C++:physics.h:class:game.Physics import_resolved 0.85 module/symbol
 USES_TYPE C++:physics.h:method:game.Physics.~Physics#sig:74377167454d900c -> C++:physics.h:class:game.Physics import_resolved 0.85 module/symbol
-records sha256 9bc7429e306dc0471cb4a70ab4af8e87276fce7dcae13883668677e7d7382c79
+records sha256 24f6642704794e409ad869ffb57bbeb9c4a94485a94b699e8065ab73a0da30b2

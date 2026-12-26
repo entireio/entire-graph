@@ -62,6 +62,8 @@ const (
 // SearchOptions controls local issue-to-code retrieval. Search reads the same
 // HEAD/worktree view and ignore rules as provider snapshots.
 type SearchOptions struct {
+	// In limits the search corpus before preselection, ranking and expansion.
+	In DirectoryScope
 	// Ranking is "current" (also the zero value) or experimental "graph".
 	Ranking           string
 	RankingComponents bool // include per-result score diagnostics for JSON
@@ -1495,7 +1497,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// A complete preindex can supply cached parse output, but search derives the
 	// exact selective graph so cache presence cannot change relation expansion.
 	onlyFiles := selectedFiles
-	if options.IndexAllFiles || len(selectedFiles) == selection.filesScanned {
+	if selection.filesScanned == selection.repositoryFiles && (options.IndexAllFiles || len(selectedFiles) == selection.filesScanned) {
 		// Canonicalize complete snapshots to the query-independent cache key so
 		// `graph index` and all-files search share one durable artifact.
 		onlyFiles = nil
@@ -1504,7 +1506,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	snapshotOptions.OnlyFiles = onlyFiles
 	snapshotOptions.coldComplete = coldCompletePolicy{
 		disabled:    explicitIndexedFileBound || options.coldCompleteUnavailable,
-		sourceFiles: selection.filesScanned,
+		sourceFiles: selection.repositoryFiles,
 		required:    selection.coldCompleteRoute,
 	}
 	var derivedFromComplete *SnapshotHeader
@@ -1607,16 +1609,25 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	}
 	queryReads := &searchContentReadTracker{read: read}
 	read = cachedContentReader(decodedContentReader(queryReads.Read))
-	// The repository-wide literal lookup two blocks share. It reuses the per-term posting lists
+	// The literal lookup shared by two blocks. It reuses the scoped per-term posting lists
 	// preselection already built, so it adds no corpus pass; see search_needle.go for the three
 	// sources and why it answers nothing when none of them is exact.
-	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations}
+	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations, dir: options.In}
 	needleIndex.termFiles, needleIndex.termFileTotals = selection.termPostings.snapshot()
 	if selection.gitGrepUsable {
 		if selection.byteOrderMarkedKnown {
 			needleIndex.grep = newSearchNeedleGrepWithMarks(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles, selection.byteOrderMarked, selection.byteOrderUnrecorded)
 		} else {
 			needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
+		}
+		// Git can return paths outside the inventory. Scope those hits before
+		// pricing a literal or counting sites in a closed set.
+		if dir := options.In; dir != "" {
+			grep := needleIndex.grep
+			needleIndex.grep = func(pattern string) ([]string, bool) {
+				paths, ok := grep(pattern)
+				return dir.keepPaths(paths), ok
+			}
 		}
 	}
 
@@ -2413,7 +2424,7 @@ func newSearchNeedleGrepMarks(ctx context.Context, repoRoot, treeish string, ign
 		paths := searchGitGrepExcludedPaths(ctx, repoRoot, treeish, allowed)
 		// The listing may omit files for other reasons (e.g. the file
 		// cap). Only the same ignore verdict as the output filter can
-		// rule a path out of repository-wide literal totals.
+		// rule a path out of literal totals within the search scope.
 		ignored := paths[:0]
 		for _, path := range paths {
 			if ignores.Ignored(filepath.ToSlash(path), false) {
@@ -2744,6 +2755,9 @@ func applySearchFileCoverage(files []searchFileCandidate, q searchQuery, matched
 }
 
 type searchFileSelection struct {
+	// Size before --in. A complete directory is still a selective snapshot,
+	// and the cost of building a whole-tree cache depends on the whole tree.
+	repositoryFiles           int
 	files                     []string
 	sparseFiles               []string
 	sparseCandidates          []searchCandidate
@@ -2768,21 +2782,18 @@ type searchFileSelection struct {
 	preselectionDiversity     float64
 	preselectionWidened       bool
 	preselectionBounded       bool
-	// allFiles is every file preselection discovered, kept so a repository-wide literal lookup has
-	// a corpus to fall back on when it is small enough to read (search_needle.go). It costs one
-	// slice of paths, which the sparse file list already pays for.
+	// allFiles contains every listed file in the search scope, before ranking
+	// or file limits. Literal lookup can read this list directly on small scopes.
 	allFiles []string
-	// termPostings is the per-query-term path index, filled in ONLY when the content pass saw the
-	// whole corpus. When preselection short-circuited through Git it is empty and the lookup uses
-	// Git instead — a truncated posting list would let a block state a repository-wide total it
-	// cannot know.
+	// termPostings indexes paths by query term when the content pass saw
+	// the entire scope. After Git narrows the scan, lookup uses Git again
+	// to avoid reporting a partial count as the total.
 	termPostings *searchTermPostings
-	// corpusFiles is the number of files in the searched tree when this selection can give an
-	// EXACT repository-wide document frequency for every query term, and zero otherwise. Where the
-	// counts come from is corpusFromSelected: false means the content pass saw every file and its
-	// posting totals are the counts; true means the selected files are a superset of every file
-	// whose content contains a query term (Git returned every match, or every file was selected), so
-	// counting over the selected files is counting over the corpus. See searchCorpusIDFStatistics.
+	// corpusFiles counts files in the search scope when the selection can
+	// give exact document frequencies for every query term. Otherwise it
+	// is zero. With corpusFromSelected, the selected files contain every
+	// match, so counting over them gives the same frequencies as a full
+	// scan. Otherwise exact counts come from the content pass's postings.
 	corpusFiles        int
 	corpusFromSelected bool
 	// gitGrepUsable records that Git answered a grep for this repository, so the lookup may ask it
@@ -2839,11 +2850,26 @@ func preselectSearchFiles(
 	if source.close != nil {
 		defer source.close()
 	}
+	repositoryFiles := len(source.paths)
+	source.paths = options.In.keepPaths(source.paths)
+	exactFullPreindex := preindexCacheHit &&
+		preindexedSnapshot.Header.Tree == source.tree &&
+		preindexedSnapshot.Header.RepoKey == source.key
+	if options.In != "" {
+		var index *ProviderSnapshot
+		if exactFullPreindex {
+			index = &preindexedSnapshot
+		}
+		if err := options.In.checkIndex(ctx, source, snapshotOptions, index); err != nil {
+			return searchFileSelection{}, err
+		}
+	}
 	// Keep the exact matcher that admitted source.paths. Re-reading policy files
 	// here could give the whole-tree Git-grep route a different verdict and let
 	// it name a path the corpus listing denied, even when caching is bypassed.
 	ignores := source.ignores
 	selection := searchFileSelection{
+		repositoryFiles:           repositoryFiles,
 		ignores:                   ignores,
 		repoRoot:                  source.absRepo,
 		repoKey:                   source.key,
@@ -2881,9 +2907,6 @@ func preselectSearchFiles(
 	// Tree identity is what makes the preindexed graph exact for source's
 	// current HEAD; the grep below runs against source.commit directly, so a
 	// same-tree preindex built at a different commit is still an exact match.
-	exactFullPreindex := preindexCacheHit &&
-		preindexedSnapshot.Header.Tree == source.tree &&
-		preindexedSnapshot.Header.RepoKey == source.key
 	if exactFullPreindex && options.byteOrderMarksRecorded {
 		selection.byteOrderMarked, selection.byteOrderUnrecorded = byteOrderMarkCoverage(preindexedSnapshot, source.paths)
 		selection.byteOrderMarkedKnown = true
@@ -2896,7 +2919,7 @@ func preselectSearchFiles(
 	// which made the first answer for a query differ from every later one.
 	// Selection still precedes the build, so a query nothing matches builds nothing.
 	coldCompleteFollows := options.coldCompleteEligible && source.commit != "" &&
-		coldCompleteSnapshotFits(len(source.paths))
+		coldCompleteSnapshotFits(repositoryFiles)
 	grepPatterns, grepSafe := searchGitGrepPatterns(q.terms)
 	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		var matches []string
@@ -3362,7 +3385,7 @@ func preselectSearchFiles(
 			contentReads++
 		} else {
 			// Unread, oversized or failed: whether it contains a query term is UNKNOWN, so
-			// this pass can no longer give an exact repository-wide document frequency.
+			// this pass can no longer give an exact document frequency for the search scope.
 			contentReadFailures++
 		}
 		contentReadMu.Unlock()
@@ -3413,7 +3436,7 @@ func preselectSearchFiles(
 		}
 		matchedMu.Unlock()
 		// The posting lists are a by-product of a match this loop already computed. Recording them
-		// here is what makes a repository-wide literal lookup free later on.
+		// here lets literal lookup reuse the scan of the search scope.
 		selection.termPostings.record(filePath, matched, q.terms)
 		legacyScore := pathScore + contentScore + searchPathPrior(q, filePath)
 		return searchFileCandidate{
@@ -3512,7 +3535,7 @@ func preselectSearchFiles(
 		}
 		selection.preselectionFilesExamined += len(source.paths) * gitIndexPasses
 		// The content pass ran over a Git-narrowed pool, so the posting lists cover only part of
-		// the corpus. Discard them rather than let a block compute a repository-wide total from a
+		// the corpus. Discard them rather than let a block compute a total for the scope from a
 		// subset — Git is here, so the exact answer is one grep away.
 		selection.termPostings = newSearchTermPostings()
 		selection.gitGrepUsable = true
@@ -4608,7 +4631,7 @@ type searchIDFInputs struct {
 }
 
 // searchChooseIDFStatistics returns the document frequencies, file count and whether they are
-// exact repository-wide statistics. The sample fallback's N is the number of selected files
+// exact for the search scope. The sample fallback's N is the number of selected files
 // actually INSPECTED — a selected file that could not be read is unknown, and counting it in N
 // while its matches are missing from DF is the defect exactness revocation exists to prevent.
 func searchChooseIDFStatistics(in searchIDFInputs) (map[string]int, int, bool) {
@@ -4627,13 +4650,13 @@ func searchChooseIDFStatistics(in searchIDFInputs) (map[string]int, int, bool) {
 //
 // The selected files are the ones preselection kept BECAUSE they contain the most query words, so
 // within them nearly every query word is common and its idf collapses toward zero. A word that is
-// rare in the repository — the one that actually identifies the target — then weighs no more than
+// rare in the search scope — the one that actually identifies the target — then weighs no more than
 // a word every file shares, and the target's matches cannot outscore a fixed path prior.
 //
-// When the selection can supply exact repository-wide counts (corpusFiles > 0), idf uses them:
+// When the selection can supply exact counts for the search scope (corpusFiles > 0), idf uses them:
 // document frequency is the number of text files whose CONTENT contains the term, over every file
-// in the tree. Every backend that can know this computes the same number — the content pass from
-// its posting totals, Git tree grep and whole-tree selections by counting over their selected files,
+// in scope. Every backend that can know this computes the same number — the content pass from
+// its posting totals, Git tree grep and exhaustive selections by counting over their selected files,
 // which contain every match — so a query scores the same whichever backend served it. A
 // Git-narrowed or bounded pass cannot know it, and keeps the sample statistics.
 func searchCorpusIDFStatistics(sampleDF map[string]int, sampleFiles int, corpusDF map[string]int, corpusFiles int) (map[string]int, int) {

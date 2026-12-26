@@ -1,0 +1,2 @@
+Ruby finds an inherited response helper on a subclass
++ Ruby:get_schema.rb:method:GetSchema.call -> Ruby:base_tool.rb:method:BaseTool.text_response

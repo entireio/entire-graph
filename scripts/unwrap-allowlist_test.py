@@ -74,6 +74,11 @@ class AllowListTest(unittest.TestCase):
     def test_unchanged_tree_passes(self):
         self.assertEqual(self.tree("check"), (0, "unwrap allow-list holds: 2 calls in 2 files\n"))
 
+    def test_the_list_stores_no_total(self):
+        # Two changes to different files would both rewrite a stored total.
+        comments = [l for l in self.tree.list.read_text().splitlines() if l.startswith("#")]
+        self.assertFalse([l for l in comments if any(c.isdigit() for c in l)], comments)
+
     def test_a_new_unwrap_fails(self):
         self.tree.write("parse.rs", PARSE + "pub fn second(v: &[u8]) -> u8 { *v.first().unwrap() }\n")
         code, out = self.tree("check")
