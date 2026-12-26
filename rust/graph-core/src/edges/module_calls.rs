@@ -783,6 +783,11 @@ mod tests {
                 "here=$(dirname \"$0\")\nfor ((i = 0; i < 2; i++)); do \"$here/b.sh\"; done\n",
                 &[("CALLS", "scripts/b.sh")],
             ),
+            // Long options, interpolated trap text and prose that spell the name.
+            (
+                "root=$(cd \"$(dirname \"$0\")\" && pwd)\ntmp=$(mktemp)\ntrap \"rm -f $tmp\" EXIT\n\"$root/b.sh\" --root /tmp --root=x -DSRC=1\necho \"$x root\" \"$tmp root\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
             // Text that only looks like the name is no mention of it.
             (
                 "here=$(dirname \"$0\")\necho \"here we go\" 'here, again'\n\"$here/b.sh\"\n",
@@ -863,6 +868,11 @@ mod tests {
             ),
             ("[ -n \"$x\" ] && # set the directory\n  here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\") &\nwait\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nwait -np \"$n\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -r $'\\x68ere' < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -r $'h\\145re' < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet --here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx='--here'\n: $((x))\n\"$here/b.sh\"\n", &[]),
             // Writes that never reach the shell that reads them.
             ("here=$(dirname \"$0\") ./setup.sh\n\"$here/b.sh\"\n", &[]),
             ("echo | here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),

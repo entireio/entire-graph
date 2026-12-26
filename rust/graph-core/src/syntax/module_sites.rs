@@ -136,7 +136,7 @@ fn unquoted(node: Node, src: &str) -> Option<String> {
     match node.ty() {
         b"word" | b"number" | b"string_content" => Some(unescape(text)),
         b"raw_string" => Some(text.trim_matches('\'').into()),
-        b"ansi_c_string" => Some(unescape(text.strip_prefix('$')?.trim_matches('\''))),
+        b"ansi_c_string" => Some(ansi_c(text.strip_prefix("$'")?.strip_suffix('\'')?)),
         b"string" | b"concatenation" => {
             node.children()
                 .into_iter()
@@ -147,6 +147,54 @@ fn unquoted(node: Node, src: &str) -> Option<String> {
         }
         _ => None,
     }
+}
+
+// The text of a `$'...'` string with its escapes decoded: `\x68`, `\150`,
+// `\u0068` and `\U00000068` all stand for `h`.
+fn ansi_c(body: &str) -> String {
+    let mut out = String::new();
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(kind) = chars.next() else {
+            break;
+        };
+        let (radix, width) = match kind {
+            'x' => (16, 2),
+            'u' => (16, 4),
+            'U' => (16, 8),
+            '0'..='7' => (8, 2),
+            'n' => {
+                out.push('\n');
+                continue;
+            }
+            't' => {
+                out.push('\t');
+                continue;
+            }
+            other => {
+                out.push(other);
+                continue;
+            }
+        };
+        let mut digits = String::new();
+        if radix == 8 {
+            digits.push(kind);
+        }
+        while digits.len() < width + usize::from(radix == 8) {
+            match chars.peek() {
+                Some(d) if d.is_digit(radix) => digits.push(*d),
+                _ => break,
+            }
+            chars.next();
+        }
+        let code = u32::from_str_radix(&digits, radix).ok();
+        out.extend(code.and_then(char::from_u32));
+    }
+    out
 }
 
 // A word with no expansion in it.
@@ -166,7 +214,6 @@ fn name_char(c: char) -> bool {
 // `let x=here=1` or `'here = 1'`. The grammar leaves a command's arguments
 // as opaque words, so this reads the one word, never the surrounding source.
 fn named(word: &str) -> Vec<&str> {
-    let word = word.trim();
     let leading = |w: &str| -> Option<usize> {
         let end = w.find(|c: char| !name_char(c)).unwrap_or(w.len());
         let (name, rest) = w.split_at(end);
@@ -174,11 +221,20 @@ fn named(word: &str) -> Vec<&str> {
         let target = rest.is_empty() || rest.starts_with(['=', '[']) || rest.starts_with("+=");
         (name_like && target).then_some(end)
     };
+    // An option names a variable only as the whole value attached to a
+    // one-letter flag, as in `-vhere`; a long option such as `--root` or
+    // `--dir=x` names none.
+    if let Some(option) = word.strip_prefix('-') {
+        let attached = option
+            .strip_prefix(|c: char| c.is_ascii_alphabetic())
+            .filter(|_| !option.starts_with('-'));
+        return attached
+            .filter(|a| leading(a) == Some(a.len()))
+            .into_iter()
+            .collect();
+    }
     let mut names = vec![];
     names.extend(leading(word).map(|end| &word[..end]));
-    if let Some(attached) = word.strip_prefix('-').and_then(|w| w.get(1..)) {
-        names.extend(leading(attached).map(|end| &attached[..end]));
-    }
     const ASSIGN: [&str; 12] = [
         "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|=", "++", "--",
     ];
@@ -354,6 +410,14 @@ impl OwnDirs {
                         }
                         dirs.unknown
                             .extend(named(&word).into_iter().map(String::from));
+                        // A value may be evaluated as arithmetic later, as in
+                        // `x='--here'; : $((x))`, so a leading `--` or `++`
+                        // there is no option.
+                        if parent.ty() == b"variable_assignment" {
+                            let word = word.trim_start_matches(['+', '-']);
+                            dirs.unknown
+                                .extend(named(word).into_iter().map(String::from));
+                        }
                     }
                 }
                 b"simple_expansion" => known.extend(plain_variable(n).map(|v| v.start())),
@@ -519,14 +583,49 @@ impl OwnDirs {
                             .flatten();
                     }
                     let computed = |a: &Node| !fixed(*a, src);
-                    // A computed operand after `-v`, or `-v"$name"`.
-                    let option = |flag: &str| {
-                        args.windows(2)
-                            .any(|p| text(p[0]) == flag && computed(&p[1]))
-                            || args
-                                .iter()
-                                .any(|a| computed(a) && text(*a).starts_with(flag))
+                    // A computed operand after a flag such as `-v`, also in a
+                    // group (`-np`), or attached to it (`-v"$name"`).
+                    let option = |letter: char| {
+                        let flags = |w: &str| {
+                            w.strip_prefix('-')
+                                .filter(|f| !f.starts_with('-'))
+                                .map(|f| {
+                                    f.chars()
+                                        .take_while(|c| c.is_ascii_alphabetic())
+                                        .collect::<String>()
+                                })
+                        };
+                        args.windows(2).any(|p| {
+                            unquoted(p[0], src)
+                                .and_then(|w| flags(&w))
+                                .is_some_and(|f| f.ends_with(letter))
+                                && computed(&p[1])
+                        }) || args.iter().any(|a| {
+                            computed(a) && flags(text(*a)).is_some_and(|f| f.contains(letter))
+                        })
                     };
+                    // Code that is computed as a whole, as in `trap "$code"`:
+                    // it starts with an expansion. Literal text around an
+                    // expansion, as in `trap "rm -f $tmp" EXIT`, is read as
+                    // words.
+                    let code = |a: &Node| {
+                        let mut parts = vec![];
+                        flatten(*a, &mut parts);
+                        parts.first().is_some_and(|p| {
+                            matches!(
+                                p.ty(),
+                                b"simple_expansion" | b"expansion" | b"command_substitution"
+                            )
+                        })
+                    };
+                    if name.as_deref() == Some("let") {
+                        // `let --here` decrements; the option rule does not apply.
+                        for word in args.iter().filter_map(|a| unquoted(*a, src)) {
+                            let word = word.trim_start_matches(['+', '-']);
+                            dirs.unknown
+                                .extend(named(word).into_iter().map(String::from));
+                        }
+                    }
                     // `source` or `.` fed a here-document or a here-string
                     // runs its text in this shell, like `eval`.
                     let fed = |r: Node| {
@@ -539,16 +638,17 @@ impl OwnDirs {
                             fed(n) || (parent.ty() == b"redirected_statement" && fed(parent))
                         }
                         Some("read") => read_target_computed(&args, src),
-                        Some("mapfile" | "readarray" | "getopts" | "let" | "trap") => {
+                        Some("mapfile" | "readarray" | "getopts" | "let") => {
                             args.iter().any(computed)
                         }
+                        Some("trap") => args.iter().any(code),
                         Some("declare" | "typeset" | "local" | "export" | "readonly") => {
                             args.iter().any(|a| {
                                 computed(a) || (text(*a).starts_with('-') && text(*a).contains('n'))
                             })
                         }
-                        Some("printf") => option("-v"),
-                        Some("wait") => option("-p"),
+                        Some("printf") => option('v'),
+                        Some("wait") => option('p'),
                         _ => false,
                     };
                 }
