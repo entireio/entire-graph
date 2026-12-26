@@ -155,8 +155,9 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 				// popd has no literal target, so their root becomes unknown
 				// instead of wrong. pushd and popd print the stack.
 				dirPrefix += "pushd; "
-				b.ambiguous = b.ambiguous || cmd.Name != "cd"
 			}
+			// pushd, popd and a cd that is not neutral, such as cd -, print.
+			b.ambiguous = b.ambiguous || cmd.Name != "cd" || !cmd.Neutral()
 			return true
 		}
 		if cmd.Heredoc {

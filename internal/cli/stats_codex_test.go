@@ -283,6 +283,8 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 		"echo noise >/dev/stdout; entire graph query --query x",
 		"pushd src; entire graph query --query x",
 		"entire graph query --query x >& out.txt",
+		"cd /tmp; entire graph query --query x; cd -",
+		"entire graph query --query x; CDPATH=/ cd tmp",
 	} {
 		var batch codexBatch
 		batch.shellBatch(t.Context(), cmd, 0)

@@ -198,6 +198,12 @@ func attributedStatement(n *sitter.Node, src []byte, visit func(ShellStage) bool
 	return neutral(stage) || accepted && !directoryCommand(stage.Name), true
 }
 
+// Neutral reports a stage that cannot change whether a later command runs
+// or what it prints, apart from the directory.
+func (s ShellStage) Neutral() bool {
+	return neutral(s)
+}
+
 func directoryCommand(name string) bool {
 	return name == "cd" || name == "pushd" || name == "popd"
 }
