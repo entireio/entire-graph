@@ -1149,7 +1149,7 @@ Get-Thing"#,
 
     #[test]
     fn quoted_module_paths_preserve_literal_characters() {
-        for command in ["using module", "Import-Module -Name"] {
+        for command in ["using module", "Import-Module", "Import-Module -Name"] {
             let edges = run(&[
                 (
                     "run.ps1",
@@ -1205,6 +1205,7 @@ Import-Module @options
 Import-Module -Name @{ModuleName='Tools'}
 Import-Module "$dir/Tools.psm1"
 Import-Module "./With$Tag.psm1"
+Import-Module -Name "./With$Tag.psm1"
 Get-Tag
 Get-Thing"#,
             ),
