@@ -617,10 +617,61 @@ pub(super) fn masked(src: &[u8]) -> Vec<u8> {
     mask::mask(src, true)
 }
 
+// A preprocessor condition that is a plain decimal literal, inside any depth
+// of parentheses, has a fixed value: zero is false, any other number true.
+// Anything else, a suffix or another base included, is not decided here.
+fn literal_condition(condition: Node, src: &[u8]) -> Option<bool> {
+    let mut n = condition;
+    for _ in 0..LIMIT {
+        match n.ty() {
+            b"parenthesized_expression" | b"preproc_parenthesized_expression" => {
+                let [inner] = n.children()[..] else {
+                    return None;
+                };
+                n = inner;
+            }
+            b"number_literal" => {
+                let digits = n.text(src);
+                return digits
+                    .iter()
+                    .all(u8::is_ascii_digit)
+                    .then(|| digits.iter().any(|&d| d != b'0'));
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Whether `child` of `parent` is code the preprocessor removes: the body of
+/// an `#if` or `#elif` whose condition is a literal zero, or the `#else` or
+/// `#elif` branch of one whose condition is a literal non-zero number. A walk
+/// that skips these children never enters dead code at any depth.
+pub(super) fn disabled(parent: Node, child: Node, src: &[u8]) -> bool {
+    if !matches!(parent.ty(), b"preproc_if" | b"preproc_elif") {
+        return false;
+    }
+    let Some(condition) = parent.field(b"condition") else {
+        return false;
+    };
+    let Some(taken) = literal_condition(condition, src) else {
+        return false;
+    };
+    let alternative = parent
+        .field(b"alternative")
+        .is_some_and(|a| a.start() == child.start());
+    if taken {
+        alternative
+    } else {
+        !alternative && child.start() >= condition.end()
+    }
+}
+
 // A header the C grammar rejects is Objective-C when the Objective-C grammar
 // reads Objective-C in it without error: a message, a block, a block pointer
 // or an @ literal. Comments and strings are leaves of that tree, so lookalikes
-// inside them do not count, and a header C accepts is never reparsed.
+// inside them do not count, nor does code the preprocessor removes, and a
+// header C accepts is never reparsed.
 fn objective_c_expressions(src: &[u8]) -> bool {
     let mut parser = Parser::new(unsafe { tree_sitter_objc() });
     let masked = super::mask::objc(src);
@@ -651,7 +702,11 @@ fn objective_c_expressions(src: &[u8]) -> bool {
             {
                 return true
             }
-            _ => stack.extend(n.children()),
+            _ => stack.extend(
+                n.children()
+                    .into_iter()
+                    .filter(|c| !disabled(n, *c, &masked)),
+            ),
         }
     }
     false
@@ -830,6 +885,23 @@ mod tests {
             let (f, _) = header(src);
             assert_eq!(f.language, expected, "{src}");
         }
+        // Objective-C the preprocessor removes is not in the file.
+        const OBJC: &str = "static id value(void) { return @\"ok\"; }\n\
+                            static void kick(id x) { [x run]; }\n";
+        for src in [
+            format!("#if 0\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if (0)\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if ((0))\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#if 1\nint live;\n#else\n{OBJC}#endif\nint broken( ;\n"),
+            format!("#ifdef X\n#if 0\n{OBJC}#endif\n#endif\nint broken( ;\n"),
+        ] {
+            let (f, parsed) = header(&src);
+            assert_eq!(f.language, "C", "{src}");
+            assert!(
+                parsed.failures.iter().any(|d| d.code == "E_PARSE_ERROR"),
+                "{src}: {parsed:?}"
+            );
+        }
         // A .c file keeps its language whatever it contains.
         let mut f = File {
             path: "sample.c".into(),
@@ -839,6 +911,54 @@ mod tests {
         };
         assert!(!parse_refined(&mut f).failures.is_empty());
         assert_eq!(f.language, "C");
+    }
+
+    #[test]
+    fn header_objective_c_beside_dead_blocks() {
+        // Live Objective-C outside a dead block still relabels.
+        let (f, parsed) = header(concat!(
+            "#if 0\nint dead;\n#endif\n",
+            "static id value(void) { return @\"ok\"; }\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed.failures.is_empty(), "{parsed:?}");
+        // The #else branch of `#if 0` is live. C keeps only the first branch
+        // of a conditional, so the C error here is the unrelated one.
+        let (f, parsed) = header(concat!(
+            "#if 0\nint dead;\n#else\n",
+            "static id value(void) { return @\"ok\"; }\n",
+            "#endif\nint broken( ;\n",
+        ));
+        assert_eq!(f.language, "Objective-C");
+        assert!(parsed
+            .entities
+            .iter()
+            .any(|e| e.name == "value" && e.start_line == 4));
+    }
+
+    #[test]
+    fn declaration_macros_defined_in_dead_blocks() {
+        const DEF: &str = "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)\n";
+        const USE: &str = "DECL(make, void, void *, int *);\n";
+        for language in ["C", "Objective-C"] {
+            for src in [
+                format!("{DEF}{USE}"),
+                format!("#if 1\n{DEF}#endif\n{USE}"),
+                format!("#if 0\n#else\n{DEF}#endif\n{USE}"),
+            ] {
+                let parsed = raw(language, &src);
+                assert!(parsed.failures.is_empty(), "{language}: {src}: {parsed:?}");
+            }
+            for src in [
+                format!("#if 0\n{DEF}#endif\n{USE}"),
+                format!("#if (0)\n{DEF}#endif\n{USE}"),
+                format!("#if ((0))\n{DEF}#endif\n{USE}"),
+                format!("#if 1\n#else\n{DEF}#endif\n{USE}"),
+            ] {
+                let parsed = raw(language, &src);
+                assert!(!parsed.failures.is_empty(), "{language}: {src}");
+            }
+        }
     }
 
     #[test]

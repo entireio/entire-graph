@@ -54,6 +54,13 @@ func TestRustChangeParserObjectiveCHeader(t *testing.T) {
 	if err != nil || status.ParseError || lang != "Objective-C" || len(got) != 1 || got[0].Name != "value" {
 		t.Fatalf("got %v, %s, %+v, %v", got, lang, status, err)
 	}
+	// Objective-C inside `#if 0` is removed by the preprocessor, so a broken
+	// header stays C.
+	dead := "#if 0\nstatic id value(void) { return @\"ok\"; }\n#endif\nint broken( ;\n"
+	got, lang, status, err = p.parse(ctx, "sample.h", dead)
+	if err != nil || !status.ParseError || lang != "C" || len(got) != 0 {
+		t.Fatalf("dead block: got %v, %s, %+v, %v", got, lang, status, err)
+	}
 	if err := p.finish(); err != nil {
 		t.Fatal(err)
 	}

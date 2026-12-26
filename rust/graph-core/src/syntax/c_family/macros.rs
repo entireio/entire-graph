@@ -71,16 +71,6 @@ fn tokens(root: Node, src: &[u8], grammar: *const c_void, directives: bool, out:
             _ => {}
         }
         let conditional = ty.starts_with(b"preproc_if") || ty.starts_with(b"preproc_el");
-        // Nothing in an `#if 0` block is defined; its #else branch is a sibling.
-        if ty == b"preproc_if"
-            && n.field(b"condition")
-                .is_some_and(|c| c.text(src).trim_ascii() == b"0")
-        {
-            if let Some(alternative) = n.field(b"alternative") {
-                stack.push(alternative);
-            }
-            continue;
-        }
         if ty.starts_with(b"preproc_") && !conditional {
             continue;
         }
@@ -98,11 +88,12 @@ fn tokens(root: Node, src: &[u8], grammar: *const c_void, directives: bool, out:
             }
             continue;
         }
+        // Nothing the preprocessor removes is defined or used.
         stack.extend(
             children
                 .into_iter()
                 .rev()
-                .filter(|c| !test.contains(&c.start())),
+                .filter(|c| !test.contains(&c.start()) && !disabled(n, *c, src)),
         );
     }
 }
