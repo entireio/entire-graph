@@ -421,14 +421,19 @@ impl Calls<'_> {
                     return Some(Member::Value);
                 }
             }
-            // A type parameter or a primary-constructor parameter, which a
-            // record also declares as a public property.
-            let access = if declared.record {
+            // A record's primary-constructor parameter is a public
+            // property. A type parameter, or a class's or a struct's
+            // primary-constructor parameter, is visible only inside the type;
+            // a field, also declared over the type's body, was read above.
+            let access = if declared.properties.iter().any(|p| p == name) {
                 Access::Public
             } else {
                 Access::Private
             };
-            if scopes.declares_directly(name, &declared.span) && accessible(access) {
+            if scopes.declares_directly(name, &declared.span)
+                && !declared.members.iter().any(|m| m.name == name)
+                && accessible(access)
+            {
                 return Some(Member::Value);
             }
         }
@@ -1332,5 +1337,33 @@ mod tests {
             ),
         ]);
         assert_eq!(targets(&edges, "U.M"), ["Top.cs:Inner.Ping"], "{edges:?}");
+    }
+
+    #[test]
+    fn a_record_parameter_is_a_public_property() {
+        // A record's primary-constructor parameter is a public property,
+        // which hides the path in a derived record; its private field and
+        // its type parameter do not, nor does a class's primary-constructor
+        // parameter.
+        let use_cs = "using Lib;\n\
+            public record P(Lib.Holder Foo);\n\
+            public record DP : P { DP() : base(null) {} void M() { Foo.Inner.Ping(); } }\n\
+            public record F { private static Lib.Holder Foo; }\n\
+            public record DF : F { void M() { Foo.Inner.Ping(); } }\n\
+            public record G<Foo>;\n\
+            public record DG : G<int> { void M() { Foo.Inner.Ping(); } }\n\
+            public class C(Lib.Holder Foo);\n\
+            public class DC : C { DC() : base(null) {} void M() { Foo.Inner.Ping(); } }";
+        let edges = edges_of(&[(LIB.0, LIB.1.to_owned()), ("Use.cs", use_cs.to_owned())]);
+        assert!(
+            !targets(&edges, "DP.M").contains(&"Lib.cs:Inner.Ping"),
+            "{edges:?}"
+        );
+        for from in ["DF.M", "DG.M", "DC.M"] {
+            assert!(
+                targets(&edges, from).contains(&"Lib.cs:Inner.Ping"),
+                "{from}: {edges:?}"
+            );
+        }
     }
 }

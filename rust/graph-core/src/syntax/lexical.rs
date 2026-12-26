@@ -23,10 +23,9 @@ pub(crate) struct Container {
     /// (field-like and with accessors), delegates and nested types.
     /// Constructors, finalizers, indexers and operators have no such name.
     pub(crate) members: Vec<Declared>,
-    /// Whether a C# type is a record, whose primary-constructor parameters
-    /// are public properties; a class's or a struct's are visible only in
-    /// its own body.
-    pub(crate) record: bool,
+    /// The primary-constructor parameters of a C# record, which are public
+    /// properties; a class's or a struct's are visible only in its body.
+    pub(crate) properties: Vec<String>,
     pub(crate) module: bool,
     /// A Rust inline module whose own body imports its parent with
     /// `use super::*;`.
@@ -359,6 +358,18 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                     nested,
                 })
                 .collect();
+            let properties = if matches!(ty, b"record_declaration" | b"record_struct_declaration") {
+                n.children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"parameter_list")
+                    .flat_map(|list| list.children())
+                    .filter(|p| p.ty() == b"parameter")
+                    .filter_map(name_of)
+                    .map(name)
+                    .collect()
+            } else {
+                vec![]
+            };
             if let Some(type_name) = name_of(n) {
                 // As written, `@` included, the way the type's symbol is
                 // named.
@@ -368,7 +379,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                     name: written.unwrap_or_default().to_owned(),
                     bases,
                     members,
-                    record: matches!(ty, b"record_declaration" | b"record_struct_declaration"),
+                    properties,
                     module: false,
                     glob_super: false,
                 });
@@ -497,7 +508,7 @@ fn rust_node(n: Node, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
                     name: rust_name(text(name)),
                     bases: vec![],
                     members: vec![],
-                    record: false,
+                    properties: vec![],
                     module: true,
                     glob_super: body
                         .children()
