@@ -793,6 +793,7 @@ pub(crate) fn resolve_masked_with_sites(
                         | "Clojure"
                         | "ClojureScript"
                         | "Kotlin"
+                        | "Scala"
                         | "PHP"
                         | "SQL"
                 )
@@ -1292,6 +1293,40 @@ impl Calls<'_> {
         true
     }
 
+    fn scala_names<'a>(
+        &self,
+        block: &'a str,
+        offset: usize,
+        mut tokens: Option<&mut scip::Tokens>,
+    ) -> std::collections::BTreeMap<&'a str, bool> {
+        let mut names = std::collections::BTreeMap::new();
+        let crate::syntax::call_sites::Exclusions::ScalaCalls(calls) = &self.source.call_exclusions
+        else {
+            return names;
+        };
+        let first = calls.partition_point(|site| site.start < offset);
+        for site in &calls[first..] {
+            if site.end > offset + block.len() {
+                break;
+            }
+            let start = site.start - offset;
+            // The file-level block has its declarations blanked in place.
+            let Some(name) = block.get(start..site.end - offset) else {
+                continue;
+            };
+            if self.source.content.get(site.clone()) != Some(name.as_bytes())
+                || resolver::ignored_call(name.as_bytes(), false)
+            {
+                continue;
+            }
+            if let Some(tokens) = tokens.as_deref_mut() {
+                tokens.push(name, start);
+            }
+            names.insert(name, false);
+        }
+        names
+    }
+
     fn scan(&self, from: Option<&Symbol>, block: &str, emit: &mut dyn FnMut(Relation)) {
         let lang = self.source.language.as_str();
         let id = from.map_or(&self.source.id, |s| &s.id);
@@ -1328,6 +1363,8 @@ impl Calls<'_> {
             std::collections::BTreeMap::new()
         } else if lang == "PHP" {
             self.php_names(from, block, false, emit, None)
+        } else if lang == "Scala" {
+            self.scala_names(block, from.map_or(0, |s| s.source_start_byte), None)
         } else {
             resolver::scan_names(block, js(lang), lang == "Dart", python.is_some())
         };

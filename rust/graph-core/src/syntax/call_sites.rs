@@ -1,4 +1,4 @@
-//! Byte ranges excluded from call scans, collected while the declaration
+//! Byte ranges for call scans, collected while the declaration
 //! parser still owns the syntax tree. Never change declaration text or IDs.
 use super::*;
 use std::ops::Range;
@@ -12,6 +12,9 @@ pub(crate) use types::TypeToken;
 #[derive(Debug, PartialEq)]
 pub(crate) enum Exclusions {
     Native(Vec<Range<usize>>),
+    // The finished call list needs no spare capacity. A slice also keeps
+    // the enum the size of the native vector on every file.
+    ScalaCalls(Box<[Range<usize>]>),
     Measured(Box<Validation>),
 }
 
@@ -25,13 +28,14 @@ impl Exclusions {
     pub(crate) fn native(&self) -> &[Range<usize>] {
         match self {
             Self::Native(ranges) => ranges,
+            Self::ScalaCalls(_) => &[],
             Self::Measured(facts) => &facts.native,
         }
     }
 
     pub(crate) fn validation(&self) -> Option<&Validation> {
         match self {
-            Self::Native(_) => None,
+            Self::Native(_) | Self::ScalaCalls(_) => None,
             Self::Measured(facts) => Some(facts),
         }
     }
@@ -318,12 +322,40 @@ pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
         Language::Clojure | Language::Go | Language::OCaml => true,
         Language::Ruby => src.windows(3).any(|s| s == b"def"),
-        Language::Scala => src.windows(5).any(|s| s == b"class"),
+        Language::Scala => src.contains(&b'('),
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),
         Language::Php => src.windows(3).any(|s| s == b"..."),
         _ => false,
     }
+}
+
+// Record direct callees in source order before the tree goes away. A class
+// parameter list and an extractor pattern can both spell Box(n), but neither
+// is an invocation. Qualified calls stay with the receiver resolver.
+pub(super) fn scala_calls(root: Node) -> Exclusions {
+    let mut calls = Vec::new();
+    let mut todo = vec![root];
+    while let Some(n) = todo.pop() {
+        let children = n.children();
+        let callee = match n.ty() {
+            b"instance_expression" => children
+                .iter()
+                .find(|c| c.ty() == b"type_identifier")
+                .copied(),
+            b"call_expression" => n.field(b"function").filter(|c| c.ty() == b"identifier"),
+            _ => None,
+        };
+        if let Some(name) = callee {
+            if n.field(b"arguments")
+                .is_some_and(|a| a.ty() == b"arguments")
+            {
+                calls.push(name.start()..name.end());
+            }
+        }
+        todo.extend(children.into_iter().rev());
+    }
+    Exclusions::ScalaCalls(calls.into_boxed_slice())
 }
 
 // A syntax quote contains executable islands. Each unquote cancels one
@@ -405,16 +437,6 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
                         }
                     }
                     ranges.push(start..name.end());
-                }
-                false
-            }
-            (Language::Scala, b"class_definition")
-                if children.iter().any(|c| c.ty() == b"class_parameters") =>
-            {
-                // A method's line can start with `class Service(...)`. Exclude
-                // only the declared name so calls in defaults and the body survive.
-                if let Some(name) = n.field(b"name") {
-                    ranges.push(name.start()..name.end());
                 }
                 false
             }
@@ -566,7 +588,11 @@ pub(crate) fn restore(f: &mut File, full: bool) {
         _ => return,
     };
     f.call_exclusions = parsed.call_exclusions;
-    // The host already owns cached diagnostics. Restore only the skip ranges.
+    // The host owns cached declaration diagnostics. A timeout while rebuilding
+    // the only source of Scala call sites leaves this resolution incomplete.
+    if f.language == "Scala" {
+        f.failures.extend(parsed.failures);
+    }
 }
 
 pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
@@ -602,31 +628,36 @@ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn scala_relations(src: &str, full: bool) -> Vec<(String, String, String, String)> {
+        let mut inv = crate::inventory::fixture_files(&[("Service.scala".into(), src.into())]);
+        inv.full = full;
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let file = &mut inv.files[0];
+        assert!(file
+            .symbols
+            .iter()
+            .any(|s| s.qualified_name == "Service.save"));
+        let cold = std::mem::take(&mut file.call_exclusions);
+        file.cached = true;
+        restore(file, full);
+        assert_eq!(file.call_exclusions, cold);
+        let mut rows = Vec::new();
+        crate::edges::resolve(&inv, &mut |r| {
+            rows.push((r.kind, r.from_id, r.to_id, r.resolution));
+        });
+        rows.sort();
+        rows
+    }
+
     #[test]
     fn scala_class_layout_preserves_only_the_real_construction() {
         let inline = include_str!("../../tests/testdata/scala-constructs/inline/Service.scala");
         let multiline =
             include_str!("../../tests/testdata/scala-constructs/multiline/Service.scala");
         for full in [false, true] {
-            let relations = |src: &str| {
-                let mut inv =
-                    crate::inventory::fixture_files(&[("Service.scala".into(), src.into())]);
-                inv.full = full;
-                crate::populate_with_options(&mut inv, 1, false);
-                assert!(inv.failures.is_empty(), "{:?}", inv.failures);
-                assert!(inv.files[0]
-                    .symbols
-                    .iter()
-                    .any(|s| s.qualified_name == "Service.save"));
-                let mut rows = Vec::new();
-                crate::edges::resolve(&inv, &mut |r| {
-                    rows.push((r.kind, r.from_id, r.to_id, r.resolution));
-                });
-                rows.sort();
-                rows
-            };
-            let rows = relations(inline);
-            assert_eq!(rows, relations(multiline), "full={full}");
+            let rows = scala_relations(inline, full);
+            assert_eq!(rows, scala_relations(multiline, full), "full={full}");
             let mut constructs = rows.iter().filter(|r| r.0 == "CONSTRUCTS");
             let Some((_, from, to, resolution)) = constructs.next() else {
                 panic!("missing new Service(r): {rows:?}");
@@ -635,6 +666,38 @@ mod tests {
             assert!(to.ends_with(":class:Service"), "{to}");
             assert_eq!(resolution, "exact");
             assert_eq!(constructs.next(), None);
+        }
+    }
+
+    #[test]
+    fn scala_header_defaults_and_extractor_patterns_are_not_method_constructions() {
+        let inline =
+            include_str!("../../tests/testdata/scala-constructs/defaults-inline/Service.scala");
+        let multiline =
+            include_str!("../../tests/testdata/scala-constructs/defaults-multiline/Service.scala");
+        for full in [false, true] {
+            let rows = scala_relations(inline, full);
+            assert_eq!(rows, scala_relations(multiline, full), "full={full}");
+            let constructs: Vec<_> = rows
+                .iter()
+                .filter(|r| r.0 == "CONSTRUCTS")
+                .map(|r| (r.1.rsplit(':').next(), r.2.rsplit(':').next(), r.3.as_str()))
+                .collect();
+            assert_eq!(
+                constructs,
+                [
+                    (Some("Box.replace"), Some("Box"), "exact"),
+                    (Some("Factory.fresh"), Some("Repo"), "exact"),
+                    (Some("Factory.pack"), Some("Box"), "exact"),
+                ],
+                "full={full}: {rows:?}"
+            );
+            assert!(
+                rows.iter().any(|r| r.0 == "CALLS"
+                    && r.1.ends_with(":method:Box.replace")
+                    && r.2.ends_with(":method:Box.adjust")),
+                "{rows:?}"
+            );
         }
     }
 
@@ -676,12 +739,6 @@ mod tests {
                 "PHP",
                 "<?php function run(){ $x = ghost(...); live(); }",
                 "...",
-            ),
-            (
-                "Ghost.scala",
-                "Scala",
-                "class Ghost(n: Int) { def copy = new Ghost(live()) }",
-                "Ghost(n:",
             ),
             (
                 "App.kt",

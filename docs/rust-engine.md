@@ -46,10 +46,11 @@ and PHP first-class callable references. TypeScript dynamic imports in text
 or comments produce no import edge. Rust also separates C# declarations on
 one line and respects Kotlin lambda parameters and Python import rebinding.
 
-In Scala, the call scan skips the declared name in a class header with
-parameters. A method sharing the line with `class Service(repo: Repo)`
-therefore has the same relations as one on the next line. An expression
-such as `new Service(r)` still produces a `CONSTRUCTS` edge.
+In Scala, direct calls use the parsed callee and each method's byte range.
+A method sharing the line with a class header cannot inherit its parameter
+defaults. An extractor pattern such as `case Box(n)` produces no construction.
+Both `new Service(r)` and a case class application such as `Box(n)` retain
+their `CONSTRUCTS` edges.
 
 In the multilang-relations fixture, the Kotlin declaration
 `class Session(val token: String)` does not instantiate `Session`.
