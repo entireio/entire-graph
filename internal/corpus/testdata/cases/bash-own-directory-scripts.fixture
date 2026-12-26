@@ -75,6 +75,10 @@ prefix=$(dirname "$0") ./setup.sh
 init() { later=$(dirname "$0"); }
 "$later/b.sh"
 
+file "scripts/runner-shadow.sh" 20
+sh b.sh
+sh() { :; }
+
 file "scripts/script-dir.sh" 92
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 "${SCRIPT_DIR}/b.sh"

@@ -9,7 +9,7 @@
 //! run before it, with what each must leave alone, for the resolver.
 use super::module_sites::literal;
 use super::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 
 /// Where a shell path resolves from.
@@ -70,7 +70,7 @@ pub(crate) struct Effects {
     pub opaque: bool,
     /// A function named `dirname`, `pwd` or `cd`.
     pub redefines: bool,
-    /// A `cd`, `pushd` or `popd` outside a child shell.
+    /// A `cd`, `pushd` or `popd`, in a child shell or not.
     pub moves: bool,
     /// Every variable it assigns, declares or unsets.
     pub names: HashSet<String>,
@@ -114,7 +114,7 @@ pub(super) fn interpreter(command: &str) -> Option<Option<&'static str>> {
 
 pub(super) fn analyze(root: Node, src: &str) -> Analysis {
     let events = Events::collect(root, src);
-    let sites = events.evaluate();
+    let sites = events.evaluate(&Facts::new(&events));
     let sources = (events.sources.iter())
         .map(|target| Sourced {
             zero: match target {
@@ -149,9 +149,11 @@ struct Form {
 struct Scope {
     // The innermost function body.
     function: Option<Range<usize>>,
-    // The innermost child shell: a subshell, a substitution, a pipeline
-    // stage or a command that `&` sends to the background.
-    confine: Option<Range<usize>>,
+    // In a child shell: a subshell, a substitution, a pipeline stage or a
+    // command that `&` sends to the background.
+    child: bool,
+    // In an own-directory form, whose `cd` moves only its child shell.
+    form: bool,
     // The innermost part that may not run: a branch of `if` or `case`, the
     // right side of `&&` or `||`, or a loop.
     branch: Option<Range<usize>>,
@@ -182,12 +184,10 @@ enum Kind {
         reach: Range<usize>,
     },
     // An expansion, or a declaration that keeps the value: `site` when it
-    // starts a command path, `freezes` for a declaration that makes the name
-    // read-only.
+    // starts a command path.
     Read {
         name: String,
         site: Option<usize>,
-        freezes: bool,
     },
     // An own-directory form written directly in a command path.
     Direct {
@@ -216,19 +216,7 @@ struct Event {
 #[derive(Default)]
 struct Events {
     list: Vec<Event>,
-    // Each function body, with the function's name.
-    functions: Vec<(Range<usize>, String)>,
-    // Each command by its name, which calls a function of that name: where
-    // and in what scope.
-    calls: Vec<(String, usize, Scope)>,
-    // Each other literal word, such as an argument or a value: a function
-    // it names may run at any point from there on.
-    uses: Vec<(String, usize, Scope)>,
     defines: HashSet<String>,
-    // The names `alias` defines, which replace commands only with
-    // `shopt -s expand_aliases`, and whether the file sets it.
-    aliases: Vec<String>,
-    expands: bool,
     loops: Vec<Range<usize>>,
     sources: Vec<Option<(String, Base)>>,
     paths: HashMap<usize, (String, usize)>,
@@ -287,11 +275,13 @@ impl Events {
                 b"function_definition" => Some(span.clone()),
                 _ => scope.function.clone(),
             };
-            // Each of these runs in a child shell, whose effects stay there.
+            // Each of these runs in a child shell.
             let inner = matches!(
                 n.ty(),
                 b"subshell" | b"command_substitution" | b"process_substitution"
             );
+            let form =
+                scope.form || (n.ty() == b"command_substitution" && own_dir(n, src).is_some());
             let all = n.all_children();
             let background: HashSet<usize> = all
                 .windows(2)
@@ -331,16 +321,13 @@ impl Events {
                 }
             }
             for child in n.children().into_iter().rev() {
-                let confine = if inner {
-                    Some(span.clone())
-                } else if n.ty() == b"pipeline" || background.contains(&child.start()) {
-                    Some(child.start()..child.end())
-                } else {
-                    scope.confine.clone()
-                };
                 let scope = Scope {
                     function: function.clone(),
-                    confine,
+                    child: scope.child
+                        || inner
+                        || n.ty() == b"pipeline"
+                        || background.contains(&child.start()),
+                    form,
                     branch: narrower(scope.branch.clone(), branch(n, child)),
                     onward: false,
                 };
@@ -357,8 +344,7 @@ impl Events {
                     if matches!(name.as_deref(), Some("dirname" | "pwd" | "cd")) {
                         ev.push(span.clone(), &scope, Kind::Redefine);
                     }
-                    ev.defines.extend(name.clone());
-                    ev.functions.push((span, name.unwrap_or_default()));
+                    ev.defines.extend(name);
                 }
                 // Arithmetic text the grammar leaves as words, such as the
                 // `here++` of `(( here++ ))`: each name in it may be assigned.
@@ -419,11 +405,7 @@ impl Events {
                         }
                         let kind = match assigns {
                             true => Kind::Write { name },
-                            false => Kind::Read {
-                                name,
-                                site: None,
-                                freezes: false,
-                            },
+                            false => Kind::Read { name, site: None },
                         };
                         ev.push(span.clone(), &scope, kind);
                     }
@@ -466,25 +448,6 @@ impl Events {
                 b"declaration_command" => {
                     let keyword = all.first().map(|k| k.ty()).unwrap_or_default();
                     let scoped = matches!(keyword, b"local" | b"declare" | b"typeset");
-                    // `declare -f` and `-F` name functions and change no
-                    // variable.
-                    let words = n.children();
-                    if scoped
-                        && words.iter().any(|c| {
-                            unquoted(*c, src).is_some_and(|w| {
-                                w.len() > 1
-                                    && w.starts_with(['-', '+'])
-                                    && w[1..].contains(['f', 'F'])
-                            })
-                        })
-                    {
-                        claimed.extend(
-                            (words.iter())
-                                .filter(|c| c.ty() == b"variable_name")
-                                .map(|c| c.start()),
-                        );
-                        continue;
-                    }
                     // Only `-r` and `-x` keep a value as it is assigned: `-g`
                     // writes from a function, `-i`, `-l` and `-u` change what
                     // is stored, `-a` and `-A` make an array.
@@ -525,43 +488,30 @@ impl Events {
                             continue;
                         };
                         let name = text(v).to_owned();
-                        if readonly && keeps {
-                            let freeze = Kind::Read {
-                                name: name.clone(),
-                                site: None,
-                                freezes: true,
-                            };
-                            ev.push(span.clone(), &scope, freeze);
-                        }
                         if valued {
                             declared.insert(c.start(), keeps.then_some(local));
                             continue;
                         }
                         claimed.insert(v.start());
                         let at = v.start()..v.end();
-                        if !keeps {
+                        // `readonly here` makes any later assignment fail, so
+                        // it counts as a write.
+                        if !keeps || readonly {
                             ev.push(at, &scope, Kind::Write { name });
                         } else if local {
                             // `local here` starts an empty variable there.
                             if let Some(f) = &scope.function {
                                 locals.insert((f.start, name.clone()));
                             }
-                            let reach = narrower(scope.confine.clone(), scope.function.clone());
-                            let reach = reach.unwrap_or(whole.clone());
                             let kind = Kind::Unset {
                                 name,
                                 local: true,
-                                reach,
+                                reach: scope.function.clone().unwrap_or(whole.clone()),
                             };
                             ev.push(at, &scope, kind);
-                        } else if !readonly {
+                        } else {
                             // `export here` keeps the value: a read.
-                            let kind = Kind::Read {
-                                name,
-                                site: None,
-                                freezes: false,
-                            };
-                            ev.push(at, &scope, kind);
+                            ev.push(at, &scope, Kind::Read { name, site: None });
                         }
                     }
                 }
@@ -588,10 +538,6 @@ impl Events {
                     claimed.insert(v.start());
                     let name = text(v).to_owned();
                     let value = n.field(b"value");
-                    // `on_exit=cleanup` may name a function to run later.
-                    if let Some(word) = value.and_then(|v| unquoted(v, src)) {
-                        ev.uses.push((word, n.start(), scope.clone()));
-                    }
                     if let Some(value) = value {
                         let (text, reads) = value_parts(value, src);
                         values.push(Value {
@@ -603,7 +549,7 @@ impl Events {
                         });
                     }
                     // A prefix such as `here=x cmd` sets the variable for
-                    // that command only.
+                    // that command only, and one in a child shell stays there.
                     let keeps = match parent.ty() {
                         b"declaration_command" => declared.get(&n.start()).copied().flatten(),
                         b"command" => None,
@@ -611,7 +557,8 @@ impl Events {
                     };
                     let plain = n.all_children().iter().any(|c| c.ty() == b"=");
                     let form = value.and_then(|v| own_dir(v, src).map(|f| (f, v)));
-                    let (Some(local), Some((form, value))) = (keeps.filter(|_| plain), form) else {
+                    let keeps = keeps.filter(|_| plain && !scope.child);
+                    let (Some(local), Some((form, value))) = (keeps, form) else {
                         ev.push(span, &scope, Kind::Write { name });
                         continue;
                     };
@@ -622,10 +569,7 @@ impl Events {
                         locals.insert((f.start, name.clone()));
                     }
                     let reach = narrower(
-                        narrower(
-                            scope.confine.clone(),
-                            scope.function.clone().filter(|_| local),
-                        ),
+                        scope.function.clone().filter(|_| local),
                         scope.branch.clone(),
                     );
                     let kind = Kind::Capture {
@@ -674,18 +618,6 @@ impl Events {
                         });
                         if let Some(arg) = n.field(b"argument").filter(|_| runs) {
                             ev.site(arg, src, &scope, &mut claimed);
-                        }
-                        let called = unquoted(unwrap(cmd, b"command_name"), src);
-                        // `trap` reads its own code.
-                        if called.as_deref() != Some("trap") {
-                            for arg in arguments(n) {
-                                if let Some(word) = unquoted(arg, src) {
-                                    ev.uses.push((word, arg.start(), scope.clone()));
-                                }
-                            }
-                        }
-                        if let Some(called) = called {
-                            ev.calls.push((called, n.start(), scope.clone()));
                         }
                     }
                     // `command -v x` runs nothing.
@@ -742,10 +674,6 @@ impl Events {
             }
         }
         ev.list.sort_by_key(|e| e.at);
-        let aliases = std::mem::take(&mut ev.aliases);
-        if ev.expands {
-            ev.defines.extend(aliases);
-        }
         ev
     }
 
@@ -765,7 +693,6 @@ impl Events {
                 Kind::Read {
                     name: text(v).to_owned(),
                     site: Some(site),
-                    freezes: false,
                 }
             }
             Head::Form(form, value) => Kind::Direct { form, site, value },
@@ -782,7 +709,7 @@ impl Events {
     }
 
     // The code of the trap the command at `span` sets: each of its events
-    // may run at any point from there on, and so may each function it names.
+    // may run at any point from there on.
     fn adopt(&mut self, code: Events, span: Range<usize>, scope: &Scope) {
         let scope = Scope {
             onward: true,
@@ -798,11 +725,7 @@ impl Events {
                     local: false,
                     reach: 0..usize::MAX,
                 },
-                Kind::Read { name, freezes, .. } => Kind::Read {
-                    name,
-                    site: None,
-                    freezes,
-                },
+                Kind::Read { name, .. } => Kind::Read { name, site: None },
                 Kind::Direct { .. } => continue,
                 Kind::Source => {
                     self.sources.push(None);
@@ -811,9 +734,6 @@ impl Events {
                 kind => kind,
             };
             self.push(span.clone(), &scope, kind);
-        }
-        for (name, ..) in code.calls.into_iter().chain(code.uses) {
-            self.uses.push((name, span.start, scope.clone()));
         }
         self.defines.extend(code.defines);
     }
@@ -831,15 +751,10 @@ impl Events {
         arithmetic: &mut HashSet<String>,
     ) {
         let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
-        // A name an argument gives a builtin that stores into it.
+        // The word an argument gives a builtin that stores into the name it
+        // starts with.
         let mut writes = Vec::<String>::new();
         let mut opaque = false;
-        let name_in = |word: &str, writes: &mut Vec<String>| {
-            let end = word.find(|c: char| !name_char(c)).unwrap_or(word.len());
-            if word[..end].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
-                writes.push(word[..end].to_owned());
-            }
-        };
         match name {
             "eval" => opaque = true,
             "source" | "." if fed => opaque = true,
@@ -860,7 +775,7 @@ impl Events {
                 self.sources.push(target);
                 self.push(span.clone(), scope, Kind::Source);
             }
-            "cd" | "pushd" | "popd" => self.push(span.clone(), scope, Kind::Move),
+            "cd" | "pushd" | "popd" if !scope.form => self.push(span.clone(), scope, Kind::Move),
             // Its operands, and the value of `-a`; the values of its other
             // options are text.
             "read" => {
@@ -870,7 +785,7 @@ impl Events {
                         unquoted(*arg, src).filter(|w| w.len() > 1 && w.starts_with('-'))
                     else {
                         match unquoted(*arg, src) {
-                            Some(word) => name_in(&word, &mut writes),
+                            Some(word) => writes.push(word),
                             None => opaque = true,
                         }
                         continue;
@@ -881,12 +796,12 @@ impl Events {
                         }
                         let attached = &word[i + 1..];
                         if letter == 'a' && !attached.is_empty() {
-                            name_in(attached, &mut writes);
+                            writes.push(attached.to_owned());
                         } else if attached.is_empty() {
                             let value = rest.next();
                             if letter == 'a' {
                                 match value.and_then(|v| unquoted(*v, src)) {
-                                    Some(word) => name_in(&word, &mut writes),
+                                    Some(word) => writes.push(word),
                                     None => opaque |= value.is_some(),
                                 }
                             }
@@ -921,18 +836,18 @@ impl Events {
                     let attached = &word[1 + at + letter.len_utf8()..];
                     if attached.is_empty() {
                         match rest.next().map(|v| unquoted(*v, src)) {
-                            Some(Some(word)) => name_in(&word, &mut writes),
+                            Some(Some(word)) => writes.push(word),
                             Some(None) => opaque = true,
                             None => {}
                         }
                     } else {
-                        name_in(attached, &mut writes);
+                        writes.push(attached.to_owned());
                     }
                     break;
                 }
             }
             "getopts" => match args.get(1).map(|a| unquoted(*a, src)) {
-                Some(Some(word)) => name_in(&word, &mut writes),
+                Some(Some(word)) => writes.push(word),
                 Some(None) => opaque = true,
                 None => {}
             },
@@ -947,7 +862,7 @@ impl Events {
                                 rest.next();
                             }
                         }
-                        Some(word) => name_in(&word, &mut writes),
+                        Some(word) => writes.push(word),
                         None => opaque = true,
                     }
                 }
@@ -979,20 +894,14 @@ impl Events {
                         opaque |= scoped && word.starts_with('-') && word.contains('n');
                         continue;
                     }
-                    name_in(&word, &mut writes);
+                    writes.push(word);
                 }
-            }
-            // A computed command they run is not known, unless a `/` in it
-            // makes it a file.
-            "exec" | "env" | "nohup" | "sudo" | "xargs" => {
-                opaque |= wrapped(name, args, src)
-                    .is_some_and(|c| unquoted(*c, src).is_none() && !runs_file(*c, src));
             }
             // `trap CODE SIGNAL...` runs its code whenever a signal arrives,
             // `DEBUG` before every command: at any point from here on. Code
-            // that is text is read like a function body, and code that is
+            // that is text is parsed and runs there, and code that is
             // computed is unknown, like `eval`. Code for `EXIT` alone runs
-            // after every path in the file.
+            // after every path in the file, too late to change a read.
             "trap" => {
                 let words: Vec<_> = args.iter().map(|a| unquoted(*a, src)).collect();
                 let start = (words.iter())
@@ -1018,122 +927,60 @@ impl Events {
                     }
                 }
             }
-            // `shopt -s lastpipe` runs the last stage of a pipeline in this
-            // shell, which the scopes here take for a child shell.
-            "shopt" => {
-                let words: Vec<_> = args.iter().map(|a| unquoted(*a, src)).collect();
-                let set = words.iter().any(|w| w.as_deref() == Some("-s"));
-                opaque |=
-                    set && (words.iter()).any(|w| w.is_none() || w.as_deref() == Some("lastpipe"));
-                // Aliases replace commands only once a script expands them.
-                self.expands |=
-                    set && (words.iter()).any(|w| w.as_deref() == Some("expand_aliases"));
-            }
-            // Text these run as code later: computed when it starts with an
-            // expansion, and otherwise any name in it may be assigned.
-            "alias" | "bind" | "complete" | "compgen" => {
+            // `alias` text runs as code wherever the name is used, and a
+            // name it defines replaces that command: unknown code.
+            "alias" => {
                 for arg in args {
-                    let mut parts = vec![];
-                    flatten(*arg, &mut parts);
-                    let computed = parts.first().is_some_and(|p| {
-                        matches!(
-                            p.ty(),
-                            b"simple_expansion" | b"expansion" | b"command_substitution"
-                        )
-                    });
-                    opaque |= computed;
-                    for word in parts.iter().filter_map(|p| unquoted(*p, src)) {
-                        writes.extend(operands(&word).map(String::from));
-                    }
-                    // `alias g='cd /tmp'` defines a command of that name, whose
-                    // text runs like trap code wherever it is used. Text that is
-                    // computed or does not parse is unknown code.
-                    let defined = unquoted(*arg, src).filter(|_| name == "alias");
-                    if let Some((alias, code)) = defined.as_deref().and_then(|w| w.split_once('='))
-                    {
-                        self.aliases.push(alias.to_owned());
-                        match Events::parse(code) {
-                            Some(code) => self.adopt(code, span.clone(), scope),
-                            None => opaque = true,
-                        }
-                    } else if name == "alias" && defined.is_none() && text(*arg).contains('=') {
-                        opaque = true;
-                    }
+                    let word = unquoted(*arg, src);
+                    let defined = word.as_deref().and_then(|w| w.split_once('='));
+                    self.defines
+                        .extend(defined.map(|(alias, _)| alias.to_owned()));
+                    opaque |= word.is_none() || defined.is_some();
                 }
             }
+            // Text these run as code later.
+            "bind" | "complete" | "compgen" => opaque = true,
             "coproc" if args.len() > 1 => {
                 if let Some(word) = unquoted(args[0], src) {
-                    name_in(&word, &mut writes);
+                    writes.push(word);
                 }
             }
             _ => {}
         }
+        for word in writes {
+            let end = word.find(|c: char| !name_char(c)).unwrap_or(word.len());
+            // `printf -v 'arr[here=0]'` evaluates its subscript as arithmetic.
+            opaque |= word[end..].starts_with('[');
+            if word[..end].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+                let name = word[..end].to_owned();
+                self.push(span.clone(), scope, Kind::Write { name });
+            }
+        }
         if opaque {
             self.push(span.clone(), scope, Kind::Opaque);
         }
-        for name in writes {
-            self.push(span.clone(), scope, Kind::Write { name });
-        }
     }
 
-    // Whether the shell may have changed directory before `q`: after a
-    // `cd`, `pushd` or `popd` whose child shell, if it is in one, holds
-    // `q`, and that is not part of the form at `skip`.
-    fn moved(&self, flow: &Flow, q: &Instance, skip: &Range<usize>) -> bool {
-        (self.list.iter().zip(&flow.of)).any(|(m, of)| {
-            matches!(m.kind, Kind::Move)
-                && !skip.contains(&m.at)
-                && of.iter().any(|i| i.holds(q) && flow.before(i, q, true))
-        })
-    }
-
-    // The `source` commands that may run before `q`, which starts at `at`:
-    // every one before it, and every one later in a loop around it.
-    fn sources_before(&self, flow: &Flow, q: &Instance, at: usize) -> Vec<usize> {
-        (self.list.iter().zip(&flow.of))
-            .filter(|(e, _)| matches!(e.kind, Kind::Source))
-            .enumerate()
-            .filter(|(_, (s, of))| {
-                !(s.at..s.end).contains(&at) && of.iter().any(|i| flow.before(i, q, true))
-            })
-            .map(|(i, _)| i)
-            .collect()
-    }
-
-    // Whether `eval`, a computed command, or a redefined `dirname`, `pwd`
-    // or `cd` may run while `q` may: then no form computes what it seems to.
-    fn blocked(&self, flow: &Flow, q: &Instance) -> bool {
-        (self.list.iter().zip(&flow.of)).any(|(e, of)| {
-            matches!(e.kind, Kind::Opaque | Kind::Redefine) && of.iter().any(|i| i.runs_with(q))
-        })
-    }
-
-    // Each site, decided from the events alone at each point where it may
-    // run.
-    fn evaluate(&self) -> Vec<Site> {
-        let flow = Flow::new(self);
+    // Each site, decided from the events alone.
+    fn evaluate(&self, facts: &Facts) -> Vec<Site> {
         let mut sites = vec![Site::default(); self.sites];
         for e in &self.list {
             match &e.kind {
                 Kind::Read {
                     name,
                     site: Some(site),
-                    ..
-                } => sites[*site] = self.read(&flow, name, e),
+                } => sites[*site] = facts.read(name, e),
                 Kind::Direct { form, site, value } => {
-                    let mut guard = BTreeSet::new();
-                    let mut trusted = true;
-                    for q in flow.places(value.start, &e.scope) {
-                        guard.extend(self.sources_before(&flow, &q, value.start));
-                        trusted &= !self.blocked(&flow, &q) && !self.moved(&flow, &q, value);
-                    }
+                    let q = place(value.start, &e.scope);
                     let need = Need {
                         name: None,
                         place: true,
                     };
                     sites[*site] = Site {
-                        trusted,
-                        guard: guard.into_iter().map(|i| (i, need.clone())).collect(),
+                        trusted: !facts.blocked && !facts.moved(q),
+                        guard: (facts.sources_before(q, value.start).into_iter())
+                            .map(|i| (i, need.clone()))
+                            .collect(),
                         zero: form.zero,
                     };
                 }
@@ -1143,91 +990,225 @@ impl Events {
         sites
     }
 
+    fn effects(&self) -> Effects {
+        let mut effects = Effects {
+            defines: self.defines.clone(),
+            ..Effects::default()
+        };
+        for e in &self.list {
+            match &e.kind {
+                Kind::Opaque => effects.opaque = true,
+                Kind::Redefine => effects.redefines = true,
+                Kind::Move => effects.moves = true,
+                Kind::Capture { name, .. } | Kind::Write { name } | Kind::Unset { name, .. } => {
+                    effects.names.insert(name.clone());
+                }
+                _ => {}
+            }
+        }
+        effects
+    }
+}
+
+// Where code may run in the script's flow.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    // At this top-level position.
+    At(usize),
+    // At any point from this top-level position on.
+    Onward(usize),
+}
+
+// Where code at `at` in `scope` may run: a function body at any point from
+// its definition on, and trap code from its `trap` on.
+fn place(at: usize, scope: &Scope) -> Place {
+    match (&scope.function, scope.onward) {
+        (Some(f), _) => Place::Onward(f.start),
+        (None, true) => Place::Onward(at),
+        (None, false) => Place::At(at),
+    }
+}
+
+// Where the event `e` may run.
+fn place_of(e: &Event) -> Place {
+    place(e.end, &e.scope)
+}
+
+// What every site of a file looks up, worked out once, so that deciding all
+// of them takes time in proportion to the file.
+struct Facts<'a> {
+    loops: &'a [Range<usize>],
+    // `eval`, a computed command, or a redefined `dirname`, `pwd` or `cd`
+    // anywhere: then no form computes what it seems to.
+    blocked: bool,
+    // The first top-level position at which a `cd`, `pushd` or `popd`, in
+    // a child shell or not, may already have run, and each loop around one.
+    moves: Option<usize>,
+    looped_moves: Vec<Range<usize>>,
+    // Where each `source` may run, and its span.
+    sources: Vec<(Place, Range<usize>)>,
+    // The captures, writes and unsets of each name.
+    names: HashMap<&'a str, Vec<&'a Event>>,
+    #[cfg(test)]
+    steps: std::cell::Cell<usize>,
+}
+
+impl<'a> Facts<'a> {
+    fn new(events: &'a Events) -> Self {
+        let mut facts = Facts {
+            loops: &events.loops,
+            blocked: false,
+            moves: None,
+            looped_moves: vec![],
+            sources: vec![],
+            names: HashMap::new(),
+            #[cfg(test)]
+            steps: Default::default(),
+        };
+        let mut moves = vec![];
+        for e in &events.list {
+            facts.step(1);
+            match &e.kind {
+                Kind::Opaque | Kind::Redefine => facts.blocked = true,
+                Kind::Move => moves.push(place_of(e)),
+                Kind::Source => facts.sources.push((place_of(e), e.at..e.end)),
+                Kind::Capture { name, .. } | Kind::Write { name } | Kind::Unset { name, .. } => {
+                    facts.names.entry(name).or_default().push(e);
+                }
+                _ => {}
+            }
+        }
+        // Code at a position runs from there on; code that may run from a
+        // position on runs only after it.
+        facts.moves = (moves.iter())
+            .map(|m| match m {
+                Place::At(a) => *a,
+                Place::Onward(a) => a + 1,
+            })
+            .min();
+        let mut starts: Vec<_> = (moves.iter())
+            .map(|(Place::At(a) | Place::Onward(a))| *a)
+            .collect();
+        starts.sort_unstable();
+        facts.looped_moves = (events.loops.iter())
+            .filter(|l| {
+                let i = starts.partition_point(|a| *a < l.start);
+                starts.get(i).is_some_and(|a| *a <= l.end)
+            })
+            .cloned()
+            .collect();
+        facts
+    }
+
+    // Counts the work done, for the test that it grows with the file.
+    fn step(&self, _n: usize) {
+        #[cfg(test)]
+        self.steps.set(self.steps.get() + _n);
+    }
+
+    // Whether code at `a` may run before code that starts at `q`: earlier
+    // in the flow or, with `loops`, later in a loop around both.
+    fn before(&self, a: Place, q: Place, loops: bool) -> bool {
+        let looped = |a: usize, q: usize| {
+            self.step(self.loops.len());
+            loops && (self.loops.iter()).any(|l| l.start <= a && a <= l.end && l.contains(&q))
+        };
+        match (a, q) {
+            (_, Place::Onward(_)) => true,
+            (Place::At(a), Place::At(q)) => a <= q || looped(a, q),
+            (Place::Onward(a), Place::At(q)) => a < q || looped(a, q),
+        }
+    }
+
+    // Whether the shell may have changed directory before `q`: after a
+    // `cd`, `pushd` or `popd`, in a child shell or not, or later in a loop
+    // around `q`.
+    fn moved(&self, q: Place) -> bool {
+        self.step(self.looped_moves.len());
+        match q {
+            Place::Onward(_) => self.moves.is_some(),
+            Place::At(q) => {
+                self.moves.is_some_and(|m| m <= q)
+                    || self.looped_moves.iter().any(|l| l.contains(&q))
+            }
+        }
+    }
+
+    // The `source` commands that may run before `q`, which starts at `at`:
+    // every one before it, and every one later in a loop around it.
+    fn sources_before(&self, q: Place, at: usize) -> Vec<usize> {
+        self.step(self.sources.len());
+        (self.sources.iter().enumerate())
+            .filter(|(_, (s, span))| !span.contains(&at) && self.before(*s, q, true))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     // A read of `name` by the site event `e`, which starts a command path.
     // It holds the directory when every event on the name is an
-    // own-directory capture or a read, and at each point where the read may
-    // run a capture reaches it, and no capture is evaluated after the shell
-    // moved, nor read after it moved when it is relative.
-    fn read(&self, flow: &Flow, name: &str, e: &Event) -> Site {
+    // own-directory capture or a read, a capture reaches the read, and no
+    // capture is evaluated after the shell may have moved, nor read after
+    // it when it is relative.
+    fn read(&self, name: &str, e: &Event) -> Site {
         let at = e.at;
-        let queries = flow.places(at, &e.scope);
+        let q = place(at, &e.scope);
         let on_name = || {
-            (self.list.iter().zip(&flow.of)).filter(move |(e, _)| match &e.kind {
-                Kind::Capture { name: n, .. }
-                | Kind::Write { name: n }
-                | Kind::Unset { name: n, .. }
-                | Kind::Read { name: n, .. } => n == name,
-                _ => false,
-            })
+            let events = self.names.get(name).map_or(&[][..], Vec::as_slice);
+            self.step(events.len());
+            events.iter().copied()
         };
         let captures: Vec<_> = on_name()
-            .filter_map(|(e, of)| match &e.kind {
+            .filter_map(|e| match &e.kind {
                 Kind::Capture {
                     form, reach, value, ..
-                } => Some((e, of, *form, reach, value)),
+                } => Some((e, *form, reach, place(value.start, &e.scope), value)),
                 _ => None,
             })
             .collect();
-        let relative = captures.iter().any(|(_, _, form, ..)| !form.absolute);
+        let relative = captures.iter().any(|(_, form, ..)| !form.absolute);
         let mut guard = BTreeMap::<usize, Need>::new();
-        for q in &queries {
-            for i in self.sources_before(flow, q, at) {
-                let need = Need {
-                    name: Some(name.to_owned()),
-                    place: relative,
-                };
-                guard.insert(i, need);
-            }
+        for i in self.sources_before(q, at) {
+            let need = Need {
+                name: Some(name.to_owned()),
+                place: relative,
+            };
+            guard.insert(i, need);
         }
-        for (c, _, _, _, value) in &captures {
-            for v in flow.places(value.start, &c.scope) {
-                for i in self.sources_before(flow, &v, value.start) {
-                    (guard.entry(i))
-                        .or_insert(Need {
-                            name: None,
-                            place: true,
-                        })
-                        .place = true;
-                }
+        for (.., v, value) in &captures {
+            for i in self.sources_before(*v, value.start) {
+                (guard.entry(i))
+                    .or_insert(Need {
+                        name: None,
+                        place: true,
+                    })
+                    .place = true;
             }
         }
         let site = |trusted| Site {
             trusted,
             guard: guard.clone().into_iter().collect(),
-            zero: captures.iter().any(|(_, _, form, ..)| form.zero),
+            zero: captures.iter().any(|(_, form, ..)| form.zero),
         };
         // The shell assigns some names itself.
-        if shell_written(name) || queries.iter().any(|q| self.blocked(flow, q)) {
+        if shell_written(name) || self.blocked {
             return site(false);
         }
         // Allowed: captures, reads, and a valueless `local` in a function.
-        if on_name().any(|(w, of)| {
+        if on_name().any(|w| {
             matches!(
                 w.kind,
                 Kind::Write { .. } | Kind::Unset { local: false, .. }
-            ) && of.iter().any(|i| queries.iter().any(|q| i.runs_with(q)))
-        }) {
-            return site(false);
-        }
-        // An assignment after a name became read-only fails.
-        let mut frozen = on_name()
-            .map(|(f, _)| f)
-            .filter(|f| matches!(f.kind, Kind::Read { freezes: true, .. }));
-        if frozen.any(|f| {
-            captures.iter().any(|(c, ..)| {
-                !(f.at..f.end).contains(&c.at)
-                    && (c.at >= f.end || c.scope.function.is_some() || f.scope.function.is_some())
-            })
+            )
         }) {
             return site(false);
         }
         // A capture reaches the read: earlier in the same function, or at
-        // the top level before each point where the read may run. A
-        // valueless `local` hides it until its function captures again, and
-        // hides it from every other function, which its own may call.
+        // the top level before the read may run. A valueless `local` hides
+        // it until its function captures again, and hides it from every
+        // other function, which its own may call.
         let function = e.scope.function.as_ref();
         let unsets: Vec<_> = on_name()
-            .filter_map(|(e, _)| match &e.kind {
+            .filter_map(|e| match &e.kind {
                 Kind::Unset { reach, .. } => Some((e, reach)),
                 _ => None,
             })
@@ -1240,323 +1221,21 @@ impl Events {
             return site(false);
         }
         let visible: Vec<_> = (captures.iter())
-            .filter(|(_, _, _, reach, _)| reach.contains(&at))
+            .filter(|(_, _, reach, ..)| reach.contains(&at))
             .collect();
         let hidden = (unsets.iter())
             .filter(|(u, reach)| reach.contains(&at) && u.at < at)
             .any(|(u, _)| !visible.iter().any(|(c, ..)| u.at < c.at && c.at < at));
-        let reaches = |q: &Instance| {
-            visible.iter().any(|(c, of, ..)| match &c.scope.function {
-                None => of.iter().any(|i| flow.ahead(i, q)),
-                Some(f) => Some(f) == function && c.at < at,
-            })
-        };
-        // The point where a form is evaluated decides its directory.
-        let moved = captures.iter().any(|(c, _, _, _, value)| {
-            (flow.places(value.start, &c.scope).iter()).any(|v| self.moved(flow, v, value))
-        }) || (relative && queries.iter().any(|q| self.moved(flow, q, &(at..at))));
-        site(!hidden && queries.iter().all(reaches) && !moved)
-    }
-
-    fn effects(&self) -> Effects {
-        let mut effects = Effects {
-            defines: self.defines.clone(),
-            ..Effects::default()
-        };
-        for e in &self.list {
-            match &e.kind {
-                Kind::Opaque => effects.opaque = true,
-                Kind::Redefine => effects.redefines = true,
-                Kind::Move => effects.moves |= e.scope.confine.is_none(),
-                Kind::Capture { name, .. }
-                | Kind::Write { name }
-                | Kind::Unset { name, .. }
-                | Kind::Read {
-                    name,
-                    freezes: true,
-                    ..
-                } => {
-                    effects.names.insert(name.clone());
-                }
-                _ => {}
-            }
-        }
-        effects
-    }
-}
-
-// Where code may run in the script's flow.
-#[derive(Debug, Clone, PartialEq)]
-enum Place {
-    // A position at the top level, then one in each function called on the
-    // way, the last one where the code itself is.
-    At(Vec<usize>),
-    // Any point from this top-level position on: trap code, or a function
-    // named somewhere other than as a command.
-    Onward(usize),
-    // Only after the script has run: a function it never calls, which a
-    // script that sources it may call.
-    Outside,
-}
-
-// One point where code may run.
-#[derive(Debug, Clone)]
-struct Instance {
-    place: Place,
-    // The child shell it stays in: the path to the code that holds that
-    // child shell, and its range there.
-    confine: Option<(Vec<usize>, Range<usize>)>,
-}
-
-impl Instance {
-    // The same code, run at any point from here on.
-    fn onward(self) -> Self {
-        match &self.place {
-            Place::At(path) => Instance {
-                place: Place::Onward(path.first().copied().unwrap_or_default()),
-                confine: self.confine,
+        let reaches = visible.iter().any(|(c, ..)| match &c.scope.function {
+            None => match (place_of(c), q) {
+                (Place::At(c), Place::At(q) | Place::Onward(q)) => c <= q,
+                _ => false,
             },
-            _ => self,
-        }
-    }
-
-    // Whether its child shell, if it is in one, holds `q`.
-    fn holds(&self, q: &Instance) -> bool {
-        let Some((prefix, range)) = &self.confine else {
-            return true;
-        };
-        match &q.place {
-            Place::At(path) => {
-                path.starts_with(prefix)
-                    && path.get(prefix.len()).is_some_and(|at| range.contains(at))
-            }
-            _ => false,
-        }
-    }
-
-    // Whether it may run at all while `q` may: code that runs only after
-    // the script affects only code that does too.
-    fn runs_with(&self, q: &Instance) -> bool {
-        self.place != Place::Outside || q.place == Place::Outside
-    }
-}
-
-// Where the events of a script may run. The events of a function body run
-// at each call of the function, and at any point from each other use of its
-// name on.
-struct Flow<'a> {
-    events: &'a Events,
-    // Each point where a function may be called, by the start of its body.
-    entries: HashMap<usize, Vec<Instance>>,
-    // Each point where each event may run, by its index in the list.
-    of: Vec<Vec<Instance>>,
-}
-
-impl<'a> Flow<'a> {
-    // At most this many points per function; beyond them, any point from
-    // the first on.
-    const POINTS: usize = 64;
-
-    fn new(events: &'a Events) -> Self {
-        let mut flow = Flow {
-            events,
-            entries: HashMap::new(),
-            of: vec![],
-        };
-        for (f, _) in &events.functions {
-            flow.entry(f, &mut HashSet::new());
-        }
-        let of = (events.list.iter())
-            .map(|e| flow.places(e.end, &e.scope))
-            .collect();
-        flow.of = of;
-        flow
-    }
-
-    // Each point where the function with body `f` may be called: each
-    // call, through the functions that call it in turn, and any point from
-    // each other use of its name on, or of a `source` that may call it. A
-    // function the script never calls runs only after it.
-    fn entry(&mut self, f: &Range<usize>, active: &mut HashSet<usize>) -> Vec<Instance> {
-        if let Some(found) = self.entries.get(&f.start) {
-            return found.clone();
-        }
-        // A function that calls itself, directly or not, may run at any
-        // point.
-        if !active.insert(f.start) {
-            let anywhere = Instance {
-                place: Place::Onward(0),
-                confine: None,
-            };
-            return vec![anywhere];
-        }
-        let events = self.events;
-        let name = (events.functions.iter())
-            .find(|(g, _)| g == f)
-            .map(|(_, name)| name.as_str())
-            .filter(|name| !name.is_empty());
-        let calls = (events.calls.iter()).map(|c| (c, false));
-        let mut found = vec![];
-        // A file it sources may call any of its functions defined by then,
-        // from there on; a `source` in the function itself runs only once
-        // it is called.
-        let defined = |e: &Event| {
-            f.start < e.at
-                || e.scope.function.is_some()
-                || (events.loops.iter()).any(|l| l.contains(&e.at) && l.contains(&f.start))
-        };
-        let sources: Vec<_> = (events.list.iter())
-            .filter(|e| matches!(e.kind, Kind::Source) && name.is_some())
-            .filter(|e| !f.contains(&e.at) && defined(e))
-            .collect();
-        // The sourced file runs once the command's own words are expanded.
-        for e in sources {
-            for i in self.at(e.end, &e.scope, active) {
-                found.push(i.onward());
-            }
-        }
-        // So may a command this file does not define, after a `source`: it
-        // may be a function of the sourced file that calls one of these.
-        let sourced = (events.list.iter())
-            .filter(|e| matches!(e.kind, Kind::Source))
-            .map(|e| e.at)
-            .min();
-        let foreign: Vec<_> = (events.calls.iter())
-            .filter(|(word, at, scope)| {
-                name.is_some()
-                    && !events.defines.contains(word)
-                    && !f.contains(at)
-                    && sourced.is_some_and(|s| s < *at || scope.function.is_some())
-                    && (f.start < *at || scope.function.is_some())
-            })
-            .collect();
-        for (_, at, scope) in foreign {
-            for i in self.at(*at, scope, active) {
-                found.push(i.onward());
-            }
-        }
-        for ((word, at, scope), onward) in calls.chain(events.uses.iter().map(|u| (u, true))) {
-            if Some(word.as_str()) != name {
-                continue;
-            }
-            for i in self.at(*at, scope, active) {
-                found.push(if onward { i.onward() } else { i });
-            }
-        }
-        active.remove(&f.start);
-        if found.len() > Self::POINTS {
-            let first = (found.iter())
-                .filter_map(|i| match &i.place {
-                    Place::At(path) => path.first().copied(),
-                    Place::Onward(at) => Some(*at),
-                    Place::Outside => None,
-                })
-                .min();
-            let place = first.map_or(Place::Outside, Place::Onward);
-            found = vec![Instance {
-                place,
-                confine: None,
-            }];
-        }
-        if found.is_empty() {
-            let outside = Instance {
-                place: Place::Outside,
-                confine: None,
-            };
-            found.push(outside);
-        }
-        self.entries.insert(f.start, found.clone());
-        found
-    }
-
-    // Each point where code at `at` in `scope` may run, while the points of
-    // the functions are still being worked out.
-    fn at(&mut self, at: usize, scope: &Scope, active: &mut HashSet<usize>) -> Vec<Instance> {
-        let entries = (scope.function.as_ref()).map(|f| self.entry(f, active));
-        place(entries.as_deref(), at, scope)
-    }
-
-    // Each point where code at `at` in `scope` may run.
-    fn places(&self, at: usize, scope: &Scope) -> Vec<Instance> {
-        let entries = (scope.function.as_ref()).and_then(|f| self.entries.get(&f.start));
-        place(entries.map(Vec::as_slice), at, scope)
-    }
-
-    // Whether code at `a` may run before code that starts at `q`: earlier
-    // in the flow or, with `loops`, later in a loop around both.
-    fn before(&self, a: &Instance, q: &Instance, loops: bool) -> bool {
-        match (&a.place, &q.place) {
-            (Place::Outside, Place::Outside) => true,
-            (Place::Outside, _) => false,
-            (_, Place::Outside | Place::Onward(_)) => true,
-            (Place::Onward(from), Place::At(path)) => path.first().is_some_and(|at| {
-                at > from
-                    || (loops
-                        && (self.events.loops.iter()).any(|l| l.contains(from) && l.contains(at)))
-            }),
-            (Place::At(a), Place::At(q)) => a <= q || (loops && self.looped(a, q)),
-        }
-    }
-
-    // Whether top-level code at `a` has run before code that starts at `q`,
-    // wherever `q` runs: code that runs from a point on runs only after what
-    // comes before that point, and code that runs after the script after
-    // all of it.
-    fn ahead(&self, a: &Instance, q: &Instance) -> bool {
-        match (&a.place, &q.place) {
-            (_, Place::Outside) => true,
-            (Place::At(a), Place::Onward(from)) => a.first().is_some_and(|a| a <= from),
-            (Place::At(a), Place::At(q)) => a <= q,
-            _ => false,
-        }
-    }
-
-    // Whether a loop holds both points, at a call they share or where their
-    // paths part.
-    fn looped(&self, a: &[usize], q: &[usize]) -> bool {
-        for (x, y) in a.iter().zip(q) {
-            let both = |l: &Range<usize>| l.start <= *x && *x <= l.end && l.contains(y);
-            if self.events.loops.iter().any(both) {
-                return true;
-            }
-            if x != y {
-                break;
-            }
-        }
-        false
-    }
-}
-
-// Each point where code at `at` in `scope` may run, given the points where
-// its function may be called.
-fn place(entries: Option<&[Instance]>, at: usize, scope: &Scope) -> Vec<Instance> {
-    let found = match (&scope.function, entries) {
-        (Some(f), Some(entries)) => (entries.iter())
-            .map(|e| match &e.place {
-                Place::At(path) => {
-                    // A child shell in the function, else the one around
-                    // the call.
-                    let inner = scope.confine.clone().filter(|c| f.contains(&c.start));
-                    let mut here = path.clone();
-                    here.push(at);
-                    Instance {
-                        place: Place::At(here),
-                        confine: inner
-                            .map(|c| (path.clone(), c))
-                            .or_else(|| e.confine.clone()),
-                    }
-                }
-                _ => e.clone(),
-            })
-            .collect(),
-        _ => vec![Instance {
-            place: Place::At(vec![at]),
-            confine: scope.confine.clone().map(|c| (vec![], c)),
-        }],
-    };
-    match scope.onward {
-        true => found.into_iter().map(Instance::onward).collect(),
-        false => found,
+            Some(f) => Some(f) == function && c.at < at,
+        });
+        // The point where a form is evaluated decides its directory.
+        let moved = captures.iter().any(|(.., v, _)| self.moved(*v)) || (relative && self.moved(q));
+        site(!hidden && reaches && !moved)
     }
 }
 
@@ -1656,39 +1335,6 @@ fn command_words(command: Node, src: &str) -> Option<(Option<String>, Vec<Node>)
     Some((name, args))
 }
 
-// The command that `exec`, `env`, `nohup`, `sudo` or `xargs` runs: its first
-// operand after their options and, for `env`, its assignments.
-fn wrapped<'a>(wrapper: &str, args: &'a [Node], src: &str) -> Option<&'a Node> {
-    // The options whose value is the next word.
-    let valued: &[&str] = match wrapper {
-        "exec" => &["-a"],
-        "env" => &["-u", "-C", "-S"],
-        "sudo" => &["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U"],
-        "xargs" => &["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"],
-        _ => &[],
-    };
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        let Some(word) = unquoted(*arg, src) else {
-            return Some(arg);
-        };
-        if word == "--" {
-            return rest.next();
-        }
-        if word.len() > 1 && word.starts_with('-') {
-            if valued.contains(&word.as_str()) {
-                rest.next();
-            }
-            continue;
-        }
-        if wrapper == "env" && word.contains('=') {
-            continue;
-        }
-        return Some(arg);
-    }
-    None
-}
-
 // The narrower of two nested ranges.
 fn narrower(a: Option<Range<usize>>, b: Option<Range<usize>>) -> Option<Range<usize>> {
     match (a, b) {
@@ -1698,8 +1344,9 @@ fn narrower(a: Option<Range<usize>>, b: Option<Range<usize>>) -> Option<Range<us
 }
 
 // What a word with no expansion in it stands for once its quotes and
-// backslashes are removed: `h\ere`, `"her""e"` and `$'here'` all stand
-// for `here`. None when the word expands anything.
+// backslashes are removed: `h\ere`, `"her""e"` and `'here'` all stand for
+// `here`. None when the word expands anything, or is a `$'...'` string,
+// whose escapes are not decoded.
 fn unquoted(node: Node, src: &str) -> Option<String> {
     let text = src.get(node.start()..node.end()).unwrap_or_default();
     let unescape = |s: &str| {
@@ -1719,7 +1366,6 @@ fn unquoted(node: Node, src: &str) -> Option<String> {
     match node.ty() {
         b"word" | b"number" | b"string_content" => Some(unescape(text)),
         b"raw_string" => Some(text.trim_matches('\'').into()),
-        b"ansi_c_string" => Some(ansi_c(text.strip_prefix("$'")?.strip_suffix('\'')?)),
         b"string" | b"concatenation" => {
             node.children()
                 .into_iter()
@@ -1730,54 +1376,6 @@ fn unquoted(node: Node, src: &str) -> Option<String> {
         }
         _ => None,
     }
-}
-
-// The text of a `$'...'` string with its escapes decoded: `\x68`, `\150`,
-// `h` and `\U00000068` all stand for `h`.
-fn ansi_c(body: &str) -> String {
-    let mut out = String::new();
-    let mut chars = body.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        let Some(kind) = chars.next() else {
-            break;
-        };
-        let (radix, width) = match kind {
-            'x' => (16, 2),
-            'u' => (16, 4),
-            'U' => (16, 8),
-            '0'..='7' => (8, 2),
-            'n' => {
-                out.push('\n');
-                continue;
-            }
-            't' => {
-                out.push('\t');
-                continue;
-            }
-            other => {
-                out.push(other);
-                continue;
-            }
-        };
-        let mut digits = String::new();
-        if radix == 8 {
-            digits.push(kind);
-        }
-        while digits.len() < width + usize::from(radix == 8) {
-            match chars.peek() {
-                Some(d) if d.is_digit(radix) => digits.push(*d),
-                _ => break,
-            }
-            chars.next();
-        }
-        let code = u32::from_str_radix(&digits, radix).ok();
-        out.extend(code.and_then(char::from_u32));
-    }
-    out
 }
 
 // A word with no expansion in it.
@@ -1982,5 +1580,38 @@ fn own_dir(value: Node, src: &str) -> Option<Form> {
                 })
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The work of deciding every site of a script with `functions`
+    // functions, each of which calls twenty others, moves and runs a
+    // sibling.
+    fn steps(functions: usize) -> usize {
+        let mut script = String::from("here=$(dirname \"$0\")\n");
+        for i in 0..functions {
+            let calls: Vec<_> = (1..=20)
+                .map(|k| format!("f{}", (i * 7 + k * 13) % functions))
+                .collect();
+            let calls = calls.join("; ");
+            script.push_str(&format!("f{i}() {{ {calls}; cd x; \"$here/b.sh\"; }}\n"));
+        }
+        for i in (0..functions).step_by(10) {
+            script.push_str(&format!("f{i}\n\"$here/b.sh\"\n"));
+        }
+        let events = Events::parse(&script).expect("the script parses");
+        let facts = Facts::new(&events);
+        let sites = events.evaluate(&facts);
+        assert_eq!(sites.len(), functions + functions / 10);
+        facts.steps.get()
+    }
+
+    #[test]
+    fn deciding_the_sites_grows_with_the_script() {
+        let (one, two) = (steps(500), steps(1000));
+        assert!(two <= 2 * one + one / 10, "{one} steps, then {two}");
     }
 }

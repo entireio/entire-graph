@@ -1,4 +1,4 @@
-stats files=21 parsed=21 symbols=7 relations=23 partial_failures=0 completeness=ok
+stats files=22 parsed=22 symbols=8 relations=25 partial_failures=0 completeness=ok
 languages Bash=semantic JavaScript=semantic Python=semantic Ruby=semantic
 file "root-only.sh" Bash
 file "scripts/app.js" JavaScript
@@ -14,6 +14,7 @@ file "scripts/neg-eval.sh" Bash
 file "scripts/neg-global.sh" Bash
 file "scripts/neg-let.sh" Bash
 file "scripts/negatives.sh" Bash
+file "scripts/runner-shadow.sh" Bash
 file "scripts/script-dir.sh" Bash
 file "scripts/source-dot.sh" Bash
 file "scripts/source-forms.sh" Bash
@@ -26,6 +27,7 @@ symbol Bash:scripts/neg-dynamic.sh:function:run 2-2 "run()"
 symbol Bash:scripts/neg-dynamic.sh:function:main 3-3 "main()"
 symbol Bash:scripts/neg-global.sh:function:f 2-2 "f()"
 symbol Bash:scripts/negatives.sh:function:init 13-13 "init()"
+symbol Bash:scripts/runner-shadow.sh:function:sh 2-2 "sh()"
 symbol Bash:scripts/source.sh:function:run 3-3 "run()"
 symbol Bash:scripts/split-local.sh:function:main 1-5 "main()"
 CALLS Bash:scripts/neg-dynamic.sh:function:main -> Bash:scripts/neg-dynamic.sh:function:run exact 0.92 file/symbol
@@ -40,15 +42,17 @@ CALLS file:scripts/interpreters.sh -> file:scripts/task.rb import_resolved 0.9 m
 CALLS file:scripts/interpreters.sh -> file:scripts/tool.py import_resolved 0.9 module/file
 CALLS file:scripts/neg-dynamic.sh -> Bash:scripts/neg-dynamic.sh:function:main exact 0.92 file/symbol
 CALLS file:scripts/neg-global.sh -> Bash:scripts/neg-global.sh:function:f exact 0.92 file/symbol
+CALLS file:scripts/runner-shadow.sh -> Bash:scripts/runner-shadow.sh:function:sh exact 0.8 file/symbol
 CALLS file:scripts/script-dir.sh -> file:scripts/b.sh import_resolved 0.9 module/file
 DEFINES file:scripts/lib.sh -> Bash:scripts/lib.sh:function:ping exact 1 file/symbol
 DEFINES file:scripts/neg-dynamic.sh -> Bash:scripts/neg-dynamic.sh:function:main exact 1 file/symbol
 DEFINES file:scripts/neg-dynamic.sh -> Bash:scripts/neg-dynamic.sh:function:run exact 1 file/symbol
 DEFINES file:scripts/neg-global.sh -> Bash:scripts/neg-global.sh:function:f exact 1 file/symbol
 DEFINES file:scripts/negatives.sh -> Bash:scripts/negatives.sh:function:init exact 1 file/symbol
+DEFINES file:scripts/runner-shadow.sh -> Bash:scripts/runner-shadow.sh:function:sh exact 1 file/symbol
 DEFINES file:scripts/source.sh -> Bash:scripts/source.sh:function:run exact 1 file/symbol
 DEFINES file:scripts/split-local.sh -> Bash:scripts/split-local.sh:function:main exact 1 file/symbol
 IMPORTS file:scripts/source-dot.sh -> file:scripts/lib.sh import_resolved 0.9 module/file
 IMPORTS file:scripts/source-forms.sh -> file:scripts/lib.sh import_resolved 0.9 module/file
 IMPORTS file:scripts/source.sh -> file:scripts/lib.sh import_resolved 0.9 module/file
-records sha256 d5dde512513b27767072f05904d4dba6df5ad921a8450dd1da5565b5d556670a
+records sha256 41621c739c31b01b28ab070b59e6c92eb434d0955bde44622724289f802b9fd5

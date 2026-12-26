@@ -909,11 +909,9 @@ mod tests {
                 "here=$(dirname \"$0\")\npython3 \"$here/tool.py\"\nbash \"$here/b.sh\"\n",
                 &[("CALLS", "scripts/tool.py"), ("CALLS", "scripts/b.sh")],
             ),
-            // A function runs after the top-level assignment that follows it.
-            (
-                "run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n",
-                &[("CALLS", "scripts/b.sh")],
-            ),
+            // A function may run from its definition on, before the
+            // assignment that follows it.
+            ("run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n", &[]),
             (
                 "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nsource \"${SCRIPT_DIR}/c.sh\"\n",
                 &[("IMPORTS", "scripts/c.sh")],
@@ -924,11 +922,8 @@ mod tests {
                 "f() { local here; here=$(dirname \"$0\"); \"$here/b.sh\"; }\n",
                 &[("CALLS", "scripts/b.sh")],
             ),
-            // A subshell's own read sees its write; the shell after it does not.
-            (
-                "(here=$(dirname \"$0\"); \"$here/b.sh\")\n\"$here/c.sh\"\n",
-                &[("CALLS", "scripts/b.sh")],
-            ),
+            // A capture in a child shell is a write.
+            ("(here=$(dirname \"$0\"); \"$here/b.sh\")\n\"$here/c.sh\"\n", &[]),
             // Declarations that keep the directory, in their own scope.
             (
                 "readonly here=$(dirname \"$0\")\n\"$here/b.sh\"\n",
@@ -1034,6 +1029,9 @@ mod tests {
             ("here=$(dirname \"$0\")\n\\eval \"her\"\"e=/opt\"\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\n$'eval' $'here=/opt'\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nprintf -vhere /opt\n\"$here/b.sh\"\n", &[]),
+            // A destination's subscript is arithmetic, which may assign.
+            ("here=$(dirname \"$0\")\nprintf -v 'arr[here=0]' x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -r 'arr[here=0]' < x\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nread -ahere < x\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nprintf -v\"$n\" /opt\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nwait -p \"$n\"\n\"$here/b.sh\"\n", &[]),
@@ -1188,7 +1186,6 @@ mod tests {
                 &[("CALLS", "scripts/tool.py")],
             ),
             ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nexport here\n\"$here/b.sh\"\n", b),
-            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nreadonly here\n\"$here/b.sh\"\n", b),
             (
                 "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\necho \"SCRIPT_DIR=$SCRIPT_DIR\"\n\"$SCRIPT_DIR/b.sh\"\n",
                 &[("CALLS", "scripts/b.sh")],
@@ -1200,9 +1197,7 @@ mod tests {
             // Declarations that keep the value, with or without one.
             ("here=$(dirname \"$0\")\nexport here\n\"$here/b.sh\"\n", b),
             ("export here=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
-            ("readonly here=$(dirname \"$0\")\nreadonly here\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\ndeclare -r here\ndeclare -x here\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\ntypeset -rx here\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ndeclare -x here\n\"$here/b.sh\"\n", b),
             ("declare -r here=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
             ("typeset -x here=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\nf() { export here; \"$here/b.sh\"; }\nf\n", b),
@@ -1226,7 +1221,12 @@ mod tests {
             ("here=$(dirname \"$0\")\nbuiltin export \"here=/opt\"\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\n$cmd \"here=/opt\"\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nmsg=\"here=1\"\n: $((msg))\n\"$here/b.sh\"\n", &[]),
-            // A read-only name rejects a later assignment and stays empty.
+            // A valueless `readonly` or `declare -r` makes any later
+            // assignment fail, so it counts as a write.
+            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nreadonly here\n\"$here/b.sh\"\n", &[]),
+            ("readonly here=$(dirname \"$0\")\nreadonly here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare -r here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntypeset -rx here\n\"$here/b.sh\"\n", &[]),
             ("readonly here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
             ("declare -r here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
             ("typeset -rx here\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
@@ -1418,23 +1418,13 @@ mod tests {
                 "here=$(dirname \"$0\")\nbuiltin cd /tmp\n\"$here/b.sh\"\n",
                 &[],
             ),
-            // A move in a child shell stays there.
-            (
-                "here=$(dirname \"$0\")\n(cd /tmp; make)\n\"$here/b.sh\"\n",
-                b,
-            ),
+            // A move in a child shell counts too.
+            ("here=$(dirname \"$0\")\n(cd /tmp; make)\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\n(cd /tmp; \"$here/b.sh\")\n", &[]),
-            (
-                "here=$(dirname \"$0\")\nx=$(cd /tmp && ls)\n\"$here/b.sh\"\n",
-                b,
-            ),
-            (
-                "here=$(dirname \"$0\")\ncd /tmp | true\n\"$here/b.sh\"\n",
-                b,
-            ),
-            // A move in a function runs where the function is called, and a
-            // read in a function the script never calls may come after any
-            // move.
+            ("here=$(dirname \"$0\")\nx=$(cd /tmp && ls)\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ncd /tmp | true\n\"$here/b.sh\"\n", &[]),
+            // A move in a function, and a read in one, may run at any point
+            // from its definition on.
             (
                 "here=$(dirname \"$0\")\n\"$here/b.sh\"\ngo() { cd /tmp; }\n",
                 b,
@@ -1490,8 +1480,8 @@ mod tests {
                 "source \"$(dirname \"$0\")/mv.sh\"\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n",
                 &[("IMPORTS", "scripts/mv.sh")],
             ),
-            // A function never called moves nothing.
-            ("go() { cd sandbox; }\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", b),
+            // A function may move from its definition on, called or not.
+            ("go() { cd sandbox; }\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
             ("go() { cd sandbox; }\ngo\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
             // An absolute directory captured before the move keeps it.
             ("here=$(cd \"$(dirname \"$0\")\" && pwd)\ncd sandbox\n\"$here/b.sh\"\n", b),
@@ -1655,112 +1645,109 @@ mod tests {
             ("here=$(dirname \"$0\")\ncommand -V \"$x\"\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\ncommand -pv \"$x\"\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\ntype \"$x\"\nhash \"$x\"\nwhich \"$x\"\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\ndeclare -f \"$x\"\ndeclare -F \"$x\"\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\n[[ -x \"$x\" ]]\ntest -x \"$x\"\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\nenv \"$HOME/bin/tool\"\nnohup \"$HOME/bin/tool\" &\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\ntime make\nenv FOO=1 make\n\"$here/b.sh\"\n", b),
-            // Commands that run a computed operand, or move through `time`.
+            // A computed command another process runs cannot change this
+            // shell.
+            ("here=$(dirname \"$0\")\nexec \"$x\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nenv FOO=1 \"$x\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nnohup \"$x\" &\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nsudo -u root \"$x\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nxargs -n 1 \"$x\" < list\n\"$here/b.sh\"\n", b),
+            // Commands that run a computed operand in this shell, or move
+            // through `time`; `declare -f` takes a computed word.
             ("here=$(dirname \"$0\")\ncommand \"$x\"\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\ncommand -p \"$x\"\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nbuiltin \"$x\"\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nexec \"$x\"\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nenv FOO=1 \"$x\"\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nnohup \"$x\" &\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\ntime \"$x\"\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nsudo -u root \"$x\"\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nxargs -n 1 \"$x\" < list\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ndeclare -f \"$x\"\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\ntime cd /tmp\n\"$here/b.sh\"\n", &[]),
         ];
         own_dir_cases(&targets, cases);
     }
 
-    // A function body runs where the function is called: at each call,
-    // through the functions that call it, and at any point from each other
-    // use of its name on. One never called runs nothing in the script.
+    // A function body may run at any point from its definition on, whether
+    // and wherever the script calls it.
     #[test]
-    fn function_bodies_run_where_they_are_called() {
+    fn function_bodies_run_from_their_definition_on() {
         let targets = [
             ("scripts/b.sh", "echo b\n"),
             ("scripts/callgo.sh", "go\n"),
-            ("scripts/quiet.sh", "x=1\n"),
             ("scripts/hooks.sh", "run_hooks() { go; }\n"),
         ];
         let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
         let cases: &[(&str, &[(&str, &str)])] = &[
+            // An absolute directory captured before the function, a function
+            // defined after the read, and one that never moves.
             (
                 "ROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nbuild() {\n  pushd \"$ROOT/build\" >/dev/null\n  make\n  popd >/dev/null\n}\nbuild\n\"$ROOT/b.sh\"\n",
                 b,
             ),
             ("here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\ngo() { cd /tmp; }\ngo\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n\"$here/b.sh\"\ngo\n", b),
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n(go; make)\nx=$(go)\ngo | cat\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nprep() { go; }\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n\"$here/b.sh\"\ntrap go INT\n", b),
-            ("here=$(dirname \"$0\")\nreset() { here=/opt; }\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\nrun() { eval \"$1\"; }\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\n\"$here/b.sh\"\ngo() { cd /tmp; }\ngo\n", b),
             ("here=$(dirname \"$0\")\nr() { r; }\nr\n\"$here/b.sh\"\n", b),
-            ("run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n", b),
             ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ntrap run ERR\n", b),
             (
                 "here=$(cd \"$(dirname \"$0\")\" && pwd)\ngo() { cd /tmp; }\nsource \"$here/callgo.sh\"\n\"$here/b.sh\"\n",
                 &[("IMPORTS", "scripts/callgo.sh"), ("CALLS", "scripts/b.sh")],
             ),
-            ("here=$(dirname \"$0\")\n\"$here/b.sh\"\nalias g='cd /tmp'\n", b),
-            (
-                "here=$(dirname \"$0\")\nsource \"$here/hooks.sh\"\ngo() { cd /tmp; }\n\"$here/b.sh\"\nrun_hooks\n",
-                &[("IMPORTS", "scripts/hooks.sh"), ("CALLS", "scripts/b.sh")],
-            ),
-            ("here=$(dirname \"$0\")\nalias ll='ls -l'\nll\n\"$here/b.sh\"\n", b),
-            // A file sourced before a function is defined cannot call it.
+            // A move or a write in a function defined before the read, called
+            // before it, after it, or not at all.
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\ngo\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n\"$here/b.sh\"\ngo\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nprep() { go; }\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n(go; make)\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n\"$here/b.sh\"\ntrap go INT\n", &[]),
+            ("here=$(dirname \"$0\")\nreset() { here=/opt; }\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nr() { cd x; r; }\n\"$here/b.sh\"\nr\n", &[]),
             (
                 "here=$(dirname \"$0\")\nsource \"$here/callgo.sh\"\ngo() { cd /tmp; }\n\"$here/b.sh\"\n",
-                &[("IMPORTS", "scripts/callgo.sh"), ("CALLS", "scripts/b.sh")],
-            ),
-            // A call before the read, directly, through another function,
-            // or by a name handed on; a read before its capture.
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\ngo\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nprep() { go; }\nprep\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\ntrap go INT\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nrun_later go\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nhook=go\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nreset() { here=/opt; }\nreset\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nrun() { eval \"$1\"; }\nrun x\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nr() { cd x; r; }\n\"$here/b.sh\"\nr\n", &[]),
-            ("run() { \"$here/b.sh\"; }\nrun\nhere=$(dirname \"$0\")\n", &[]),
-            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ngo() { cd /tmp; }\ngo\nrun\n", &[]),
-            // A read in code that may run from a point on, before its
-            // capture.
-            ("run() { \"$here/b.sh\"; }\ntrap run ERR\nfalse\nhere=$(dirname \"$0\")\n", &[]),
-            ("run() { \"$here/b.sh\"; }\nhook=run\nhere=$(dirname \"$0\")\n", &[]),
-            // A file it sources may call its functions.
-            (
-                "here=$(dirname \"$0\")\ngo() { cd /tmp; }\nsource \"$here/callgo.sh\"\n\"$here/b.sh\"\n",
                 &[("IMPORTS", "scripts/callgo.sh")],
             ),
             (
-                // A write that may run takes the name everywhere.
-                "here=$(dirname \"$0\")\nreset() { here=/opt; }\nsource \"$here/quiet.sh\"\n\"$here/b.sh\"\n",
-                &[],
-            ),
-            // An alias runs its text where it is used.
-            ("shopt -s expand_aliases\nhere=$(dirname \"$0\")\ngo() { cd /tmp; }\nalias g=go\ng\n\"$here/b.sh\"\n", &[]),
-            ("here=$(dirname \"$0\")\nalias g='cd /tmp'\ng\n\"$here/b.sh\"\n", &[]),
-            (
-                "shopt -s expand_aliases\nhere=$(dirname \"$0\")\nalias into='cd /tmp &&'\ninto true\n\"$here/b.sh\"\n",
-                &[],
-            ),
-            ("here=$(dirname \"$0\")\nalias g=\"cd $d\"\ng\n\"$here/b.sh\"\n", &[]),
-            // A function of a sourced file may call one defined later.
-            (
-                "here=$(dirname \"$0\")\nsource \"$here/hooks.sh\"\ngo() { cd /tmp; }\nrun_hooks\n\"$here/b.sh\"\n",
+                "here=$(dirname \"$0\")\nsource \"$here/hooks.sh\"\ngo() { cd /tmp; }\n\"$here/b.sh\"\nrun_hooks\n",
                 &[("IMPORTS", "scripts/hooks.sh")],
             ),
+            // `eval` anywhere, even in a function never called.
+            ("here=$(dirname \"$0\")\nrun() { eval \"$1\"; }\n\"$here/b.sh\"\n", &[]),
+            // A read in a function defined before its capture.
+            ("run() { \"$here/b.sh\"; }\nrun\nhere=$(dirname \"$0\")\n", &[]),
+            ("run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n", &[]),
+            ("run() { \"$here/b.sh\"; }\ntrap run ERR\nfalse\nhere=$(dirname \"$0\")\n", &[]),
         ];
         own_dir_cases(&targets, cases);
     }
 
-    // Trap code is read like a function body that may run at any point from
-    // its `trap` on; code for `EXIT` alone runs after every path.
+    // An `alias` anywhere in a file runs text the engine does not follow:
+    // no path under the script's own directory holds it.
+    #[test]
+    fn aliases_leave_the_own_directory_unknown() {
+        let targets = [("scripts/b.sh", "echo b\n")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            ("here=$(dirname \"$0\")\n\"$here/b.sh\"\nalias g='cd /tmp'\n", &[]),
+            ("here=$(dirname \"$0\")\nalias ll='ls -l'\nll\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nalias g=\"cd $d\"\ng\n\"$here/b.sh\"\n", &[]),
+            (
+                "shopt -s expand_aliases\nalias dirname='echo /tmp; true'\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            (
+                "shopt -s expand_aliases\nhere=$(dirname \"$0\")\nalias into='cd /tmp &&'\ninto true\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            // So do `bind`, `complete` and `compgen`.
+            ("here=$(dirname \"$0\")\nbind -x '\"\\C-t\": cd /tmp'\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ncomplete -C 'cd /tmp' x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ncompgen -W \"$(cd /tmp)\" x\n\"$here/b.sh\"\n", &[]),
+            // An alias that only lists does neither.
+            ("here=$(dirname \"$0\")\nalias ll\n\"$here/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // Trap code is parsed and may run at any point from its `trap` on; code
+    // for `EXIT` alone runs after every path.
     #[test]
     fn trap_code_runs_from_its_trap_on() {
         let targets = [("scripts/b.sh", "echo b\n")];
@@ -1797,8 +1784,9 @@ mod tests {
         own_dir_cases(&targets, cases);
     }
 
-    // A function or alias of the command's name runs instead of the
-    // interpreter, `bash`, `sh`, `source` or `.`.
+    // A function or alias of the command's name, anywhere in the file or a
+    // file it sources, may run instead of the interpreter, `bash`, `sh`,
+    // `source` or `.`.
     #[test]
     fn functions_that_replace_the_runner() {
         let targets = [
@@ -1810,11 +1798,11 @@ mod tests {
         ];
         let cases: &[(&str, &[(&str, &str)])] = &[
             ("python3() { echo \"$1\"; }\npython3 tool.py\n", &[]),
-            (
-                "shopt -s expand_aliases\nalias python3=python3.12\npython3 tool.py\n",
-                &[],
-            ),
+            ("alias python3=python3.12\npython3 tool.py\n", &[]),
             ("bash() { :; }\nbash \"$(dirname \"$0\")/b.sh\"\n", &[]),
+            // Also when it is defined after the command: the file is not
+            // read in order for this.
+            ("bash b.sh\nbash() { :; }\n", &[]),
             ("source() { :; }\nsource c.sh\n", &[]),
             (
                 "source \"$(dirname \"$0\")/py.sh\"\npython3 tool.py\n",
@@ -1827,11 +1815,6 @@ mod tests {
             ),
             (
                 "python() { :; }\npython3 tool.py\n",
-                &[("CALLS", "scripts/tool.py")],
-            ),
-            // A script expands no alias unless it asks to.
-            (
-                "alias python3=python3.12\npython3 tool.py\n",
                 &[("CALLS", "scripts/tool.py")],
             ),
         ];
@@ -1867,10 +1850,10 @@ mod tests {
         own_dir_cases(&targets, cases);
     }
 
-    // Twenty scripts written the way projects write them, each of which a
-    // real `bash` runs to its sibling.
+    // Twenty-one scripts written the way projects write them, each of which
+    // a real `bash` runs to its sibling.
     #[test]
-    fn twenty_realistic_scripts_keep_their_edge() {
+    fn twenty_one_realistic_scripts_keep_their_edge() {
         let targets = [
             ("scripts/b.sh", "echo b\n"),
             ("scripts/tool.py", "print('tool')\n"),
@@ -2095,6 +2078,16 @@ main() {
   "$ROOT/b.sh" "$@"
 }
 main "$@"
+"#,
+                b,
+            ),
+            (
+                r#"#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp)"
+trap "rm -f $tmp" EXIT
+"$here/b.sh" "$tmp"
 "#,
                 b,
             ),
