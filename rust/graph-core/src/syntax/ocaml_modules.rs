@@ -21,6 +21,9 @@ pub(crate) struct Modules {
     pub local_opens: Vec<LocalOpen>,
     /// The local values, each with where it is in effect.
     pub locals: Vec<(String, Range<usize>)>,
+    /// Every `struct ... end`: its items are nearer to code inside it than
+    /// a local open around it.
+    pub structures: Vec<Range<usize>>,
     /// Where something other than an item or a local open can bind any
     /// module name: an `open` or `include` in a structure that declares no
     /// module, such as `include struct ... end`, a local open in a pattern,
@@ -88,6 +91,12 @@ pub(crate) struct Open {
 }
 
 impl Modules {
+    /// Whether a structure inside a local open whose scope starts at
+    /// `after` holds code at `at`, so its items come before the open.
+    pub fn shielded(&self, after: usize, at: usize) -> bool {
+        (self.structures.iter()).any(|r| r.start >= after && r.start < at && r.end > at)
+    }
+
     /// Whether something other than an item or a local open, from `after`
     /// on, may bind the module name in code at `at`.
     pub fn rebound(&self, name: &str, after: usize, at: usize) -> bool {
@@ -272,6 +281,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             }
             b"let_module_expression" => binds(&mut out, name(n), n.start()..n.end()),
             b"local_open_pattern" => out.rebinds.push(n.start()..n.end()),
+            b"structure" => out.structures.push(n.start()..n.end()),
             _ => {}
         }
         stack.extend(n.children());

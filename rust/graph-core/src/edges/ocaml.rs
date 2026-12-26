@@ -443,7 +443,8 @@ impl Scope<'_> {
         for o in self.local_opens(at.start) {
             // A local module, pattern or parameter nearer than the open
             // may bind the name.
-            if tree.rebound(name, o.scope.start, at.start) {
+            if tree.rebound(name, o.scope.start, at.start) || tree.shielded(o.scope.start, at.start)
+            {
                 return Lookup::Unknown;
             }
             let opened = match &o.path {
@@ -452,6 +453,8 @@ impl Scope<'_> {
             };
             match opened {
                 Lookup::Found(v) if !self.external(&v) => match self.child(&v, name, depth + 1) {
+                    // A nearer open may have provided the name.
+                    Lookup::Found(_) if unknown => return Lookup::Unknown,
                     Lookup::Found(module) => return Lookup::Found(module),
                     Lookup::No => {}
                     Lookup::Unknown => unknown = true,
@@ -598,6 +601,10 @@ impl Scope<'_> {
         for o in self.local_opens(site) {
             if local.is_some_and(|start| start > o.scope.start) {
                 break;
+            }
+            // The items of a structure inside the open come first.
+            if tree.shielded(o.scope.start, site) {
+                return Lookup::Unknown;
             }
             match self.through(o.path.as_deref(), o.start, false, candidates) {
                 Lookup::Found(found) => return Lookup::Found((found, How::Opened)),

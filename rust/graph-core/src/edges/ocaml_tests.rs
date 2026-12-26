@@ -974,3 +974,32 @@ let run x y = M.(f x) + g y
         ],
     );
 }
+
+#[test]
+fn an_inner_open_or_structure_inside_a_local_open_comes_first() {
+    // `Base` may provide `Square`, so the outer `Geo` does not decide; the
+    // items of a structure inside an open are nearer than the open, so no
+    // `make` is bound.
+    let maybe = r#"module Geo = struct
+  module Square = struct let make x = x end
+end
+let f () = Geo.(Base.(Square.make 1))
+"#;
+    let nested = r#"module Geo = struct
+  let make x = x
+  module Square = struct let make x = x end
+end
+let f () =
+  let open Geo in
+  let module M = struct
+    module Square = struct let make x = x + 1 end
+    let make x = x * 2
+    let g () = Square.make 1 + make 2
+  end in M.g ()
+"#;
+    assert_calls(&[("maybe.ml", maybe)], &[]);
+    for full in [false, true] {
+        let edges = calls(&[("nested.ml", nested)], full);
+        assert!(!edges.iter().any(|e| e.contains("make")), "{edges:?}");
+    }
+}

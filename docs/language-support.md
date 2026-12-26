@@ -237,8 +237,12 @@ Some calls get no `CALLS` edge:
   `(module M : S)` pattern (in the binding, function, match case, method or
   class it is a parameter of), a functor parameter, or an `open` or `include`
   inside an anonymous structure such as `include struct ... end` may have
-  rebound; a `let module`, pattern or parameter of that name also hides
+  rebound (a `let module`, pattern or parameter hides only the name it
+  binds); a `let module`, pattern or parameter of that name also hides
   another file of the name
+- calls inside a `struct ... end` (a `let module` or a first-class module)
+  that is itself inside a local open, when the name reaches that open: the
+  structure's own items come first and are not resolved
 - calls to a member that a later `include` in its module may replace
 - bare calls that reach an open, item or local, whose module may provide the
   name: a module outside the repository (`List.(map f xs)`), a functor
