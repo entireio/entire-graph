@@ -192,22 +192,26 @@ struct At {
     nest: Option<Nesting>,
     /// The node is the target of an assignment, which calls the setter.
     assigned: bool,
-    /// The node is a statement of a body or block.
-    statement: bool,
+    /// The node is a bare name that may call a method: not a method name
+    /// of a call or definition, a parameter or an alias operand.
+    bare: bool,
 }
 
-// Nodes whose children are statements.
-const STATEMENTS: &[&[u8]] = &[
-    b"program",
-    b"body_statement",
-    b"block_body",
-    b"then",
-    b"else",
-    b"do",
-    b"begin",
-    b"ensure",
-    b"parenthesized_statements",
-];
+// Whether `child`, a name in `parent`, is one that calls no method.
+fn names_no_call(parent: Node, child: Node) -> bool {
+    let is = |field: &[u8]| {
+        parent
+            .field(field)
+            .is_some_and(|f| f.start() == child.start() && f.end() == child.end())
+    };
+    let ty = parent.ty();
+    ty.ends_with(b"parameter")
+        || ty.ends_with(b"parameters")
+        || matches!(ty, b"alias" | b"undef" | b"exception_variable")
+        || (matches!(ty, b"call" | b"method" | b"singleton_method")
+            && (is(b"method") || is(b"name")))
+        || (ty == b"for" && is(b"pattern"))
+}
 
 fn text(node: Node, src: &[u8]) -> String {
     String::from_utf8_lossy(node.text(src)).into_owned()
@@ -391,7 +395,7 @@ pub(crate) fn facts(
         role: Role::Body,
         nest: Some(Nesting::default()),
         assigned: false,
-        statement: false,
+        bare: false,
     };
     let mut stack = vec![(root, top)];
     while let Some((n, at)) = stack.pop() {
@@ -458,7 +462,7 @@ pub(crate) fn facts(
                         role: Role::Other,
                         nest: None,
                         assigned: false,
-                        statement: false,
+                        bare: false,
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
                     continue;
@@ -498,7 +502,7 @@ pub(crate) fn facts(
                     },
                     nest,
                     assigned: false,
-                    statement: false,
+                    bare: false,
                 };
             }
             b"singleton_class" => {
@@ -579,9 +583,10 @@ pub(crate) fn facts(
                 }
             }
             b"undef" => add(&mut out, Fact::Meta),
-            // A bare name as a statement in a body calls the method of that
-            // name on the class, as `install()` does.
-            b"identifier" if at.statement && on_class(at.role) => {
+            // A bare name in a body, unless assigned, calls the method of
+            // that name on the class, as `install()` does; a local variable
+            // read so counts as a call too.
+            b"identifier" if at.bare && !at.assigned && on_class(at.role) => {
                 add(&mut out, Fact::Macro(text(n, src)));
                 // A bare `private` in `class << self` hides the class
                 // methods after it.
@@ -618,7 +623,7 @@ pub(crate) fn facts(
                             child,
                             At {
                                 assigned: target,
-                                statement: false,
+                                bare: false,
                                 role: demoted(at.role),
                                 ..at.clone()
                             },
@@ -632,10 +637,14 @@ pub(crate) fn facts(
                 let receiver = n.field(b"receiver");
                 // The class or module whose methods a call on this receiver
                 // may change.
+                // In a module's instance method `self` is whatever extends
+                // or includes it, which may be a class: a call there counts
+                // as one on the module.
+                let on_self = self_is_class || (matches!(at.role, Role::Instance(_)) && !at.class);
                 let subject = |receiver: Option<Node>| match receiver {
-                    None => self_is_class.then(|| at.owner.clone()).flatten().map(Ok),
+                    None => on_self.then(|| at.owner.clone()).flatten().map(Ok),
                     Some(r) if r.ty() == b"self" => {
-                        self_is_class.then(|| at.owner.clone()).flatten().map(Ok)
+                        on_self.then(|| at.owner.clone()).flatten().map(Ok)
                     }
                     Some(r) if is_self_class(r, src) && matches!(at.role, Role::Instance(_)) => {
                         at.class.then(|| at.owner.clone()).flatten().map(Ok)
@@ -708,7 +717,7 @@ pub(crate) fn facts(
         for child in n.children().into_iter().rev() {
             let mut scope = At {
                 assigned: targets,
-                statement: STATEMENTS.contains(&n.ty()),
+                bare: child.ty() == b"identifier" && !names_no_call(n, child),
                 ..inner.clone()
             };
             scope.role = demoted(scope.role);
@@ -828,6 +837,7 @@ mod tests {
                 Fact::Macro("include".into()),
                 Fact::Mixin(Some(named(scopes, "Plain"))),
                 Fact::Mixin(None),
+                Fact::Macro("helpers".into()),
                 Fact::Macro("extend".into()),
                 Fact::Mixin(Some(named(scopes, "Api::Tools"))),
                 Fact::Macro("prepend".into()),
@@ -848,7 +858,9 @@ mod tests {
                 Fact::Mixin(Some(named(scopes, "Sent"))),
                 Fact::Macro("send".into()),
                 Fact::Meta,
+                Fact::Macro("name".into()),
                 Fact::Meta,
+                Fact::Macro("singleton_class".into()),
                 Fact::Named("class".into()),
                 Fact::Named("other".into()),
             ]

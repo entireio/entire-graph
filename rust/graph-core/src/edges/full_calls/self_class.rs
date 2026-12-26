@@ -87,8 +87,9 @@ pub(super) struct Classes<'a> {
     read: HashSet<&'a str>,
 }
 
-/// The classes every class inherits from, and the module they include.
-const ROOTS: &[&str] = &["Object", "BasicObject", "Kernel"];
+/// The classes every class inherits from, the module they include, and
+/// the classes whose instance methods every class has, such as `private`.
+const ROOTS: &[&str] = &["Object", "BasicObject", "Kernel", "Module", "Class"];
 
 /// Core methods a class body may call on itself, none of which defines or
 /// replaces a class method: visibility of instance methods and constants,
@@ -341,7 +342,7 @@ impl<'a> Classes<'a> {
     }
 
     /// Whether the repository leaves the classes every class inherits from
-    /// alone: no reopening of `Object`, `BasicObject` or `Kernel`, nor
+    /// alone: no reopening of a class of `ROOTS`, nor
     /// top-level code, defines `class` or a hook or mixes in a module that
     /// is not plain.
     fn roots_allow(&self, name: &str) -> bool {
@@ -359,15 +360,13 @@ impl<'a> Classes<'a> {
 
     /// Whether a helper of `HELPERS` that a class or module in the lookup
     /// chain of the class at `start` calls in its body is a method the
-    /// chain, or the root classes, define, which then runs instead.
+    /// chain, or the root classes and what they mix in, define, which then
+    /// runs instead. Calls in a root's body are top-level code, which does
+    /// not run on the class.
     fn helper_redefined(&self, start: &str) -> bool {
-        let mut chain: Vec<&Unit<'_>> = ROOTS
-            .iter()
-            .flat_map(|root| [self.units.get(*root), self.by_name.get(*root)])
-            .flatten()
-            .collect();
+        let mut chain: Vec<(&Unit<'_>, bool)> = Vec::new();
         let mut seen = HashSet::new();
-        let mut next = vec![start];
+        let mut next: Vec<&str> = ROOTS.iter().copied().chain([start]).collect();
         while let Some(path) = next.pop() {
             if !seen.insert(path) {
                 continue;
@@ -380,18 +379,19 @@ impl<'a> Classes<'a> {
                 .into_iter()
                 .flatten()
             {
-                chain.push(unit);
+                chain.push((unit, ROOTS.contains(&path)));
                 next.extend(self.superclass(unit).filter(|p| !ROOTS.contains(p)));
                 next.extend(unit.mixins.iter().filter_map(|m| self.unit_path(m)));
             }
         }
         let defined: HashSet<&String> = chain
             .iter()
-            .flat_map(|u| u.methods.iter().chain(&u.singletons).chain(&u.named))
+            .flat_map(|(u, _)| u.methods.iter().chain(&u.singletons).chain(&u.named))
             .collect();
         chain
             .iter()
-            .flat_map(|u| &u.macros)
+            .filter(|(_, root)| !root)
+            .flat_map(|(u, _)| &u.macros)
             .any(|m| defined.contains(m))
     }
 
@@ -826,7 +826,8 @@ end
         ] {
             assert!(!binds(&(other("") + outside)), "{outside}");
         }
-        // On a superclass of the walk too, and through a macro it defines.
+        // On a superclass of the walk too, through a macro it defines, and
+        // through any other macro.
         assert!(!binds(&(sub("") + "class Base\n  class_eval { }\nend\n")));
         let macro_base = "class Root\n  def self.made(n)\n  end\nend\nclass Base < Root\n  def self.limit\n    1\n  end\nend\n\
                           class Other < Base\n  made :limit\n  def run\n    self.class.limit\n  end\nend\n";
@@ -945,6 +946,44 @@ end
             ))
             .len()
                 == 1
+        );
+        // A bare name anywhere in the body, not only as a statement.
+        for call in [
+            "install if true",
+            "X = install",
+            "private install",
+            "install || nil",
+            "\"#{install}\"",
+            "if install\n  end",
+        ] {
+            let code = code.replace("install()", call);
+            assert!(found(&(install.to_owned() + &code)).is_empty(), "{call}");
+        }
+        // A call through the constant, in the body or from outside: the
+        // module's method changes `self`, so the module is not plain.
+        for call in ["C.install", "C.send(:install)"] {
+            let inside = code.replace("install()", call);
+            assert!(found(&(install.to_owned() + &inside)).is_empty(), "{call}");
+            let outside = code.replace("  install()\n", "") + call + "\n";
+            assert!(found(&(install.to_owned() + &outside)).is_empty(), "{call}");
+        }
+        // A reopening of `Module` or `Class` that redefines a helper, or
+        // mixes in a module that does.
+        let limit = "class C\n  def self.limit\n    1\n  end\n  attr_reader :x\n  def run\n    self.class.limit\n  end\nend\n";
+        assert_eq!(found(limit), ["C.limit:2"]);
+        for root in [
+            "class Module\n  def attr_reader(*n)\n    define_singleton_method(:limit) { 2 }\n  end\nend\n",
+            "class Class\n  def attr_reader(*n)\n  end\nend\n",
+            "module Evil\n  def attr_reader(*n)\n  end\nend\nModule.prepend(Evil)\n",
+            "class Class\n  def inherited(sub)\n  end\nend\n",
+        ] {
+            assert!(found(&(root.to_owned() + limit)).is_empty(), "{root}");
+        }
+        // Top-level code calling a top-level method does not run on the
+        // class.
+        assert_eq!(
+            found(&("def main\nend\nmain\n".to_owned() + limit)),
+            ["C.limit:5"]
         );
         // Controls: attributes, visibility, constants and plain methods.
         let plain = "module Plain
