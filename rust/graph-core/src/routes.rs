@@ -271,7 +271,23 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
     let mut scope_node = pending[0].0;
     let mut function_name = "";
     let malformed = scope_node.has_error();
-    let placements = go_placement::Placements::collect(scope_node, src);
+    let emit_budget = |reg: &mut Registered, named: &mut Vec<Relation>| {
+        named.truncate(named_start);
+        reg.masks.insert(f.path.clone(), vec![(0, src.len())]);
+        reg.failures.push(Diagnostic {
+            code: "E_GO_ROUTE_BUDGET_EXCEEDED".into(),
+            severity: "warning".into(),
+            file_path: f.path.clone(),
+            effect_on_semantic_completeness: "Go route analysis exceeded its work budget; HANDLES_ROUTE relations and literal fallback omitted for this file".into(),
+            effect_scope: "file".into(),
+            detail: "Scoped Go receiver and middleware resolution exhausted its bounded step budget".into(),
+            ..Default::default()
+        });
+    };
+    let Some(placements) = go_placement::Placements::collect(scope_node, src, &mut budget) else {
+        emit_budget(reg, named);
+        return;
+    };
     let mut not_routers = HashSet::new();
     let mut clients = HashSet::new();
     for c in re!(r"\bvar\s+([A-Za-z_]\w*)\s*(?:=\s*&?|\*)?http\.Client\b").captures_iter(src) {
@@ -331,18 +347,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                 }
             }
         }
-        if matches!(
-            n.ty(),
-            b"block"
-                | b"if_statement"
-                | b"for_statement"
-                | b"expression_switch_statement"
-                | b"type_switch_statement"
-                | b"select_statement"
-                | b"communication_case"
-                | b"expression_case"
-                | b"func_literal"
-        ) {
+        if go_placement::is_scope_node(n.ty()) {
             end = n.end();
             depth += 1;
         }
@@ -354,18 +359,10 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
         } else {
             1
         };
-        let Some(left) = budget.checked_sub(steps) else {
-            named.truncate(named_start);
-            reg.masks.insert(f.path.clone(), vec![(0, src.len())]);
-            reg.failures.push(Diagnostic {
-                code:"E_GO_ROUTE_BUDGET_EXCEEDED".into(), severity:"warning".into(), file_path:f.path.clone(),
-                effect_on_semantic_completeness:"Go route analysis exceeded its work budget; HANDLES_ROUTE relations and literal fallback omitted for this file".into(),
-                effect_scope:"file".into(), detail:"Scoped Go receiver and middleware resolution exhausted its bounded step budget".into(),
-                ..Default::default()
-            });
+        if !go_placement::charge(&mut budget, steps) {
+            emit_budget(reg, named);
             return;
-        };
-        budget = left;
+        }
         if n.ty() == b"comment" {
             spans.push((n.start(), n.end()));
             continue;
@@ -390,92 +387,218 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                 unknown.clear();
                 scope_node = n;
                 function_name = n.field(b"name").map(text).unwrap_or("");
-            }
-            b"var_spec" => {
-                let names = {
-                    let value_start = n.field(b"value").map_or(n.end(), |v| v.start());
-                    let type_start = n.field(b"type").map_or(value_start, |t| t.start());
-                    n.children()
-                        .into_iter()
-                        .filter(|c| {
-                            c.ty() == b"identifier"
-                                && c.start() < type_start
-                                && c.start() < value_start
-                        })
-                        .collect::<Vec<_>>()
-                };
-                if !function_name.is_empty() {
-                    for id in names {
-                        deferred_locals.push((n.end(), text(id), end, None));
+                // Seed package-level typed/constructed routers so functions can use them
+                // while still allowing local parameters/variables to shadow them.
+                for pkg in &placements.pkg_routers {
+                    if pkg.fw == "http" {
+                        roots.insert(pkg.name);
+                        routers.push_binding(
+                            pkg.name,
+                            end,
+                            Some(String::new()),
+                            true,
+                            true,
+                            pkg.decl_start,
+                        );
+                    } else {
+                        routers.push_binding(
+                            pkg.name,
+                            end,
+                            Some(String::new()),
+                            pkg.unplaced,
+                            false,
+                            pkg.decl_start,
+                        );
                     }
                 }
             }
-            b"const_spec" => {
-                if !function_name.is_empty() {
-                    let value_start = n.field(b"value").map_or(n.end(), |v| v.start());
-                    let type_start = n.field(b"type").map_or(value_start, |t| t.start());
-                    let names = n
-                        .children()
-                        .into_iter()
-                        .filter(|c| {
-                            c.ty() == b"identifier"
-                                && c.start() < type_start
-                                && c.start() < value_start
-                        })
-                        .collect::<Vec<_>>();
-                    let vals = n
-                        .field(b"value")
-                        .map(go_placement::list_items)
-                        .unwrap_or_default();
-                    for (i, id) in names.iter().enumerate() {
-                        let val = vals
-                            .get(i)
-                            .filter(|_| names.len() == vals.len())
-                            .and_then(|v| {
-                                go_placement::eval_go_string(
-                                    *v,
-                                    src,
-                                    &locals,
-                                    &placements.pkg_consts,
-                                )
-                            });
-                        deferred_locals.push((n.end(), text(*id), end, val));
+            b"var_spec" if !function_name.is_empty() => {
+                let names = go_placement::spec_name_nodes(n, src);
+                let vals = n
+                    .field(b"value")
+                    .map(go_placement::list_items)
+                    .unwrap_or_default();
+                let is_local_declared = |id: &str| locals.iter().any(|(l, _, _)| *l == id);
+                let typed_root = n
+                    .field(b"type")
+                    .and_then(|t| go_placement::param_root_type(t, src, &placements.imports));
+                for (i, (name, decl_start)) in names.iter().enumerate() {
+                    if *name == "_" {
+                        continue;
                     }
-                }
-            }
-            b"range_clause" => {
-                if go_placement::has_short_define(n) {
-                    if let Some(left) = n.field(b"left") {
-                        for item in go_placement::list_items(left) {
-                            let item = go_placement::unparen(item);
-                            if item.ty() == b"identifier" {
-                                locals.push((text(item), end, None));
+                    deferred_locals.push((n.end(), name, end, None));
+                    if let Some(&r) = vals.get(i).filter(|_| names.len() == vals.len()) {
+                        let right = go_placement::unparen(r);
+                        if let Some((grp_recv, grp_arg)) = group_call_parts(right, src) {
+                            let parent_info = if grp_recv.ty() == b"identifier" {
+                                routers
+                                    .prefix(text(grp_recv))
+                                    .filter(|&(_, _, _, ds)| {
+                                        !placements.rewritten_decls.contains(&ds)
+                                    })
+                                    .map(|(p, unp, ih, _)| (p, unp, ih))
+                            } else if let Some((field, fw)) = go_placement::field_router(
+                                grp_recv,
+                                src,
+                                &placements.router_fields,
+                                is_local_declared,
+                            ) {
+                                (!placements.hidden_fields.contains(field)).then_some((
+                                    "",
+                                    true,
+                                    fw == "http",
+                                ))
+                            } else {
+                                None
+                            };
+                            let (prefix, unplaced, is_http) = match parent_info {
+                                Some((parent, unp, ih)) => (
+                                    routers.group(
+                                        parent,
+                                        grp_arg,
+                                        src,
+                                        &locals,
+                                        &placements.pkg_consts,
+                                    ),
+                                    unp,
+                                    ih,
+                                ),
+                                None => (None, false, false),
+                            };
+                            deferred_routers.push((
+                                n.end(),
+                                name,
+                                end,
+                                prefix,
+                                unplaced,
+                                is_http,
+                                *decl_start,
+                            ));
+                            deferred_unknowns.push((n.end(), name, false));
+                        } else if let Some((fw, _)) = go_placement::constructor_framework(
+                            right,
+                            src,
+                            &placements.imports,
+                            is_local_declared,
+                        ) {
+                            if fw == "http" {
+                                let hidden = placements.hidden.contains(decl_start);
+                                let served = placements.served.contains(decl_start);
+                                let placed = !hidden
+                                    && (served || !mux_escapes(scope_node, src, name, n.end()));
+                                deferred_roots.push((n.end(), name, true));
+                                deferred_unknowns.push((n.end(), name, hidden));
+                                deferred_routers.push((
+                                    n.end(),
+                                    name,
+                                    end,
+                                    (!hidden).then(String::new),
+                                    !placed,
+                                    true,
+                                    *decl_start,
+                                ));
+                                if placed {
+                                    placed_roots.insert(*name);
+                                }
+                            } else {
+                                let prefix = placements.mounted_path(*decl_start);
+                                deferred_routers.push((
+                                    n.end(),
+                                    name,
+                                    end,
+                                    prefix,
+                                    false,
+                                    false,
+                                    *decl_start,
+                                ));
+                                deferred_unknowns.push((n.end(), name, false));
                             }
+                        } else if right.ty() == b"identifier" {
+                            if let Some(src_b) = routers.lookup(text(right)) {
+                                let mut prefix = src_b.prefix.clone();
+                                if placements.hidden.contains(decl_start)
+                                    || placements.hidden.contains(&src_b.decl_start)
+                                    || placements.rewritten_decls.contains(&src_b.decl_start)
+                                {
+                                    prefix = None;
+                                }
+                                deferred_routers.push((
+                                    n.end(),
+                                    name,
+                                    end,
+                                    prefix,
+                                    src_b.unplaced,
+                                    src_b.is_http,
+                                    *decl_start,
+                                ));
+                                deferred_unknowns.push((n.end(), name, false));
+                                if src_b.is_http {
+                                    deferred_roots.push((n.end(), name, true));
+                                }
+                            }
+                        } else if right.ty() == b"selector_expression" {
+                            if let Some((field, fw)) = go_placement::field_router(
+                                right,
+                                src,
+                                &placements.router_fields,
+                                is_local_declared,
+                            ) {
+                                let prefix =
+                                    (!placements.hidden_fields.contains(field)).then(String::new);
+                                let is_http = fw == "http";
+                                deferred_routers.push((
+                                    n.end(),
+                                    name,
+                                    end,
+                                    prefix,
+                                    true,
+                                    is_http,
+                                    *decl_start,
+                                ));
+                                deferred_unknowns.push((n.end(), name, false));
+                                if is_http {
+                                    deferred_roots.push((n.end(), name, true));
+                                }
+                            }
+                        }
+                    } else if let Some((fw, unplaced)) = typed_root {
+                        let is_http = fw == "http";
+                        deferred_routers.push((
+                            n.end(),
+                            name,
+                            end,
+                            Some(String::new()),
+                            unplaced,
+                            is_http,
+                            *decl_start,
+                        ));
+                        deferred_unknowns.push((n.end(), name, false));
+                        if is_http {
+                            deferred_roots.push((n.end(), name, true));
                         }
                     }
                 }
             }
-            b"type_switch_statement" => {
-                if go_placement::has_short_define(n) {
-                    if let Some(alias) = n.field(b"alias") {
-                        for item in go_placement::list_items(alias) {
-                            let item = go_placement::unparen(item);
-                            if item.ty() == b"identifier" {
-                                locals.push((text(item), end, None));
-                            }
-                        }
-                    }
+            b"const_spec" if !function_name.is_empty() => {
+                let names = go_placement::spec_name_nodes(n, src);
+                let vals = n
+                    .field(b"value")
+                    .map(go_placement::list_items)
+                    .unwrap_or_default();
+                for (i, (cname, _)) in names.iter().enumerate() {
+                    let val = vals
+                        .get(i)
+                        .filter(|_| names.len() == vals.len())
+                        .and_then(|v| {
+                            go_placement::eval_go_string(*v, src, &locals, &placements.pkg_consts)
+                        });
+                    deferred_locals.push((n.end(), cname, end, val));
                 }
             }
-            b"receive_statement" => {
-                if go_placement::has_short_define(n) {
-                    if let Some(left) = n.field(b"left") {
-                        for item in go_placement::list_items(left) {
-                            let item = go_placement::unparen(item);
-                            if item.ty() == b"identifier" {
-                                locals.push((text(item), end, None));
-                            }
-                        }
+            b"range_clause" | b"type_switch_statement" | b"receive_statement" => {
+                if let Some((true, names, _)) = go_placement::scope_decl_nodes(n, src) {
+                    for (name, _) in names {
+                        locals.push((name, end, None));
                     }
                 }
             }
@@ -490,7 +613,6 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                     .map(go_placement::list_items)
                     .unwrap_or_default();
                 let is_local_declared = |id: &str| locals.iter().any(|(l, _, _)| *l == id);
-                let is_shadowed = is_local_declared;
                 if lhs.len() == 1 && rhs.len() == 1 {
                     let left = go_placement::unparen(lhs[0]);
                     let right = go_placement::unparen(rhs[0]);
@@ -549,15 +671,17 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                             routers.push_binding(name, end, prefix, unplaced, is_http, decl_start);
                             unknown.remove(name);
                         }
-                    } else if let Some((fw, mountable)) = go_placement::constructor_framework(
+                    } else if let Some((fw, _)) = go_placement::constructor_framework(
                         right,
                         src,
                         &placements.imports,
-                        is_shadowed,
+                        is_local_declared,
                     ) {
                         if fw == "http" {
                             let hidden = placements.hidden.contains(&decl_start);
                             let served = placements.served.contains(&decl_start);
+                            let placed =
+                                !hidden && (served || !mux_escapes(scope_node, src, name, n.end()));
                             if is_short {
                                 deferred_roots.push((apply_at, name, true));
                                 deferred_unknowns.push((apply_at, name, hidden));
@@ -565,8 +689,8 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                                     apply_at,
                                     name,
                                     end,
-                                    (!hidden).then(|| String::new()),
-                                    !(served || !mux_escapes(scope_node, src, name, n.end())),
+                                    (!hidden).then(String::new),
+                                    !placed,
                                     true,
                                     decl_start,
                                 ));
@@ -579,19 +703,18 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                                 routers.push_binding(
                                     name,
                                     end,
-                                    (!hidden).then(|| String::new()),
-                                    !(served || !mux_escapes(scope_node, src, name, n.end())),
+                                    (!hidden).then(String::new),
+                                    !placed,
                                     true,
                                     decl_start,
                                 );
                             }
-                            if !hidden && (served || !mux_escapes(scope_node, src, name, n.end())) {
+                            if placed {
                                 placed_roots.insert(name);
                             }
                         } else {
                             // A mountable router that escapes to return or Mount/StripPrefix
                             // gets its placement from Placements::collect.
-                            let _ = mountable;
                             let prefix = placements.mounted_path(decl_start);
                             if is_short {
                                 deferred_routers
