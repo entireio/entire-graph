@@ -645,3 +645,44 @@ class Second {
     assert_calls(&calls, "Svc.before", &[]);
     assert_calls(&calls, "Second.run", &["Other.save"]);
 }
+
+#[test]
+fn alias_writes_closures_and_class_qualified_static_calls() {
+    let calls = calls_full(&[(
+        "svc.js",
+        r#"
+class A { save() {} }
+class B { save() {} }
+class Svc {
+    constructor() {
+        this.repo = new A();
+        const that = this;
+        that.repo = new B();
+        that.other = new A();
+    }
+    static other = new B();
+    run() { this.repo.save(); }
+    closure() { const that = this; return function() { that.other.save(); }; }
+    static viaAlias() { const that = this; that.other.save(); }
+    static viaName() { Svc.other.save(); }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &[]);
+    assert_calls(&calls, "Svc.closure", &["A.save"]);
+    assert_calls(&calls, "Svc.viaAlias", &["B.save"]);
+    assert_calls(&calls, "Svc.viaName", &["B.save"]);
+    let static_only = calls_full(&[(
+        "static.ts",
+        r#"
+class Repo { save() {} }
+class Svc {
+    static repo: Repo = new Repo();
+    static run() { Svc.repo.save(); }
+    static shadow(Svc: any) { Svc.repo.save(); }
+}
+"#,
+    )]);
+    assert_calls(&static_only, "Svc.run", &["Repo.save"]);
+    assert_calls(&static_only, "Svc.shadow", &[]);
+}

@@ -89,7 +89,12 @@ impl PropertyFacts {
 pub(super) enum Binding {
     Local,
     This { end: usize, member: usize },
-    Declaration,
+    Declaration(usize),
+}
+
+enum Access<'a> {
+    Read(usize),
+    Write(&'a str, Option<PropertyType>),
 }
 
 #[derive(Default)]
@@ -102,7 +107,7 @@ pub(super) struct Properties<'a> {
     own_names: Vec<(Owner, &'a str)>,
     annotations: HashMap<(Owner, &'a str), Option<PropertyType>>,
     unpacked: HashMap<&'a str, HashMap<Span, (usize, Owner)>>,
-    alias_sites: Vec<(usize, &'a str, usize)>,
+    qualified: Vec<(usize, &'a str, Access<'a>)>,
     candidates: Vec<(usize, &'a str)>,
     uses: Vec<(usize, Owner)>,
 }
@@ -328,49 +333,48 @@ impl<'a> Properties<'a> {
                     }
                 }
             }
-            b"member_expression"
-                if !self.members.is_empty()
-                    && n.field(b"object").is_some_and(|o| o.ty() == b"identifier") =>
-            {
-                let Some(id) = n.field(b"object") else { return };
-                if parent.ty() == b"member_expression" {
-                    if let Some(prop) = n.field(b"property") {
-                        self.alias_sites
-                            .push((id.start(), text(src, id), prop.start()));
-                    }
-                }
-                if self.unpacked.contains_key(text(src, id)) {
-                    self.candidates.push((id.start(), text(src, id)));
-                }
-            }
-            b"member_expression" if n.field(b"object").is_some_and(|o| o.ty() == b"this") => {
-                let Some(owner) = ctx
-                    .this_owner
-                    .and_then(|start| self.members.get(&start))
-                    .copied()
-                else {
+            b"member_expression" => {
+                let (Some(object), Some(prop)) = (n.field(b"object"), n.field(b"property")) else {
                     return;
                 };
-                let Some(prop) = n.field(b"property") else {
+                if !matches!(object.ty(), b"this" | b"identifier") {
                     return;
-                };
-                let name = text(src, prop);
-                if parent.ty() == b"assignment_expression"
+                }
+                let name = text(src, object);
+                if object.ty() == b"identifier" && self.unpacked.contains_key(name) {
+                    self.candidates.push((object.start(), name));
+                }
+                let access = if parent.ty() == b"assignment_expression"
                     && parent
                         .field(b"left")
                         .is_some_and(|l| l.start() == n.start())
                 {
-                    self.record(
-                        owner,
-                        name,
-                        n.start(),
+                    Access::Write(
+                        text(src, prop),
                         parent.field(b"right").and_then(|v| constructed(src, v)),
-                    );
+                    )
                 } else if parent.ty() == b"member_expression" {
-                    self.uses.push((prop.start(), owner));
+                    Access::Read(prop.start())
+                } else {
+                    return;
+                };
+                if object.ty() == b"this" {
+                    if let Some(&owner) = ctx.this_owner.and_then(|start| self.members.get(&start))
+                    {
+                        self.access(owner, object.start(), access);
+                    }
+                } else {
+                    self.qualified.push((object.start(), name, access));
                 }
             }
             _ => {}
+        }
+    }
+
+    fn access(&mut self, owner: Owner, pos: usize, access: Access<'a>) {
+        match access {
+            Access::Read(property) => self.uses.push((property, owner)),
+            Access::Write(name, ty) => self.record(owner, name, pos, ty),
         }
     }
 
@@ -378,7 +382,7 @@ impl<'a> Properties<'a> {
         mut self,
         bindings: impl Iterator<Item = (&'a str, Span, Binding)>,
     ) -> PropertyFacts {
-        if self.uses.is_empty() && self.candidates.is_empty() && self.alias_sites.is_empty() {
+        if self.uses.is_empty() && self.candidates.is_empty() && self.qualified.is_empty() {
             return PropertyFacts::default();
         }
         // Both destructuring and initializer lookup use the lexical walk's
@@ -386,7 +390,7 @@ impl<'a> Properties<'a> {
         // up by its module-level spelling in another method.
         let mut spans = HashMap::<_, Vec<_>>::new();
         for (name, span, kind) in bindings {
-            if span.0 >= 0 {
+            if span.0 >= 0 || matches!(kind, Binding::Declaration(_)) {
                 spans.entry(name).or_default().push((span, kind));
             }
         }
@@ -398,6 +402,25 @@ impl<'a> Properties<'a> {
                 .max_by_key(|(s, _)| s.0)
                 .copied()
         };
+        // Defer both reads and writes until the lexical walk has collected
+        // all bindings, including aliases hidden by later declarations.
+        for (pos, name, access) in std::mem::take(&mut self.qualified) {
+            let owner = match nearest(name, pos) {
+                Some((_, Binding::This { end, member })) if end <= pos => {
+                    self.members.get(&member).copied()
+                }
+                Some((_, Binding::Declaration(start))) if start <= pos => {
+                    self.bodies.get(&start).map(|&body| Owner {
+                        body,
+                        is_static: true,
+                    })
+                }
+                _ => None,
+            };
+            if let Some(owner) = owner {
+                self.access(owner, pos, access);
+            }
+        }
         for (owner, name, pos) in self.initializers {
             let Some(ty) = self.types.get_mut(&(owner, name)) else {
                 continue;
@@ -412,17 +435,8 @@ impl<'a> Properties<'a> {
             // methods. A parameter or variable can shadow that declaration
             // even outside the class, as in function wrap(Repo) { ... }.
             if let Some((span, kind)) = nearest(root, pos) {
-                if !matches!(kind, Binding::Declaration) || span.0 >= owner.body as isize {
+                if !matches!(kind, Binding::Declaration(_)) || span.0 >= owner.body as isize {
                     *ty = None;
-                }
-            }
-        }
-        // The lexical walk records the owner captured by a const alias,
-        // which may differ from the owner at the use inside a closure.
-        for (pos, name, property) in self.alias_sites {
-            if let Some((_, Binding::This { end, member })) = nearest(name, pos) {
-                if let Some(owner) = self.members.get(&member).filter(|_| end <= pos) {
-                    self.uses.push((property, *owner));
                 }
             }
         }

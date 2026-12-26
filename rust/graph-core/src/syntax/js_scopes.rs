@@ -1423,11 +1423,9 @@ impl<'a> LexicalScopes<'a> {
                         };
                         (name, span, kind)
                     })
-                    .chain(
-                        declarations.iter().map(|&(name, _, span, _)| {
-                            (name, span, properties::Binding::Declaration)
-                        }),
-                    ),
+                    .chain(declarations.iter().map(|&(name, _, span, start)| {
+                        (name, span, properties::Binding::Declaration(start))
+                    })),
             ),
             initializers,
             hidden,
