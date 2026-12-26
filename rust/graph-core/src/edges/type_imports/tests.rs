@@ -4066,6 +4066,136 @@ namespace store { void send() {} struct Box {}; }
 }
 
 #[test]
+fn cpp_header_aliases_bind_before_later_namespaces_in_the_same_header() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "names.hpp",
+                "C++",
+                r#"
+namespace a { void f() {} struct Item {}; }
+namespace b {
+    namespace saved = a;
+    namespace a { void f() {} struct Item {}; }
+    namespace recent = a;
+}
+"#,
+            ),
+            (
+                "client.cpp",
+                "C++",
+                r#"#include "names.hpp"
+void first(b::saved::Item&) { b::saved::f(); }
+void second(b::recent::Item&) { b::recent::f(); }
+"#,
+            ),
+        ],
+    );
+    for (caller, owner) in [("first", "a"), ("second", "b.a")] {
+        let from = format!(":function:{caller}");
+        targets(&rows, &from, "CALLS", &format!(":function:{owner}.f"));
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, &from, kind, &format!(":struct:{owner}.Item"));
+        }
+    }
+}
+
+#[test]
+fn cpp_included_forwards_make_later_definitions_visible_only_after_the_include() {
+    let rows = fixture(
+        true,
+        &[
+            ("api.h", "C++", "namespace n { void helper(); class Impl; }"),
+            (
+                "impl.cpp",
+                "C++",
+                r#"
+namespace n { void before(Impl&) { helper(); } }
+#include "api.h"
+namespace n {
+    void run(Impl&) { helper(); }
+    void helper() {}
+    class Impl {};
+}
+"#,
+            ),
+        ],
+    );
+    targets(
+        &rows,
+        ":function:n.run",
+        "CALLS",
+        ":impl.cpp:function:n.helper",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:n.run", kind, ":impl.cpp:class:n.Impl");
+    }
+    assert!(!rows
+        .iter()
+        .any(|r| r.from_id.ends_with(":function:n.before")
+            && matches!(r.kind.as_str(), "CALLS" | "PARAM_TYPE" | "USES_TYPE")));
+}
+
+#[test]
+fn cpp_nested_headers_resume_lookup_in_the_including_file() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "names.hpp",
+                "C++",
+                r#"#pragma once
+namespace hub { namespace early = api; }
+#include "inner.hpp"
+namespace hub { namespace late = api; }
+"#,
+            ),
+            (
+                "inner.hpp",
+                "C++",
+                r#"#pragma once
+#include "names.hpp"
+namespace hub::api { void send() {} }
+namespace n { struct Part; void work(); }
+"#,
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"namespace api { void send() {} }
+#include "names.hpp"
+void first() { hub::early::send(); }
+void second() { hub::late::send(); }
+namespace n { void run(Part&) { work(); } void work() {} struct Part {}; }
+"#,
+            ),
+        ],
+    );
+    targets(
+        &rows,
+        ":function:first",
+        "CALLS",
+        ":app.cpp:function:api.send",
+    );
+    targets(
+        &rows,
+        ":function:second",
+        "CALLS",
+        ":inner.hpp:function:hub.api.send",
+    );
+    targets(
+        &rows,
+        ":function:n.run",
+        "CALLS",
+        ":app.cpp:function:n.work",
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:n.run", kind, ":app.cpp:struct:n.Part");
+    }
+}
+
+#[test]
 fn cpp_transitive_directives_follow_visible_paths_once_and_preserve_overloads() {
     let rows = fixture(
         true,

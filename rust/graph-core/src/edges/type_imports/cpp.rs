@@ -16,7 +16,28 @@ pub(in crate::edges) struct Files<'a> {
 
 struct Unit<'a> {
     file: &'a File,
-    imports: OnceLock<Vec<namespaces::Using>>,
+    expansion: OnceLock<Box<Expansion>>,
+}
+
+// A position compares first by the order of the uninterrupted pieces of
+// source in the translation unit, then by byte within the original file.
+type Position = (usize, usize);
+
+#[derive(Default)]
+struct Expansion {
+    // Each file starts at byte zero and resumes after each include.
+    segments: HashMap<String, Vec<(usize, usize)>>,
+    imports: Vec<(namespaces::Using, Position)>,
+    forwards: HashMap<String, Position>,
+}
+
+impl Expansion {
+    fn position(&self, file: &str, byte: usize) -> Option<Position> {
+        let starts = self.segments.get(file)?;
+        let end = starts.partition_point(|&(start, _)| start <= byte);
+        let &(_, segment) = starts[..end].last()?;
+        Some((segment, byte))
+    }
 }
 
 impl<'a> Files<'a> {
@@ -35,7 +56,7 @@ impl<'a> Files<'a> {
             &file.path,
             Unit {
                 file,
-                imports: OnceLock::new(),
+                expansion: OnceLock::new(),
             },
         );
     }
@@ -54,66 +75,74 @@ impl<'a> Files<'a> {
         self.files.get(index).filter(|f| f.language == "C++")
     }
 
-    // Expand parsed includes in source order. An import can name an earlier
-    // one, even in a nested header. Only the outer include's offset is
-    // meaningful in the consumer. Visit each header once, including cycles.
-    pub(in crate::edges) fn imports(&self, file: &File) -> &[namespaces::Using] {
-        let Some(unit) = self.by_path.get(file.path.as_str()) else {
-            return &[];
-        };
-        let Some(sites) = namespaces::sites(unit.file) else {
-            return &[];
-        };
-        if sites.includes.is_empty() {
-            return &sites.using;
-        }
-        unit.imports.get_or_init(|| {
-            let mut imports = Vec::new();
-            let mut seen = HashSet::from([unit.file.path.as_str()]);
-            let mut pending = vec![(
-                unit.file,
-                None,
-                sites.using.as_slice(),
-                sites.includes.iter(),
-            )];
-            while let Some((source, at, using, mut includes)) = pending.pop() {
-                let next = includes.next();
-                let split = next.map_or(using.len(), |i| {
-                    using.partition_point(|u| u.span.start < i.at)
-                });
-                for u in &using[..split] {
-                    if let Some(start) = at {
-                        if u.block_start.is_none() {
-                            // The header's lexical range does not extend into
-                            // this file. Only its namespace remains visible.
-                            let mut imported = u.clone();
-                            imported.span = start..start;
-                            imports.push(imported);
-                        }
-                    } else {
-                        imports.push(u.clone());
+    pub(in crate::edges) fn imports(&self, file: &File) -> &[(namespaces::Using, Position)] {
+        self.expansion(file).map_or(&[], |e| &e.imports)
+    }
+
+    fn expansion(&self, file: &File) -> Option<&Expansion> {
+        let unit = self.by_path.get(file.path.as_str())?;
+        let sites = namespaces::sites(unit.file)?;
+        Some(
+            unit.expansion
+                .get_or_init(|| Box::new(self.expand(unit.file, sites))),
+        )
+    }
+
+    // Enter each resolved header once, then resume its parent at the end
+    // of the include. Aliases must bind at their declaration, even when a
+    // nested include introduces a nearer namesake before the next use.
+    fn expand(&self, file: &File, sites: &namespaces::Sites) -> Expansion {
+        let mut result = Expansion::default();
+        let mut pending = vec![(
+            file,
+            sites,
+            0,
+            sites.using.as_slice(),
+            sites.includes.iter(),
+        )];
+        let mut segment = 0;
+        while let Some((source, sites, start, using, mut includes)) = pending.pop() {
+            segment += 1;
+            result
+                .segments
+                .entry(source.path.clone())
+                .or_default()
+                .push((start, segment));
+            let next = includes.next();
+            let split = next.map_or(using.len(), |i| {
+                using.partition_point(|u| u.span.start < i.at)
+            });
+            for u in &using[..split] {
+                if source.path == file.path || u.block_start.is_none() {
+                    result.imports.push((u.clone(), (segment, u.span.start)));
+                }
+            }
+            let Some(include) = next else {
+                // All pieces of this file are now known. A declaration
+                // can precede or follow an include that also declares it.
+                for (path, &byte) in &sites.forwards {
+                    if let Some(at) = result.position(&source.path, byte) {
+                        result
+                            .forwards
+                            .entry(path.clone())
+                            .and_modify(|old| *old = (*old).min(at))
+                            .or_insert(at);
                     }
                 }
-                let Some(include) = next else { continue };
-                pending.push((source, at, &using[split..], includes));
-                let Some(header) = self.header(source, include) else {
-                    continue;
-                };
-                if !seen.insert(header.path.as_str()) {
-                    continue;
-                }
-                let Some(inner) = namespaces::sites(header) else {
-                    continue;
-                };
-                pending.push((
-                    header,
-                    Some(at.unwrap_or(include.at)),
-                    &inner.using,
-                    inner.includes.iter(),
-                ));
+                continue;
+            };
+            pending.push((source, sites, include.at, &using[split..], includes));
+            let Some(header) = self.header(source, include) else {
+                continue;
+            };
+            if result.segments.contains_key(header.path.as_str()) {
+                continue;
             }
-            imports
-        })
+            if let Some(inner) = namespaces::sites(header) {
+                pending.push((header, inner, 0, &inner.using, inner.includes.iter()));
+            }
+        }
+        result
     }
 }
 
@@ -156,9 +185,8 @@ struct Bindings<'n, 's> {
 
 struct Lookup<'n, 's, I> {
     files: &'n Files<'n>,
-    file: &'n str,
-    forwards: &'n HashMap<String, usize>,
-    at: usize,
+    expansion: &'n Expansion,
+    at: Position,
     candidates: I,
     namespaces: HashMap<&'n str, Bindings<'n, 's>>,
     blocks: BTreeMap<usize, Bindings<'n, 's>>,
@@ -240,8 +268,13 @@ impl<'n, 's, I: Iterator<Item = &'s Symbol> + Clone> Lookup<'n, 's, I> {
         } else {
             format!("{owner}.{name}")
         };
-        let visible =
-            |s: &Symbol| s.file_path.as_str() != self.file || s.source_start_byte <= self.at;
+        // Only declarations in this expansion have a comparable source
+        // position. Keep cross-unit definition matching for external files.
+        let visible = |s: &Symbol| {
+            self.expansion
+                .position(&s.file_path, s.source_start_byte)
+                .is_none_or(|pos| pos <= self.at)
+        };
         if prefix {
             self.files
                 .namespaces
@@ -256,7 +289,7 @@ impl<'n, 's, I: Iterator<Item = &'s Symbol> + Clone> Lookup<'n, 's, I> {
                 // visible declaration reached through another directive.
                 !matches!(target, Target::Symbol(s) if !visible(s)
                     && self.files.namespaces.contains_key(owner)
-                    && !self.forwards.get(&path).is_some_and(|&at| at <= self.at))
+                    && !self.expansion.forwards.get(path.as_str()).is_some_and(|&at| at <= self.at))
             })
         }
     }
@@ -404,7 +437,7 @@ pub(in crate::edges) fn choose<'a>(
     candidates: impl Iterator<Item = &'a Symbol> + Clone,
 ) -> Choice<'a> {
     use Choice::*;
-    let Some(sites) = namespaces::sites(file) else {
+    let Some(expansion) = files.expansion(file) else {
         return Blocked;
     };
     let normalized;
@@ -444,30 +477,36 @@ pub(in crate::edges) fn choose<'a>(
             .max_by_key(|s| s.qualified_name.len())
             .map_or("", |s| s.qualified_name.as_str())
     };
-    let imports = files.imports(file);
-    let visible = &imports[..imports.partition_point(|u| u.span.start <= at)];
+    let Some(position) = expansion.position(&file.path, at) else {
+        return Blocked;
+    };
+    let imports = &expansion.imports;
+    let visible = &imports[..imports.partition_point(|&(_, pos)| pos <= position)];
     let mut lookup = Lookup {
         files,
-        file: &file.path,
-        forwards: &sites.forwards,
-        at,
+        expansion,
+        at: position,
         candidates: candidates.clone(),
         namespaces: HashMap::new(),
         blocks: BTreeMap::new(),
     };
-    for u in visible {
+    for (u, pos) in visible {
         if u.block_start.is_none() || u.span.contains(&at) {
-            lookup.at = u.span.start;
+            lookup.at = *pos;
             lookup.bind(u, name);
         }
     }
-    lookup.at = at;
+    lookup.at = position;
     if !name.contains('.')
         && !candidates.clone().any(|s| s.qualified_name.contains('.'))
-        && !visible.iter().any(|u| {
+        && !visible.iter().any(|(u, _)| {
             matches!(u.kind, namespaces::UsingKind::Declaration)
                 && u.path.rsplit('.').next() == Some(name)
-                && (u.span.contains(&at) || u.block_start.is_none() && encloses(&u.owner, scope))
+                && if u.block_start.is_some() {
+                    u.span.contains(&at)
+                } else {
+                    encloses(&u.owner, scope)
+                }
         })
     {
         return Unconstrained;
