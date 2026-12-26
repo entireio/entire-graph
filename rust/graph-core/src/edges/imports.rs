@@ -614,6 +614,7 @@ pub(super) fn declarations<'a>(
                         .imports
                         .iter()
                         .filter(|i| i.base == crate::syntax::bash_scopes::Base::Caller)
+                        .filter(|i| !modules.shell_hidden(f, i.runner.as_deref()))
                         .chain(&sites.exports)
                         .map(|i| i.spec.clone())
                         .chain(sites.parts.iter().cloned())
@@ -1215,6 +1216,7 @@ pub(super) fn emit_specs(
     // or nothing: a missing file has no external name to stand for.
     let own_dir: BTreeSet<_> = (f.module_sites.iter().flat_map(|s| &s.imports))
         .filter(|i| i.base != crate::syntax::bash_scopes::Base::Caller)
+        .filter(|i| !modules.shell_hidden(f, i.runner.as_deref()))
         .filter_map(|i| Some((i.spec.as_str(), modules.import_file(f, i)?)))
         .filter(|&(_, i)| modules.id(i) != f.id)
         .collect();

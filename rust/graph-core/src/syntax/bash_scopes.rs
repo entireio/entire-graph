@@ -9,7 +9,7 @@
 //! run before it, with what each must leave alone, for the resolver.
 use super::module_sites::literal;
 use super::*;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 /// Where a shell path resolves from.
@@ -74,6 +74,9 @@ pub(crate) struct Effects {
     pub moves: bool,
     /// Every variable it assigns, declares or unsets.
     pub names: HashSet<String>,
+    /// Every function and alias it defines: a command of that name runs
+    /// it instead.
+    pub defines: HashSet<String>,
 }
 
 /// The analysis of one file: its `Shell`, and where its paths are.
@@ -152,6 +155,8 @@ struct Scope {
     // The innermost part that may not run: a branch of `if` or `case`, the
     // right side of `&&` or `||`, or a loop.
     branch: Option<Range<usize>>,
+    // Trap code, which runs at any point from its `trap` on.
+    onward: bool,
 }
 
 #[derive(Debug)]
@@ -211,7 +216,15 @@ struct Event {
 #[derive(Default)]
 struct Events {
     list: Vec<Event>,
-    functions: Vec<Range<usize>>,
+    // Each function body, with the function's name.
+    functions: Vec<(Range<usize>, String)>,
+    // Each command by its name, which calls a function of that name: where
+    // and in what scope.
+    calls: Vec<(String, usize, Scope)>,
+    // Each other literal word, such as an argument or a value: a function
+    // it names may run at any point from there on.
+    uses: Vec<(String, usize, Scope)>,
+    defines: HashSet<String>,
     loops: Vec<Range<usize>>,
     sources: Vec<Option<(String, Base)>>,
     paths: HashMap<usize, (String, usize)>,
@@ -259,8 +272,9 @@ impl Events {
         // Variables arithmetic evaluates, whose values are arithmetic too.
         let mut arithmetic = HashSet::<String>::new();
         let mut values = Vec::<Value>::new();
-        let mut stack = vec![(root, root, Scope::default(), false, 0)];
-        while let Some((n, parent, scope, arith, depth)) = stack.pop() {
+        // `cond`: inside `[[ ]]`.
+        let mut stack = vec![(root, root, Scope::default(), false, false, 0)];
+        while let Some((n, parent, scope, arith, cond, depth)) = stack.pop() {
             if depth >= LIMIT {
                 continue;
             }
@@ -280,13 +294,38 @@ impl Events {
                 .filter(|p| p[1].ty() == b"&")
                 .map(|p| p[0].start())
                 .collect();
+            let opener = all.first().map(|t| t.ty());
             // Inside `$(( ))`, `(( ))` or a `for (( ))` header, names are
             // arithmetic operands.
             let arith = match n.ty() {
                 b"arithmetic_expansion" | b"c_style_for_statement" => true,
+                b"test_command" if opener == Some(b"((") => true,
                 b"command_substitution" | b"do_group" | b"compound_statement" => false,
                 _ => arith,
             };
+            let cond = match n.ty() {
+                b"test_command" => opener == Some(b"[["),
+                b"command_substitution" => false,
+                _ => cond,
+            };
+            // `[[ a -lt b ]]` evaluates both operands as arithmetic.
+            let compares = cond
+                && n.ty() == b"binary_expression"
+                && all.iter().any(|c| {
+                    c.ty() == b"test_operator"
+                        && matches!(text(*c), "-eq" | "-ne" | "-lt" | "-le" | "-gt" | "-ge")
+                });
+            // The offset and length of `${x:off:len}` are arithmetic.
+            let mut offset = false;
+            let mut offsets = HashSet::new();
+            if n.ty() == b"expansion" {
+                for c in &all {
+                    if offset {
+                        offsets.insert(c.start());
+                    }
+                    offset |= c.ty() == b":";
+                }
+            }
             for child in n.children().into_iter().rev() {
                 let confine = if inner {
                     Some(span.clone())
@@ -299,16 +338,47 @@ impl Events {
                     function: function.clone(),
                     confine,
                     branch: narrower(scope.branch.clone(), branch(n, child)),
+                    onward: false,
                 };
-                stack.push((child, n, scope, arith, depth + 1));
+                // The index of a subscript is arithmetic.
+                let index = n.ty() == b"subscript"
+                    && n.field(b"name").is_none_or(|v| v.start() != child.start());
+                let arith = arith || compares || index || offsets.contains(&child.start());
+                stack.push((child, n, scope, arith, cond, depth + 1));
             }
             let whole = 0..src.len();
             match n.ty() {
                 b"function_definition" => {
-                    ev.functions.push(span.clone());
                     let name = n.field(b"name").and_then(|c| unquoted(c, src));
                     if matches!(name.as_deref(), Some("dirname" | "pwd" | "cd")) {
-                        ev.push(span, &scope, Kind::Redefine);
+                        ev.push(span.clone(), &scope, Kind::Redefine);
+                    }
+                    ev.defines.extend(name.clone());
+                    ev.functions.push((span, name.unwrap_or_default()));
+                }
+                // Arithmetic text the grammar leaves as words, such as the
+                // `here++` of `(( here++ ))`: each name in it may be assigned.
+                b"word" if arith => {
+                    for name in operands(text(n)) {
+                        arithmetic.insert(name.to_owned());
+                        let kind = Kind::Write { name: name.into() };
+                        ev.push(span.clone(), &scope, kind);
+                    }
+                }
+                // There an expansion may name the variable it assigns:
+                // `(( $name++ ))`.
+                b"test_command" if arith => {
+                    let mut parts = vec![];
+                    for c in n.children() {
+                        flatten(c, &mut parts);
+                    }
+                    if parts.iter().any(|p| {
+                        matches!(
+                            p.ty(),
+                            b"simple_expansion" | b"expansion" | b"command_substitution"
+                        )
+                    }) {
+                        ev.push(span, &scope, Kind::Opaque);
                     }
                 }
                 b"while_statement" | b"for_statement" | b"c_style_for_statement" => {
@@ -322,8 +392,13 @@ impl Events {
                 }
                 b"simple_expansion" | b"expansion" => {
                     // `${here:=x}` and `${here=x}` assign a default.
-                    let assigns = (n.all_children().iter()).any(|c| matches!(c.ty(), b"=" | b":="));
+                    // In arithmetic, so is any use of the name.
+                    let assigns =
+                        arith || (n.all_children().iter()).any(|c| matches!(c.ty(), b"=" | b":="));
                     for c in n.children() {
+                        if offsets.contains(&c.start()) {
+                            continue;
+                        }
                         let c = match c.ty() {
                             b"subscript" => c.field(b"name"),
                             _ => Some(c),
@@ -387,6 +462,25 @@ impl Events {
                 b"declaration_command" => {
                     let keyword = all.first().map(|k| k.ty()).unwrap_or_default();
                     let scoped = matches!(keyword, b"local" | b"declare" | b"typeset");
+                    // `declare -f` and `-F` name functions and change no
+                    // variable.
+                    let words = n.children();
+                    if scoped
+                        && words.iter().any(|c| {
+                            unquoted(*c, src).is_some_and(|w| {
+                                w.len() > 1
+                                    && w.starts_with(['-', '+'])
+                                    && w[1..].contains(['f', 'F'])
+                            })
+                        })
+                    {
+                        claimed.extend(
+                            (words.iter())
+                                .filter(|c| c.ty() == b"variable_name")
+                                .map(|c| c.start()),
+                        );
+                        continue;
+                    }
                     // Only `-r` and `-x` keep a value as it is assigned: `-g`
                     // writes from a function, `-i`, `-l` and `-u` change what
                     // is stored, `-a` and `-A` make an array.
@@ -490,6 +584,10 @@ impl Events {
                     claimed.insert(v.start());
                     let name = text(v).to_owned();
                     let value = n.field(b"value");
+                    // `on_exit=cleanup` may name a function to run later.
+                    if let Some(word) = value.and_then(|v| unquoted(v, src)) {
+                        ev.uses.push((word, n.start(), scope.clone()));
+                    }
                     if let Some(value) = value {
                         let (text, reads) = value_parts(value, src);
                         values.push(Value {
@@ -573,8 +671,23 @@ impl Events {
                         if let Some(arg) = n.field(b"argument").filter(|_| runs) {
                             ev.site(arg, src, &scope, &mut claimed);
                         }
+                        let called = unquoted(unwrap(cmd, b"command_name"), src);
+                        // `trap` reads its own code.
+                        if called.as_deref() != Some("trap") {
+                            for arg in arguments(n) {
+                                if let Some(word) = unquoted(arg, src) {
+                                    ev.uses.push((word, arg.start(), scope.clone()));
+                                }
+                            }
+                        }
+                        if let Some(called) = called {
+                            ev.calls.push((called, n.start(), scope.clone()));
+                        }
                     }
-                    let (name, args) = command_words(n, src);
+                    // `command -v x` runs nothing.
+                    let Some((name, args)) = command_words(n, src) else {
+                        continue;
+                    };
                     let Some(name) = name else {
                         // A computed name may run any command, `eval` too,
                         // unless a `/` in it makes it a file. Arithmetic such
@@ -650,6 +763,51 @@ impl Events {
             Head::Form(form, value) => Kind::Direct { form, site, value },
         };
         self.push(span, scope, kind);
+    }
+
+    // The events of shell code given as text, such as the code of a trap,
+    // when it parses.
+    fn parse(code: &str) -> Option<Self> {
+        let tree = Parser::new(unsafe { tree_sitter_bash() }).parse(code.as_bytes())?;
+        let root = unsafe { ts_tree_root_node(tree.0) };
+        (!root.has_error()).then(|| Self::collect(root, code))
+    }
+
+    // The code of the trap the command at `span` sets: each of its events
+    // may run at any point from there on, and so may each function it names.
+    fn adopt(&mut self, code: Events, span: Range<usize>, scope: &Scope) {
+        let scope = Scope {
+            onward: true,
+            ..scope.clone()
+        };
+        for e in code.list {
+            // Its paths are no paths of this file, and what it assigns is
+            // assigned at an unknown point.
+            let kind = match e.kind {
+                Kind::Capture { name, .. } => Kind::Write { name },
+                Kind::Unset { name, .. } => Kind::Unset {
+                    name,
+                    local: false,
+                    reach: 0..usize::MAX,
+                },
+                Kind::Read { name, freezes, .. } => Kind::Read {
+                    name,
+                    site: None,
+                    freezes,
+                },
+                Kind::Direct { .. } => continue,
+                Kind::Source => {
+                    self.sources.push(None);
+                    Kind::Source
+                }
+                kind => kind,
+            };
+            self.push(span.clone(), &scope, kind);
+        }
+        for (name, ..) in code.calls.into_iter().chain(code.uses) {
+            self.uses.push((name, span.start, scope.clone()));
+        }
+        self.defines.extend(code.defines);
     }
 
     // The events of a command, by its name after `builtin` and `command`.
@@ -816,9 +974,17 @@ impl Events {
                     name_in(&word, &mut writes);
                 }
             }
+            // A computed command they run may be `eval`, unless a `/` in
+            // it makes it a file.
+            "exec" | "env" | "nohup" | "sudo" | "xargs" => {
+                opaque |= wrapped(name, args, src)
+                    .is_some_and(|c| unquoted(*c, src).is_none() && !runs_file(*c, src));
+            }
             // `trap CODE SIGNAL...` runs its code whenever a signal arrives,
-            // `DEBUG` before every command: unknown code, like `eval`. Code
-            // for `EXIT` alone runs after every path in the file.
+            // `DEBUG` before every command: at any point from here on. Code
+            // that is text is read like a function body, and code that is
+            // computed is unknown, like `eval`. Code for `EXIT` alone runs
+            // after every path in the file.
             "trap" => {
                 let words: Vec<_> = args.iter().map(|a| unquoted(*a, src)).collect();
                 let start = (words.iter())
@@ -838,7 +1004,10 @@ impl Events {
                     })
                 });
                 if !signals.is_empty() && !reset && !at_exit {
-                    opaque = true;
+                    match code.as_deref().and_then(Events::parse) {
+                        Some(code) => self.adopt(code, span.clone(), scope),
+                        None => opaque = true,
+                    }
                 }
             }
             // `shopt -s lastpipe` runs the last stage of a pipeline in this
@@ -866,6 +1035,11 @@ impl Events {
                     for word in parts.iter().filter_map(|p| unquoted(*p, src)) {
                         writes.extend(operands(&word).map(String::from));
                     }
+                    // `alias python3=...` defines a command of that name.
+                    let defined = unquoted(*arg, src).filter(|_| name == "alias");
+                    if let Some((alias, _)) = defined.as_deref().and_then(|w| w.split_once('=')) {
+                        self.defines.insert(alias.to_owned());
+                    }
                 }
             }
             "coproc" if args.len() > 1 => {
@@ -883,82 +1057,64 @@ impl Events {
         }
     }
 
-    // The innermost function around `at`.
-    fn function_at(&self, at: usize) -> Option<&Range<usize>> {
-        (self.functions.iter())
-            .filter(|f| f.contains(&at))
-            .max_by_key(|f| f.start)
-    }
-
-    // Whether a loop holds both positions, so the command ending at `end`
-    // may run again before `at`.
-    fn looped(&self, end: usize, at: usize) -> bool {
-        self.loops
-            .iter()
-            .any(|l| l.contains(&at) && l.start < end && end <= l.end)
-    }
-
-    // Whether the shell may have changed directory before `at`: after a
-    // `cd`, `pushd` or `popd` that is not in a child shell apart from `at`,
-    // and not part of the form at `skip`. One in a function may run before
-    // anything, and anything in a function may run after any of them.
-    fn moved(&self, at: usize, skip: &Range<usize>) -> bool {
-        let in_function = self.function_at(at).is_some();
-        self.list.iter().any(|m| {
+    // Whether the shell may have changed directory before `q`: after a
+    // `cd`, `pushd` or `popd` whose child shell, if it is in one, holds
+    // `q`, and that is not part of the form at `skip`.
+    fn moved(&self, flow: &Flow, q: &Instance, skip: &Range<usize>) -> bool {
+        (self.list.iter().zip(&flow.of)).any(|(m, of)| {
             matches!(m.kind, Kind::Move)
                 && !skip.contains(&m.at)
-                && m.scope.confine.as_ref().is_none_or(|c| c.contains(&at))
-                && (m.end <= at
-                    || m.scope.function.is_some()
-                    || in_function
-                    || self.looped(m.end, at))
+                && of.iter().any(|i| i.holds(q) && flow.before(i, q, true))
         })
     }
 
-    // The `source` commands that may run before `at`: every one before it,
-    // every one later in a loop around it, and every one for a position in
-    // a function.
-    fn sources_before(&self, at: usize) -> Vec<usize> {
-        let in_function = self.function_at(at).is_some();
-        (self.list.iter())
-            .filter(|e| matches!(e.kind, Kind::Source))
+    // The `source` commands that may run before `q`, which starts at `at`:
+    // every one before it, and every one later in a loop around it.
+    fn sources_before(&self, flow: &Flow, q: &Instance, at: usize) -> Vec<usize> {
+        (self.list.iter().zip(&flow.of))
+            .filter(|(e, _)| matches!(e.kind, Kind::Source))
             .enumerate()
-            .filter(|(_, s)| {
-                !(s.at..s.end).contains(&at)
-                    && (s.end <= at || in_function || self.looped(s.end, at))
+            .filter(|(_, (s, of))| {
+                !(s.at..s.end).contains(&at) && of.iter().any(|i| flow.before(i, q, true))
             })
             .map(|(i, _)| i)
             .collect()
     }
 
-    // Each site, decided from the events alone.
+    // Whether `eval`, a computed command, or a redefined `dirname`, `pwd`
+    // or `cd` may run while `q` may: then no form computes what it seems to.
+    fn blocked(&self, flow: &Flow, q: &Instance) -> bool {
+        (self.list.iter().zip(&flow.of)).any(|(e, of)| {
+            matches!(e.kind, Kind::Opaque | Kind::Redefine) && of.iter().any(|i| i.runs_with(q))
+        })
+    }
+
+    // Each site, decided from the events alone at each point where it may
+    // run.
     fn evaluate(&self) -> Vec<Site> {
+        let flow = Flow::new(self);
         let mut sites = vec![Site::default(); self.sites];
-        // `eval`, a computed command, or a redefined `dirname`, `pwd` or
-        // `cd`: no form computes what it seems to.
-        let blocked = (self.list.iter()).any(|e| matches!(e.kind, Kind::Opaque | Kind::Redefine));
         for e in &self.list {
             match &e.kind {
                 Kind::Read {
                     name,
                     site: Some(site),
                     ..
-                } => sites[*site] = self.read(name, e.at, blocked),
+                } => sites[*site] = self.read(&flow, name, e),
                 Kind::Direct { form, site, value } => {
-                    let guard = (self.sources_before(value.start).into_iter())
-                        .map(|i| {
-                            (
-                                i,
-                                Need {
-                                    name: None,
-                                    place: true,
-                                },
-                            )
-                        })
-                        .collect();
+                    let mut guard = BTreeSet::new();
+                    let mut trusted = true;
+                    for q in flow.places(value.start, &e.scope) {
+                        guard.extend(self.sources_before(&flow, &q, value.start));
+                        trusted &= !self.blocked(&flow, &q) && !self.moved(&flow, &q, value);
+                    }
+                    let need = Need {
+                        name: None,
+                        place: true,
+                    };
                     sites[*site] = Site {
-                        trusted: !blocked && !self.moved(value.start, value),
-                        guard,
+                        trusted,
+                        guard: guard.into_iter().map(|i| (i, need.clone())).collect(),
                         zero: form.zero,
                     };
                 }
@@ -968,13 +1124,16 @@ impl Events {
         sites
     }
 
-    // A read of `name` at `at` that starts a command path. It holds the
-    // directory when every event on the name is an own-directory capture or
-    // a read, a capture reaches the read, and no capture is evaluated after
-    // the shell moved, nor read after it moved when it is relative.
-    fn read(&self, name: &str, at: usize, blocked: bool) -> Site {
+    // A read of `name` by the site event `e`, which starts a command path.
+    // It holds the directory when every event on the name is an
+    // own-directory capture or a read, and at each point where the read may
+    // run a capture reaches it, and no capture is evaluated after the shell
+    // moved, nor read after it moved when it is relative.
+    fn read(&self, flow: &Flow, name: &str, e: &Event) -> Site {
+        let at = e.at;
+        let queries = flow.places(at, &e.scope);
         let on_name = || {
-            self.list.iter().filter(move |e| match &e.kind {
+            (self.list.iter().zip(&flow.of)).filter(move |(e, _)| match &e.kind {
                 Kind::Capture { name: n, .. }
                 | Kind::Write { name: n }
                 | Kind::Unset { name: n, .. }
@@ -983,51 +1142,58 @@ impl Events {
             })
         };
         let captures: Vec<_> = on_name()
-            .filter_map(|e| match &e.kind {
+            .filter_map(|(e, of)| match &e.kind {
                 Kind::Capture {
                     form, reach, value, ..
-                } => Some((e, *form, reach, value)),
+                } => Some((e, of, *form, reach, value)),
                 _ => None,
             })
             .collect();
-        let relative = captures.iter().any(|(_, form, ..)| !form.absolute);
+        let relative = captures.iter().any(|(_, _, form, ..)| !form.absolute);
         let mut guard = BTreeMap::<usize, Need>::new();
-        for i in self.sources_before(at) {
-            let need = Need {
-                name: Some(name.to_owned()),
-                place: relative,
-            };
-            guard.insert(i, need);
+        for q in &queries {
+            for i in self.sources_before(flow, q, at) {
+                let need = Need {
+                    name: Some(name.to_owned()),
+                    place: relative,
+                };
+                guard.insert(i, need);
+            }
         }
-        for (_, _, _, value) in &captures {
-            for i in self.sources_before(value.start) {
-                (guard.entry(i))
-                    .or_insert(Need {
-                        name: None,
-                        place: true,
-                    })
-                    .place = true;
+        for (c, _, _, _, value) in &captures {
+            for v in flow.places(value.start, &c.scope) {
+                for i in self.sources_before(flow, &v, value.start) {
+                    (guard.entry(i))
+                        .or_insert(Need {
+                            name: None,
+                            place: true,
+                        })
+                        .place = true;
+                }
             }
         }
         let site = |trusted| Site {
             trusted,
             guard: guard.clone().into_iter().collect(),
-            zero: captures.iter().any(|(_, form, ..)| form.zero),
+            zero: captures.iter().any(|(_, _, form, ..)| form.zero),
         };
-        if blocked {
+        // The shell assigns some names itself.
+        if shell_written(name) || queries.iter().any(|q| self.blocked(flow, q)) {
             return site(false);
         }
         // Allowed: captures, reads, and a valueless `local` in a function.
-        if on_name().any(|e| {
+        if on_name().any(|(w, of)| {
             matches!(
-                e.kind,
+                w.kind,
                 Kind::Write { .. } | Kind::Unset { local: false, .. }
-            )
+            ) && of.iter().any(|i| queries.iter().any(|q| i.runs_with(q)))
         }) {
             return site(false);
         }
         // An assignment after a name became read-only fails.
-        let mut frozen = on_name().filter(|e| matches!(e.kind, Kind::Read { freezes: true, .. }));
+        let mut frozen = on_name()
+            .map(|(f, _)| f)
+            .filter(|f| matches!(f.kind, Kind::Read { freezes: true, .. }));
         if frozen.any(|f| {
             captures.iter().any(|(c, ..)| {
                 !(f.at..f.end).contains(&c.at)
@@ -1036,14 +1202,13 @@ impl Events {
         }) {
             return site(false);
         }
-        // A capture reaches the read: earlier in the same function, earlier
-        // at the top level, or anywhere at the top level for a read in a
-        // function, which is assumed to run after the top-level captures. A
+        // A capture reaches the read: earlier in the same function, or at
+        // the top level before each point where the read may run. A
         // valueless `local` hides it until its function captures again, and
         // hides it from every other function, which its own may call.
-        let function = self.function_at(at);
+        let function = e.scope.function.as_ref();
         let unsets: Vec<_> = on_name()
-            .filter_map(|e| match &e.kind {
+            .filter_map(|(e, _)| match &e.kind {
                 Kind::Unset { reach, .. } => Some((e, reach)),
                 _ => None,
             })
@@ -1056,25 +1221,29 @@ impl Events {
             return site(false);
         }
         let visible: Vec<_> = (captures.iter())
-            .filter(|(_, _, reach, _)| reach.contains(&at))
+            .filter(|(_, _, _, reach, _)| reach.contains(&at))
             .collect();
         let hidden = (unsets.iter())
             .filter(|(u, reach)| reach.contains(&at) && u.at < at)
             .any(|(u, _)| !visible.iter().any(|(c, ..)| u.at < c.at && c.at < at));
-        let reaches = visible.iter().any(|(c, ..)| match &c.scope.function {
-            None => c.at < at || function.is_some(),
-            Some(f) => Some(f) == function && c.at < at,
-        });
+        let reaches = |q: &Instance| {
+            visible.iter().any(|(c, of, ..)| match &c.scope.function {
+                None => of.iter().any(|i| flow.before(i, q, false)),
+                Some(f) => Some(f) == function && c.at < at,
+            })
+        };
         // The point where a form is evaluated decides its directory.
-        let moved = captures
-            .iter()
-            .any(|(_, _, _, value)| self.moved(value.start, value))
-            || (relative && self.moved(at, &(at..at)));
-        site(!hidden && reaches && !moved)
+        let moved = captures.iter().any(|(c, _, _, _, value)| {
+            (flow.places(value.start, &c.scope).iter()).any(|v| self.moved(flow, v, value))
+        }) || (relative && queries.iter().any(|q| self.moved(flow, q, &(at..at))));
+        site(!hidden && queries.iter().all(reaches) && !moved)
     }
 
     fn effects(&self) -> Effects {
-        let mut effects = Effects::default();
+        let mut effects = Effects {
+            defines: self.defines.clone(),
+            ..Effects::default()
+        };
         for e in &self.list {
             match &e.kind {
                 Kind::Opaque => effects.opaque = true,
@@ -1095,6 +1264,254 @@ impl Events {
         }
         effects
     }
+}
+
+// Where code may run in the script's flow.
+#[derive(Debug, Clone, PartialEq)]
+enum Place {
+    // A position at the top level, then one in each function called on the
+    // way, the last one where the code itself is.
+    At(Vec<usize>),
+    // Any point from this top-level position on: trap code, or a function
+    // named somewhere other than as a command.
+    Onward(usize),
+    // Only after the script has run: a function it never calls, which a
+    // script that sources it may call.
+    Outside,
+}
+
+// One point where code may run.
+#[derive(Debug, Clone)]
+struct Instance {
+    place: Place,
+    // The child shell it stays in: the path to the code that holds that
+    // child shell, and its range there.
+    confine: Option<(Vec<usize>, Range<usize>)>,
+}
+
+impl Instance {
+    // The same code, run at any point from here on.
+    fn onward(self) -> Self {
+        match &self.place {
+            Place::At(path) => Instance {
+                place: Place::Onward(path.first().copied().unwrap_or_default()),
+                confine: self.confine,
+            },
+            _ => self,
+        }
+    }
+
+    // Whether its child shell, if it is in one, holds `q`.
+    fn holds(&self, q: &Instance) -> bool {
+        let Some((prefix, range)) = &self.confine else {
+            return true;
+        };
+        match &q.place {
+            Place::At(path) => {
+                path.starts_with(prefix)
+                    && path.get(prefix.len()).is_some_and(|at| range.contains(at))
+            }
+            _ => false,
+        }
+    }
+
+    // Whether it may run at all while `q` may: code that runs only after
+    // the script affects only code that does too.
+    fn runs_with(&self, q: &Instance) -> bool {
+        self.place != Place::Outside || q.place == Place::Outside
+    }
+}
+
+// Where the events of a script may run. The events of a function body run
+// at each call of the function, and at any point from each other use of its
+// name on.
+struct Flow<'a> {
+    events: &'a Events,
+    // Each point where a function may be called, by the start of its body.
+    entries: HashMap<usize, Vec<Instance>>,
+    // Each point where each event may run, by its index in the list.
+    of: Vec<Vec<Instance>>,
+}
+
+impl<'a> Flow<'a> {
+    // At most this many points per function; beyond them, any point from
+    // the first on.
+    const POINTS: usize = 64;
+
+    fn new(events: &'a Events) -> Self {
+        let mut flow = Flow {
+            events,
+            entries: HashMap::new(),
+            of: vec![],
+        };
+        for (f, _) in &events.functions {
+            flow.entry(f, &mut HashSet::new());
+        }
+        let of = (events.list.iter())
+            .map(|e| flow.places(e.end, &e.scope))
+            .collect();
+        flow.of = of;
+        flow
+    }
+
+    // Each point where the function with body `f` may be called: each
+    // call, through the functions that call it in turn, and any point from
+    // each other use of its name on. A function the script never calls runs
+    // only after it.
+    fn entry(&mut self, f: &Range<usize>, active: &mut HashSet<usize>) -> Vec<Instance> {
+        if let Some(found) = self.entries.get(&f.start) {
+            return found.clone();
+        }
+        // A function that calls itself, directly or not, may run at any
+        // point.
+        if !active.insert(f.start) {
+            let anywhere = Instance {
+                place: Place::Onward(0),
+                confine: None,
+            };
+            return vec![anywhere];
+        }
+        let events = self.events;
+        let name = (events.functions.iter())
+            .find(|(g, _)| g == f)
+            .map(|(_, name)| name.as_str())
+            .filter(|name| !name.is_empty());
+        let calls = (events.calls.iter()).map(|c| (c, false));
+        let mut found = vec![];
+        for ((word, at, scope), onward) in calls.chain(events.uses.iter().map(|u| (u, true))) {
+            if Some(word.as_str()) != name {
+                continue;
+            }
+            for i in self.at(*at, scope, active) {
+                found.push(if onward { i.onward() } else { i });
+            }
+        }
+        active.remove(&f.start);
+        if found.len() > Self::POINTS {
+            let first = (found.iter())
+                .filter_map(|i| match &i.place {
+                    Place::At(path) => path.first().copied(),
+                    Place::Onward(at) => Some(*at),
+                    Place::Outside => None,
+                })
+                .min();
+            let place = first.map_or(Place::Outside, Place::Onward);
+            found = vec![Instance {
+                place,
+                confine: None,
+            }];
+        }
+        if found.is_empty() {
+            let outside = Instance {
+                place: Place::Outside,
+                confine: None,
+            };
+            found.push(outside);
+        }
+        self.entries.insert(f.start, found.clone());
+        found
+    }
+
+    // Each point where code at `at` in `scope` may run, while the points of
+    // the functions are still being worked out.
+    fn at(&mut self, at: usize, scope: &Scope, active: &mut HashSet<usize>) -> Vec<Instance> {
+        let entries = (scope.function.as_ref()).map(|f| self.entry(f, active));
+        place(entries.as_deref(), at, scope)
+    }
+
+    // Each point where code at `at` in `scope` may run.
+    fn places(&self, at: usize, scope: &Scope) -> Vec<Instance> {
+        let entries = (scope.function.as_ref()).and_then(|f| self.entries.get(&f.start));
+        place(entries.map(Vec::as_slice), at, scope)
+    }
+
+    // Whether code at `a` may run before code that starts at `q`: earlier
+    // in the flow or, with `loops`, later in a loop around both.
+    fn before(&self, a: &Instance, q: &Instance, loops: bool) -> bool {
+        match (&a.place, &q.place) {
+            (Place::Outside, Place::Outside) => true,
+            (Place::Outside, _) => false,
+            (_, Place::Outside | Place::Onward(_)) => true,
+            (Place::Onward(from), Place::At(path)) => path.first().is_some_and(|at| at > from),
+            (Place::At(a), Place::At(q)) => a <= q || (loops && self.looped(a, q)),
+        }
+    }
+
+    // Whether a loop holds both points, at a call they share or where their
+    // paths part.
+    fn looped(&self, a: &[usize], q: &[usize]) -> bool {
+        for (x, y) in a.iter().zip(q) {
+            let both = |l: &Range<usize>| l.start <= *x && *x <= l.end && l.contains(y);
+            if self.events.loops.iter().any(both) {
+                return true;
+            }
+            if x != y {
+                break;
+            }
+        }
+        false
+    }
+}
+
+// Each point where code at `at` in `scope` may run, given the points where
+// its function may be called.
+fn place(entries: Option<&[Instance]>, at: usize, scope: &Scope) -> Vec<Instance> {
+    let found = match (&scope.function, entries) {
+        (Some(f), Some(entries)) => (entries.iter())
+            .map(|e| match &e.place {
+                Place::At(path) => {
+                    // A child shell in the function, else the one around
+                    // the call.
+                    let inner = scope.confine.clone().filter(|c| f.contains(&c.start));
+                    let mut here = path.clone();
+                    here.push(at);
+                    Instance {
+                        place: Place::At(here),
+                        confine: inner
+                            .map(|c| (path.clone(), c))
+                            .or_else(|| e.confine.clone()),
+                    }
+                }
+                _ => e.clone(),
+            })
+            .collect(),
+        _ => vec![Instance {
+            place: Place::At(vec![at]),
+            confine: scope.confine.clone().map(|c| (vec![], c)),
+        }],
+    };
+    match scope.onward {
+        true => found.into_iter().map(Instance::onward).collect(),
+        false => found,
+    }
+}
+
+// A name the shell itself assigns, which never holds a directory the script
+// put there.
+fn shell_written(name: &str) -> bool {
+    name.starts_with("BASH_")
+        || matches!(
+            name,
+            "REPLY"
+                | "MAPFILE"
+                | "OPTARG"
+                | "OPTIND"
+                | "OPTERR"
+                | "PWD"
+                | "OLDPWD"
+                | "RANDOM"
+                | "SRANDOM"
+                | "LINENO"
+                | "SECONDS"
+                | "PIPESTATUS"
+                | "COPROC"
+                | "FUNCNAME"
+                | "_"
+                | "IFS"
+                | "PATH"
+                | "HOME"
+                | "CDPATH"
+        )
 }
 
 // The names arithmetic or code text may assign: each word in it that can
@@ -1138,24 +1555,64 @@ fn runs_file(cmd: Node, src: &str) -> bool {
     })
 }
 
-// A command's name and arguments with any `builtin` or `command` before it
-// removed: `command eval x` runs `eval` with `x`. No name when it is
-// computed.
-fn command_words(command: Node, src: &str) -> (Option<String>, Vec<Node>) {
+// A command's name and arguments with any `builtin`, `command` or `time`
+// before it removed: `command eval x` runs `eval` with `x`. No name when it
+// is computed. None for `command -v` and `-V`, which only look a name up.
+fn command_words(command: Node, src: &str) -> Option<(Option<String>, Vec<Node>)> {
     let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
     let mut args = arguments(command);
     let mut name = command
         .field(b"name")
         .and_then(|c| unquoted(unwrap(c, b"command_name"), src));
-    while matches!(name.as_deref(), Some("builtin" | "command")) {
+    while matches!(name.as_deref(), Some("builtin" | "command" | "time")) {
+        let lookup = name.as_deref() == Some("command");
         while args.first().is_some_and(|a| text(*a).starts_with('-')) {
-            args.remove(0);
+            let option = unquoted(args.remove(0), src).unwrap_or_default();
+            if option == "--" {
+                break;
+            }
+            if lookup && !option.starts_with("--") && option.contains(['v', 'V']) {
+                return None;
+            }
         }
         name = (!args.is_empty())
             .then(|| unquoted(args.remove(0), src))
             .flatten();
     }
-    (name, args)
+    Some((name, args))
+}
+
+// The command that `exec`, `env`, `nohup`, `sudo` or `xargs` runs: its first
+// operand after their options and, for `env`, its assignments.
+fn wrapped<'a>(wrapper: &str, args: &'a [Node], src: &str) -> Option<&'a Node> {
+    // The options whose value is the next word.
+    let valued: &[&str] = match wrapper {
+        "exec" => &["-a"],
+        "env" => &["-u", "-C", "-S"],
+        "sudo" => &["-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U"],
+        "xargs" => &["-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s"],
+        _ => &[],
+    };
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let Some(word) = unquoted(*arg, src) else {
+            return Some(arg);
+        };
+        if word == "--" {
+            return rest.next();
+        }
+        if word.len() > 1 && word.starts_with('-') {
+            if valued.contains(&word.as_str()) {
+                rest.next();
+            }
+            continue;
+        }
+        if wrapper == "env" && word.contains('=') {
+            continue;
+        }
+        return Some(arg);
+    }
+    None
 }
 
 // The narrower of two nested ranges.

@@ -33,6 +33,9 @@ pub(crate) struct Import {
     pub alias: String,
     pub scope: Range<usize>,
     pub base: Base,
+    // The shell command that runs or sources the file, such as `python3`
+    // or `source`: a shell function or alias of that name replaces it.
+    pub runner: Option<String>,
 }
 
 #[derive(Debug)]
@@ -47,6 +50,7 @@ pub(crate) struct Call {
     pub arity: Option<usize>,
     pub awaited: bool,
     pub base: Base,
+    pub runner: Option<String>,
 }
 
 pub(super) fn literal(s: &str) -> Option<&str> {
@@ -195,6 +199,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                     n.start()
                 }..end,
                 base: Base::Caller,
+                runner: None,
             });
         };
         let mut call = |name: String, span: Range<usize>, script: bool| {
@@ -215,6 +220,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 script,
                 language: None,
                 base: Base::Caller,
+                runner: None,
                 awaited: lang == Dart && parent.ty() == b"await_expression",
                 arity: (lang == Elixir).then(|| {
                     let piped = parent.ty() == b"binary_operator"
@@ -279,6 +285,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         alias: String::new(),
                         scope: 0..0,
                         base: Base::Caller,
+                        runner: None,
                     });
                 }
             }
@@ -563,6 +570,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                             import(&spec, "");
                             if let Some(sourced) = sites.imports.last_mut() {
                                 sourced.base = base;
+                                sourced.runner = Some(name.into());
                             }
                         }
                     }
@@ -577,6 +585,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                             if let Some(script) = sites.calls.last_mut() {
                                 script.language = bash_scopes::interpreter(name).flatten();
                                 script.base = base;
+                                script.runner = Some(name.into());
                             }
                         }
                     }

@@ -235,14 +235,28 @@ runs in, and decides every such path from them. Both spellings, the direct
 form and a variable, pass the same checks:
 
 - A file that runs `eval` (also `\eval`, `$'eval'`, `command eval`), runs a
-  command whose name is computed (`$cmd x`; a name with a literal `/`, such
-  as `"$here/b.sh"`, runs a file and is not computed), sources a
-  here-document or a here-string, writes a variable whose name it computes
-  (`declare "$name=x"`, `read "$name"`, `printf -v "$name"`,
-  `unset "$name"`, `(( $name = 1 ))`, a nameref), sets `trap` code for any
-  signal other than `EXIT` (it may run before any command), turns on
-  `shopt -s lastpipe`, or defines a function named `dirname`, `pwd` or `cd`
-  gives no such edge at all.
+  command whose name is computed (`$cmd x`, or the first operand of
+  `command`, `builtin`, `exec`, `env`, `nohup`, `time`, `sudo` or `xargs`;
+  a name with a literal `/`, such as `"$here/b.sh"`, runs a file and is not
+  computed), sources a here-document or a here-string, writes a variable
+  whose name it computes (`declare "$name=x"`, `read "$name"`,
+  `printf -v "$name"`, `unset "$name"`, `(( $name = 1 ))`, `(( $name++ ))`,
+  a nameref), sets computed `trap` code, or code that does not parse, for
+  any signal other than `EXIT`, turns on `shopt -s lastpipe`, or defines a
+  function named `dirname`, `pwd` or `cd` gives no such edge at all, where
+  that code may run. A command that only looks a name up runs nothing:
+  `command -v "$1"`, `command -V`, `type`, `hash`, `which`, `declare -f`,
+  `declare -F`, and the operands of `[[ -x ... ]]` and `test`.
+- A function body runs where the function is called: at each call, through
+  the functions that call it in turn, and at any point after a use of its
+  name other than as a command, such as an argument (to `trap`, `xargs` or a
+  function that takes a callback) or a value (`hook=cleanup`). A call in a
+  subshell stays there. A function the script never calls does nothing in
+  it. Literal `trap` code for any signal other than `EXIT` alone is read
+  the same way, as code that may run at any point after its `trap`, so
+  `trap cleanup EXIT INT TERM` or `trap 'echo failed' ERR` changes nothing
+  when the code changes nothing; code for `EXIT` alone runs after every
+  path.
 - `$(dirname "$0")` is relative to the working directory where it runs, so
   the point where a form is evaluated decides its directory. A form, direct
   or the value of an assignment, evaluated after a `cd`, `pushd` or `popd`
@@ -250,8 +264,8 @@ form and a variable, pass the same checks:
   (`$(cd "$(dirname "$0")" && pwd)`) assigned before any move keeps its
   directory after later moves; a relative one holds only for reads before
   any move. A move in a subshell, a pipeline stage, a command substitution
-  or a background job affects only what runs inside it. A move in a
-  function, or in a loop around the read, counts for the whole file.
+  or a background job affects only what runs inside it. A move later in a
+  loop around the read counts too.
 - `source` or `.` runs another file's text in the same shell. A path after
   one holds the directory only when the file resolves to a shell script in
   the repository, through a literal path or one of the own-directory forms
@@ -262,14 +276,17 @@ form and a variable, pass the same checks:
   variable, a file outside the repository or in another language, a sourced
   file that defines `dirname`, `pwd` or `cd`, or a path built from `$0`
   inside a file that is itself sourced leaves every later path without an
-  edge. A `source` in a function counts for every path in a function, and
-  one in a loop for the paths earlier in the same loop.
+  edge. A `source` in a function counts where the function runs, and one
+  in a loop for the paths earlier in the same loop.
 
 A variable holds the directory only when every event on its name in the file
 is an assignment of the directory or a read. A name is mentioned only by a
 node that refers to the variable: an expansion (`$here`, `${here...}`), the
-name of an assignment or of a declaration argument, an arithmetic operand
-(also in the text of `let` and in a value that arithmetic later evaluates),
+name of an assignment or of a declaration argument, any name in arithmetic,
+which is a write (in `(( ))`, `$(( ))`, the text of `let`, an array
+subscript, the three parts of `for (( ))`, the offset and length of
+`${x:off:len}`, the operands `[[ ]]` compares with `-eq`, `-lt` and the
+like, and a value that arithmetic later evaluates),
 a name argument of a builtin that takes variable names (`read`,
 `printf -v`, `getopts`, `mapfile`, `readarray`, `unset`, `export`,
 `readonly`, `declare`, `typeset`, `local`, `wait -p`, `coproc`, the variable
@@ -285,12 +302,17 @@ except that in a function `local here` (or `declare`, `typeset`) starts an
 empty variable there, which hides the directory until its function assigns
 it and from every other function, which its own may call. A name made
 read-only before an assignment of the directory, or by a function that may
-run first, rejects that assignment. `unset here` and every other write give
-the variable no edge anywhere in the file.
+run first, rejects that assignment. `unset here` and every other write that
+may run in the script give the variable no edge anywhere in the file. A name
+the shell itself assigns never holds the directory: `REPLY`, `MAPFILE`,
+`OPTARG`, `OPTIND`, `OPTERR`, `PWD`, `OLDPWD`, `RANDOM`, `SRANDOM`,
+`LINENO`, `SECONDS`, `PIPESTATUS`, `COPROC`, `FUNCNAME`, `BASH_*`, `_`,
+`IFS`, `PATH`, `HOME` and `CDPATH`.
 
 The assignment must also reach the read and come first: earlier in the same
-function or at the top level, or anywhere at the top level for a read inside
-a function, which is assumed to run after the top-level assignments. One in a
+function or at the top level, and for a read inside a function, at the top
+level before each point where the function runs (one the script never calls
+is assumed to run after the top-level assignments). One in a
 subshell, a pipeline stage, a command substitution or a background job stays
 there; a `local` one stays in its function; one in a branch of `if`, `case`,
 `&&` or `||`, or in a loop, reaches only reads in that branch; a prefix such
@@ -302,7 +324,10 @@ so `BASH_SOURCE` is the exact form there.
 followed by a script path as their first argument are a `CALLS` edge to that
 file when it exists in the interpreter's language (Python, JavaScript, Ruby
 or Bash). An option before the path, as in `python3 -u tool.py`, gives no
-edge.
+edge. A function or alias of the command's name, defined in the script or in
+a file it sources, runs instead: `python3() { ...; }` then `python3 tool.py`
+gives no edge to the file, and the same holds for `bash`, `sh`, `source`
+and `.`.
 
 ## Verilog and SystemVerilog
 

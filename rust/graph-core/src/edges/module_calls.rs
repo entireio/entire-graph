@@ -92,6 +92,9 @@ impl Modules<'_> {
     // Whether an import is in effect: always, unless it is a path under the
     // script's own directory that does not hold that directory.
     pub(in crate::edges) fn import_trusted(&self, f: &File, import: &Import) -> bool {
+        if self.shell_hidden(f, import.runner.as_deref()) {
+            return false;
+        }
         match &import.base {
             Base::Caller => true,
             Base::OwnDir { site, .. } => self.trusted_sites(f).get(*site) == Some(&true),
@@ -103,6 +106,47 @@ impl Modules<'_> {
         match &import.base {
             Base::Caller => self.module_file(f, &import.spec),
             base => self.shell_file(f, &import.spec, base, &f.language),
+        }
+    }
+
+    // Whether a shell function or alias named `runner`, defined in `f` or in
+    // a file it sources, runs instead of that command.
+    pub(in crate::edges) fn shell_hidden(&self, f: &File, runner: Option<&str>) -> bool {
+        let Some(runner) = runner else {
+            return false;
+        };
+        let slot = self
+            .local
+            .file(&f.path)
+            .and_then(|i| self.shell_defines.get(&i));
+        slot.is_some_and(|slot| {
+            slot.get_or_init(|| {
+                let mut names = HashSet::new();
+                self.defines(f, &mut names, &mut HashSet::new());
+                names
+            })
+            .contains(runner)
+        })
+    }
+
+    // The functions and aliases `f` and every shell file it may source
+    // define.
+    fn defines(&self, f: &File, names: &mut HashSet<String>, seen: &mut HashSet<String>) {
+        if seen.len() >= 64 || !seen.insert(f.path.clone()) {
+            return;
+        }
+        let Some(shell) = shell(f) else {
+            return;
+        };
+        names.extend(shell.effects.defines.iter().cloned());
+        for (spec, base) in shell.sources.iter().filter_map(|s| s.target.as_ref()) {
+            let found = match base {
+                Base::Caller => self.script_file(f, spec, &f.language, true),
+                Base::OwnDir { path, .. } => self.script_file(f, path, &f.language, false),
+            };
+            if let Some(i) = found {
+                self.defines(&self.inv.files[i], names, seen);
+            }
         }
     }
 
@@ -328,6 +372,10 @@ impl Modules<'_> {
                 ..Default::default()
             };
             if call.script {
+                // `python3() { ...; }` runs instead of the interpreter.
+                if self.shell_hidden(f, call.runner.as_deref()) {
+                    continue;
+                }
                 let found = match (&call.base, call.language) {
                     (Base::Caller, None) => self.module_file(f, &call.name),
                     (base, language) => {
@@ -1380,11 +1428,12 @@ mod tests {
                 "here=$(dirname \"$0\")\ncd /tmp | true\n\"$here/b.sh\"\n",
                 b,
             ),
-            // A move in a function may come before any read, and a read in a
-            // function may come after any move.
+            // A move in a function runs where the function is called, and a
+            // read in a function the script never calls may come after any
+            // move.
             (
                 "here=$(dirname \"$0\")\n\"$here/b.sh\"\ngo() { cd /tmp; }\n",
-                &[],
+                b,
             ),
             (
                 "here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ncd /tmp\n",
@@ -1437,7 +1486,9 @@ mod tests {
                 "source \"$(dirname \"$0\")/mv.sh\"\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n",
                 &[("IMPORTS", "scripts/mv.sh")],
             ),
-            ("go() { cd sandbox; }\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
+            // A function never called moves nothing.
+            ("go() { cd sandbox; }\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", b),
+            ("go() { cd sandbox; }\ngo\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
             // An absolute directory captured before the move keeps it.
             ("here=$(cd \"$(dirname \"$0\")\" && pwd)\ncd sandbox\n\"$here/b.sh\"\n", b),
             // The form's own `cd` is no move before it, in a loop or a function.
@@ -1540,6 +1591,448 @@ mod tests {
             (
                 "here=$(cd \"$(dirname \"$0\")\" && pwd)\nstep=${1:-b}\n\"$here/$step.sh\"\n",
                 &[],
+            ),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // Arithmetic may assign every name in it: `(( ))`, `$(( ))`, `let`, a
+    // subscript, the offsets of `${x:off:len}` and the operands `[[ ]]`
+    // compares as numbers.
+    #[test]
+    fn names_in_arithmetic_are_written() {
+        let targets = [("scripts/b.sh", "echo b\n")];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            ("here=$(dirname \"$0\")\n(( here++ ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n(( here-- ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n(( ++here ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n(( n = here ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n(( $name++ ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx=$(( $here + 1 ))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx=${arr[here]}\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx=${arr[$here]}\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\narr[here]=1\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx=${y:here:2}\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nx=${y:1:here}\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n[[ here -lt 3 ]]\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n[[ $here -gt 1 ]]\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nfor (( i = 0; i < here; i++ )); do :; done\n\"$here/b.sh\"\n", &[]),
+            // Arithmetic on other names, and tests that compare text.
+            ("here=$(dirname \"$0\")\n(( count++ ))\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nx=${arr[i]}\narr[i]=1\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nx=${y:1:n}\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\n[[ $n -lt 3 ]]\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\n[[ -d $here && $here != / ]]\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\n[ \"$here\" -lt 3 ]\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nx=${here:-.}\n\"$here/b.sh\"\n", b),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // Only a command that runs its operand may run `eval`: a lookup runs
+    // nothing.
+    #[test]
+    fn commands_that_only_look_a_name_up() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            (
+                "scripts/need.sh",
+                "require() { command -v \"$1\" >/dev/null; }\n",
+            ),
+        ];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\nsource \"$here/need.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/need.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+            ("here=$(dirname \"$0\")\nneed() { command -v \"$1\" >/dev/null || exit 1; }\nneed git\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ncommand -V \"$x\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ncommand -pv \"$x\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ntype \"$x\"\nhash \"$x\"\nwhich \"$x\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ndeclare -f \"$x\"\ndeclare -F \"$x\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\n[[ -x \"$x\" ]]\ntest -x \"$x\"\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nenv \"$HOME/bin/tool\"\nnohup \"$HOME/bin/tool\" &\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ntime make\nenv FOO=1 make\n\"$here/b.sh\"\n", b),
+            // Commands that run a computed operand, or move through `time`.
+            ("here=$(dirname \"$0\")\ncommand \"$x\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ncommand -p \"$x\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nbuiltin \"$x\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nexec \"$x\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nenv FOO=1 \"$x\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nnohup \"$x\" &\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntime \"$x\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nsudo -u root \"$x\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nxargs -n 1 \"$x\" < list\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntime cd /tmp\n\"$here/b.sh\"\n", &[]),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // A function body runs where the function is called: at each call,
+    // through the functions that call it, and at any point from each other
+    // use of its name on. One never called runs nothing in the script.
+    #[test]
+    fn function_bodies_run_where_they_are_called() {
+        let targets = [("scripts/b.sh", "echo b\n")];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "ROOT=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nbuild() {\n  pushd \"$ROOT/build\" >/dev/null\n  make\n  popd >/dev/null\n}\nbuild\n\"$ROOT/b.sh\"\n",
+                b,
+            ),
+            ("here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\ngo() { cd /tmp; }\ngo\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n\"$here/b.sh\"\ngo\n", b),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n(go; make)\nx=$(go)\ngo | cat\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nprep() { go; }\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\n\"$here/b.sh\"\ntrap go INT\n", b),
+            ("here=$(dirname \"$0\")\nreset() { here=/opt; }\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nrun() { eval \"$1\"; }\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nr() { r; }\nr\n\"$here/b.sh\"\n", b),
+            ("run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n", b),
+            // A call before the read, directly, through another function,
+            // or by a name handed on; a read before its capture.
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\ngo\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nprep() { go; }\nprep\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\ntrap go INT\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nrun_later go\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\nhook=go\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nreset() { here=/opt; }\nreset\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nrun() { eval \"$1\"; }\nrun x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nr() { cd x; r; }\n\"$here/b.sh\"\nr\n", &[]),
+            ("run() { \"$here/b.sh\"; }\nrun\nhere=$(dirname \"$0\")\n", &[]),
+            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ngo() { cd /tmp; }\ngo\nrun\n", &[]),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // Trap code is read like a function body that may run at any point from
+    // its `trap` on; code for `EXIT` alone runs after every path.
+    #[test]
+    fn trap_code_runs_from_its_trap_on() {
+        let targets = [("scripts/b.sh", "echo b\n")];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "here=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\ncleanup() { rm -f /tmp/lock.$$; }\ntrap cleanup EXIT INT TERM\n\"$here/b.sh\"\n",
+                b,
+            ),
+            (
+                "set -eEuo pipefail\nhere=\"$(cd \"$(dirname \"$0\")\" && pwd)\"\ntrap 'echo \"error on line $LINENO\" >&2' ERR\n\"$here/b.sh\"\n",
+                b,
+            ),
+            ("here=$(dirname \"$0\")\ncleanup() { rm -f x; }\ntrap cleanup INT\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ntrap 'rm -f \"$tmp\"; exit 1' INT TERM\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\ntrap 'cd /tmp' EXIT\n\"$here/b.sh\"\n", b),
+            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\ntrap 'cd /tmp' ERR\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\n\"$here/b.sh\"\ntrap 'cd /tmp' ERR\n", b),
+            // Code that moves, assigns, runs unknown code, or is computed
+            // or does not parse.
+            ("here=$(dirname \"$0\")\ntrap 'cd /tmp' ERR\n\"$here/b.sh\"\n", &[]),
+            ("trap 'cd /tmp' INT\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ngo() { cd /tmp; }\ntrap 'go; exit 1' INT\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap 'here=/opt' INT\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap 'eval \"$x\"' TERM\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap \"rm -f $tmp\" INT\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap 'if' INT\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap 'source \"$CONFIG\"' HUP\n\"$here/b.sh\"\n", &[]),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // A function or alias of the command's name runs instead of the
+    // interpreter, `bash`, `sh`, `source` or `.`.
+    #[test]
+    fn functions_that_replace_the_runner() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/c.sh", "ping() { true; }\n"),
+            ("scripts/tool.py", "print('tool')\n"),
+            ("scripts/app.js", "console.log('app')\n"),
+            ("scripts/py.sh", "python3() { echo \"$1\"; }\n"),
+        ];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            ("python3() { echo \"$1\"; }\npython3 tool.py\n", &[]),
+            ("alias python3=python3.12\npython3 tool.py\n", &[]),
+            ("bash() { :; }\nbash \"$(dirname \"$0\")/b.sh\"\n", &[]),
+            ("source() { :; }\nsource c.sh\n", &[]),
+            (
+                "source \"$(dirname \"$0\")/py.sh\"\npython3 tool.py\n",
+                &[("IMPORTS", "scripts/py.sh")],
+            ),
+            // Other commands keep their files.
+            (
+                "python3() { echo \"$1\"; }\nnode app.js\nsource c.sh\n",
+                &[("CALLS", "scripts/app.js"), ("IMPORTS", "scripts/c.sh")],
+            ),
+            (
+                "python() { :; }\npython3 tool.py\n",
+                &[("CALLS", "scripts/tool.py")],
+            ),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // A name the shell itself assigns never holds the directory.
+    #[test]
+    fn names_the_shell_assigns() {
+        let targets = [("scripts/b.sh", "echo b\n")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "REPLY=$(dirname \"$0\")\nread -r <<< /tmp\n\"$REPLY/b.sh\"\n",
+                &[],
+            ),
+            (
+                "REPLY=$(dirname \"$0\")\nselect x in a; do break; done\n\"$REPLY/b.sh\"\n",
+                &[],
+            ),
+            ("REPLY=$(dirname \"$0\")\n\"$REPLY/b.sh\"\n", &[]),
+            ("OPTARG=$(dirname \"$0\")\n\"$OPTARG/b.sh\"\n", &[]),
+            (
+                "PWD=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$PWD/b.sh\"\n",
+                &[],
+            ),
+            ("BASH_DIR=$(dirname \"$0\")\n\"$BASH_DIR/b.sh\"\n", &[]),
+            ("_=$(dirname \"$0\")\n\"$_/b.sh\"\n", &[]),
+            (
+                "REPLY_DIR=$(dirname \"$0\")\nread -r <<< /tmp\n\"$REPLY_DIR/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+        ];
+        own_dir_cases(&targets, cases);
+    }
+
+    // Twenty scripts written the way projects write them, each of which a
+    // real `bash` runs to its sibling.
+    #[test]
+    fn twenty_realistic_scripts_keep_their_edge() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/tool.py", "print('tool')\n"),
+            (
+                "scripts/lib.sh",
+                "log() { echo \"[$(date +%T)] $*\" >&2; }\ndie() { log \"$*\"; exit 1; }\nrequire() { command -v \"$1\" >/dev/null || die \"missing $1\"; }\n",
+            ),
+        ];
+        let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
+        let lib: &[(&str, &str)] = &[("IMPORTS", "scripts/lib.sh"), ("CALLS", "scripts/b.sh")];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                r#"#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PREFIX="${PREFIX:-/usr/local}"
+usage() { echo "usage: $0 [--prefix DIR]" >&2; exit 1; }
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --prefix) PREFIX="$2"; shift 2 ;;
+    -h|--help) usage ;;
+    *) usage ;;
+  esac
+done
+"$SCRIPT_DIR/b.sh" "$PREFIX"
+"#,
+                b,
+            ),
+            (
+                r#"#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+require() { command -v "$1" >/dev/null 2>&1 || { echo "missing $1" >&2; exit 1; }; }
+require git
+require bash
+"$here/b.sh" ci
+"#,
+                b,
+            ),
+            (
+                r#"#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+main() {
+  local mode="${1:-build}"
+  "$ROOT/b.sh" "$mode"
+}
+main "$@"
+"#,
+                b,
+            ),
+            (
+                r#"here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+cleanup() { rm -rf "$tmp"; }
+trap cleanup EXIT INT TERM
+"$here/b.sh" "$tmp"
+"#,
+                b,
+            ),
+            (
+                r#"set -eEuo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+trap 'echo "failed at line $LINENO" >&2' ERR
+"$here/b.sh"
+"#,
+                b,
+            ),
+            (
+                r#"ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+build() {
+  pushd "$ROOT" >/dev/null
+  ls >/dev/null
+  popd >/dev/null
+}
+build
+"$ROOT/b.sh"
+"#,
+                b,
+            ),
+            (
+                r#"here="$(cd "$(dirname "$0")" && pwd)"
+source "$here/lib.sh"
+require bash
+log "starting"
+"$here/b.sh"
+"#,
+                lib,
+            ),
+            (
+                r#"#!/bin/bash
+DIR=$(dirname "$0")
+. "$DIR/lib.sh"
+log "building"
+bash "$DIR/b.sh"
+"#,
+                lib,
+            ),
+            (
+                r#"here=$(cd "$(dirname "$0")" && pwd)
+verbose=0
+while getopts "vo:" opt; do
+  case $opt in
+    v) verbose=1 ;;
+    o) out=$OPTARG ;;
+    *) exit 2 ;;
+  esac
+done
+shift $((OPTIND - 1))
+"$here/b.sh" "${out:-.}" "$verbose"
+"#,
+                b,
+            ),
+            (
+                r#"here=$(cd "$(dirname "$0")" && pwd)
+attempts=0
+until "$here/b.sh"; do
+  (( attempts++ )) || true
+  if (( attempts >= 3 )); then exit 1; fi
+  sleep 0
+done
+"#,
+                b,
+            ),
+            (
+                r#"set -o errexit -o nounset
+export SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PATH="$SCRIPT_DIR/bin:$PATH"
+"$SCRIPT_DIR/b.sh"
+"#,
+                b,
+            ),
+            (
+                r#"here="$(cd "$(dirname "$0")" && pwd)"
+if ! command -v python3 >/dev/null; then echo "python3 required" >&2; exit 1; fi
+python3 "$here/tool.py" --check
+"$here/b.sh"
+"#,
+                &[("CALLS", "scripts/tool.py"), ("CALLS", "scripts/b.sh")],
+            ),
+            (
+                r#"readonly HERE="$(cd "$(dirname "$0")" && pwd)"
+log() { printf '%s\n' "$*" >&2; }
+log "running from $HERE"
+"$HERE/b.sh"
+"#,
+                b,
+            ),
+            (
+                r#"set -e
+ROOT=$(cd "$(dirname "$0")" && pwd)
+cd "$ROOT"
+for step in lint test; do
+  echo "== $step"
+done
+"$ROOT/b.sh"
+"#,
+                b,
+            ),
+            (
+                r#"here="$(cd "$(dirname "$0")" && pwd)"
+trap 'kill $(jobs -p) 2>/dev/null' INT TERM
+"$here/b.sh" &
+wait
+"#,
+                b,
+            ),
+            (
+                r#"here=$(dirname "${BASH_SOURCE[0]}")
+os="$(uname -s)"
+case "$os" in
+  Darwin) ext=dylib ;;
+  Linux) ext=so ;;
+  *) ext=dll ;;
+esac
+"$here/b.sh" "$ext"
+"#,
+                b,
+            ),
+            (
+                r#"SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+run_all() {
+  local -a args=("$@")
+  local i
+  for (( i = 0; i < ${#args[@]}; i++ )); do
+    echo "arg $i: ${args[i]}"
+  done
+  "$SCRIPT_DIR/b.sh" "${args[@]}"
+}
+run_all one two
+"#,
+                b,
+            ),
+            (
+                r#"set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+die() { echo "error: $*" >&2; exit 1; }
+[[ -x "$here/b.sh" ]] || die "b.sh missing"
+[[ -z "${CI:-}" ]] && echo "local run"
+"$here/b.sh"
+"#,
+                b,
+            ),
+            (
+                r#"here=$(cd "$(dirname "$0")" && pwd)
+while IFS= read -r line; do
+  echo "line: $line"
+done < "$here/b.sh"
+"$here/b.sh"
+"#,
+                b,
+            ),
+            (
+                r#"#!/usr/bin/env bash
+set -euo pipefail
+readonly ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cleanup() { popd >/dev/null 2>&1 || true; }
+trap cleanup EXIT
+setup() { pushd "$ROOT" >/dev/null; }
+main() {
+  setup
+  "$ROOT/b.sh" "$@"
+}
+main "$@"
+"#,
+                b,
             ),
         ];
         own_dir_cases(&targets, cases);
