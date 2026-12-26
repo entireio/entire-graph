@@ -425,7 +425,7 @@ shows the path holds the directory, and none when it cannot tell:
   prefix such as `CDPATH= cd` is fine), sources a here-document
   or a here-string, writes a variable whose name it computes (also through a computed
   option of `printf` or `wait` followed by more words) or a destination
-  with a subscript (`printf -v 'arr[i]'`), uses a nameref, sets
+  with a subscript (`printf -v 'arr[i]'`), uses a nameref or an integer variable (`declare -i`), sets
   `trap` code that is computed or does not parse, defines an `alias` or a
   function named `dirname`, `pwd` or `cd`, or runs `bind`, `complete`,
   `compgen` or `mapfile -C`. `command -v`, `command -V`, `type`, `hash` and `which` only look

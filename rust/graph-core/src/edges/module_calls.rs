@@ -896,6 +896,11 @@ mod tests {
             // A computed option of `printf` or `wait` may name a variable.
             ("here=$(dirname \"$0\")\nopt=-v\nprintf \"$opt\" here /tmp\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nopt=-p\nwait \"$opt\" here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\no=v\nprintf \"-$o\" here /tmp\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\no=p\nwait -\"$o\" here\n\"$here/b.sh\"\n", &[]),
+            // An integer evaluates its values as arithmetic.
+            ("here=$(dirname \"$0\")\ndeclare -i n='here=0'\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nf() { local -i n; n='here=0'; }\n\"$here/b.sh\"\n", &[]),
             // `mapfile -C` runs its text as code.
             ("here=$(dirname \"$0\")\nmapfile -c 1 -C 'here=/tmp; :' rows <<< row\n\"$here/b.sh\"\n", &[]),
             (

@@ -471,8 +471,9 @@ impl Events {
                                 keeps &= !letters.is_empty()
                                     && letters.chars().all(|l| matches!(l, 'r' | 'x'));
                                 readonly |= letters.contains('r');
-                                // A nameref writes whatever variable it names.
-                                if scoped && letters.contains('n') {
+                                // A nameref writes whatever variable it names,
+                                // and an integer evaluates values as arithmetic.
+                                if scoped && letters.contains(['n', 'i']) {
                                     ev.push(span.clone(), &scope, Kind::Opaque);
                                 }
                             }
@@ -848,6 +849,11 @@ impl Events {
                         opaque |= lead.is_empty() && rest.len() > 0;
                         break;
                     };
+                    // `printf "-$o" here x` computes its option letters.
+                    if unquoted(*arg, src).is_none() {
+                        opaque = true;
+                        break;
+                    }
                     let letters: String = flags
                         .chars()
                         .take_while(char::is_ascii_alphabetic)
