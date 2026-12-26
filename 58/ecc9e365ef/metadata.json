@@ -1,0 +1,57 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "58ecc9e365ef",
+  "strategy": "manual-commit",
+  "branch": "graph/3634-dart-local-function-scope",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/corpus/testdata/calls.txt",
+    "internal/corpus/testdata/cases/dart-local-function-scope.fixture",
+    "internal/corpus/testdata/cases/dart-local-function-scope.golden",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/dart.rs",
+    "rust/graph-core/src/edges/full_calls/direct.rs",
+    "rust/graph-core/src/edges/js_calls.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/58/ecc9e365ef/0/metadata.json",
+      "transcript": "/58/ecc9e365ef/0/full.jsonl",
+      "compact_transcript": "/58/ecc9e365ef/0/transcript.jsonl",
+      "content_hash": "/58/ecc9e365ef/0/content_hash.txt",
+      "prompt": "/58/ecc9e365ef/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 34,
+    "cache_creation_tokens": 30619,
+    "cache_read_tokens": 3895526,
+    "output_tokens": 14953,
+    "api_call_count": 17,
+    "subagent_tokens": {
+      "input_tokens": 65,
+      "cache_creation_tokens": 89637,
+      "cache_read_tokens": 2043842,
+      "output_tokens": 17027,
+      "api_call_count": 33
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "8c1af5a68baceea93d6f152d4d7ad1899ef3a4a1"
+  ]
+}
