@@ -2,8 +2,7 @@
   "cli_version": "0.14.1",
   "checkpoint_id": "280378ae266c",
   "strategy": "manual-commit",
-  "branch": "graph/3658-conflict-check",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "scripts/merge-conflict-check-test.py",
     "scripts/merge-conflict-check.py"
@@ -15,27 +14,35 @@
       "compact_transcript": "/28/0378ae266c/0/transcript.jsonl",
       "content_hash": "/28/0378ae266c/0/content_hash.txt",
       "prompt": "/28/0378ae266c/0/prompt.txt"
+    },
+    {
+      "metadata": "/28/0378ae266c/1/metadata.json",
+      "transcript": "/28/0378ae266c/1/full.jsonl",
+      "compact_transcript": "/28/0378ae266c/1/transcript.jsonl",
+      "content_hash": "/28/0378ae266c/1/content_hash.txt",
+      "prompt": "/28/0378ae266c/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 22,
-    "cache_creation_tokens": 49126,
-    "cache_read_tokens": 519693,
-    "output_tokens": 6075,
-    "api_call_count": 11
+    "input_tokens": 56,
+    "cache_creation_tokens": 103380,
+    "cache_read_tokens": 1420122,
+    "output_tokens": 13560,
+    "api_call_count": 28
   },
   "redaction": {
-    "replacements": 2,
+    "replacements": 10,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 2,
+      "entropy": 10,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
     }
-  }
+  },
+  "has_review": true
 }
