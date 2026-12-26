@@ -40,16 +40,16 @@ struct Index<'a> {
     paths: HashMap<String, usize>,
 }
 
-/// The relations a resolved reference gives.
-fn kinds(kind: RefKind) -> &'static [&'static str] {
+/// The relation a resolved reference gives.
+fn relation(kind: RefKind) -> &'static str {
     match kind {
-        RefKind::Field => &["USES_TYPE"],
-        RefKind::Param => &["PARAM_TYPE"],
-        RefKind::Return => &["RETURNS_TYPE"],
+        RefKind::Field => "USES_TYPE",
+        RefKind::Param => "PARAM_TYPE",
+        RefKind::Return => "RETURNS_TYPE",
     }
 }
 
-/// Emits the relations of one resolved reference once each.
+/// Emits the relation of one resolved reference once.
 fn emit_reference<'a>(
     file: &File,
     (from, to, kind): (&'a str, &'a Symbol, RefKind),
@@ -57,10 +57,9 @@ fn emit_reference<'a>(
     emitted: &mut HashSet<(&'a str, &'a str, &'static str)>,
     emit: &mut dyn FnMut(Relation),
 ) {
-    for &relation in kinds(kind) {
-        if emitted.insert((from, to.id.as_str(), relation)) {
-            emit(reference_relation(file, from, to, relation, r));
-        }
+    let relation = relation(kind);
+    if emitted.insert((from, to.id.as_str(), relation)) {
+        emit(reference_relation(file, from, to, relation, r));
     }
 }
 
@@ -180,6 +179,20 @@ fn unique<'s>(mut candidates: impl Iterator<Item = &'s Symbol>) -> Option<&'s Sy
     candidates.all(|s| s.id == first.id).then_some(first)
 }
 
+/// Indexes a path, and each suffix of it that starts a component, for a unit.
+fn register<'a>(
+    paths: &mut HashMap<String, usize>,
+    suffixes: &mut HashMap<&'a str, Vec<usize>>,
+    path: &'a str,
+    unit: usize,
+) {
+    paths.insert(path.to_owned(), unit);
+    let starts = std::iter::once(0).chain(path.match_indices('/').map(|(at, _)| at + 1));
+    for start in starts {
+        suffixes.entry(&path[start..]).or_default().push(unit);
+    }
+}
+
 pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
     // Type references are full-profile relations; the fast profile reads
     // imports only.
@@ -203,12 +216,22 @@ pub(super) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Di
     let mut suffixes: HashMap<_, Vec<_>> = HashMap::new();
     let mut oversized = HashSet::new();
     for (i, u) in units.iter().enumerate() {
-        let path = u.file.path.as_str();
-        paths.insert(path.to_owned(), i);
-        let starts = std::iter::once(0).chain(path.match_indices('/').map(|(at, _)| at + 1));
-        for start in starts {
-            suffixes.entry(&path[start..]).or_default().push(i);
+        register(&mut paths, &mut suffixes, u.file.path.as_str(), i);
+    }
+    // A committed symlink the host validated names its target's unit, so an
+    // import through the link counts that unit once beside any other
+    // candidate; two different units still name none.
+    let unit_of: HashMap<&str, usize> = units
+        .iter()
+        .enumerate()
+        .map(|(i, u)| (u.file.path.as_str(), i))
+        .collect();
+    for (alias, target) in &inv.aliases {
+        if let Some(&i) = unit_of.get(target.as_str()) {
+            register(&mut paths, &mut suffixes, alias.as_str(), i);
         }
+    }
+    for (i, u) in units.iter().enumerate() {
         // A file whose package is unreadable offers no targets.
         if u.facts.opaque {
             continue;
@@ -936,5 +959,77 @@ mod tests {
                 .count();
             assert_eq!((types, budget_failures(&files).len()), expected, "{len}");
         }
+    }
+
+    #[test]
+    fn protobuf_import_through_a_symlink_counts_its_target_once() {
+        let run = |files: &[(&str, &str)], aliases: &[(&str, &str)]| {
+            let mut inv = Inventory {
+                full: true,
+                key: "local/unit".into(),
+                files: files
+                    .iter()
+                    .map(|(path, text)| File {
+                        id: format!("file:{path}"),
+                        path: (*path).into(),
+                        language: "Protocol Buffers".into(),
+                        content: text.as_bytes().to_vec(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            inv.aliases = aliases
+                .iter()
+                .map(|(link, target)| (link.to_string(), target.to_string()))
+                .collect();
+            crate::populate_with_options(&mut inv, 1, false);
+            let mut rows = Vec::new();
+            super::super::resolve(&inv, &mut |r| {
+                if matches!(r.kind.as_str(), "IMPORTS" | "USES_TYPE") {
+                    rows.push(format!("{} {} {}", r.from_id, r.kind, r.to_id));
+                }
+            });
+            rows.sort();
+            rows
+        };
+        let money = "syntax = \"proto3\";\npackage common;\nmessage Money {}\n";
+        let user = (
+            "api/use.proto",
+            "syntax = \"proto3\";\npackage api;\nimport \"common/money.proto\";\nmessage U { common.Money m = 1; }\n",
+        );
+        let schema = ("schemas/money.proto", money);
+        let mirror = ("mirror/common/money.proto", money);
+        let link = [("common/money.proto", "schemas/money.proto")];
+        let to = |row: &str| -> bool {
+            row.starts_with("file:api/use.proto") && row.contains("mirror/")
+        };
+        // The link and an unrelated mirror name two different files: no
+        // import of either and no type edge to the mirror.
+        let rows = run(&[user, schema, mirror], &link);
+        assert!(
+            !rows
+                .iter()
+                .any(|r| to(r) || r.contains("IMPORTS file:schemas/")),
+            "{rows:?}"
+        );
+        assert!(!rows.iter().any(|r| r.contains("USES_TYPE")), "{rows:?}");
+        // The link alone resolves to its target.
+        let rows = run(&[user, schema], &link);
+        assert!(
+            rows.contains(&"file:api/use.proto IMPORTS file:schemas/money.proto".to_owned()),
+            "{rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|r| r.contains("USES_TYPE") && r.contains("schemas/money.proto")),
+            "{rows:?}"
+        );
+        // Control: without the link, the mirror is the one file the path names.
+        let rows = run(&[user, schema, mirror], &[]);
+        assert!(
+            rows.contains(&"file:api/use.proto IMPORTS file:mirror/common/money.proto".to_owned()),
+            "{rows:?}"
+        );
     }
 }

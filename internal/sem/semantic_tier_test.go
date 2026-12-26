@@ -3,6 +3,7 @@ package sem
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -145,5 +146,92 @@ func TestSemanticTierProtobufUnresolvedImportIsFailSafe(t *testing.T) {
 	resolved := edges("")
 	if !slices.Contains(resolved, event) || !slices.Contains(resolved, rooted) {
 		t.Errorf("control: got %q, want %q and %q", resolved, event, rooted)
+	}
+}
+
+// A symlinked import path counts its target once: beside an unrelated
+// mirror with the same suffix it names two files and gets no import or
+// type edge; alone it resolves to the target. Without the link, the
+// mirror is the one file the path names.
+func TestSemanticTierProtobufSymlinkedImport(t *testing.T) {
+	if !RustEngineEnabled() {
+		t.Skip("Protocol Buffers imports are resolved by the Rust engine")
+	}
+	const money = "syntax = \"proto3\";\npackage common;\nmessage Money {}\n"
+	edges := func(link, mirror bool) []string {
+		repo := t.TempDir()
+		git := func(args ...string) {
+			t.Helper()
+			cmd := exec.Command("git", args...)
+			cmd.Dir = repo
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git %v: %v\n%s", args, err, out)
+			}
+		}
+		git("init", "--quiet", "-b", "trunk")
+		git("config", "user.name", "Entire Graph Test")
+		git("config", "user.email", "graph@example.com")
+		git("config", "commit.gpgsign", "false")
+		writeFile(t, repo, "api/use.proto", "syntax = \"proto3\";\npackage api;\nimport \"common/money.proto\";\nmessage U { common.Money m = 1; }\n")
+		writeFile(t, repo, "schemas/money.proto", money)
+		if mirror {
+			writeFile(t, repo, "mirror/common/money.proto", money)
+		}
+		if link {
+			if err := os.MkdirAll(filepath.Join(repo, "common"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../schemas/money.proto", filepath.Join(repo, "common", "money.proto")); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+		}
+		// The host sends committed symlinks only, so the fixture is read from
+		// the commit.
+		git("add", "-A")
+		git("commit", "--quiet", "-m", "fixture")
+		snap, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test", ProviderSnapshotOptions{Profile: ProfileFull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := map[string]string{}
+		for _, file := range snap.Files {
+			names[file.ID] = file.Path
+		}
+		for _, symbol := range snap.Symbols {
+			names[symbol.ID] = symbol.QualifiedName + "@" + symbol.FilePath
+		}
+		var out []string
+		for _, edge := range snap.Relations {
+			if edge.Type == "IMPORTS" || edge.Type == "USES_TYPE" {
+				to, ok := names[edge.ToID]
+				if !ok {
+					to = edge.ToID
+				}
+				out = append(out, names[edge.FromID]+" "+edge.Type+" "+to)
+			}
+		}
+		return out
+	}
+	const (
+		toSchema     = "api/use.proto IMPORTS schemas/money.proto"
+		toMirror     = "api/use.proto IMPORTS mirror/common/money.proto"
+		typeToSchema = "U@api/use.proto USES_TYPE Money@schemas/money.proto"
+		typeToMirror = "U@api/use.proto USES_TYPE Money@mirror/common/money.proto"
+	)
+	both := edges(true, true)
+	for _, edge := range []string{toSchema, toMirror, typeToSchema, typeToMirror} {
+		if slices.Contains(both, edge) {
+			t.Errorf("link and mirror: unexpected %q in\n%s", edge, strings.Join(both, "\n"))
+		}
+	}
+	alone := edges(true, false)
+	for _, edge := range []string{toSchema, typeToSchema} {
+		if !slices.Contains(alone, edge) {
+			t.Errorf("link alone: missing %q in\n%s", edge, strings.Join(alone, "\n"))
+		}
+	}
+	control := edges(false, true)
+	if !slices.Contains(control, toMirror) {
+		t.Errorf("control: missing %q in\n%s", toMirror, strings.Join(control, "\n"))
 	}
 }
