@@ -1,0 +1,1198 @@
+Trail #3485 in entireio/entire-graph. Cold, read-only review of the supplied diff. Independently read the intent and Done when with entire trail show 3485 --project gh/entireio using installed help. Audit gaps in intent or tests, lost edges, text shortcuts, stale docs or comments, dead code and unexplained expectations. Report specific actionable issues with line locations, reproduction and a proposed fix. Separate any later groups of this wide trail from defects in this one change. No edits or publishing.
+Worker rules and limits apply. First line of your first response and of your report must be exactly gpt-6.3-astra (launcher). The launcher uses --model gpt-6.3-astra, the user authorizes the launcher ID as authoritative, no independent model lookup, no substitution. No subagents or additional helpers. Keep sandbox, automatic approval review, hooks and normal recording on. Use installed command --help and entire agent-help trail. Verify your own session ID and include it. Do not attach any session. Do not inspect worker reports, memories or concurrent tasks. No other projects, outside examples, external sources or private fixtures. Only self-written data. No secrets in output, commands or logs. No global config changes. Work only in this separate worktree and your own scratch under /private/tmp. Stay clear of shared commands, cycles and help files. No commits, changes, findings posts, comments, syncs, approvals, readiness, merges or pushes. No local full suite, never mise run check. All builds or tests only through ~/.cache/graph-orch/heavy.sh with build products outside repository. Prefer source review. Follow AGENTS.md and .entire/agent-guide.md for source questions, including the initial Brain brief, then use only the shared main binaries at ~/.cache/graph-orch/main/<verified origin/main SHA>/entire-graph and standalone-graph. Use query, def, neighbors --direction in, impact --depth all and context --task for product questions. Drop --head when inspecting uncommitted code. Report Graph faults, fall back to focused source for that question. Use parsed structure only. End all your own background work before finishing. Only task context is the trail and the diff below.
+diff --git a/README.md b/README.md
+index b97e58fc4762adf76449abdcbd304fedf47ca541..2790cd9d76b6f053f87854617c295e32b94380eb 100644
+--- a/README.md
++++ b/README.md
+@@ -75,7 +75,8 @@ Ubuntu 22.04. Each archive carries a signed build provenance attestation; see
+ 
+ ### Activate it for your agent
+ 
+-Activation is per repository:
++Activation is per repository. The standard setup covers **Codex** through
++`AGENTS.md` and **Claude Code** through `CLAUDE.md` and its local settings.
+ 
+ ```sh
+ entire graph setup --repo .
+@@ -111,6 +112,19 @@ The command creates or updates these files:
+ Review the three instruction files, then commit them together when the instructions should
+ apply to your team.
+ 
++For Codex alone, check which named installers have an executable on `PATH`,
++then install just the guide and its `AGENTS.md` pointer.
++
++```sh
++entire graph setup detect
++entire graph setup install codex --repo .
++```
++
++Use `entire graph setup uninstall codex --repo .` to undo that named install.
++Both actions accept `--dry-run`. They leave Claude Code settings and hooks
++alone. See [Codex installation and removal](docs/agents.md#codex) for how
++setup preserves existing instructions.
++
+ After that, the interface is your coding agent: start it with the new instructions,
+ then you ask a code question in plain language, the agent runs graph queries,
+ reads the code the graph points at, and answers with citations. A captured session
+diff --git a/changelog.d/added/3485-codex-setup.md b/changelog.d/added/3485-codex-setup.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2ae07f19416099fbd4ec8eed5ceea86af15f749
+--- /dev/null
++++ b/changelog.d/added/3485-codex-setup.md
+@@ -0,0 +1,4 @@
++Use `setup detect` to check for Codex on `PATH`. `setup install codex`
++adds the repository guide and its `AGENTS.md` pointer. `setup uninstall codex`
++undoes that installation while preserving existing instructions and other
++hosts’ settings. Both actions support `--dry-run`.
+diff --git a/docs/agent-coordination.md b/docs/agent-coordination.md
+index dfdf2e5a7ac5d82d8c1c176bc819e214cff4dea5..ff828a3b1230a13a233cc655a7ed554bc4884771 100644
+--- a/docs/agent-coordination.md
++++ b/docs/agent-coordination.md
+@@ -37,6 +37,11 @@ Once metadata exists, stale legacy instructions cannot override it.
+ repository activation without persisting that addition. Outside a repository it
+ prints the standalone reference without activation metadata.
+ 
++The [named Codex installer](agents.md#codex) records ownership in the live
++`AGENTS.md` block, separately from activation metadata. Standard setup
++replaces this annotation along with the block and takes over both shared
++files. Named uninstall then leaves them alone.
++
+ Runtime data deletion, plugin removal, and temporary tool unavailability do not
+ remove repository activation. To explicitly remove a product, remove its name
+ from the metadata's enabled list, then regenerate using a remaining enabled
+diff --git a/docs/agents.md b/docs/agents.md
+index 2a0a6341c11f3414ef1936373ff489e20e3aa447..0e3cb2dca345fb21916e0b9c74cc207ae4f347c7 100644
+--- a/docs/agents.md
++++ b/docs/agents.md
+@@ -2,7 +2,8 @@
+ 
+ This page is the reference for `entire graph setup`: what it writes, how
+ reruns behave, how Claude inheritance is handled, how to verify that a coding
+-agent loaded the guide, and how to recover from invalid instruction files. Run
++agent loaded the guide, and how to recover from invalid instruction files.
++For the named installer, see [Codex](#codex). For standard setup, run
+ `entire graph setup --help` for the flags in your installed version.
+ 
+ See [the coordination contract](agent-coordination.md) for generation-time mode
+@@ -22,7 +23,7 @@ git work tree (dotfiles) and `setup` runs in a subfolder that is not a
+ repository itself, `setup` refuses, names the folder, and writes nothing. Pass
+ `--repo ~` to install there anyway.
+ 
+-The command manages three repository paths, plus one per-user Claude Code
++Standard setup manages three repository paths, plus one per-user Claude Code
+ settings file:
+ 
+ - `.entire/agent-guide.md`: the complete operating guide for coding agents.
+@@ -220,9 +221,9 @@ does not change the target Windows resolves.
+ 
+ Each distinct file must contain either no shared Entire agent marker tokens or exactly
+ one begin marker followed by one end marker. Legacy Graph and Brain marker pairs
+-are independently validated and migrated. Marker tokens in examples, code
+-fences, or comments still count because they make the replacement range
+-ambiguous.
++are independently validated and migrated. The parser skips marker examples
++in closed fenced and indented code blocks. An unclosed fence can make the
++replacement range ambiguous and stop installation.
+ 
+ If either path or marker layout fails preflight, the command stops before
+ creating or changing `.entire/agent-guide.md`, `AGENTS.md`, or `CLAUDE.md`.
+@@ -280,8 +281,10 @@ The error names the file and the condition that blocked the run. To recover:
+ 
+ ## Removal
+ 
+-There is no removal command. To keep Brain active, remove only `graph` from
+-the activation metadata's `enabled` list and regenerate with Brain as described
++For a [named Codex install](#codex), use `entire graph setup uninstall codex`.
++Standard setup and older installs require manual removal. To keep Brain active,
++remove only `graph` from the activation metadata's `enabled` list and
++regenerate with Brain as described
+ in the [coordination contract](agent-coordination.md#preview-and-lifecycle).
+ To remove all activation, delete `.entire/agent-guide.md` and any legacy guide
+ redirects. Remove the managed block, including its marker lines, from each
+@@ -306,6 +309,44 @@ See the [operations cache guide](operations.md#working-tree-queries).
+ 
+ ## Client notes
+ 
++### Codex
++
++Codex reads the root `AGENTS.md`. If you already ran standard setup, its
++managed block points Codex to the shared guide. For Codex alone, use the
++named installer.
++
++```sh
++entire graph setup detect
++entire graph setup install codex --repo . --dry-run
++entire graph setup install codex --repo .
++```
++
++`detect` checks for the `codex` executable on `PATH` without running it.
++You can explicitly install or remove instructions even on a machine without
++the executable. The installer inherits the repository's guidance mode and
++touches only `AGENTS.md` and `.entire/agent-guide.md`. Codex needs no hook
++or timeout. Start a fresh session to read the instructions.
++
++```sh
++entire graph setup uninstall codex --repo . --dry-run
++entire graph setup uninstall codex --repo .
++```
++
++The live managed block carries a versioned ownership comment when setup
++changes files. Keep that comment with the block. Uninstall removes the
++inserted bytes, including any added line breaks, preserving text before and
++after them. It keeps a pre-existing pointer and an already active Graph guide.
++If installation added Graph to a generated Brain guide, uninstall restores
++the original guide. It removes a newly created file or directory only when
++no foreign content remains. A subsequent standard setup replaces the
++annotated block and takes over the shared instructions. Without a live
++ownership comment, named uninstall leaves the files alone.
++
++Both actions refuse linked targets. Use standard setup to migrate legacy
++blocks. If a managed block or generated guide has changed, review the edits
++before restoring the installed bytes and retrying removal. A dry run lists
++the paths the action would create, update or remove.
++
+ ### Claude Code
+ 
+ Claude Code loads the repository's `CLAUDE.md` at session start and resolves
+diff --git a/docs/trust-and-security.md b/docs/trust-and-security.md
+index 44c7d5dbb3a93887ce6b26528c53dac15ca93777..39237090ea36cdfe7d3bb4b84f26f7393bb639af 100644
+--- a/docs/trust-and-security.md
++++ b/docs/trust-and-security.md
+@@ -265,7 +265,13 @@ these rules existed misses instead of re-emitting the paths it named.
+   the same redirect and identity checks as snapshot cache writes; reads,
+   atomic writes and cleanup operate through held directory handles. A refused
+   cache leaves the status line rendering without persistence.
+-- `setup` writes through three primary repository paths, disclosed in
++- The [named Codex installer](agents.md#codex) confines writes and removals
++  to `AGENTS.md`, `.entire/agent-guide.md` and the guide's directory. It
++  rejects linked targets. The ownership comment in the live block carries
++  no paths or user text. Removing a guide requires matching both the
++  generated content and the recorded digest. Directory removal is
++  non-recursive. `setup detect` checks `PATH` without executing any host.
++- Standard `setup` writes through three primary repository paths, disclosed in
+   [agent activation](agents.md): `.entire/agent-guide.md` and managed blocks
+   in `AGENTS.md` and `CLAUDE.md`. It also merges one Claude Code hook entry
+   (skipped with `--no-claude-hook`) and, only when the user chooses it at the
+diff --git a/internal/agentsetup/host.go b/internal/agentsetup/host.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..b75774c1f306ccca0b43361d823d222dcb47954e
+--- /dev/null
++++ b/internal/agentsetup/host.go
+@@ -0,0 +1,257 @@
++package agentsetup
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"encoding/json"
++	"fmt"
++	"os"
++	"slices"
++	"strings"
++)
++
++// Hosts lists the named installers. Detection belongs to the CLI and never
++// affects which files a named install owns.
++func Hosts() []string { return []string{"codex"} }
++
++type HostOptions struct {
++	Uninstall bool
++	DryRun    bool
++}
++
++type HostChange struct {
++	Action string
++	Path   string
++}
++
++// Keep ownership in the live pointer, so a regular setup that replaces it
++// also takes over the shared guide. Store no paths or user-authored bytes.
++// A pre-existing pointer may need only the annotation (e.g. adding Graph
++// to a Brain guide). An empty file and a missing one need different undo.
++type hostOwnership struct {
++	Version       int    `json:"version"`
++	Host          string `json:"host"`
++	ExistingBlock bool   `json:"existing_block,omitempty"`
++	CreatedFile   bool   `json:"created_file,omitempty"`
++	Separator     string `json:"separator,omitempty"`
++	GuideSHA256   string `json:"guide_sha256,omitempty"`
++	CreatedDir    bool   `json:"created_dir,omitempty"`
++	RestoreBrain  bool   `json:"restore_brain,omitempty"`
++	RestoreCRLF   bool   `json:"restore_crlf,omitempty"`
++}
++
++const hostPrefix = "\n<!-- entire-graph-setup: "
++
++func (o hostOwnership) annotation() string {
++	data, _ := json.Marshal(o)
++	return hostPrefix + string(data) + " -->"
++}
++
++// Only the first line after a live begin marker can confer ownership.
++// Requiring our exact encoding also rejects unknown and duplicate fields.
++func pointerOwner(block string) (hostOwnership, error) {
++	var o hostOwnership
++	payload, found := strings.CutPrefix(block, agentPointerBegin+hostPrefix)
++	if !found {
++		return o, nil
++	}
++	data, _, ok := strings.Cut(payload, " -->")
++	if !ok || json.Unmarshal([]byte(data), &o) != nil || o.Version != 1 ||
++		!slices.Contains(Hosts(), o.Host) || !strings.HasPrefix(block, agentPointerBegin+o.annotation()) ||
++		(o.Separator != "" && o.Separator != "\n" && o.Separator != "\n\n") ||
++		(o.CreatedFile && o.ExistingBlock) || (o.Separator != "" && (o.CreatedFile || o.ExistingBlock)) ||
++		(o.GuideSHA256 == "" && (o.RestoreBrain || o.CreatedDir || o.ExistingBlock)) ||
++		(o.RestoreBrain && o.CreatedDir) || (o.RestoreCRLF && !o.RestoreBrain) {
++		return o, fmt.Errorf("invalid host ownership in AGENTS.md")
++	}
++	return o, nil
++}
++
++func (o hostOwnership) removePointer(data []byte, begin, end int) ([]byte, error) {
++	at := begin + len(agentPointerBegin)
++	after := at + len(o.annotation())
++	if o.ExistingBlock {
++		// Only remove our annotation from an intact shared pointer. Keep the
++		// original formatting, including CRLF and blank lines.
++		if !sameManagedBlock(agentPointerBegin+string(data[after:end+len(agentPointerEnd)]), Pointer) {
++			return nil, fmt.Errorf("AGENTS.md: the shared pointer changed; refusing to remove its guide")
++		}
++		return []byte(string(data[:at]) + string(data[after:])), nil
++	}
++	start := begin - len(o.Separator)
++	stop := end + len(agentPointerEnd) + 1
++	if start < 0 || stop > len(data) || string(data[start:begin]) != o.Separator ||
++		agentPointerBegin+string(data[after:stop]) != Pointer {
++		return nil, fmt.Errorf("AGENTS.md: the installed block or its separator changed; refusing to remove it")
++	}
++	if o.CreatedFile && start == 0 && stop == len(data) {
++		return nil, nil
++	}
++	return []byte(string(data[:start]) + string(data[stop:])), nil
++}
++
++func (o *hostOwnership) installPointer(data []byte, begin, end int) ([]byte, error) {
++	original := data
++	if begin >= 0 {
++		if !sameManagedBlock(string(data[begin:end+len(agentPointerEnd)]), Pointer) {
++			return nil, fmt.Errorf("AGENTS.md: refusing to replace a different managed block")
++		}
++		if o.GuideSHA256 == "" {
++			return data, nil // Both the pointer and guide already belong to someone else.
++		}
++		o.ExistingBlock = true
++	} else {
++		o.CreatedFile = data == nil
++		rendered := renderPointerBlock(data, begin, end, Pointer)
++		begin = len(rendered) - len(Pointer)
++		o.Separator = string(rendered[len(data):begin])
++		data = rendered
++	}
++	at := begin + len(agentPointerBegin)
++	updated := []byte(string(data[:at]) + o.annotation() + string(data[at:]))
++	if err := ensureRenderedInstructionFits("AGENTS.md", original, updated); err != nil {
++		return nil, err
++	}
++	if err := ensureRenderedBlockIsLive("AGENTS.md", updated); err != nil {
++		return nil, err
++	}
++	return updated, nil
++}
++
++// A named install can share an active guide, create one, or add Graph to a
++// reproducible Brain guide. It never backs up or overwrites hand-edited text.
++func (o *hostOwnership) installGuide(repo string, guide []byte, missingDir bool) ([]byte, error) {
++	if guide != nil {
++		active, found, err := parseActivation(string(guide))
++		if err != nil {
++			return nil, err
++		}
++		if !found {
++			return nil, fmt.Errorf("%s: migrate the existing guide with setup before installing a host", Path)
++		}
++		if active.products["graph"] {
++			return guide, nil
++		}
++		o.RestoreBrain = true
++		o.RestoreCRLF = bytes.Contains(guide, []byte("\r\n"))
++		if !bytes.Equal(guide, o.brainGuide(active.mode)) {
++			return nil, fmt.Errorf("%s: cannot restore this edited guide byte for byte", Path)
++		}
++	}
++	rendered, err := Preview(repo, "graph", Options{})
++	if err != nil {
++		return nil, err
++	}
++	o.CreatedDir = missingDir
++	o.GuideSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(rendered)))
++	return []byte(rendered), nil
++}
++
++func (o hostOwnership) brainGuide(mode Mode) []byte {
++	text := renderActivation(map[string]bool{"brain": true}, mode)
++	if o.RestoreCRLF {
++		text = strings.ReplaceAll(text, "\n", "\r\n")
++	}
++	return []byte(text)
++}
++
++func (o hostOwnership) restoreGuide(guide []byte, uninstall bool) ([]byte, error) {
++	// A borrowed guide is required for a working installation, but its
++	// removal by someone else should never prevent releasing our pointer.
++	if o.GuideSHA256 == "" && uninstall {
++		return guide, nil
++	}
++	// The checkout supplies both the annotation and the file. A matching
++	// digest alone cannot authorize removal of arbitrary content.
++	active, found, err := parseActivation(string(guide))
++	if err != nil || !found || !active.products["graph"] {
++		return nil, fmt.Errorf("%s: expected an active Graph guide", Path)
++	}
++	if o.GuideSHA256 == "" {
++		return guide, nil
++	}
++	if !isGeneratedGuide(guide) || (o.RestoreBrain && !active.products["brain"]) ||
++		fmt.Sprintf("%x", sha256.Sum256(guide)) != o.GuideSHA256 {
++		return nil, fmt.Errorf("%s: installed guide changed; refusing to remove it", Path)
++	}
++	if o.RestoreBrain {
++		return o.brainGuide(active.mode), nil
++	}
++	return nil, nil
++}
++
++// SetupHost plans both files before changing either one. Repeated installs
++// validate the original ownership instead of claiming the current bytes.
++func SetupHost(repo, host string, opts HostOptions) ([]HostChange, error) {
++	if !slices.Contains(Hosts(), host) {
++		return nil, fmt.Errorf("unknown host %q", host)
++	}
++	root, err := os.OpenRoot(repo)
++	if err != nil {
++		return nil, err
++	}
++	defer root.Close()
++	const instructions = "AGENTS.md"
++	agents, _, err := readHostFile(root, instructions)
++	if err != nil {
++		return nil, err
++	}
++	if err := ensureUTF8Text(instructions, agents); err != nil {
++		return nil, err
++	}
++	begin, end, err := validatePointerMarkers(instructions, agents)
++	if err != nil {
++		return nil, err
++	}
++	var owner hostOwnership
++	if begin >= 0 {
++		owner, err = pointerOwner(string(agents[begin : end+len(agentPointerEnd)]))
++		if err != nil {
++			return nil, err
++		}
++	}
++	if opts.Uninstall && owner.Host != host {
++		return nil, nil
++	}
++	dir, err := hostDirectory(root)
++	if err != nil {
++		return nil, err
++	}
++	guide, _, err := readHostFile(root, Path)
++	if err != nil {
++		return nil, err
++	}
++	var newAgents, newGuide []byte
++	if owner.Host != "" {
++		newAgents, err = owner.removePointer(agents, begin, end)
++		if err != nil {
++			return nil, err
++		}
++		newGuide, err = owner.restoreGuide(guide, opts.Uninstall)
++		if err != nil {
++			return nil, err
++		}
++		if !opts.Uninstall {
++			return nil, nil
++		}
++	} else {
++		migrated, err := migrateMarkers(agents)
++		if err != nil {
++			return nil, fmt.Errorf("AGENTS.md: %w", err)
++		}
++		if !bytes.Equal(migrated, agents) {
++			return nil, fmt.Errorf("AGENTS.md: migrate legacy blocks with setup before installing a host")
++		}
++		owner = hostOwnership{Version: 1, Host: host}
++		newGuide, err = owner.installGuide(repo, guide, dir == nil)
++		if err != nil {
++			return nil, err
++		}
++		newAgents, err = owner.installPointer(agents, begin, end)
++		if err != nil {
++			return nil, err
++		}
++	}
++	return applyHostChanges(root, dir, owner.CreatedDir, opts,
++		hostEdit{Path, guide, newGuide}, hostEdit{instructions, agents, newAgents})
++}
+diff --git a/internal/agentsetup/host_files.go b/internal/agentsetup/host_files.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..5226fa93f871d2aa334da2416c03dd8130dd861a
+--- /dev/null
++++ b/internal/agentsetup/host_files.go
+@@ -0,0 +1,175 @@
++package agentsetup
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"io"
++	"io/fs"
++	"os"
++)
++
++// Named installers own directory entries, never aliases. In particular,
++// uninstall must not remove a link or change a shared target through it.
++func hostDirectory(root *os.Root) (os.FileInfo, error) {
++	dir, err := root.Lstat(".entire")
++	if errors.Is(err, fs.ErrNotExist) {
++		return nil, nil
++	}
++	if err != nil {
++		return nil, err
++	}
++	if !dir.IsDir() {
++		return nil, fmt.Errorf(".entire must be a directory, not a link")
++	}
++	return dir, nil
++}
++
++func readHostFile(root *os.Root, name string) ([]byte, os.FileInfo, error) {
++	info, err := root.Lstat(name)
++	if err != nil && !errors.Is(err, fs.ErrNotExist) {
++		return nil, nil, err
++	}
++	if info != nil && !info.Mode().IsRegular() {
++		return nil, nil, fmt.Errorf("%s must be a regular file, not a link", name)
++	}
++	if err := ensureContainedInRepo(root, name, name, false, ".entire"); err != nil {
++		return nil, nil, err
++	}
++	if info == nil {
++		return nil, nil, nil
++	}
++	if err := ensureNoSharedInode(root, name); err != nil {
++		return nil, nil, err
++	}
++	limit := int64(maxInstructionFileBytes)
++	if name == Path {
++		limit = maxManagedLandingBytes
++	}
++	data, err := readContainedFile(root, name, limit)
++	if err != nil {
++		return nil, nil, fmt.Errorf("%s: %w", name, err)
++	}
++	return data, info, nil
++}
++
++// nil means absent, including when the other side is a present, empty file.
++type hostEdit struct {
++	name          string
++	before, after []byte
++}
++
++func (e hostEdit) apply(root *os.Root, dir os.FileInfo) error {
++	if e.name == Path {
++		current, err := hostDirectory(root)
++		if err != nil {
++			return err
++		}
++		if current == nil || dir == nil || !os.SameFile(current, dir) {
++			return fmt.Errorf(".entire changed during setup")
++		}
++	}
++	current, info, err := readHostFile(root, e.name)
++	if err != nil {
++		return err
++	}
++	if (current == nil) != (e.before == nil) || !bytes.Equal(current, e.before) {
++		return fmt.Errorf("%s changed during setup", e.name)
++	}
++	if e.after == nil {
++		return removeOwnedManagedTarget(root, e.name, info)
++	}
++	if e.before == nil {
++		created, err := writeNewContainedFile(root, e.name, e.after, 0o644)
++		if err != nil && created != nil {
++			return errors.Join(err, removeOwnedManagedTarget(root, e.name, created))
++		}
++		return err
++	}
++	return writeContainedFile(root, e.name, e.after, 0o644)
++}
++
++// Never recurse or remove a pre-existing directory. Reading two names
++// suffices to tell whether deleting our guide would leave it empty.
++func onlyGuide(root *os.Root) (bool, error) {
++	dir, err := root.Open(".entire")
++	if err != nil {
++		return false, err
++	}
++	defer dir.Close()
++	names, err := dir.Readdirnames(2)
++	if err != nil && err != io.EOF {
++		return false, err
++	}
++	return len(names) == 1 && names[0] == "agent-guide.md", nil
++}
++
++func applyHostChanges(root *os.Root, dir os.FileInfo, ownsDir bool, opts HostOptions, guide, pointer hostEdit) ([]HostChange, error) {
++	// Publish the pointer last on install, withdraw it first on removal.
++	edits := []hostEdit{guide, pointer}
++	if opts.Uninstall {
++		edits[0], edits[1] = edits[1], edits[0]
++	}
++	var changes []HostChange
++	if ownsDir && !opts.Uninstall {
++		changes = append(changes, HostChange{"create", ".entire/"})
++	}
++	var pending []hostEdit
++	for _, edit := range edits {
++		if bytes.Equal(edit.before, edit.after) && (edit.before == nil) == (edit.after == nil) {
++			continue
++		}
++		action := "update"
++		if edit.before == nil {
++			action = "create"
++		} else if edit.after == nil {
++			action = "remove"
++		}
++		changes = append(changes, HostChange{action, edit.name})
++		pending = append(pending, edit)
++	}
++	removeDir := false
++	if ownsDir && opts.Uninstall {
++		var err error
++		removeDir, err = onlyGuide(root)
++		if err != nil {
++			return nil, err
++		}
++		if removeDir {
++			changes = append(changes, HostChange{"remove", ".entire/"})
++		}
++	}
++	if opts.DryRun {
++		return changes, nil
++	}
++	if ownsDir && !opts.Uninstall {
++		if err := root.Mkdir(".entire", 0o755); err != nil {
++			return nil, err
++		}
++		var err error
++		dir, err = hostDirectory(root)
++		if err != nil {
++			return nil, err
++		}
++	}
++	for i, edit := range pending {
++		if err := edit.apply(root, dir); err != nil {
++			// Roll back only bytes we still recognize as our own.
++			for j := i - 1; j >= 0; j-- {
++				done := pending[j]
++				undo := hostEdit{done.name, done.after, done.before}
++				err = errors.Join(err, undo.apply(root, dir))
++			}
++			if ownsDir && !opts.Uninstall && dir != nil {
++				err = errors.Join(err, removeOwnedManagedTarget(root, ".entire", dir))
++			}
++			return nil, err
++		}
++	}
++	if removeDir {
++		if err := removeOwnedManagedTarget(root, ".entire", dir); err != nil {
++			return nil, err
++		}
++	}
++	return changes, nil
++}
+diff --git a/internal/agentsetup/host_test.go b/internal/agentsetup/host_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..d33a6586e2c9a0321917644f3aa87aa56f99944f
+--- /dev/null
++++ b/internal/agentsetup/host_test.go
+@@ -0,0 +1,278 @@
++package agentsetup
++
++import (
++	"bytes"
++	"errors"
++	"os"
++	"path/filepath"
++	"slices"
++	"strings"
++	"testing"
++)
++
++func hostBytes(t *testing.T, repo, name string) []byte {
++	t.Helper()
++	data, err := os.ReadFile(filepath.Join(repo, name))
++	if errors.Is(err, os.ErrNotExist) {
++		return nil
++	}
++	if err != nil {
++		t.Fatal(err)
++	}
++	return data
++}
++
++func changeCodex(t *testing.T, repo string, uninstall bool) []HostChange {
++	t.Helper()
++	plan, err := SetupHost(repo, "codex", HostOptions{Uninstall: uninstall, DryRun: true})
++	if err != nil {
++		t.Fatal(err)
++	}
++	changes, err := SetupHost(repo, "codex", HostOptions{Uninstall: uninstall})
++	if err != nil || !slices.Equal(plan, changes) {
++		t.Fatalf("plan %v, got %v, %v", plan, changes, err)
++	}
++	return changes
++}
++
++func TestHostOwnershipRoundTrip(t *testing.T) {
++	t.Parallel()
++	brain := renderActivation(map[string]bool{"brain": true}, ModeStrict)
++	graph, _ := graphRender()
++	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
++	for _, tc := range []struct {
++		name          string
++		agents, guide []byte
++	}{
++		{"new files", nil, nil},
++		{"empty file", []byte{}, nil},
++		{"ends in LF", []byte("Local\n\n"), nil},
++		{"no final newline", []byte("\xef\xbb\xbfNotes\r\nExtra spaces  "), nil},
++		{"CRLF", []byte("Local\r\n\r\n"), nil},
++		{"shared guide", nil, []byte(graph)},
++		{"shared pointer", []byte(Pointer), nil},
++		{"already active", []byte(Pointer), []byte(graph)},
++		{"strict Brain", []byte("Notes\n"), []byte(brain)},
++		{"shared CRLF pointer and guide", []byte("Notes\r\n" + crlf(Pointer) + "footer"), []byte(crlf(brain))},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			repo := t.TempDir()
++			before := map[string][]byte{"AGENTS.md": tc.agents, Path: tc.guide}
++			for name, data := range before {
++				if data != nil {
++					path := filepath.Join(repo, name)
++					mkdirAllForTest(t, filepath.Dir(path))
++					writeFileForTest(t, path, string(data))
++				}
++			}
++			if changes := changeCodex(t, repo, true); len(changes) != 0 {
++				t.Fatalf("claimed files before install: %v", changes)
++			}
++			changeCodex(t, repo, false)
++			preview, err := Preview(repo, "graph", Options{})
++			if err != nil || string(hostBytes(t, repo, Path)) != preview {
++				t.Fatalf("installed guide differs from preview: %v", err)
++			}
++			if bytes.Contains(tc.guide, []byte(`"enabled":["brain"]`)) && !strings.Contains(preview, `"enabled":["graph","brain"],"mode":"strict"`) {
++				t.Fatal("lost Brain activation or strict mode")
++			}
++			infos := statAllForTest(t, repo, []string{"AGENTS.md", Path})
++			if changes := changeCodex(t, repo, false); len(changes) != 0 {
++				t.Fatalf("reinstalled current files: %v", changes)
++			}
++			requireSameInodes(t, repo, infos)
++			changeCodex(t, repo, true)
++			for name, want := range before {
++				got := hostBytes(t, repo, name)
++				if (got == nil) != (want == nil) || !bytes.Equal(got, want) {
++					t.Errorf("%s was not restored (got %d bytes, want %d)", name, len(got), len(want))
++				}
++			}
++			_, err = os.Stat(filepath.Join(repo, ".entire"))
++			if errors.Is(err, os.ErrNotExist) != (tc.guide == nil) {
++				t.Fatalf("unexpected .entire directory state: %v", err)
++			}
++		})
++	}
++}
++
++func TestHostOwnershipKeepsForeignEdits(t *testing.T) {
++	t.Parallel()
++	repo := t.TempDir()
++	agents := filepath.Join(repo, "AGENTS.md")
++	changeCodex(t, repo, false)
++	installed := string(hostBytes(t, repo, "AGENTS.md"))
++	// The example contains a byte-for-byte copy of a real ownership record.
++	// Only the live, parsed marker pair authorizes removal.
++	example := "~~~\n" + installed + "~~~\n"
++	writeFileForTest(t, agents, example+installed+"After\n")
++	writeFileForTest(t, filepath.Join(repo, ".entire", "notes"), "Keep")
++	changeCodex(t, repo, true)
++	if got := string(hostBytes(t, repo, "AGENTS.md")); got != example+"After\n" {
++		t.Fatalf("changed foreign content: %q", got)
++	}
++	if got := string(hostBytes(t, repo, ".entire/notes")); got != "Keep" {
++		t.Fatal("removed a foreign file")
++	}
++	if changes := changeCodex(t, repo, true); len(changes) != 0 {
++		t.Fatal("acted on an ownership record inside a code sample")
++	}
++}
++
++func TestHostOwnershipTransfersToSharedSetup(t *testing.T) {
++	t.Parallel()
++	repo := t.TempDir()
++	changeCodex(t, repo, false)
++	if _, err := InstallReported(repo, graphRender); err != nil {
++		t.Fatal(err)
++	}
++	before := statAllForTest(t, repo, installTargetsForTest)
++	if changes := changeCodex(t, repo, true); len(changes) != 0 {
++		t.Fatalf("claimed shared setup output: %v", changes)
++	}
++	requireSameInodes(t, repo, before)
++}
++
++func TestHostOwnershipChecksBorrowedFiles(t *testing.T) {
++	t.Parallel()
++	t.Run("borrowed pointer edited", func(t *testing.T) {
++		repo := t.TempDir()
++		path := filepath.Join(repo, "AGENTS.md")
++		writeFileForTest(t, path, Pointer)
++		changeCodex(t, repo, false)
++		edited := strings.Replace(string(hostBytes(t, repo, "AGENTS.md")), "Read .entire", "Keep .entire", 1)
++		writeFileForTest(t, path, edited)
++		before := statAllForTest(t, repo, []string{Path, "AGENTS.md"})
++		if _, err := SetupHost(repo, "codex", HostOptions{Uninstall: true}); err == nil {
++			t.Fatal("removed the guide of an edited pointer")
++		}
++		requireSameInodes(t, repo, before)
++	})
++	t.Run("borrowed guide removed", func(t *testing.T) {
++		repo := t.TempDir()
++		guide := filepath.Join(repo, Path)
++		mkdirAllForTest(t, filepath.Dir(guide))
++		graph, _ := graphRender()
++		writeFileForTest(t, guide, graph)
++		changeCodex(t, repo, false)
++		if err := os.Remove(guide); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := SetupHost(repo, "codex", HostOptions{}); err == nil {
++			t.Fatal("reported a successful install without a guide")
++		}
++		changeCodex(t, repo, true)
++		if hostBytes(t, repo, "AGENTS.md") != nil || hostBytes(t, repo, Path) != nil {
++			t.Fatal("failed to release the pointer independently of the missing guide")
++		}
++	})
++}
++
++func TestHostOwnershipRefusesModifiedOutput(t *testing.T) {
++	t.Parallel()
++	for _, tc := range []struct{ name, file, from, to string }{
++		{"block", "AGENTS.md", "Read .entire", "Keep .entire"},
++		{"metadata", "AGENTS.md", `"version":1`, `"version":2`},
++		{"separator", "AGENTS.md", "\n\n<!--", "\n<!--"},
++		{"guide", Path, "Graph", "Notes"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			repo := t.TempDir()
++			writeFileForTest(t, filepath.Join(repo, "AGENTS.md"), "Original")
++			changeCodex(t, repo, false)
++			current := string(hostBytes(t, repo, tc.file))
++			writeFileForTest(t, filepath.Join(repo, tc.file), strings.Replace(current, tc.from, tc.to, 1))
++			infos := statAllForTest(t, repo, []string{Path, "AGENTS.md"})
++			for _, opts := range []HostOptions{{}, {Uninstall: true}, {Uninstall: true, DryRun: true}} {
++				if _, err := SetupHost(repo, "codex", opts); err == nil {
++					t.Errorf("accepted modified %s with %+v", tc.file, opts)
++				}
++			}
++			requireSameInodes(t, repo, infos)
++		})
++	}
++}
++
++func TestHostOwnershipPreflight(t *testing.T) {
++	t.Parallel()
++	for name, content := range map[string]string{
++		"invalid UTF8":          "\xff",
++		"unclosed fence":        "~~~md\n",
++		"malformed markers":     agentPointerBegin,
++		"legacy end only":       "<!-- entire-brain:end -->",
++		"legacy block":          "<!-- entire-graph:begin -->\nOld\n<!-- entire-graph:end -->",
++		"different block":       agentPointerBegin + "\nOwn text\n" + agentPointerEnd,
++		"oversize after append": strings.Repeat("x", maxInstructionFileBytes),
++	} {
++		t.Run(name, func(t *testing.T) {
++			repo := t.TempDir()
++			writeFileForTest(t, filepath.Join(repo, "AGENTS.md"), content)
++			if _, err := SetupHost(repo, "codex", HostOptions{}); err == nil {
++				t.Fatal("accepted unsafe instruction file")
++			}
++			if string(hostBytes(t, repo, "AGENTS.md")) != content || hostBytes(t, repo, Path) != nil {
++				t.Fatal("wrote before completing preflight")
++			}
++		})
++	}
++}
++
++func TestHostOwnershipRefusesAliases(t *testing.T) {
++	t.Parallel()
++	for _, name := range []string{"AGENTS.md", Path, ".entire"} {
++		t.Run(name, func(t *testing.T) {
++			repo := t.TempDir()
++			changeCodex(t, repo, false)
++			file := filepath.Join(repo, name)
++			if err := os.Rename(file, file+".other"); err != nil {
++				t.Fatal(err)
++			}
++			if err := os.Symlink(filepath.Base(file)+".other", file); err != nil {
++				t.Skipf("cannot create symlinks: %v", err)
++			}
++			for _, remove := range []bool{false, true} {
++				if _, err := SetupHost(repo, "codex", HostOptions{Uninstall: remove}); err == nil {
++					t.Errorf("followed %s alias", name)
++				}
++			}
++			if hostBytes(t, repo, "AGENTS.md") == nil || hostBytes(t, repo, Path) == nil {
++				t.Fatal("removed a linked target")
++			}
++		})
++	}
++	t.Run("hard link", func(t *testing.T) {
++		repo := t.TempDir()
++		changeCodex(t, repo, false)
++		if err := os.Link(filepath.Join(repo, Path), filepath.Join(repo, "saved")); err != nil {
++			t.Fatal(err)
++		}
++		if _, err := SetupHost(repo, "codex", HostOptions{Uninstall: true}); err == nil {
++			t.Fatal("accepted a hard-linked guide")
++		}
++	})
++}
++
++func TestHostOwnershipRollback(t *testing.T) {
++	t.Parallel()
++	repo := t.TempDir()
++	root, err := os.OpenRoot(repo)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer root.Close()
++	// The instructions changed after planning but before the second write.
++	// Undo the guide and its directory without clobbering the new text.
++	writeFileForTest(t, filepath.Join(repo, "AGENTS.md"), "Later edit")
++	guide, _ := graphRender()
++	_, err = applyHostChanges(root, nil, true, HostOptions{},
++		hostEdit{Path, nil, []byte(guide)}, hostEdit{"AGENTS.md", nil, []byte(Pointer)})
++	if err == nil || !strings.Contains(err.Error(), "AGENTS.md changed") {
++		t.Fatalf("expected concurrent change refusal, got %v", err)
++	}
++	if _, err := root.Stat(".entire"); !errors.Is(err, os.ErrNotExist) {
++		t.Fatalf("left partial output: %v", err)
++	}
++	if string(hostBytes(t, repo, "AGENTS.md")) != "Later edit" {
++		t.Fatal("overwrote another writer's changes")
++	}
++}
+diff --git a/internal/cli/agent_hosts.go b/internal/cli/agent_hosts.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..16fd8ec1b92697311dbd5242646e1e31d921595b
+--- /dev/null
++++ b/internal/cli/agent_hosts.go
+@@ -0,0 +1,86 @@
++package cli
++
++import (
++	"flag"
++	"fmt"
++	"os/exec"
++	"path/filepath"
++	"slices"
++	"strings"
++
++	"github.com/entireio/entire-graph/internal/agentsetup"
++	"github.com/entireio/entire-graph/internal/termsafe"
++)
++
++// Discovery is advisory. Explicit installs also work when preparing a checkout
++// for another machine, and removing a host never needs its executable.
++func runHostSetup(opts Options, args []string) error {
++	action := args[0]
++	if action == "detect" {
++		if len(args) != 1 {
++			return fmt.Errorf("usage: entire graph setup detect")
++		}
++		for _, host := range agentsetup.Hosts() {
++			status := "not found on PATH"
++			if _, err := exec.LookPath(host); err == nil {
++				status = "found on PATH"
++			}
++			if _, err := fmt.Fprintf(opts.Stdout, "%s: %s\n", host, status); err != nil {
++				return err
++			}
++		}
++		return nil
++	}
++	if len(args) < 2 || !slices.Contains(agentsetup.Hosts(), args[1]) {
++		return fmt.Errorf("usage: entire graph setup %s <host> [--repo path] [--dry-run] (list hosts with 'entire graph setup detect')", action)
++	}
++	host := args[1]
++	fs := flag.NewFlagSet("setup "+action, flag.ContinueOnError)
++	fs.SetOutput(opts.Stderr)
++	repo := fs.String("repo", "", "Project root")
++	dryRun := fs.Bool("dry-run", false, "List changes without writing")
++	if err := fs.Parse(args[2:]); err != nil {
++		return err
++	}
++	if fs.NArg() != 0 {
++		return fmt.Errorf("unexpected arguments")
++	}
++	root, skippedHome, err := agentsetup.ResolveRoot(*repo, opts.Env.RepoRoot)
++	if err != nil {
++		return err
++	}
++	if root == "" {
++		if skippedHome != "" {
++			return fmt.Errorf("setup never selects your home folder implicitly; supply --repo")
++		}
++		return fmt.Errorf("outside a repository; supply --repo")
++	}
++	if *repo == "" {
++		if outer := agentsetup.OuterRepo(root); outer != "" && !isHomeDir(outer) {
++			fmt.Fprintf(opts.Stderr, "warning: %s is a git repository inside %s. To target the outer repository, run:\n    entire graph setup %s %s --repo %s\n",
++				termsafe.Line(root), termsafe.Line(outer), action, host, shellQuotedRepoDir(outer))
++		}
++	}
++	changes, err := agentsetup.SetupHost(root, host, agentsetup.HostOptions{Uninstall: action == "uninstall", DryRun: *dryRun})
++	if err != nil {
++		return err
++	}
++	label := action + " " + host
++	if *dryRun {
++		label += " --dry-run"
++	}
++	if len(changes) == 0 {
++		_, err := fmt.Fprintf(opts.Stdout, "%s: no changes\n", label)
++		return err
++	}
++	for _, change := range changes {
++		path := filepath.Join(root, filepath.FromSlash(change.Path))
++		if strings.HasSuffix(change.Path, "/") {
++			path += string(filepath.Separator)
++		}
++		if _, err := fmt.Fprintf(opts.Stdout, "%s: %s %s\n", label, change.Action, termsafe.Line(path)); err != nil {
++			return err
++		}
++	}
++	return nil
++}
+diff --git a/internal/cli/agent_hosts_test.go b/internal/cli/agent_hosts_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..52cbce5a70c152fdfcc2b6c9c9f76d5ca783c74b
+--- /dev/null
++++ b/internal/cli/agent_hosts_test.go
+@@ -0,0 +1,143 @@
++package cli
++
++import (
++	"bytes"
++	"io/fs"
++	"maps"
++	"os"
++	"path/filepath"
++	"runtime"
++	"strings"
++	"testing"
++
++	"github.com/entireio/entire-graph/internal/agentsetup"
++)
++
++func hostTree(t *testing.T, root string) map[string]string {
++	t.Helper()
++	files := make(map[string]string)
++	tree := os.DirFS(root)
++	err := fs.WalkDir(tree, ".", func(name string, entry fs.DirEntry, err error) error {
++		if err != nil {
++			return err
++		}
++		if entry.IsDir() {
++			files[name+"/"] = ""
++			return nil
++		}
++		data, err := fs.ReadFile(tree, name)
++		files[name] = string(data)
++		return err
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	return files
++}
++
++func TestSetupCodexFixtureRoundTrip(t *testing.T) {
++	t.Parallel()
++	repo := t.TempDir()
++	if err := os.CopyFS(repo, os.DirFS("testdata/setup-codex")); err != nil {
++		t.Fatal(err)
++	}
++	// A host install should not even parse another host's local settings.
++	writeFileForTest(t, filepath.Join(repo, ".claude", "settings.local.json"), "unfinished {")
++	before := hostTree(t, repo)
++	run := func(action string, extra ...string) string {
++		t.Helper()
++		var out bytes.Buffer
++		args := append([]string{"setup", action, "codex", "--repo=" + repo}, extra...)
++		err := Run(t.Context(), Options{Stdout: &out, Stderr: &out}, args)
++		if err != nil {
++			t.Fatalf("%v: %v\n%s", args, err, &out)
++		}
++		return out.String()
++	}
++	plan := run("install", "--dry-run")
++	if !strings.Contains(plan, filepath.Join(repo, ".entire")+string(filepath.Separator)+"\n") {
++		t.Fatalf("missing directory in dry run: %s", plan)
++	}
++	for _, name := range []string{"AGENTS.md", agentsetup.Path} {
++		if !strings.Contains(plan, filepath.Join(repo, name)) {
++			t.Errorf("plan omitted %s: %s", name, plan)
++		}
++	}
++	if !maps.Equal(before, hostTree(t, repo)) {
++		t.Fatal("install preview wrote to the fixture")
++	}
++	run("install")
++	installed := hostTree(t, repo)
++	if wired, missing := agentsetup.AgentsWired(repo); !wired {
++		t.Fatalf("installation is missing %v", missing)
++	}
++	if !strings.HasPrefix(installed["AGENTS.md"], before["AGENTS.md"]) ||
++		!strings.Contains(installed["AGENTS.md"], "@.entire/agent-guide.md") ||
++		!strings.Contains(installed[agentsetup.Path], "entire graph query") {
++		t.Fatal("missing live instructions or changed the example block")
++	}
++	for _, name := range []string{".codex/config.toml", "CLAUDE.md", ".claude/settings.local.json"} {
++		if installed[name] != before[name] {
++			t.Errorf("%s changed during install", name)
++		}
++	}
++	if out := run("install"); !strings.Contains(out, "no changes") {
++		t.Fatalf("repeat install: %s", out)
++	}
++	if out := run("uninstall", "--dry-run"); !strings.Contains(out, "remove "+filepath.Join(repo, agentsetup.Path)) ||
++		!maps.Equal(installed, hostTree(t, repo)) {
++		t.Fatalf("unexpected uninstall preview: %s", out)
++	}
++	run("uninstall")
++	if wired, _ := agentsetup.AgentsWired(repo); wired {
++		t.Fatal("fixture still reported as installed")
++	}
++	if out := run("uninstall"); !strings.Contains(out, "no changes") {
++		t.Fatalf("repeat uninstall: %s", out)
++	}
++	if !maps.Equal(before, hostTree(t, repo)) {
++		t.Fatal("install followed by uninstall did not restore every path and byte")
++	}
++}
++
++func TestSetupDetectHosts(t *testing.T) {
++	bin := t.TempDir()
++	t.Setenv("PATH", bin)
++	detect := func(want string) {
++		t.Helper()
++		var out bytes.Buffer
++		err := Run(t.Context(), Options{Stdout: &out}, []string{"setup", "detect"})
++		if err != nil || !strings.Contains(out.String(), "codex: "+want+"\n") {
++			t.Fatalf("detect: %q, %v", out.String(), err)
++		}
++	}
++	detect("not found on PATH")
++	name := "codex"
++	if runtime.GOOS == "windows" {
++		name += ".exe"
++	}
++	if err := os.WriteFile(filepath.Join(bin, name), []byte("not a runnable program"), 0o755); err != nil {
++		t.Fatal(err)
++	}
++	detect("found on PATH")
++}
++
++func TestSetupHostRejectsInvalidRequests(t *testing.T) {
++	repo := t.TempDir()
++	t.Setenv("HOME", repo)
++	t.Setenv("USERPROFILE", repo)
++	for _, args := range [][]string{
++		{"detect", "extra"}, {"install"}, {"uninstall", "other"},
++		{"install", "codex", "--statusline"}, {"uninstall", "codex", "--strict"},
++		{"install", "codex", "--repo", repo, "--repo", repo},
++		{"install", "codex"}, {"uninstall", "codex"},
++	} {
++		err := Run(t.Context(), Options{Env: EntireEnv{RepoRoot: repo}}, append([]string{"setup"}, args...))
++		if err == nil {
++			t.Errorf("accepted %v", args)
++		}
++	}
++	if len(hostTree(t, repo)) != 1 {
++		t.Fatal("a refused request wrote files")
++	}
++}
+diff --git a/internal/cli/agents.go b/internal/cli/agents.go
+index 904bd6c08d856320438b95408cce9b0fc47d82f8..1c2a283800e91beef87f445a2ff21c2c9e3bf7af 100644
+--- a/internal/cli/agents.go
++++ b/internal/cli/agents.go
+@@ -370,6 +370,12 @@ func runAgentGuide(ctx context.Context, opts Options, args []string) error {
+ }
+ 
+ func runSetup(ctx context.Context, opts Options, args []string) error {
++	if len(args) > 0 {
++		switch args[0] {
++		case "detect", "install", "uninstall":
++			return runHostSetup(opts, args)
++		}
++	}
+ 	return graphAgentCommand(ctx, opts, args, true)
+ }
+ 
+diff --git a/internal/cli/testdata/setup-codex/.codex/config.toml b/internal/cli/testdata/setup-codex/.codex/config.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..2ecfe341909c88f645cc4671b61e146b688af9ed
+--- /dev/null
++++ b/internal/cli/testdata/setup-codex/.codex/config.toml
+@@ -0,0 +1,3 @@
++# Keep this comment and the spacing below.
++[local]
++label   = "fixture"
+diff --git a/internal/cli/testdata/setup-codex/AGENTS.md b/internal/cli/testdata/setup-codex/AGENTS.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..bb6f7dd8ca5d2625b2a8683a5463def438696d73
+--- /dev/null
++++ b/internal/cli/testdata/setup-codex/AGENTS.md
+@@ -0,0 +1,13 @@
++# Local build notes
++
++Keep the review notes in this file.
++
++A sample block for the documentation follows.
++
++~~~html
++<!-- entire-agent:begin -->
++This example belongs to the repository.
++<!-- entire-agent:end -->
++~~~
++
++Leave the sample and this closing paragraph intact.
+diff --git a/internal/cli/testdata/setup-codex/CLAUDE.md b/internal/cli/testdata/setup-codex/CLAUDE.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..e825c36c003c94c2514823c16314d110475a1e1c
+--- /dev/null
++++ b/internal/cli/testdata/setup-codex/CLAUDE.md
+@@ -0,0 +1,3 @@
++# Review notes
++
++These instructions are maintained separately.

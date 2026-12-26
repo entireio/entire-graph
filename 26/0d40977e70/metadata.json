@@ -3,7 +3,7 @@
   "checkpoint_id": "260d40977e70",
   "strategy": "manual-commit",
   "branch": "graph/3485-host-ownership",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "README.md",
     "changelog.d/added/3485-codex-setup.md",
@@ -27,24 +27,31 @@
       "compact_transcript": "/26/0d40977e70/0/transcript.jsonl",
       "content_hash": "/26/0d40977e70/0/content_hash.txt",
       "prompt": "/26/0d40977e70/0/prompt.txt"
+    },
+    {
+      "metadata": "/26/0d40977e70/1/metadata.json",
+      "transcript": "/26/0d40977e70/1/full.jsonl",
+      "compact_transcript": "/26/0d40977e70/1/transcript.jsonl",
+      "content_hash": "/26/0d40977e70/1/content_hash.txt",
+      "prompt": "/26/0d40977e70/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 376110,
+    "input_tokens": 513668,
     "cache_creation_tokens": 0,
-    "cache_read_tokens": 23438359,
-    "output_tokens": 86369,
-    "api_call_count": 174
+    "cache_read_tokens": 29154602,
+    "output_tokens": 113031,
+    "api_call_count": 240
   },
   "redaction": {
-    "replacements": 60,
+    "replacements": 111,
     "layers": {
-      "betterleaks": 98,
+      "betterleaks": 146,
       "connection_string": 0,
       "credential_key": 0,
-      "credential_value": 2,
-      "credentialed_uri": 24,
-      "entropy": 32,
+      "credential_value": 3,
+      "credentialed_uri": 36,
+      "entropy": 88,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
