@@ -120,6 +120,7 @@ const MUTATORS: &[&[u8]] = &[
     b"public_send",
     b"private_class_method",
     b"public_class_method",
+    b"const_set",
 ];
 
 // The class a receiver names, without its scope: `Client` for `Client`,
@@ -201,7 +202,14 @@ fn mixes_in(n: Node, src: &[u8]) -> bool {
             b"call"
                 if matches!(
                     self_call(node, src),
-                    Some(b"include" | b"prepend" | b"send" | b"__send__" | b"public_send")
+                    Some(
+                        b"include"
+                            | b"prepend"
+                            | b"const_set"
+                            | b"send"
+                            | b"__send__"
+                            | b"public_send"
+                    )
                 ) =>
             {
                 return true
@@ -425,19 +433,26 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 | Scope::Singleton(class, leaf)
                 | Scope::ClassBlock(class, leaf) = scope
                 {
+                    // In `class << self` a block's self is the singleton
+                    // class, where any definition is a class method.
+                    if matches!(scope, Scope::Singleton(..)) {
+                        out.unknown
+                            .push((String::from_utf8_lossy(leaf).into_owned(), None));
+                    }
                     inner = Scope::ClassBlock(class, leaf)
                 }
             }
             b"assignment" | b"operator_assignment" => {
                 // `Base = Class.new` inside `module Web` is the constant
-                // `Web::Base`, which lexical lookup finds first.
+                // `Web::Base`, which lexical lookup finds first; so is
+                // `Web::Base = ...` at the top level.
                 if let (Some(left), Some(namespace)) = (n.field(b"left"), path.as_deref()) {
-                    if left.ty() == b"constant" {
+                    if matches!(left.ty(), b"constant" | b"scope_resolution") {
                         let name = String::from_utf8_lossy(left.text(src));
-                        out.namespaces.push(if namespace.is_empty() {
-                            name.into_owned()
-                        } else {
-                            format!("{namespace}::{name}")
+                        out.namespaces.push(match name.strip_prefix("::") {
+                            Some(absolute) => absolute.to_owned(),
+                            None if namespace.is_empty() => name.into_owned(),
+                            None => format!("{namespace}::{name}"),
                         });
                     }
                 }
@@ -462,10 +477,9 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 let method = n.field(b"method").map_or(&b""[..], |m| m.text(src));
                 if MUTATORS.contains(&method) {
                     if let Some(class) = n.field(b"receiver").and_then(|r| named_class(r, src)) {
-                        if matches!(
-                            method,
-                            b"include" | b"prepend" | b"send" | b"__send__" | b"public_send"
-                        ) {
+                        // Anything but `extend` can give the namespace a
+                        // constant, through a block too.
+                        if method != b"extend" && method != b"singleton_class" {
                             out.mixed.push(class.clone());
                         }
                         out.unknown.push((class, None));
@@ -725,14 +739,16 @@ mod tests {
         let facts = facts(src.as_bytes());
         assert_eq!(facts.ancestored, ["A", "M", "M::C", "O", "P"]);
         assert_eq!(facts.mixed, ["Q", "R"]);
+        let src = "Api.class_eval { include Consts }\nWeb.const_set(:Base, Class.new)\nOps.extend Helpers\n";
+        assert_eq!(super::facts(src.as_bytes()).mixed, ["Api", "Web"]);
     }
 
     #[test]
     fn a_constant_assignment_is_a_namespace_entry() {
-        let src = "module Web\n  Base = Class.new\nend\nTop = 1\n";
+        let src = "module Web\n  Base = Class.new\nend\nTop = 1\nOps::Base = 2\n";
         assert_eq!(
             facts(src.as_bytes()).namespaces,
-            ["Top", "Web", "Web::Base"]
+            ["Ops::Base", "Top", "Web", "Web::Base"]
         );
     }
 

@@ -608,6 +608,22 @@ end
                  class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
             ),
             (
+                "qualified_assigned_constant",
+                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Web\nend\nWeb::Base = Class.new\n\
+                 module Web\n  class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
+            ),
+            (
+                "class_eval_include_constant",
+                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\nend\nApi.class_eval { include Consts }\n\
+                 module Api\n  class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
+            ),
+            // A block in `class << self` runs on the singleton class.
+            (
+                "singleton_block",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  class << self\n    \
+                 [1].each { def limit; 2; end }\n  end\n  def run\n    self.class.limit\n  end\nend\n",
+            ),
+            (
                 "included_constant",
                 "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\n  include Consts\n  \
                  class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
