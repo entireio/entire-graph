@@ -197,6 +197,12 @@ an array, a varargs parameter or an explicitly imported or qualified
 `java.util.List`, `java.util.Set`, `java.util.Collection` or `java.lang.Iterable`
 parameter or local with one type argument.
 
+A type pattern such as `value instanceof Task task` gives `task` its
+matched type in the matching branch and in a right-hand operand that
+requires the match, such as `&& task.ready()`. A `switch` pattern applies
+to its guard and its own arm. A same-named field remains available through
+`this.task` and outside the pattern's scope.
+
 A `super` call starts at the declared parent. A direct superinterface
 call such as `Handler.super.work()` selects its default method without
 dispatching to other implementations. Lookup considers inherited overloads

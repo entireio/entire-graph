@@ -121,6 +121,20 @@ fn unwrapped(mut n: Node) -> Option<Node> {
     Some(n)
 }
 
+// Only carry a match past an if when the other branch cannot fall through.
+fn exits(mut n: Node) -> bool {
+    while n.ty() == b"block" {
+        let Some(last) = code(n).last() else {
+            return false;
+        };
+        n = last;
+    }
+    matches!(
+        n.ty(),
+        b"return_statement" | b"throw_statement" | b"break_statement" | b"continue_statement"
+    )
+}
+
 #[derive(Clone)]
 enum Kind {
     Variable,
@@ -161,6 +175,109 @@ impl<'s> JavaBindings<'s> {
             .entry(name)
             .or_default()
             .push(Binding { range, ty, kind });
+    }
+
+    // Walk out from the declaration while the result of the enclosing
+    // expression still proves a match. A plain lexical block would hide
+    // the field in the other branch and after the condition as well.
+    fn pattern(&mut self, n: Node, parents: &[Node], source: &'s str) {
+        let (ty, name) = if n.ty() == b"instanceof_expression" {
+            (n.field(b"right"), n.field(b"name"))
+        } else {
+            let mut parts = code(n).filter(|c| c.ty() != b"modifiers");
+            (parts.next(), parts.next())
+        };
+        let (Some(ty), Some(name)) = (ty, name.filter(|c| c.ty() == b"identifier")) else {
+            return;
+        };
+        // An untyped record component still hides the field. Never look up
+        // a concrete class named after the inferred-type placeholder.
+        let ty = match self.java_type_name(ty, source) {
+            ty if ty == "var" => String::new(),
+            ty => ty,
+        };
+        let mut bind = |range| self.add(text(name, source), ty.clone(), Kind::Inferred, range);
+        let mut on_true = true;
+        let mut operands: Option<Range<usize>> = None;
+        let mut child = n;
+        let mut path = parents.iter().rev().copied();
+        while let Some(parent) = path.next() {
+            match parent.ty() {
+                b"parenthesized_expression"
+                | b"pattern"
+                | b"record_pattern"
+                | b"record_pattern_body" => {}
+                b"instanceof_expression" if child.ty() == b"record_pattern" => {}
+                b"unary_expression"
+                    if parent.field(b"operator").is_some_and(|op| op.ty() == b"!") =>
+                {
+                    on_true = !on_true;
+                }
+                b"binary_expression" => {
+                    // The right operand sees the left's true bindings for
+                    // && and its false bindings for ||.
+                    let op = if on_true { b"&&" } else { b"||" };
+                    if !parent.field(b"operator").is_some_and(|c| c.ty() == op) {
+                        break;
+                    }
+                    if let Some(right) = parent.field(b"right").filter(|c| c.start() >= child.end())
+                    {
+                        // Store one range per pattern even in a long chain.
+                        operands.get_or_insert(right.start()..right.end()).end = right.end();
+                    }
+                }
+                b"if_statement" | b"ternary_expression" => {
+                    if !parent
+                        .field(b"condition")
+                        .is_some_and(|c| c.start() == child.start())
+                    {
+                        break;
+                    }
+                    let yes = parent.field(b"consequence");
+                    let no = parent.field(b"alternative");
+                    let (inside, other) = if on_true { (yes, no) } else { (no, yes) };
+                    if let Some(branch) = inside {
+                        bind(branch.start()..branch.end());
+                    }
+                    if parent.ty() == b"if_statement" && other.is_some_and(exits) {
+                        if let Some(block) = path.next().filter(|b| {
+                            matches!(
+                                b.ty(),
+                                b"block" | b"constructor_body" | b"switch_block_statement_group"
+                            )
+                        }) {
+                            bind(parent.end()..block.end());
+                        }
+                    }
+                    break;
+                }
+                b"while_statement" | b"for_statement" => {
+                    if on_true
+                        && parent
+                            .field(b"condition")
+                            .is_some_and(|c| c.start() == child.start())
+                    {
+                        // A for update also runs only after a successful test.
+                        bind(child.end()..parent.end());
+                    }
+                    break;
+                }
+                b"guard" if on_true => {}
+                b"switch_label" => {
+                    if let Some(arm) = path.next().filter(|p| {
+                        matches!(p.ty(), b"switch_rule" | b"switch_block_statement_group")
+                    }) {
+                        bind(child.end()..arm.end());
+                    }
+                    break;
+                }
+                _ => break,
+            }
+            child = parent;
+        }
+        if let Some(range) = operands {
+            bind(range);
+        }
     }
 
     // Fields of a local class hide captured names throughout its body,
@@ -461,10 +578,12 @@ pub(crate) fn read(
 ) -> Result<Facts, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
-    let mut pending = vec![(root, None, root.end(), false)];
+    let mut pending = vec![(root, None, root.end(), false, 0)];
+    let mut parents = Vec::new();
     let mut facts = Facts::default();
     let mut bindings = JavaBindings::default();
-    while let Some((n, mut owner, mut end, anonymous)) = pending.pop() {
+    while let Some((n, mut owner, mut end, anonymous, depth)) = pending.pop() {
+        parents.truncate(depth);
         let children = n.children();
         match n.ty() {
             b"import_declaration" => {
@@ -483,6 +602,9 @@ pub(crate) fn read(
                 bindings.local_fields(n, &children, source);
             }
             b"block" | b"constructor_body" | b"for_statement" | b"switch_block" => end = n.end(),
+            b"instanceof_expression" | b"type_pattern" | b"record_pattern_component" => {
+                bindings.pattern(n, &parents, source)
+            }
             b"try_with_resources_statement" => {
                 // A resource is visible to later resources and in the try
                 // body. Its name is out of scope in a catch or finally.
@@ -638,6 +760,7 @@ pub(crate) fn read(
             }
             _ => {}
         }
+        parents.push(n);
         pending.extend(children.into_iter().rev().map(|c| {
             // Methods in an anonymous body are not overloads on the
             // surrounding class, even when the symbol owner is shared.
@@ -646,7 +769,7 @@ pub(crate) fn read(
             } else {
                 anonymous
             };
-            (c, owner, end, nested)
+            (c, owner, end, nested, depth + 1)
         }));
     }
     // Visit initializers before their uses, and each receiver call before

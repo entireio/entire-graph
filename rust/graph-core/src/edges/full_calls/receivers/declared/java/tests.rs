@@ -137,6 +137,160 @@ class Send extends Sink {
 }
 
 #[test]
+fn java_receivers_use_pattern_types_only_on_matching_paths() {
+    check(
+        &[(
+            "Route.java",
+            r#"
+class Stored {
+    void send(int n) {}
+    void send(String s) {}
+    boolean ready() { return true; }
+}
+class Matched {
+    void send(int n) {}
+    void send(String s) {}
+    boolean ready() { return true; }
+}
+class Route {
+    Stored item;
+    void direct(Object input) {
+        if (input instanceof Matched item) item.send(1);
+    }
+    void branch(Object input) {
+        if (input instanceof Matched item && item.ready()) {
+            item.send(1);
+            this.item.send("outer");
+        } else item.send("else");
+    }
+    void guard(Object input) {
+        if (!(input instanceof Matched item) || !item.ready()) { return; }
+        item.send(2);
+    }
+    boolean conditional(Object input) {
+        return input instanceof Matched item ? item.ready() : item.ready();
+    }
+    void outside(Object input) {
+        if (input instanceof Matched item) item.send(1);
+        item.send("after");
+    }
+    void unmatched(Object input, boolean other) {
+        if (input instanceof Matched item || other) item.send("field");
+    }
+    void unknown(Object input) {
+        if (input instanceof Missing item) item.send(1);
+    }
+}"#,
+        )],
+        &[
+            "Route.direct -> Route.java:Matched.send | void send(int n)",
+            "Route.branch -> Route.java:Matched.ready | boolean ready()",
+            "Route.branch -> Route.java:Matched.send | void send(int n)",
+            "Route.branch -> Route.java:Stored.send | void send(String s)",
+            "Route.guard -> Route.java:Matched.ready | boolean ready()",
+            "Route.guard -> Route.java:Matched.send | void send(int n)",
+            "Route.conditional -> Route.java:Matched.ready | boolean ready()",
+            "Route.conditional -> Route.java:Stored.ready | boolean ready()",
+            "Route.outside -> Route.java:Matched.send | void send(int n)",
+            "Route.outside -> Route.java:Stored.send | void send(String s)",
+            "Route.unmatched -> Route.java:Stored.send | void send(String s)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_keep_switch_patterns_with_their_guard_and_arm() {
+    check(
+        &[(
+            "Cases.java",
+            r#"
+class Stored { void send(int n) {} void send(String s) {} }
+class Matched {
+    void send(int n) {}
+    void send(String s) {}
+    boolean ready() { return true; }
+}
+class Cases {
+    Stored item;
+    void arm(Object input) {
+        switch (input) {
+            case Matched item when item.ready() -> item.send("hit");
+            default -> item.send(2);
+        }
+    }
+    void group(Object input) {
+        switch (input) {
+            case Matched item: item.send(3); break;
+            default: item.send("default");
+        }
+    }
+    void sibling(Object input) {
+        switch (input) {
+            case Matched item -> item.send("hit");
+            case Stored item -> item.send(2);
+            default -> {}
+        }
+    }
+}"#,
+        )],
+        &[
+            "Cases.arm -> Cases.java:Matched.ready | boolean ready()",
+            "Cases.arm -> Cases.java:Matched.send | void send(String s)",
+            "Cases.arm -> Cases.java:Stored.send | void send(int n)",
+            "Cases.group -> Cases.java:Matched.send | void send(int n)",
+            "Cases.group -> Cases.java:Stored.send | void send(String s)",
+            "Cases.sibling -> Cases.java:Matched.send | void send(String s)",
+            "Cases.sibling -> Cases.java:Stored.send | void send(int n)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_match_record_components_and_pattern_arguments() {
+    check(
+        &[(
+            "Bundle.java",
+            r#"
+class Fallback { void run(int n) {} void run(String s) {} }
+class Step { void run(int n) {} void run(String s) {} }
+record Bundle(Step value) {}
+class Work {
+    Fallback step;
+    void take(Fallback other) {}
+    void take(Step other) {}
+    void unpack(Object input) {
+        if (input instanceof Bundle(Step step)) {
+            step.run(1);
+            take(step);
+        }
+        take(step);
+    }
+    void select(Object input) {
+        switch (input) {
+            case Bundle(Step step) -> step.run("hit");
+            default -> step.run(2);
+        }
+    }
+    void loop(Object input) {
+        for (; input instanceof Step step; step.run(3)) step.run("loop");
+        step.run(4);
+    }
+}"#,
+        )],
+        &[
+            "Work.unpack -> Bundle.java:Step.run | void run(int n)",
+            "Work.unpack -> Bundle.java:Work.take | void take(Step other)",
+            "Work.unpack -> Bundle.java:Work.take | void take(Fallback other)",
+            "Work.select -> Bundle.java:Step.run | void run(String s)",
+            "Work.select -> Bundle.java:Fallback.run | void run(int n)",
+            "Work.loop -> Bundle.java:Step.run | void run(int n)",
+            "Work.loop -> Bundle.java:Step.run | void run(String s)",
+            "Work.loop -> Bundle.java:Fallback.run | void run(int n)",
+        ],
+    );
+}
+
+#[test]
 fn java_receivers_respect_scope_and_declaring_package() {
     check(
         &[
