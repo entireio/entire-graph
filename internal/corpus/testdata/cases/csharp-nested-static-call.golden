@@ -1,0 +1,125 @@
+stats files=5 parsed=5 symbols=34 relations=83 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Bar.cs" C#
+file "Caller.cs" C#
+file "Foo.cs" C#
+file "Ns/Outer.cs" C#
+file "Static.cs" C#
+symbol C#:Bar.cs:class:Bar 1-7 "public class Bar"
+symbol C#:Bar.cs:class:Inner 3-6 "public class Inner" in C#:Bar.cs:class:Bar
+symbol C#:Bar.cs:method:Inner.Ping 5-5 "public static void Ping()" qualified "Inner.Ping" in C#:Bar.cs:class:Inner
+symbol C#:Caller.cs:class:Caller 5-19 "public class Caller"
+symbol C#:Caller.cs:method:Caller.FooTop 7-7 "public void FooTop()" qualified "Caller.FooTop" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.FooInner 8-8 "public void FooInner()" qualified "Caller.FooInner" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.BarInner 9-9 "public void BarInner()" qualified "Caller.BarInner" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.OuterTop 10-10 "public void OuterTop()" qualified "Caller.OuterTop" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.OuterNested 11-11 "public void OuterNested()" qualified "Caller.OuterNested" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.FullNested 12-12 "public void FullNested()" qualified "Caller.FullNested" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.GlobalNested 13-13 "public void GlobalNested()" qualified "Caller.GlobalNested" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.OuterDeep 14-14 "public void OuterDeep()" qualified "Caller.OuterDeep" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.AliasTop 15-15 "public void AliasTop()" qualified "Caller.AliasTop" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.AliasNested 16-16 "public void AliasNested()" qualified "Caller.AliasNested" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.NestedAliasDeep 17-17 "public void NestedAliasDeep()" qualified "Caller.NestedAliasDeep" in C#:Caller.cs:class:Caller
+symbol C#:Caller.cs:method:Caller.ParameterHides 18-18 "public void ParameterHides(Holder Foo)" qualified "Caller.ParameterHides" in C#:Caller.cs:class:Caller
+symbol C#:Foo.cs:class:Foo 1-9 "public class Foo"
+symbol C#:Foo.cs:method:Foo.Top 3-3 "public static void Top()" qualified "Foo.Top" in C#:Foo.cs:class:Foo
+symbol C#:Foo.cs:class:Inner 5-8 "public class Inner" in C#:Foo.cs:class:Foo
+symbol C#:Foo.cs:method:Inner.Ping 7-7 "public static void Ping()" qualified "Inner.Ping" in C#:Foo.cs:class:Inner
+symbol C#:Ns/Outer.cs:class:Outer 3-18 "public class Outer"
+symbol C#:Ns/Outer.cs:method:Outer.Top 5-5 "public static void Top()" qualified "Outer.Top" in C#:Ns/Outer.cs:class:Outer
+symbol C#:Ns/Outer.cs:class:Nested 7-15 "public class Nested" in C#:Ns/Outer.cs:class:Outer
+symbol C#:Ns/Outer.cs:method:Nested.Ping 9-9 "public static void Ping()" qualified "Nested.Ping" in C#:Ns/Outer.cs:class:Nested
+symbol C#:Ns/Outer.cs:class:Deep 11-14 "public class Deep" in C#:Ns/Outer.cs:class:Nested
+symbol C#:Ns/Outer.cs:method:Deep.Ping 13-13 "public static void Ping()" qualified "Deep.Ping" in C#:Ns/Outer.cs:class:Deep
+symbol C#:Ns/Outer.cs:method:Outer.FromOuter 17-17 "public void FromOuter()" qualified "Outer.FromOuter" in C#:Ns/Outer.cs:class:Outer
+symbol C#:Ns/Outer.cs:class:Holder 20-23 "public class Holder"
+symbol C#:Ns/Outer.cs:field:Holder.Inner 22-22 "Inner Item" qualified "Holder.Inner" in C#:Ns/Outer.cs:class:Holder
+symbol C#:Ns/Outer.cs:class:Item 25-28 "public class Item"
+symbol C#:Ns/Outer.cs:method:Item.Ping 27-27 "public void Ping()" qualified "Item.Ping" in C#:Ns/Outer.cs:class:Item
+symbol C#:Static.cs:class:Static 3-7 "public class Static"
+symbol C#:Static.cs:method:Static.StaticNested 5-5 "public void StaticNested()" qualified "Static.StaticNested" in C#:Static.cs:class:Static
+symbol C#:Static.cs:method:Static.StaticDeep 6-6 "public void StaticDeep()" qualified "Static.StaticDeep" in C#:Static.cs:class:Static
+CALLS C#:Caller.cs:method:Caller.AliasNested -> C#:Ns/Outer.cs:method:Nested.Ping type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.AliasTop -> C#:Ns/Outer.cs:method:Outer.Top type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.BarInner -> C#:Bar.cs:method:Inner.Ping type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.FooInner -> C#:Foo.cs:method:Inner.Ping type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.FooTop -> C#:Foo.cs:method:Foo.Top type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.FullNested -> C#:Ns/Outer.cs:method:Nested.Ping type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.GlobalNested -> C#:Ns/Outer.cs:method:Nested.Ping type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.NestedAliasDeep -> C#:Ns/Outer.cs:method:Deep.Ping type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.OuterDeep -> C#:Ns/Outer.cs:method:Deep.Ping type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.OuterNested -> C#:Ns/Outer.cs:method:Nested.Ping type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.OuterTop -> C#:Ns/Outer.cs:method:Outer.Top type_inferred 0.82 module/symbol
+CALLS C#:Caller.cs:method:Caller.ParameterHides -> C#:Ns/Outer.cs:method:Item.Ping type_inferred 0.75 module/symbol
+CALLS C#:Ns/Outer.cs:method:Outer.FromOuter -> C#:Ns/Outer.cs:method:Deep.Ping type_inferred 0.82 file/symbol
+CALLS C#:Static.cs:method:Static.StaticDeep -> C#:Ns/Outer.cs:method:Deep.Ping type_inferred 0.82 module/symbol
+CALLS C#:Static.cs:method:Static.StaticNested -> C#:Ns/Outer.cs:method:Nested.Ping type_inferred 0.82 module/symbol
+CONTAINS C#:Bar.cs:class:Bar -> C#:Bar.cs:class:Inner exact 1 file/symbol
+CONTAINS C#:Bar.cs:class:Inner -> C#:Bar.cs:method:Inner.Ping exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.AliasNested exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.AliasTop exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.BarInner exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.FooInner exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.FooTop exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.FullNested exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.GlobalNested exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.NestedAliasDeep exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.OuterDeep exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.OuterNested exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.OuterTop exact 1 file/symbol
+CONTAINS C#:Caller.cs:class:Caller -> C#:Caller.cs:method:Caller.ParameterHides exact 1 file/symbol
+CONTAINS C#:Foo.cs:class:Foo -> C#:Foo.cs:class:Inner exact 1 file/symbol
+CONTAINS C#:Foo.cs:class:Foo -> C#:Foo.cs:method:Foo.Top exact 1 file/symbol
+CONTAINS C#:Foo.cs:class:Inner -> C#:Foo.cs:method:Inner.Ping exact 1 file/symbol
+CONTAINS C#:Ns/Outer.cs:class:Deep -> C#:Ns/Outer.cs:method:Deep.Ping exact 1 file/symbol
+CONTAINS C#:Ns/Outer.cs:class:Holder -> C#:Ns/Outer.cs:field:Holder.Inner exact 1 file/symbol
+CONTAINS C#:Ns/Outer.cs:class:Item -> C#:Ns/Outer.cs:method:Item.Ping exact 1 file/symbol
+CONTAINS C#:Ns/Outer.cs:class:Nested -> C#:Ns/Outer.cs:class:Deep exact 1 file/symbol
+CONTAINS C#:Ns/Outer.cs:class:Nested -> C#:Ns/Outer.cs:method:Nested.Ping exact 1 file/symbol
+CONTAINS C#:Ns/Outer.cs:class:Outer -> C#:Ns/Outer.cs:class:Nested exact 1 file/symbol
+CONTAINS C#:Ns/Outer.cs:class:Outer -> C#:Ns/Outer.cs:method:Outer.FromOuter exact 1 file/symbol
+CONTAINS C#:Ns/Outer.cs:class:Outer -> C#:Ns/Outer.cs:method:Outer.Top exact 1 file/symbol
+CONTAINS C#:Static.cs:class:Static -> C#:Static.cs:method:Static.StaticDeep exact 1 file/symbol
+CONTAINS C#:Static.cs:class:Static -> C#:Static.cs:method:Static.StaticNested exact 1 file/symbol
+DEFINES file:Bar.cs -> C#:Bar.cs:class:Bar exact 1 file/symbol
+DEFINES file:Bar.cs -> C#:Bar.cs:class:Inner exact 1 file/symbol
+DEFINES file:Bar.cs -> C#:Bar.cs:method:Inner.Ping exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:class:Caller exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.AliasNested exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.AliasTop exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.BarInner exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.FooInner exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.FooTop exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.FullNested exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.GlobalNested exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.NestedAliasDeep exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.OuterDeep exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.OuterNested exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.OuterTop exact 1 file/symbol
+DEFINES file:Caller.cs -> C#:Caller.cs:method:Caller.ParameterHides exact 1 file/symbol
+DEFINES file:Foo.cs -> C#:Foo.cs:class:Foo exact 1 file/symbol
+DEFINES file:Foo.cs -> C#:Foo.cs:class:Inner exact 1 file/symbol
+DEFINES file:Foo.cs -> C#:Foo.cs:method:Foo.Top exact 1 file/symbol
+DEFINES file:Foo.cs -> C#:Foo.cs:method:Inner.Ping exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:class:Deep exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:class:Holder exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:class:Item exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:class:Nested exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:class:Outer exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:field:Holder.Inner exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:method:Deep.Ping exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:method:Item.Ping exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:method:Nested.Ping exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:method:Outer.FromOuter exact 1 file/symbol
+DEFINES file:Ns/Outer.cs -> C#:Ns/Outer.cs:method:Outer.Top exact 1 file/symbol
+DEFINES file:Static.cs -> C#:Static.cs:class:Static exact 1 file/symbol
+DEFINES file:Static.cs -> C#:Static.cs:method:Static.StaticDeep exact 1 file/symbol
+DEFINES file:Static.cs -> C#:Static.cs:method:Static.StaticNested exact 1 file/symbol
+IMPORTS file:Caller.cs -> file:Ns/Outer.cs import_resolved 0.86 module/file
+IMPORTS file:Static.cs -> file:Ns/Outer.cs import_resolved 0.86 module/file
+PARAM_TYPE C#:Caller.cs:method:Caller.ParameterHides -> C#:Ns/Outer.cs:class:Holder import_resolved 0.85 module/symbol
+READS_FIELD C#:Caller.cs:method:Caller.ParameterHides -> C#:Ns/Outer.cs:field:Holder.Inner type_inferred 0.83 module/symbol
+USES_TYPE C#:Caller.cs:method:Caller.ParameterHides -> C#:Foo.cs:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE C#:Caller.cs:method:Caller.ParameterHides -> C#:Ns/Outer.cs:class:Holder import_resolved 0.85 module/symbol
+USES_TYPE C#:Ns/Outer.cs:class:Holder -> C#:Ns/Outer.cs:class:Item import_resolved 0.85 module/symbol
+records sha256 019374e96af647766d038a5f2be9c52de91aea7a070b19d5eb9d2dc1520eb97c

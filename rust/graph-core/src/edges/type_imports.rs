@@ -1095,7 +1095,10 @@ impl<'a> Index<'a> {
             let csharp = lang == "C#";
             if !scope.opened.is_empty()
                 || !scope.namespace.is_empty()
-                || csharp && (spelling.contains('.') || candidates.clone().nth(1).is_some())
+                || csharp
+                    && (spelling.contains('.')
+                        || candidates.clone().nth(1).is_some()
+                        || self.csharp_static_types(&file.path, at).next().is_some())
             {
                 let mut active = scopes
                     .iter()
@@ -1113,9 +1116,13 @@ impl<'a> Index<'a> {
                     // its declarations. A.B includes an implicit A scope,
                     // which has no directives unless lexically present.
                     if let Some(level) = active.next_if(|s| s.namespace == namespace) {
-                        let imported = candidates
-                            .clone()
-                            .filter(|s| in_ns(s).is_some_and(|n| level.opened.contains(n)));
+                        // `using static T;` also brings T's nested types.
+                        let imported = candidates.clone().filter(|s| {
+                            in_ns(s).is_some_and(|n| {
+                                level.opened.contains(n)
+                                    || level.csharp_static.iter().any(|(t, _)| t == n)
+                            })
+                        });
                         if let Some(first) = imported.clone().next() {
                             if imported.clone().any(|s| in_ns(s) != in_ns(first)) {
                                 return Blocked;

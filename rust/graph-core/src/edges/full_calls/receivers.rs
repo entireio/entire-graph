@@ -1,4 +1,5 @@
 use super::*;
+mod csharp;
 mod declared;
 mod positions;
 pub(super) use declared::Declarations;
@@ -697,6 +698,8 @@ impl<'a> Calls<'a> {
                 .get(&(offset + open))
                 .map(String::as_str)
         };
+        // The C# file's lexical scopes, parsed at its first dotted receiver.
+        let csharp_scopes = std::cell::OnceCell::new();
         let mut calls = Vec::new();
         let mut object_calls = Vec::new();
         // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
@@ -800,14 +803,22 @@ impl<'a> Calls<'a> {
                     }
                 }
             }
-            if from.language == "C#"
-                && stripped[..raw.start()]
-                    .trim_end()
-                    .ends_with(['.', '?', ')', ']'])
-            {
-                continue;
+            let mut receiver = self.qualified_receiver(&stripped, raw);
+            if from.language == "C#" {
+                let before = stripped[..raw.start()].trim_end();
+                // After a dot only a type path, as in `Outer.Inner.Ping()`,
+                // is a receiver this pass can type.
+                if before.ends_with('.') {
+                    let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
+                    let at = offset + raw.start();
+                    match self.csharp_type_receiver(idx, from, scopes.as_deref(), at) {
+                        Some(path) => receiver = path,
+                        None => continue,
+                    }
+                } else if before.ends_with(['?', ')', ']']) {
+                    continue;
+                }
             }
-            let receiver = self.qualified_receiver(&stripped, raw);
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
             if python && self.python_object_name(idx, receiver) {

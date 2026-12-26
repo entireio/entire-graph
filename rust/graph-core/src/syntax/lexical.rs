@@ -7,6 +7,7 @@
 //! inline modules, so the import passes can ask whether a nearer scope
 //! declares a name before they bind it through an import.
 use super::{receiver_tree, ts_tree_root_node, Diagnostic, File, Node};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// A type (C#) or an inline module (Rust) that encloses code.
@@ -35,6 +36,8 @@ pub(crate) struct Scopes {
     top_modules: Vec<String>,
     /// Java: each method declaration's span and its modifiers.
     methods: Vec<(Range<usize>, JavaModifiers)>,
+    /// C#: the receiver chain of a dotted call, by its last segment's start.
+    receiver_chains: HashMap<usize, String>,
 }
 
 /// Whether a Java method is declared `static` and whether `private`.
@@ -80,6 +83,12 @@ impl Scopes {
             .map(|(_, modifiers)| *modifiers)
     }
 
+    /// The C# name chain, as in `Outer.Inner`, whose last segment starts
+    /// at `at` and receives a call (see `csharp_paths`).
+    pub(crate) fn receiver_chain(&self, at: usize) -> Option<&str> {
+        self.receiver_chains.get(&at).map(String::as_str)
+    }
+
     /// Whether a Rust file declares module `name` at its top level.
     pub(crate) fn top_module(&self, name: &str) -> bool {
         self.top_modules.iter().any(|m| m == name)
@@ -122,6 +131,8 @@ pub(crate) fn scopes(
         // items carry their own spans; only C# uses the enclosing block.
         let inner = if csharp {
             csharp_node(n, &block, &mut out, &text);
+            out.receiver_chains
+                .extend(super::csharp_paths::receiver_chain(n, source));
             let opens_scope = matches!(
                 n.ty(),
                 b"block"

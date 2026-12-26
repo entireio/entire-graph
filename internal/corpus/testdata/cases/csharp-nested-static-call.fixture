@@ -1,0 +1,82 @@
+fixture-archive v1
+file "Bar.cs" 93
+public class Bar
+{
+    public class Inner
+    {
+        public static void Ping() {}
+    }
+}
+
+file "Caller.cs" 772
+using App.Core;
+using Alias = App.Core.Outer;
+using NestedAlias = App.Core.Outer.Nested;
+
+public class Caller
+{
+    public void FooTop() { Foo.Top(); }
+    public void FooInner() { Foo.Inner.Ping(); }
+    public void BarInner() { Bar.Inner.Ping(); }
+    public void OuterTop() { Outer.Top(); }
+    public void OuterNested() { Outer.Nested.Ping(); }
+    public void FullNested() { App.Core.Outer.Nested.Ping(); }
+    public void GlobalNested() { global::App.Core.Outer.Nested.Ping(); }
+    public void OuterDeep() { Outer.Nested.Deep.Ping(); }
+    public void AliasTop() { Alias.Top(); }
+    public void AliasNested() { Alias.Nested.Ping(); }
+    public void NestedAliasDeep() { NestedAlias.Deep.Ping(); }
+    public void ParameterHides(Holder Foo) { Foo.Inner.Ping(); }
+}
+
+file "Foo.cs" 126
+public class Foo
+{
+    public static void Top() {}
+
+    public class Inner
+    {
+        public static void Ping() {}
+    }
+}
+
+file "Ns/Outer.cs" 474
+namespace App.Core
+{
+    public class Outer
+    {
+        public static void Top() {}
+
+        public class Nested
+        {
+            public static void Ping() {}
+
+            public class Deep
+            {
+                public static void Ping() {}
+            }
+        }
+
+        public void FromOuter() { Nested.Deep.Ping(); }
+    }
+
+    public class Holder
+    {
+        public Item Inner;
+    }
+
+    public class Item
+    {
+        public void Ping() {}
+    }
+}
+
+file "Static.cs" 157
+using static App.Core.Outer;
+
+public class Static
+{
+    public void StaticNested() { Nested.Ping(); }
+    public void StaticDeep() { Nested.Deep.Ping(); }
+}
+
