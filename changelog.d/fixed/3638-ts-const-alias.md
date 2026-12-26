@@ -10,3 +10,6 @@ alias, and an interface's
 `extends` or an `implements` clause keeps naming the type. An `extends`
 clause that names a class through a default import or a renaming re-export
 now leads to that class instead of an external type.
+The JavaScript and TypeScript identity revisions are raised, so cached
+graphs of those languages, and of Vue, Svelte and Astro files, are rebuilt
+with the new edges.
