@@ -89,7 +89,10 @@ impl Calls<'_> {
                 }
                 for (binding, (member, module)) in scopes.targets(from, name).iter().enumerate() {
                     let targets = self.python_target(from, name, member, module, false);
-                    if let Some(from) = from.filter(|_| targets.is_empty()) {
+                    if let Some(from) = from.filter(|_| {
+                        targets.is_empty()
+                            && self.modules.resolve(&self.source.path, module).is_none()
+                    }) {
                         external(from, module, member, member, &mut |edge| {
                             if let Some(output) = self.sites {
                                 output.record_offsets(
@@ -362,7 +365,7 @@ impl Calls<'_> {
             }
             if !local {
                 for (module, ext) in modules {
-                    if ext {
+                    if ext && self.modules.resolve(&self.source.path, &module).is_none() {
                         external(from, &module, name, name, &mut |edge| {
                             if let (Some(output), Some(sites)) = (self.sites, &sites) {
                                 if let Some(tokens) = sites.get(&module) {

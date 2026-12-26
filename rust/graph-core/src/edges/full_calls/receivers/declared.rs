@@ -465,9 +465,14 @@ impl<'a> Calls<'a> {
         if member.is_empty() || self.python_singleton(idx, member, module).is_some() {
             return None;
         }
+        let origin = self.modules.python_origin(&from.file_path, module, member);
+        let member = origin.map_or(member, |(_, original)| original);
         let matches = python_module(&from.file_path, module);
         let mut classes = self.named(member).filter(|s| {
-            s.kind == "class" && !s.local && s.container_id.is_empty() && matches(&s.file_path)
+            s.kind == "class"
+                && !s.local
+                && s.container_id.is_empty()
+                && origin.map_or_else(|| matches(&s.file_path), |(path, _)| path == s.file_path)
         });
         let (Some(class), None) = (classes.next(), classes.next()) else {
             return None;

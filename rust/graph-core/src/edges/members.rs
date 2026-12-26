@@ -110,6 +110,13 @@ fn constants(inv: &Inventory) -> (ByName<'_>, Vec<Diagnostic>) {
     let mut result = ByName::new();
     let mut failures = Vec::new();
     for f in &inv.files {
+        if f.language == "Python" {
+            // The Python declaration walk emits only module constants as variables.
+            for s in f.symbols.iter().filter(|s| s.kind == "variable") {
+                result.entry(s.name.as_str()).or_default().push(s);
+            }
+            continue;
+        }
         let candidates: Vec<_> = f.symbols.iter().filter(|s| candidate(f, s)).collect();
         if candidates.is_empty() {
             continue;
@@ -1252,14 +1259,20 @@ impl<'p, 'a> Pass<'p, 'a> {
         let lang = self.f.language.clone();
         if !matches!(
             lang.as_str(),
-            "Go" | "JavaScript" | "TypeScript" | "Vue" | "Java" | "C#" | "PHP"
+            "Go" | "JavaScript" | "TypeScript" | "Vue" | "Java" | "C#" | "PHP" | "Python"
         ) || self.constants.is_empty()
         {
             return;
         }
         // Local names that import a constant under another name.
         let constants = self.constants;
-        let aliases: HashSet<String> = if js(&lang) {
+        let aliases: HashSet<String> = if lang == "Python" {
+            self.bindings()
+                .iter()
+                .filter(|(_, b)| !b.module)
+                .map(|(name, _)| name.clone())
+                .collect()
+        } else if js(&lang) {
             self.bindings()
                 .iter()
                 .filter(|(local, b)| {
@@ -1278,7 +1291,9 @@ impl<'p, 'a> Pass<'p, 'a> {
         for m in re!(r"\$?[A-Za-z_]\w*").find_iter(&masked) {
             let name = m.as_str();
             if name.starts_with('$')
-                || !self.constants.contains_key(name) && !aliases.contains(name)
+                || !self.constants.contains_key(name)
+                    && !aliases.contains(name)
+                    && !(lang == "Python" && masked[..m.start()].trim_end().ends_with('.'))
             {
                 continue;
             }
@@ -1520,6 +1535,40 @@ impl<'p, 'a> Pass<'p, 'a> {
         ))
     }
 
+    fn python_constant(
+        &mut self,
+        local: &str,
+        attribute: Option<&str>,
+    ) -> Option<(&'a Symbol, &'static str)> {
+        let modules = self.modules;
+        let file = self.f;
+        let constants = self.constants;
+        let binding = self.bindings().get(local)?;
+        let [module] = binding.raw.as_slice() else {
+            return None;
+        };
+        if binding.module != attribute.is_some() {
+            return None;
+        }
+        let name = attribute.unwrap_or_else(|| {
+            binding
+                .python_aliases
+                .first()
+                .map_or(local, |(_, member)| member)
+        });
+        let (path, original) = modules
+            .python_origin(&file.path, module, name)
+            .or_else(|| Some((modules.path(modules.resolve(&file.path, module)?.0), name)))?;
+        unique(
+            constants
+                .get(original)?
+                .iter()
+                .copied()
+                .filter(|s| s.file_path == path),
+        )
+        .map(|s| (s, "import_resolved"))
+    }
+
     // A bare JavaScript or TypeScript name reads a constant of its own module
     // or one it imports, directly or through re-exports.
     fn module_constant(&mut self, name: &str) -> Option<(&'a Symbol, &'static str)> {
@@ -1530,6 +1579,9 @@ impl<'p, 'a> Pass<'p, 'a> {
             .and_then(|c| c.iter().copied().find(|c| c.file_path == path))
         {
             return Some((local, "exact"));
+        }
+        if self.f.language == "Python" {
+            return self.python_constant(name, None);
         }
         let constants = self.constants;
         let binding = self.bindings().get(name)?;
@@ -1550,6 +1602,9 @@ impl<'p, 'a> Pass<'p, 'a> {
     // `alias.NAME`: a Go package or a JavaScript namespace import.
     fn imported_constant(&mut self, alias: &str, name: &str) -> Option<(&'a Symbol, &'static str)> {
         let path = self.f.path.clone();
+        if self.f.language == "Python" {
+            return self.python_constant(alias, Some(name));
+        }
         let go = self.f.language == "Go";
         let candidates = self.constants.get(name)?.clone();
         let binding = self.bindings().get(alias)?;

@@ -405,7 +405,7 @@ func TestAnalyzeGitRangeSurfacesModuleScopeChange(t *testing.T) {
     return bool(token)
 
 
-TOKEN_TTL = 30
+token_ttl = 30
 `)
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "module-scope edit")

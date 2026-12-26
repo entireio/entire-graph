@@ -1980,6 +1980,168 @@ func Ctl() int { return Helper() }
     }
 
     #[test]
+    fn python_module_reexports() {
+        let base = "def f(): pass\n";
+        for (mid, leaf) in [
+            (
+                "from pkg.base import f",
+                "from pkg.mid import f\ndef uses(): f()",
+            ),
+            (
+                "from .base import f",
+                "from .mid import f as g\ndef uses(): g()",
+            ),
+            (
+                "from pkg.base import f as g",
+                "from pkg.mid import g as h\ndef uses(): h()",
+            ),
+            (
+                "from pkg.base import *",
+                "from pkg.mid import f\ndef uses(): f()",
+            ),
+            (
+                "from pkg.base import f",
+                "import pkg.mid as m\ndef uses(): m.f()",
+            ),
+        ] {
+            for full in [false, true] {
+                let rows = snapshot(
+                    &[
+                        ("pkg/base.py", base),
+                        ("pkg/mid.py", mid),
+                        ("pkg/leaf.py", leaf),
+                    ],
+                    full,
+                );
+                assert!(
+                    rows.iter().any(|r| r.from_id.ends_with(":uses")
+                        && r.to_id.ends_with("pkg/base.py:function:f")
+                        && r.kind == "CALLS"
+                        && r.resolution == "import_resolved"),
+                    "{mid} {leaf} full={full} {rows:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn python_module_reexports_class_and_constant() {
+        let leaf = r#"from pkg.mid import C, VALUE
+from .mid import Public as Widget, LIMIT as limit
+import pkg.mid as m
+
+def uses():
+    obj = C()
+    obj.run()
+    return VALUE
+
+def renamed():
+    obj = Widget()
+    obj.run()
+    return limit
+
+def qualified():
+    obj = m.Public()
+    obj.run()
+    return m.LIMIT
+
+def shadow(limit):
+    return limit
+"#;
+        let inv = inventory(
+            &[
+                (
+                    "pkg/base.py",
+                    "class C:\n    def run(self): pass\nVALUE = 42",
+                ),
+                (
+                    "pkg/mid.py",
+                    "from .base import C, VALUE, C as Public, VALUE as LIMIT",
+                ),
+                ("pkg/leaf.py", leaf),
+            ],
+            true,
+        );
+        let mut rows = Vec::new();
+        resolve(&inv, &mut |r| rows.push(r));
+        signature::resolve(&inv, &mut |r| rows.push(r));
+        for from in [":uses", ":renamed", ":qualified"] {
+            for (kind, target) in [
+                ("CONSTRUCTS", "pkg/base.py:class:C"),
+                ("CALLS", "pkg/base.py:method:C.run"),
+                ("READS_FIELD", "pkg/base.py:variable:VALUE"),
+            ] {
+                assert!(
+                    has_edge(&rows, kind, from, target),
+                    "{from} {kind} {rows:?}"
+                );
+            }
+        }
+        assert!(!has_edge(
+            &rows,
+            "READS_FIELD",
+            ":shadow",
+            "pkg/base.py:variable:VALUE"
+        ));
+    }
+
+    #[test]
+    fn python_module_reexports_stop_at_cycles_and_missing_names() {
+        for mid in [
+            "from pkg.loop import f",
+            "from pkg.base import other",
+            "from pkg.base import *",
+        ] {
+            let rows = snapshot(
+                &[
+                    (
+                        "pkg/base.py",
+                        "__all__ = ['other']\ndef f(): pass\ndef other(): pass",
+                    ),
+                    ("pkg/mid.py", mid),
+                    ("pkg/loop.py", "from pkg.mid import f"),
+                    (
+                        "pkg/leaf.py",
+                        "from pkg.mid import f\nimport pkg.mid as m\ndef uses(): f(); m.f()",
+                    ),
+                ],
+                true,
+            );
+            assert!(
+                !rows
+                    .iter()
+                    .any(|r| r.from_id.ends_with(":uses") && r.kind == "CALLS"),
+                "{mid} {rows:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn python_module_reexports_have_no_hop_limit() {
+        let mut files = vec![("pkg/base.py".to_string(), "def f(): pass".to_string())];
+        let mut prev = "base".to_string();
+        for i in 0..12 {
+            let name = format!("mid{i}");
+            files.push((format!("pkg/{name}.py"), format!("from .{prev} import f")));
+            prev = name;
+        }
+        files.push((
+            "pkg/leaf.py".into(),
+            format!("from .{prev} import f\ndef uses(): f()"),
+        ));
+        let files: Vec<_> = files
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        assert!(has_edge(
+            &snapshot(&files, true),
+            "CALLS",
+            ":uses",
+            "pkg/base.py:function:f"
+        ));
+    }
+
+    #[test]
     fn a_star_imported_module_is_parsed_once_per_snapshot() {
         let mut owned = vec![(
             "shared.py".to_owned(),

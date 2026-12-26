@@ -20,3 +20,11 @@ cases/dart-local-function-scope fast,full relation CALLS Dart:lib/members/box.da
 cases/dart-local-function-scope fast,full relation CALLS Dart:lib/nested/nested.dart:function:other -> Dart:lib/nested/nested.dart:function:helper # helper is local to outer and invisible in other
 cases/dart-local-function-scope fast,full relation CALLS Dart:lib/parts/piece.dart:function:stranger -> Dart:lib/parts/library.dart:function:tool # tool is local to owner; a part file shares top-level names only, not another function's locals
 cases/dart-local-function-scope full relation DATA_FLOWS Dart:lib/accessors/accessors.dart:method:Gauge.read -> Dart:lib/accessors/accessors.dart:method:Gauge.peek # peek's read() cannot be the level getter's local read, so no value flows from it into peek
+corpus/case-0796 full relation CALLS Python:frm.py:function:go2 -> external:symbol:pkg.helper # pkg rebinds helper to a module, so neither spelling calls an external function.
+corpus/case-0796 full relation CALLS Python:main.py:function:go -> external:symbol:pkg.helper # pkg rebinds helper to a module, so neither spelling calls an external function.
+corpus/case-1015 full relation CALLS Python:app.py:function:go -> external:symbol:pkg.run # The import inside lazy does not export run from the local package.
+corpus/case-1359 full relation CALLS Python:after/app.py:function:start -> external:symbol:pkg.run # The local package has no unambiguous callable export for run.
+corpus/case-1359 full relation CALLS Python:before/app.py:function:start -> external:symbol:pkg.run # The local package has no unambiguous callable export for run.
+corpus/case-1365 full relation CALLS Python:hard/reexport_leaf.py:function:uses_reexported -> external:symbol:hard.reexport_mid.original_function # The re-export resolves to hard/reexport_base.py instead of an external symbol.
+corpus/case-1374 full relation CALLS Python:app.py:function:start -> external:symbol:pkg.run # The local package initializer does not export core.run.
+corpus/case-1626 full relation CALLS Python:app/main.py:function:absent -> external:symbol:app.services.billing.nothing_here # The local billing module has no nothing_here attribute.

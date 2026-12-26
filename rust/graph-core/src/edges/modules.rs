@@ -27,7 +27,11 @@ pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
         })
 }
 
-type PythonExports = HashMap<String, Option<(usize, String)>>;
+struct PythonExports {
+    names: HashMap<String, Option<(usize, String)>>,
+    stars: Vec<usize>,
+    all: Option<Vec<String>>,
+}
 
 pub struct Modules<'a> {
     pub(super) type_imports: type_imports::Index<'a>,
@@ -38,7 +42,7 @@ pub struct Modules<'a> {
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
-    // None is a package attribute defined here, Some forwards to another module.
+    // None is a module attribute defined here, Some forwards to another module.
     python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
@@ -265,7 +269,7 @@ impl<'a> Modules<'a> {
         };
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
-            if f.language == "Python" && stem(&f.path).ends_with("/__init__") {
+            if f.language == "Python" && !f.skip {
                 this.python_exports.insert(i, Default::default());
             }
             if matches!(f.language.as_str(), "Perl" | "Elixir") {
@@ -685,7 +689,7 @@ impl<'a> Modules<'a> {
             .any(|name| self.local.file(&clean(dir, name)).is_some())
     }
 
-    fn scan_python_initializer(
+    fn scan_python_module(
         &self,
         i: usize,
         sites: bool,
@@ -693,7 +697,7 @@ impl<'a> Modules<'a> {
         let file = &self.inv.files[i];
         let mut exports = HashMap::new();
         let content = String::from_utf8_lossy(&file.content);
-        let scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
+        let mut scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
             &content,
             &file.symbols,
             sites,
@@ -709,19 +713,36 @@ impl<'a> Modules<'a> {
                 exports.insert(public.to_owned(), forwarded);
             },
         );
-        (exports, scopes)
+        let stars = scopes
+            .stars
+            .drain(..)
+            .filter_map(|spec| self.resolve(&file.path, &spec).map(|r| r.0))
+            .collect();
+        (
+            PythonExports {
+                names: exports,
+                stars,
+                all: scopes.all.take(),
+            },
+            scopes,
+        )
     }
 
     // Call resolution consumes each scope when it reaches the file. Other
-    // indexes (notably signatures) only need exports for queried packages.
+    // indexes (notably signatures) only need exports for queried modules.
     pub(super) fn python_initializers(
         &self,
         sites: bool,
     ) -> HashMap<usize, crate::syntax::python_scopes::Scopes> {
         let mut initializers = HashMap::new();
         for (&i, slot) in &self.python_exports {
+            // Ordinary modules are queried lazily. Do not hold the call
+            // scopes of every Python file in memory at the same time.
+            if !stem(self.path(i)).ends_with("/__init__") {
+                continue;
+            }
             slot.get_or_init(|| {
-                let (exports, scopes) = self.scan_python_initializer(i, sites);
+                let (exports, scopes) = self.scan_python_module(i, sites);
                 initializers.insert(i, scopes);
                 exports
             });
@@ -733,13 +754,16 @@ impl<'a> Modules<'a> {
         Some(
             self.python_exports
                 .get(&i)?
-                .get_or_init(|| self.scan_python_initializer(i, false).0),
+                .get_or_init(|| self.scan_python_module(i, false).0),
         )
     }
 
     pub(super) fn python_attribute(&self, i: usize, name: &str) -> bool {
-        self.python_bindings(i)
-            .is_some_and(|exports| exports.contains_key(name))
+        // Only a package initializer can shadow an importable child module.
+        stem(self.path(i)).ends_with("/__init__")
+            && self
+                .python_bindings(i)
+                .is_some_and(|exports| exports.names.contains_key(name))
     }
 
     pub(super) fn python_origin(
@@ -748,20 +772,46 @@ impl<'a> Modules<'a> {
         module: &str,
         name: &str,
     ) -> Option<(&'a str, &str)> {
-        let (mut i, ..) = self.resolve(path, module)?;
-        let mut member = name;
-        for _ in 0..8 {
-            let (to, original) = self.python_bindings(i)?.get(member)?.as_ref()?;
-            if !self
-                .python_bindings(*to)
-                .is_some_and(|exports| exports.get(original).is_some_and(Option::is_some))
-            {
-                return Some((self.path(*to), original));
-            }
-            i = *to;
-            member = original;
+        let (start, ..) = self.resolve(path, module)?;
+        let first = self.python_bindings(start)?;
+        if first.stars.is_empty() && !matches!(first.names.get(name), Some(Some(_))) {
+            return None;
         }
-        None
+        // Track the spelling too: a rename can lead back to the same module
+        // under a different name. A diamond may reach one definition twice.
+        let mut work = vec![(start, name)];
+        let mut seen = HashSet::new();
+        let mut result = None;
+        while let Some((i, member)) = work.pop() {
+            if !seen.insert((i, member)) {
+                continue;
+            }
+            let exports = self.python_bindings(i)?;
+            match exports.names.get_key_value(member) {
+                Some((_, Some((to, original)))) => work.push((*to, original)),
+                Some((key, None)) => {
+                    if i == start && member == name {
+                        return None;
+                    }
+                    let target = (self.path(i), key.as_str());
+                    if result.replace(target).is_some_and(|prev| prev != target) {
+                        return None;
+                    }
+                }
+                None => {
+                    for &to in &exports.stars {
+                        let source = self.python_bindings(to)?;
+                        if source.all.as_ref().map_or_else(
+                            || !member.starts_with('_'),
+                            |all| all.iter().any(|s| s == member),
+                        ) {
+                            work.push((to, member));
+                        }
+                    }
+                }
+            }
+        }
+        result
     }
 
     pub(super) fn local_export(&self, i: usize, name: &str) -> Option<&str> {
