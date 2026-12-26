@@ -1,4 +1,4 @@
-stats files=16 parsed=16 symbols=52 relations=114 partial_failures=0 completeness=ok
+stats files=16 parsed=16 symbols=52 relations=115 partial_failures=0 completeness=ok
 languages C#=semantic C++=semantic C=semantic Dart=semantic Go Module=inventory-only Go=semantic Java=semantic YAML=semantic
 file "c/main.c" C
 file "c/util.c" C
@@ -79,6 +79,7 @@ CALLS Go:go/main.go:function:main -> Go:go/util/util.go:method:Store.Read type_i
 CALLS Java:java/com/ex/App.java:method:App.main -> Java:java/com/ex/Circle.java:method:Circle.area type_inferred 0.85 module/symbol
 CONSTRUCTS C#:cs/Program.cs:method:Program.Main -> C#:cs/Repo.cs:class:Repo import_resolved 0.86 module/symbol
 CONSTRUCTS Dart:dart/lib/main.dart:function:main -> Dart:dart/lib/widgets.dart:class:Button import_resolved 0.9 module/symbol
+CONSTRUCTS Go:go/util/util.go:function:NewStore -> Go:go/util/util.go:type:Store exact 0.92 file/symbol
 CONTAINS C#:cs/Program.cs:class:Program -> C#:cs/Program.cs:method:Program.Main exact 1 file/symbol
 CONTAINS C#:cs/Repo.cs:class:Repo -> C#:cs/Repo.cs:field:Repo.Size exact 1 file/symbol
 CONTAINS C#:cs/Repo.cs:class:Repo -> C#:cs/Repo.cs:method:Repo.Count exact 1 file/symbol
@@ -182,4 +183,4 @@ SIMILAR_TO C++:cpp/shape.hpp:method:Shape.Shape -> C++:cpp/shape.hpp:method:Shap
 USES_TYPE Go:go/util/util.go:function:NewStore -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
 USES_TYPE Go:go/util/util.go:method:Store.Read -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
 WRITES_FIELD Java:java/com/ex/Circle.java:method:Circle.Circle -> Java:java/com/ex/Circle.java:field:Circle.r type_inferred 0.9 file/symbol
-records sha256 3b54d1b60cd561f9fa90e3864455fa21a0f50b4dabea8d57fe8c455906539292
+records sha256 bed3dbf45ca4aa0dcbd2e3b31c6199e3ea83a128809bdb3f3bf2b8464f92c532

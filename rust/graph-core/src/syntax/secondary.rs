@@ -35,6 +35,23 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             continue;
         }
         let children = n.children();
+        // A simple module assignment with a PEP 8 constant name. Keep
+        // destructuring, class attributes and function locals out of scope.
+        if lang == Language::Python
+            && depth == 2
+            && n.ty() == b"assignment"
+            // A factory or TypeVar call is executable module code.
+            && n.field(b"right").is_some_and(|rhs| rhs.ty() != b"call")
+        {
+            if let Some(lhs) = n.field(b"left").filter(|n| n.ty() == b"identifier") {
+                let name = lhs.text(src);
+                if name.iter().any(u8::is_ascii_uppercase)
+                    && !name.iter().any(u8::is_ascii_lowercase)
+                {
+                    out.emit(n, Kind::Variable, None, name, 0);
+                }
+            }
+        }
         let kind = match n.ty() {
             b"function_definition" if !overload => Some(Kind::Function),
             b"function_item" | b"function_signature_item" => Some(Kind::Function),

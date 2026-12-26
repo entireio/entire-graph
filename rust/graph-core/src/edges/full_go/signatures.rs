@@ -284,14 +284,24 @@ impl<'a> Index<'a> {
             };
             walk.charge(owner.len() + 1 + name.len())?;
             let qualified = format!("{owner}.{name}");
-            if let Some(alias) = self.type_aliases.get(&qualified) {
-                // Resolve the alias in the declaring file's import scope.
-                // A cycle or conflicting declaration is unknown, not a match.
-                let (scope, ty) = alias.as_ref()?;
-                if !walk.aliases.insert(qualified.clone()) {
+            let mut aliases = self
+                .aliases
+                .get(name)
+                .into_iter()
+                .flatten()
+                .filter(|alias| {
+                    let dir = directory(&alias.file);
+                    self.packages.get(dir).map_or(dir, String::as_str) == owner
+                });
+            if let Some(alias) = aliases.next() {
+                // Resolve the parsed target in the declaring file's import scope.
+                if aliases.next().is_some() || !walk.aliases.insert(qualified.clone()) {
                     return None;
                 }
-                let expanded = self.type_key(scope, ty, depth + 1, walk)?;
+                let source = &self.files.get(alias.file.as_str())?.content;
+                let ty = std::str::from_utf8(source.get(alias.ty.clone())?).ok()?;
+                let expanded =
+                    self.type_key(&alias.file, &resolver::masked(ty), depth + 1, walk)?;
                 walk.aliases.remove(&qualified);
                 key.push_str(&expanded);
             } else {

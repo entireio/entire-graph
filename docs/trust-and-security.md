@@ -142,7 +142,10 @@ a loopback host, for its tests). The analysis it runs stays local.
   discard it.
 - `entire graph stats` reads Claude Code transcripts from
   `~/.claude/projects/<path-slug>/*.jsonl` or, when configured,
-  `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. Use `--sessions-dir` or
+  `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. It also checks local
+  rollout headers under `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`)
+  to find Codex sessions for the selected checkout. Transcript commands are
+  inspected as data and never executed. Use `--sessions-dir` or
   `--transcript` to override discovery. The command leaves transcripts
   unchanged. Pass `--no-cache` to disable local summary caching.
   `entire graph statusline` reads the current session's transcript and
@@ -265,7 +268,14 @@ these rules existed misses instead of re-emitting the paths it named.
   the same redirect and identity checks as snapshot cache writes; reads,
   atomic writes and cleanup operate through held directory handles. A refused
   cache leaves the status line rendering without persistence.
-- `setup` writes through three primary repository paths, disclosed in
+- The [named Codex installer](agents.md#codex) confines writes and removals
+  to `AGENTS.md`, `.entire/agent-guide.md` and the guide's directory. It
+  rejects linked targets. The ownership comment in the live block carries
+  no paths or user text. A checksum detects accidental edits to the comment.
+  Removing a guide also requires matching both the generated content and
+  the recorded digest after normalizing CRLF to LF. Directory removal is
+  non-recursive. `setup detect` checks `PATH` without executing any host.
+- Standard `setup` writes through three primary repository paths, disclosed in
   [agent activation](agents.md): `.entire/agent-guide.md` and managed blocks
   in `AGENTS.md` and `CLAUDE.md`. It also merges one Claude Code hook entry
   (skipped with `--no-claude-hook`) and, only when the user chooses it at the

@@ -49,10 +49,12 @@ pub(crate) mod references;
 pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
+pub(crate) mod rust_receivers;
 mod secondary;
 pub(crate) mod solidity;
 mod sql;
 pub(crate) use sql::tables as sql_tables;
+pub(crate) mod zig_paths;
 
 const LIMIT: u32 = 5000;
 const TIMEOUT_MICROS: u64 = 5_000_000;
@@ -436,7 +438,12 @@ fn metadata(row: &Row, names: &[u8], src: &[u8]) -> Entity {
         entity.fingerprint = hash(&normalize(&entity.signature));
     } else if row.flags & ELEMENT == 0 {
         let block = String::from_utf8_lossy(n.text(src));
-        entity.signature = n.signature(src);
+        // An assignment value can contain credentials. Only publish the name.
+        entity.signature = if n.ty() == b"assignment" && row.kind == Kind::Variable {
+            entity.name.clone()
+        } else {
+            n.signature(src)
+        };
         entity.body_hash = hash(&normalize(&block));
         entity.fingerprint = if row.flags & METHOD_FIELD != 0 {
             hash(&normalize(&entity.signature))

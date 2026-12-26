@@ -338,6 +338,21 @@ impl<'a> Calls<'a> {
         type_imports::Choice<'a>,
         impl Iterator<Item = &'a Symbol> + Clone + 's,
     ) {
+        self.receiver_types_in(source, from, name, false)
+    }
+    // Like `receiver_types`. A Zig type is chosen by scope only for a call
+    // `T.m()` whose path is a `Member` (`zig_scoped`); any other Zig
+    // receiver is left to the general rules.
+    fn receiver_types_in<'s>(
+        &'s self,
+        source: &File,
+        from: &Symbol,
+        name: &str,
+        zig_scoped: bool,
+    ) -> (
+        type_imports::Choice<'a>,
+        impl Iterator<Item = &'a Symbol> + Clone + 's,
+    ) {
         let candidates = self
             .named(hierarchy::last_segment(self.type_imports.lookup_name(
                 source,
@@ -345,6 +360,37 @@ impl<'a> Calls<'a> {
                 name,
             )))
             .filter(|s| is_type(s));
+        if source.language == "Zig" && !zig_scoped {
+            return (type_imports::Choice::Unconstrained, candidates);
+        }
+        if source.language == "Python" && source.path == self.source.path {
+            let (root, attribute) = name
+                .split_once('.')
+                .map_or((name, None), |(m, ty)| (m, Some(ty)));
+            if let Some((spec, member)) = self
+                .bindings
+                .get(root)
+                .and_then(|b| b.python_member(root, attribute))
+            {
+                // Leave direct imports to the existing receiver paths.
+                // A re-export may name a class absent from the candidates.
+                if let Some((path, original)) =
+                    self.modules.python_origin(&source.path, spec, member)
+                {
+                    let mut classes = self.named(original).filter(|s| {
+                        s.kind == "class"
+                            && s.file_path == path
+                            && !s.local
+                            && s.container_id.is_empty()
+                    });
+                    let choice = match (classes.next(), classes.next()) {
+                        (Some(class), None) => type_imports::Choice::Bound(class),
+                        _ => type_imports::Choice::Blocked,
+                    };
+                    return (choice, candidates);
+                }
+            }
+        }
         let choice = self.type_imports.choose(
             source,
             Some(from),
@@ -423,6 +469,17 @@ impl<'a> Calls<'a> {
         name: &str,
         method: Option<&str>,
     ) -> Option<&'a Symbol> {
+        self.nearest_in(idx, from, name, method, false)
+    }
+    // Like `nearest`, with `zig_scoped` as in `receiver_types_in`.
+    fn nearest_in(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        name: &str,
+        method: Option<&str>,
+        zig_scoped: bool,
+    ) -> Option<&'a Symbol> {
         // A field's spelling belongs to its declaration, which can be in a
         // different file from the call. Never apply the caller's imports
         // or proximity ranking to that type.
@@ -431,7 +488,7 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&from.file_path)?
         };
-        let (choice, candidates) = self.receiver_types(source, from, name);
+        let (choice, candidates) = self.receiver_types_in(source, from, name, zig_scoped);
         let owner = choice.or_else(|| {
             candidates.clone().min_by_key(|s| {
                 (
@@ -700,6 +757,9 @@ impl<'a> Calls<'a> {
                 .map(String::as_str)
         };
         let mut calls = Vec::new();
+        // The argument list of each Zig call `T.m()` whose path is a
+        // `Member`, the only receivers whose type Zig chooses by scope.
+        let mut zig_members = HashSet::new();
         let mut object_calls = Vec::new();
         let mut property_calls = Vec::new();
         // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
@@ -833,9 +893,25 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            // A Zig call through a namespace path is the direct pass's: it
+            // binds only to what the path names.
+            let zig = (from.language == "Zig")
+                .then(|| c.get(2).and_then(|m| self.zig_call(offset + m.start())))
+                .flatten();
+            if matches!(
+                zig,
+                Some(
+                    zig_paths::Named::To(_) | zig_paths::Named::Outside | zig_paths::Named::Absent
+                )
+            ) {
+                continue;
+            }
             let receiver = self.qualified_receiver(&stripped, raw);
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
+            if matches!(zig, Some(zig_paths::Named::Member)) {
+                zig_members.insert(open);
+            }
             if python && self.python_object_name(idx, receiver) {
                 // Never use the merged module fallback for a name that
                 // denotes an object in another scope. Module calls are
@@ -1045,7 +1121,9 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let (choice, mut types) = self.receiver_types(self.source, from, call.receiver);
+            let member = call.arg_open.is_some_and(|pos| zig_members.contains(&pos));
+            let (choice, mut types) =
+                self.receiver_types_in(self.source, from, call.receiver, member);
             if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;
@@ -1174,7 +1252,11 @@ impl<'a> Calls<'a> {
                         Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
                             .filter(|(_, source)| matches!(source, Source::Property)),
                         open => open
-                            .and_then(|pos| vars.shadow_at(name, pos))
+                            .and_then(|pos| {
+                                let own = from.language == "Rust"
+                                    && declared::pointer_method(call.method);
+                                vars.shadow_call(name, pos, own)
+                            })
                             .or_else(|| variable(name, call.arg_open)),
                     })
             {
@@ -1202,7 +1284,13 @@ impl<'a> Calls<'a> {
                     Source::Local => (0.85, "method call resolved via inferred receiver type"),
                 };
                 (&owner.id, score, why)
-            } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
+            } else if let Some(ty) = self.nearest_in(
+                idx,
+                from,
+                name,
+                Some(call.method),
+                call.arg_open.is_some_and(|pos| zig_members.contains(&pos)),
+            ) {
                 (
                     &ty.id,
                     0.82,
@@ -1447,7 +1535,7 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, &vars, emit);
+        self.chains(idx, from, &stripped, offset, &vars, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -1591,7 +1679,35 @@ impl<'a> Calls<'a> {
                 );
             } else if !found {
                 for module in &binding.raw {
-                    external(from, module, call.method, &call.detail(), &mut |edge| {
+                    let class;
+                    let (module, method) = if python
+                        && self.modules.resolve(&from.file_path, module).is_some()
+                    {
+                        if binding.module {
+                            let Some(target) =
+                                self.modules
+                                    .python_external(&from.file_path, module, call.method)
+                            else {
+                                continue;
+                            };
+                            target
+                        } else {
+                            let Some((spec, member)) = binding.python_member(call.receiver, None)
+                            else {
+                                continue;
+                            };
+                            let Some((upstream, original)) =
+                                self.modules.python_external(&from.file_path, spec, member)
+                            else {
+                                continue;
+                            };
+                            class = format!("{upstream}.{original}");
+                            (class.as_str(), call.method)
+                        }
+                    } else {
+                        (module.as_str(), call.method)
+                    };
+                    external(from, module, method, &call.detail(), &mut |edge| {
                         send(call, edge, emit)
                     })
                 }
@@ -1665,6 +1781,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         vars: &Variables,
         emit: &mut dyn FnMut(Relation),
     ) {
@@ -1710,6 +1827,14 @@ impl<'a> Calls<'a> {
                 }
                 patterns
             });
+        // A Rust macro's or attribute's tokens start after a `!` or `#`:
+        // a chain before the first one is outside every token tree, and
+        // the unread guard below is not consulted for it.
+        let first_tree = if from.language == "Rust" {
+            block.find(['!', '#'])
+        } else {
+            None
+        };
         let mut seen = HashSet::new();
         for &(depth, ctor, new, ref pattern) in PATTERNS.iter() {
             if new && !block.contains("new") {
@@ -1719,6 +1844,22 @@ impl<'a> Calls<'a> {
                 if from.language == "JavaScript"
                     && !new
                     && selector_prefix(&block[..c.get(1).unwrap().start()])
+                {
+                    continue;
+                }
+                // The syntax tree resolves a Rust call on a literal or an
+                // associated call's result whose type it decides, Known or
+                // Outside; a call it cannot decide, and the later hops of a
+                // longer chain, stay here. Tokens a macro does not evaluate
+                // hold no call.
+                if from.language == "Rust"
+                    && (depth == 0
+                        && c.get(2)
+                            .is_some_and(|m| self.rust_chain_at(idx, offset + m.start()))
+                        || [c.get(0), c.get(depth + 2)].into_iter().flatten().any(|m| {
+                            first_tree.is_some_and(|t| t < m.start())
+                                && self.rust_unread_at(offset + m.start())
+                        }))
                 {
                     continue;
                 }

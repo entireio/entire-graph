@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=11 relations=22 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=11 relations=23 partial_failures=0 completeness=ok
 languages Python=semantic
 file "app.py" Python
 file "lib/__init__.py" Python
@@ -15,6 +15,7 @@ symbol Python:lib/impl.py:class:Widget 9-11 "class Widget"
 symbol Python:lib/impl.py:method:Widget.spin 10-11 "def spin(self)" qualified "Widget.spin" in Python:lib/impl.py:class:Widget
 symbol Python:other/impl2.py:function:f 1-2 "def f()"
 symbol Python:other/impl2.py:class:Widget 5-6 "class Widget"
+CALLS Python:app.py:function:typed -> Python:lib/impl.py:method:Widget.spin type_inferred 0.83 module/symbol
 CALLS Python:app.py:function:use_f -> Python:lib/impl.py:function:f import_resolved 0.86 module/symbol
 CALLS Python:app.py:function:use_g -> Python:lib/impl.py:function:g import_resolved 0.86 module/symbol
 CONSTRUCTS Python:app.py:function:use_w -> Python:lib/impl.py:class:Widget import_resolved 0.86 module/symbol
@@ -37,4 +38,4 @@ IMPORTS file:app.py -> file:lib/__init__.py import_resolved 0.88 module/file
 IMPORTS file:lib/__init__.py -> file:lib/impl.py import_resolved 0.95 module/file
 PARAM_TYPE Python:app.py:function:typed -> Python:lib/impl.py:class:Widget import_resolved 0.85 module/symbol
 USES_TYPE Python:app.py:function:typed -> Python:lib/impl.py:class:Widget import_resolved 0.85 module/symbol
-records sha256 80060621667a334d51cd1e4bf53cd85e3d856641b89dd7c5e0248131e59d9877
+records sha256 0862395ead8697448ac8d5ee8ee6a9620c4a31fb87374e2090c04a54ab57ed64

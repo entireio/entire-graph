@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=8 relations=22 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "server.go" Go
@@ -13,6 +13,7 @@ symbol Go:server.go:function:run 8-12 "func run()"
 CALLS Go:server.go:function:run -> Go:server.go:method:Base.Hello type_inferred 0.85 file/symbol
 CALLS Go:server.go:function:run -> Go:server.go:method:Server.Own type_inferred 0.85 file/symbol
 CALLS Go:server.go:method:Server.Start -> Go:server.go:method:Base.Hello type_inferred 0.85 file/symbol
+CONSTRUCTS Go:server.go:function:run -> Go:server.go:type:Server exact 0.92 file/symbol
 CONTAINS Go:server.go:type:Base -> Go:server.go:method:Base.Hello exact 1 file/symbol
 CONTAINS Go:server.go:type:Base -> Go:server.go:method:Base.Own exact 1 file/symbol
 CONTAINS Go:server.go:type:Server -> Go:server.go:method:Server.Own exact 1 file/symbol
@@ -31,4 +32,4 @@ USES_TYPE Go:server.go:method:Base.Hello -> Go:server.go:type:Base exact 0.85 fi
 USES_TYPE Go:server.go:method:Base.Own -> Go:server.go:type:Base exact 0.85 file/symbol
 USES_TYPE Go:server.go:method:Server.Own -> Go:server.go:type:Server exact 0.85 file/symbol
 USES_TYPE Go:server.go:method:Server.Start -> Go:server.go:type:Server exact 0.85 file/symbol
-records sha256 7011c347ee8ee6c9234ca459f929d29c8f0c7811639074e2f2754e82fe0b3b92
+records sha256 572882f5c32e76e5b11fac39737232f212422e1c48ab3245550d9eeb3d898901

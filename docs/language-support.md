@@ -146,6 +146,21 @@ config governing a source references it.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 
+A top-level `const` whose initialiser is a single identifier, as in
+`export const run = baseRun` or `const Store = BaseStore; export { Store }`,
+is an alias of what that identifier names: a call, a `new` expression or a
+class's `extends` clause that names the alias, in the same file or through
+an import, leads to the aliased function or class. The alias is a value, so
+an interface's `extends`, an `implements` clause and a type annotation keep
+naming the type of that name. Chains of such aliases are
+followed for at most eight steps; a longer chain, a cycle or an alias the
+importing file cannot see (one its module does not export under the
+imported name, exports only as a type, one reached through a type-only
+import or re-export, or one a nested binding of the same name hides at the
+call, `new` expression or `extends` clause) leads nowhere. A `const` initialised by a
+call, a member access, a type assertion or any other expression is a value
+of its own, not an alias.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
@@ -166,6 +181,26 @@ variable annotation before a generic initializer, and a Python annotation
 before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
+
+## Go composite literals
+
+In the fast and full profiles, the Rust engine links a named composite
+literal to its type with `CONSTRUCTS`. For example, `&Batch[Item]{First: Item{}}`
+constructs both `Batch` and `Item`. The enclosing function, method or type
+declaration owns the edge. A package initializer or an alias declaration
+without its own symbol uses the file as its owner.
+An alias to a named type resolves to that type in the alias's declaration scope.
+
+Repeated literals from the same owner to the same type share one edge.
+When a conversion already produces that `CONSTRUCTS` edge, it retains its
+evidence alongside the literal sites. A qualified conversion reported as
+`CALLS` keeps its separate edge. In full, `composite_literal` evidence records
+the line and spelling of the written name, up to eight items per edge.
+
+The type must resolve to one visible declaration in lexical scope, the
+package or an imported package. A type parameter hides a package type with
+the same name. An empty `[]Item{}` constructs no `Item`, and an elided
+element such as `{}` in `[]Item{{}}` has no written name to resolve.
 
 ## OCaml local bindings
 
@@ -324,6 +359,106 @@ phase or apply in an earlier one. These rules cover only part of Java's
 type system. An unresolved tie produces no inferred target. Receiver matches have
 `type_inferred` resolution. An unqualified inherited call that already
 has a unique same-file target keeps its `exact` resolution.
+
+## Rust calls on a value built in the same expression
+
+In the full profile, a Rust method call whose receiver is a struct literal or
+an associated function's result, such as `Foo {}.bar()`, `Foo::new().bar()`
+or `Item::make().only_item()`, links to the method of the receiver's type.
+`Self` names the type of the enclosing `impl`, and parentheses and references
+around the receiver (`(&Baz::new()).bar()`) are seen through. A type
+written `r#Foo` is the type `Foo`; a raw method or function name such as
+`r#type` is matched as declared.
+
+A type written as a path resolves through the whole path from the scope where
+it is written: the inline modules and blocks of the file, `self::`, `super::`,
+`crate::` and the `use` declarations in scope, aliases included
+(`use m::Gear as Cog`). A type declared in a block shadows one of the same
+name outside it. A path into another file of the crate names a module as the
+Rust import resolver places files, from the crate's `Cargo.toml` (`src/a/b.rs`
+or `src/a/b/mod.rs` is the module `a::b`, a `[lib] path` moves the root, and
+`tests/`, `examples/`, `benches/` and `src/bin/` files are crates of their
+own). A path whose first segment names a package of this repository, by its
+`[package] name` with `-` read as `_` or by its `[lib] name`, resolves inside
+that crate the same way, as `use other_crate::Widget;` or
+`::other_crate::Widget::new()`. When no type of that name is declared at that
+module, as for a re-export, the call links only if the repository declares
+one Rust type of that name outside the file (inside the named crate, for a
+path into another package). A name brought in by a glob
+import from another file must be declared at that module. Beside glob imports
+of crates no package of the repository is, as in a test module with
+`use super::*;` and another crate's prelude, the one glob import of the
+repository that supplies the name names the type; two glob imports of the
+repository that may both supply it give no edge. A type from a crate
+no package of the repository is, or one that two packages are named, a
+prelude name such as `Vec`, a name no declaration or import in scope
+provides, a type parameter, a type alias or a name declared twice (as under
+`#[cfg]`) gives no edge, and so does any path for which more than one type
+remains possible.
+
+For the type of the value a call is made on, the syntax tree gives one of
+three answers, and both the chained form (`Foo::make().bar()`) and the
+let-bound form (`let x = Foo::make(); x.bar()`) act on it alike:
+
+- **Known**: a repository type. The call links to that type's method.
+- **Outside**: certainly no repository type. The call gets no edge. This is
+  the answer for a path into a crate no package of the repository is (as
+  `othercrate::Widget::new()`, though the repository declares a `Widget`),
+  a type parameter, a declared `Result` or `Option` that is not unwrapped,
+  and a function with no return type, a unit, primitive, tuple, array,
+  slice, raw pointer, function or never return type, or an `async fn`.
+- **Unknown**: anything else the tree cannot decide. The call is resolved as
+  it was before the tree read it, by the receiver's name, so it keeps or
+  lacks the edge it had then.
+
+An associated call's result has the type its declaration names, resolved
+where the function is declared, so the type may be imported there and not at
+the call. Type arguments are dropped (`Wrapper` for `-> Wrapper<Item>`). A
+reference, `Box<T>`, `Rc<T>`, `Arc<T>` and `Pin<P>` are seen through, nested
+too (`-> Arc<Self>` and `-> Pin<Box<Self>>` are `Self`), because a method call
+dereferences them. `Self::Output` is the type the enclosing `impl` declares
+for `Output`. A declared `Result<T, E>` or `Option<T>`, as the prelude's or
+under a path or alias of that name in another crate such as `io::Result<T>`,
+has the type `T` once `?`, `.unwrap()`
+or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
+`let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
+`dyn Trait`, a type alias, any other generic type of another crate such as
+`Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), a
+`Result`, `Option`, `Box`, `Rc`, `Arc` or `Pin` that the scope may resolve to
+a type or alias of the repository rather than the prelude or another crate
+(a declaration, an import or a glob import of the repository that supplies
+the name, also a repository alias of the standard `Result`), an
+associated type the `impl` does not declare, a function the type does not
+declare (such as a derived `default()`), a crate that two packages of the
+repository are named, a prelude name, a name declared twice (as under
+`#[cfg]`), a name two glob imports may supply and one a glob the module
+cannot follow may supply. `extern crate a as b;` makes `b::` a path into `a`.
+A method a `Box`, `Rc`, `Arc` or `Pin` answers itself, such as `clone` on a
+function returning `Arc<Self>`, is Unknown, in the chained form and on a value
+bound with `let` alike, and is resolved as before; other methods on that
+value stay Known, whether it is bound directly (`let x = Held::shared();`) or
+through `&` or parentheses (`let x = &Held::shared();`). `Self` in a
+trait or in a function item nested in a body names nothing. A call inside a nested function
+item is attributed to that item only, not to the function around it.
+
+Inside a macro invocation, the tree reads call chains only in the arguments
+of the standard macros that evaluate them as expressions: the printing and
+formatting family (`print!`, `println!`, `eprint!`, `eprintln!`, `format!`,
+`format_args!`, `write!`, `writeln!`), the assertion family (`assert!`,
+`assert_eq!`, `assert_ne!` and their `debug_` forms), `dbg!`, `vec!`, the
+scrutinee and the guard of `matches!`, the messages of `panic!`, `todo!`,
+`unimplemented!` and `unreachable!`, and `try!`. A bare name counts unless
+the file defines or imports a macro of that name or a `macro_rules!` macro
+anywhere in the repository declares it; a path through `std`, `core` or
+`alloc` (`std::println!`) counts unless the file declares a module or import
+of that name, and `::std::` always counts. The tokens of the standard macros
+that do not evaluate them (`stringify!`, `concat!`, `env!`, `include!` and
+the like), under the same conditions, of a `macro_rules!` body and of
+attributes give no call-chain edge. The tokens of any other macro, a
+`macro_rules!` macro of the repository, a macro of another crate or a name the
+repository defines nowhere, are not known to be expressions: calls in them are
+resolved as before the tree read them. Call chains outside every macro are
+read as before.
 
 ## Overrides and interface calls
 
@@ -660,6 +795,87 @@ Any other receiver, such as `super`, an `id`, a nested message or a call, gets
 no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
 keeps its own naming.
+
+## Zig nested types and qualified calls
+
+A Zig container (`struct`, `enum`, `union`), a function body and a test body,
+also a test inside a container, are scopes. In the full profile a bare type
+name, as in `Inner.init()` or a parameter or return type `Inner`, binds to the
+declaration in the innermost scope that encloses the use and declares that
+name, then outwards to the file level. The first scope that declares the name
+decides, whatever the declaration is: a container's own `Inner` hides a
+file-level `const Inner = @import("helper.zig");`, which still decides outside
+that container. Two declarations of the name in one scope leave it unknown.
+Two structs that each declare a nested `Inner` therefore keep their
+`Inner.init` calls and type relations apart. A same-file type declared only in
+a scope that does not enclose the use is out of scope there: a type relation
+gets no edge, and a call through it is unknown, so the general rules decide
+as before. So does a call through a value, such as a parameter `x: Inner` in
+`x.init()`. A container declared in a function body or
+block is visible from its declaration to the end of that block, as a local
+constant is: `L.m()` after `const L = struct { ... };` in the same body binds
+to that `L`'s `m`, also where the file declares another `L`, and gives no edge
+when that `L` lacks `m`. Before its declaration the name is looked up further
+out. A call `T.m()` through a type that two
+sibling blocks of one function each declare binds to the `m` of the block
+that encloses the call. The declaration `fn m()` of such a container is not a
+call of a file-level `m`. Where scopes cannot tell candidates apart (the file
+declares the name once, or a signature names a type that equally deep scopes
+declare), and for a name the file does not declare, the general lookup
+decides as before.
+
+A call or a signature type through a path binds only to what the path names,
+read from the syntax tree, in every profile that resolves it:
+
+- a member of a container declared in the file: `A.Inner.init()` and a return
+  type `A.Inner` bind to the `Inner` of `A`, never to another `Inner` or to a
+  file-level `init`;
+- a member of a file `@import` brings in when the path leads there, also
+  through a `const` alias the imported file declares: `util.eql()` after
+  `const util = @import("util.zig");` binds to `util.zig`'s `eql`;
+- a path through a `const` alias of a path is that path: `mem.eql()` after
+  `const mem = std.mem;` is `std.mem.eql()`, and `@This()` is the container
+  that encloses it, or the file at file level;
+- a member a container or file brings in with `usingnamespace`: where the
+  operand names a file `@import` brings in or a container of the file, also
+  through an alias or a further `usingnamespace`, `T.m()` binds to the `m`
+  declared there.
+
+A prefix type operator or parentheses before a path in a signature apply to
+the whole path: `?A.Inner`, `!A.Inner`, `E!A.Inner`, `*const A.Inner`,
+`[*]A.Inner`, `[]const A.Inner`, `[4]A.Inner`, `(A).Inner` and any nesting of
+them name `A.Inner`, as `A.Inner` does. The names an error set such as
+`error{X}` lists are not types.
+
+The lookup gives one of three answers for a path, each with one consequence:
+
+- Known: the path names a declaration of the repository, which is bound, or
+  names none, as a member no container or file declares and no
+  `usingnamespace` there brings in: no edge.
+- Outside: the root certainly names something outside the repository: no
+  edge, never a local function or type of the same last name. That is a path
+  rooted in `@import("builtin")`, or in `@import("std")` where the files read
+  hold none in a directory named `std` (a standard library of the repository
+  itself), so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never
+  bind to a local `eql`, `init` or `ArenaAllocator`, and a parameter of type
+  `std.mem.Allocator` never to a local `Allocator`; a file path that climbs
+  above the repository's root; and a member a container could only bring in
+  through a `usingnamespace` of such a path, as `usingnamespace std.mem;`.
+- Unknown: every other path the lookup cannot resolve; the general rules
+  decide as before. That is a path rooted in a value (a variable, parameter
+  or field, as in `list.append()` or `self.helper()`) or in a call
+  (`Gen(u8).Inner`), a member that is a variable, field or constant a
+  container or file declares (`N.cache.clear()`), a file path in the
+  repository that names no Zig file the inventory read (a generated file, a
+  skipped one, a `.zon` file, a spelling that differs only in case), a
+  committed link to a Zig file in another directory (a link beside its
+  target names the target), a package or module (`@import("mylib")`), since
+  the build step that maps it to a file of the repository may be anywhere,
+  `@import("root")`, the build's root source file, two equally near
+  declarations of the name, and a path past a walk limit, also in a file the
+  walk limit cut off.
+
+A bare call such as `eql(...)` still binds to the local `eql`.
 
 ## Source encodings
 
