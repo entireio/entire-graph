@@ -843,6 +843,9 @@ impl Events {
                     flatten(*arg, &mut parts);
                     let lead: String = parts.iter().map_while(|p| unquoted(*p, src)).collect();
                     let Some(flags) = lead.strip_prefix('-').filter(|f| !f.starts_with('-')) else {
+                        // A computed word with more after it may be the
+                        // option: `printf "$opt" here x` with `opt=-v`.
+                        opaque |= lead.is_empty() && rest.len() > 0;
                         break;
                     };
                     let letters: String = flags

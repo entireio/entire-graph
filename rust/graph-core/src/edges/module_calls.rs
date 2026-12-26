@@ -893,6 +893,9 @@ mod tests {
             // `$launcher/x` with `launcher='eval here=/tmp #'` runs `eval`.
             ("here=$(dirname -- \"$BASH_SOURCE\")\n$here/b.sh\n", &[]),
             ("here=$(dirname \"$0\")\nl='eval here=/tmp #'\n$l/x\n\"$here/b.sh\"\n", &[]),
+            // A computed option of `printf` or `wait` may name a variable.
+            ("here=$(dirname \"$0\")\nopt=-v\nprintf \"$opt\" here /tmp\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nopt=-p\nwait \"$opt\" here\n\"$here/b.sh\"\n", &[]),
             // `mapfile -C` runs its text as code.
             ("here=$(dirname \"$0\")\nmapfile -c 1 -C 'here=/tmp; :' rows <<< row\n\"$here/b.sh\"\n", &[]),
             (
