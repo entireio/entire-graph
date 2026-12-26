@@ -20,7 +20,9 @@ it asks the system for the launch's process tree; then it prints that tree
 and kills it. The whole stop sequence has one deadline (`stop_seconds`), so
 a slow process listing cannot push the report or the kill past the job
 timeout: the listing gets a short bound inside it, and when it fails or runs
-out the launch itself is still killed. Everything the child wrote is
+out the whole launch tree is still killed, by the system's own tree kill
+(`taskkill /T` on Windows, the launch's process group elsewhere), which needs
+no listing. Everything the child wrote is
 still stored byte for byte in the launch's own artifact file. On the console
 it is printed only inside a dump, quoted, and with workflow commands
 suspended.
@@ -54,8 +56,9 @@ LISTING_SECONDS = 15.0
 # process outside the killed tree that holds the pipe never lets it, so
 # waiting longer only spends the stop deadline.
 READER_JOIN_SECONDS = 5.0
-# Reported when the watchdog stopped a launch that still exited 0, so a
-# stopped launch can never read as a pass.
+# Reported for every launch the watchdog stopped, whatever code the killed
+# process left, so a stopped launch reads the same on every platform and can
+# never read as a pass.
 WATCHDOG_EXIT = 124
 TERMINAL_ACTIONS = {"pass", "fail", "skip"}
 
@@ -275,6 +278,34 @@ def descendants(processes: list[dict[str, Any]], root: int) -> list[dict[str, An
     return result
 
 
+def kill_launch_tree(process: subprocess.Popen, timeout: float) -> str | None:
+    """Kill the launch and every process the system still counts below it.
+
+    This needs no process listing, so a listing that fails or runs out of time
+    cannot leave the hung test binary running behind its launcher. On Windows
+    `taskkill /T` walks the tree from the launch, which must still be alive
+    (a dead launch has no tree to walk, and its children are reached through
+    the listing); elsewhere the launch leads its own process group. Returns
+    the error that stopped the kill, if any.
+    """
+    if sys.platform == "win32":
+        if process.poll() is not None:
+            return None
+        if timeout <= 0:
+            return "no time left in the stop deadline"
+        try:
+            bounded_output(["taskkill", "/F", "/T", "/PID", str(process.pid)], timeout)
+        except Exception as error:
+            return type(error).__name__
+        return None
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError as error:
+        # The group is already empty.
+        return None if isinstance(error, ProcessLookupError) else type(error).__name__
+    return None
+
+
 def kill_tree(tree: list[dict[str, Any]], process: subprocess.Popen) -> None:
     """Kill children before parents, then the launch itself."""
     # On Windows os.kill with SIGTERM is TerminateProcess, which cannot be ignored.
@@ -389,7 +420,12 @@ def watch(
     tracker: Tracker,
 ) -> Result:
     """The body of `run`, which owns the files."""
-    process = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=stderr)
+    # Its own process group outside Windows, so the whole launch can be killed
+    # without a process listing (see kill_launch_tree).
+    process = subprocess.Popen(
+        argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=stderr,
+        start_new_session=sys.platform != "win32",
+    )
     assert process.stdout is not None
     pipe = process.stdout
 
@@ -445,6 +481,7 @@ def watch(
                     "packageOutputTail": list(tracker.package_tail),
                     "processes": [],
                     "processListingError": None,
+                    "treeKillError": None,
                 }
                 # What is known goes out first: the listing below may be slow.
                 print_report(console, label, detail, report)
@@ -460,6 +497,9 @@ def watch(
                 tree = descendants(listing, process.pid)
                 report["processes"] = tree
                 print_processes(console, label, report)
+                # The system's tree kill first, while the launch it walks from
+                # is alive; then whatever the listing found below it.
+                report["treeKillError"] = kill_launch_tree(process, stop_end - clock())
                 kill_tree(tree, process)
                 break
     except BaseException:
@@ -468,6 +508,7 @@ def watch(
             tree = descendants(processes(LISTING_SECONDS), process.pid)
         except Exception:
             tree = []
+        kill_launch_tree(process, LISTING_SECONDS)
         kill_tree(tree, process)
         try:
             process.wait(timeout=READER_JOIN_SECONDS)
@@ -487,7 +528,10 @@ def watch(
     returncode = process.poll()
     if returncode is None:
         returncode = WATCHDOG_EXIT
-    if fired is not None and returncode == 0:
+    # A stopped launch always reports the watchdog's own code: the code a
+    # killed process leaves depends on the platform and on timing (15 or 1 on
+    # Windows, -9 elsewhere, or none yet), and a stop must never read as a pass.
+    if fired is not None:
         returncode = WATCHDOG_EXIT
     return Result(returncode, fired, report, detached)
 
@@ -528,6 +572,7 @@ def print_processes(console: TextIO, label: str, report: dict[str, Any]) -> None
     lines = []
     if report["processListingError"]:
         lines.append(f"{label} watchdog process listing failed: {report['processListingError']}")
+        lines.append(f"{label} watchdog the launch tree is killed without the listing")
     for process in report["processes"]:
         lines.append(
             f"{label} watchdog process pid={process['pid']} ppid={process['ppid']} "

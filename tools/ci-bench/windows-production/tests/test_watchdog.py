@@ -29,8 +29,11 @@ import watchdog  # noqa: E402
 
 CHILD = textwrap.dedent(
     r'''
-    import json, subprocess, sys, time
+    import json, os, subprocess, sys, time
     scenario, pid_file = sys.argv[1], sys.argv[2]
+    # Outside Windows a process leaves the launch's process group with its own
+    # session; on Windows it is reached only through its parent's process id.
+    OWN_SESSION = {} if os.name == "nt" else {"start_new_session": True}
 
     def event(action, test=None, output=None):
         value = {"Action": action, "Package": "example/pkg"}
@@ -81,16 +84,26 @@ CHILD = textwrap.dedent(
         event("run", "TestSpawns")
         event("pass", "TestSpawns")
         grandchild(stdout=sys.stdout)
+    elif scenario == "hang-own-session":
+        event("run", "TestEscapes")
+        grandchild(stdout=subprocess.DEVNULL, **OWN_SESSION)
+        time.sleep(600)
     elif scenario == "pipe-held-late-write":
         event("run", "TestSpawns")
         event("pass", "TestSpawns")
-        grandchild_script = (
+        # A process outside the launch's tree on every system: its own session
+        # outside Windows, and started through a parent that exits at once, so
+        # no live process and no recorded parent id leads to it from the launch.
+        writer = (
             "import sys, time; time.sleep(4); "
             "sys.stdout.write('written after the stop\\n'); sys.stdout.flush()"
         )
-        child = subprocess.Popen([sys.executable, "-c", grandchild_script], stdout=sys.stdout)
-        with open(pid_file, "w") as handle:
-            handle.write(str(child.pid))
+        intermediate = (
+            "import subprocess, sys; "
+            f"child = subprocess.Popen([sys.executable, '-c', {writer!r}], stdout=sys.stdout, **{OWN_SESSION!r}); "
+            f"open({pid_file!r}, 'w').write(str(child.pid))"
+        )
+        subprocess.run([sys.executable, "-c", intermediate], stdout=sys.stdout, check=True)
     elif scenario == "slow-but-busy":
         event("run", "TestLong")
         time.sleep(0.6)
@@ -203,6 +216,36 @@ class WatchdogLaunchTests(unittest.TestCase):
         self.assertEqual(result.report["processListingError"], "no time left in the stop deadline")
         self.assertIn("::error title=Per-test timeout::", console)
         self.assertEqual(result.returncode, watchdog.WATCHDOG_EXIT)
+
+    def test_a_failed_process_listing_still_kills_the_hung_tests_children(self):
+        # The launch stands in for `go tool test2json`; the grandchild for the
+        # test binary that actually hangs. Without a listing it must still die.
+        def failing_listing(timeout):
+            raise RuntimeError("the system's process listing failed")
+
+        result, console, elapsed = self.launch("hang", test_timeout=1.0, processes=failing_listing)
+        self.assertEqual(result.fired.reason, "test-timeout")
+        self.assertEqual(result.report["processListingError"], "RuntimeError")
+        self.assertIsNone(result.report["treeKillError"])
+        self.assertIn("killed without the listing", console)
+        self.assertEqual(result.returncode, watchdog.WATCHDOG_EXIT)
+        self.assertLess(elapsed, 20)
+        grandchild = int(self.pid_file.read_text())
+        deadline = time.monotonic() + 10
+        while alive(grandchild) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(alive(grandchild), "the hung test's child outlived a failed process listing")
+        self.assertFalse(result.reader_detached)
+
+    def test_a_child_that_left_the_launch_process_group_is_killed_from_the_listing(self):
+        result, _, _ = self.launch("hang-own-session", test_timeout=1.0)
+        self.assertEqual(result.fired.reason, "test-timeout")
+        grandchild = int(self.pid_file.read_text())
+        self.assertIn(grandchild, [process["pid"] for process in result.report["processes"]])
+        deadline = time.monotonic() + 10
+        while alive(grandchild) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        self.assertFalse(alive(grandchild), "a child in its own session survived the stop")
 
     def test_output_after_a_detached_reader_is_dropped_without_an_error(self):
         errors = []

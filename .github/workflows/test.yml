@@ -522,7 +522,13 @@ jobs:
   #     any test for as long, is stopped then, so a hang that starts by a
   #     shard's usual end is stopped within about twice its usual time. A shard
   #     still running 13 minutes after its job started is stopped too (the
-  #     budget clears the slowest passing shard by over a minute). The shard
+  #     budget clears the slowest passing shard by over a minute). A shard must
+  #     not wait on a hang for more than twice its usual run time, and none
+  #     does: one that hangs by its usual end is stopped by about 10-11
+  #     minutes. The budget bounds only a shard that keeps making progress the
+  #     whole time; an 11-minute cut would stop healthy shards (up to 705s)
+  #     about once in ten runs, the rerun cost the watchdog exists to remove.
+  #     The 15-minute job timeout, down from 35, is the backstop. The shard
   #     fails with the test names, their last output and the process tree in
   #     the log. A job cut by its timeout keeps neither its log nor its
   #     evidence, so the job timeout is only the backstop and states the gap:
