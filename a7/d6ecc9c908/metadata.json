@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "a7d6ecc9c908",
+  "strategy": "manual-commit",
+  "branch": "graph/3642-ocaml-qualified-same-file",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "rust/graph-core/src/edges/ocaml.rs",
+    "rust/graph-core/src/edges/ocaml_tests.rs",
+    "rust/graph-core/src/syntax/call_sites/ocaml.rs",
+    "rust/graph-core/src/syntax/ocaml_modules.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/a7/d6ecc9c908/0/metadata.json",
+      "transcript": "/a7/d6ecc9c908/0/full.jsonl",
+      "compact_transcript": "/a7/d6ecc9c908/0/transcript.jsonl",
+      "content_hash": "/a7/d6ecc9c908/0/content_hash.txt",
+      "prompt": "/a7/d6ecc9c908/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 40,
+    "cache_creation_tokens": 32097,
+    "cache_read_tokens": 4662843,
+    "output_tokens": 16232,
+    "api_call_count": 19,
+    "subagent_tokens": {
+      "input_tokens": 6,
+      "cache_creation_tokens": 58352,
+      "cache_read_tokens": 55112,
+      "output_tokens": 17373,
+      "api_call_count": 3
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "1c390c62b9ac86f70fc5250b8fedafd39b6cd630"
+  ]
+}
