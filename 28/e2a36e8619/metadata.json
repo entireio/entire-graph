@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "28e2a36e8619",
+  "strategy": "manual-commit",
+  "branch": "graph/3655-merge-base-compare",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "tools/mergebasecompare/README.md"
+  ],
+  "sessions": [
+    {
+      "metadata": "/28/e2a36e8619/0/metadata.json",
+      "transcript": "/28/e2a36e8619/0/full.jsonl",
+      "compact_transcript": "/28/e2a36e8619/0/transcript.jsonl",
+      "content_hash": "/28/e2a36e8619/0/content_hash.txt",
+      "prompt": "/28/e2a36e8619/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 58,
+    "cache_creation_tokens": 80768,
+    "cache_read_tokens": 1931417,
+    "output_tokens": 12191,
+    "api_call_count": 28
+  },
+  "redaction": {
+    "replacements": 16,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 16,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
