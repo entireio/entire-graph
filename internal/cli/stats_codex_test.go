@@ -235,6 +235,9 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query --query x <<eof\nnot a command\neof", []string{"entire graph query --query x"}},
 		{"cat <<eof > notes.txt\nentire graph query\neof", nil},
 		{"builtin cd sub; entire graph query --repo .", nil},
+		{"true <<EOF\n EOF\ngrep foo . <<EOF\nEOF", nil},
+		{"true <<EOF\nEOFX\nentire graph query <<EOF\nEOF", nil},
+		{"true <<-EOF\n\tEOF\nentire graph query", []string{"entire graph query"}},
 		{"command pushd sub && entire graph query --repo .", nil},
 		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire graph query --repo $R"}},
 		{"entire graph query --repo ~/proj", []string{"pushd; entire graph query --repo ~/proj"}},
@@ -251,7 +254,7 @@ func TestStatsCodexCommands(t *testing.T) {
 			t.Errorf("%q got %#v want %#v", tt.cmd, got, tt.want)
 		}
 		// A lookup outside the allowed shapes is unattributed, never dropped.
-		if tt.want == nil && strings.Contains(tt.cmd, "entire graph") && !strings.HasPrefix(tt.cmd, "cat <<'END'") && !strings.Contains(tt.cmd, "<<eof\nentire graph query foo") && !batch.conditional {
+		if tt.want == nil && strings.Contains(tt.cmd, "entire graph") && !strings.HasPrefix(tt.cmd, "cat <<'END'") && !strings.Contains(tt.cmd, "<<eof\nentire graph query foo") && !strings.Contains(tt.cmd, "EOFX") && !batch.conditional {
 			t.Errorf("%q: lookup neither counted nor unconfirmed", tt.cmd)
 		}
 	}

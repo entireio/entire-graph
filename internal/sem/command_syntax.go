@@ -1,6 +1,7 @@
 package sem
 
 import (
+	"bytes"
 	"context"
 	"strconv"
 	"strings"
@@ -289,11 +290,39 @@ func plainWords(statement *sitter.Node, src []byte) bool {
 	return true
 }
 
+// heredocEnds reports a here-document whose end line is its delimiter
+// alone, after tabs only for <<-, as the shell requires. The parser also
+// ends one at an indented or longer line.
+func heredocEnds(n *sitter.Node, src []byte) bool {
+	var start, end *sitter.Node
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		switch child := n.NamedChild(i); child.Type() {
+		case "heredoc_start":
+			start = child
+		case "heredoc_end":
+			end = child
+		}
+	}
+	if start == nil || end == nil {
+		return false
+	}
+	from := bytes.LastIndexByte(src[:end.StartByte()], '\n') + 1
+	to := len(src)
+	if i := bytes.IndexByte(src[end.StartByte():], '\n'); i >= 0 {
+		to = int(end.StartByte()) + i
+	}
+	line := string(src[from:to])
+	if n.ChildCount() > 0 && n.Child(0).Type() == "<<-" {
+		line = strings.TrimLeft(line, "\t")
+	}
+	return line == strings.Trim(start.Content(src), "'\"\\")
+}
+
 func plainWord(n *sitter.Node, src []byte) bool {
 	switch n.Type() {
 	case "heredoc_redirect":
 		// A redirect inside it would hide where the output goes.
-		if hasChildType(n, "file_redirect") || hasChildType(n, "herestring_redirect") {
+		if hasChildType(n, "file_redirect") || hasChildType(n, "herestring_redirect") || !heredocEnds(n, src) {
 			return false
 		}
 	case "expansion":
