@@ -166,14 +166,14 @@ impl Files<'_> {
             .max()
     }
 
-    /// The starts of the `include` items of the module at a path in each
-    /// implementation of that module name, read from its tree, whatever
+    /// Each implementation of that module name with the start of each
+    /// `include` item of the module at a path, read from its tree, whatever
     /// they include: a binding after all of them is the module's own.
     /// Unknown when one of them declares it as something other than a
     /// structure or a functor, such as an alias or a functor application.
     /// A file whose tree has an error, or that lacks the module, tells
     /// nothing.
-    fn includes(&self, module: &str, path: &[String]) -> Lookup<Vec<usize>> {
+    fn includes(&self, module: &str, path: &[String]) -> Lookup<Vec<(&str, usize)>> {
         let mut out = Vec::new();
         let files = self.by_root.get(&module.to_ascii_lowercase());
         'files: for &file in files.into_iter().flatten() {
@@ -196,7 +196,7 @@ impl Files<'_> {
                 }
             }
             let includes = tree.opens.iter().filter(|o| o.include && o.owner == owner);
-            out.extend(includes.map(|o| o.range.start));
+            out.extend(includes.map(|o| (self.sources[file].0, o.range.start)));
         }
         Lookup::Found(out)
     }
@@ -435,12 +435,21 @@ impl<'a> Scope<'a> {
         }
     }
 
-    /// The `include` items of another file's module, which are not
-    /// followed. A module outside the repository, or one its file does
-    /// not declare, is taken to provide nothing.
-    fn file_includes(&self, module: &str, path: &[String]) -> Option<Vec<(usize, Option<String>)>> {
+    /// The `include` items of another file's module, each with its
+    /// implementation; they are not followed. A module outside the
+    /// repository, or one its file does not declare, is taken to provide
+    /// nothing.
+    fn file_includes(
+        &self,
+        module: &str,
+        path: &[String],
+    ) -> Option<Vec<(&str, (usize, Option<String>))>> {
         match self.files.includes(module, path) {
-            Lookup::Found(includes) => Some(includes.into_iter().map(|i| (i, None)).collect()),
+            Lookup::Found(includes) => Some(
+                (includes.into_iter())
+                    .map(|(file, i)| (file, (i, None)))
+                    .collect(),
+            ),
             _ => None,
         }
     }
@@ -456,6 +465,7 @@ impl<'a> Scope<'a> {
                 inner.push(segment.to_owned());
                 let own = (self.files.declares(module, &inner))
                     .map(|at| (at, View::File(module.clone(), inner)));
+                let includes: Vec<_> = includes.into_iter().map(|(_, i)| i).collect();
                 self.provided(&includes, own, |_| Lookup::Unknown)
             }
             &View::Local(i) => {
@@ -494,8 +504,33 @@ impl<'a> Scope<'a> {
                             && self.files.chain(&s.container_id) == *path
                     })
                     .collect();
-                let last = found.iter().map(|s| s.source_start_byte).max();
-                self.provided(&includes, last.map(|at| (at, found)), |_| Lookup::Unknown)
+                // Each implementation decides its own member: its latest
+                // binding, unless an `include` after it may replace it.
+                let mut files: Vec<&str> = found.iter().map(|s| s.file_path.as_str()).collect();
+                files.extend(includes.iter().map(|&(file, _)| file));
+                files.sort_unstable();
+                files.dedup();
+                let mut out = Vec::new();
+                for file in files {
+                    let own = (found.iter().copied())
+                        .filter(|s| s.file_path == file)
+                        .max_by_key(|s| s.source_start_byte)
+                        .map(|s| (s.source_start_byte, vec![s]));
+                    let includes: Vec<_> = (includes.iter())
+                        .filter(|&&(f, _)| f == file)
+                        .map(|(_, i)| i.clone())
+                        .collect();
+                    match self.provided(&includes, own, |_| Lookup::Unknown) {
+                        Lookup::Found(found) => out.extend(found),
+                        Lookup::No => {}
+                        Lookup::Unknown => return Lookup::Unknown,
+                    }
+                }
+                if out.is_empty() {
+                    Lookup::No
+                } else {
+                    Lookup::Found(out)
+                }
             }
             &View::Local(i) => {
                 let Some(m) = self.module(i) else {

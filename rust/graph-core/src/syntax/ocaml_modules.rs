@@ -252,7 +252,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
         })
     };
     // The packed module patterns a binding form gives a span.
-    let mut packed = std::collections::HashSet::new();
+    let mut spanned = std::collections::HashSet::new();
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         let children = n.children();
@@ -270,7 +270,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             let mut inner = vec![pattern];
             while let Some(p) = inner.pop() {
                 if p.ty() == b"package_pattern" {
-                    packed.insert(p.start());
+                    spanned.insert(p.start());
                     let name = p.children().into_iter().find(|c| c.ty() == b"module_name");
                     module(&mut out, name.map(text), scope.clone());
                 }
@@ -303,7 +303,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             }
             // A pattern no binding form gives a span hides its name up to
             // the end of the item that holds it.
-            b"package_pattern" if !packed.contains(&n.start()) => {
+            b"package_pattern" if !spanned.contains(&n.start()) => {
                 let mut item = n;
                 while let Some(p) = item
                     .parent()
@@ -331,23 +331,16 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                     });
                 }
             }
-            // `let module M = me in e` binds `M` in `e`, and in `me` too
-            // only when recursive.
+            // `let module M = me in e` binds `M` in `e`, not in `me`.
             b"let_module_expression" => {
                 if let Some(definition) = children.iter().find(|c| c.ty() == b"module_definition") {
-                    let recursive = definition.all_children().iter().any(|c| c.ty() == b"rec");
-                    let start = if recursive {
-                        definition.start()
-                    } else {
-                        definition.end()
-                    };
                     let name = definition
                         .children()
                         .into_iter()
                         .find(|c| c.ty() == b"module_binding")
                         .and_then(|b| b.field(b"name"))
                         .map(text);
-                    module(&mut out, name, start..n.end());
+                    module(&mut out, name, definition.end()..n.end());
                 }
             }
             b"local_open_pattern" => module(&mut out, None, n.start()..n.end()),

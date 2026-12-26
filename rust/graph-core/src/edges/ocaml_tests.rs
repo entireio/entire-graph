@@ -1106,6 +1106,8 @@ let v8 () = match make 1 with make -> ignore make
 let v9 () = (match 1 with make -> ignore make); make 9
 let v10 () = try make 1 with Failure make -> ignore make; 0
 let v11 () = (try 0 with Failure make -> ignore make; 0) + make 11
+let v12 () = (fun ~make -> make 1) ~make:(fun x -> x)
+let v13 () = (fun ?(make = make 0) () -> make + 1) ()
 "#;
     let make = "main.ml:function:make@1";
     assert_calls(
@@ -1114,6 +1116,7 @@ let v11 () = (try 0 with Failure make -> ignore make; 0) + make 11
             &format!("main.ml:function:v1 -> {make}"),
             &format!("main.ml:function:v10 -> {make}"),
             &format!("main.ml:function:v11 -> {make}"),
+            &format!("main.ml:function:v13 -> {make}"),
             &format!("main.ml:function:v3 -> {make}"),
             &format!("main.ml:function:v5 -> {make}"),
             &format!("main.ml:function:v7 -> {make}"),
@@ -1151,6 +1154,12 @@ end
         ],
     );
     assert_calls(&[("geo.ml", before), ("main.ml", main)], &[]);
+    // The later binding shadows the include and the earlier binding.
+    let both = "let make x = x\ninclude Set.Make (String)\nlet make s = s\n";
+    assert_calls(
+        &[("geo.ml", both), ("main.ml", "let a () = Geo.make 1\n")],
+        &["main.ml:function:a -> geo.ml:function:make@3"],
+    );
     let same = r#"module Square = struct
   include Set.Make (String)
   let make s = s

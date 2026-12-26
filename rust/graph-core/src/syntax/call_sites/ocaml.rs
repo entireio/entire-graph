@@ -54,7 +54,15 @@ pub(in crate::syntax) fn patterns(
                 let scope = node.end()..owner.end();
                 match node.field(b"pattern") {
                     Some(pattern) => out.push((pattern, scope, true)),
-                    None => out.push((node, scope, false)),
+                    // A punned label, `~make` or `?(make = e)`, binds its
+                    // name; its default expression binds nothing.
+                    None => {
+                        let names = node.children().into_iter();
+                        for name in names.filter(|c| c.ty() == b"value_pattern") {
+                            out.push((name, scope.clone(), true));
+                        }
+                        out.push((node, scope, false));
+                    }
                 }
             }
         }
