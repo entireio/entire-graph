@@ -422,6 +422,16 @@ impl<'a> Calls<'a> {
                 return Some(owner);
             }
         }
+        // A Rust let binding records the id of the type the syntax tree
+        // resolved; a Rust type name never holds a colon. The id is never
+        // looked up again by name.
+        if origin.language == "Rust" && ty.contains(':') {
+            // `...:kind:Name`, with a `#sig:` suffix when the file declares
+            // the name twice.
+            let named = ty.find("#sig:").map_or(ty, |end| &ty[..end]);
+            let short = named.rsplit([':', '.']).next().unwrap_or_default();
+            return self.named(short).find(|s| s.id == ty);
+        }
         self.nearest(idx, origin, ty, method)
     }
 

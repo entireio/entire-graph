@@ -186,6 +186,82 @@ The Rust engine excludes method definition names from call scans, including
 methods in nested classes and modules. In the full profile, a resolved
 `Invoice.new` call targets the class’s `initialize` method.
 
+## Rust calls on a value built in the same expression
+
+In the full profile, a Rust method call whose receiver is a struct literal or
+an associated function's result, such as `Foo {}.bar()`, `Foo::new().bar()`
+or `Item::make().only_item()`, links to the method of the receiver's type.
+`Self` names the type of the enclosing `impl`, and parentheses and references
+around the receiver (`(&Baz::new()).bar()`) are seen through. A type
+written `r#Foo` is the type `Foo`; a raw method or function name such as
+`r#type` is matched as declared.
+
+A type written as a path resolves through the whole path from the scope where
+it is written: the inline modules and blocks of the file, `self::`, `super::`,
+`crate::` and the `use` declarations in scope, aliases included
+(`use m::Gear as Cog`). A type declared in a block shadows one of the same
+name outside it. A path into another file of the crate names a module as the
+Rust import resolver places files, from the crate's `Cargo.toml` (`src/a/b.rs`
+or `src/a/b/mod.rs` is the module `a::b`, a `[lib] path` moves the root, and
+`tests/`, `examples/`, `benches/` and `src/bin/` files are crates of their
+own). A path whose first segment names a package of this repository, by its
+`[package] name` with `-` read as `_` or by its `[lib] name`, resolves inside
+that crate the same way, as `use other_crate::Widget;` or
+`::other_crate::Widget::new()`. When no type of that name is declared at that
+module, as for a re-export, the call links only if the repository declares
+one Rust type of that name outside the file (inside the named crate, for a
+path into another package). A name brought in by a glob
+import from another file must be declared at that module. Beside glob imports
+of crates no package of the repository is, as in a test module with
+`use super::*;` and another crate's prelude, the one glob import of the
+repository that supplies the name names the type; two glob imports of the
+repository that may both supply it give no edge. A type from a crate
+no package of the repository is, or one that two packages are named, a
+prelude name such as `Vec`, a name no declaration or import in scope
+provides, a type parameter, a type alias or a name declared twice (as under
+`#[cfg]`) gives no edge, and so does any path for which more than one type
+remains possible.
+
+The associated function must be declared in the repository. Its result has
+the type its declaration names, without type arguments (`Wrapper` for
+`-> Wrapper<Item>`, `Item` for `-> &crate::m::Item`), resolved the same way
+where the function is declared, so the type may be imported there and not at
+the call. A function with no return type, an `async fn`, or one returning
+`impl Trait`, an associated type such as `Self::Output` or `T::Output`, or a
+type parameter, gives the call no edge, and so does `Self` in a trait or in a
+function item nested in a body. A declared `Result<T, E>` or `Option<T>`,
+under any path or alias of that name such as `io::Result<T>`, has the type `T`
+once `?`, `.unwrap()` or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
+`let x = Foo::open().unwrap();`) and no type before. A value bound
+with `let x = Foo::make();` and then called (`x.bar()`) takes the type the
+chained call `Foo::make().bar()` binds, its receiver's path and return type
+resolved the same way, and none when that return type cannot be told; a
+function the type does not declare, such as a derived `default()`, gives the
+type itself. When the syntax tree does not read the value as such a call or
+literal, or cannot tell which type its path names (a type parameter, a type
+alias, a crate no package of the repository is, or a name two glob imports
+may supply), the binding keeps the type found by name, as before; only the
+chained call then gets no edge. Such a call
+inside a nested function item is attributed to that item only, not to the
+function around it.
+
+Inside a macro invocation, call chains are read only in the arguments of the
+standard macros that evaluate them as expressions, by both call-chain passes:
+the printing and
+formatting family (`print!`, `println!`, `eprint!`, `eprintln!`, `format!`,
+`format_args!`, `write!`, `writeln!`), the assertion family (`assert!`,
+`assert_eq!`, `assert_ne!` and their `debug_` forms), `dbg!`, `vec!`, the
+scrutinee of `matches!`, the messages of `panic!`, `todo!`, `unimplemented!`
+and `unreachable!`, and `try!`. A bare name counts unless the file defines or
+imports a macro of that name; a path through `std`, `core` or `alloc`
+(`std::println!`) counts unless the file declares a module or import of that
+name, and `::std::` always counts. The tokens of any other macro
+(`stringify!`, `concat!`, a custom macro, and macros of other crates such as
+`log::info!`, whose use of their tokens the syntax tree does not show), of a
+macro nested in a standard macro's arguments that is not itself one, of a
+`macro_rules!` body and of attributes give no call-chain edge. Call chains
+outside every macro are read as before.
+
 ## Overrides and interface calls
 
 In the full profile, a method that redefines a method of a supertype gets an

@@ -469,6 +469,9 @@ pub(crate) fn resolve_masked_with_sites(
     let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
+    // Each Rust file's chained calls and return types, parsed once per
+    // snapshot.
+    let rust_facts = std::cell::RefCell::new(HashMap::new());
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -684,6 +687,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             objc: Default::default(),
+            rust_facts: &rust_facts,
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -1233,6 +1237,10 @@ struct Calls<'a> {
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    // Rust chained calls and return types per file, parsed on first use.
+    rust_facts: &'a std::cell::RefCell<
+        HashMap<String, Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>>>,
+    >,
 }
 
 impl Calls<'_> {

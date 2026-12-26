@@ -1,0 +1,577 @@
+stats files=18 parsed=18 symbols=165 relations=380 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "engine/Cargo.toml" TOML
+file "engine/src/lib.rs" Rust
+file "src/bound.rs" Rust
+file "src/generic.rs" Rust
+file "src/item.rs" Rust
+file "src/lib.rs" Rust
+file "src/macros.rs" Rust
+file "src/modules.rs" Rust
+file "src/other.rs" Rust
+file "src/shadow.rs" Rust
+file "src/workspace.rs" Rust
+file "twins/a/Cargo.toml" TOML
+file "twins/a/src/lib.rs" Rust
+file "twins/b/Cargo.toml" TOML
+file "twins/b/src/lib.rs" Rust
+file "widgets/Cargo.toml" TOML
+file "widgets/src/lib.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/lib config "toml/lib"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:b as other import "b as other"
+external external:import:kernel::Engine import "kernel::Engine"
+external external:import:m::Gear as Cog import "m::Gear as Cog"
+external external:import:outside::prelude::* import "outside::prelude::*"
+external external:import:serde::Gear import "serde::Gear"
+external external:type:Clone type "Clone"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol TOML:engine/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:engine/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:engine/Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:engine/Cargo.toml:setting:edition 4-4 "setting edition"
+symbol TOML:engine/Cargo.toml:section:lib 6-6 "section lib"
+symbol Rust:engine/src/lib.rs:struct:Engine 1-1 "pub struct Engine"
+symbol Rust:engine/src/lib.rs:method:Engine.new 4-6 "pub fn new() -> Self" qualified "Engine.new" in Rust:engine/src/lib.rs:struct:Engine
+symbol Rust:engine/src/lib.rs:method:Engine.run 8-8 "pub fn run(&self)" qualified "Engine.run" in Rust:engine/src/lib.rs:struct:Engine
+symbol Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 2-2 "pub struct Dup"
+symbol Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f 5-7 "pub fn make() -> Self" qualified "Dup.make" in Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259
+symbol Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb 9-9 "pub fn go(&self)" qualified "Dup.go" in Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259
+symbol Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259#2 14-14 "pub struct Dup"
+symbol Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 17-19 "pub fn make() -> Self" qualified "Dup.make" in Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259#2
+symbol Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 21-21 "pub fn go(&self)" qualified "Dup.go" in Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259#2
+symbol Rust:src/bound.rs:struct:Conv 27-27 "pub struct Conv"
+symbol Rust:src/bound.rs:method:Conv.to_b 30-32 "pub fn to_b() -> b::Dup" qualified "Conv.to_b" in Rust:src/bound.rs:struct:Conv
+symbol Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b 35-35 "pub struct Lamp"
+symbol Rust:src/bound.rs:method:Lamp.make#sig:03b9aca1862e1c1f 38-40 "pub fn make() -> Self" qualified "Lamp.make" in Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b
+symbol Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 42-42 "pub fn glow(&self)" qualified "Lamp.glow" in Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b
+symbol Rust:src/bound.rs:method:Lamp.self_chain 44-46 "pub fn self_chain(&self)" qualified "Lamp.self_chain" in Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b
+symbol Rust:src/bound.rs:method:Lamp.self_let 48-51 "pub fn self_let(&self)" qualified "Lamp.self_let" in Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b
+symbol Rust:src/bound.rs:function:qualified_chain 54-56 "pub fn qualified_chain()"
+symbol Rust:src/bound.rs:function:qualified_let 58-61 "pub fn qualified_let()"
+symbol Rust:src/bound.rs:function:returned_chain 63-65 "pub fn returned_chain()"
+symbol Rust:src/bound.rs:function:returned_let 67-70 "pub fn returned_let()"
+symbol Rust:src/bound.rs:function:alias_chain 72-74 "pub fn alias_chain()"
+symbol Rust:src/bound.rs:function:alias_let 76-79 "pub fn alias_let()"
+symbol Rust:src/bound.rs:function:shadow_let 81-94 "pub fn shadow_let()"
+symbol Rust:src/bound.rs:struct:Lamp#sig:d49c2cbeee81eea5 82-82 "struct Lamp" in Rust:src/bound.rs:function:shadow_let
+symbol Rust:src/bound.rs:method:Lamp.make#sig:9617bddeea9eed57 85-87 "fn make() -> Lamp" qualified "Lamp.make" in Rust:src/bound.rs:struct:Lamp#sig:d49c2cbeee81eea5
+symbol Rust:src/bound.rs:method:Lamp.glow#sig:9df50f8cf0469610 89-89 "fn glow(&self)" qualified "Lamp.glow" in Rust:src/bound.rs:struct:Lamp#sig:d49c2cbeee81eea5
+symbol Rust:src/bound.rs:function:test_chain 101-103 "fn test_chain()"
+symbol Rust:src/bound.rs:function:test_let 105-108 "fn test_let()"
+symbol Rust:src/generic.rs:struct:T 3-3 "pub struct T"
+symbol Rust:src/generic.rs:method:T.create 6-8 "pub fn create() -> T" qualified "T.create" in Rust:src/generic.rs:struct:T
+symbol Rust:src/generic.rs:method:T.poke 10-10 "pub fn poke(&self)" qualified "T.poke" in Rust:src/generic.rs:struct:T
+symbol Rust:src/generic.rs:function:param 13-15 "pub fn param<T: Make + Default>()"
+symbol Rust:src/generic.rs:struct:Fut 17-17 "pub struct Fut"
+symbol Rust:src/generic.rs:method:Fut.start 20-22 "pub async fn start() -> Fut" qualified "Fut.start" in Rust:src/generic.rs:struct:Fut
+symbol Rust:src/generic.rs:method:Fut.poll_it 24-24 "pub fn poll_it(&self)" qualified "Fut.poll_it" in Rust:src/generic.rs:struct:Fut
+symbol Rust:src/generic.rs:function:future 27-29 "pub fn future()"
+symbol Rust:src/item.rs:struct:Item 3-3 "pub struct Item"
+symbol Rust:src/item.rs:method:Item.make 8-10 "pub fn make() -> Item" qualified "Item.make" in Rust:src/item.rs:struct:Item
+symbol Rust:src/item.rs:method:Item.other 12-14 "pub fn other() -> Other" qualified "Item.other" in Rust:src/item.rs:struct:Item
+symbol Rust:src/item.rs:method:Item.only_item 16-16 "pub fn only_item(&self)" qualified "Item.only_item" in Rust:src/item.rs:struct:Item
+symbol Rust:src/lib.rs:struct:Foo 11-11 "pub struct Foo"
+symbol Rust:src/lib.rs:method:Foo.new 14-16 "pub fn new() -> Self" qualified "Foo.new" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.opaque 18-20 "pub fn opaque() -> impl std::fmt::Debug" qualified "Foo.opaque" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.bar 22-22 "pub fn bar(&self)" qualified "Foo.bar" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.self_literal 24-26 "pub fn self_literal(&self)" qualified "Foo.self_literal" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.self_new 28-30 "pub fn self_new(&self)" qualified "Foo.self_new" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.named_literal 32-34 "pub fn named_literal(&self)" qualified "Foo.named_literal" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.named_new 36-38 "pub fn named_new(&self)" qualified "Foo.named_new" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.unknown_return 40-42 "pub fn unknown_return(&self)" qualified "Foo.unknown_return" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.in_macro 44-46 "pub fn in_macro(&self)" qualified "Foo.in_macro" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.nested 48-53 "pub fn nested(&self)" qualified "Foo.nested" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:function:Foo.nested.inner 49-51 "fn inner()" qualified "Foo.nested.inner" in Rust:src/lib.rs:method:Foo.nested
+symbol Rust:src/lib.rs:struct:Baz 56-56 "pub struct Baz"
+symbol Rust:src/lib.rs:method:Baz.new 59-61 "pub fn new() -> Baz" qualified "Baz.new" in Rust:src/lib.rs:struct:Baz
+symbol Rust:src/lib.rs:method:Baz.bar 63-63 "pub fn bar(&self)" qualified "Baz.bar" in Rust:src/lib.rs:struct:Baz
+symbol Rust:src/lib.rs:trait:Shape 66-74 "pub trait Shape"
+symbol Rust:src/lib.rs:method:Shape.new 67-67 "fn new() -> Self" qualified "Shape.new" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:method:Shape.draw 69-71 "fn draw(&self)" qualified "Shape.draw" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:method:Shape.bar 73-73 "fn bar(&self)" qualified "Shape.bar" in Rust:src/lib.rs:trait:Shape
+symbol Rust:src/lib.rs:function:reference 76-78 "pub fn reference()"
+symbol Rust:src/lib.rs:function:imported 80-82 "pub fn imported()"
+symbol Rust:src/lib.rs:function:returned_elsewhere 84-86 "pub fn returned_elsewhere()"
+symbol Rust:src/lib.rs:function:macro_reference 88-90 "pub fn macro_reference()"
+symbol Rust:src/lib.rs:function:macro_named 92-94 "pub fn macro_named()"
+symbol Rust:src/lib.rs:method:Foo.clone 97-100 "fn clone(&self) -> Self" qualified "Foo.clone" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:trait:Make 103-106 "pub trait Make"
+symbol Rust:src/lib.rs:method:Make.make 105-105 "fn make() -> Self::Output" qualified "Make.make" in Rust:src/lib.rs:trait:Make
+symbol Rust:src/lib.rs:struct:Output 108-108 "pub struct Output"
+symbol Rust:src/lib.rs:method:Output.bar 111-111 "pub fn bar(&self)" qualified "Output.bar" in Rust:src/lib.rs:struct:Output
+symbol Rust:src/lib.rs:struct:Maker 114-114 "pub struct Maker"
+symbol Rust:src/lib.rs:method:Maker.make 119-121 "fn make() -> Self::Output" qualified "Maker.make" in Rust:src/lib.rs:struct:Maker
+symbol Rust:src/lib.rs:method:Maker.unit 125-125 "pub fn unit()" qualified "Maker.unit" in Rust:src/lib.rs:struct:Maker
+symbol Rust:src/lib.rs:function:associated_type 128-130 "pub fn associated_type()"
+symbol Rust:src/lib.rs:function:unit_return 132-134 "pub fn unit_return()"
+symbol Rust:src/macros.rs:struct:Holder 1-1 "pub struct Holder"
+symbol Rust:src/macros.rs:method:Holder.make 4-6 "pub fn make() -> Holder" qualified "Holder.make" in Rust:src/macros.rs:struct:Holder
+symbol Rust:src/macros.rs:method:Holder.hold 8-8 "pub fn hold(&self)" qualified "Holder.hold" in Rust:src/macros.rs:struct:Holder
+symbol Rust:src/macros.rs:method:Holder.strself 10-12 "pub fn strself(&self) -> &'static str" qualified "Holder.strself" in Rust:src/macros.rs:struct:Holder
+symbol Rust:src/macros.rs:function:stringify_make 15-17 "pub fn stringify_make() -> &'static str"
+symbol Rust:src/macros.rs:function:custom_ignored 19-24 "pub fn custom_ignored()"
+symbol Rust:src/macros.rs:function:macro_rules_def 26-32 "pub fn macro_rules_def()"
+symbol Rust:src/macros.rs:function:printed 34-36 "pub fn printed()"
+symbol Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259 2-2 "pub struct Dup"
+symbol Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f 5-7 "pub fn make() -> Self" qualified "Dup.make" in Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259
+symbol Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb 9-9 "pub fn go(&self)" qualified "Dup.go" in Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259
+symbol Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259#2 14-14 "pub struct Dup"
+symbol Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 17-19 "pub fn make() -> Self" qualified "Dup.make" in Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259#2
+symbol Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 21-21 "pub fn go(&self)" qualified "Dup.go" in Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259#2
+symbol Rust:src/modules.rs:struct:Conv 25-25 "pub struct Conv"
+symbol Rust:src/modules.rs:method:Conv.to_b 28-30 "pub fn to_b() -> b::Dup" qualified "Conv.to_b" in Rust:src/modules.rs:struct:Conv
+symbol Rust:src/modules.rs:function:dup_make_b 33-35 "pub fn dup_make_b()"
+symbol Rust:src/modules.rs:function:dup_make_a 37-39 "pub fn dup_make_a()"
+symbol Rust:src/modules.rs:function:dup_literal_b 41-43 "pub fn dup_literal_b()"
+symbol Rust:src/modules.rs:function:returned_b 45-47 "pub fn returned_b()"
+symbol Rust:src/modules.rs:function:bare_unknown 49-51 "pub fn bare_unknown()"
+symbol Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 53-53 "pub struct Gear"
+symbol Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 56-58 "pub fn new() -> Gear" qualified "Gear.new" in Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89
+symbol Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0 60-60 "pub fn turn(&self)" qualified "Gear.turn" in Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89
+symbol Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89#2 64-64 "pub struct Gear"
+symbol Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048#2 67-69 "pub fn new() -> Gear" qualified "Gear.new" in Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89#2
+symbol Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2 71-71 "pub fn turn(&self)" qualified "Gear.turn" in Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89#2
+symbol Rust:src/modules.rs:function:outer_gear 77-79 "pub fn outer_gear()"
+symbol Rust:src/modules.rs:function:local_gear 81-93 "pub fn local_gear()"
+symbol Rust:src/modules.rs:struct:Gear#sig:60fccbc6b4aed7dd 82-82 "struct Gear" in Rust:src/modules.rs:function:local_gear
+symbol Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d 85-87 "fn new() -> Gear" qualified "Gear.new" in Rust:src/modules.rs:struct:Gear#sig:60fccbc6b4aed7dd
+symbol Rust:src/modules.rs:method:Gear.turn#sig:2ec5bc4a6d7984b6 89-89 "fn turn(&self)" qualified "Gear.turn" in Rust:src/modules.rs:struct:Gear#sig:60fccbc6b4aed7dd
+symbol Rust:src/modules.rs:function:aliased 95-97 "pub fn aliased()"
+symbol Rust:src/other.rs:struct:Other 1-1 "pub struct Other"
+symbol Rust:src/other.rs:method:Other.only_other 4-4 "pub fn only_other(&self)" qualified "Other.only_other" in Rust:src/other.rs:struct:Other
+symbol Rust:src/shadow.rs:function:shadowed 7-9 "pub fn shadowed()"
+symbol Rust:src/shadow.rs:function:qualified 11-13 "pub fn qualified()"
+symbol Rust:src/workspace.rs:function:imported 8-10 "pub fn imported()"
+symbol Rust:src/workspace.rs:function:qualified 12-14 "pub fn qualified()"
+symbol Rust:src/workspace.rs:function:absolute 16-18 "pub fn absolute()"
+symbol Rust:src/workspace.rs:function:imported_local 20-23 "pub fn imported_local()"
+symbol Rust:src/workspace.rs:function:by_lib_name 25-27 "pub fn by_lib_name()"
+symbol Rust:src/workspace.rs:function:outside_crate 29-31 "pub fn outside_crate()"
+symbol Rust:src/workspace.rs:function:twin_crate 33-35 "pub fn twin_crate()"
+symbol Rust:src/workspace.rs:function:raw_type 37-39 "pub fn raw_type()"
+symbol Rust:src/workspace.rs:function:logged 41-43 "pub fn logged()"
+symbol Rust:src/workspace.rs:function:traced 45-47 "pub fn traced()"
+symbol Rust:src/workspace.rs:struct:Opened 49-49 "pub struct Opened"
+symbol Rust:src/workspace.rs:method:Opened.open 52-54 "pub fn open() -> Result<Self, ()>" qualified "Opened.open" in Rust:src/workspace.rs:struct:Opened
+symbol Rust:src/workspace.rs:method:Opened.len 56-58 "pub fn len(&self) -> usize" qualified "Opened.len" in Rust:src/workspace.rs:struct:Opened
+symbol Rust:src/workspace.rs:function:tried_local 61-65 "pub fn tried_local() -> Result<(), ()>"
+symbol Rust:src/workspace.rs:function:tried_chain 67-70 "pub fn tried_chain() -> Result<(), ()>"
+symbol Rust:src/workspace.rs:function:stringified 72-74 "pub fn stringified()"
+symbol Rust:src/workspace.rs:trait:Build 76-79 "pub trait Build"
+symbol Rust:src/workspace.rs:method:Build.build 78-78 "fn build() -> Self::Product" qualified "Build.build" in Rust:src/workspace.rs:trait:Build
+symbol Rust:src/workspace.rs:struct:Product 81-81 "pub struct Product"
+symbol Rust:src/workspace.rs:method:Product.len 84-86 "pub fn len(&self) -> usize" qualified "Product.len" in Rust:src/workspace.rs:struct:Product
+symbol Rust:src/workspace.rs:struct:Builder 89-89 "pub struct Builder"
+symbol Rust:src/workspace.rs:method:Builder.build 93-95 "fn build() -> Self::Product" qualified "Builder.build" in Rust:src/workspace.rs:struct:Builder
+symbol Rust:src/workspace.rs:function:associated_local 98-101 "pub fn associated_local()"
+symbol TOML:twins/a/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:twins/a/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:twins/a/Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:twins/a/Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:twins/a/src/lib.rs:struct:Cog 1-1 "pub struct Cog"
+symbol Rust:twins/a/src/lib.rs:method:Cog.new 4-6 "pub fn new() -> Self" qualified "Cog.new" in Rust:twins/a/src/lib.rs:struct:Cog
+symbol Rust:twins/a/src/lib.rs:method:Cog.grind 8-8 "pub fn grind(&self)" qualified "Cog.grind" in Rust:twins/a/src/lib.rs:struct:Cog
+symbol TOML:twins/b/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:twins/b/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:twins/b/Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:twins/b/Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:twins/b/src/lib.rs:function:nothing 1-1 "pub fn nothing()"
+symbol TOML:widgets/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:widgets/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:widgets/Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:widgets/Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:widgets/src/lib.rs:struct:Widget 1-1 "pub struct Widget"
+symbol Rust:widgets/src/lib.rs:method:Widget.new 4-6 "pub fn new() -> Self" qualified "Widget.new" in Rust:widgets/src/lib.rs:struct:Widget
+symbol Rust:widgets/src/lib.rs:method:Widget.spin 8-8 "pub fn spin(&self)" qualified "Widget.spin" in Rust:widgets/src/lib.rs:struct:Widget
+symbol Rust:widgets/src/lib.rs:struct:Gear 11-11 "pub struct Gear"
+symbol Rust:widgets/src/lib.rs:method:Gear.new 14-16 "pub fn new() -> Self" qualified "Gear.new" in Rust:widgets/src/lib.rs:struct:Gear
+symbol Rust:widgets/src/lib.rs:method:Gear.turn 18-18 "pub fn turn(&self)" qualified "Gear.turn" in Rust:widgets/src/lib.rs:struct:Gear
+CALLS Rust:src/bound.rs:function:alias_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/bound.rs:function:alias_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:function:qualified_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/bound.rs:function:qualified_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:function:returned_chain -> Rust:src/bound.rs:method:Conv.to_b exact 0.92 file/symbol
+CALLS Rust:src/bound.rs:function:returned_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/bound.rs:function:returned_let -> Rust:src/bound.rs:method:Conv.to_b exact 0.92 file/symbol
+CALLS Rust:src/bound.rs:function:returned_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:function:shadow_let -> Rust:src/bound.rs:method:Lamp.glow#sig:9df50f8cf0469610 name_only 0.62 file/symbol
+CALLS Rust:src/bound.rs:function:test_chain -> Rust:src/bound.rs:method:Conv.to_b exact 0.92 file/symbol
+CALLS Rust:src/bound.rs:function:test_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/bound.rs:function:test_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred 0.77 file/symbol
+CALLS Rust:src/bound.rs:method:Lamp.self_chain -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred 0.81 file/symbol
+CALLS Rust:src/bound.rs:method:Lamp.self_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred 0.77 file/symbol
+CALLS Rust:src/generic.rs:function:future -> Rust:src/generic.rs:method:Fut.start exact 0.92 file/symbol
+CALLS Rust:src/generic.rs:function:param -> Rust:src/generic.rs:method:T.create exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.make import_resolved 0.86 module/symbol
+CALLS Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.only_item type_inferred 0.81 module/symbol
+CALLS Rust:src/lib.rs:function:macro_named -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:macro_reference -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:reference -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/item.rs:method:Item.other import_resolved 0.86 module/symbol
+CALLS Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/other.rs:method:Other.only_other type_inferred 0.81 module/symbol
+CALLS Rust:src/lib.rs:function:unit_return -> Rust:src/lib.rs:method:Maker.unit exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.clone -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.in_macro -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.named_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.named_new -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.self_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.unknown_return -> Rust:src/lib.rs:method:Foo.opaque exact 0.92 file/symbol
+CALLS Rust:src/macros.rs:function:printed -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:aliased -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:dup_literal_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:dup_make_a -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:dup_make_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:local_gear -> Rust:src/modules.rs:method:Gear.turn#sig:2ec5bc4a6d7984b6 name_only 0.62 file/symbol
+CALLS Rust:src/modules.rs:function:outer_gear -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0 type_inferred 0.81 file/symbol
+CALLS Rust:src/modules.rs:function:returned_b -> Rust:src/modules.rs:method:Conv.to_b exact 0.92 file/symbol
+CALLS Rust:src/modules.rs:function:returned_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred 0.81 file/symbol
+CALLS Rust:src/shadow.rs:function:qualified -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.81 module/symbol
+CALLS Rust:src/shadow.rs:function:qualified -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
+CALLS Rust:src/shadow.rs:function:shadowed -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
+CALLS Rust:src/workspace.rs:function:absolute -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.81 module/symbol
+CALLS Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Builder.build name_only 0.62 file/symbol
+CALLS Rust:src/workspace.rs:function:by_lib_name -> Rust:engine/src/lib.rs:method:Engine.run type_inferred 0.81 module/symbol
+CALLS Rust:src/workspace.rs:function:imported_local -> Rust:widgets/src/lib.rs:method:Widget.new import_resolved 0.86 module/symbol
+CALLS Rust:src/workspace.rs:function:imported_local -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.77 module/symbol
+CALLS Rust:src/workspace.rs:function:imported -> Rust:widgets/src/lib.rs:method:Widget.new import_resolved 0.86 module/symbol
+CALLS Rust:src/workspace.rs:function:imported -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.81 module/symbol
+CALLS Rust:src/workspace.rs:function:logged -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
+CALLS Rust:src/workspace.rs:function:qualified -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred 0.81 module/symbol
+CALLS Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.hold type_inferred 0.81 module/symbol
+CALLS Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.make import_resolved 0.86 module/symbol
+CALLS Rust:src/workspace.rs:function:tried_chain -> Rust:src/workspace.rs:method:Opened.len type_inferred 0.81 file/symbol
+CALLS Rust:src/workspace.rs:function:tried_chain -> Rust:src/workspace.rs:method:Opened.open exact 0.92 file/symbol
+CALLS Rust:src/workspace.rs:function:tried_local -> Rust:src/workspace.rs:method:Opened.len type_inferred 0.77 file/symbol
+CALLS Rust:src/workspace.rs:function:tried_local -> Rust:src/workspace.rs:method:Opened.open exact 0.92 file/symbol
+CALLS Rust:src/workspace.rs:function:twin_crate -> Rust:twins/a/src/lib.rs:method:Cog.new import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:engine/Cargo.toml:section:lib -> external:config:toml/lib pattern 0.7 external/config
+CONFIGURES TOML:engine/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:engine/Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:engine/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:engine/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:twins/a/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:twins/a/Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:twins/a/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:twins/a/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:twins/b/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:twins/b/Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:twins/b/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:twins/b/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:widgets/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:widgets/Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:widgets/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:widgets/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:engine/src/lib.rs:struct:Engine -> Rust:engine/src/lib.rs:method:Engine.new exact 1 file/symbol
+CONTAINS Rust:engine/src/lib.rs:struct:Engine -> Rust:engine/src/lib.rs:method:Engine.run exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:function:shadow_let -> Rust:src/bound.rs:struct:Lamp#sig:d49c2cbeee81eea5 exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Conv -> Rust:src/bound.rs:method:Conv.to_b exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259#2 -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259#2 -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b -> Rust:src/bound.rs:method:Lamp.make#sig:03b9aca1862e1c1f exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b -> Rust:src/bound.rs:method:Lamp.self_chain exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b -> Rust:src/bound.rs:method:Lamp.self_let exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Lamp#sig:d49c2cbeee81eea5 -> Rust:src/bound.rs:method:Lamp.glow#sig:9df50f8cf0469610 exact 1 file/symbol
+CONTAINS Rust:src/bound.rs:struct:Lamp#sig:d49c2cbeee81eea5 -> Rust:src/bound.rs:method:Lamp.make#sig:9617bddeea9eed57 exact 1 file/symbol
+CONTAINS Rust:src/generic.rs:struct:Fut -> Rust:src/generic.rs:method:Fut.poll_it exact 1 file/symbol
+CONTAINS Rust:src/generic.rs:struct:Fut -> Rust:src/generic.rs:method:Fut.start exact 1 file/symbol
+CONTAINS Rust:src/generic.rs:struct:T -> Rust:src/generic.rs:method:T.create exact 1 file/symbol
+CONTAINS Rust:src/generic.rs:struct:T -> Rust:src/generic.rs:method:T.poke exact 1 file/symbol
+CONTAINS Rust:src/item.rs:struct:Item -> Rust:src/item.rs:method:Item.make exact 1 file/symbol
+CONTAINS Rust:src/item.rs:struct:Item -> Rust:src/item.rs:method:Item.only_item exact 1 file/symbol
+CONTAINS Rust:src/item.rs:struct:Item -> Rust:src/item.rs:method:Item.other exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:method:Foo.nested -> Rust:src/lib.rs:function:Foo.nested.inner exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Baz -> Rust:src/lib.rs:method:Baz.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Baz -> Rust:src/lib.rs:method:Baz.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.clone exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.in_macro exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.named_literal exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.named_new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.nested exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.opaque exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.self_literal exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.self_new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.unknown_return exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Maker -> Rust:src/lib.rs:method:Maker.make exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Maker -> Rust:src/lib.rs:method:Maker.unit exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Output -> Rust:src/lib.rs:method:Output.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Make -> Rust:src/lib.rs:method:Make.make exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.draw exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:trait:Shape -> Rust:src/lib.rs:method:Shape.new exact 1 file/symbol
+CONTAINS Rust:src/macros.rs:struct:Holder -> Rust:src/macros.rs:method:Holder.hold exact 1 file/symbol
+CONTAINS Rust:src/macros.rs:struct:Holder -> Rust:src/macros.rs:method:Holder.make exact 1 file/symbol
+CONTAINS Rust:src/macros.rs:struct:Holder -> Rust:src/macros.rs:method:Holder.strself exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:function:local_gear -> Rust:src/modules.rs:struct:Gear#sig:60fccbc6b4aed7dd exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Conv -> Rust:src/modules.rs:method:Conv.to_b exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259#2 -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259#2 -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259 -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259 -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Gear#sig:60fccbc6b4aed7dd -> Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Gear#sig:60fccbc6b4aed7dd -> Rust:src/modules.rs:method:Gear.turn#sig:2ec5bc4a6d7984b6 exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89#2 -> Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048#2 exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89#2 -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2 exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 -> Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 exact 1 file/symbol
+CONTAINS Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0 exact 1 file/symbol
+CONTAINS Rust:src/other.rs:struct:Other -> Rust:src/other.rs:method:Other.only_other exact 1 file/symbol
+CONTAINS Rust:src/workspace.rs:struct:Builder -> Rust:src/workspace.rs:method:Builder.build exact 1 file/symbol
+CONTAINS Rust:src/workspace.rs:struct:Opened -> Rust:src/workspace.rs:method:Opened.len exact 1 file/symbol
+CONTAINS Rust:src/workspace.rs:struct:Opened -> Rust:src/workspace.rs:method:Opened.open exact 1 file/symbol
+CONTAINS Rust:src/workspace.rs:struct:Product -> Rust:src/workspace.rs:method:Product.len exact 1 file/symbol
+CONTAINS Rust:src/workspace.rs:trait:Build -> Rust:src/workspace.rs:method:Build.build exact 1 file/symbol
+CONTAINS Rust:twins/a/src/lib.rs:struct:Cog -> Rust:twins/a/src/lib.rs:method:Cog.grind exact 1 file/symbol
+CONTAINS Rust:twins/a/src/lib.rs:struct:Cog -> Rust:twins/a/src/lib.rs:method:Cog.new exact 1 file/symbol
+CONTAINS Rust:widgets/src/lib.rs:struct:Gear -> Rust:widgets/src/lib.rs:method:Gear.new exact 1 file/symbol
+CONTAINS Rust:widgets/src/lib.rs:struct:Gear -> Rust:widgets/src/lib.rs:method:Gear.turn exact 1 file/symbol
+CONTAINS Rust:widgets/src/lib.rs:struct:Widget -> Rust:widgets/src/lib.rs:method:Widget.new exact 1 file/symbol
+CONTAINS Rust:widgets/src/lib.rs:struct:Widget -> Rust:widgets/src/lib.rs:method:Widget.spin exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:engine/Cargo.toml -> TOML:engine/Cargo.toml:section:lib exact 1 file/symbol
+DEFINES file:engine/Cargo.toml -> TOML:engine/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:engine/Cargo.toml -> TOML:engine/Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:engine/Cargo.toml -> TOML:engine/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:engine/Cargo.toml -> TOML:engine/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:engine/src/lib.rs -> Rust:engine/src/lib.rs:method:Engine.new exact 1 file/symbol
+DEFINES file:engine/src/lib.rs -> Rust:engine/src/lib.rs:method:Engine.run exact 1 file/symbol
+DEFINES file:engine/src/lib.rs -> Rust:engine/src/lib.rs:struct:Engine exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:alias_chain exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:alias_let exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:qualified_chain exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:qualified_let exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:returned_chain exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:returned_let exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:shadow_let exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:test_chain exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:function:test_let exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Conv.to_b exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Lamp.glow#sig:9df50f8cf0469610 exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Lamp.make#sig:03b9aca1862e1c1f exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Lamp.make#sig:9617bddeea9eed57 exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Lamp.self_chain exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:method:Lamp.self_let exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:struct:Conv exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259#2 exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b exact 1 file/symbol
+DEFINES file:src/bound.rs -> Rust:src/bound.rs:struct:Lamp#sig:d49c2cbeee81eea5 exact 1 file/symbol
+DEFINES file:src/generic.rs -> Rust:src/generic.rs:function:future exact 1 file/symbol
+DEFINES file:src/generic.rs -> Rust:src/generic.rs:function:param exact 1 file/symbol
+DEFINES file:src/generic.rs -> Rust:src/generic.rs:method:Fut.poll_it exact 1 file/symbol
+DEFINES file:src/generic.rs -> Rust:src/generic.rs:method:Fut.start exact 1 file/symbol
+DEFINES file:src/generic.rs -> Rust:src/generic.rs:method:T.create exact 1 file/symbol
+DEFINES file:src/generic.rs -> Rust:src/generic.rs:method:T.poke exact 1 file/symbol
+DEFINES file:src/generic.rs -> Rust:src/generic.rs:struct:Fut exact 1 file/symbol
+DEFINES file:src/generic.rs -> Rust:src/generic.rs:struct:T exact 1 file/symbol
+DEFINES file:src/item.rs -> Rust:src/item.rs:method:Item.make exact 1 file/symbol
+DEFINES file:src/item.rs -> Rust:src/item.rs:method:Item.only_item exact 1 file/symbol
+DEFINES file:src/item.rs -> Rust:src/item.rs:method:Item.other exact 1 file/symbol
+DEFINES file:src/item.rs -> Rust:src/item.rs:struct:Item exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:Foo.nested.inner exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:associated_type exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:imported exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:macro_named exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:macro_reference exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:reference exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:returned_elsewhere exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:unit_return exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Baz.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Baz.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.clone exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.in_macro exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.named_literal exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.named_new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.nested exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.opaque exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.self_literal exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.self_new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.unknown_return exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Make.make exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Maker.make exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Maker.unit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Output.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.draw exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Shape.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Baz exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Foo exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Maker exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Output exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Make exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:trait:Shape exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:function:custom_ignored exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:function:macro_rules_def exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:function:printed exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:function:stringify_make exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:method:Holder.hold exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:method:Holder.make exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:method:Holder.strself exact 1 file/symbol
+DEFINES file:src/macros.rs -> Rust:src/macros.rs:struct:Holder exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:function:aliased exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:function:bare_unknown exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:function:dup_literal_b exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:function:dup_make_a exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:function:dup_make_b exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:function:local_gear exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:function:outer_gear exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:function:returned_b exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Conv.to_b exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048#2 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Gear.turn#sig:2ec5bc4a6d7984b6 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:struct:Conv exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259#2 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:struct:Gear#sig:60fccbc6b4aed7dd exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 1 file/symbol
+DEFINES file:src/modules.rs -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89#2 exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:method:Other.only_other exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:struct:Other exact 1 file/symbol
+DEFINES file:src/shadow.rs -> Rust:src/shadow.rs:function:qualified exact 1 file/symbol
+DEFINES file:src/shadow.rs -> Rust:src/shadow.rs:function:shadowed exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:absolute exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:associated_local exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:by_lib_name exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:imported exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:imported_local exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:logged exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:outside_crate exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:qualified exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:raw_type exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:stringified exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:traced exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:tried_chain exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:tried_local exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:function:twin_crate exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:method:Build.build exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:method:Builder.build exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:method:Opened.len exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:method:Opened.open exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:method:Product.len exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:struct:Builder exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:struct:Opened exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:struct:Product exact 1 file/symbol
+DEFINES file:src/workspace.rs -> Rust:src/workspace.rs:trait:Build exact 1 file/symbol
+DEFINES file:twins/a/Cargo.toml -> TOML:twins/a/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:twins/a/Cargo.toml -> TOML:twins/a/Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:twins/a/Cargo.toml -> TOML:twins/a/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:twins/a/Cargo.toml -> TOML:twins/a/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:twins/a/src/lib.rs -> Rust:twins/a/src/lib.rs:method:Cog.grind exact 1 file/symbol
+DEFINES file:twins/a/src/lib.rs -> Rust:twins/a/src/lib.rs:method:Cog.new exact 1 file/symbol
+DEFINES file:twins/a/src/lib.rs -> Rust:twins/a/src/lib.rs:struct:Cog exact 1 file/symbol
+DEFINES file:twins/b/Cargo.toml -> TOML:twins/b/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:twins/b/Cargo.toml -> TOML:twins/b/Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:twins/b/Cargo.toml -> TOML:twins/b/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:twins/b/Cargo.toml -> TOML:twins/b/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:twins/b/src/lib.rs -> Rust:twins/b/src/lib.rs:function:nothing exact 1 file/symbol
+DEFINES file:widgets/Cargo.toml -> TOML:widgets/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:widgets/Cargo.toml -> TOML:widgets/Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:widgets/Cargo.toml -> TOML:widgets/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:widgets/Cargo.toml -> TOML:widgets/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:method:Gear.new exact 1 file/symbol
+DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:method:Gear.turn exact 1 file/symbol
+DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:method:Widget.new exact 1 file/symbol
+DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:method:Widget.spin exact 1 file/symbol
+DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:struct:Gear exact 1 file/symbol
+DEFINES file:widgets/src/lib.rs -> Rust:widgets/src/lib.rs:struct:Widget exact 1 file/symbol
+IMPLEMENTS Rust:src/lib.rs:struct:Foo -> external:type:Clone name_only 0.8 external/external
+IMPLEMENTS Rust:src/lib.rs:struct:Maker -> Rust:src/lib.rs:trait:Make exact 0.9 file/symbol
+IMPLEMENTS Rust:src/workspace.rs:struct:Builder -> Rust:src/workspace.rs:trait:Build exact 0.9 file/symbol
+IMPORTS file:src/bound.rs -> external:import:b as other name_only 0.8 external/external
+IMPORTS file:src/bound.rs -> external:import:outside::prelude::* name_only 0.8 external/external
+IMPORTS file:src/bound.rs -> file:src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:src/generic.rs -> file:src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:src/item.rs -> file:src/other.rs import_resolved 0.88 module/file
+IMPORTS file:src/lib.rs -> file:src/item.rs import_resolved 0.88 module/file
+IMPORTS file:src/modules.rs -> external:import:m::Gear as Cog name_only 0.8 external/external
+IMPORTS file:src/shadow.rs -> file:src/macros.rs import_resolved 0.88 module/file
+IMPORTS file:src/workspace.rs -> external:import:kernel::Engine name_only 0.8 external/external
+IMPORTS file:src/workspace.rs -> external:import:serde::Gear name_only 0.8 external/external
+IMPORTS file:src/workspace.rs -> file:src/macros.rs import_resolved 0.88 module/file
+IMPORTS file:src/workspace.rs -> file:twins/a/src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:src/workspace.rs -> file:widgets/src/lib.rs import_resolved 0.88 module/file
+OVERRIDES Rust:src/lib.rs:method:Maker.make -> Rust:src/lib.rs:method:Make.make exact 0.85 module/symbol
+OVERRIDES Rust:src/workspace.rs:method:Builder.build -> Rust:src/workspace.rs:method:Build.build exact 0.85 module/symbol
+RETURNS_TYPE Rust:src/bound.rs:method:Conv.to_b -> Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/bound.rs:method:Lamp.make#sig:9617bddeea9eed57 -> Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/generic.rs:method:Fut.start -> Rust:src/generic.rs:struct:Fut exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/generic.rs:method:T.create -> Rust:src/generic.rs:struct:T exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/item.rs:method:Item.make -> Rust:src/item.rs:struct:Item exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/item.rs:method:Item.other -> Rust:src/other.rs:struct:Other import_resolved 0.85 module/symbol
+RETURNS_TYPE Rust:src/lib.rs:method:Baz.new -> Rust:src/lib.rs:struct:Baz exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:method:Make.make -> Rust:src/lib.rs:struct:Output exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:method:Maker.make -> Rust:src/lib.rs:struct:Output exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/macros.rs:method:Holder.make -> Rust:src/macros.rs:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/modules.rs:method:Conv.to_b -> Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259 exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048#2 -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/workspace.rs:method:Build.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/workspace.rs:method:Builder.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
+SIMILAR_TO Rust:src/bound.rs:method:Conv.to_b -> Rust:src/modules.rs:method:Conv.to_b pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f -> Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/bound.rs:method:Dup.make#sig:03b9aca1862e1c1f -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Shape.draw pattern 0.83 workspace/symbol
+SIMILAR_TO Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f -> Rust:src/modules.rs:method:Dup.make#sig:03b9aca1862e1c1f#2 pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048#2 -> Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d pattern 0.91 workspace/symbol
+SIMILAR_TO Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 -> Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048#2 pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 -> Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d pattern 0.91 workspace/symbol
+SIMILAR_TO Rust:src/workspace.rs:method:Opened.len -> Rust:src/workspace.rs:method:Product.len pattern 1 workspace/symbol
+TESTS Rust:src/bound.rs:function:test_chain -> file:src/bound.rs exact 1 module/file
+TESTS Rust:src/bound.rs:function:test_let -> file:src/bound.rs exact 1 module/file
+USES_TYPE Rust:src/bound.rs:method:Conv.to_b -> Rust:src/bound.rs:struct:Dup#sig:841cb86ec71cd259 exact 0.85 file/symbol
+USES_TYPE Rust:src/bound.rs:method:Lamp.make#sig:9617bddeea9eed57 -> Rust:src/bound.rs:struct:Lamp#sig:18d1051b701b5b8b exact 0.85 file/symbol
+USES_TYPE Rust:src/generic.rs:function:param -> Rust:src/lib.rs:trait:Make import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/generic.rs:method:Fut.start -> Rust:src/generic.rs:struct:Fut exact 0.85 file/symbol
+USES_TYPE Rust:src/generic.rs:method:T.create -> Rust:src/generic.rs:struct:T exact 0.85 file/symbol
+USES_TYPE Rust:src/item.rs:method:Item.make -> Rust:src/item.rs:struct:Item exact 0.85 file/symbol
+USES_TYPE Rust:src/item.rs:method:Item.other -> Rust:src/other.rs:struct:Other import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/lib.rs:method:Baz.new -> Rust:src/lib.rs:struct:Baz exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Make.make -> Rust:src/lib.rs:struct:Output exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:Maker.make -> Rust:src/lib.rs:struct:Output exact 0.85 file/symbol
+USES_TYPE Rust:src/macros.rs:method:Holder.make -> Rust:src/macros.rs:struct:Holder exact 0.85 file/symbol
+USES_TYPE Rust:src/modules.rs:method:Conv.to_b -> Rust:src/modules.rs:struct:Dup#sig:841cb86ec71cd259 exact 0.85 file/symbol
+USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048#2 -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
+USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:1901a9418106c048 -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
+USES_TYPE Rust:src/modules.rs:method:Gear.new#sig:205104cce94e405d -> Rust:src/modules.rs:struct:Gear#sig:c65b987bae195c89 exact 0.85 file/symbol
+USES_TYPE Rust:src/workspace.rs:method:Build.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
+USES_TYPE Rust:src/workspace.rs:method:Builder.build -> Rust:src/workspace.rs:struct:Product exact 0.85 file/symbol
+records sha256 21d831e81f8ab1723fc891249677a8a0a6808f5c135ccfa18f3d0bc02ca980bf

@@ -1447,7 +1447,7 @@ impl<'a> Calls<'a> {
             "Kotlin" | "C#" => self.member_chains(idx, from, &stripped, &vars, &mut calls, emit),
             _ => {}
         }
-        self.chains(idx, from, &stripped, &vars, emit);
+        self.chains(idx, from, &stripped, offset, &vars, emit);
         // The production import-name scanner is extension based. A
         // shebang enables Python parsing but does not bind module selectors.
         let imports_enabled = from.language != "Python"
@@ -1665,6 +1665,7 @@ impl<'a> Calls<'a> {
         idx: &Index<'_>,
         from: &Symbol,
         block: &str,
+        offset: usize,
         vars: &Variables,
         emit: &mut dyn FnMut(Relation),
     ) {
@@ -1710,6 +1711,14 @@ impl<'a> Calls<'a> {
                 }
                 patterns
             });
+        // A Rust macro's or attribute's tokens start after a `!` or `#`:
+        // a chain before the first one is outside every token tree, and
+        // the unread guard below is not consulted for it.
+        let first_tree = if from.language == "Rust" {
+            block.find(['!', '#'])
+        } else {
+            None
+        };
         let mut seen = HashSet::new();
         for &(depth, ctor, new, ref pattern) in PATTERNS.iter() {
             if new && !block.contains("new") {
@@ -1719,6 +1728,21 @@ impl<'a> Calls<'a> {
                 if from.language == "JavaScript"
                     && !new
                     && selector_prefix(&block[..c.get(1).unwrap().start()])
+                {
+                    continue;
+                }
+                // The syntax tree resolves a Rust call on a literal or an
+                // associated call's result, and withholds an unknown type;
+                // the later hops of a longer chain stay here. Tokens a macro
+                // does not evaluate hold no call.
+                if from.language == "Rust"
+                    && (depth == 0
+                        && c.get(2)
+                            .is_some_and(|m| self.rust_chain_at(offset + m.start()))
+                        || [c.get(0), c.get(depth + 2)].into_iter().flatten().any(|m| {
+                            first_tree.is_some_and(|t| t < m.start())
+                                && self.rust_unread_at(offset + m.start())
+                        }))
                 {
                     continue;
                 }
