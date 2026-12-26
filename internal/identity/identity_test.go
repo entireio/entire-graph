@@ -1,6 +1,8 @@
 package identity
 
 import (
+	"bufio"
+	"bytes"
 	"os"
 	"strings"
 	"testing"
@@ -15,24 +17,73 @@ func TestDeriveVector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	r, want := parseVector(t, data)
+	if got := r.Derive(); got != want || want == "" {
+		t.Fatalf("Derive() = %q, want %q", got, want)
+	}
+}
+
+// parseVector reads testdata/derive.txt. It splits lines as parseFile does,
+// so a checkout that writes CRLF line endings reads the same vector.
+func parseVector(t *testing.T, data []byte) (Revisions, string) {
+	t.Helper()
 	r := Revisions{Languages: map[string]string{}}
 	want := ""
-	for _, line := range strings.Split(string(data), "\n") {
+	scanner := bufio.NewScanner(bytes.NewReader(data))
+	for scanner.Scan() {
+		line := scanner.Text()
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		fields := strings.SplitN(line, " ", 3)
-		switch fields[0] {
-		case "core":
+		switch {
+		case fields[0] == "core" && len(fields) == 2:
 			r.Core = fields[1]
-		case "language":
+		case fields[0] == "language" && len(fields) == 3:
 			r.Languages[fields[2]] = fields[1]
-		case "want":
+		case fields[0] == "want" && len(fields) == 2:
 			want = fields[1]
+		default:
+			t.Fatalf("unexpected vector line %q", line)
 		}
 	}
-	if got := r.Derive(); got != want || want == "" {
-		t.Fatalf("Derive() = %q, want %q", got, want)
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return r, want
+}
+
+// TestVectorAndRevisionFilesReadTheSameWithCRLF feeds both readers the bytes
+// a checkout with CRLF line endings produces: each must read the values the
+// LF bytes give, with no carriage return left in any of them.
+func TestVectorAndRevisionFilesReadTheSameWithCRLF(t *testing.T) {
+	crlf := func(s string) []byte { return []byte(strings.ReplaceAll(s, "\n", "\r\n")) }
+	vector := "# comment\ncore 7\nlanguage 2 C++\nlanguage 1 Visual Basic .NET\nwant 7-x\n"
+	lfRevisions, lfWant := parseVector(t, []byte(vector))
+	crRevisions, crWant := parseVector(t, crlf(vector))
+	if crWant != lfWant || crRevisions.Derive() != lfRevisions.Derive() || crRevisions.Core != "7" {
+		t.Fatalf("CRLF vector read as %+v want %q, LF as %+v want %q", crRevisions, crWant, lfRevisions, lfWant)
+	}
+	files := map[string]string{
+		"revisions/core":                       "# core\nrevision: 7\n",
+		"revisions/languages/cpp":              "# C++\nlanguage: C++\nrevision: 2\n",
+		"revisions/languages/visual-basic-net": "language: Visual Basic .NET\nrevision: 1\n",
+	}
+	lfFS, crFS := fstest.MapFS{}, fstest.MapFS{}
+	for name, content := range files {
+		lfFS[name] = &fstest.MapFile{Data: []byte(content)}
+		crFS[name] = &fstest.MapFile{Data: crlf(content)}
+	}
+	lf, err := Parse(lfFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cr, err := Parse(crFS)
+	if err != nil {
+		t.Fatalf("Parse rejected CRLF revision files: %v", err)
+	}
+	if cr.Derive() != lf.Derive() || cr.Core != "7" || cr.Languages["C++"] != "2" {
+		t.Fatalf("CRLF revision files read as %+v, LF as %+v", cr, lf)
 	}
 }
 
