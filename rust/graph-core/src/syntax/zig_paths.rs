@@ -6,6 +6,10 @@
 //! container fields) each scope declares, the types a function's parameters
 //! and return type name, and the span of every test declaration. Call and
 //! signature resolution read these to bind a path only to what it names.
+//! For a method call on a value, it also reads the receiver of each call
+//! (`self.lexer`, `l.?`), the names parameters, declarations and captures
+//! bind with what they hold, the type of each container field, and the
+//! return type of each function.
 use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -169,11 +173,12 @@ pub(crate) struct Facts {
     /// of the declaration, in source order.
     pub(crate) signatures: Vec<(Range<usize>, Vec<TypeUse>)>,
     /// The receiver of each call through a field access that is a value
-    /// spelled as a name and steps, keyed like `calls`: `self.lexer` of
+    /// spelled as a name and steps, by the byte offset of the called
+    /// member's name, in source order, with that name: `self.lexer` of
     /// `self.lexer.deinit()`.
-    pub(crate) receivers: HashMap<usize, Receiver>,
+    pub(crate) receivers: Vec<(usize, String, Receiver)>,
     /// The names each parameter, `var` and `const` declaration, and capture
-    /// binds.
+    /// binds, by the first byte of their scope.
     pub(crate) bindings: HashMap<String, Vec<Binding>>,
     /// The type of each container field, by name, with the bytes of the
     /// container that declares it; `None` when it spells none.
@@ -196,40 +201,59 @@ impl Facts {
             .find(|c| span.contains(&c.at))
     }
 
-    /// The index in `signatures` of the function declared at each of
-    /// `symbols`, the bytes of each symbol by its id, in order of their first
-    /// byte: the first function that starts in those bytes and ends within
-    /// them. Both are in source order, so one pass over them finds every
-    /// one; `steps` counts the functions it looks at.
     /// The binding of `name` visible at byte `at`: the one in the innermost
     /// scope enclosing `at`. `None` when none is, or when that scope binds
-    /// the name more than once.
+    /// the name more than once. Scopes nest, so the innermost one that
+    /// encloses `at` starts last: the bindings are looked at from the last
+    /// scope starting at or before `at` backwards, up to the first that
+    /// encloses it.
     pub(crate) fn binding(&self, name: &str, at: usize) -> Option<&Binding> {
-        let mut visible = self
-            .bindings
-            .get(name)?
-            .iter()
-            .filter(|b| b.scope.contains(&at) && (!b.ordered || b.at <= at));
-        let first = visible.next()?;
-        let mut inner = (first, 1);
-        for b in visible {
-            match b.scope.len().cmp(&inner.0.scope.len()) {
-                std::cmp::Ordering::Less => inner = (b, 1),
-                std::cmp::Ordering::Equal => inner.1 += 1,
-                std::cmp::Ordering::Greater => {}
+        let all = self.bindings.get(name)?;
+        let before = all.partition_point(|b| b.scope.start <= at);
+        let mut inner: Option<(&Binding, usize)> = None;
+        for b in all[..before].iter().rev() {
+            if let Some((found, _)) = inner {
+                if b.scope.start < found.scope.start {
+                    break;
+                }
             }
+            if !b.scope.contains(&at) || b.ordered && b.at > at {
+                continue;
+            }
+            inner = match inner {
+                None => Some((b, 1)),
+                Some((found, n)) => match b.scope.len().cmp(&found.scope.len()) {
+                    std::cmp::Ordering::Less => Some((b, 1)),
+                    std::cmp::Ordering::Equal => Some((found, n + 1)),
+                    std::cmp::Ordering::Greater => Some((found, n)),
+                },
+            };
         }
-        (inner.1 == 1).then_some(inner.0)
+        inner.filter(|(_, n)| *n == 1).map(|(b, _)| b)
+    }
+
+    /// The bytes of the container a type declared in `span` declares: the
+    /// first container that starts in `span` and ends within it.
+    pub(crate) fn body(&self, span: Range<usize>) -> Option<&Range<usize>> {
+        let first = self.containers.partition_point(|c| c.start < span.start);
+        self.containers.get(first).filter(|c| c.end <= span.end)
     }
 
     /// The return type of the function declared in `span`, the bytes of its
     /// symbol: the first declaration that starts and ends in them.
     pub(crate) fn returned(&self, span: Range<usize>) -> Option<&ValueType> {
-        let first = self.returns.partition_point(|(decl, _)| decl.start < span.start);
+        let first = self
+            .returns
+            .partition_point(|(decl, _)| decl.start < span.start);
         let (decl, ty) = self.returns.get(first)?;
         (decl.end <= span.end).then_some(ty.as_ref()).flatten()
     }
 
+    /// The index in `signatures` of the function declared at each of
+    /// `symbols`, the bytes of each symbol by its id, in order of their first
+    /// byte: the first function that starts in those bytes and ends within
+    /// them. Both are in source order, so one pass over them finds every
+    /// one; `steps` counts the functions it looks at.
     pub(crate) fn signature_table<'k>(
         &self,
         symbols: &[(&'k str, Range<usize>)],
@@ -577,7 +601,12 @@ fn value_of(n: Node, src: &[u8]) -> Value {
             }
             _ if unwrapped => return Value::Unknown,
             b"struct_initializer" => {
-                return match n.children().into_iter().next().and_then(|t| value_type(t, src)) {
+                return match n
+                    .children()
+                    .into_iter()
+                    .next()
+                    .and_then(|t| value_type(t, src))
+                {
                     Some(ty) if ty.layers.is_empty() => Value::Typed(ty),
                     _ => Value::Unknown,
                 };
@@ -629,7 +658,7 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                     if let Some(member) = callee.field(b"member") {
                         facts.calls.insert(member.start(), path(callee, src));
                         if let Some(r) = callee.field(b"object").and_then(|o| receiver(o, src)) {
-                            facts.receivers.insert(member.start(), r);
+                            facts.receivers.push((member.start(), text(member, src), r));
                         }
                     }
                 }
@@ -768,7 +797,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
         for payload in n.children().into_iter().filter(|c| c.ty() == b"payload") {
             let names = captures(payload, src);
             let of = n.field(b"condition").and_then(|c| receiver(c, src));
-            let body = n.field(b"body").map_or(n.start()..n.end(), |b| b.start()..b.end());
+            let body = n
+                .field(b"body")
+                .map_or(n.start()..n.end(), |b| b.start()..b.end());
             for (name, pointer) in &names {
                 let (scope, value) = match (&of, first && names.len() == 1) {
                     (Some(of), true) => (
@@ -780,13 +811,17 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
                     ),
                     _ => (n.start()..n.end(), Value::Unknown),
                 };
-                facts.bindings.entry(name.clone()).or_default().push(Binding {
-                    scope,
-                    at: payload.start(),
-                    ordered: false,
-                    local: true,
-                    value,
-                });
+                facts
+                    .bindings
+                    .entry(name.clone())
+                    .or_default()
+                    .push(Binding {
+                        scope,
+                        at: payload.start(),
+                        ordered: false,
+                        local: true,
+                        value,
+                    });
             }
             first = false;
         }
@@ -817,6 +852,11 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
         .sort_unstable_by_key(|(span, _)| span.start);
     facts.functions.sort_unstable_by_key(|name| name.start);
     facts.returns.sort_unstable_by_key(|(span, _)| span.start);
+    facts.receivers.sort_unstable_by_key(|(at, _, _)| *at);
+    facts.containers.sort_unstable_by_key(|c| c.start);
+    for all in facts.bindings.values_mut() {
+        all.sort_by_key(|b| b.scope.start);
+    }
     Some(facts)
 }
 
@@ -1087,7 +1127,16 @@ pub fn build(b: *B) void {
         let facts = read(src.as_bytes()).unwrap();
         let at = |s: &str| src.find(s).unwrap();
         let field = |n: &str| Step::Field(n.into());
-        let receiver = |call: &str| facts.receivers[&(at(call) + call.find(".deinit").unwrap() + 1)].clone();
+        let receiver = |call: &str| {
+            let member = at(call) + call.find(".deinit").unwrap() + 1;
+            let (_, name, r) = facts
+                .receivers
+                .iter()
+                .find(|(at, _, _)| *at == member)
+                .unwrap();
+            assert_eq!(name, "deinit");
+            r.clone()
+        };
         assert_eq!(
             receiver("self.lexer.deinit"),
             Receiver {
@@ -1109,8 +1158,16 @@ pub fn build(b: *B) void {
             layers,
             path: path(root, members, at),
         };
-        let fields = |n: &str| facts.fields[n].iter().map(|(_, t)| t.clone()).collect::<Vec<_>>();
-        assert_eq!(fields("lexer"), [Some(typed(vec![], "L", &["Lexer"], at("L.Lexer")))]);
+        let fields = |n: &str| {
+            facts.fields[n]
+                .iter()
+                .map(|(_, t)| t.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            fields("lexer"),
+            [Some(typed(vec![], "L", &["Lexer"], at("L.Lexer")))]
+        );
         assert_eq!(
             fields("next"),
             [Some(typed(
@@ -1123,10 +1180,17 @@ pub fn build(b: *B) void {
         // A slice spells no value type.
         assert_eq!(fields("items"), [None]);
         let inside = at("self.lexer.deinit");
-        let value = |n: &str| facts.binding(n, inside + 1).map(|b| (b.local, b.value.clone()));
+        let value = |n: &str| {
+            facts
+                .binding(n, inside + 1)
+                .map(|b| (b.local, b.value.clone()))
+        };
         assert_eq!(
             value("self"),
-            Some((true, Value::Typed(typed(vec![Layer::Pointer], "P", &[], at("P, comptime")))))
+            Some((
+                true,
+                Value::Typed(typed(vec![Layer::Pointer], "P", &[], at("P, comptime")))
+            ))
         );
         assert_eq!(value("T"), Some((true, Value::Unknown)));
         assert_eq!(value("x"), Some((true, Value::Unknown)));
@@ -1138,7 +1202,12 @@ pub fn build(b: *B) void {
             value("a"),
             Some((
                 false,
-                Value::Typed(typed(vec![Layer::Pointer], "other", &["Lexer"], at("other.Lexer")))
+                Value::Typed(typed(
+                    vec![Layer::Pointer],
+                    "other",
+                    &["Lexer"],
+                    at("other.Lexer")
+                ))
             ))
         );
         let callee = |name: &str, steps: Vec<Step>, at: usize| Receiver {
@@ -1158,11 +1227,17 @@ pub fn build(b: *B) void {
         );
         assert_eq!(
             value("c"),
-            Some((false, Value::Typed(typed(vec![], "Lexer", &[], at("Lexer{")))))
+            Some((
+                false,
+                Value::Typed(typed(vec![], "Lexer", &[], at("Lexer{")))
+            ))
         );
         assert_eq!(
             value("d"),
-            Some((false, Value::Copy(callee("self", vec![field("lexer")], at("self.lexer);")))))
+            Some((
+                false,
+                Value::Copy(callee("self", vec![field("lexer")], at("self.lexer);")))
+            ))
         );
         assert_eq!(
             value("e"),

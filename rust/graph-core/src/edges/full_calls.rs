@@ -513,7 +513,9 @@ impl Calls<'_> {
         };
         // A Zig call through a namespace path binds only to what the path
         // names, never to a bare name of its last segment. Its edge comes
-        // first: the first edge to a target is the one kept.
+        // first: the first edge to a target is the one kept. Nor is a method
+        // call on a value whose type the tree decides a bare name: the
+        // receiver pass binds it.
         let mut zig = vec![];
         call_forms::extend(
             lang,
@@ -524,6 +526,7 @@ impl Calls<'_> {
                 .then(|| self.zig_call(offset + at))
                 .flatten()
             {
+                Some(zig_paths::Named::Unknown) if self.zig_typed_site(from, offset + at) => false,
                 None | Some(zig_paths::Named::Unknown) => true,
                 Some(zig_paths::Named::To(to)) => {
                     zig.push((to, at));

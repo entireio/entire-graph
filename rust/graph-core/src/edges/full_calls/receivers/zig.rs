@@ -1,16 +1,18 @@
 //! Zig method calls on a value whose type the syntax tree spells: a
 //! parameter `l: *Lexer`, a local `var l: Lexer = ...` or `var l =
 //! Lexer.init()`, a field `self.lexer`, through pointers (`*T`, `.*`) and
-//! optionals (`?T`, `.?`, `if (o) |x|`). The receiver's type gives one of
-//! three answers (see `zig_paths`):
+//! optionals (`?T`, `.?`, `if (o) |x|`). A type is a container: a struct,
+//! enum, union or opaque type, or a whole file, as `@import("Lexer.zig")`
+//! names one. The receiver's type gives one of three answers (see
+//! `zig_paths`):
 //!
 //! - Known: a type of the workspace. The call binds to its method, also one
 //!   a `usingnamespace` in it brings in; a type that lacks the method gives
 //!   no edge.
 //! - Outside: a type outside the repository (`std.mem.Allocator`): no edge.
 //! - Unknown: no binding, or a type the tree cannot read (`anytype`, a
-//!   `comptime T: type` parameter, a generic instance, a slice): the text
-//!   receiver scan decides, as without this pass.
+//!   `comptime T: type` parameter, a package's type, a generic instance, a
+//!   slice): the text receiver scan decides, as without this pass.
 use super::*;
 use crate::syntax::zig_paths::{Facts, Layer, Receiver, Root, Step, Value, ValueType};
 use zig_paths::{Named, Paths};
@@ -18,9 +20,33 @@ use zig_paths::{Named, Paths};
 // The bindings, calls and fields one receiver is followed through at most.
 const HOPS: usize = 8;
 
+// A container that is the type of a value.
+#[derive(Clone, Copy)]
+enum Owner<'s> {
+    Type(&'s Symbol),
+    // A whole file: its file-level fields and functions are the type's.
+    File(&'s File),
+}
+
+impl<'s> Owner<'s> {
+    fn path(self) -> &'s str {
+        match self {
+            Owner::Type(ty) => &ty.file_path,
+            Owner::File(file) => &file.path,
+        }
+    }
+
+    fn symbol(self) -> Option<&'s Symbol> {
+        match self {
+            Owner::Type(ty) => Some(ty),
+            Owner::File(_) => None,
+        }
+    }
+}
+
 enum Answer<'s> {
     Known {
-        owner: &'s Symbol,
+        owner: Owner<'s>,
         layers: Vec<Layer>,
         source: Source,
     },
@@ -34,15 +60,77 @@ fn callable(layers: &[Layer]) -> bool {
     matches!(layers, [] | [Layer::Pointer])
 }
 
-// The innermost type of `file` whose declaration encloses `span`.
-fn container<'s>(file: &'s File, span: &std::ops::Range<usize>) -> Option<&'s Symbol> {
-    file.symbols
-        .iter()
-        .filter(|s| is_type(s) && s.source_start_byte <= span.start && span.end <= s.source_end_byte)
-        .min_by_key(|s| s.source_end_byte - s.source_start_byte)
+fn function(s: &Symbol) -> bool {
+    matches!(s.kind.as_str(), "function" | "method")
+}
+
+// Whether the method calls of `from` are bound by their receiver's type: a
+// function's, a method's or a test's.
+fn typed(from: &Symbol) -> bool {
+    matches!(from.kind.as_str(), "function" | "method" | "test")
+}
+
+// What the tree decides for one method call on a value.
+enum Decided<'s> {
+    // The method of the receiver's type, by how the type was found.
+    To(&'s Symbol, Source),
+    // No edge: a type outside the repository, or one that lacks the method.
+    Nothing,
 }
 
 impl<'a> Calls<'a> {
+    /// Whether the syntax tree decides the Zig method call in `from` whose
+    /// member name starts at byte `at` of the file, as `zig_typed_calls`
+    /// does: the call is then no call of a bare name of that member.
+    pub(in crate::edges) fn zig_typed_site(&self, from: Option<&Symbol>, at: usize) -> bool {
+        let Some((file, facts)) = self.type_imports.zig_file(&self.source.path) else {
+            return false;
+        };
+        if !from.is_some_and(typed) {
+            return false;
+        }
+        let i = facts.receivers.partition_point(|(site, _, _)| *site < at);
+        let Some((_, method, receiver)) = facts.receivers.get(i).filter(|(site, _, _)| *site == at)
+        else {
+            return false;
+        };
+        let paths = Paths::new(self.type_imports, self.global);
+        !facts.cut
+            && self
+                .zig_decide(&paths, file, facts, method, receiver)
+                .is_some()
+    }
+
+    // What the tree decides for the call of `method` on `receiver`, or
+    // `None` when it cannot tell.
+    fn zig_decide(
+        &self,
+        paths: &Paths<'_, 'a>,
+        file: &'a File,
+        facts: &Facts,
+        method: &str,
+        receiver: &Receiver,
+    ) -> Option<Decided<'a>> {
+        // `self.m()` is the enclosing type's, as in every language.
+        if receiver.steps.is_empty() && matches!(receiver.name.as_str(), "self" | "this") {
+            return None;
+        }
+        let (owner, source) = match self.zig_receiver(paths, file, facts, receiver, 0) {
+            Answer::Known {
+                owner,
+                layers,
+                source,
+            } if callable(&layers) => (owner, source),
+            Answer::Gone => return Some(Decided::Nothing),
+            _ => return None,
+        };
+        match paths.member(owner.path(), owner.symbol(), method) {
+            Named::To(to) if function(to) => Some(Decided::To(to, source)),
+            Named::Absent | Named::Outside => Some(Decided::Nothing),
+            _ => None,
+        }
+    }
+
     /// Emit the call edges of the Zig method calls in `from` whose
     /// receiver's type the syntax tree decides, and return the byte offset
     /// of the method name of each such call, Known or Outside alike, which
@@ -59,68 +147,56 @@ impl<'a> Calls<'a> {
             return decided;
         };
         // Past the walk limit a binding may be missing.
-        if facts.cut || !matches!(from.kind.as_str(), "function" | "method" | "test") {
+        if facts.cut || !typed(from) {
             return decided;
         }
-        let span = from.source_start_byte.max(offset)
-            ..from.source_end_byte.min(offset + block.len());
-        // A function declared inside this one makes its own calls.
-        let own = (from.kind != "test")
-            .then(|| {
-                facts
-                    .signatures
-                    .iter()
-                    .map(|(decl, _)| decl)
-                    .find(|d| d.start >= from.source_start_byte && d.end <= from.source_end_byte)
-            })
-            .flatten();
-        let nested: Vec<_> = facts
+        let span =
+            from.source_start_byte.max(offset)..from.source_end_byte.min(offset + block.len());
+        // The function declarations that start in `from`, in source order:
+        // its own, then each declared inside it, which makes its own calls.
+        let first = facts
             .signatures
+            .partition_point(|(decl, _)| decl.start < from.source_start_byte);
+        let mut declared = facts.signatures[first..]
             .iter()
             .map(|(decl, _)| decl)
-            .filter(|d| span.start <= d.start && d.end <= span.end && Some(*d) != own)
-            .collect();
+            .take_while(|decl| decl.start < from.source_end_byte)
+            .filter(|decl| decl.end <= from.source_end_byte);
+        if from.kind != "test" {
+            declared.next();
+        }
+        // Their spans, merged, as nested declarations overlap.
+        let mut nested: Vec<std::ops::Range<usize>> = vec![];
+        for decl in declared {
+            match nested.last_mut() {
+                Some(last) if decl.start < last.end => last.end = last.end.max(decl.end),
+                _ => nested.push(decl.clone()),
+            }
+        }
         let paths = Paths::new(self.type_imports, self.global);
-        let mut sites: Vec<_> = facts
+        let first = facts
             .receivers
-            .iter()
-            .filter(|(at, _)| span.contains(at) && !nested.iter().any(|d| d.contains(at)))
-            .collect();
-        sites.sort_unstable_by_key(|(at, _)| **at);
+            .partition_point(|(at, _, _)| *at < span.start);
+        let mut inside = nested.iter().peekable();
         // One edge per target, from its strongest site, and the method name
         // of each site that calls it.
-        let mut edges: Vec<(Relation, Vec<(String, usize)>)> = vec![];
-        for (&at, receiver) in sites {
-            let method: String = file.content[at..]
-                .iter()
-                .take_while(|c| c.is_ascii_alphanumeric() || **c == b'_')
-                .map(|&c| c as char)
-                .collect();
-            // `self.m()` is the enclosing type's, as in every language.
-            if method.is_empty()
-                || receiver.steps.is_empty() && matches!(receiver.name.as_str(), "self" | "this")
-            {
+        let mut edges: Vec<(Relation, Vec<(&str, usize)>)> = vec![];
+        for (at, method, receiver) in facts.receivers[first..]
+            .iter()
+            .take_while(|(at, _, _)| *at < span.end)
+        {
+            let at = *at;
+            while inside.next_if(|d| d.end <= at).is_some() {}
+            if inside.peek().is_some_and(|d| d.start <= at) {
                 continue;
             }
-            let (owner, source) = match self.zig_receiver(&paths, file, facts, receiver, 0) {
-                Answer::Known {
-                    owner,
-                    layers,
-                    source,
-                } if callable(&layers) => (owner, source),
-                Answer::Gone => {
+            let (to, source) = match self.zig_decide(&paths, file, facts, method, receiver) {
+                Some(Decided::To(to, source)) => (to, source),
+                Some(Decided::Nothing) => {
                     decided.insert(at);
                     continue;
                 }
-                _ => continue,
-            };
-            let to = match paths.member(owner, &method) {
-                Named::To(to) if matches!(to.kind.as_str(), "function" | "method") => to,
-                Named::Absent | Named::Outside => {
-                    decided.insert(at);
-                    continue;
-                }
-                _ => continue,
+                None => continue,
             };
             decided.insert(at);
             if to.id == from.id {
@@ -138,7 +214,7 @@ impl<'a> Calls<'a> {
             let spelled = String::from_utf8_lossy(&file.content[receiver.at..at]);
             let site = Site {
                 receiver: spelled.trim_end().trim_end_matches('.').trim_end(),
-                method: &method,
+                method,
                 arg_open: None,
                 resolved: true,
             };
@@ -155,8 +231,8 @@ impl<'a> Calls<'a> {
         }
         for (edge, sites) in edges {
             if let Some(output) = self.sites {
-                for (method, at) in &sites {
-                    output.token(&edge, method, *at);
+                for (method, at) in sites {
+                    output.token(&edge, method, at);
                 }
             }
             emit(edge);
@@ -267,31 +343,44 @@ impl<'a> Calls<'a> {
                 return Answer::Unknown;
             }
         }
-        match paths.named(file, &ty.path) {
-            Named::To(owner) if is_type(owner) => Answer::Known {
-                owner,
-                layers: ty.layers.clone(),
-                source,
+        let owner = match paths.value_type(file, &ty.path) {
+            Named::To(owner) if is_type(owner) => Owner::Type(owner),
+            Named::File(path) => match self.type_imports.zig_file(path) {
+                Some((file, _)) => Owner::File(file),
+                None => return Answer::Unknown,
             },
-            Named::Outside | Named::Absent => Answer::Gone,
-            _ => Answer::Unknown,
+            Named::Outside | Named::Absent => return Answer::Gone,
+            _ => return Answer::Unknown,
+        };
+        Answer::Known {
+            owner,
+            layers: ty.layers.clone(),
+            source,
         }
     }
 
-    // The type of the field `name` of the container `owner`.
-    fn zig_field(&self, paths: &Paths<'_, 'a>, owner: &'a Symbol, name: &str) -> Answer<'a> {
-        let Some((file, facts)) = self.type_imports.zig_file(&owner.file_path) else {
+    // The type of the field `name` of the container `owner`: one declared
+    // directly in the container of its type, or at the level of its file.
+    fn zig_field(&self, paths: &Paths<'_, 'a>, owner: Owner<'a>, name: &str) -> Answer<'a> {
+        let Some((file, facts)) = self.type_imports.zig_file(owner.path()) else {
             return Answer::Unknown;
         };
         if facts.cut {
             return Answer::Unknown;
         }
+        let body = match owner {
+            Owner::Type(ty) => match facts.body(ty.source_start_byte..ty.source_end_byte) {
+                Some(body) => body.clone(),
+                None => return Answer::Unknown,
+            },
+            Owner::File(_) => 0..file.content.len(),
+        };
         let mut fields = facts
             .fields
             .get(name)
             .into_iter()
             .flatten()
-            .filter(|(scope, _)| container(file, scope).is_some_and(|c| c.id == owner.id));
+            .filter(|(scope, _)| *scope == body);
         match (fields.next(), fields.next()) {
             (Some((_, Some(ty))), None) => {
                 self.zig_spelled(paths, file, facts, ty, Source::Property)
@@ -300,9 +389,9 @@ impl<'a> Calls<'a> {
         }
     }
 
-    // The function the callee `callee` of a call in `file` names: a method
-    // of a value's type (`l.clone()`), what a path names (`Lexer.init()`,
-    // `L.make()`), or a function of the file's containers (`make()`).
+    // The function the callee `callee` of a call in `file` names: what a
+    // path names (`Lexer.init()`, `L.make()`), a method of a value's type
+    // (`l.clone()`), or a function of the file's containers (`make()`).
     fn zig_callee(
         &self,
         paths: &Paths<'_, 'a>,
@@ -312,7 +401,6 @@ impl<'a> Calls<'a> {
         hops: usize,
     ) -> Option<&'a Symbol> {
         let binding = facts.binding(&callee.name, callee.at);
-        let function = |s: &Symbol| matches!(s.kind.as_str(), "function" | "method");
         let members: Option<Vec<String>> = callee
             .steps
             .iter()
@@ -349,7 +437,7 @@ impl<'a> Calls<'a> {
             else {
                 return None;
             };
-            return match paths.member(owner, method) {
+            return match paths.member(owner.path(), owner.symbol(), method) {
                 Named::To(f) if callable(&layers) && function(f) => Some(f),
                 _ => None,
             };
@@ -441,7 +529,12 @@ mod tests {
             .files
             .iter()
             .flat_map(|f| &f.symbols)
-            .map(|s| (s.id.clone(), format!("{} {}", s.file_path, s.qualified_name)))
+            .map(|s| {
+                (
+                    s.id.clone(),
+                    format!("{} {}", s.file_path, s.qualified_name),
+                )
+            })
             .collect();
         let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_owned());
         let mut out = vec![];
@@ -702,21 +795,12 @@ fn returned(l: *Lexer) void {
         }
     }
 
-    // With no known type, no edge: a type the tree cannot read, a type
-    // outside the repository, a known type that lacks the method, a value
-    // whose layers a method call does not reach through.
+    // A type outside the repository, a known type that lacks the method,
+    // or a value whose layers a method call does not reach through: no
+    // edge.
     #[test]
-    fn without_a_known_type_there_is_no_edge() {
-        let all = run(r#"fn generic(x: anytype, comptime T: type, v: T) void {
-    x.deinit();
-    v.deinit();
-}
-fn slices(items: []Lexer, many: [*]Lexer) void {
-    items[0].deinit();
-    many[0].deinit();
-    for (items) |it| it.deinit();
-}
-fn outside(a: std.mem.Allocator) void {
+    fn an_outside_or_lacking_type_gives_no_edge() {
+        let all = run(r#"fn outside(a: std.mem.Allocator) void {
     a.deinit();
 }
 fn lacking(l: *Lexer, v: Lexer) void {
@@ -726,6 +810,27 @@ fn lacking(l: *Lexer, v: Lexer) void {
 fn wrapped(o: ?*Lexer) void {
     o.deinit();
 }
+"#);
+        for caller in ["outside", "lacking", "wrapped"] {
+            assert_eq!(from(&all, caller), Vec::<&str>::new(), "{caller}");
+        }
+    }
+
+    // A receiver whose type the tree cannot read keeps the edges the text
+    // receiver scan gives without this pass: none for most, and the
+    // scan's own edge where it binds one, as for a package's type.
+    #[test]
+    fn an_unknown_type_keeps_the_text_scan_result() {
+        let all = run(r#"const pkg = @import("pkg");
+fn generic(x: anytype, comptime T: type, v: T) void {
+    x.deinit();
+    v.deinit();
+}
+fn slices(items: []Lexer, many: [*]Lexer) void {
+    items[0].deinit();
+    many[0].deinit();
+    for (items) |it| it.deinit();
+}
 fn Make(comptime T: type) T {
     return undefined;
 }
@@ -733,21 +838,96 @@ fn instance() void {
     var m = Make(Lexer);
     m.deinit();
 }
+fn package(l: pkg.Lexer) void {
+    l.deinit();
+}
 "#);
-        for caller in ["generic", "slices", "outside", "lacking", "wrapped"] {
+        for caller in ["generic", "slices"] {
             assert_eq!(from(&all, caller), Vec::<&str>::new(), "{caller}");
         }
         assert_eq!(targets(&all, "instance"), ["lexer.zig Make"]);
+        assert_eq!(
+            from(&all, "package"),
+            [format!(
+                "{DEINIT} 0.83 method call resolved via typed parameter receiver"
+            )]
+        );
+    }
+
+    // A whole file is a type: `@import("Tok.zig")` names one, as does
+    // `@This()` at its file level; its file-level functions are its
+    // methods and its file-level fields its fields. The first edge to a
+    // target is the one kept, so the call binds as a typed receiver, never
+    // as a bare name of a file-level function.
+    #[test]
+    fn a_file_is_a_type() {
+        let tok = r#"const Self = @This();
+const Lexer = @import("lexer.zig").Lexer;
+pos: usize,
+lexer: Lexer,
+pub fn deinit(self: *Self) void {
+    self.pos = 0;
+}
+fn own(o: *Self) void {
+    o.deinit();
+    o.lexer.deinit();
+}
+"#;
+        let user = r#"const Tok = @import("Tok.zig");
+const Lexer = @import("lexer.zig").Lexer;
+fn viaFile(t: *Tok) void {
+    t.deinit();
+}
+fn viaType(l: *Lexer) void {
+    l.deinit();
+}
+fn lacking(t: *Tok) void {
+    t.flush();
+}
+"#;
+        let all = calls(&[("lexer.zig", TYPES), ("Tok.zig", tok), ("user.zig", user)]);
+        // Each target once: the direct call pass binds a file-level name too.
+        let of = |caller: &str| -> Vec<&str> {
+            let mut to: Vec<_> = all
+                .iter()
+                .filter(|r| r.starts_with(caller))
+                .map(|r| r.split(" 0.").next().unwrap())
+                .collect();
+            to.dedup();
+            to
+        };
+        assert!(
+            all.iter().any(|r| r
+                == "user.zig viaFile -> Tok.zig deinit 0.83 method call resolved via typed parameter receiver"),
+            "{all:?}"
+        );
+        assert_eq!(
+            of("user.zig viaFile -> "),
+            ["user.zig viaFile -> Tok.zig deinit"]
+        );
+        assert_eq!(of("user.zig lacking -> "), Vec::<&str>::new());
+        // A call on a value of a known type is no call of the file-level
+        // function of the same name.
+        assert_eq!(
+            of("user.zig viaType -> "),
+            ["user.zig viaType -> lexer.zig Lexer.deinit"]
+        );
+        assert_eq!(
+            of("Tok.zig own -> "),
+            [
+                "Tok.zig own -> Tok.zig deinit",
+                "Tok.zig own -> lexer.zig Lexer.deinit"
+            ]
+        );
     }
 
     // A method a `usingnamespace` in the type brings in binds; a call in a
     // function nested in another is the nested function's own.
     #[test]
     fn usingnamespace_methods_and_nested_functions() {
-        let all = calls(&[
-            (
-                "lexer.zig",
-                r#"const Mixin = struct {
+        let all = calls(&[(
+            "lexer.zig",
+            r#"const Mixin = struct {
     pub fn deinit(self: *Lexer) void {
         _ = self;
     }
@@ -770,13 +950,19 @@ fn outer(l: *Lexer) void {
     l.deinit();
 }
 "#,
-            ),
-        ]);
+        )]);
         assert_eq!(targets(&all, "outer"), ["lexer.zig Mixin.deinit"]);
         let run: Vec<_> = all
             .iter()
             .filter(|r| r.contains("run -> "))
-            .map(|r| r.split(" 0.").next().unwrap().rsplit(" -> ").next().unwrap())
+            .map(|r| {
+                r.split(" 0.")
+                    .next()
+                    .unwrap()
+                    .rsplit(" -> ")
+                    .next()
+                    .unwrap()
+            })
             .collect();
         assert_eq!(run, ["lexer.zig Buffer.deinit"], "{all:?}");
     }

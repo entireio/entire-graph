@@ -910,7 +910,9 @@ impl<'a> Calls<'a> {
                 Some(
                     zig_paths::Named::To(_) | zig_paths::Named::Outside | zig_paths::Named::Absent
                 )
-            ) || zig_typed.contains(&(offset + c.get(2).unwrap().start()))
+            ) || c
+                .get(2)
+                .is_some_and(|m| zig_typed.contains(&(offset + m.start())))
             {
                 continue;
             }

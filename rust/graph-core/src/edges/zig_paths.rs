@@ -136,13 +136,29 @@ impl<'a, 's> Paths<'a, 's> {
         }
     }
 
-    /// What the member `name` of the container `owner` names, also through
-    /// the `usingnamespace` declarations in it: Absent when it and they
-    /// lack it.
-    pub(super) fn member(&self, owner: &'s Symbol, name: &str) -> Named<'s> {
+    /// Like `named`, except that a path naming a whole file, as
+    /// `@import("Lexer.zig")` or a file-level `@This()` does, is that `File`:
+    /// a file is a container, the type of a value.
+    pub(super) fn value_type(&self, file: &'s File, path: &Path) -> Named<'s> {
         self.budget.set(USINGS);
         self.followed.borrow_mut().clear();
-        self.inside(&owner.file_path, Some(owner), &[name.to_owned()], 0)
+        let Some(facts) = self.types.zig(&file.path) else {
+            return Named::Unknown;
+        };
+        self.walk(file, facts, &path.root, path.at, &path.members, 0)
+    }
+
+    /// What the member `name` of the container `owner` of the file at
+    /// `path` names, or of that file's level without one, also through the
+    /// `usingnamespace` declarations there: Absent when it and they lack it.
+    pub(super) fn member(&self, path: &str, owner: Option<&'s Symbol>, name: &str) -> Named<'s> {
+        self.budget.set(USINGS);
+        self.followed.borrow_mut().clear();
+        match self.inside(path, owner, &[name.to_owned()], 0) {
+            // The file level itself: `name` named nothing in it.
+            Named::File(_) => Named::Absent,
+            named => named,
+        }
     }
 
     /// What a call through `path` in `file` names: like `named`, except

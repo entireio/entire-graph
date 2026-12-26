@@ -1,4 +1,17 @@
 fixture-archive v1
+file "Tok.zig" 208
+const Self = @This();
+const Lexer = @import("lexer.zig").Lexer;
+pos: usize,
+lexer: Lexer,
+pub fn deinit(self: *Self) void {
+    self.pos = 0;
+}
+fn own(o: *Self) void {
+    o.deinit();
+    o.lexer.deinit();
+}
+
 file "control.go" 173
 package control
 
@@ -119,4 +132,14 @@ pub const Lexer = struct {
         _ = self;
     }
 };
+
+file "user.zig" 166
+const Tok = @import("Tok.zig");
+const Lexer = @import("lexer.zig").Lexer;
+fn viaFile(t: *Tok) void {
+    t.deinit();
+}
+fn viaType(l: *Lexer) void {
+    l.deinit();
+}
 
