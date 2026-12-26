@@ -50,8 +50,9 @@ pub(crate) struct Facts {
     /// constant: a class with a superclass, or a body that includes or
     /// prepends a module.
     pub(crate) ancestored: Vec<String>,
-    /// The file has no syntax tree at all, so nothing in it is known.
-    pub(crate) blind: bool,
+    /// Names, without their scope, of classes and modules a call such as
+    /// `Api.include Consts` gives ancestors from outside their body.
+    pub(crate) mixed: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -81,8 +82,6 @@ const PLAIN: &[&[u8]] = &[
     b"protected",
     b"private_constant",
     b"public_constant",
-    b"private_class_method",
-    b"public_class_method",
     b"require",
     b"require_relative",
 ];
@@ -189,13 +188,28 @@ fn hidden_in_singleton(n: Node, src: &[u8]) -> Vec<String> {
     out
 }
 
-// Whether a class or module body includes or prepends a module itself.
+// Whether a class or module body may include or prepend a module itself,
+// also under a condition, in a block or through `send`. Nested
+// declarations have bodies of their own.
 fn mixes_in(n: Node, src: &[u8]) -> bool {
-    let body = n.field(b"body").unwrap_or(n);
-    body.children().into_iter().any(|statement| {
-        statement.ty() == b"call"
-            && matches!(self_call(statement, src), Some(b"include" | b"prepend"))
-    })
+    let mut stack = n
+        .field(b"body")
+        .map_or_else(Vec::new, |body| body.children());
+    while let Some(node) = stack.pop() {
+        match node.ty() {
+            b"class" | b"module" | b"method" | b"singleton_method" | b"singleton_class" => {}
+            b"call"
+                if matches!(
+                    self_call(node, src),
+                    Some(b"include" | b"prepend" | b"send" | b"__send__" | b"public_send")
+                ) =>
+            {
+                return true
+            }
+            _ => stack.extend(node.children()),
+        }
+    }
+    false
 }
 
 // `Struct` or `::Struct`.
@@ -273,7 +287,6 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
     let mut out = Facts::default();
     let mut parser = Parser::new(unsafe { tree_sitter_ruby() });
     let Some(tree) = parser.parse(src) else {
-        out.blind = true;
         return out;
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -416,6 +429,18 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 }
             }
             b"assignment" | b"operator_assignment" => {
+                // `Base = Class.new` inside `module Web` is the constant
+                // `Web::Base`, which lexical lookup finds first.
+                if let (Some(left), Some(namespace)) = (n.field(b"left"), path.as_deref()) {
+                    if left.ty() == b"constant" {
+                        let name = String::from_utf8_lossy(left.text(src));
+                        out.namespaces.push(if namespace.is_empty() {
+                            name.into_owned()
+                        } else {
+                            format!("{namespace}::{name}")
+                        });
+                    }
+                }
                 if let Some(left) = n.field(b"left") {
                     stack.push((left, scope, true, path.clone()));
                     for child in n.children() {
@@ -426,10 +451,23 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                     continue;
                 }
             }
+            // `alias` and `undef` in `class << self` replace or remove a class method.
+            b"alias" | b"undef" => {
+                if let Scope::Singleton(_, leaf) = scope {
+                    out.unknown
+                        .push((String::from_utf8_lossy(leaf).into_owned(), None));
+                }
+            }
             b"call" => {
                 let method = n.field(b"method").map_or(&b""[..], |m| m.text(src));
                 if MUTATORS.contains(&method) {
                     if let Some(class) = n.field(b"receiver").and_then(|r| named_class(r, src)) {
+                        if matches!(
+                            method,
+                            b"include" | b"prepend" | b"send" | b"__send__" | b"public_send"
+                        ) {
+                            out.mixed.push(class.clone());
+                        }
                         out.unknown.push((class, None));
                     }
                 }
@@ -465,7 +503,11 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                     Scope::Singleton(class, leaf) => match self_call(n, src) {
                         Some(b"prepend") => out.prepended.push(class),
                         Some(b"include" | b"extend") => out.open.push(class),
-                        Some(b"private" | b"public" | b"protected") => {
+                        // `attr_accessor :x` defines only the class methods it names.
+                        Some(
+                            b"private" | b"public" | b"protected" | b"attr" | b"attr_reader"
+                            | b"attr_writer" | b"attr_accessor",
+                        ) => {
                             for name in visibility_names(n, src) {
                                 out.unknown
                                     .push((String::from_utf8_lossy(leaf).into_owned(), name));
@@ -508,8 +550,10 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
     out.class_calls.dedup();
     out.unknown.sort_unstable();
     out.unknown.dedup();
-    out.ancestored.sort_unstable();
-    out.ancestored.dedup();
+    for names in [&mut out.ancestored, &mut out.mixed] {
+        names.sort_unstable();
+        names.dedup();
+    }
     out
 }
 
@@ -637,45 +681,19 @@ mod tests {
             facts.unknown,
             [
                 ("H".to_owned(), None),
-                ("I".to_owned(), None),
                 ("I".to_owned(), Some("hidden".to_owned())),
+                ("I".to_owned(), Some("limit".to_owned())),
             ]
         );
     }
 
     #[test]
     fn class_methods_placed_outside_the_class_body() {
-        let src = "class A
-  def self.x; end
-  def (Api::A).y; end
-  private_class_method :x, def self.z; end
-  \
-                   A.extend M
-  [1].each do
-    def self.w; end
-    class << self
-    end
-  end
-end
-\
-                   def B.limit; end
-class << C
-end
-D.class_eval { }
-::E.singleton_class.prepend M
-F.new
-G.limit
-\
-                   class H
-  class << self
-    def open; end
-    protected
-    def kept; end
-    public
-    def shown; end
-  end
-end
-";
+        let src = "class A\n  def self.x; end\n  def (Api::A).y; end\n  private_class_method :x, def self.z; end\n  \
+                   A.extend M\n  [1].each do\n    def self.w; end\n    class << self\n    end\n  end\nend\n\
+                   def B.limit; end\nclass << C\nend\nD.class_eval { }\n::E.singleton_class.prepend M\nF.new\nG.limit\n\
+                   class H\n  class << self\n    def open; end\n    protected\n    def kept; end\n    public\n    def shown; end\n  end\nend\n\
+                   class K\n  class << self\n    alias limit other\n  end\nend\nclass L\n  class << self\n    undef limit\n  end\nend\n";
         let facts = facts(src.as_bytes());
         let some = |c: &str, m: &str| (c.to_owned(), Some(m.to_owned()));
         let all = |c: &str| (c.to_owned(), None);
@@ -692,28 +710,30 @@ end
                 all("D"),
                 all("E"),
                 some("H", "kept"),
+                all("K"),
+                all("L"),
             ]
         );
     }
 
     #[test]
     fn namespaces_whose_ancestors_may_supply_a_constant() {
-        let src = "class A < Base
-end
-class B
-end
-module M
-  include Consts
-  class C
-    prepend P
-  end
-end
-\
-                   module N
-  extend Helpers
-end
-";
-        assert_eq!(facts(src.as_bytes()).ancestored, ["A", "M", "M::C"]);
+        let src = "class A < Base\nend\nclass B\nend\nmodule M\n  include Consts\n  class C\n    prepend P\n  end\nend\n\
+                   module N\n  extend Helpers\nend\nmodule O\n  include Consts if ENV[\"X\"]\nend\n\
+                   module P\n  [1].each { send(:include, Consts) }\nend\nmodule Q\n  def self.x\n    include Consts\n  end\nend\n\
+                   Q.include Consts\nApi::R.send(:prepend, Consts)\nS.extend Helpers\n";
+        let facts = facts(src.as_bytes());
+        assert_eq!(facts.ancestored, ["A", "M", "M::C", "O", "P"]);
+        assert_eq!(facts.mixed, ["Q", "R"]);
+    }
+
+    #[test]
+    fn a_constant_assignment_is_a_namespace_entry() {
+        let src = "module Web\n  Base = Class.new\nend\nTop = 1\n";
+        assert_eq!(
+            facts(src.as_bytes()).namespaces,
+            ["Top", "Web", "Web::Base"]
+        );
     }
 
     #[test]

@@ -39,8 +39,8 @@ pub(super) struct Classes<'a> {
     unknown_methods: HashSet<(String, String)>,
     /// Lexical paths whose ancestors may supply a constant.
     ancestored: HashSet<String>,
-    /// A Ruby file has no syntax tree, so any class may be reopened there.
-    blind: bool,
+    /// Names of namespaces given ancestors by a call outside their body.
+    mixed: HashSet<String>,
 }
 
 fn join(namespace: &str, name: &str) -> String {
@@ -84,7 +84,7 @@ impl<'a> Classes<'a> {
         }
         self.namespaces.extend(facts.namespaces);
         self.ancestored.extend(facts.ancestored);
-        self.blind |= facts.blind;
+        self.mixed.extend(facts.mixed);
         for (class, method) in facts.unknown {
             match method {
                 Some(method) => self.unknown_methods.insert((class, method)),
@@ -104,12 +104,17 @@ impl<'a> Classes<'a> {
     /// changed or hidden where the syntax tree cannot place it.
     fn uncertain(&self, path: &str, name: &str) -> bool {
         let leaf = path.rsplit("::").next().unwrap_or(path);
-        self.blind
-            || self.unplaced.contains(leaf)
+        self.unplaced.contains(leaf)
             || self.unknown.contains(leaf)
             || self
                 .unknown_methods
                 .contains(&(leaf.to_owned(), name.to_owned()))
+    }
+
+    /// Whether the namespace at `path` may have ancestors with constants.
+    fn may_inherit_constants(&self, path: &str) -> bool {
+        let leaf = path.rsplit("::").next().unwrap_or(path);
+        self.ancestored.contains(path) || self.mixed.contains(leaf)
     }
 
     /// Ruby's lexical constant lookup for a superclass: the first enclosing
@@ -129,7 +134,7 @@ impl<'a> Classes<'a> {
             let mut namespace = Some(outer);
             loop {
                 let scope = namespace?;
-                if scope.is_empty() && !outer.is_empty() && self.ancestored.contains(outer) {
+                if scope.is_empty() && !outer.is_empty() && self.may_inherit_constants(outer) {
                     return None;
                 }
                 if self.namespaces.contains(&join(scope, first)) {
@@ -428,6 +433,11 @@ end
         let client = "module Api\n  class Client < Base\n    def fetch\n      self.class.timeout\n    end\n  end\nend\n";
         let edges = calls(&[("top.rb", top), ("client.rb", client)]);
         assert_eq!(targets(&edges, "Client.fetch"), ["Base.timeout:2"]);
+        // `attr_accessor` in `class << self` hides only the names it defines.
+        let config = "class Client\n  class << self\n    attr_accessor :config\n    def configure\n      1\n    end\n  end\n  \
+                      def run\n    self.class.configure\n    self.class.config\n  end\nend\n";
+        let edges = calls(&[("client.rb", config)]);
+        assert_eq!(targets(&edges, "Client.run"), ["Client.configure:4"]);
         // Other calls on the class constant leave its class methods known.
         let used = "class Client < Base\n  def fetch\n    self.class.timeout\n  end\nend\nClient.new.fetch\nClient.timeout\n";
         let edges = calls(&[("top.rb", top), ("client.rb", used)]);
@@ -568,6 +578,34 @@ end
                 "class Base\n  def self.limit\n    1\n  end\nend\nclass Parent\n  class Base\n  end\nend\n\
                  module Api\n  class Outer < Parent\n    class Other < Base\n      def run\n        self.class.limit\n      \
                  end\n    end\n  end\nend\n",
+            ),
+            // `alias` and `undef` in `class << self` replace or remove it.
+            (
+                "singleton_alias",
+                "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  class << self\n    \
+                 def other\n      2\n    end\n    alias limit other\n  end\n  def run\n    self.class.limit\n  end\nend\n",
+            ),
+            (
+                "singleton_undef",
+                "class Other\n  def self.limit\n    1\n  end\n  class << self\n    undef limit\n  end\n  \
+                 def run\n    self.class.limit\n  end\nend\n",
+            ),
+            // Ancestors given from outside the body, or under a condition.
+            (
+                "outside_include_constant",
+                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\nend\nApi.include Consts\n\
+                 module Api\n  class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
+            ),
+            (
+                "conditional_include_constant",
+                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\n  include Consts if ENV[\"X\"]\n  \
+                 class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
+            ),
+            // A constant assigned in the namespace is found before the top level.
+            (
+                "assigned_constant",
+                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Web\n  Base = Class.new\n  \
+                 class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
             ),
             (
                 "included_constant",
