@@ -924,7 +924,7 @@ mod tests {
             };
             let parsed = if full && f.language == "C" {
                 crate::syntax::c_family::classify(&mut f);
-                crate::syntax::c_family::parse(&f)
+                crate::syntax::c_family::parse_refined(&mut f)
             } else {
                 crate::parse(&f)
             };
