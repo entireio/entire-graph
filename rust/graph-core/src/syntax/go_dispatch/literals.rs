@@ -211,12 +211,13 @@ fn type_name(mut ty: Node, src: &str, bindings: &Scope) -> Option<(Name, Node)> 
     ))
 }
 
-// Decode a complete quoted Go token from an import or service request.
+// A recovered import may be missing a delimiter. Strip matching quotes
+// before decoding so a truncated UTF-8 token never needs a byte slice.
 pub(crate) fn unquote(token: &str) -> Option<String> {
-    let body = &token[1..token.len() - 1];
-    if token.starts_with(char::from(96)) {
-        return Some(body.replace('\r', ""));
+    if let Some(raw) = token.strip_prefix('`') {
+        return Some(raw.strip_suffix('`')?.replace('\r', ""));
     }
+    let body = token.strip_prefix('"')?.strip_suffix('"')?;
     let mut chars = body.chars();
     let mut text = String::new();
     while let Some(ch) = chars.next() {
@@ -253,4 +254,13 @@ pub(crate) fn unquote(token: &str) -> Option<String> {
         });
     }
     Some(text)
+}
+
+#[test]
+fn incomplete_go_strings_are_not_import_paths() {
+    for token in ["\"", "\"é", "`桜", "\"path`", "`path\"", "", "x"] {
+        assert_eq!(unquote(token), None, "{token:?}");
+    }
+    assert_eq!(unquote("\"é\"").as_deref(), Some("é"));
+    assert_eq!(unquote("`桜`").as_deref(), Some("桜"));
 }

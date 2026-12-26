@@ -5,11 +5,7 @@ fn resolve_literals(full: bool, files: &[(&str, &str)]) -> (Vec<Relation>, Vec<[
     resolve_go(full, files, &["CONSTRUCTS"])
 }
 
-fn resolve_go(
-    full: bool,
-    files: &[(&str, &str)],
-    kinds: &[&str],
-) -> (Vec<Relation>, Vec<[usize; 4]>) {
+fn go_inventory(full: bool, files: &[(&str, &str)]) -> Inventory {
     let mut inv = Inventory {
         full,
         key: "local/unit".into(),
@@ -28,6 +24,15 @@ fn resolve_go(
     inv.manifests
         .insert("go.mod".into(), b"module parcels\n".to_vec());
     crate::populate_for_provider(&mut inv, 2, false, full);
+    inv
+}
+
+fn resolve_go(
+    full: bool,
+    files: &[(&str, &str)],
+    kinds: &[&str],
+) -> (Vec<Relation>, Vec<[usize; 4]>) {
+    let mut inv = go_inventory(full, files);
     let sites = RefCell::new(Vec::new());
     let sink = |frame: scip::Frame<'_>| {
         if kinds.contains(&frame.kind) {
@@ -593,6 +598,89 @@ func Pack(a Agent, b crate.Box) {
                 .any(|e| e.from_id.ends_with(owner) && e.kind == kind && e.to_id.ends_with(target)),
             "missing {owner} {kind} {target} in {edges:?}"
         );
+    }
+}
+
+#[test]
+fn recovered_go_imports_keep_calls_and_signature_bindings() {
+    let src = r#"package packing
+import (
+    . "parcels/log"
+    inv "parcels/stock"
+    "parcels/shelf"
+)
+type Parcel = inv.Box
+type Shipper struct{}
+func (Shipper) Ship(Parcel) {}
+func Deliver(b inv.Box, s labels.Stamp) { Save(); b.Seal(); s.Mark() }
+func Broken( {
+"#;
+    let mut inv = go_inventory(
+        true,
+        &[
+            ("pack.go", src),
+            ("log/save.go", "package log\nfunc Save() {}\n"),
+            (
+                "stock/box.go",
+                "package stock\ntype Box struct{}\nfunc (Box) Seal() {}\ntype Agent interface { Ship(Box) }\n",
+            ),
+            (
+                "shelf/stamp.go",
+                "package labels\ntype Stamp struct{}\nfunc (Stamp) Mark() {}\n",
+            ),
+        ],
+    );
+    let mut edges = Vec::new();
+    crate::resolve_with_sites(&mut inv, |r| edges.push(r), None);
+    assert_eq!(inv.failures.len(), 1, "{:?}", inv.failures);
+    assert_eq!(inv.failures[0].file_path, "pack.go");
+    assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+    for (owner, kind, target, resolution) in [
+        (
+            ":function:Deliver",
+            "CALLS",
+            "log/save.go:function:Save",
+            "name_only",
+        ),
+        (
+            ":function:Deliver",
+            "CALLS",
+            "stock/box.go:method:Box.Seal",
+            "type_inferred",
+        ),
+        (
+            ":function:Deliver",
+            "CALLS",
+            "shelf/stamp.go:method:Stamp.Mark",
+            "type_inferred",
+        ),
+        (
+            ":type:Shipper",
+            "IMPLEMENTS",
+            "stock/box.go:type:Agent",
+            "type_inferred",
+        ),
+    ] {
+        assert!(
+            edges.iter().any(|e| e.from_id.ends_with(owner)
+                && e.kind == kind
+                && e.to_id.ends_with(target)
+                && e.resolution == resolution),
+            "missing {owner} {kind} {target} ({resolution})"
+        );
+    }
+}
+
+#[test]
+fn unfinished_go_imports_report_parse_errors_without_binding_a_path() {
+    for token in ["\"", "\"é", "`桜"] {
+        let src = format!("package packing\nimport pending {token}");
+        let inv = go_inventory(true, &[("pack.go", &src)]);
+        let mut index = Index::new(&inv);
+        index.index_dispatch(&inv, &HashMap::new(), &mut |_| {}, None);
+        assert_eq!(inv.failures.len(), 1, "{token:?}: {:?}", inv.failures);
+        assert_eq!(inv.failures[0].code, "E_PARSE_ERROR");
+        assert!(!index.imports["pack.go"].contains_key("pending"));
     }
 }
 

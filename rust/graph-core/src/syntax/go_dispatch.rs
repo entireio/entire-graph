@@ -168,16 +168,15 @@ impl Dispatch {
         // The pinned grammar assumes new takes a type, even when shadowed.
         // Reuse the value scanner's retry so new(expr) cannot hide other calls.
         if unsafe { ts_tree_root_node(tree.0) }.has_error() {
-            let Some(retry) = go_gap::retry_new_expression(src.as_bytes()) else {
-                return;
-            };
-            tree = retry;
+            if let Some(retry) = go_gap::retry_new_expression(src.as_bytes()) {
+                tree = retry;
+            }
         }
         let root = unsafe { ts_tree_root_node(tree.0) };
-        if !root
-            .children()
+        let declarations = root.children();
+        if !declarations
             .iter()
-            .any(|node| node.ty() == b"package_clause")
+            .any(|node| node.ty() == b"package_clause" && !node.has_error())
         {
             return;
         }
@@ -198,9 +197,12 @@ impl Dispatch {
             }
         };
         let text = |n: Node| &src[n.start()..n.end()];
-        for decl in root.children() {
+        // An unrelated syntax error must not erase intact file bindings.
+        // Keep body plans and literal sites restricted to a clean tree.
+        let incomplete = root.has_error();
+        for decl in declarations {
             match decl.ty() {
-                b"package_clause" => {
+                b"package_clause" if !decl.has_error() => {
                     if let Some(name) = children(decl).first() {
                         self.packages.insert(f.path.clone(), text(*name).to_owned());
                     }
@@ -212,7 +214,7 @@ impl Dispatch {
                             specs.extend(spec.children());
                             continue;
                         }
-                        if spec.ty() != b"import_spec" {
+                        if spec.ty() != b"import_spec" || spec.has_error() {
                             continue;
                         }
                         let Some(path) = spec.field(b"path") else {
@@ -227,6 +229,14 @@ impl Dispatch {
                             .add(spec.field(b"name").map(text), path);
                     }
                 }
+                b"type_declaration" if incomplete => {
+                    for spec in decl.children() {
+                        if spec.ty() == b"type_alias" && !spec.has_error() {
+                            self.type_alias(spec, &f.path, src);
+                        }
+                    }
+                }
+                _ if incomplete => continue,
                 b"var_declaration" | b"const_declaration" => {
                     plan(decl, decl, src, None, false, &by_offset, &mut record);
                     if !full || decl.ty() != b"var_declaration" {
