@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bmgrgyk18</task-id>
+<tool-use-id>toolu_01Ao6myZVErFsyWvzGSwhSNV</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/a90ed390-eddf-426a-a1f5-cce550e0bcc2/tasks/bmgrgyk18.output</output-file>
+<status>failed</status>
+<summary>Background command "Wait for 20-run probe to finish" failed with exit code 1</summary>
+</task-notification>
