@@ -164,6 +164,15 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			// commands, so they read the command without it.
 			stage, words = cmd.Command, shellArgWords(cmd.Command)
 		}
+		if strings.ContainsRune(stage, '\n') || len(splitShellSegments(cmd.Command)) != 1 {
+			// The text classifiers must read the one command the parser
+			// found: a word across lines may split differently for them.
+			if _, ok := graphVerbFromCommand(cmd.Name + " " + strings.Join(cmd.Args, " ")); ok || bashExploreCommands[cmd.Name] {
+				b.conditional = true
+			}
+			b.ambiguous = true
+			return false
+		}
 		if nested := shellScriptArg(words); nested != "" && depth < maxSubstitutionDepth {
 			if cmd.StdoutRedirected {
 				b.ambiguous = true

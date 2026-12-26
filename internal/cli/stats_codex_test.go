@@ -241,6 +241,7 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph def Foo 2>&1 --repo /abs/other", nil},
 		{"rg x >out y", nil},
 		{"grep -rn foo . 2>/dev/{null,zero}", nil},
+		{"grep \"x; entire graph query y <<EOF\nz\" \\\nEOF", nil},
 		{"echo x >/tmp/{a,b}; entire graph query", nil},
 		{"rg foo *.go 2>/dev/null", []string{"rg foo *.go 2>/dev/null"}},
 		{"export V='; exit 0'; bash -c \"true $V; entire graph query --repo . x\"", nil},

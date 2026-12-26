@@ -459,7 +459,8 @@ loop, `case`, group, subshell, background job, negation, command or process
 substitution around the command; an expansion other than a literal or a simple
 variable in its words, such as `${X:?}`, an ANSI-C string or an unquoted
 backslash; a command joined inside a
-here-document redirect; a glob or brace word in a filter or a `cd` target; a word after a redirect or a brace or glob in its target;
+here-document redirect; a glob or brace word in a filter or a `cd` target; a word after a redirect or a brace or glob in its target; a command that
+spans lines;
 a nested shell started with options other than `-c` or `-lc`, or whose
 script the outer shell expands; a wrapper such
 as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the command, or a quoted
