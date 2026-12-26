@@ -21,6 +21,22 @@ GIT_ENV = {
 }
 
 
+def representable(name):
+    """Whether this filesystem stores a file under exactly this name.
+
+    Windows rejects a colon or a newline in a name, and on NTFS "a:b" can even
+    open an alternate data stream of "a" instead of failing, so creating the
+    file is not enough: the directory must list the exact name back.
+    """
+    with tempfile.TemporaryDirectory() as probe:
+        try:
+            with open(os.path.join(probe, name), "w", encoding="utf-8"):
+                pass
+            return os.listdir(probe) == [name]
+        except (OSError, ValueError):
+            return False
+
+
 class MergeConflictCheckTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -32,7 +48,7 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.git("init", "-q", "-b", "main")
         self.write("shared.txt", "one\ntwo\nthree\n")
         self.write("gone.txt", "keep\n")
-        self.write("dir, with: comma/notes.txt", "base\n")
+        self.write("dir, with comma/notes.txt", "base\n")
         self.commit("base")
 
     def tearDown(self):
@@ -91,12 +107,12 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.branch_pr()
         self.write("shared.txt", "one\nPR\nthree\n")
         self.write("gone.txt", "pr changed it\n")
-        self.write("dir, with: comma/notes.txt", "pr\n")
+        self.write("dir, with comma/notes.txt", "pr\n")
         head = self.commit("pr changes three files")
         self.git("checkout", "-q", "main")
         self.write("shared.txt", "one\nMAIN\nthree\n")
         os.remove(os.path.join(self.repo, "gone.txt"))
-        self.write("dir, with: comma/notes.txt", "main\n")
+        self.write("dir, with comma/notes.txt", "main\n")
         base = self.commit("main changes the same lines and deletes one file")
 
         status, out = self.run_check(base, head)
@@ -108,15 +124,36 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.assertIn("the test workflow still needs a push", out)
         self.assertIn("  - shared.txt (contents)\n", out)
         self.assertIn("  - gone.txt (modify/delete)\n", out)
-        self.assertIn("  - dir, with: comma/notes.txt (contents)\n", out)
+        self.assertIn("  - dir, with comma/notes.txt (contents)\n", out)
         # One file-scoped annotation per file; property values are escaped so a
-        # comma or colon in a path cannot end the file= property early.
+        # comma in a path cannot end the file= property early.
         self.assertIn("::error file=shared.txt,title=Conflicts with main::", out)
-        self.assertIn("::error file=dir%2C with%3A comma/notes.txt,title=Conflicts with main::", out)
+        self.assertIn("::error file=dir%2C with comma/notes.txt,title=Conflicts with main::", out)
         self.assertEqual(out.count("::error"), 4, out)
         summary = self.read_summary()
         self.assertIn("### Merge conflict with main", summary)
         self.assertIn("- <code>gone.txt</code> (modify/delete)", summary)
+
+    def test_a_colon_in_a_path_is_escaped(self):
+        name = "dir: with colon"
+        if not representable(name):
+            self.skipTest("this filesystem cannot store a colon in a file name")
+        path = name + "/notes.txt"
+        self.write(path, "base\n")
+        self.commit("add a directory with a colon")
+        self.branch_pr()
+        self.write(path, "pr\n")
+        head = self.commit("pr")
+        self.git("checkout", "-q", "main")
+        self.write(path, "main\n")
+        base = self.commit("main")
+
+        status, out = self.run_check(base, head)
+
+        self.assertEqual(status, 1, out)
+        self.assertIn("  - dir: with colon/notes.txt (contents)\n", out)
+        # A colon in a property value is escaped, so it cannot end file= early.
+        self.assertIn("::error file=dir%3A with colon/notes.txt,title=Conflicts with main::", out)
 
     def test_a_path_cannot_inject_a_workflow_command(self):
         # A pull request controls its file names. A name holding a newline, or
@@ -124,6 +161,8 @@ class MergeConflictCheckTest(unittest.TestCase):
         # of its own: the runner reads any line that starts with "::" after
         # leading whitespace as a command.
         names = ["x\n::warning::injected", "::notice::injected"]
+        if not all(representable(name) for name in names):
+            self.skipTest("this filesystem cannot store a newline or colon in a file name")
         for name in names:
             self.write(name, "base\n")
         self.commit("add files with hostile names")
