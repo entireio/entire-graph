@@ -75,6 +75,22 @@ impl Scopes {
             .any(|(s, n)| n == name && s.start < span.end && span.start < s.end)
     }
 
+    /// C#: whether a declaration of `name` inside a member, such as a local
+    /// or a parameter, covers `at`. A declaration whose scope is a type's
+    /// whole body (a field or a type parameter) belongs to that type.
+    pub(crate) fn declares_local(&self, name: &str, at: usize) -> bool {
+        self.decls.iter().any(|(s, n)| {
+            n == name && s.contains(&at) && !self.containers.iter().any(|c| c.span == *s)
+        })
+    }
+
+    /// C#: whether the type whose body spans `span` declares `name` in it
+    /// directly: a field, a type parameter or a primary-constructor
+    /// parameter.
+    pub(crate) fn declares_directly(&self, name: &str, span: &Range<usize>) -> bool {
+        self.decls.iter().any(|(s, n)| n == name && s == span)
+    }
+
     /// Containers enclosing `at`, innermost first.
     pub(crate) fn enclosing(&self, at: usize) -> impl Iterator<Item = &Container> {
         let mut found: Vec<_> = self
@@ -305,12 +321,8 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
     // A `set`, `init`, `add` or `remove` accessor, of a property, an
     // indexer or an event, declares its implicit `value` parameter.
     if ty == b"accessor_declaration"
-        && n.field(b"name").is_some_and(|k| {
-            matches!(
-                csharp_keyword(k, source),
-                Some("set" | "init" | "add" | "remove")
-            )
-        })
+        && n.field(b"name")
+            .is_some_and(|k| matches!(csharp_keyword(k, source), Some("set" | "init" | "add" | "remove")))
     {
         out.decls.push((span, "value".to_owned()));
     }

@@ -706,6 +706,26 @@ impl<'a> Index<'a> {
             .flat_map(|s| s.csharp_static.iter().map(|(target, _)| target.as_str()))
     }
 
+    /// C#: each namespace declaration around `at`, innermost first, as its
+    /// namespace, the target of its using alias `name`, if any, and the
+    /// types its `using static` directives import.
+    pub(super) fn csharp_directives<'s>(
+        &'s self,
+        path: &str,
+        at: usize,
+        name: &'s str,
+    ) -> impl Iterator<Item = (&'s str, Option<&'s str>, Vec<&'s str>)> {
+        self.csharp_scopes(path, at).map(move |s| {
+            (
+                s.namespace.as_str(),
+                s.csharp_aliases
+                    .get(name)
+                    .map(|(target, _)| target.as_str()),
+                s.csharp_static.iter().map(|(t, _)| t.as_str()).collect(),
+            )
+        })
+    }
+
     /// Where a top-level Kotlin declaration `name` in `package` is visible
     /// from the file at `path`: 0 imported by name, 1 the file's own
     /// package, 2 a star import; `None` when it is not visible there.

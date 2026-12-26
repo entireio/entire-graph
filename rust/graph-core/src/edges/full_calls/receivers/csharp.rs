@@ -1,12 +1,15 @@
 //! C# receivers that follow a dot. In `Outer.Inner.Ping()` the receiver of
 //! `Ping` is the chain `Outer.Inner`, which the syntax tree reads (see
 //! `syntax::csharp_paths`). It is a type path when the whole chain names one
-//! declared type and that type extends what the chain's first segment names
-//! by C# lookup: a local or parameter, then a member of an enclosing type or
-//! of its bases (a nested type there is the root), then a using alias, a
-//! namespace or a type found from the caller's namespaces and usings. Each
-//! later segment is then a type nested in the one before. Any other chain,
-//! such as a property of a field, gets no edge from this pass.
+//! declared type and that type extends what the chain's first segment names;
+//! each later segment is then a type nested in the one before. Any other
+//! chain, such as a property of a field, gets no edge from this pass.
+//!
+//! `csharp_root` alone looks up the first segment, nearest first: (1) locals
+//! and parameters; (2) each enclosing type, innermost out, then its bases in
+//! turn, values before nested types at each level; (3) each namespace
+//! declaration, innermost out: its types, aliases, `using static` values;
+//! (4) the type its usings import. A value, tie or unread name: no edge.
 use super::*;
 use crate::syntax::lexical::Scopes;
 
@@ -16,6 +19,15 @@ enum Root {
     Type(String),
     // A using alias or a namespace, which the chain's own resolution follows.
     Path,
+}
+
+// What a type, or a type and its bases, declares under one name.
+enum Member {
+    // A value or a type parameter, two types at one level, or a name the
+    // engine cannot read: never the root of a type path.
+    Value,
+    // A nested type, by its full path.
+    Type(String),
 }
 
 impl Calls<'_> {
@@ -37,92 +49,210 @@ impl Calls<'_> {
             return Some(spelling);
         }
         let (root, rest) = chain.segments.split_first()?;
-        match self.csharp_root(idx, from, scopes?, root)? {
+        match self.csharp_root(idx, from, scopes?, at, root)? {
             Root::Type(root) => (path == format!("{root}.{}", rest.join("."))).then_some(spelling),
             Root::Path => Some(spelling),
         }
     }
 
-    // What `root` names at the call in `from`, in C# lookup order; None when
-    // it is a value (a local, parameter, field, property, method or event)
-    // or a type that is ambiguous or unknown.
+    // What `root` names at file byte `at` in `from`, by the order in the
+    // module doc; None when it is a value or a type that is ambiguous or
+    // unknown.
     fn csharp_root(
         &self,
         idx: &Index<'_>,
         from: &Symbol,
         scopes: &Scopes,
+        at: usize,
         root: &str,
     ) -> Option<Root> {
-        if scopes.declares_in(root, &(from.source_start_byte..from.source_end_byte)) {
+        // 1. Locals and parameters.
+        if scopes.declares_local(root, at) {
             return None;
         }
-        let types = |name: &str| {
-            self.named(name)
-                .filter(|s| is_type(s) && s.language == "C#")
+        // 2. The enclosing types, innermost first, each with its bases.
+        for container in scopes.enclosing(at).filter(|c| !c.module) {
+            let ty = self.source.symbols.iter().find(|s| {
+                is_type(s)
+                    && s.name == container.name
+                    && container.span.contains(&s.source_start_byte)
+            })?;
+            let path = self.type_imports.type_path(&ty.id)?;
+            match self.csharp_member(idx, path, root) {
+                Some(Member::Value) => return None,
+                Some(Member::Type(nested)) => return Some(Root::Type(nested)),
+                None => {}
+            }
+        }
+        // 3. The namespace declarations, innermost first: a type of the
+        // namespace, which `choose` binds below, before the declaration's
+        // alias (both at once are ambiguous), before its `using static`
+        // members; and the implicit parents of a dotted declaration before
+        // the next declaration out.
+        let types = self.csharp_types(root);
+        let member = |namespace: &str| {
+            let path = match namespace {
+                "" => root.to_owned(),
+                namespace => format!("{namespace}.{root}"),
+            };
+            types
+                .clone()
+                .any(|s| self.type_imports.type_path(&s.id) == Some(path.as_str()))
         };
-        let path_of = |s: &Symbol| self.type_imports.type_path(&s.id);
-        // The enclosing types, innermost first, each with all its partial
-        // parts and, through them, its bases: the innermost member wins.
-        let mut level = self.type_imports.type_path(&from.container_id);
-        while let Some(path) = level {
-            let name = path.rsplit_once('.').map_or(path, |(_, name)| name);
-            let parts: Vec<_> = types(name).filter(|s| path_of(s) == Some(path)).collect();
-            if parts.is_empty() {
-                // A namespace: no type encloses the call any further.
+        let directives: Vec<_> = self
+            .type_imports
+            .csharp_directives(&from.file_path, at, root)
+            .collect();
+        'levels: for (k, (namespace, alias, statics)) in directives.iter().enumerate() {
+            if member(namespace) {
+                if alias.is_some() {
+                    return None;
+                }
                 break;
             }
-            for part in &parts {
-                let mut owner = Some(part.id.as_str());
-                for _ in 0..32 {
-                    let Some(id) = owner else { break };
-                    if let Some(owner_path) = self.type_imports.type_path(id) {
-                        let nested = format!("{owner_path}.{root}");
-                        if types(root).any(|s| path_of(s) == Some(nested.as_str())) {
-                            return Some(Root::Type(nested));
-                        }
-                    }
-                    owner = idx.parent.get(id).copied();
-                }
-                if idx.field_declaration(&part.id, root).is_some()
-                    || idx.lookup(&part.id, root).is_some()
-                {
+            if alias.is_some() {
+                return Some(Root::Path);
+            }
+            // `using static T;` imports the members T declares itself.
+            for target in statics {
+                if let Some(Member::Value) = self.csharp_declared(idx, target, root, &mut vec![]) {
                     return None;
                 }
             }
-            level = path.rsplit_once('.').map(|(parent, _)| parent);
-        }
-        // A member with no symbol, such as an event or a constant, read from
-        // the syntax tree of each enclosing type's parts and bases.
-        if self.csharp_scope_declares(from, root) {
-            return None;
-        }
-        if self
-            .type_imports
-            .csharp_alias(self.source, from.source_start_byte, root)
-            .is_some()
-        {
-            return Some(Root::Path);
-        }
-        let candidates = types(root);
-        if candidates.clone().next().is_none() {
-            return Some(Root::Path);
-        }
-        let ty =
-            match self
-                .type_imports
-                .choose(self.source, Some(from), root, None, candidates.clone())
-            {
-                type_imports::Choice::Bound(ty) => ty,
-                type_imports::Choice::Blocked => return None,
-                type_imports::Choice::Unconstrained => {
-                    let mut only = candidates;
-                    match (only.next(), only.next()) {
-                        (Some(ty), None) => ty,
-                        _ => return None,
-                    }
+            let outer = directives.get(k + 1).map_or("", |d| d.0);
+            let mut level = namespace.rsplit_once('.').map_or("", |(parent, _)| parent);
+            while level.len() > outer.len() {
+                if member(level) {
+                    break 'levels;
                 }
+                level = level.rsplit_once('.').map_or("", |(parent, _)| parent);
+            }
+        }
+        // 4. The type the usings import.
+        if types.clone().next().is_none() {
+            return Some(Root::Path);
+        }
+        let ty = match self
+            .type_imports
+            .choose(self.source, Some(from), root, None, types.clone())
+        {
+            type_imports::Choice::Bound(ty) => ty,
+            type_imports::Choice::Blocked => return None,
+            type_imports::Choice::Unconstrained => {
+                let mut only = types;
+                match (only.next(), only.next()) {
+                    (Some(ty), None) => ty,
+                    _ => return None,
+                }
+            }
+        };
+        Some(Root::Type(self.type_imports.type_path(&ty.id)?.to_owned()))
+    }
+
+    // The C# types named `name`.
+    fn csharp_types<'s>(&'s self, name: &str) -> impl Iterator<Item = &'s Symbol> + Clone + 's {
+        self.named(name)
+            .filter(|s| is_type(s) && s.language == "C#")
+    }
+
+    // C# member lookup of `name` in the type at `path` and its bases, most
+    // derived level first, so a value at one level hides the nested types
+    // of every level beyond it. None when no level declares `name`.
+    fn csharp_member(&self, idx: &Index<'_>, path: &str, name: &str) -> Option<Member> {
+        let mut level = vec![path.to_owned()];
+        let mut seen = HashSet::new();
+        for _ in 0..32 {
+            level.retain(|p| seen.insert(p.clone()));
+            if level.is_empty() {
+                return None;
+            }
+            let mut nested = Vec::new();
+            let mut bases = Vec::new();
+            for path in &level {
+                match self.csharp_declared(idx, path, name, &mut bases) {
+                    Some(Member::Value) => return Some(Member::Value),
+                    Some(Member::Type(ty)) => nested.push(ty),
+                    None => {}
+                }
+            }
+            nested.sort();
+            nested.dedup();
+            match nested.len() {
+                0 => level = bases,
+                1 => return nested.pop().map(Member::Type),
+                _ => return Some(Member::Value),
+            }
+        }
+        // Deeper than any real hierarchy: a cycle or a guess.
+        Some(Member::Value)
+    }
+
+    // What the type at `path` declares under `name` itself, in any of its
+    // partial parts; adds the paths of its bases to `bases`. A member with
+    // no symbol, such as an event, is read from the parts' syntax trees.
+    fn csharp_declared(
+        &self,
+        idx: &Index<'_>,
+        path: &str,
+        name: &str,
+        bases: &mut Vec<String>,
+    ) -> Option<Member> {
+        let path_of = |id: &str| self.type_imports.type_path(id);
+        let nested = format!("{path}.{name}");
+        let found = self
+            .csharp_types(name)
+            .any(|s| path_of(&s.id) == Some(nested.as_str()))
+            .then_some(Member::Type(nested));
+        let last = path.rsplit_once('.').map_or(path, |(_, last)| last);
+        for part in self
+            .csharp_types(last)
+            .filter(|s| path_of(&s.id) == Some(path))
+        {
+            let file = if part.file_path == self.source.path {
+                Some(self.source)
+            } else {
+                self.modules.file(&part.file_path)
             };
-        Some(Root::Type(path_of(ty)?.to_owned()))
+            // The indexing pipeline may attach the members of every partial
+            // declaration to one part, so compare the container's path.
+            let member = |m: &Symbol| {
+                m.name == name
+                    && !is_type(m)
+                    && (m.container_id == part.id || path_of(&m.container_id) == Some(path))
+            };
+            if file.is_some_and(|f| f.symbols.iter().any(member)) {
+                return Some(Member::Value);
+            }
+            if let Some(base) = idx.parent.get(part.id.as_str()).and_then(|b| path_of(b)) {
+                bases.push(base.to_owned());
+            }
+            let Some(scopes) = self.lexical(&part.file_path) else {
+                return Some(Member::Value);
+            };
+            // An enum is no container; its members have symbols.
+            let Some(declared) = scopes.container(&part.name, part.source_start_byte) else {
+                continue;
+            };
+            if found.is_none()
+                && (declared.members.iter().any(|m| m == name)
+                    || scopes.declares_directly(name, &declared.span))
+            {
+                return Some(Member::Value);
+            }
+            // A type declared as `@Base` keeps the `@` in its symbol name;
+            // a base list may spell it either way.
+            for base in &declared.bases {
+                let spelled = self.csharp_types(base);
+                let verbatim = self.csharp_types(&format!("@{base}"));
+                bases.extend(
+                    spelled
+                        .chain(verbatim)
+                        .filter_map(|s| path_of(&s.id))
+                        .map(str::to_owned),
+                );
+            }
+        }
+        found
     }
 }
 
@@ -462,10 +592,8 @@ mod tests {
     #[test]
     fn accessor_value_is_a_value() {
         // `value` in a set, init, add or remove accessor is the implicit
-        // parameter, never the type `value`; elsewhere it is the type. The
-        // caller of a call in an accessor is the whole property, so in the
-        // getter of a property with a setter the engine cannot tell the two
-        // apart and gives no edge.
+        // parameter, never the type `value`; elsewhere, the getter of a
+        // property with a setter included, it is the type.
         let sources = [
             HOLDER,
             (
@@ -494,7 +622,11 @@ mod tests {
             .collect();
         // `@value` spells the same name as `value`: the parameter in a
         // setter, the type elsewhere.
-        assert_eq!(wrong, ["P.Get", "P.M", "P.VerbatimM"], "{edges:?}");
+        assert_eq!(
+            wrong,
+            ["P.Both", "P.Get", "P.M", "P.VerbatimM"],
+            "{edges:?}"
+        );
     }
 
     #[test]
@@ -636,5 +768,189 @@ mod tests {
         let edges = calls(&sources);
         assert!(targets(&edges, "Sibling.M").is_empty(), "{edges:?}");
         assert_eq!(targets(&edges, "Own.M"), ["Outer.cs:Deep.Ping"]);
+    }
+
+    // A type Foo with a nested Inner, as a member of another type.
+    const FOO: &str = "public class Foo { public class Inner { public static void Ping() {} } }";
+
+    // The caller U.M with a value Foo, declared by `decl`, at `level`. Foo
+    // as a type path binds through `using Lib;` (Lib.cs:Inner.Ping), or,
+    // with `nested`, to a type Foo one level beyond the value
+    // (Use.cs:Inner.Ping) and Lib stays unimported. The engine names a
+    // type nested in a base only through a static import of that base, so
+    // each such base is also imported statically. `call` is the caller.
+    fn level_source(
+        level: &str,
+        decl: &str,
+        call: &str,
+        nested: bool,
+    ) -> Vec<(&'static str, String)> {
+        let foo = if nested { FOO } else { "" };
+        let import = |holder: &str| match nested {
+            true => format!("using static {holder};"),
+            false => "using Lib;".to_owned(),
+        };
+        let use_cs = match level {
+            "type" => format!(
+                "{}\npublic class B0 {{ {foo} }}\npublic class U : B0 {{ {decl} {call} }}",
+                import("B0")
+            ),
+            "base" => format!(
+                "{}\npublic class B1 {{ {foo} }}\npublic class B0 : B1 {{ {decl} }}\n\
+                 public class U : B0 {{ {call} }}",
+                import("B1")
+            ),
+            "base of base" => format!(
+                "{}\npublic class B2 {{ {foo} }}\npublic class B1 : B2 {{ {decl} }}\n\
+                 public class B0 : B1 {{ }}\npublic class U : B0 {{ {call} }}",
+                import("B2")
+            ),
+            "enclosing type" if nested => format!(
+                "public class OO {{ {foo} public class O {{ {decl} \
+                 public class U {{ {call} }} }} }}"
+            ),
+            "enclosing type" => format!(
+                "using Lib;\npublic class OO {{ public class O {{ {decl} \
+                 public class U {{ {call} }} }} }}"
+            ),
+            // The static import sits in namespace App, so its members come
+            // before the global namespace's type Foo.
+            "using static" if nested => {
+                format!(
+                    "{FOO}\nnamespace App {{ using static Stat.S;\npublic class U {{ {call} }} }}"
+                )
+            }
+            "using static" => {
+                format!("using Lib;\nusing static Stat.S;\npublic class U {{ {call} }}")
+            }
+            _ => unreachable!("{level}"),
+        };
+        let mut sources = vec![(HOLDER.0, HOLDER.1.to_owned()), ("Use.cs", use_cs)];
+        if level == "using static" {
+            let stat = if decl.starts_with("enum") {
+                format!("namespace Stat {{ public {decl} }}")
+            } else {
+                format!("namespace Stat {{ public static class S {{ {decl} }} }}")
+            };
+            sources.push(("Stat.cs", stat));
+        }
+        sources
+    }
+
+    fn caller_targets(sources: &[(&'static str, String)]) -> Vec<String> {
+        let sources: Vec<_> = sources.iter().map(|(p, t)| (*p, t.as_str())).collect();
+        let edges = calls(&sources);
+        targets(&edges, "U.M")
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn a_value_at_any_level_hides_the_type_path() {
+        // Each value kind at each level where C# allows it. Impossible cells:
+        // a parameter or local is no member, so it sits only in the caller
+        // (level "type"); an enum member belongs to an enum, which declares
+        // no methods, nests no types and is never a base, so it reaches a
+        // caller only through `using static`.
+        let call = "void M() { Foo.Inner.Ping(); }";
+        let members = [
+            ("field", "public static Lib.Holder Foo;"),
+            ("property", "public static Lib.Holder Foo { get; set; }"),
+            ("method group", "public static Lib.Holder Foo() => null;"),
+            ("event", "public static event System.Action Foo;"),
+            ("constant", "public const int Foo = 1;"),
+        ];
+        let levels = [
+            "type",
+            "base",
+            "base of base",
+            "enclosing type",
+            "using static",
+        ];
+        let mut cells = vec![];
+        for level in levels {
+            for (kind, decl) in members {
+                // A static member everywhere a static import needs one, an
+                // instance member elsewhere.
+                let decl = if level == "using static" {
+                    decl.to_owned()
+                } else {
+                    decl.replace("static ", "")
+                };
+                cells.push((kind, level, decl, call.to_owned()));
+            }
+        }
+        cells.push((
+            "parameter",
+            "type",
+            String::new(),
+            "void M(Lib.Holder Foo) { Foo.Inner.Ping(); }".into(),
+        ));
+        cells.push((
+            "local",
+            "type",
+            String::new(),
+            "void M() { Lib.Holder Foo = null; Foo.Inner.Ping(); }".into(),
+        ));
+        cells.push((
+            "enum member",
+            "using static",
+            "enum S { Foo }".into(),
+            call.to_owned(),
+        ));
+        assert_eq!(cells.len(), 28);
+        for (kind, level, decl, call) in &cells {
+            for nested in [false, true] {
+                let found = caller_targets(&level_source(level, decl, call, nested));
+                assert!(
+                    !found.iter().any(|t| t.ends_with(":Inner.Ping")),
+                    "{kind} at {level} (nested {nested}): {found:?}"
+                );
+            }
+        }
+        // Nothing hides Foo: the type path keeps its edge at every level.
+        for level in levels {
+            for (nested, expected) in [(false, "Lib.cs:Inner.Ping"), (true, "Use.cs:Inner.Ping")] {
+                let found = caller_targets(&level_source(level, "", call, nested));
+                assert_eq!(found, [expected], "control at {level} (nested {nested})");
+            }
+        }
+        // A type of the global namespace comes before the usings of the
+        // compilation unit, so a static import's value Foo there does not
+        // hide it.
+        let sources = vec![
+            (HOLDER.0, HOLDER.1.to_owned()),
+            (
+                "Use.cs",
+                format!("using static Stat.S;\n{FOO}\npublic class U {{ {call} }}"),
+            ),
+            (
+                "Stat.cs",
+                "namespace Stat { public static class S { public static Lib.Holder Foo; } }"
+                    .to_owned(),
+            ),
+        ];
+        assert_eq!(caller_targets(&sources), ["Use.cs:Inner.Ping"]);
+    }
+
+    #[test]
+    fn a_derived_value_hides_an_inherited_nested_type() {
+        // The static import makes Base.Foo.Inner a candidate for the whole
+        // chain, but U's property Foo, one level nearer, is what Foo names.
+        let sources = [(
+            "Use.cs",
+            "using static Base;\n\
+             public class Base { public class Foo { public class Inner { \
+             public static void Ping() {} } } }\n\
+             public class Holder { public Item Inner; }\n\
+             public class Item { public void Ping() {} }\n\
+             public class U : Base { public new Holder Foo { get; set; } \
+             void M() { Foo.Inner.Ping(); } }\n\
+             public class V : Base { void M() { Foo.Inner.Ping(); } }",
+        )];
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "U.M"), ["Use.cs:Item.Ping"], "{edges:?}");
+        assert_eq!(targets(&edges, "V.M"), ["Use.cs:Inner.Ping"], "{edges:?}");
     }
 }
