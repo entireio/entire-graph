@@ -4138,9 +4138,9 @@ fn run() void { // run
 
 // A Zig file with a very long member chain, or very deeply nested
 // containers, indexes without exhausting the stack. The paths are read with
-// loops and bounded walks, so a chain past the walk limit names nothing, and
-// the calls in the other files still resolve. The nesting is indexed once:
-// walking it is slow in every profile.
+// loops and bounded walks (the limit itself is tested in `syntax::zig_paths`),
+// and the calls in the other files still resolve. The nesting is indexed
+// once: walking it is slow in every profile.
 #[test]
 fn zig_deep_paths_and_nesting_index_without_a_crash() {
     // One chain to a file, so each parse stays well inside its time budget;
@@ -4149,7 +4149,7 @@ fn zig_deep_paths_and_nesting_index_without_a_crash() {
     let call = format!("fn chained() void {{ _ = {chain}(); }}\n");
     let alias = format!("const deep = {chain};\n");
     let param = format!("fn take(x: {chain}) void {{ _ = x; }}\n");
-    let ok = "const Inner = struct {\n    fn init() void {}\n};\nfn run() void { Inner.init(); }\n"
+    let ok = "const Inner = struct {\n    fn init() void {}\n};\nfn run() void { Inner.init(); }\nfn helper() void {}\nfn bare() void { helper(); }\n"
         .to_string();
     let nested = format!(
         "{}fn init() void {{}}\nfn go() void {{ S.init(); }}\n{}fn top() void {{}}\nfn call() void {{ top(); }}\n",
@@ -4198,9 +4198,9 @@ fn zig_deep_paths_and_nesting_index_without_a_crash() {
             .collect();
         // The receiver call binds only in the full profile, as before.
         let expected: &[_] = if full {
-            &[("call", "top"), ("run", "Inner.init")]
+            &[("bare", "helper"), ("call", "top"), ("run", "Inner.init")]
         } else {
-            &[]
+            &[("bare", "helper")]
         };
         // The caller deduplicates relations, so compare distinct pairs.
         let mut found = calls.clone();
