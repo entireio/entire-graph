@@ -32,7 +32,7 @@ func TestJuliaHeaderSignatureIdentityIsRevisioned(t *testing.T) {
 	if before[0].ID == legacyID {
 		t.Fatal("Julia overload still uses the body-laden signature for identity")
 	}
-	if IdentityRevision == "4" {
+	if IdentityRevision() == "4" {
 		t.Fatal("Julia header signatures re-key overloads and must invalidate identity revision 4")
 	}
 }

@@ -115,13 +115,34 @@ stored and current revisions must treat inequality (including missing/present)
 as a need to refresh derived semantic data. History consumers must also migrate
 previously persisted entity deltas rather than merely append newly parsed ones.
 
-This is one global revision for parser identity rules across all languages.
-Read the installed provider's value with `entire graph version --json`.
-Compare the complete opaque string for equality. Revisions can include
-non-numeric values such as `js-ts-callable-scope-1` and have no defined
-ordering. A bump invalidates both snapshot and search
-cache namespaces even when the source tree and provider release are unchanged.
-It does not change the individual symbol-ID format.
+It is one opaque string per build. Read the installed provider's value with
+`entire graph version --json`; the stream header and the diff envelope carry
+the same string. Compare the complete opaque string for equality. Revisions
+can include non-numeric values such as `js-ts-callable-scope-1` and have no
+defined ordering. It does not change the individual symbol-ID format.
+
+Since trail 3653 the string is derived from one revision per language and one
+core revision (`internal/identity/revisions`), and it changes whenever any of
+them changes. Its form is `<core>-<16 hex digits>`, at most 128 characters
+with no control characters, but consumers must not parse it. The additive
+`identity_revisions` object of `entire graph capabilities --json` lists the
+core revision and each language's own; a language not listed is covered by
+the core revision. Graph's own caches are keyed by the revisions of the
+languages a tree holds plus the core revision, so a bump of one language
+invalidates only the cached extractions of that language and the snapshots of
+trees that hold it, while the reported `identity_revision` changes for every
+repository. Before trail 3653 there was one global revision, last `"60"`.
+
+#### Upgrading to per-language revisions (trail 3653)
+
+The release carrying trail 3653 changes `identity_revision` once, from `"60"`
+to a derived value such as `61-0346fdd26a05c434`. No symbol ID, name or kind
+changes with it: the parser rules are those of revision `"60"`. A consumer
+that keys stored data by the revision still sees a new value and refreshes.
+An Entire Brain user runs, in each repository, `entire brain refresh`, then
+`entire brain entities migrate` where entity history exists, as Brain's
+`docs/graph-identity-upgrades.md` describes; `entire brain entities history`
+keeps the original commits. Graph's own caches are rebuilt once on first use.
 
 Revision `"5"` cuts Julia signatures to declaration headers. Same-name Julia
 overloads use a `#sig:<hash>` suffix derived from the signature, so their IDs

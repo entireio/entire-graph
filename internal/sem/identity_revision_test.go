@@ -6,19 +6,21 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/identity"
 )
 
 func TestParserIdentityRevisionsSnapshotAndCaches(t *testing.T) {
 	header := leanHeader(sourceContext{}, "same-release", profileSpec{})
-	if header.IdentityRevision != "60" {
-		t.Fatalf("identity=%q", header.IdentityRevision)
+	if header.IdentityRevision != identity.Revision() || header.IdentityRevision == "60" {
+		t.Fatalf("identity=%q, want the derived %q", header.IdentityRevision, identity.Revision())
 	}
-	if !strings.HasSuffix(searchSnapshotCacheVersion, "-"+header.IdentityRevision) || !strings.HasSuffix(providerRecordsCacheVersion, "-"+header.IdentityRevision) {
-		t.Fatal("parser identity does not invalidate cached snapshots")
+	for _, version := range []string{searchSnapshotCacheVersion(), providerRecordsCacheVersion(), extractionVersion()} {
+		if !strings.HasSuffix(version, "-"+identity.Core()) {
+			t.Fatalf("cache version %q does not carry core revision %q", version, identity.Core())
+		}
 	}
 }
 
@@ -28,7 +30,7 @@ func TestDefaultExportIdentityCorrectionIsRevisioned(t *testing.T) {
 	if len(symbols) != 1 || symbols[0].ID != "local/example:JavaScript:helper.js:function:helper" {
 		t.Fatalf("corrected default export symbols = %+v", symbols)
 	}
-	if IdentityRevision == "js-ts-callable-scope-1" {
+	if IdentityRevision() == "js-ts-callable-scope-1" {
 		t.Fatal("default export identity correction must invalidate the previous parser revision")
 	}
 }
@@ -58,7 +60,7 @@ func TestPythonNestedCallableCorrectionIsRevisioned(t *testing.T) {
 	if !corrected {
 		t.Fatalf("corrected Python nested callable missing; symbols = %s", symbolIDs(symbols))
 	}
-	if IdentityRevision == "2" {
+	if IdentityRevision() == "2" {
 		t.Fatal("Python nested-callable correction must invalidate the previous parser revision")
 	}
 }
@@ -121,7 +123,7 @@ func TestRemainingNestedCallableCorrectionsAreRevisioned(t *testing.T) {
 			}
 		})
 	}
-	if IdentityRevision == "3" {
+	if IdentityRevision() == "3" {
 		t.Fatal("the Swift/Kotlin/Rust/PHP nested-callable corrections must invalidate revision 3")
 	}
 }
@@ -149,7 +151,7 @@ func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
 		"code_fence:code_fence_2_python@6",
 		"section:kept:-a-fence-that-never-closes-is-not-a-fence@12",
 	)
-	if IdentityRevision == "14" {
+	if IdentityRevision() == "14" {
 		t.Fatal("Markdown fence correction must invalidate the previous parser revision")
 	}
 }
@@ -293,26 +295,11 @@ func assertMarkdownEntities(t *testing.T, content string, want ...string) {
 	}
 }
 
-// TestRustStreamIdentityRevisionMatchesProvider keeps the standalone Rust
-// stream header and the Go provider on one identity revision. The Rust
-// constant is checked in source on every run; when a Rust companion is
-// available, the header it actually writes is checked too.
-func TestRustStreamIdentityRevisionMatchesProvider(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "..", "rust", "graph-core", "src", "stream.rs"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	match := regexp.MustCompile(`IDENTITY_REVISION: &str = "([^"]+)"`).FindSubmatch(source)
-	if match == nil {
-		t.Fatal("stream.rs declares no IDENTITY_REVISION constant")
-	}
-	if got := string(match[1]); got != IdentityRevision {
-		t.Fatalf("Rust stream IDENTITY_REVISION = %q, Go IdentityRevision = %q", got, IdentityRevision)
-	}
-	if strings.Count(string(source), "identity_revision: IDENTITY_REVISION") != 1 {
-		t.Fatal("the Rust stream header must take identity_revision from IDENTITY_REVISION")
-	}
-
+// TestRustStreamHeaderReportsDerivedIdentityRevision checks the header the
+// companion actually writes. The Rust engine reads the same revision files as
+// the Go host (internal/identity/revisions) and derives the same string, so
+// there is no copy to keep equal; this proves the build wired both to them.
+func TestRustStreamHeaderReportsDerivedIdentityRevision(t *testing.T) {
 	binary := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
 	if binary == "" {
 		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to check the header the companion writes")
@@ -344,7 +331,7 @@ func TestRustStreamIdentityRevisionMatchesProvider(t *testing.T) {
 	if err := json.Unmarshal(line, &header); err != nil {
 		t.Fatalf("parse standalone stream header %q: %v", line, err)
 	}
-	if header.IdentityRevision != IdentityRevision {
-		t.Fatalf("standalone Rust stream header identity_revision = %q, Go IdentityRevision = %q", header.IdentityRevision, IdentityRevision)
+	if header.IdentityRevision != IdentityRevision() {
+		t.Fatalf("standalone Rust stream header identity_revision = %q, Go IdentityRevision = %q", header.IdentityRevision, IdentityRevision())
 	}
 }

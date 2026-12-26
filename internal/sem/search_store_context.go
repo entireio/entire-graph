@@ -708,7 +708,7 @@ type exactSearchStore struct {
 // is deliberately not ErrSearchStoreMissing, so `graph store` and the exact
 // `graph context` path fail instead of serving or describing it.
 func openExactSearchStore(ctx context.Context, cacheDir, key, tree, repositoryKey string) (exactSearchStore, *sql.DB, error) {
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		return exactSearchStore{}, nil, err
 	}
@@ -814,7 +814,7 @@ func openExactSearchStoreAt(ctx context.Context, entry, store cacheEntry, tree s
 	}
 	// A store read builds nothing, so the version directory's mtime never shows
 	// it. Record the use so a newer build sharing this cache root keeps it.
-	noteCacheVersionRead(entry.root, "search", searchSnapshotCacheVersion)
+	noteCacheVersionRead(entry.root, "search", searchSnapshotCacheVersion())
 	return exactSearchStore{path: path, entryDigest: storedDigest, meta: meta}, db, nil
 }
 

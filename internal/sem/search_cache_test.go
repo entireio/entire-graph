@@ -199,14 +199,14 @@ func TestCacheWritesRefuseSymlinkedFamilyDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := writeSearchSnapshot(behindLink, cachedSearchSnapshot{CacheVersion: searchSnapshotCacheVersion, Tree: "planted"}); err != nil {
+	if err := writeSearchSnapshot(behindLink, cachedSearchSnapshot{CacheVersion: searchSnapshotCacheVersion(), Tree: "planted"}); err != nil {
 		t.Fatalf("seed the link target directly: %v", err)
 	}
 	if _, err := readSearchSnapshot(entry); err == nil {
 		t.Error("read reached an artifact through a symlink out of the cache directory")
 	}
 
-	if err := writeSearchSnapshot(entry, cachedSearchSnapshot{CacheVersion: searchSnapshotCacheVersion, Tree: "through-symlink"}); err == nil {
+	if err := writeSearchSnapshot(entry, cachedSearchSnapshot{CacheVersion: searchSnapshotCacheVersion(), Tree: "through-symlink"}); err == nil {
 		t.Error("write followed a symlink out of the cache directory")
 	}
 }
@@ -782,7 +782,7 @@ func NeedleTarget() bool { return true }
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(cacheDir, "search", searchSnapshotCacheVersion, fullKey+".json.gz")); err != nil {
+	if err := os.Remove(filepath.Join(cacheDir, "search", searchSnapshotCacheVersion(), fullKey+".json.gz")); err != nil {
 		t.Fatal(err)
 	}
 	third, err := SearchRepository(t.Context(), repo, "test-version", query, options)

@@ -148,7 +148,7 @@ func loadProviderLookup(ctx context.Context, repo, providerVersion string,
 		if snapshot, ok := loadFocusedSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, focus); ok &&
 			(focus.Accept == nil || focus.Accept(snapshot)) {
 			// A focused hit bypasses the full load's cache maintenance.
-			noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+			noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion())
 			return snapshot, true, true, nil
 		}
 	}
@@ -201,7 +201,7 @@ func loadFocusedSearchSnapshot(ctx context.Context, repo, providerVersion string
 	if err != nil {
 		return ProviderSnapshot{}, false
 	}
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		return ProviderSnapshot{}, false
 	}

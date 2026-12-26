@@ -1,0 +1,7 @@
+# A derivation vector the Go host and the Rust engine both check.
+# core <revision> | language <revision> <name> | want <identity revision>
+core 7
+language 2 C++
+language 1 Visual Basic .NET
+language 13 C#
+want 7-cdbbe9940c35fe58

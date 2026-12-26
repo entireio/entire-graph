@@ -1,0 +1,305 @@
+package sem
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/entireio/entire-graph/internal/identity"
+	"github.com/entireio/entire-graph/internal/testenv"
+)
+
+// identityTestRepo is a committed repository holding the given files.
+func identityTestRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	repo := testenv.FixtureDir(t)
+	git(t, repo, "init", "-q")
+	git(t, repo, "config", "user.name", "Entire Graph Test")
+	git(t, repo, "config", "user.email", "graph@example.com")
+	for path, content := range files {
+		write(t, repo, path, content)
+	}
+	ancestorTestCommit(t, repo, "initial")
+	return repo
+}
+
+const (
+	identityTestGo     = "package app\n\nfunc Alpha() int { return Beta() }\n\nfunc Beta() int { return 1 }\n"
+	identityTestPython = "def greet():\n    return 1\n\n\ndef run():\n    return greet()\n"
+)
+
+type identityIndexRun struct {
+	header SnapshotHeader
+	hit    bool
+	reused int
+	misses map[string]string
+}
+
+func identityIndex(t *testing.T, repo, cacheDir string) identityIndexRun {
+	t.Helper()
+	var reused int
+	var misses []IndexMiss
+	opts := ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused, IndexMisses: &misses}
+	header, hit, err := PreindexProviderSummary(t.Context(), repo, "identity-test", opts, cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := identityIndexRun{header: header, hit: hit, reused: reused, misses: map[string]string{}}
+	for _, miss := range misses {
+		run.misses[miss.Path] = miss.Reason
+	}
+	if header.IdentityRevision != IdentityRevision() {
+		t.Fatalf("served header identity_revision %q, this build's is %q", header.IdentityRevision, IdentityRevision())
+	}
+	return run
+}
+
+// bumped returns the current revisions with each named language's revision
+// (or "core") raised by one digit.
+func bumped(names ...string) identity.Revisions {
+	r := identity.Current()
+	for _, name := range names {
+		if name == "core" {
+			r.Core += "0"
+			continue
+		}
+		r.Languages[name] += "0"
+	}
+	return r
+}
+
+// TestLanguageRevisionBumpKeepsOtherLanguagesCaches is the scoped
+// invalidation of trail #3653: bumping one language's revision discards only
+// what that language produced. Cached extractions of the other languages in
+// the same repository are reused, and a repository without that language
+// keeps its snapshot (and serves it under the new identity revision).
+func TestLanguageRevisionBumpKeepsOtherLanguagesCaches(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	cacheDir := t.TempDir()
+	mixed := identityTestRepo(t, map[string]string{"app.go": identityTestGo, "app.py": identityTestPython})
+	goOnly := identityTestRepo(t, map[string]string{"app.go": identityTestGo, "README.md": "# Notes\n"})
+
+	if run := identityIndex(t, mixed, cacheDir); run.hit {
+		t.Fatal("first index of the mixed repository hit")
+	}
+	if run := identityIndex(t, goOnly, cacheDir); run.hit {
+		t.Fatal("first index of the Go repository hit")
+	}
+	if run := identityIndex(t, mixed, cacheDir); !run.hit {
+		t.Fatal("control: the mixed repository did not hit its own snapshot")
+	}
+	before := IdentityRevision()
+
+	restore := identity.SetForTest(bumped("Python"))
+	defer restore()
+	if IdentityRevision() == before {
+		t.Fatal("bumping Python did not change identity_revision")
+	}
+	run := identityIndex(t, mixed, cacheDir)
+	if run.hit {
+		t.Fatal("a Python bump served the mixed repository's old snapshot")
+	}
+	if run.reused != 1 || run.misses["app.py"] != "language identity revision changed" || run.misses["app.go"] != "" {
+		t.Fatalf("after a Python bump: reused=%d misses=%v, want app.go reused and app.py re-extracted", run.reused, run.misses)
+	}
+	if run := identityIndex(t, goOnly, cacheDir); !run.hit {
+		t.Fatal("a Python bump discarded the snapshot of a repository without Python")
+	}
+
+	// The same holds for the language that is present. Python stays at its
+	// bumped revision: the pack now holds Python frames of that revision.
+	restore()
+	restore = identity.SetForTest(bumped("Python", "Go"))
+	if run := identityIndex(t, goOnly, cacheDir); run.hit || run.reused != 1 || run.misses["app.go"] != "language identity revision changed" || run.misses["README.md"] != "" {
+		t.Fatalf("after a Go bump the Go repository: hit=%v reused=%d misses=%v", run.hit, run.reused, run.misses)
+	}
+	run = identityIndex(t, mixed, cacheDir)
+	if run.hit || run.reused != 1 || run.misses["app.go"] != "language identity revision changed" || run.misses["app.py"] != "" {
+		t.Fatalf("after a Go bump the mixed repository: hit=%v reused=%d misses=%v", run.hit, run.reused, run.misses)
+	}
+
+	// The provider records key follows the same rule.
+	restore()
+	key := func(repo string) string {
+		t.Helper()
+		abs, _ := filepath.Abs(repo)
+		tree := ancestorTestRev(t, repo, "HEAD^{tree}")
+		commit := ancestorTestRev(t, repo, "HEAD")
+		value, err := providerRecordsKey(abs, repoKey(t.Context(), abs), "identity-test", commit, tree, "snapshot", ProviderSnapshotOptions{Profile: ProfileFull}, t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	goKey, mixedKey := key(goOnly), key(mixed)
+	restore = identity.SetForTest(bumped("Python"))
+	if key(goOnly) != goKey || key(mixed) == mixedKey {
+		t.Fatal("a Python bump must move the records key of the mixed repository only")
+	}
+	restore()
+}
+
+// TestIdentityRevisionChangeNeverServesAnotherBuildsCache upgrades a
+// populated cache directory: an entry written under one set of revisions is
+// never served to a build with another (a core bump, a language bump, a
+// rollback to the earlier build) or to the frozen Go engine, nor the reverse.
+// It also places the directories the build before per-language revisions
+// wrote (one global revision, 60) and proves they are not read.
+func TestIdentityRevisionChangeNeverServesAnotherBuildsCache(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	cacheDir := t.TempDir()
+	repo := identityTestRepo(t, map[string]string{"app.go": identityTestGo, "app.py": identityTestPython})
+	if run := identityIndex(t, repo, cacheDir); run.hit {
+		t.Fatal("first index hit")
+	}
+
+	// The layout of the build before this change: version directories named
+	// after the one global revision. Move this build's entries there, so the
+	// cache holds a complete index of this very tree under the earlier names.
+	for _, move := range [][3]string{
+		{"search", searchSnapshotCacheVersion(), "search-snapshot-v59-60"},
+		{"extraction", extractionVersion(), "v2-60"},
+	} {
+		from := filepath.Join(cacheDir, move[0], move[1])
+		if _, err := os.Stat(from); err != nil {
+			t.Fatalf("expected %s: %v", from, err)
+		}
+		if err := os.Rename(from, filepath.Join(cacheDir, move[0], move[2])); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if run := identityIndex(t, repo, cacheDir); run.hit || run.reused != 0 {
+		t.Fatalf("an entry under the earlier global revision was served: hit=%v reused=%d", run.hit, run.reused)
+	}
+	for _, old := range []string{filepath.Join("search", "search-snapshot-v59-60"), filepath.Join("extraction", "v2-60")} {
+		if _, err := os.Stat(filepath.Join(cacheDir, old)); err != nil {
+			t.Fatalf("the earlier build's directory %s must stay for a rollback: %v", old, err)
+		}
+	}
+
+	for _, change := range []struct {
+		name      string
+		revisions identity.Revisions
+		reused    int
+	}{
+		// A core bump moves every directory: nothing is reused.
+		{"core bump", bumped("core"), 0},
+		// A language bump keeps the other language's frames only.
+		{"Python bump", bumped("Python"), 1},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			restore := identity.SetForTest(change.revisions)
+			run := identityIndex(t, repo, cacheDir)
+			if run.hit {
+				t.Fatal("upgraded build was served the earlier build's snapshot")
+			}
+			if change.reused == 0 && run.reused != 0 {
+				t.Fatalf("core bump reused %d cached files", run.reused)
+			}
+			if change.reused != 0 && (len(run.misses) != 1 || run.misses["app.py"] != "language identity revision changed") {
+				t.Fatalf("Python bump misses %v, want only app.py", run.misses)
+			}
+			// The upgraded build indexes a new commit first; the earlier
+			// build (rolled back) must not be served that entry.
+			write(t, repo, "extra_"+strings.ReplaceAll(change.name, " ", "_")+".go", "package app\n\nfunc Gamma() int { return 3 }\n")
+			ancestorTestCommit(t, repo, change.name)
+			if run := identityIndex(t, repo, cacheDir); run.hit {
+				t.Fatal("control: the upgraded build missed its fresh index")
+			}
+			restore()
+			run = identityIndex(t, repo, cacheDir)
+			if run.hit {
+				t.Fatal("rolled back: the earlier build was served the upgraded build's snapshot")
+			}
+			if change.reused == 0 {
+				// Core bump: the upgrade wrote another pack directory, so the
+				// rolled-back build finds its own pack untouched.
+				if run.misses["app.py"] != "" || run.misses["app.go"] != "" {
+					t.Fatalf("rolled back after a core bump: own frames not reused: %v", run.misses)
+				}
+			} else if run.misses["app.py"] != "language identity revision changed" || run.misses["app.go"] != "" {
+				// Language bump: the shared pack now holds Python frames of the
+				// upgraded revision, which the earlier build must not take.
+				t.Fatalf("rolled back after a Python bump: misses %v", run.misses)
+			}
+			if run := identityIndex(t, repo, cacheDir); !run.hit {
+				t.Fatal("control: the rolled-back build missed its own fresh index")
+			}
+		})
+	}
+
+	// The frozen Go engine never reads what the Rust engine wrote, nor the reverse.
+	write(t, repo, "engine.go", "package app\n\nfunc Delta() int { return 4 }\n")
+	ancestorTestCommit(t, repo, "engine switch")
+	if run := identityIndex(t, repo, cacheDir); run.hit {
+		t.Fatal("Rust engine: unexpected hit on a new commit")
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "go")
+	run := identityIndex(t, repo, cacheDir)
+	if run.hit {
+		t.Fatal("rollback to the Go engine was served the Rust engine's snapshot")
+	}
+	reasons := map[string]bool{}
+	for _, reason := range run.misses {
+		reasons[reason] = true
+	}
+	if len(reasons) != 1 || !reasons["rollback engine"] {
+		t.Fatalf("Go engine misses %v, want only rollback engine", run.misses)
+	}
+	if run := identityIndex(t, repo, cacheDir); !run.hit {
+		t.Fatal("control: the Go engine missed its own snapshot")
+	}
+	write(t, repo, "engine2.go", "package app\n\nfunc Epsilon() int { return 5 }\n")
+	ancestorTestCommit(t, repo, "engine switch back")
+	if run := identityIndex(t, repo, cacheDir); run.hit {
+		t.Fatal("Go engine: unexpected hit on a new commit")
+	}
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	if run := identityIndex(t, repo, cacheDir); run.hit {
+		t.Fatal("the Rust engine was served the Go engine's snapshot")
+	}
+}
+
+// TestTreeKeyLanguagesCoverEverySnapshotLanguage checks the key's language
+// set against what the engine actually reports for content-routed and
+// extensionless files: a C header read as C++ or Objective-C, a shebang
+// script, a Rakefile.
+func TestTreeKeyLanguagesCoverEverySnapshotLanguage(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := identityTestRepo(t, map[string]string{
+		"cpp.h":    "namespace n { class Box { public: int v; }; }\n",
+		"objc.h":   "@interface Box : NSObject\n@end\n",
+		"tool":     "#!/usr/bin/env python3\ndef main():\n    return 1\n",
+		"run":      "#!/bin/sh\nhello() { echo hi; }\n",
+		"Rakefile": "task :build do\n  puts 'x'\nend\n",
+		"Gemfile":  "source 'https://example.com'\n",
+	})
+	cacheDir := t.TempDir()
+	run := identityIndex(t, repo, cacheDir)
+	tree := ancestorTestRev(t, repo, "HEAD^{tree}")
+	covered, err := treeKeyLanguages(t.Context(), repo, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing []string
+	for _, language := range run.header.Languages {
+		if _, own := identity.Language(language); own && !covered[language] {
+			missing = append(missing, language)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Fatalf("snapshot languages %v are missing from the key set %v", missing, covered)
+	}
+	if err := refuseUncoveredLanguages(tree, run.header.Languages); err != nil {
+		t.Fatal(err)
+	}
+	if again := identityIndex(t, repo, cacheDir); !again.hit {
+		t.Fatal("the snapshot was not cached")
+	}
+	if err := refuseUncoveredLanguages(tree, []string{"Go", "Haskell"}); err == nil {
+		t.Fatal("a language outside the key set was accepted for caching")
+	}
+}

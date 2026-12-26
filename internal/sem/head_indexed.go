@@ -78,12 +78,12 @@ func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, comm
 			options := policy
 			options.Profile = profile
 			// searchSnapshotKey's terms, with the strict scope in place of cacheCheckoutScope.
-			key, err := searchSnapshotKeyForScope(searchSnapshotCacheVersion, SchemaVersion, absRepo, repositoryKey,
+			key, err := searchSnapshotKeyForScope(ctx, searchSnapshotCacheVersion(), SchemaVersion, absRepo, repositoryKey,
 				providerVersion, tree, options, func() string { return scope })
 			if err != nil {
 				return nil, err
 			}
-			entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+			entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), key)
 			if err != nil {
 				return nil, err
 			}

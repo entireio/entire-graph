@@ -64,10 +64,12 @@ constructors and TypeScript mixin classes. The Go fallback retains its
 previous extraction. `TestRustMixedLanguageWorkerOrder` verifies these
 records in the Rust stream.
 
-The provider uses one identity revision for both engines. Revision 23
-changed method ownership. Revision 24 also qualifies Perl subroutines
-by package and Dart methods by owner. Each change invalidates existing
-snapshots and search caches.
+Both engines read the same identity revisions: one per language and one
+core revision in `internal/identity/revisions`, which `build.rs` turns into
+constants for the companion. Before they were split, global revision 23
+changed method ownership and revision 24 qualified Perl subroutines by
+package and Dart methods by owner; each invalidated every snapshot and search
+cache. Now a bump invalidates only the caches of the language it names.
 The selected engine also forms part of the cache key.
 
 ## Syntax recovery

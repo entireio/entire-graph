@@ -12,6 +12,7 @@ mod encoding;
 mod fallback;
 mod gradle;
 mod hcl;
+mod identity;
 mod incremental;
 mod inventory;
 mod legacy;

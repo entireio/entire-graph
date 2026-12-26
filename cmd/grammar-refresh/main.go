@@ -23,8 +23,8 @@
 // records the version it ran. -tree-sitter-cli pins one, which is the fix if
 // a future tree-sitter release stops generating maxABI. binding.go is never
 // touched, so a new language still needs one. A grammar that changes parse
-// results needs an IdentityRevision bump (internal/sem/provider.go) in the
-// same commit. An entry's note survives every refresh.
+// results needs a bump of its language's identity revision
+// (internal/identity/revisions/languages) in the same commit. An entry's note survives every refresh.
 package main
 
 import (
@@ -227,7 +227,7 @@ func refresh(o options) error {
 	if existing.Note != "" {
 		fmt.Printf("note: %s\n", existing.Note)
 	}
-	fmt.Println("next: bump IdentityRevision in internal/sem/provider.go if parse results change, and run scripts/gen-notices.sh")
+	fmt.Println("next: if parse results change, bump the revision of each affected language in internal/identity/revisions/languages (core when shared), as AGENTS.md says,, and run scripts/gen-notices.sh")
 	return nil
 }
 

@@ -12,7 +12,7 @@ import (
 // reason selectiveSearchEntryPath exists.
 func cacheGenerationMarkerPath(t *testing.T, cacheDir, completeKey string) string {
 	t.Helper()
-	entry, err := newCacheGenerationEntry(cacheDir, "search", searchSnapshotCacheVersion, completeKey)
+	entry, err := newCacheGenerationEntry(cacheDir, "search", searchSnapshotCacheVersion(), completeKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +278,7 @@ func TestSelectiveCacheFailsClosedOnEmptyGenerationMarker(t *testing.T) {
 			writeCachedSnapshotFile(t, fixture.derivedPath, inFlight)
 			writeGenerationMarkerBody(t, fixture.markerPath, body)
 
-			if generation, err := readCacheGeneration(fixture.cacheDir, "search", searchSnapshotCacheVersion, fixture.completeKey); err == nil {
+			if generation, err := readCacheGeneration(fixture.cacheDir, "search", searchSnapshotCacheVersion(), fixture.completeKey); err == nil {
 				t.Fatalf("a marker carrying no generation was accepted, returning %q", generation)
 			}
 
@@ -340,7 +340,7 @@ func TestPreloadedCompleteSnapshotIsBoundToItsGeneration(t *testing.T) {
 	if _, _, err := PreindexProviderSnapshot(t.Context(), fixture.repo, "v", forced, fixture.cacheDir); err != nil {
 		t.Fatal(err)
 	}
-	current, err := readCacheGeneration(fixture.cacheDir, "search", searchSnapshotCacheVersion, fixture.completeKey)
+	current, err := readCacheGeneration(fixture.cacheDir, "search", searchSnapshotCacheVersion(), fixture.completeKey)
 	if err != nil {
 		t.Fatal(err)
 	}

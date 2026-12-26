@@ -963,8 +963,8 @@ func ValidateToken(token string) bool { return token != "" }
 
 func TestWriteSearchSnapshotReplacesExistingEntry(t *testing.T) {
 	entry := testCacheEntry(t)
-	first := cachedSearchSnapshot{CacheVersion: searchSnapshotCacheVersion, Tree: "first"}
-	second := cachedSearchSnapshot{CacheVersion: searchSnapshotCacheVersion, Tree: "second"}
+	first := cachedSearchSnapshot{CacheVersion: searchSnapshotCacheVersion(), Tree: "first"}
+	second := cachedSearchSnapshot{CacheVersion: searchSnapshotCacheVersion(), Tree: "second"}
 	if err := writeSearchSnapshot(entry, first); err != nil {
 		t.Fatalf("write first snapshot: %v", err)
 	}

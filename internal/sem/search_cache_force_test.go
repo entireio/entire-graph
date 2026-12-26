@@ -16,7 +16,7 @@ import (
 // use to get there.
 func selectiveCacheArtifacts(t *testing.T, cacheDir, completeKey string) []string {
 	t.Helper()
-	root := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion)
+	root := filepath.Join(cacheDir, "search", searchSnapshotCacheVersion())
 	var found []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -91,7 +91,7 @@ func selectiveSearchEntryPath(t *testing.T, cacheDir, absRepo, repositoryKey, pr
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := newDerivedCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, completeKey, selectiveKey)
+	entry, err := newDerivedCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), completeKey, selectiveKey)
 	if err != nil {
 		t.Fatal(err)
 	}

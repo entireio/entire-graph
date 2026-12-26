@@ -84,7 +84,7 @@ func TestColdFallbackUnknownGenerationKeepsBoundedSelection(t *testing.T) {
 	if err := os.WriteFile(marker, []byte("not a gzip stream"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion, completeKey); err == nil {
+	if _, err := readCacheGeneration(cacheDir, "search", searchSnapshotCacheVersion(), completeKey); err == nil {
 		t.Fatal("premise lost: the corrupt marker must make the generation unreadable")
 	}
 

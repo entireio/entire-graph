@@ -1,5 +1,60 @@
 use std::{env, fs, path::PathBuf};
+// The identity revisions are files in internal/identity/revisions, shared with
+// the Go host, which embeds the same files. Generate them as constants.
+fn identity_revisions() {
+    let root = PathBuf::from("../../internal/identity/revisions");
+    println!("cargo:rerun-if-changed={}", root.display());
+    let read = |path: &PathBuf| {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let text = fs::read_to_string(path).unwrap();
+        let (mut language, mut revision) = (None, None);
+        for line in text.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            match line.split_once(':').map(|(k, v)| (k.trim(), v.trim())) {
+                Some(("language", value)) if language.is_none() => {
+                    language = Some(value.to_string())
+                }
+                Some(("revision", value)) if revision.is_none() => {
+                    revision = Some(value.to_string())
+                }
+                _ => panic!("{}: unexpected line {line:?}", path.display()),
+            }
+        }
+        let revision = revision.unwrap_or_else(|| panic!("{}: no revision", path.display()));
+        assert!(
+            !revision.is_empty()
+                && revision.len() <= 9
+                && !revision.starts_with('0')
+                && revision.bytes().all(|b| b.is_ascii_digit()),
+            "{}: revision {revision:?} is not a decimal counter",
+            path.display()
+        );
+        (language, revision)
+    };
+    let (_, core) = read(&root.join("core"));
+    let mut languages = Vec::new();
+    let dir = root.join("languages");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    for entry in fs::read_dir(&dir).unwrap() {
+        let path = entry.unwrap().path();
+        let (language, revision) = read(&path);
+        let language = language.unwrap_or_else(|| panic!("{}: no language", path.display()));
+        languages.push((language, revision));
+    }
+    languages.sort();
+    let mut out = format!("pub(crate) const CORE: &str = {core:?};\npub(crate) const LANGUAGES: &[(&str, &str)] = &[\n");
+    for (language, revision) in &languages {
+        out.push_str(&format!("    ({language:?}, {revision:?}),\n"));
+    }
+    out.push_str("];\n");
+    let target = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("identity_revisions.rs");
+    fs::write(target, out).unwrap();
+}
+
 fn main() {
+    identity_revisions();
     println!("cargo:rerun-if-env-changed=TREE_SITTER_DIR");
     let path = PathBuf::from(
         env::var_os("TREE_SITTER_DIR")

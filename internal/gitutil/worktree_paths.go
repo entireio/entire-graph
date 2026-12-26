@@ -139,6 +139,32 @@ func BoundedTreeNestedIgnorePaths(ctx context.Context, repo, treeish string, lim
 	return boundedNestedIgnorePaths(ctx, repo, args, limit, nil, nil)
 }
 
+// VisitTreePaths streams the path of every blob in tree, relative to the tree
+// root whatever directory repo names, to visit. Only tree objects are read, so
+// no blob is touched, and submodule links are skipped. Each record is bounded
+// like the nested-ignore listings.
+func VisitTreePaths(ctx context.Context, repo, tree string, visit func(string)) error {
+	cmd := newCmd(ctx, repo, "git", "ls-tree", "-r", "-z", "--full-tree", tree)
+	var malformed bool
+	err := visitBoundedNULPaths(cmd, func(record string) bool {
+		// "<mode> SP <type> SP <object> TAB <path>"
+		meta, path, ok := strings.Cut(record, "\t")
+		fields := strings.Fields(meta)
+		if !ok || path == "" || len(fields) != 3 {
+			malformed = true
+			return false
+		}
+		if fields[1] == "blob" {
+			visit(path)
+		}
+		return true
+	})
+	if err == nil && malformed {
+		err = errors.New("git ls-tree returned a malformed record")
+	}
+	return err
+}
+
 // An explicit scan root can lie below a directory ignored by its parent.
 // Reopen only the literal directory chain, preserving Git's exclusions for
 // files within the scope. The policy and source listings need identical flags.

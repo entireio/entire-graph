@@ -320,7 +320,33 @@ For direct Go test commands on Unix, first run `mise run build:rust` and
 `export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"`. On Windows,
 use the absolute path with the `.exe` suffix.
 
-Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump `IdentityRevision` (`internal/sem/provider.go`) in the same commit — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. The maintained parser and relation engine lives in `rust/graph-core`. The Go engine is frozen for explicit rollback. Go host logic lives under `internal/` (`sem` = graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
+Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump an identity revision in the same commit (see *Which identity revision to bump* below) — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. The maintained parser and relation engine lives in `rust/graph-core`. The Go engine is frozen for explicit rollback. Go host logic lives under `internal/` (`sem` = graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
+
+### Which identity revision to bump
+
+Each language has its own identity revision, one small file per language
+under `internal/identity/revisions/languages/`, and
+`internal/identity/revisions/core` holds the core revision. The Go host embeds
+these files and the Rust engine reads them when it is built; never copy a
+value into code. A bump is one edit to one file, raising its counter by one:
+
+- A change in one language's extractor bumps that language's revision.
+- A change in shared reading or resolution code bumps core: identifier
+  reading, encodings, language routing, inventory-only records, resolution
+  used by several languages, the symbol id scheme. A language without a file
+  of its own is covered by core.
+- When in doubt, bump every affected language.
+
+Two branches that bump the same language edit the same line of the same file,
+so they conflict on merge; resolve it by raising the counter past both.
+
+A language that gains a semantic extractor gets its own file (named by
+`identity.Slug`, starting at `revision: 1`). `identity_revision` itself is
+derived from all these values; never edit it. A language bump discards the
+cached extractions of that language and the whole-repository caches of trees
+that hold it; a core bump discards every cache. Record why in the commit and
+the changelog fragment; `internal/identity/history.md` keeps the notes from
+before the split.
 
 For C++ member functions declared without a body, the ID includes a hash of
 the emitted `signature` even for a lone declaration. Inserting or reordering

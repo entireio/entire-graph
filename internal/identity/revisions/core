@@ -1,0 +1,4 @@
+# The core identity revision: shared reading, encodings, language routing,
+# resolution shared by several languages and the symbol id scheme.
+# Bump it for a change there that re-keys symbols. See AGENTS.md.
+revision: 61
