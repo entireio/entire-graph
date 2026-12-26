@@ -753,6 +753,10 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     caller_owner,
                 )
                 .and_then(|class| gd.method(class, name))
+            } else if lang == "GDScript" && r.foreign {
+                // A node path or a field of another value names no
+                // declaration by the receiver's name.
+                None
             } else {
                 index
                     .get(&(lang, key(lang, name)))
@@ -1821,6 +1825,62 @@ func use():
     member.hurt()
 "#;
         assert_eq!(gd_calls(&[("boss.gd", boss), ("enemy.gd", enemy)]), []);
+    }
+
+    #[test]
+    fn gdscript_lambda_bodies_match_arms_loops_and_preloads_read_statements() {
+        let enemy = "class_name Enemy\nfunc hurt():\n    pass\n";
+        let boss = r#"class_name Boss
+var e: Enemy
+var built := Enemy.new()
+var swapped := Enemy.new()
+var looped := Enemy.new()
+func lambda_local():
+    run(func():
+        var e = make()
+        e.hurt()
+    )
+func lambda_assign():
+    run(func():
+        print(1)
+        swapped = make()
+    )
+func arm(x):
+    var held = Enemy.new()
+    match x:
+        1: held = make()
+    held.hurt()
+func typed_loop(list):
+    for x: int in list: looped = make()
+func beside(p):
+    run(func(p: Enemy): pass, p.hurt())
+func node_paths():
+    $Enemy.hurt()
+    get_node("x").Enemy.hurt()
+func two_preloads():
+    var A = preload("res://a.gd"); var B = preload("res://b.gd")
+    A.new().run()
+    var x = B.new()
+    x.run()
+func later():
+    built.hurt()
+    swapped.hurt()
+    looped.hurt()
+"#;
+        let run = "func run():\n    pass\n";
+        assert_eq!(
+            gd_calls(&[
+                ("boss.gd", boss),
+                ("enemy.gd", enemy),
+                ("a.gd", run),
+                ("b.gd", run)
+            ]),
+            [
+                ("Boss.two_preloads".into(), "a.run".into()),
+                ("Boss.two_preloads".into(), "b.run".into()),
+                ("Boss.later".into(), "Enemy.hurt".into()),
+            ]
+        );
     }
 
     #[test]

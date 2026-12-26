@@ -361,8 +361,9 @@ struct Body<'t> {
     line: usize,
     caller: usize,
     class: usize,
-    // A script the line's preload scan bound to a function variable.
-    binding: Option<usize>,
+    // Scripts the line's preload scan bound to function variables, by the
+    // position of the path on the line.
+    imports: &'t [(usize, usize)],
 }
 
 impl Body<'_> {
@@ -619,12 +620,36 @@ fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out
             .word(a)
             .filter(|w| matches!(*w, "if" | "elif" | "else" | "while" | "for" | "match"));
         if let Some(keyword) = header {
-            let colon = b.find(a + 1, end, |k| k == Kind::Colon).unwrap_or(end);
+            // A typed loop variable's colon comes before `in`.
+            let from = match keyword {
+                "for" => (a + 1..end)
+                    .find(|&j| b.word(j) == Some("in"))
+                    .unwrap_or(a + 1),
+                _ => a + 1,
+            };
+            let colon = b.find(from, end, |k| k == Kind::Colon).unwrap_or(end);
             if keyword == "for" {
                 for_loop(b, a + 1, colon, indent + 1, vars, out);
             } else {
                 expression(b, a + 1, colon, indent, vars, out);
             }
+            suite(b, colon + 1, end, indent + 1, vars, out);
+            return;
+        }
+        // A match arm `pattern: body` has a colon before any assignment,
+        // outside a lambda.
+        let first = b.find(a, end, |k| {
+            matches!(
+                k,
+                Kind::Colon | Kind::Assign | Kind::Update | Kind::Walrus | Kind::Semicolon
+            )
+        });
+        if let Some(colon) = first.filter(|&c| {
+            b.is(c, Kind::Colon)
+                && !matches!(b.word(a), Some("var" | "const"))
+                && !(a..c).any(|j| b.word(j) == Some("func"))
+        }) {
+            expression(b, a, colon, indent, vars, out);
             suite(b, colon + 1, end, indent + 1, vars, out);
             return;
         }
@@ -696,12 +721,15 @@ fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out
         let Some((name, class, held, value)) = declaration(b, a, end) else {
             return;
         };
-        // The line's preload scan binds `var s = preload("x.gd")`.
-        let import = b.binding.filter(|_| {
-            value.is_some_and(|v| {
+        // The line's preload scan binds `var s = preload("x.gd")` to the
+        // script whose path is this declaration's own literal.
+        let import = value
+            .filter(|&v| {
                 matches!(b.word(v), Some("preload" | "load")) && b.is(v + 1, Kind::Open(b'('))
             })
-        });
+            .and_then(|v| b.token(v + 2).filter(|t| t.kind == Kind::Text))
+            .and_then(|t| b.imports.iter().find(|i| i.0 == t.start + 1))
+            .map(|i| i.1);
         vars.declare(Record {
             indent,
             name,
@@ -762,17 +790,46 @@ fn lambda(
         return end;
     };
     expression(b, open + 1, close, indent, vars, out);
+    let scope = vars.visible.len();
     parameters(b, open, close, indent + 1, vars);
     let Some(colon) = b.find(close + 1, end, |k| k == Kind::Colon) else {
+        vars.visible.truncate(scope);
         return close + 1;
     };
-    // An inline body ends at the bracket or comma that ends the argument.
+    // The body ends at the bracket or comma that ends the argument.
     let stop = b
         .find(colon + 1, end, |k| {
             matches!(k, Kind::Close(_) | Kind::Comma)
         })
         .unwrap_or(end);
-    suite(b, colon + 1, stop, indent + 1, vars, out);
+    // A body on the following lines, outside this logical line, keeps the
+    // parameters in effect there.
+    if colon + 1 == end {
+        return end;
+    }
+    // Each line of a body inside the logical line is a suite of its own.
+    let mut a = colon + 1;
+    while a < stop {
+        let mut e = a + 1;
+        let mut depth = 0usize;
+        while e < stop {
+            match b.token(e - 1).map(|t| t.kind) {
+                Some(Kind::Open(_)) => depth += 1,
+                Some(Kind::Close(_)) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            let (Some(prev), Some(next)) = (b.token(e - 1), b.token(e)) else {
+                break;
+            };
+            if depth == 0 && b.line_of(prev.start) != b.line_of(next.start) {
+                break;
+            }
+            e += 1;
+        }
+        suite(b, a, e, indent + 1, vars, out);
+        a = e;
+    }
+    vars.visible.truncate(scope);
     stop
 }
 
@@ -1091,7 +1148,7 @@ fn read(
     i: usize,
     from: usize,
     indent: Option<usize>,
-    (caller, class, binding): (usize, usize, Option<usize>),
+    (caller, class, imports): (usize, usize, &[(usize, usize)]),
     vars: &mut Vars,
     out: &mut Scan,
 ) -> usize {
@@ -1101,7 +1158,7 @@ fn read(
         line: i + 1,
         caller,
         class,
-        binding,
+        imports,
     };
     let end = text.tokens.len();
     match indent {
@@ -1216,7 +1273,7 @@ impl Parameters {
             line: 0,
             caller: 0,
             class: 0,
-            binding: None,
+            imports: &[],
         };
         for (k, t) in text.tokens.iter().enumerate() {
             match t.kind {
@@ -1318,7 +1375,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             if let Some(body) = params.scan(s, col, &mut vars) {
                 let from = indent + s.len() - body.len();
-                let at = (idx, owner, None);
+                let at = (idx, owner, &[][..]);
                 joined = read(&raws, &code, i, from, Some(col + 1), at, &mut vars, out);
             }
             continue;
@@ -1358,7 +1415,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             out.extends(class, name, line);
         }
-        let mut binding = None;
+        let mut binding = Vec::new();
         for c in re!(r#"\b(?:preload|load)\s*\(\s*["']( *)["']"#).captures_iter(masked) {
             let path = &raw[c.get(1).unwrap().range()];
             if !path.ends_with(".gd") {
@@ -1368,7 +1425,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 .captures(&masked[..c.get(0).unwrap().start()])
             {
                 if function.is_some() {
-                    binding = Some(out.imports.len());
+                    binding.extend(c.get(1).map(|m| (m.start(), out.imports.len())));
                 } else {
                     out.aliases.insert(
                         format!("{}.{}", out.defs[class].name, &alias[1]),
@@ -1379,7 +1436,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             out.imports.push((path.into(), line));
         }
         if function.is_none() && !continued {
-            let at = (root, class, None);
+            let at = (root, class, &[][..]);
             joined = read(&raws, &code, i, 0, None, at, &mut vars, out);
         }
         if let Some(c) = re!(r"^(?:static\s+)?(func|signal)\s+(\w+)").captures(s) {
@@ -1391,14 +1448,14 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 function = Some((indent, idx, class));
                 if let Some(body) = params.scan(s, indent, &mut vars) {
                     let from = indent + s.len() - body.len();
-                    let at = (idx, class, None);
+                    let at = (idx, class, &[][..]);
                     joined = read(&raws, &code, i, from, Some(indent + 1), at, &mut vars, out);
                 }
             }
         } else if let Some((_, idx, owner)) = function {
             out.defs[idx].end = line;
             if !continued {
-                let at = (idx, owner, binding);
+                let at = (idx, owner, &binding[..]);
                 joined = read(&raws, &code, i, 0, Some(indent), at, &mut vars, out);
             }
         } else if s.starts_with("func ") || s == "func" || s == "class_name" {
