@@ -2347,6 +2347,69 @@ function local(require) { return require("./masked"); }
 }
 
 #[test]
+fn breakable_script_loaders_verify_create_require_receivers() {
+    let files = [
+        (
+            "namespace.js",
+            r#"import * as Module from "node:module";
+const require = Module.createRequire(import.meta.url);
+require("./part");
+function read() { return require("./part"); }
+function shadow(Module) {
+    const require = Module.createRequire(import.meta.url);
+    return require("./masked");
+}"#,
+        ),
+        (
+            "default.ts",
+            r#"import Mod, { builtinModules } from "module";
+const require = Mod /* receiver */ .createRequire(import.meta.url);
+export const read = () => require("./part");"#,
+        ),
+        (
+            "alias.js",
+            r#"import { default as Kit } from "node:module";
+const require = Kit.createRequire(import.meta.url);
+require("./part");"#,
+        ),
+        (
+            "negative.ts",
+            r#"import * as Other from "./other";
+import Mod, { createRequire as make } from "module";
+import type * as Types from "node:module";
+import { type default as Alias } from "module";
+{ const require = Other.createRequire(import.meta.url); require("./masked"); }
+{ const require = Types.createRequire(import.meta.url); require("./masked"); }
+{ const require = Alias.createRequire(import.meta.url); require("./masked"); }
+{ const require = Mod.other(import.meta.url); require("./masked"); }
+{ const require = make.createRequire(import.meta.url); require("./masked"); }
+{ const require = Mod(import.meta.url); require("./masked"); }
+{ const Mod = local; const require = Mod.createRequire(import.meta.url); require("./masked"); }"#,
+        ),
+        (
+            "part.js",
+            "import './namespace'; import './default'; import './alias';",
+        ),
+        ("masked.js", "import './negative'; import './namespace';"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, marker) in [
+            ("namespace.js", None),
+            ("default.ts", Some(("function", 3))),
+            ("alias.js", None),
+        ] {
+            resolved(&rows, "IMPORTS", "part.js", from);
+            import_marker(&rows, from, "part.js", marker);
+        }
+        for from in ["namespace.js", "negative.ts"] {
+            resolved(&rows, "IMPORTS", "masked.js", from);
+            absent(&rows, "IMPORTS", from, "masked.js");
+        }
+    }
+}
+
+#[test]
 fn breakable_script_loaders_see_later_outer_bindings_only() {
     let files = [
         (

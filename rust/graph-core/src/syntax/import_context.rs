@@ -277,32 +277,46 @@ struct Script<'a> {
     declarations: HashMap<&'a [u8], Vec<Node>>,
     writes: HashMap<&'a [u8], Vec<usize>>,
     factories: HashSet<&'a [u8]>,
+    module_objects: HashSet<&'a [u8]>,
     imported_require: bool,
 }
 
 impl<'a> Script<'a> {
     fn imports(&mut self, node: Node, src: &'a [u8]) {
+        let type_only = |n: Node| n.all_children().iter().any(|c| c.ty() == b"type");
         let module = node.field(b"source").is_some_and(|n| {
             matches!(
                 n.text(src),
                 b"'node:module'" | b"\"node:module\"" | b"'module'" | b"\"module\""
             )
-        });
+        }) && !type_only(node);
         let mut todo = node.children();
         while let Some(part) = todo.pop() {
             match part.ty() {
                 b"import_clause" | b"named_imports" | b"namespace_import" => {
                     todo.extend(part.children())
                 }
-                b"identifier" => self.imported_require |= part.text(src) == b"require",
+                // Default and namespace bindings are bare identifiers here.
+                // A named import binds only the export selected below.
+                b"identifier" => {
+                    let local = part.text(src);
+                    self.imported_require |= local == b"require";
+                    if module {
+                        self.module_objects.insert(local);
+                    }
+                }
                 b"import_specifier" => {
                     let Some(name) = part.field(b"name") else {
                         continue;
                     };
                     let local = part.field(b"alias").unwrap_or(name).text(src);
                     self.imported_require |= local == b"require";
-                    if module && name.text(src) == b"createRequire" {
-                        self.factories.insert(local);
+                    if module && !type_only(part) {
+                        match name.text(src) {
+                            b"createRequire" => self.factories.insert(local),
+                            b"default" => self.module_objects.insert(local),
+                            _ => continue,
+                        };
                     }
                 }
                 _ => {}
@@ -380,14 +394,29 @@ impl<'a> Script<'a> {
         if Self::ambient(decl) {
             return true;
         }
-        decl.field(b"value")
+        let Some(factory) = decl
+            .field(b"value")
             .filter(|value| value.ty() == b"call_expression")
             .and_then(|value| value.field(b"function"))
-            .is_some_and(|f| {
-                f.ty() == b"identifier"
-                    && self.factories.contains(f.text(src))
-                    && self.scope(f.text(src), f.start()).is_none()
-            })
+        else {
+            return false;
+        };
+        let imported = |id: Node, bindings: &HashSet<&[u8]>| {
+            id.ty() == b"identifier"
+                && bindings.contains(id.text(src))
+                && self.scope(id.text(src), id.start()).is_none()
+        };
+        match factory.ty() {
+            b"member_expression" => {
+                factory
+                    .field(b"property")
+                    .is_some_and(|p| p.text(src) == b"createRequire")
+                    && factory
+                        .field(b"object")
+                        .is_some_and(|obj| imported(obj, &self.module_objects))
+            }
+            _ => imported(factory, &self.factories),
+        }
     }
 
     fn value(&self, src: &[u8], arg: Node, budget: &mut usize) -> Option<String> {
