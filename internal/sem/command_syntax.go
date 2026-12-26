@@ -328,10 +328,15 @@ func plainWord(n *sitter.Node, src []byte) bool {
 	case "file_redirect":
 		// The parser reads words after a redirect as more destinations,
 		// where the shell passes them to the command.
+		// A brace or glob target may expand to several words, and the shell
+		// then refuses to run the command.
 		destinations := 0
 		for i := 0; i < int(n.NamedChildCount()); i++ {
-			if n.NamedChild(i).Type() != "file_descriptor" {
+			if child := n.NamedChild(i); child.Type() != "file_descriptor" {
 				destinations++
+				if child.Type() != "raw_string" && child.Type() != "string" && strings.ContainsAny(child.Content(src), "*?[{") {
+					return false
+				}
 			}
 		}
 		if destinations > 1 {
