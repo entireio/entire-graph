@@ -66,3 +66,5 @@ jobs:
           # The runner's system Python carries PyYAML (python3-yaml).
           /usr/bin/python3 -B scripts/check-action-pins-test.py
           /usr/bin/python3 -B scripts/check-action-pins.py .github/workflows/*.yml .github/actions/*/action.yml action.yml
+      - name: Check pull request readiness guards
+        run: /usr/bin/python3 -I scripts/ready-ci-test.py

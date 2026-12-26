@@ -149,10 +149,15 @@ or runner to name it.
 
 `tests/test_workflow_contract.py` parses `.github/workflows/test.yml` and
 compares every job on all targets' test path, key by key and step by step,
-with the jobs it builds from one table. Required aggregates use
-`${{ !cancelled() && !github.event.pull_request.draft }}`. They stop when the
-workflow is cancelled and skip drafts. In a live run, they still inspect every
-component and fail if any failed, was skipped or was cancelled.
+with the jobs it builds from one table. Draft events start no jobs. Their
+skipped checks have a ` (draft)` suffix so they cannot satisfy a required
+check on the same commit. Ready runs keep the required names.
+
+The aggregates and lint use `${{ always() && !github.event.pull_request.draft }}`.
+On cancellation they stop the work and report failure, even if every
+dependency already passed. In a live run the aggregates still produce
+coverage reports after a failed shard. Each aggregate requires every
+component to succeed.
 
 The `MUTATIONS` table tests changes to these guards, `continue-on-error`, a
 disabling `if`, an `|| true`, a hardcoded shard matrix, a job dropped from

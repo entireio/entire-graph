@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the scheduled diagnostic against local API replies, with no credentials."""
+"""Exercise both conflict workflows with local API replies and no credentials."""
 import json
 from pathlib import Path
 import shutil
@@ -24,19 +24,71 @@ set -eu
 case "$2" in
   graphql)
     [[ $3 == --paginate && "$*" == *'states: OPEN'* ]] || exit 2
+    [[ $FAIL != list ]] || exit 1
     jq -r "${!#}" list.json ;;
   -X)
     [[ $3 == GET && $4 == "repos/owner/repo/commits/$HEAD_SHA/check-runs" &&
-       $6 == 'check_name=Merge conflict observed on PR #7' ]] || exit 2
+       $6 == 'check_name=Merge conflict observed on PR #'[79] ]] || exit 2
+    [[ $FAIL != checks || $6 != *'#7' ]] || exit 1
     jq -r "${!#}" checks.json ;;
-  repos/owner/repo/pulls/7)
+  repos/owner/repo/pulls/[79])
+    [[ $FAIL != current || $2 != */7 ]] || exit 1
     jq -r "${!#}" current.json ;;
   --silent)
     [[ $3 == -X && $4 == POST && $5 == repos/owner/repo/check-runs ]] || exit 2
+    [[ $FAIL != post || $7 != *'#7' ]] || exit 1
     printf '%s\n' "$@" >> posted ;;
   *) exit 2 ;;
 esac
 """
+
+
+class UpdatedHeadTest(unittest.TestCase):
+    def test_only_an_exact_single_ready_pair_can_skip_the_checkout(self):
+        workflow = yaml.safe_load(WORKFLOW.with_name("merge-conflict.yml").read_text(encoding="utf-8"))
+        step, checkout, check = workflow["jobs"]["merge-conflict"]["steps"]
+        self.assertEqual(step["if"], "github.event.action == 'synchronize'")
+        self.assertEqual(step["id"], "bases")
+        for fallback in (checkout, check):
+            self.assertEqual(fallback["if"], "steps.bases.outputs.checked != 'true'")
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            (tmp / "jq").symlink_to(shutil.which("jq"))
+            (tmp / "gh").write_text(r"""#!/bin/bash
+set -eu
+[[ $1 == api ]] || exit 2
+case "$2" in
+  repos/owner/repo/git/commits/merge) jq -r "${!#}" merge.json ;;
+  --paginate)
+    [[ $3 == -X && $4 == GET && $5 == repos/owner/repo/pulls &&
+       $7 == state=open && $9 == head=owner:topic ]] || exit 2
+    jq -r "${!#}" pulls.json ;;
+  *) exit 2 ;;
+esac
+""")
+            (tmp / "gh").chmod(0o700)
+            output = tmp / "output"
+            env = dict(PATH=directory, HOME=directory, HEAD_SHA=HEAD, GITHUB_REPOSITORY="owner/repo",
+                       GITHUB_REPOSITORY_OWNER="owner", GITHUB_HEAD_REF="topic", GITHUB_SHA="merge",
+                       GITHUB_OUTPUT=str(output))
+            moved = dict(CURRENT, base=dict(sha="c" * 40))
+            for pulls, parents, skip in (
+                ([CURRENT, dict(moved, draft=True)], [BASE, HEAD], True),
+                ([CURRENT, moved], [BASE, HEAD], False),
+                ([moved], [BASE, HEAD], False),
+                ([CURRENT], [BASE, "d" * 40], False),
+                ([dict(CURRENT, draft=True)], [BASE, HEAD], False),
+                ([], [BASE, HEAD], False),
+                ([CURRENT], None, False),
+            ):
+                with self.subTest(pulls=pulls, parents=parents):
+                    output.write_text("")
+                    (tmp / "pulls.json").write_text(json.dumps(pulls))
+                    (tmp / "merge.json").write_text(json.dumps(
+                        {"parents": [{"sha": sha} for sha in parents]} if parents else {}))
+                    subprocess.run(["/bin/bash", "-e", "-c", step["run"]], check=True,
+                                   cwd=tmp, env=env, capture_output=True)
+                    self.assertEqual(output.read_text(), "checked=true\n" if skip else "")
 
 
 class ReadyConflictTest(unittest.TestCase):
@@ -53,7 +105,7 @@ class ReadyConflictTest(unittest.TestCase):
         self.assertNotIn("uses", self.step)
         self.assertNotIn("${{", self.step["run"])
 
-    def simulate(self, candidates=(PR,), current=CURRENT, checks=()):
+    def simulate(self, candidates=(PR,), current=CURRENT, checks=(), fail=""):
         with tempfile.TemporaryDirectory() as directory:
             tmp = Path(directory)
             for tool in ("cat", "jq"):
@@ -64,10 +116,22 @@ class ReadyConflictTest(unittest.TestCase):
                        "current": current, "checks": {"check_runs": checks}}
             for key, data in replies.items():
                 (tmp / f"{key}.json").write_text(json.dumps(data))
-            env = dict(PATH=directory, HOME=directory, HEAD_SHA=HEAD, GITHUB_REPOSITORY="owner/repo",
+            env = dict(PATH=directory, HOME=directory, HEAD_SHA=HEAD, FAIL=fail, GITHUB_REPOSITORY="owner/repo",
                        GITHUB_REPOSITORY_OWNER="owner", GITHUB_SERVER_URL="https://example.invalid")
-            subprocess.run(["/bin/bash", "-e", "-c", self.step["run"]], check=True, cwd=tmp, env=env)
+            result = subprocess.run(["/bin/bash", "-e", "-c", self.step["run"]], cwd=tmp, env=env,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1 if fail else 0, result.stderr)
             return (tmp / "posted").read_text().splitlines() if (tmp / "posted").exists() else []
+
+    def test_one_api_failure_does_not_silence_the_next_pull_request(self):
+        candidates = [PR, dict(PR, number=9)]
+        for stage in ("checks", "current", "post"):
+            with self.subTest(stage=stage):
+                result = self.simulate(candidates, fail=stage)
+                self.assertEqual(result.count("POST"), 1)
+                self.assertIn("name=Merge conflict observed on PR #9", result)
+                self.assertNotIn("name=Merge conflict observed on PR #7", result)
+        self.assertEqual(self.simulate(candidates, fail="list"), [])
 
     def test_only_a_ready_conflicting_head_gets_one_distinct_notice(self):
         others = [dict(PR, number=8, **change) for change in (

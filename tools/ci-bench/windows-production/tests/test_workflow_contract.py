@@ -56,7 +56,10 @@ COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
 UNIT_TESTS = f'python -B -m unittest discover -s {H}/tests -p "test_*.py" -v'
 AGGREGATE_RUNNER = "ubuntu-latest"
 NOT_DRAFT = "${{ !github.event.pull_request.draft }}"
-AGGREGATE_IF = "${{ !cancelled() && !github.event.pull_request.draft }}"
+DRAFT_SUFFIX = "${{ github.event.pull_request.draft && ' (draft)' || '' }}"
+AGGREGATE_IF = "${{ always() && !github.event.pull_request.draft }}"
+LIVE_STEP = "success() && !cancelled()"
+REJECT_CANCELLED = {"name": "Reject a cancelled run", "if": "cancelled()", "run": "exit 1"}
 
 # One row per sharded target: everything that differs between them.
 TARGETS = {
@@ -451,9 +454,8 @@ def require_script(target):
 
 
 def aggregate_job(prefix, target):
-    # The verifier and its inputs run whenever the plan exists, even after a failed
-    # shard, so a failure still gets a coverage report.
-    planned = f"${{{{ always() && needs.{prefix}-test-prepare.result == 'success' }}}}"
+    # A failed shard still gets a coverage report. Stop the work on cancellation.
+    planned = f"${{{{ !cancelled() && needs.{prefix}-test-prepare.result == 'success' }}}}"
     verify = f"python -B {H}/verify_results.py \\\n"
     if target["target"]:
         verify += f"  --target {target['target']} \\\n"
@@ -472,16 +474,16 @@ def aggregate_job(prefix, target):
     )
     report["if"] = planned
     return {
-        # In a live run for a ready PR, inspect even failed, skipped or
-        # cancelled dependencies. A skipped required check reads as passing.
-        "name": target["check"],
+        # A skipped required check reads as passing. Drafts use a different
+        # name and cancelled ready runs still reach the failure checks.
+        "name": target["check"] + DRAFT_SUFFIX,
         "needs": [f"{prefix}-test-{component}" for component in target["components"]],
         "if": AGGREGATE_IF,
         "runs-on": AGGREGATE_RUNNER,
         "timeout-minutes": TIMEOUTS["aggregate"],
         "steps": [
-            checkout(**{"sparse-checkout": H}),
-            setup_python(),
+            {**checkout(**{"sparse-checkout": H}), "if": LIVE_STEP},
+            {**setup_python(), "if": LIVE_STEP},
             download(f"{prefix}-test-bundle", f"{prefix}-test-bundle", **{"if": planned}),
             download(f"{prefix}-test-shard-*", f"{prefix}-test-shards", **{"if": planned}),
             download(f"{prefix}-test-other", f"{prefix}-test-other", **{"if": planned}),
@@ -502,6 +504,7 @@ def aggregate_job(prefix, target):
                     f'  --other-results "${{{{ runner.temp }}}}/{prefix}-test-other"\n'
                 ),
             },
+            REJECT_CANCELLED,
             {
                 "name": f"Require every {target['label']} test component",
                 "if": "always()",
@@ -675,7 +678,8 @@ def contract_failures(text):
             EXPECTED_MUTATION_CHECK_JOB, jobs["harness-mutation-check"], "jobs.harness-mutation-check"
         )
     # The required check names exist exactly once across the whole workflow.
-    names = [job.get("name") for job in jobs.values() if isinstance(job, dict)]
+    names = [job.get("name", key).removesuffix(DRAFT_SUFFIX)
+             for key, job in jobs.items() if isinstance(job, dict)]
     for target in TARGETS.values():
         if names.count(target["check"]) != 1:
             failures.append(f"check name {target['check']!r} is carried by {names.count(target['check'])} jobs")
@@ -762,15 +766,24 @@ def all_targets(build):
 def per_target_mutations(prefix):
     target = TARGETS[prefix]
     aggregate, prepare, shards, other = (f"{prefix}-test{suffix}" for suffix in ("", "-prepare", "-shards", "-other"))
-    planned = f"        if: ${{{{ always() && needs.{prefix}-test-prepare.result == 'success' }}}}\n"
+    planned = f"        if: ${{{{ !cancelled() && needs.{prefix}-test-prepare.result == 'success' }}}}\n"
     verify_tail = "            --expected-repository-sha '${{ github.sha }}'\n"
     first_result = f'"${target["components"][0].upper()}_RESULT" '
     last_component = target["components"][-1]
     # The leading newline anchors the job-level key, not a step's deeper `if`.
     job_if = f"\n    if: {AGGREGATE_IF}\n"
     yield "aggregate job-level if removed", replace_in_job(aggregate, job_if, "\n")
-    yield "aggregate ignores workflow cancellation", replace_in_job(
-        aggregate, job_if, "\n    if: always() && !github.event.pull_request.draft\n"
+    yield "aggregate skipped on workflow cancellation", replace_in_job(
+        aggregate, job_if, "\n    if: ${{ !cancelled() && !github.event.pull_request.draft }}\n"
+    )
+    yield "cancelled run can pass with successful dependencies", replace_in_job(
+        aggregate, "        if: cancelled()\n        run: exit 1\n", "        if: false\n        run: exit 1\n"
+    )
+    yield "aggregate keeps working after cancellation", replace_in_job(
+        aggregate, planned, planned.replace("!cancelled()", "always()"), count=6
+    )
+    yield "skipped draft can satisfy the required check", replace_in_job(
+        aggregate, DRAFT_SUFFIX, ""
     )
     yield "aggregate skips failed dependencies", replace_in_job(aggregate, job_if, f"\n    if: {NOT_DRAFT}\n")
     yield "aggregate runs on drafts", replace_in_job(aggregate, job_if, "\n    if: always()\n")
@@ -825,7 +838,7 @@ def per_target_mutations(prefix):
         aggregate,
         "      - name: Verify exact root, package, process, and artifact coverage\n" + planned,
         "      - name: Verify exact root, package, process, and artifact coverage\n" + planned.replace(
-            "always() &&", "false &&"
+            "!cancelled() &&", "false &&"
         ),
     )
     yield "verifier step continue-on-error", replace_in_job(
@@ -847,7 +860,7 @@ def per_target_mutations(prefix):
     )
     yield "job dropped from needs", replace_in_job(aggregate, f", {prefix}-test-{last_component}]", "]")
     yield "check renamed", replace_in_job(
-        aggregate, f"    name: {target['check']}\n", f"    name: {target['check']} (all)\n"
+        aggregate, f"    name: {target['check']}{DRAFT_SUFFIX}\n", f"    name: {target['check']} (all){DRAFT_SUFFIX}\n"
     )
     yield "unit-test step if: false", replace_in_job(
         other,
@@ -918,7 +931,7 @@ def workflow_mutations():
         )),
         ("linux aggregate stops checking the corpus replay", replace_in_job(
             "linux-test",
-            "      - name: Require the fixture corpus replay\n        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}\n",
+            "      - name: Require the fixture corpus replay\n        if: ${{ !cancelled() && needs.linux-test-prepare.result == 'success' }}\n",
             "      - name: Require the fixture corpus replay\n        if: false\n",
         )),
         ("a second verify job appears", replace_once(
@@ -1014,7 +1027,8 @@ class WorkflowContractTests(unittest.TestCase):
         for prefix, target in TARGETS.items():
             with self.subTest(target=prefix):
                 job = jobs[f"{prefix}-test"]
-                self.assertEqual(job["name"], target["check"])
+                self.assertEqual(job["name"], target["check"] + DRAFT_SUFFIX)
+                self.assertEqual(job["name"].replace(DRAFT_SUFFIX, ""), target["check"])
                 self.assertEqual(job["if"], AGGREGATE_IF)
                 self.assertEqual(
                     job["needs"], [f"{prefix}-test-{component}" for component in target["components"]]
@@ -1026,13 +1040,43 @@ class WorkflowContractTests(unittest.TestCase):
                     for upstream in [needed] if isinstance(needed, str) else needed:
                         self.assertIn(upstream, job["needs"])
 
+    def test_skipped_draft_jobs_cannot_supply_any_required_check(self):
+        jobs = workflow_yaml.load(self.text)["jobs"]
+        required = {"lint", "statusline (ubuntu-latest)", "statusline (macos-latest)"}
+        for target in TARGETS.values():
+            required.update([target["check"], target["check"].replace("test (", "build (")])
+        ready, draft = [], []
+        for key, job in jobs.items():
+            name = job.get("name", key)
+            for runner in job.get("strategy", {}).get("matrix", {}).get("os", [""]):
+                expanded = name.replace("${{ matrix.os }}", runner)
+                ready.append(expanded.replace(DRAFT_SUFFIX, ""))
+                draft.append(expanded.replace(DRAFT_SUFFIX, " (draft)"))
+        for check in required:
+            with self.subTest(check=check):
+                self.assertEqual(ready.count(check), 1)
+                self.assertNotIn(check, draft)
+                self.assertEqual(draft.count(check + " (draft)"), 1)
+
+    def test_cancelled_ready_runs_stop_work_and_fail_even_after_successful_dependencies(self):
+        jobs = workflow_yaml.load(self.text)["jobs"]
+        for name in ["lint", *(f"{prefix}-test" for prefix in TARGETS)]:
+            with self.subTest(job=name):
+                job = jobs[name]
+                self.assertEqual(job["if"], AGGREGATE_IF)
+                self.assertNotIn("continue-on-error", job)
+                steps = job["steps"] if name == "lint" else job["steps"][:-1]
+                self.assertEqual(steps[-1], REJECT_CANCELLED)
+                for step in steps[:-1]:
+                    self.assertIn("!cancelled()", step["if"])
+
     def test_no_test_path_job_or_step_can_pass_without_running(self):
         jobs = workflow_yaml.load(self.text)["jobs"]
         # Step conditions are independent of the job-level draft guard.
         allowed_conditions = {"always()", "${{ !cancelled() }}", "${{ github.event_name == 'push' }}"}
         for prefix in TARGETS:
             allowed = allowed_conditions | {
-                f"${{{{ always() && needs.{prefix}-test-prepare.result == 'success' }}}}"
+                f"${{{{ !cancelled() && needs.{prefix}-test-prepare.result == 'success' }}}}"
             }
             for name, job in jobs.items():
                 if not name.startswith(f"{prefix}-test"):
@@ -1047,7 +1091,11 @@ class WorkflowContractTests(unittest.TestCase):
                         self.assertEqual(job["if"], NOT_DRAFT)
                     for step in job["steps"]:
                         self.assertNotIn("continue-on-error", step)
-                        if "if" in step:
+                        if name == f"{prefix}-test" and step["if"] == "cancelled()":
+                            self.assertEqual(step, REJECT_CANCELLED)
+                        elif name == f"{prefix}-test" and step["if"] == LIVE_STEP:
+                            self.assertIn(step["uses"].split("@")[0], {"actions/checkout", "actions/setup-python"})
+                        elif "if" in step:
                             self.assertIn(step["if"], allowed)
                         script = step.get("run", "")
                         for escape in ("||", "exit 0", "set +e", "SilentlyContinue", "; true"):

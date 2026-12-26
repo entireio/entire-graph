@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Check readiness and cancellation across the pull request workflows."""
+from pathlib import Path
+import re
+import unittest
+
+import yaml
+
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+PR_EVENTS = {"opened", "synchronize", "reopened", "ready_for_review", "converted_to_draft"}
+PR_WORKFLOWS = {
+    "bench-memory-deps", "bench-memory-guards", "bench-memory-kit", "brain-seam",
+    "changelog", "lazy-fetch-git-matrix", "merge-base-compare", "merge-conflict",
+    "merge-conflict-script", "release", "release-scoping", "risk-gate", "scorecard",
+    "security", "semantic-diff", "test",
+}
+
+
+class ReadyCITest(unittest.TestCase):
+    def test_pull_request_workflows(self):
+        found = set()
+        for path in sorted(WORKFLOWS.iterdir()):
+            if path.suffix not in (".yml", ".yaml"):
+                continue
+            workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+            # PyYAML reads the unquoted key 'on' as True.
+            events = workflow.get("on", workflow.get(True))
+            with self.subTest(workflow=path.name):
+                self.assertNotIn("pull_request_target", events)
+                if "pull_request" not in events:
+                    continue
+                found.add(path.stem)
+                self.assertLessEqual(PR_EVENTS, set(events["pull_request"]["types"]))
+                self.check_concurrency(path.stem, workflow["concurrency"], len(events) == 1)
+                for key, job in workflow["jobs"].items():
+                    with self.subTest(job=key):
+                        self.check_guard(job)
+        self.assertLessEqual(PR_WORKFLOWS, found)
+
+    def check_concurrency(self, name, concurrency, pr_only):
+        # Groups must survive both a head change and a conversion to draft.
+        if name == "release":
+            group = "${{ github.event_name == 'pull_request' && 'pr-release' || 'release' }}-${{ github.ref_name }}"
+        elif pr_only:
+            group = name + "-${{ github.event.pull_request.number }}"
+        else:
+            fallback = "github.sha" if name == "merge-conflict" else "github.run_id"
+            group = name + "-${{ github.event.pull_request.number || " + fallback + " }}"
+        self.assertEqual(concurrency["group"], group)
+        self.assertEqual(concurrency["cancel-in-progress"],
+                         True if pr_only else "${{ github.event_name == 'pull_request' }}")
+
+    def check_guard(self, job):
+        condition = str(job.get("if", "")).removeprefix("${{").removesuffix("}}").strip()
+        # Jobs with ordinary dependencies inherit the implicit success() guard.
+        # A status function can override it and run after a skipped dependency.
+        if job.get("needs") and not re.search(r"\b(always|success|failure|cancelled)\s*\(", condition, re.I):
+            return
+        # Allow the fork exception only as a separate, parenthesized conjunct.
+        condition = condition.replace(
+            "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)",
+            "same_repository",
+        )
+        self.assertNotIn("||", condition)
+        self.assertIn("!github.event.pull_request.draft", condition.split(" && "))
+
+
+if __name__ == "__main__":
+    unittest.main()
