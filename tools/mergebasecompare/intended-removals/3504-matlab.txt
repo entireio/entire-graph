@@ -1,0 +1,6 @@
+cases/matlab-as-objc * symbol MATLAB:a.m.matlab/foo.m:document:foo # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+cases/matlab-as-objc * relation DEFINES file:a.m.matlab/foo.m -> MATLAB:a.m.matlab/foo.m:document:foo # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+corpus/case-0168 * symbol MATLAB:matlab/Shape.m:document:Shape # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+corpus/case-0168 * relation DEFINES file:matlab/Shape.m -> MATLAB:matlab/Shape.m:document:Shape # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+corpus/case-0168 * symbol MATLAB:matlab/loadjson.m:document:loadjson # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.
+corpus/case-0168 * relation DEFINES file:matlab/loadjson.m -> MATLAB:matlab/loadjson.m:document:loadjson # A MATLAB file is parsed now: its inventory document symbol gives way to the functions, classes, methods and properties it declares.

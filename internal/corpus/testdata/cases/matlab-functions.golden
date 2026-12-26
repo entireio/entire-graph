@@ -1,0 +1,35 @@
+stats files=5 parsed=5 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages MATLAB=semantic
+file "compute.m" MATLAB
+file "legacy.m" MATLAB
+file "lib/on.m" MATLAB
+file "lib/scale.m" MATLAB
+file "lib/total.m" MATLAB
+symbol MATLAB:compute.m:function:compute 1-16 "function y = compute(x)"
+symbol MATLAB:compute.m:function:compute.adjust 9-15 "function z = adjust(w)" qualified "compute.adjust" in MATLAB:compute.m:function:compute
+symbol MATLAB:compute.m:function:helper 18-20 "function r = helper(v)"
+symbol MATLAB:compute.m:function:offset 22-24 "function k = offset(v)"
+symbol MATLAB:legacy.m:function:legacy 1-2 "function legacy(x)"
+symbol MATLAB:legacy.m:function:step 4-5 "function step(x)"
+symbol MATLAB:lib/on.m:function:on 1-2 "function on()"
+symbol MATLAB:lib/scale.m:function:scale 1-3 "function out = scale(v, k)"
+symbol MATLAB:lib/total.m:function:total 1-3 "function t = total(v)"
+CALLS MATLAB:compute.m:function:compute.adjust -> MATLAB:compute.m:function:offset exact 0.95 file/symbol
+CALLS MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:compute.adjust exact 0.95 file/symbol
+CALLS MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:helper exact 0.95 file/symbol
+CALLS MATLAB:compute.m:function:compute -> MATLAB:lib/scale.m:function:scale import_resolved 0.9 module/symbol
+CALLS MATLAB:legacy.m:function:legacy -> MATLAB:legacy.m:function:step exact 0.95 file/symbol
+CONTAINS MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:compute.adjust exact 1 file/symbol
+DATA_FLOWS MATLAB:compute.m:function:compute.adjust -> MATLAB:compute.m:function:offset exact 0.7 file/symbol
+DATA_FLOWS MATLAB:compute.m:function:compute -> MATLAB:compute.m:function:helper exact 0.7 file/symbol
+DATA_FLOWS MATLAB:legacy.m:function:legacy -> MATLAB:legacy.m:function:step exact 0.7 file/symbol
+DEFINES file:compute.m -> MATLAB:compute.m:function:compute exact 1 file/symbol
+DEFINES file:compute.m -> MATLAB:compute.m:function:compute.adjust exact 1 file/symbol
+DEFINES file:compute.m -> MATLAB:compute.m:function:helper exact 1 file/symbol
+DEFINES file:compute.m -> MATLAB:compute.m:function:offset exact 1 file/symbol
+DEFINES file:legacy.m -> MATLAB:legacy.m:function:legacy exact 1 file/symbol
+DEFINES file:legacy.m -> MATLAB:legacy.m:function:step exact 1 file/symbol
+DEFINES file:lib/on.m -> MATLAB:lib/on.m:function:on exact 1 file/symbol
+DEFINES file:lib/scale.m -> MATLAB:lib/scale.m:function:scale exact 1 file/symbol
+DEFINES file:lib/total.m -> MATLAB:lib/total.m:function:total exact 1 file/symbol
+records sha256 b5d05691bc06010cd670dbb1ca7a6784bcb80b50a827de7ebb8dd1f843446a00

@@ -19,6 +19,7 @@ mod incremental;
 mod inventory;
 mod legacy;
 mod manifests;
+mod matlab;
 mod model;
 #[cfg(test)]
 mod non_ascii_tests;
@@ -62,6 +63,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
         "Protocol Buffers" => syntax::parse_proto(p, s),
         "YAML" => yaml::parse(p, l, s),
         "Pascal" => pascal::parse(p, s),
+        "MATLAB" => matlab::parse(p, s),
         "Groovy" | "Kotlin" if gradle::build(p) => {
             let mut parsed = syntax::parse_keeping(p, l, s, keep);
             gradle::tasks(p, s, &mut parsed.entities);

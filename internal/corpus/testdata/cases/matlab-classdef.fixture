@@ -1,0 +1,59 @@
+fixture-archive v1
+file "Account.m" 577
+classdef Account < handle & Base
+  properties
+    Balance (1,1) double = 0
+  end
+  properties (Access = private)
+    Owner
+  end
+  methods
+    function obj = Account(owner)
+      obj.Owner = owner;
+    end
+    function deposit(obj, amount)
+      obj.Balance = obj.Balance + amount;
+      obj.log(amount);
+      audit(obj, amount);
+      record(amount);
+      notify(obj, 'Changed');
+    end
+    function audit(obj, v)
+      obj.log(v);
+    end
+  end
+  methods (Static)
+    function a = create(owner)
+      a = Account(owner);
+    end
+  end
+end
+
+function record(v)
+disp(v);
+end
+
+file "Base.m" 91
+classdef Base < handle
+  methods
+    function log(obj, v)
+      disp(v);
+    end
+  end
+end
+
+file "Ledger.m" 98
+classdef Ledger < Remote
+  methods
+    function post(obj, v)
+      obj.send(v);
+    end
+  end
+end
+
+file "open_account.m" 77
+function a = open_account(name)
+a = Account.create(name);
+a.deposit(10);
+end
+

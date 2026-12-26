@@ -15,8 +15,8 @@ competitive evaluations. It can count only for file discovery, document symbols,
 and honest unsupported/degraded coverage reporting.
 
 The default Rust engine supports 192 languages and filetypes, including
-58 semantic and 134 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
-Astro, Blade, COBOL, Common Lisp, GDScript, Markdown, MSBuild Project, Pascal,
+59 semantic and 133 inventory-only languages. With `ENTIRE_GRAPH_ENGINE=go`,
+Astro, Blade, COBOL, Common Lisp, GDScript, MATLAB, Markdown, MSBuild Project, Pascal,
 Razor, Solidity, Svelte and Visual Basic .NET move to inventory-only coverage.
 Go lists Arduino and Metal separately, uses DM for DreamMaker inventory
 and omits Apex, Fortran, Go Module, Liquid, PowerShell, Robot Framework,
@@ -54,6 +54,7 @@ for the Go engine.
 - Kotlin
 - Liquid
 - Lua
+- MATLAB
 - MSBuild Project
 - Markdown
 - OCaml
@@ -1020,6 +1021,39 @@ no edge, and so does a selector that several methods answer unless exactly one
 of them is in the caller's file. The legacy Go engine
 keeps its own naming.
 
+## MATLAB
+
+The Rust engine reads `.m` files that carry MATLAB markers, and `.matlab`
+files, as MATLAB. A function file records its primary function, its local
+functions and its nested functions (`outer.inner`); a function without `end`
+closes where the next one starts. A `classdef` file records the class, its
+properties, its methods (`Class.method`) and the local functions after it. A
+script records one `script` symbol named after the file, and its local
+functions.
+
+A call binds only where MATLAB's own lookup leaves one answer, in this order:
+a nested function the caller can see, a local function of the file, a
+function file in the caller's `private/` folder, a method of the caller's own
+object (`obj.m(...)` or `m(obj, ...)` in a method that never reassigns
+`obj`), and the one function or class file of that name in the repository
+outside package, class and private folders. `pkg.f(...)` binds to
+`+pkg/f.m`, `pkg.C(...)` to the class in `+pkg/C.m`, and `C.m(...)` to a
+method of a class that was read. A class name binds as `CONSTRUCTS`. The
+parents of `classdef A < B & C` that were read give `EXTENDS` and
+`INHERITS`; a method looked up through a parent that was not read, other
+than the built-in `handle`, binds nothing.
+
+A name the function assigns anywhere in its workspace (nested functions
+share it) is a variable and binds nothing, as does a command such as
+`hold on`, a function handle `@f`, a name two path files define, a name that
+a read class defines as a method (the call can dispatch on its argument),
+and every call in script code, which runs in its caller's workspace. A
+function that calls `eval`, `evalin`, `evalc`, `assignin`, `feval`, `load`
+or `import` binds nothing, since any name in it may then be a variable or an
+imported function. Blocks that do not balance are reported as a parse
+failure; the declarations read are kept. The legacy Go engine keeps
+MATLAB inventory-only.
+
 ## Zig nested types and qualified calls
 
 A Zig container (`struct`, `enum`, `union`), a function body and a test body,
@@ -1158,8 +1192,9 @@ is a Babashka script, read as Clojure, when its shebang names `bb` or its first
 line opens a form (including a `#_` discard or `#?` reader conditional);
 otherwise it is BitBake. A `.vhd` file holding a NUL byte in
 its first 8,000 bytes is a Virtual Hard Disk image: it is listed under skipped
-paths, not as VHDL. MATLAB, GLSL, Forth, Genie and Gosu files selected this way
-are inventoried without parse failures. The legacy Go engine keeps the
+paths, not as VHDL. MATLAB files selected this way are parsed as MATLAB (see
+[MATLAB](#matlab)); GLSL, Forth, Genie and Gosu files are inventoried without
+parse failures. The legacy Go engine keeps the
 extension's language.
 
 - ABAP
@@ -1235,7 +1270,6 @@ extension's language.
 - Literate Haskell
 - LiveScript
 - M4
-- MATLAB
 - MCFunction
 - Make
 - Mermaid

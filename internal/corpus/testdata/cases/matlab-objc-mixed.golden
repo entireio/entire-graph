@@ -1,0 +1,42 @@
+stats files=7 parsed=7 symbols=10 relations=21 partial_failures=0 completeness=ok
+languages MATLAB=semantic Objective-C=semantic
+file "analysis/Bridge.m" Objective-C
+file "analysis/empty.m" Objective-C
+file "analysis/fit.m" MATLAB
+file "analysis/values.m" Objective-C
+file "app/Widget.h" Objective-C
+file "app/Widget.m" Objective-C
+file "app/calibrate.m" MATLAB
+external external:type:NSObject type "NSObject"
+symbol Objective-C:analysis/Bridge.m:class:Bridge 3-6 "@implementation Bridge - (void)run { [self stop]; } - (void)stop {} @end"
+symbol Objective-C:analysis/Bridge.m:method:Bridge.run 4-4 "- (void)run" qualified "Bridge.run" in Objective-C:analysis/Bridge.m:class:Bridge
+symbol Objective-C:analysis/Bridge.m:method:Bridge.stop 5-5 "- (void)stop" qualified "Bridge.stop" in Objective-C:analysis/Bridge.m:class:Bridge
+symbol MATLAB:analysis/fit.m:function:fit 1-3 "function p = fit(x, y)"
+symbol Objective-C:app/Widget.h:class:Widget 2-4 "@interface Widget : NSObject - (void)draw; @end"
+symbol Objective-C:app/Widget.m:class:Widget 2-5 "@implementation Widget - (void)draw { [self layout]; } - (void)layout {} @end"
+symbol Objective-C:app/Widget.m:method:Widget.draw 3-3 "- (void)draw" qualified "Widget.draw" in Objective-C:app/Widget.m:class:Widget
+symbol Objective-C:app/Widget.m:method:Widget.layout 4-4 "- (void)layout" qualified "Widget.layout" in Objective-C:app/Widget.m:class:Widget
+symbol MATLAB:app/calibrate.m:function:calibrate 1-4 "function c = calibrate(x)"
+symbol MATLAB:app/calibrate.m:function:offset 6-8 "function o = offset(x)"
+CALLS MATLAB:analysis/fit.m:function:fit -> MATLAB:app/calibrate.m:function:calibrate import_resolved 0.9 module/symbol
+CALLS MATLAB:app/calibrate.m:function:calibrate -> MATLAB:app/calibrate.m:function:offset exact 0.95 file/symbol
+CALLS Objective-C:analysis/Bridge.m:method:Bridge.run -> Objective-C:analysis/Bridge.m:method:Bridge.stop type_inferred 0.9 file/symbol
+CALLS Objective-C:app/Widget.m:method:Widget.draw -> Objective-C:app/Widget.m:method:Widget.layout type_inferred 0.9 file/symbol
+CONTAINS Objective-C:analysis/Bridge.m:class:Bridge -> Objective-C:analysis/Bridge.m:method:Bridge.run exact 1 file/symbol
+CONTAINS Objective-C:analysis/Bridge.m:class:Bridge -> Objective-C:analysis/Bridge.m:method:Bridge.stop exact 1 file/symbol
+CONTAINS Objective-C:app/Widget.m:class:Widget -> Objective-C:app/Widget.m:method:Widget.draw exact 1 file/symbol
+CONTAINS Objective-C:app/Widget.m:class:Widget -> Objective-C:app/Widget.m:method:Widget.layout exact 1 file/symbol
+DATA_FLOWS MATLAB:app/calibrate.m:function:calibrate -> MATLAB:app/calibrate.m:function:offset exact 0.7 file/symbol
+DEFINES file:analysis/Bridge.m -> Objective-C:analysis/Bridge.m:class:Bridge exact 1 file/symbol
+DEFINES file:analysis/Bridge.m -> Objective-C:analysis/Bridge.m:method:Bridge.run exact 1 file/symbol
+DEFINES file:analysis/Bridge.m -> Objective-C:analysis/Bridge.m:method:Bridge.stop exact 1 file/symbol
+DEFINES file:analysis/fit.m -> MATLAB:analysis/fit.m:function:fit exact 1 file/symbol
+DEFINES file:app/Widget.h -> Objective-C:app/Widget.h:class:Widget exact 1 file/symbol
+DEFINES file:app/Widget.m -> Objective-C:app/Widget.m:class:Widget exact 1 file/symbol
+DEFINES file:app/Widget.m -> Objective-C:app/Widget.m:method:Widget.draw exact 1 file/symbol
+DEFINES file:app/Widget.m -> Objective-C:app/Widget.m:method:Widget.layout exact 1 file/symbol
+DEFINES file:app/calibrate.m -> MATLAB:app/calibrate.m:function:calibrate exact 1 file/symbol
+DEFINES file:app/calibrate.m -> MATLAB:app/calibrate.m:function:offset exact 1 file/symbol
+EXTENDS Objective-C:app/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:app/Widget.h:class:Widget -> external:type:NSObject name_only 0.8 external/external
+records sha256 300e96ec3d95b68c244760b6b3b7df4cef361d8438f1e521613429d5f4d02ae8

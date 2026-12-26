@@ -1,0 +1,5 @@
+A .m file is MATLAB or Objective-C by its own content in any folder: MATLAB beside Objective-C sources and Objective-C in a MATLAB folder both parse as their language, a file with markers of neither stays Objective-C, and MATLAB calls bind across folders
++ MATLAB:app/calibrate.m:function:calibrate -> MATLAB:app/calibrate.m:function:offset
++ MATLAB:analysis/fit.m:function:fit -> MATLAB:app/calibrate.m:function:calibrate
++ Objective-C:app/Widget.m:method:Widget.draw -> Objective-C:app/Widget.m:method:Widget.layout
++ Objective-C:analysis/Bridge.m:method:Bridge.run -> Objective-C:analysis/Bridge.m:method:Bridge.stop

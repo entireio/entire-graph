@@ -1,0 +1,51 @@
+stats files=4 parsed=4 symbols=13 relations=31 partial_failures=0 completeness=ok
+languages MATLAB=semantic
+file "Account.m" MATLAB
+file "Base.m" MATLAB
+file "Ledger.m" MATLAB
+file "open_account.m" MATLAB
+symbol MATLAB:Account.m:class:Account 1-28 "classdef Account < handle & Base"
+symbol MATLAB:Account.m:property:Account.Balance 3-3 "Balance (1,1) double = 0" qualified "Account.Balance" in MATLAB:Account.m:class:Account
+symbol MATLAB:Account.m:property:Account.Owner 6-6 "Owner" qualified "Account.Owner" in MATLAB:Account.m:class:Account
+symbol MATLAB:Account.m:method:Account.Account 9-11 "function obj = Account(owner)" qualified "Account.Account" in MATLAB:Account.m:class:Account
+symbol MATLAB:Account.m:method:Account.deposit 12-18 "function deposit(obj, amount)" qualified "Account.deposit" in MATLAB:Account.m:class:Account
+symbol MATLAB:Account.m:method:Account.audit 19-21 "function audit(obj, v)" qualified "Account.audit" in MATLAB:Account.m:class:Account
+symbol MATLAB:Account.m:method:Account.create 24-26 "function a = create(owner)" qualified "Account.create" in MATLAB:Account.m:class:Account
+symbol MATLAB:Account.m:function:record 30-32 "function record(v)"
+symbol MATLAB:Base.m:class:Base 1-7 "classdef Base < handle"
+symbol MATLAB:Base.m:method:Base.log 3-5 "function log(obj, v)" qualified "Base.log" in MATLAB:Base.m:class:Base
+symbol MATLAB:Ledger.m:class:Ledger 1-7 "classdef Ledger < Remote"
+symbol MATLAB:Ledger.m:method:Ledger.post 3-5 "function post(obj, v)" qualified "Ledger.post" in MATLAB:Ledger.m:class:Ledger
+symbol MATLAB:open_account.m:function:open_account 1-4 "function a = open_account(name)"
+CALLS MATLAB:Account.m:method:Account.audit -> MATLAB:Base.m:method:Base.log import_resolved 0.9 module/symbol
+CALLS MATLAB:Account.m:method:Account.deposit -> MATLAB:Account.m:function:record exact 0.95 file/symbol
+CALLS MATLAB:Account.m:method:Account.deposit -> MATLAB:Account.m:method:Account.audit exact 0.95 file/symbol
+CALLS MATLAB:Account.m:method:Account.deposit -> MATLAB:Base.m:method:Base.log import_resolved 0.9 module/symbol
+CALLS MATLAB:open_account.m:function:open_account -> MATLAB:Account.m:method:Account.create import_resolved 0.9 module/symbol
+CONSTRUCTS MATLAB:Account.m:method:Account.create -> MATLAB:Account.m:class:Account exact 0.95 file/symbol
+CONTAINS MATLAB:Account.m:class:Account -> MATLAB:Account.m:method:Account.Account exact 1 file/symbol
+CONTAINS MATLAB:Account.m:class:Account -> MATLAB:Account.m:method:Account.audit exact 1 file/symbol
+CONTAINS MATLAB:Account.m:class:Account -> MATLAB:Account.m:method:Account.create exact 1 file/symbol
+CONTAINS MATLAB:Account.m:class:Account -> MATLAB:Account.m:method:Account.deposit exact 1 file/symbol
+CONTAINS MATLAB:Account.m:class:Account -> MATLAB:Account.m:property:Account.Balance exact 1 file/symbol
+CONTAINS MATLAB:Account.m:class:Account -> MATLAB:Account.m:property:Account.Owner exact 1 file/symbol
+CONTAINS MATLAB:Base.m:class:Base -> MATLAB:Base.m:method:Base.log exact 1 file/symbol
+CONTAINS MATLAB:Ledger.m:class:Ledger -> MATLAB:Ledger.m:method:Ledger.post exact 1 file/symbol
+DATA_FLOWS MATLAB:Account.m:method:Account.deposit -> MATLAB:Account.m:function:record exact 0.7 file/symbol
+DATA_FLOWS MATLAB:Account.m:method:Account.deposit -> MATLAB:Account.m:method:Account.audit exact 0.7 file/symbol
+DEFINES file:Account.m -> MATLAB:Account.m:class:Account exact 1 file/symbol
+DEFINES file:Account.m -> MATLAB:Account.m:function:record exact 1 file/symbol
+DEFINES file:Account.m -> MATLAB:Account.m:method:Account.Account exact 1 file/symbol
+DEFINES file:Account.m -> MATLAB:Account.m:method:Account.audit exact 1 file/symbol
+DEFINES file:Account.m -> MATLAB:Account.m:method:Account.create exact 1 file/symbol
+DEFINES file:Account.m -> MATLAB:Account.m:method:Account.deposit exact 1 file/symbol
+DEFINES file:Account.m -> MATLAB:Account.m:property:Account.Balance exact 1 file/symbol
+DEFINES file:Account.m -> MATLAB:Account.m:property:Account.Owner exact 1 file/symbol
+DEFINES file:Base.m -> MATLAB:Base.m:class:Base exact 1 file/symbol
+DEFINES file:Base.m -> MATLAB:Base.m:method:Base.log exact 1 file/symbol
+DEFINES file:Ledger.m -> MATLAB:Ledger.m:class:Ledger exact 1 file/symbol
+DEFINES file:Ledger.m -> MATLAB:Ledger.m:method:Ledger.post exact 1 file/symbol
+DEFINES file:open_account.m -> MATLAB:open_account.m:function:open_account exact 1 file/symbol
+EXTENDS MATLAB:Account.m:class:Account -> MATLAB:Base.m:class:Base import_resolved 0.9 module/symbol
+INHERITS MATLAB:Account.m:class:Account -> MATLAB:Base.m:class:Base import_resolved 0.9 module/symbol
+records sha256 34a5bdc79b669763f4a3de327e1f6b1c9737737009e6e8b383e381e50af76ab0
