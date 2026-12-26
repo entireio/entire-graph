@@ -430,7 +430,8 @@ shows the path holds the directory, and none when it cannot tell:
   function named `dirname`, `pwd` or `cd`, or runs `bind`, `complete`,
   `compgen` or `mapfile -C`. `command -v`, `command -V`, `type`, `hash` and `which` only look
   a name up. An unquoted path such as `bash $here/b.sh` gives no edge: it
-  splits on a space in the directory or on any `IFS`.
+  splits on a space in the directory or on any `IFS`; so does a bare
+  `dirname $0` or `cd $(dirname "$0")`.
 - A variable holds the directory only when every mention of its name in the
   file is an assignment of the directory or a read. Any other assignment,
   `unset`, a name in arithmetic (`(( ))`, `$(( ))`, `let`, a subscript,

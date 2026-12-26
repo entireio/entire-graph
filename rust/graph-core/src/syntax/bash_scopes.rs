@@ -1552,10 +1552,14 @@ fn own_path(word: Node, src: &str) -> Option<(Head, String)> {
     Some((head, literal(file)?.to_owned()))
 }
 
-// `$0`, `${BASH_SOURCE}` or `${BASH_SOURCE[0]}`, quoted or bare: the path of
-// the script itself. Whether it is `$0`.
+// `"$0"`, `"${BASH_SOURCE}"` or `"${BASH_SOURCE[0]}"`: the path of the
+// script itself, quoted, since a bare one splits on a space in it. Whether
+// it is `$0`.
 fn this_script(word: Node, src: &str) -> Option<bool> {
     let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
+    if word.ty() != b"string" {
+        return None;
+    }
     let inner = bare(unwrap(word, b"string"))?;
     let source = match inner.ty() {
         b"special_variable_name" => return (text(inner) == "0").then_some(true),
@@ -1626,8 +1630,10 @@ fn own_dir(value: Node, src: &str) -> Option<Form> {
                 b"redirected_statement" => cd.field(b"body")?,
                 _ => *cd,
             };
+            // A bare `cd $(dirname "$0")` splits on a space in it.
             let inner = operand(cd, "cd", &["-P", "-L", "--"])
                 .flatten()
+                .filter(|dir| dir.ty() == b"string")
                 .and_then(|dir| own_dir(dir, src))?;
             (op.ty() == b"&&" && matches!(operand(*pwd, "pwd", &["-P", "-L"]), Some(None)))
                 .then_some(Form {
