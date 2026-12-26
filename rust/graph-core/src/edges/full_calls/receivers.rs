@@ -1732,9 +1732,10 @@ impl<'a> Calls<'a> {
                     continue;
                 }
                 // The syntax tree resolves a Rust call on a literal or an
-                // associated call's result, and withholds an unknown type;
-                // the later hops of a longer chain stay here. Tokens a macro
-                // does not evaluate hold no call.
+                // associated call's result whose type it decides, Known or
+                // Outside; a call it cannot decide, and the later hops of a
+                // longer chain, stay here. Tokens a macro does not evaluate
+                // hold no call.
                 if from.language == "Rust"
                     && (depth == 0
                         && c.get(2)

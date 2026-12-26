@@ -1244,9 +1244,10 @@ struct Calls<'a> {
     rust_facts: &'a std::cell::RefCell<
         HashMap<String, Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>>>,
     >,
-    // The names the repository's `macro_rules!` macros declare, read from
-    // every Rust file's facts on first use.
-    rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
+    // The names the repository's `macro_rules!` macros declare, with the
+    // crates that define them, read from every Rust file's facts on first
+    // use.
+    rust_macros: &'a std::cell::OnceCell<HashMap<String, HashSet<String>>>,
 }
 
 impl Calls<'_> {

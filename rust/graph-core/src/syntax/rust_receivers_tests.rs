@@ -363,7 +363,8 @@ fn f() {
         let at = src.find(needle).unwrap();
         match (facts.unread_at(at), facts.undecided_at(at)) {
             (true, None) => "unread".to_owned(),
-            (false, Some(name)) => format!("undecided {name}"),
+            (false, Some(m)) if m.own_crate => format!("undecided {}", m.name),
+            (false, Some(m)) => format!("undecided {} in any crate", m.name),
             (false, None) => "foreign".to_owned(),
             (true, Some(_)) => panic!("{needle} is in both lists"),
         }
@@ -373,9 +374,9 @@ fn f() {
         ("Foo {}.text", "unread"),
         ("Foo {}.bare", "undecided bare"),
         ("Foo {}.by_path", "undecided by_path"),
-        ("Foo {}.krate", "undecided krate"),
+        ("Foo {}.krate", "undecided krate in any crate"),
         ("Foo {}.local", "undecided local"),
-        ("Foo {}.shared", "undecided shared"),
+        ("Foo {}.shared", "undecided shared in any crate"),
         ("Foo {}.logged", "foreign"),
         ("Foo {}.remote", "foreign"),
         ("Foo {}.standard", "foreign"),
@@ -751,4 +752,53 @@ trait Make { type Output; }
 impl Make for Baz { type Output = Baz; }
 fn f() { Output {}.go(); }";
     assert_eq!(read(src), [row("go", "Output@1", "{}")]);
+}
+
+#[test]
+fn a_glob_this_module_cannot_follow_leaves_the_name_unknown() {
+    // `super::*` supplies what the parent's own glob brings in, which the
+    // test module does not follow: beside another crate's glob, the name
+    // is not certainly that crate's.
+    let src = "use crate::models::*;
+mod tests { use super::*; use outside::prelude::*; fn t() { Widget::new().spin(); } }";
+    let found = parse(src).chains;
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].ty, Owner::Unknown);
+}
+
+#[test]
+fn an_extern_crate_alias_names_its_crate() {
+    let src = "extern crate mine as m;
+fn f() { m::Widget::new().spin(); }";
+    assert_eq!(read(src), [row("spin", "Widget in mine::", "::new()")]);
+}
+
+#[test]
+fn another_crates_generic_type_is_unknown_not_outside() {
+    // `Cow<Foo>` dereferences to `Foo`; a generic type of this repository
+    // is that type.
+    let src = "use std::borrow::Cow; struct Foo; struct Wrapper<T>(T);
+impl Foo {
+ fn cow() -> Cow<'static, Foo> { todo!() }
+ fn guard() -> std::sync::MutexGuard<'static, Foo> { todo!() }
+ fn plain() -> other::Handle { todo!() }
+ fn wrapped() -> Wrapper<Self> { todo!() }
+}";
+    let found = parse(src);
+    let returns = |name: &str| {
+        let start = src.find(&format!("fn {name}(")).unwrap();
+        let (range, _) = found
+            .returns
+            .iter()
+            .find(|(r, _)| r.contains(&start))
+            .unwrap();
+        found.returns(range.clone()).cloned()
+    };
+    assert_eq!(returns("cow"), Some(Returns::Unknown));
+    assert_eq!(returns("guard"), Some(Returns::Unknown));
+    assert!(matches!(returns("plain"), Some(Returns::Named(_))));
+    assert!(matches!(
+        returns("wrapped"),
+        Some(Returns::Named(TypeRef::Here { .. }))
+    ));
 }

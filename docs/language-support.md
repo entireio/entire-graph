@@ -247,11 +247,15 @@ for `Output`. A declared `Result<T, E>` or `Option<T>`, under any path or alias
 of that name such as `io::Result<T>`, has the type `T` once `?`, `.unwrap()`
 or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
 `let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
-`dyn Trait`, a type alias, any other generic type such as `Vec<Self>`, an
+`dyn Trait`, a type alias, any other generic type of another crate such as
+`Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), an
 associated type the `impl` does not declare, a function the type does not
 declare (such as a derived `default()`), a crate that two packages of the
 repository are named, a prelude name, a name declared twice (as under
-`#[cfg]`) and a name two glob imports may supply. `Self` in a trait or in a
+`#[cfg]`), a name two glob imports may supply and one a glob the module
+cannot follow may supply. `extern crate a as b;` makes `b::` a path into `a`.
+A bare macro name, or one through `crate::`, counts as the repository's
+`macro_rules!` macro only when the invoking crate defines one of that name. `Self` in a trait or in a
 function item nested in a body names nothing. A call inside a nested function
 item is attributed to that item only, not to the function around it.
 

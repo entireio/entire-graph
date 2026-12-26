@@ -763,23 +763,41 @@ impl<'a> Calls<'a> {
     pub(super) fn rust_unread_at(&self, at: usize) -> bool {
         self.rust_facts(&self.source.path).is_some_and(|facts| {
             facts.unread_at(at)
-                || facts
-                    .undecided_at(at)
-                    .is_some_and(|name| self.rust_macros().contains(name))
+                || facts.undecided_at(at).is_some_and(|m| {
+                    self.rust_macros().get(&m.name).is_some_and(|crates| {
+                        !m.own_crate || crates.contains(&self.rust_crate_key(&self.source.path))
+                    })
+                })
         })
     }
 
-    /// The names every `macro_rules!` definition of the repository's Rust
-    /// files declares, read from their facts once per run. A file that
-    /// cannot be parsed in time adds none: its macros' invocations are then
-    /// read as another crate's.
-    fn rust_macros(&self) -> &HashSet<String> {
+    /// The crate a Rust file belongs to, or the file itself when the module
+    /// registry cannot place it.
+    fn rust_crate_key(&self, path: &str) -> String {
+        self.modules
+            .rust_place(path)
+            .map_or_else(|| path.to_owned(), |(krate, _)| krate)
+    }
+
+    /// For each name a `macro_rules!` definition of the repository's Rust
+    /// files declares, the crates that define it, read from their facts once
+    /// per run. A file that cannot be parsed in time adds none: its macros'
+    /// invocations are then read as another crate's.
+    fn rust_macros(&self) -> &HashMap<String, HashSet<String>> {
         self.rust_macros.get_or_init(|| {
-            self.modules
-                .rust_files()
-                .filter_map(|f| self.rust_facts(&f.path))
-                .flat_map(|facts| facts.macros.clone())
-                .collect()
+            let mut macros: HashMap<String, HashSet<String>> = HashMap::new();
+            for f in self.modules.rust_files() {
+                let Some(facts) = self.rust_facts(&f.path) else {
+                    continue;
+                };
+                for name in &facts.macros {
+                    macros
+                        .entry(name.clone())
+                        .or_default()
+                        .insert(self.rust_crate_key(&f.path));
+                }
+            }
+            macros
         })
     }
 
@@ -897,6 +915,15 @@ impl<'a> Calls<'a> {
                                 ty = init[2].to_owned();
                             }
                         }
+                    }
+                } else if let answer @ (Answer::Known(_) | Answer::Outside) =
+                    self.rust_bound(idx, offset + token.end())
+                {
+                    // A value the tree reads through `&` or parentheses,
+                    // as the chained form reads its receiver.
+                    tracked.insert(name);
+                    if let Answer::Known(resolved) = answer {
+                        ty = resolved.id.clone();
                     }
                 } else if let Some(ret) = returns.and_then(|types| {
                     let factory = re!(r"^([a-z_]\w*)\s*\(").captures(value)?;

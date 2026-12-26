@@ -1114,6 +1114,86 @@ pub fn debug_asserted() {
 }
 
 #[test]
+fn rust_cases_the_tree_cannot_decide_resolve_as_before() {
+    let app = br#"
+extern crate widgets as w;
+use std::borrow::Cow;
+pub mod models {
+ pub struct Gadget {}
+ impl Gadget { pub fn new() -> Self { Gadget {} } pub fn spin(&self) {} }
+}
+use crate::models::*;
+pub struct Foo {}
+impl Foo {
+ pub fn new() -> Self { Foo {} }
+ pub fn cow() -> Cow<'static, Foo> { todo!() }
+ pub fn bar(&self) {}
+}
+pub fn alias_chain() { w::Widget::new().spin(); }
+pub fn alias_let() { let x = w::Widget::new(); x.spin(); }
+pub fn cow_let() { let x = Foo::cow(); x.bar(); }
+pub fn reference_chain() { (&Foo::new()).bar(); }
+pub fn reference_let() { let x = &Foo::new(); x.bar(); }
+pub fn outside_reference_let() { let x = &othercrate::Foo::new(); x.bar(); }
+pub fn logged() { info!("{:?}", Foo {}.bar()); }
+#[cfg(test)]
+mod tests {
+ use super::*;
+ use outside::prelude::*;
+ fn tests_chain() { Gadget::new().spin(); }
+ fn tests_let() { let g = Gadget::new(); g.spin(); }
+}
+"#;
+    let widgets = br#"
+pub struct Widget {}
+impl Widget { pub fn new() -> Self { Widget {} } pub fn spin(&self) {} }
+macro_rules! info { ($($t:tt)*) => {}; }
+"#;
+    let edges = rust_calls(&[
+        (
+            "Cargo.toml",
+            b"[workspace]\nmembers = [\"app\", \"widgets\"]\n",
+        ),
+        ("app/Cargo.toml", b"[package]\nname = \"app\"\n"),
+        ("app/src/lib.rs", app),
+        ("widgets/Cargo.toml", b"[package]\nname = \"widgets\"\n"),
+        ("widgets/src/lib.rs", widgets),
+    ]);
+    let calls = |from: &str, method: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(&format!(".{method}@")))
+            .collect::<Vec<_>>()
+    };
+    // `extern crate widgets as w` names the package `widgets`: Known.
+    for from in ["alias_chain", "alias_let"] {
+        assert_eq!(
+            calls(from, "spin"),
+            ["Widget.spin@widgets/src/lib.rs:3"],
+            "{from}"
+        );
+    }
+    // Another crate's generic type is Unknown: the let form binds by name.
+    assert_eq!(calls("cow_let", "bar"), ["Foo.bar@app/src/lib.rs:13"]);
+    // A let value read through `&` agrees with the chained form.
+    for from in ["reference_chain", "reference_let"] {
+        assert_eq!(calls(from, "bar"), ["Foo.bar@app/src/lib.rs:13"], "{from}");
+    }
+    assert_eq!(calls("outside_reference_let", "bar"), Vec::<String>::new());
+    // Another crate's `info!`, though a package of the repository defines a
+    // `macro_rules! info`: its tokens are resolved as before.
+    assert_eq!(calls("logged", "bar"), ["Foo.bar@app/src/lib.rs:13"]);
+    // `super::*` brings what the parent's own glob supplies.
+    for from in ["tests_chain", "tests_let"] {
+        assert_eq!(
+            calls(from, "spin"),
+            ["Gadget.spin@app/src/lib.rs:6"],
+            "{from}"
+        );
+    }
+}
+
+#[test]
 fn rust_a_test_module_glob_beside_another_crates_glob_keeps_its_name() {
     let lib = br#"
 pub struct Foo {}

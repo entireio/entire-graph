@@ -119,6 +119,17 @@ pub(crate) enum TypeRef {
     },
 }
 
+/// A macro invocation whose arguments are unread when the repository
+/// defines a `macro_rules!` macro of its name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Undecided {
+    pub name: String,
+    /// Whether only a definition in the invoking file's own crate counts:
+    /// for a bare name or a path through `crate`, `self` or `super`, as
+    /// opposed to a path through another package of the repository.
+    pub own_crate: bool,
+}
+
 /// The type a receiver's path names.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Owner {
@@ -215,7 +226,7 @@ pub(crate) struct Facts {
     /// Ordered by start, apart from each other and from `unread`. The
     /// arguments of a macro of another crate are in neither list: what it
     /// does with its tokens is not in the tree.
-    pub undecided: Vec<(Range<usize>, String)>,
+    pub undecided: Vec<(Range<usize>, Undecided)>,
     /// The names this file's `macro_rules!` definitions declare.
     pub macros: Vec<String>,
     /// Each function item's byte range and declared return type, ordered by
@@ -265,11 +276,11 @@ impl Facts {
         i > 0 && self.unread[i - 1].contains(&at)
     }
 
-    /// The name of the macro whose undecided arguments hold offset `at`.
-    pub(crate) fn undecided_at(&self, at: usize) -> Option<&str> {
+    /// The macro whose undecided arguments hold offset `at`.
+    pub(crate) fn undecided_at(&self, at: usize) -> Option<&Undecided> {
         let i = self.undecided.partition_point(|(r, _)| r.start <= at);
-        let (range, name) = self.undecided.get(i.checked_sub(1)?)?;
-        range.contains(&at).then_some(name.as_str())
+        let (range, undecided) = self.undecided.get(i.checked_sub(1)?)?;
+        range.contains(&at).then_some(undecided)
     }
 }
 
@@ -497,7 +508,12 @@ impl Scopes<'_> {
         for glob in &s.globs {
             match self.resolve(scope, glob, depth + 1, false) {
                 Found::Module(m) if m == scope => {}
-                Found::Module(m) => found.extend(self.member(m, name, depth + 1, false)),
+                // A module whose own globs this one cannot follow may
+                // supply the name through them.
+                Found::Module(m) => match self.member(m, name, depth + 1, false) {
+                    None if !self.scopes[m].globs.is_empty() => unknown = true,
+                    supplied => found.extend(supplied),
+                },
                 // A crate no package of this repository is.
                 Found::Outside(Root::Crate(head), path) if !(self.workspace)(&head) => {
                     external.push((Root::Crate(head), path))
@@ -595,6 +611,8 @@ struct Pending {
 enum PendingReturn {
     SelfType,
     Path(usize, Vec<String>),
+    /// A generic type other than the smart pointers, `Result` and `Option`.
+    Generic(usize, Vec<String>),
     Tried(Box<PendingReturn>),
     Outside,
     Unknown,
@@ -698,6 +716,16 @@ pub(crate) fn facts(
                 }
             }
             b"block" => cx.scope = scopes.new_scope(cx.scope, None),
+            // `extern crate a as b;` names the crate `a` `b`.
+            b"extern_crate_declaration" => {
+                if let (Some(name), Some(alias)) = (
+                    n.field(b"name").and_then(|t| text(t, src)),
+                    n.field(b"alias").and_then(|t| text(t, src)),
+                ) {
+                    scopes.scopes[cx.scope].uses.insert(alias, Some(vec![name]));
+                }
+                descend = false;
+            }
             b"use_declaration" => {
                 if let Some(argument) = n.field(b"argument") {
                     let s = &mut scopes.scopes[cx.scope];
@@ -820,6 +848,16 @@ pub(crate) fn facts(
         PendingReturn::Path(scope, path) => scopes
             .type_at(scope, &path)
             .map_or(Returns::Unknown, Returns::Named),
+        // Another crate's generic type, such as `Cow<Foo>` or a guard,
+        // may dereference to a type of this repository.
+        PendingReturn::Generic(scope, path) => match scopes.type_at(scope, &path) {
+            Some(TypeRef::Elsewhere {
+                module: (Root::Crate(head), _),
+                ..
+            }) if !(scopes.workspace)(&head) => Returns::Unknown,
+            Some(ty) => Returns::Named(ty),
+            None => Returns::Unknown,
+        },
         PendingReturn::Outside => Returns::Outside,
         PendingReturn::Tried(_) | PendingReturn::Unknown => Returns::Unknown,
     };
@@ -958,7 +996,7 @@ enum Macro {
     /// standard table holds: unread when the repository defines a
     /// `macro_rules!` macro of that name, which is known only once every
     /// file is read.
-    Undecided(String),
+    Undecided(Undecided),
     /// A macro of another crate: what it does with its tokens is not in the
     /// tree, so they are left to the passes that read the source as text.
     Foreign,
@@ -1005,7 +1043,7 @@ impl Standard<'_> {
                     .filter_map(|s| s.uses.get(name))
                     .peekable();
                 if imports.peek().is_none() {
-                    return standard(Macro::Undecided(name.clone()));
+                    return standard(self.undecided(name, None));
                 }
                 let imports: Vec<_> = imports.collect();
                 if imports.iter().all(|path| {
@@ -1014,11 +1052,11 @@ impl Standard<'_> {
                     })
                 }) {
                     standard(Macro::Foreign)
-                } else if imports
+                } else if let Some(p) = imports
                     .iter()
-                    .any(|path| path.as_ref().is_some_and(|p| self.repository(&p[0])))
+                    .find_map(|path| path.as_ref().filter(|p| self.repository(&p[0])))
                 {
-                    Macro::Undecided(name.clone())
+                    self.undecided(name, Some(&p[0]))
                 } else {
                     Macro::Foreign
                 }
@@ -1029,19 +1067,36 @@ impl Standard<'_> {
             {
                 standard(Macro::Foreign)
             }
-            [head, ..]
-                if !absolute
-                    && (self.repository(head)
-                        || self.scopes.scopes.iter().any(|s| {
-                            s.uses.get(head).is_some_and(|path| {
-                                path.as_ref().is_some_and(|p| self.repository(&p[0]))
-                            })
-                        })) =>
-            {
-                Macro::Undecided(name.clone())
+            [head, ..] if !absolute && self.repository(head) => self.undecided(name, Some(head)),
+            [head, ..] if !absolute => {
+                // A head imported from this repository.
+                let imported = self.scopes.scopes.iter().find_map(|s| {
+                    s.uses
+                        .get(head)?
+                        .as_ref()
+                        .filter(|p| self.repository(&p[0]))
+                });
+                match imported {
+                    Some(p) => self.undecided(name, Some(&p[0])),
+                    None => Macro::Foreign,
+                }
             }
             _ => Macro::Foreign,
         }
+    }
+
+    /// An undecided macro of this name, reached through a path whose first
+    /// segment is `head`: only another package of this repository leaves
+    /// the invoking crate.
+    fn undecided(&self, name: &str, head: Option<&str>) -> Macro {
+        Macro::Undecided(Undecided {
+            name: name.to_owned(),
+            own_crate: !head.is_some_and(|h| {
+                !matches!(h, "crate" | "self" | "super" | "$crate")
+                    && !self.scopes.scopes.iter().any(|s| s.items.contains_key(h))
+                    && (self.scopes.workspace)(h)
+            }),
+        })
     }
 
     /// Whether the file declares or imports `name` in any scope.
@@ -1087,7 +1142,7 @@ fn arguments(name: &str, tokens: Vec<Node>) -> Vec<Vec<Node>> {
 struct Read<'o> {
     chains: &'o mut Vec<Pending>,
     unread: &'o mut Vec<Range<usize>>,
-    undecided: &'o mut Vec<(Range<usize>, String)>,
+    undecided: &'o mut Vec<(Range<usize>, Undecided)>,
 }
 
 /// The chains among the groups of an evaluating macro's argument tokens,
@@ -1211,12 +1266,22 @@ fn declared_type(ty: Node, src: &[u8], cx: &Context) -> PendingReturn {
             .and_then(|args| args.children().into_iter().next())
             .and_then(declared);
         return PendingReturn::Tried(Box::new(match inner {
-            Some((_, Some(path))) => named(path),
+            Some((ty, Some(path))) => generic(ty, named(path)),
             Some((_, None)) => PendingReturn::Outside,
             None => PendingReturn::Unknown,
         }));
     }
-    named(path)
+    generic(ty, named(path))
+}
+
+/// A path that a generic type names, marked as such.
+fn generic(ty: Node, declared: PendingReturn) -> PendingReturn {
+    match declared {
+        PendingReturn::Path(scope, path) if ty.ty() == b"generic_type" => {
+            PendingReturn::Generic(scope, path)
+        }
+        declared => declared,
+    }
 }
 
 /// A type seen through references and the smart pointers a method call
