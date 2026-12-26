@@ -1115,6 +1115,9 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	// parameter names, etc.) from the restored records under their new IDs.
 	options := ProviderSnapshotOptions{Profile: raw.Profile, MaxParseBytes: raw.MaxParseBytes}
 	projected := newCachedSearchSnapshot(raw.ProviderVersion, raw.Commit, raw.Tree, options, raw.Snapshot, ctx)
+	// Rebinding changes the ID prefix but preserves relation positions.
+	// The sorted records alone cannot recover the provider's original order.
+	projected.StreamOrder = raw.StreamOrder
 	// Rebinding restores IDs but cannot recover private parser metadata
 	// that an older entry never stored. Keep it ineligible for overlays.
 	projected.ParseMetadata = raw.ParseMetadata
