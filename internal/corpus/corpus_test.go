@@ -43,8 +43,8 @@ const maxSectionLines = 500
 // corpusShards is how many top-level tests the corpus is split into, so CI's
 // native shard planner can spread it across runners (it places top-level
 // tests, never subtests). TestCorpus00 to TestCorpus15 in shards_test.go each
-// replay every corpusShards-th fixture. In one process (`go test`, and so
-// `mise run check`) they run in parallel and share fixtureSlots.
+// replay every corpusShards-th fixture. In a single go test process they
+// run in parallel and share fixtureSlots.
 const corpusShards = 16
 
 var (
@@ -88,11 +88,10 @@ func runCorpusShard(t *testing.T, shard int) {
 
 // skipCorpusReplay skips a corpus replay under -race, where it takes several
 // times longer and checks output rather than concurrency, and when
-// ENTIRE_GRAPH_SKIP_CORPUS=1, for a run that leaves the corpus to another
-// (mise run check replays it once, in the plain suite, task test). In CI
-// (CI=true) a skip must also name the job that replays the corpus instead,
-// in ENTIRE_GRAPH_CORPUS_REPLAYED_BY, or the test fails: a job that gains
-// -race or inherits the skip variable must not drop the corpus silently.
+// ENTIRE_GRAPH_SKIP_CORPUS=1 leaves the corpus to another run. The local
+// gate replays it via test:local and the full gate via test. In CI (CI=true)
+// a skip must name the job that replays the corpus instead in
+// ENTIRE_GRAPH_CORPUS_REPLAYED_BY or the test fails.
 func skipCorpusReplay(t *testing.T) {
 	t.Helper()
 	reason, fail := corpusSkip(raceEnabled, os.Getenv)
@@ -110,7 +109,7 @@ func skipCorpusReplay(t *testing.T) {
 func corpusSkip(race bool, getenv func(string) string) (reason string, fail bool) {
 	switch {
 	case race:
-		reason = "the corpus replays output, not concurrency, so it skips under -race (mise run check replays it in the plain suite, task test)"
+		reason = "corpus replay skips under -race (check runs it via test:local and check:full via test)"
 	case getenv("ENTIRE_GRAPH_SKIP_CORPUS") == "1":
 		reason = "ENTIRE_GRAPH_SKIP_CORPUS=1"
 	default:

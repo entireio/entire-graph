@@ -48,6 +48,21 @@ class GoTestTiers(unittest.TestCase):
                 [area], package,
             )
 
+    def test_search_session_replay_identity_runs_only_in_search(self):
+        plan = self.plan(ROOT)
+        for root in [
+            "TestCombinedReplayIdentityReviewMatchesProducerAndVerifyMode",
+            "TestCombinedReplayIdentityReviewRecordEchoRearmsEveryIdentity",
+            "TestCombinedReplayIdentityReviewUnknownProducerNeverMatches",
+        ]:
+            with self.subTest(root=root):
+                selected = [
+                    area for area, tasks in plan.items() for args in tasks
+                    if "./internal/cli" in args
+                    and ("-run" not in args or re.search(args[args.index("-run") + 1], root))
+                ]
+                self.assertEqual(selected, ["search"])
+
     def test_new_file_in_an_existing_area_still_needs_a_tier(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

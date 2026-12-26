@@ -52,7 +52,7 @@ local      internal/cli/check_gate_test.go
 local      internal/cli/cli_infra_findings_test.go
 search     internal/cli/cli_rev2_decl_test.go
 search     internal/cli/combined_complete_declaration_review_test.go
-local      internal/cli/combined_replay_identity_review_test.go
+search     internal/cli/combined_replay_identity_review_test.go
 diff-risk  internal/cli/comparison_test.go
 local      internal/cli/completeness_test.go
 cache      internal/cli/context_ancestor_test.go
