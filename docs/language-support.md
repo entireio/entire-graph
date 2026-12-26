@@ -413,15 +413,20 @@ outside this parser's scope.
 GDScript (`.gd`) indexes script classes, functions and signals. It follows
 `extends` and literal script paths in `preload` and `load`, including
 repository-root `res://` paths. A call on a receiver of known class binds to
-that class's method: a parameter or local variable with a type annotation, or
-a local whose whole initializer is `Class.new(...)` (until a local declared
-with a plain `=` is assigned again). A member of the calling class declared
-as `var e: Class` or `var e := Class.new()` is such a receiver too, written
-`e` or `self.e`, while every assignment to that name in the script, its own
-initializer included, is `Class.new(...)` of the same class; a local,
-parameter or loop variable of the same name hides it, also in a one-line
-function body, and a member of a parent script, of another value (`other.e`)
-or a node (`$e`) is not one. `super.name()`
+that class's method. A parameter, local, loop variable, constant or member of
+the calling class holds a class when it is declared with one (`e: Class`) and
+is never assigned another kind of value in its scope, or when every
+assignment to it there is `Class.new(...)` of one class, its initializer
+included. The same rule holds for locals and members; a member's scope is its
+own script, so assignments from other scripts are not seen. A constant that
+preloads a script names that script's class, also inside a function, and
+`Class.new().name()` binds as well. A receiver `e` is the innermost variable
+of that name, from its statement onward in its block, also after a `;` or in
+a one-line body; an untyped or reassigned one gives no edge rather than
+reaching an outer one. `self.e` is always the member. A receiver in a node
+path (`$e`, `%e`, `$A/e`) or read from another value (`other.e`) binds to
+nothing by its name, while a division or remainder (`x / e.hurt()`) is no
+node path. `super.name()`
 starts at the parent script, and a method the class does not declare is
 looked up in its parents. Classes are found as inner classes of the same
 script, by `class_name` or by script path; a script without `class_name`

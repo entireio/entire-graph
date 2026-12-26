@@ -1,8 +1,9 @@
-GDScript calls on a typed parameter, local variable or class member, or on a
-local built with `Class.new()`, resolve to that class's method, and
-`super.name()` resolves to the parent script's method; a method the class
-inherits resolves to the nearest parent that declares it. A connected signal
-records `LISTENS_ON` from the handler method to the signal, which
-`capabilities` now lists for GDScript, and a call on an autoload singleton
-declared in `project.godot` resolves to its script. An untyped receiver still
-gives no edge.
+GDScript calls on a parameter, local variable, constant or class member that
+is declared with a class, or only ever given `Class.new()` of one class,
+resolve to that class's method, and `super.name()` resolves to the parent
+script's method; a method the class inherits resolves to the nearest parent
+that declares it. A connected signal records `LISTENS_ON` from the handler
+method to the signal, which `capabilities` now lists for GDScript, and a call
+on an autoload singleton declared in `project.godot` resolves to its script.
+An untyped or reassigned receiver, or one in a node path such as `$Name`,
+still gives no edge.

@@ -65,151 +65,138 @@ fn lines(src: &str, godot: bool, out: &mut Scan) -> Vec<String> {
     result
 }
 
-struct Local<'a> {
-    indent: usize,
-    name: &'a str,
-    import: Option<usize>,
-    // The class named by a type annotation or a `Class.new()` initializer.
-    class: Option<&'a str>,
-    // An annotation or `:=` fixes the class; a plain `=` holds until the
-    // next assignment to the variable.
-    fixed: bool,
-}
-
-fn find<'l, 'a>(locals: &'l [Local<'a>], name: &str) -> Option<&'l Local<'a>> {
-    locals.iter().rev().find(|l| l.name == name)
-}
-
-fn calls(code: &str, caller: usize, line: usize, out: &mut Scan, locals: &[Local<'_>]) {
+// DreamMaker procs call by name or through one receiver.
+fn calls(code: &str, caller: usize, line: usize, out: &mut Scan) {
     for m in re!(r"\b((?:[\w]+\.)?[\w]+)\s*\(").captures_iter(code) {
         if !matches!(
             &m[1],
             "if" | "for" | "while" | "switch" | "load" | "preload" | "return"
         ) {
-            let receiver = m[1].split_once('.').map(|(receiver, _)| receiver);
-            // `other.e.hurt()` reads as `e.hurt()` here: a receiver after a
-            // dot is a field of another value, except `self.e`, a member, and
-            // one in a node path such as `$e` or `$A/e` is a node.
-            let before = code[..m.get(1).map_or(0, |g| g.start())].trim_end();
-            let dotted = before.ends_with(['.', '$', '%', '/']);
-            let own = !dotted || re!(r"(?:^|[^\w.$%@])self\s*\.$").is_match(before);
-            let local = receiver.and_then(|receiver| find(locals, receiver));
-            let mut class = None;
-            let mut binding = local.and_then(|l| l.import);
-            if let Some(l) = local.filter(|l| l.import.is_none()) {
-                // An ordinary local shadows an outer script binding too. A
-                // receiver of known class calls that class's method, and a
-                // class held in a local script binding names that script.
-                let Some(name) = l.class.filter(|_| !dotted) else {
-                    continue;
-                };
-                match find(locals, name) {
-                    Some(c) if c.import.is_none() => continue,
-                    held => binding = held.and_then(|c| c.import),
-                }
-                class = Some(name.to_owned());
-            }
             out.call(caller, &m[1], line);
-            let index = out.references.len() - 1;
-            let r = &mut out.references[index];
-            r.binding = binding;
-            r.class = class;
-            if let Some(receiver) = receiver.filter(|_| local.is_none() && own) {
-                out.receivers.push((index, receiver.to_owned()));
-            }
         }
     }
 }
 
-// The outer arguments of the call whose opening parenthesis ends at `open`
-// in the masked line, with the position of its closing parenthesis, or None
-// when the call does not close on the line.
-fn arguments(code: &str, open: usize) -> Option<(Vec<(usize, &str)>, usize)> {
-    let mut depth = 0;
-    let mut start = open;
-    let mut args = Vec::new();
-    for (i, ch) in code[open..].char_indices() {
-        let i = open + i;
-        match ch {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' if depth > 0 => depth -= 1,
-            ')' => {
-                let arg = &code[start..i];
-                if !arg.trim().is_empty() || !args.is_empty() {
-                    args.push((start, arg));
+// GDScript lines are read as tokens of the masked text, where a string
+// keeps its quotes around blanks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Kind {
+    Name,
+    Number,
+    Text,
+    Dot,
+    Dollar,
+    Percent,
+    Slash,
+    Open(u8),
+    Close(u8),
+    Comma,
+    Semicolon,
+    Colon,
+    Walrus,
+    Assign,
+    // `+=`, `/=` and the other compound assignments.
+    Update,
+    Operator,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Token {
+    kind: Kind,
+    start: usize,
+    end: usize,
+}
+
+fn tokens(code: &str, from: usize) -> Vec<Token> {
+    let bytes = code.as_bytes();
+    let mut out = Vec::new();
+    let mut pos = from;
+    while let Some(ch) = code.get(pos..).and_then(|rest| rest.chars().next()) {
+        let start = pos;
+        let next = bytes.get(pos + 1).copied();
+        let (kind, len) = if ch.is_whitespace() {
+            pos += ch.len_utf8();
+            continue;
+        } else if ch.is_alphabetic() || ch == '_' {
+            let len = code[pos..]
+                .find(|c: char| !c.is_alphanumeric() && c != '_')
+                .unwrap_or(code.len() - pos);
+            (Kind::Name, len)
+        } else if ch.is_ascii_digit() {
+            let mut end = pos;
+            while let Some(&b) = bytes.get(end) {
+                let decimal = b == b'.' && bytes.get(end + 1).is_some_and(u8::is_ascii_digit);
+                if !(b.is_ascii_alphanumeric() || b == b'_' || decimal) {
+                    break;
                 }
-                return Some((args, i));
+                end += 1;
             }
-            ',' if depth == 0 => {
-                args.push((start, &code[start..i]));
-                start = i + 1;
+            (Kind::Number, end - pos)
+        } else if matches!(ch, '"' | '\'') {
+            let len = code[pos + 1..]
+                .find(ch)
+                .map_or(code.len() - pos, |close| close + 2);
+            (Kind::Text, len)
+        } else {
+            let three = code.get(pos..pos + 3).unwrap_or_default();
+            let two = code.get(pos..pos + 2).unwrap_or_default();
+            if matches!(three, "**=" | "<<=" | ">>=") {
+                (Kind::Update, 3)
+            } else if matches!(two, "+=" | "-=" | "*=" | "/=" | "%=" | "&=" | "|=" | "^=") {
+                (Kind::Update, 2)
+            } else if two == ":=" {
+                (Kind::Walrus, 2)
+            } else if matches!(
+                two,
+                "==" | "!=" | "<=" | ">=" | "**" | "<<" | ">>" | "->" | "&&" | "||"
+            ) {
+                (Kind::Operator, 2)
+            } else {
+                let kind = match ch {
+                    '.' => Kind::Dot,
+                    '$' => Kind::Dollar,
+                    '%' => Kind::Percent,
+                    '/' => Kind::Slash,
+                    '(' | '[' | '{' => Kind::Open(ch as u8),
+                    ')' | ']' | '}' => Kind::Close(ch as u8),
+                    ',' => Kind::Comma,
+                    ';' => Kind::Semicolon,
+                    ':' => Kind::Colon,
+                    '=' if next != Some(b'=') => Kind::Assign,
+                    _ => Kind::Operator,
+                };
+                (kind, ch.len_utf8())
             }
-            _ => {}
-        }
+        };
+        pos += len;
+        out.push(Token {
+            kind,
+            start,
+            end: pos,
+        });
     }
-    None
+    out
 }
 
-// The text of a plain string or StringName literal argument, read from the
-// raw line at the masked argument's position.
-fn literal<'a>(raw: &'a str, (start, arg): (usize, &str)) -> Option<&'a str> {
-    let trimmed = arg.trim();
-    let offset = start + arg.len() - arg.trim_start().len();
-    let quoted = trimmed.strip_prefix('&').unwrap_or(trimmed);
-    let quote = quoted.chars().next().filter(|c| matches!(c, '"' | '\''))?;
-    let body = quoted.strip_prefix(quote)?.strip_suffix(quote)?;
-    let begin = offset + trimmed.len() - quoted.len() + 1;
-    let text = raw.get(begin..begin + body.len())?;
-    re!(r"^\w+$").is_match(text).then_some(text)
-}
-
-// The method a handler argument names on the caller's own object: `name`,
-// `self.name` or `Callable(self, "name")`. A lambda, a bound or computed
-// callable, another object's method or a local holding a callable gives
-// none.
-fn handler<'a>(
-    raw: &'a str,
-    masked: &'a str,
-    arg: (usize, &'a str),
-    locals: &[Local<'_>],
-) -> Option<&'a str> {
-    let text = arg.1.trim();
-    if let Some(c) = re!(r"^(self\s*\.\s*)?(\w+)$").captures(text) {
-        let name = c.get(2)?.as_str();
-        // A local holds some other value, but `self.name` is the method.
-        let local = c.get(1).is_none() && find(locals, name).is_some();
-        return (!matches!(name, "self" | "super" | "null") && !local).then_some(name);
-    }
-    let c = re!(r"^Callable\s*\(").find(text)?;
-    let offset = arg.0 + arg.1.len() - arg.1.trim_start().len();
-    let (inner, close) = arguments(masked, offset + c.end())?;
-    if close + 1 != offset + text.len() {
-        return None;
-    }
-    match inner.as_slice() {
-        [target, name] if target.1.trim() == "self" => literal(raw, *name),
-        _ => None,
-    }
-}
-
-// A line with the lines that continue its open brackets, so that a call
-// whose arguments span lines reads as one. A space joins the lines and pads
-// each masked line to its raw length, so both texts keep the same byte
-// positions.
-struct Joined {
+// A logical line: a line with the lines that continue its open brackets,
+// joined by a space. The masked text is padded to the raw length, so both
+// texts keep the same byte positions.
+struct Logical {
     raw: String,
     masked: String,
     // Where each line starts in the joined texts.
     starts: Vec<usize>,
+    tokens: Vec<Token>,
 }
 
-// Brackets count from `from` on the first line, after a signature that
-// closes there.
-fn joined(raws: &[&str], code: &[String], line: usize, from: usize) -> Joined {
-    let mut text = Joined {
+// Tokens start at `from` on the first line, after a signature that closes
+// there.
+fn logical(raws: &[&str], code: &[String], line: usize, from: usize) -> Logical {
+    let mut text = Logical {
         raw: String::new(),
         masked: String::new(),
         starts: Vec::new(),
+        tokens: Vec::new(),
     };
     let mut depth = 0i32;
     for (raw, masked) in raws[line..].iter().zip(&code[line..]).take(64) {
@@ -217,22 +204,20 @@ fn joined(raws: &[&str], code: &[String], line: usize, from: usize) -> Joined {
             text.raw.push(' ');
             text.masked.push(' ');
         }
-        text.starts.push(text.raw.len());
+        let start = text.raw.len();
+        text.starts.push(start);
         text.raw.push_str(raw);
         text.masked.push_str(masked);
         let padding = raw.len().saturating_sub(masked.len());
         text.masked.extend(std::iter::repeat_n(' ', padding));
-        let counted = if text.starts.len() == 1 {
-            masked.get(from..).unwrap_or_default()
-        } else {
-            masked
-        };
-        for ch in counted.chars() {
-            match ch {
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
+        let skip = if start == 0 { from } else { start };
+        for t in tokens(&text.masked, skip) {
+            match t.kind {
+                Kind::Open(_) => depth += 1,
+                Kind::Close(_) => depth -= 1,
                 _ => {}
             }
+            text.tokens.push(t);
         }
         if depth <= 0 {
             break;
@@ -241,105 +226,938 @@ fn joined(raws: &[&str], code: &[String], line: usize, from: usize) -> Joined {
     text
 }
 
-// Signal connections that start on the first joined line at or after
-// `from`, in a function body: `hit.connect(handler)`,
-// `self.hit.connect(handler)` and `receiver.hit.connect(handler)` on a
-// signal, and `connect("hit", handler)` or `receiver.connect("hit",
-// handler)` on an object. A signal or handler that is not written as a
-// name or a literal gives none, and so does an untyped local receiver.
-fn connections(
-    text: &Joined,
-    from: usize,
-    caller: usize,
+// A parameter, local, loop variable, constant or class member.
+struct Record {
+    // A function's variable is in effect in lines indented this far.
+    indent: usize,
+    name: String,
+    // A script preloaded into a function's variable.
+    import: Option<usize>,
+    // The declared class, or the class of a `Class.new()` initializer.
+    class: Option<String>,
+    // Whether every assignment seen so far is `Class.new()` of that class.
+    held: bool,
+}
+
+enum Holder {
+    Local(usize),
+    // A member of a class, by class and name, which may be declared later.
+    Member(usize, String),
+}
+
+#[derive(Clone, Copy)]
+enum Otherwise {
+    Drop,
+    // Bind to no class or singleton by the receiver's name.
+    Foreign,
+    Keep,
+}
+
+enum Slot {
+    Call(usize),
+    Connection(usize),
+}
+
+// A call or connection whose receiver's class is known once every
+// assignment in the variable's scope has been read.
+struct Pending {
+    slot: Slot,
+    holder: Holder,
+    binding: Option<usize>,
+    unheld: Otherwise,
+    missing: Otherwise,
+}
+
+#[derive(Default)]
+struct Vars {
+    records: Vec<Record>,
+    // The function's records in effect, innermost last.
+    visible: Vec<usize>,
+    members: HashMap<(usize, String), usize>,
+    // Assignments to members, by class and name, with the class of a
+    // `Class.new()` value.
+    assigned: Vec<(usize, String, Option<String>)>,
+    pending: Vec<Pending>,
+}
+
+impl Vars {
+    fn declare(&mut self, record: Record) {
+        self.visible.push(self.records.len());
+        self.records.push(record);
+    }
+
+    // The innermost record of a name; the first one decides.
+    fn find(&self, name: &str) -> Option<usize> {
+        self.visible
+            .iter()
+            .rev()
+            .copied()
+            .find(|&i| self.records[i].name == name)
+    }
+
+    fn assign(&mut self, class: usize, target: Target, value: Option<String>) {
+        let local = match &target {
+            Target::Name(name) => self.find(name),
+            Target::Own(_) => None,
+        };
+        match (local, target) {
+            (Some(i), _) => {
+                let r = &mut self.records[i];
+                r.held &= value.is_some() && value == r.class;
+            }
+            (None, Target::Name(name) | Target::Own(name)) => {
+                self.assigned.push((class, name, value));
+            }
+        }
+    }
+
+    // The class a holder keeps, or whether a member of its name exists.
+    fn held(&self, holder: &Holder) -> Result<String, bool> {
+        let (record, extra) = match holder {
+            Holder::Local(i) => (&self.records[*i], None),
+            Holder::Member(class, name) => {
+                let Some(&i) = self.members.get(&(*class, name.clone())) else {
+                    return Err(false);
+                };
+                (&self.records[i], Some((*class, name)))
+            }
+        };
+        let class = record.class.as_ref().filter(|_| record.held).ok_or(true)?;
+        let reassigned = extra.is_some_and(|(owner, name)| {
+            self.assigned
+                .iter()
+                .any(|a| a.0 == owner && &a.1 == name && a.2.as_ref() != Some(class))
+        });
+        if reassigned {
+            return Err(true);
+        }
+        Ok(class.clone())
+    }
+}
+
+enum Target {
+    // A bare name: the innermost variable, else a member.
+    Name(String),
+    // `self.name`, always the member.
+    Own(String),
+}
+
+// The receiver of a connection.
+enum Receiver {
+    Name(String),
+    Own(String),
+}
+
+// Keywords that end no operand, so a `%` after one starts a node path.
+const KEYWORDS: &[&str] = &[
+    "and", "or", "not", "in", "is", "as", "return", "if", "elif", "else", "while", "for", "match",
+    "when", "await", "var", "const",
+];
+
+// One logical line of a function body or class, read as tokens.
+struct Body<'t> {
+    text: &'t Logical,
+    // The number of its first line.
     line: usize,
-    out: &mut Scan,
-    locals: &[Local<'_>],
-) {
-    let (raw, masked) = (text.raw.as_str(), text.masked.as_str());
-    let first = text.starts.get(1).map_or(raw.len(), |next| next - 1);
-    for c in re!(r"(?:^|[^\w.$%@])((?:\w+\s*\.\s*){0,2})connect\s*\(").captures_iter(masked) {
-        let Some(start) = c.get(1).map(|m| m.start()) else {
-            continue;
-        };
-        if start < from || start >= first {
-            continue;
+    caller: usize,
+    class: usize,
+    // A script the line's preload scan bound to a function variable.
+    binding: Option<usize>,
+}
+
+impl Body<'_> {
+    fn token(&self, k: usize) -> Option<Token> {
+        self.text.tokens.get(k).copied()
+    }
+
+    fn is(&self, k: usize, kind: Kind) -> bool {
+        self.token(k).is_some_and(|t| t.kind == kind)
+    }
+
+    fn word(&self, k: usize) -> Option<&str> {
+        let t = self.token(k).filter(|t| t.kind == Kind::Name)?;
+        self.text.masked.get(t.start..t.end)
+    }
+
+    fn line_of(&self, pos: usize) -> usize {
+        self.line + self.text.starts.partition_point(|&s| s <= pos) - 1
+    }
+
+    // Whether token `k` touches the token before it.
+    fn touches(&self, k: usize) -> bool {
+        k > 0
+            && matches!((self.token(k - 1), self.token(k)), (Some(a), Some(b)) if a.end == b.start)
+    }
+
+    // The first token in `a..end` outside brackets that `hit` accepts.
+    fn find(&self, a: usize, end: usize, hit: impl Fn(Kind) -> bool) -> Option<usize> {
+        let mut depth = 0usize;
+        for k in a..end {
+            let kind = self.token(k)?.kind;
+            if depth == 0 && hit(kind) {
+                return Some(k);
+            }
+            match kind {
+                Kind::Open(_) => depth += 1,
+                Kind::Close(_) => depth = depth.saturating_sub(1),
+                _ => {}
+            }
         }
-        let Some((args, close)) = c.get(0).and_then(|m| arguments(masked, m.end())) else {
-            continue;
-        };
-        let chain: Vec<_> = c[1]
-            .split('.')
-            .map(str::trim)
-            .filter(|p| !p.is_empty())
-            .collect();
-        let (receiver, signal, handler_arg) = match args.first().and_then(|&a| literal(raw, a)) {
-            Some(signal) => {
-                // Object.connect(signal, callable), or the older form with
-                // a target object and a method name.
-                let receiver = match chain.as_slice() {
-                    [] | ["self"] => None,
-                    [receiver] => Some(*receiver),
-                    _ => continue,
-                };
-                // A literal third argument names a method of the target
-                // object, which must be the caller itself.
-                let target = match args.as_slice() {
-                    [_, object, name, ..] if literal(raw, *name).is_some() => {
-                        literal(raw, *name).filter(|_| object.1.trim() == "self")
+        None
+    }
+
+    // The bracket that closes the one opened at `open`.
+    fn close(&self, open: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        for k in open..self.text.tokens.len() {
+            match self.token(k)?.kind {
+                Kind::Open(_) => depth += 1,
+                Kind::Close(_) => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(k);
                     }
-                    [_, callable, ..] => handler(raw, masked, *callable, locals),
-                    _ => None,
-                };
-                (receiver, signal, target)
-            }
-            None => {
-                let (receiver, signal) = match chain.as_slice() {
-                    [signal] | ["self", signal] => (None, *signal),
-                    [receiver, signal] => (Some(*receiver), *signal),
-                    _ => continue,
-                };
-                // A local of the signal's name holds some other value, but
-                // `self.hit` is the signal.
-                if chain.len() == 1 && find(locals, signal).is_some() {
-                    continue;
                 }
-                let target = args.first().and_then(|&a| handler(raw, masked, a, locals));
-                (receiver, signal, target)
+                _ => {}
             }
-        };
-        let Some(handler) = handler_arg else {
-            continue;
-        };
-        if matches!(signal, "self" | "super")
-            || receiver.is_some_and(|r| matches!(r, "self" | "super"))
+        }
+        None
+    }
+
+    // The bracket that opens the one closed at `close`.
+    fn open(&self, close: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        for k in (0..=close).rev() {
+            match self.token(k)?.kind {
+                Kind::Close(_) => depth += 1,
+                Kind::Open(_) => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        return Some(k);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    // Arguments between the brackets at `open` and `close`, outside nested
+    // brackets.
+    fn arguments(&self, open: usize, close: usize) -> Vec<(usize, usize)> {
+        let mut args = Vec::new();
+        let mut start = open + 1;
+        while start < close {
+            let end = self
+                .find(start, close, |k| k == Kind::Comma)
+                .unwrap_or(close);
+            args.push((start, end));
+            start = end + 1;
+        }
+        args
+    }
+
+    // The first name of the receiver chain `name(.name)*` that ends at
+    // the name `k`, joined by dots without spaces.
+    fn head(&self, k: usize) -> usize {
+        let mut h = k;
+        while h >= 2
+            && self.is(h - 1, Kind::Dot)
+            && self.touches(h)
+            && self.touches(h - 1)
+            && self.word(h - 2).is_some()
         {
+            h -= 2;
+        }
+        h
+    }
+
+    fn names(&self, h: usize, k: usize) -> Vec<&str> {
+        (h..=k).step_by(2).filter_map(|j| self.word(j)).collect()
+    }
+
+    // Whether the `%` at `k` starts a node path rather than taking a
+    // remainder: no operand ends before it.
+    fn unary(&self, k: usize) -> bool {
+        k == 0
+            || match self.token(k - 1).map(|t| t.kind) {
+                Some(Kind::Name) => self.word(k - 1).is_some_and(|w| KEYWORDS.contains(&w)),
+                Some(Kind::Number | Kind::Text | Kind::Close(_)) => false,
+                _ => true,
+            }
+    }
+
+    // Whether the chain that starts at `h` continues a node path (`$e`,
+    // `%e`, `$A/e`) or reads a field of another value (`a.e`, `f().e`).
+    fn foreign(&self, h: usize) -> bool {
+        if h == 0 {
+            return false;
+        }
+        match self.token(h - 1).map(|t| t.kind) {
+            Some(Kind::Dot) => true,
+            Some(Kind::Dollar) => self.touches(h),
+            Some(Kind::Percent) => self.touches(h) && self.unary(h - 1),
+            Some(Kind::Slash) => {
+                // Walk back over `name/` steps written without spaces to
+                // the `$` or `%` that starts the path; a division has none.
+                let mut j = h;
+                loop {
+                    if !self.touches(j) {
+                        return false;
+                    }
+                    match self.token(j - 1).map(|t| t.kind) {
+                        Some(Kind::Dollar) => return true,
+                        Some(Kind::Percent) => return self.unary(j - 1),
+                        Some(Kind::Slash) if j >= 2 && self.touches(j - 1) => {
+                            if !matches!(
+                                self.token(j - 2).map(|t| t.kind),
+                                Some(Kind::Name | Kind::Number | Kind::Text)
+                            ) {
+                                return false;
+                            }
+                            j -= 2;
+                        }
+                        _ => return false,
+                    }
+                }
+            }
+            _ => false,
+        }
+    }
+
+    // A class written as `Name(.Name)*` at `k`, with the token after it. A
+    // container type such as `Array[Enemy]` names none.
+    fn class_at(&self, k: usize) -> Option<(String, usize)> {
+        self.word(k)?;
+        let mut j = k;
+        while self.is(j + 1, Kind::Dot) && self.word(j + 2).is_some() {
+            j += 2;
+        }
+        if self.is(j + 1, Kind::Open(b'[')) {
+            return None;
+        }
+        Some((self.names(k, j).join("."), j + 1))
+    }
+
+    // The class of a value that is one whole `Class.new(...)` call.
+    fn built(&self, a: usize, end: usize) -> Option<String> {
+        let open = self.find(a, end, |k| k == Kind::Open(b'('))?;
+        let new = open.checked_sub(1).filter(|&n| n >= a)?;
+        if self.close(open) != Some(end - 1) || self.word(new) != Some("new") {
+            return None;
+        }
+        let names = self.names(self.head(new), new);
+        (self.head(new) == a && names.len() >= 2).then(|| names[..names.len() - 1].join("."))
+    }
+
+    // The target of an assignment: a bare name or `self.name`.
+    fn target(&self, a: usize, end: usize) -> Option<Target> {
+        let names = self.names(a, end.checked_sub(1)?);
+        if self.head(end - 1) != a {
+            return None;
+        }
+        match names.as_slice() {
+            [name] if *name != "self" => Some(Target::Name((*name).to_owned())),
+            ["self", name] => Some(Target::Own((*name).to_owned())),
+            _ => None,
+        }
+    }
+
+    // The name a plain string or StringName literal argument holds, read
+    // from the raw text.
+    fn literal(&self, (a, end): (usize, usize)) -> Option<&str> {
+        let a = if end == a + 2
+            && self.token(a).is_some_and(|t| {
+                t.kind == Kind::Operator && self.text.masked.get(t.start..t.end) == Some("&")
+            }) {
+            a + 1
+        } else {
+            a
+        };
+        let t = self
+            .token(a)
+            .filter(|t| t.kind == Kind::Text && end == a + 1)?;
+        let body = self.text.raw.get(t.start + 1..t.end.checked_sub(1)?)?;
+        match tokens(body, 0).as_slice() {
+            [w] if w.kind == Kind::Name && w.start == 0 && w.end == body.len() => Some(body),
+            _ => None,
+        }
+    }
+
+    // The method a handler argument names on the caller's own object:
+    // `name`, `self.name` or `Callable(self, "name")`. A lambda, a bound
+    // or computed callable, another object's method or a variable holding
+    // a callable gives none.
+    fn handler(&self, (a, end): (usize, usize), vars: &Vars) -> Option<String> {
+        if self.word(a) == Some("Callable") && self.is(a + 1, Kind::Open(b'(')) {
+            if self.close(a + 1) != Some(end - 1) {
+                return None;
+            }
+            return match self.arguments(a + 1, end - 1).as_slice() {
+                [object, name] if self.only_self(*object) => self.literal(*name).map(str::to_owned),
+                _ => None,
+            };
+        }
+        match self.target(a, end)? {
+            // A variable of the name holds some other value.
+            Target::Name(name) if vars.find(&name).is_some() => None,
+            Target::Name(name) if matches!(name.as_str(), "super" | "null") => None,
+            Target::Name(name) | Target::Own(name) => Some(name),
+        }
+    }
+
+    fn only_self(&self, (a, end): (usize, usize)) -> bool {
+        end == a + 1 && self.word(a) == Some("self")
+    }
+}
+
+// Reads a suite: statements split at `;`, where a header such as `if c:`
+// or `for x in list:` takes the rest of the line as its inner suite.
+fn suite(b: &Body, mut a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
+    while a < end {
+        let header = b
+            .word(a)
+            .filter(|w| matches!(*w, "if" | "elif" | "else" | "while" | "for" | "match"));
+        if let Some(keyword) = header {
+            let colon = b.find(a + 1, end, |k| k == Kind::Colon).unwrap_or(end);
+            if keyword == "for" {
+                for_loop(b, a + 1, colon, indent + 1, vars, out);
+            } else {
+                expression(b, a + 1, colon, indent, vars, out);
+            }
+            suite(b, colon + 1, end, indent + 1, vars, out);
+            return;
+        }
+        let stop = b.find(a, end, |k| k == Kind::Semicolon).unwrap_or(end);
+        statement(b, a, stop, indent, vars, out);
+        a = stop + 1;
+    }
+}
+
+// `for name[: Class] in values`: the loop variable is in effect in the
+// loop's body.
+fn for_loop(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
+    let Some(name) = b.word(a) else {
+        return expression(b, a, end, indent, vars, out);
+    };
+    let (class, next) = match b.is(a + 1, Kind::Colon) {
+        true => b
+            .class_at(a + 2)
+            .map_or((None, a + 2), |(c, n)| (Some(c), n)),
+        false => (None, a + 1),
+    };
+    if b.word(next) != Some("in") {
+        return expression(b, a, end, indent, vars, out);
+    }
+    let name = name.to_owned();
+    expression(b, next + 1, end, indent, vars, out);
+    vars.declare(Record {
+        indent,
+        name,
+        import: None,
+        class,
+        held: true,
+    });
+}
+
+// A declaration `var|const name[: Class] [= value]`, the class it holds
+// and whether its initializer keeps that class.
+fn declaration(
+    b: &Body,
+    a: usize,
+    end: usize,
+) -> Option<(String, Option<String>, bool, Option<usize>)> {
+    let name = b.word(a + 1)?.to_owned();
+    let (annotated, mut next) = (b.is(a + 2, Kind::Colon), a + 2);
+    let mut class = None;
+    if annotated {
+        let (c, n) = b.class_at(a + 3).unzip();
+        class = c;
+        next = n.unwrap_or(a + 3);
+    }
+    let value = b
+        .token(next)
+        .filter(|t| next < end && matches!(t.kind, Kind::Assign | Kind::Walrus))
+        .map(|_| next + 1);
+    let built = value.and_then(|v| b.built(v, end));
+    let held = match (&class, value) {
+        (Some(_), Some(_)) => built == class,
+        _ => true,
+    };
+    if !annotated {
+        class = built;
+    }
+    Some((name, class, held, value))
+}
+
+fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
+    if matches!(b.word(a), Some("var" | "const")) {
+        expression(b, a + 2, end, indent, vars, out);
+        let Some((name, class, held, value)) = declaration(b, a, end) else {
+            return;
+        };
+        // The line's preload scan binds `var s = preload("x.gd")`.
+        let import = b.binding.filter(|_| {
+            value.is_some_and(|v| {
+                matches!(b.word(v), Some("preload" | "load")) && b.is(v + 1, Kind::Open(b'('))
+            })
+        });
+        vars.declare(Record {
+            indent,
+            name,
+            import,
+            class: class.filter(|_| import.is_none()),
+            held,
+        });
+        return;
+    }
+    if let Some(op) = b.find(a, end, |k| matches!(k, Kind::Assign | Kind::Update)) {
+        expression(b, a, op, indent, vars, out);
+        expression(b, op + 1, end, indent, vars, out);
+        if let Some(target) = b.target(a, op) {
+            let value = b
+                .is(op, Kind::Assign)
+                .then(|| b.built(op + 1, end))
+                .flatten();
+            vars.assign(b.class, target, value);
+        }
+        return;
+    }
+    expression(b, a, end, indent, vars, out);
+}
+
+// Calls, connections and lambdas in an expression.
+fn expression(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out: &mut Scan) {
+    let mut k = a;
+    while k < end {
+        if b.word(k).is_none() {
+            k += 1;
             continue;
         }
-        // A receiver of known class declares the signal; any other local
-        // receiver is unknown. A receiver that is no local may be an
-        // autoload singleton.
-        let class = match receiver.and_then(|r| find(locals, r)) {
-            Some(l) => match l.class {
-                Some(class) if l.import.is_none() && find(locals, class).is_none() => Some(class),
-                _ => continue,
-            },
-            None => None,
+        let named = b.word(k + 1).is_some() && b.is(k + 2, Kind::Open(b'('));
+        if b.word(k) == Some("func") && (b.is(k + 1, Kind::Open(b'(')) || named) {
+            k = lambda(b, k + 1 + usize::from(named), end, indent, vars, out);
+            continue;
+        }
+        if b.is(k + 1, Kind::Open(b'(')) {
+            call(b, k, vars, out);
+        }
+        k += 1;
+    }
+}
+
+// A lambda whose parameters open at `open`: the parameters are in effect
+// in its body, on the line and in more deeply indented lines. Returns the
+// token after its body.
+fn lambda(
+    b: &Body,
+    open: usize,
+    end: usize,
+    indent: usize,
+    vars: &mut Vars,
+    out: &mut Scan,
+) -> usize {
+    call(b, open - 1, vars, out);
+    let Some(close) = b.close(open).filter(|&c| c < end) else {
+        return end;
+    };
+    expression(b, open + 1, close, indent, vars, out);
+    parameters(b, open, close, indent + 1, vars);
+    let Some(colon) = b.find(close + 1, end, |k| k == Kind::Colon) else {
+        return close + 1;
+    };
+    // An inline body ends at the bracket or comma that ends the argument.
+    let stop = b
+        .find(colon + 1, end, |k| {
+            matches!(k, Kind::Close(_) | Kind::Comma)
+        })
+        .unwrap_or(end);
+    suite(b, colon + 1, stop, indent + 1, vars, out);
+    stop
+}
+
+// Parameters between brackets: `name[: Class][ = default]`. A default is
+// an argument like any caller's, so the declared class holds.
+fn parameters(b: &Body, open: usize, close: usize, indent: usize, vars: &mut Vars) {
+    for (a, end) in b.arguments(open, close) {
+        let Some(name) = b.word(a) else {
+            continue;
         };
-        out.connections.push(Connection {
-            caller,
-            line,
-            end: line + text.starts.partition_point(|&s| s <= close) - 1,
-            receiver: receiver.filter(|_| class.is_none()).map(str::to_owned),
-            class: class.map(str::to_owned),
-            signal: signal.to_owned(),
-            handler: handler.to_owned(),
-            text: raw
-                .get(start..close + 1)
-                .unwrap_or_default()
-                .trim()
-                .to_owned(),
+        let class = b
+            .class_at(a + 2)
+            .filter(|&(_, next)| {
+                b.is(a + 1, Kind::Colon) && (next == end || b.is(next, Kind::Assign))
+            })
+            .map(|(c, _)| c);
+        vars.declare(Record {
+            indent,
+            name: name.to_owned(),
+            import: None,
+            class,
+            held: true,
         });
     }
+}
+
+// A call at the name `k`, named by the method with at most one receiver
+// before it. A receiver chain decides the class:
+// `r.m()` reads the innermost variable `r`, else the member `r`;
+// `self.r.m()` always the member; a chain that continues a node path or
+// reads a field of another value binds to nothing by its name.
+fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
+    let Some(t) = b.token(k) else {
+        return;
+    };
+    let h = b.head(k);
+    let names = b.names(h, k);
+    let name = match names.as_slice() {
+        [.., receiver, method] => format!("{receiver}.{method}"),
+        _ => names.concat(),
+    };
+    if names.len() == 1
+        && matches!(
+            name.as_str(),
+            "if" | "for" | "while" | "switch" | "load" | "preload" | "return"
+        )
+    {
+        return;
+    }
+    let foreign = b.foreign(h);
+    let mut binding = None;
+    let mut class = None;
+    let mut pending = None;
+    match names.as_slice() {
+        // `Class.new().m()` calls the class's method.
+        [_] if k >= 2 && b.is(k - 1, Kind::Dot) && b.is(k - 2, Kind::Close(b')')) => {
+            let made = b.open(k - 2).and_then(|open| {
+                let new = open.checked_sub(1).filter(|&n| b.word(n) == Some("new"))?;
+                let names = b.names(b.head(new), new);
+                (names.len() >= 2 && !b.foreign(b.head(new)))
+                    .then(|| names[..names.len() - 1].join("."))
+            });
+            if let Some(made) = made {
+                match vars.find(&made).map(|i| vars.records[i].import) {
+                    Some(None) => {}
+                    import => {
+                        binding = import.flatten();
+                        class = Some(made);
+                    }
+                }
+            }
+        }
+        _ if foreign => {}
+        ["self", receiver, _] => {
+            pending = Some((
+                Holder::Member(b.class, (*receiver).to_owned()),
+                Otherwise::Foreign,
+                Otherwise::Foreign,
+            ))
+        }
+        [receiver, _] if !matches!(*receiver, "self" | "super") => match vars.find(receiver) {
+            Some(i) if vars.records[i].import.is_some() => binding = vars.records[i].import,
+            Some(i) => {
+                let Some(held) = vars.records[i].class.clone() else {
+                    return;
+                };
+                // A class held in a script binding names that script; any
+                // other variable of the class's name hides the class.
+                match vars.find(&held).map(|c| vars.records[c].import) {
+                    Some(None) => return,
+                    import => binding = import.flatten(),
+                }
+                pending = Some((Holder::Local(i), Otherwise::Drop, Otherwise::Drop));
+            }
+            None => {
+                pending = Some((
+                    Holder::Member(b.class, (*receiver).to_owned()),
+                    Otherwise::Keep,
+                    Otherwise::Keep,
+                ))
+            }
+        },
+        _ => {}
+    }
+    out.call(b.caller, &name, b.line_of(t.start));
+    let index = out.references.len() - 1;
+    let r = &mut out.references[index];
+    r.foreign = foreign || names.len() > 2 && !matches!(names.as_slice(), ["self", _, _]);
+    match pending {
+        Some((holder, unheld, missing)) => vars.pending.push(Pending {
+            slot: Slot::Call(index),
+            holder,
+            binding,
+            unheld,
+            missing,
+        }),
+        None => {
+            r.binding = binding;
+            r.class = class;
+        }
+    }
+    if names.last() == Some(&"connect") && !foreign {
+        connection(b, h, k, vars, out);
+    }
+}
+
+// A signal connection at the `connect` name `k`, whose chain starts at
+// `h`: `hit.connect(handler)`, `self.hit.connect(handler)` and
+// `receiver.hit.connect(handler)` on a signal, and `connect("hit",
+// handler)` or `receiver.connect("hit", handler)` on an object. A signal
+// or handler that is not written as a name or a literal gives none, and so
+// does a receiver variable whose class is not known.
+fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
+    let Some(close) = b.close(k + 1) else {
+        return;
+    };
+    let names = b.names(h, k);
+    let prefix = &names[..names.len() - 1];
+    let args = b.arguments(k + 1, close);
+    let (receiver, signal, handler) = match args.first().and_then(|&a| b.literal(a)) {
+        Some(signal) => {
+            // Object.connect(signal, callable), or the older form with a
+            // target object and a method name, which must be the caller.
+            let receiver = match prefix {
+                [] | ["self"] => None,
+                [receiver] => Some(Receiver::Name((*receiver).to_owned())),
+                _ => return,
+            };
+            let handler = match args.as_slice() {
+                [_, object, name, ..] if b.literal(*name).is_some() => b
+                    .literal(*name)
+                    .filter(|_| b.only_self(*object))
+                    .map(str::to_owned),
+                [_, callable, ..] => b.handler(*callable, vars),
+                _ => None,
+            };
+            (receiver, signal, handler)
+        }
+        None => {
+            let (receiver, signal) = match prefix {
+                ["self", signal] => (None, *signal),
+                ["self", receiver, signal] => {
+                    (Some(Receiver::Own((*receiver).to_owned())), *signal)
+                }
+                // A variable of the signal's name holds some other value.
+                [signal] if vars.find(signal).is_some() => return,
+                [signal] => (None, *signal),
+                [receiver, signal] => (Some(Receiver::Name((*receiver).to_owned())), *signal),
+                _ => return,
+            };
+            let handler = args.first().and_then(|&a| b.handler(a, vars));
+            (receiver, signal, handler)
+        }
+    };
+    let Some(handler) = handler else {
+        return;
+    };
+    if matches!(signal, "self" | "super")
+        || matches!(&receiver, Some(Receiver::Name(r)) if matches!(r.as_str(), "self" | "super"))
+    {
+        return;
+    }
+    // A receiver variable of known class declares the signal; a receiver
+    // that is no variable or member may be an autoload singleton.
+    let mut binding = None;
+    let pending = match &receiver {
+        None => None,
+        Some(Receiver::Own(name)) => Some((
+            Holder::Member(b.class, name.clone()),
+            Otherwise::Drop,
+            Otherwise::Drop,
+        )),
+        Some(Receiver::Name(name)) => match vars.find(name) {
+            Some(i) => {
+                let r = &vars.records[i];
+                let Some(held) = r.class.as_ref().filter(|_| r.import.is_none()) else {
+                    return;
+                };
+                match vars.find(held).map(|c| vars.records[c].import) {
+                    Some(None) => return,
+                    import => binding = import.flatten(),
+                }
+                Some((Holder::Local(i), Otherwise::Drop, Otherwise::Drop))
+            }
+            None => Some((
+                Holder::Member(b.class, name.clone()),
+                Otherwise::Drop,
+                Otherwise::Keep,
+            )),
+        },
+    };
+    let (Some(first), Some(last)) = (b.token(h), b.token(close)) else {
+        return;
+    };
+    out.connections.push(Connection {
+        caller: b.caller,
+        line: b.line_of(first.start),
+        end: b.line_of(last.start),
+        receiver: match receiver {
+            Some(Receiver::Name(name)) => Some(name),
+            _ => None,
+        },
+        class: None,
+        binding: None,
+        signal: signal.to_owned(),
+        handler,
+        text: b
+            .text
+            .raw
+            .get(first.start..last.end)
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+    });
+    if let Some((holder, unheld, missing)) = pending {
+        vars.pending.push(Pending {
+            slot: Slot::Connection(out.connections.len() - 1),
+            holder,
+            binding,
+            unheld,
+            missing,
+        });
+    }
+}
+
+// A class-level logical line: member declarations, which hide global
+// names such as autoloads in their class, and assignments to members in
+// property accessors.
+fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
+    let mut a = a;
+    while a < end {
+        let stop = b.find(a, end, |k| k == Kind::Semicolon).unwrap_or(end);
+        // Annotations such as `@onready` or `@export_range(1, 5)`, then
+        // `static`.
+        let mut k = a;
+        while b.token(k).is_some_and(|t| {
+            t.kind == Kind::Operator && b.text.masked.get(t.start..t.end) == Some("@")
+        }) && b.word(k + 1).is_some()
+        {
+            k += 2;
+            if b.is(k, Kind::Open(b'(')) {
+                k = b.close(k).map_or(stop, |c| c + 1);
+            }
+        }
+        if b.word(k) == Some("static") {
+            k += 1;
+        }
+        match b.word(k) {
+            Some("var" | "const" | "enum") => {
+                if let Some(name) = b.word(k + 1) {
+                    out.members
+                        .insert(format!("{}.{name}", out.defs[b.class].name));
+                }
+                if b.word(k) != Some("enum") {
+                    if let Some((name, class, held, _)) = declaration(b, k, stop) {
+                        vars.members
+                            .insert((b.class, name.clone()), vars.records.len());
+                        vars.records.push(Record {
+                            indent: 0,
+                            name,
+                            import: None,
+                            class,
+                            held,
+                        });
+                    }
+                }
+            }
+            // A property accessor's body follows its colon.
+            Some("set" | "get") => {
+                if let Some(colon) = b.find(k, stop, |t| t == Kind::Colon) {
+                    class_line(b, colon + 1, stop, vars, out);
+                }
+            }
+            _ => {
+                if let Some(op) = b.find(a, stop, |t| matches!(t, Kind::Assign | Kind::Update)) {
+                    if let Some(target) = b.target(a, op) {
+                        let value = b
+                            .is(op, Kind::Assign)
+                            .then(|| b.built(op + 1, stop))
+                            .flatten();
+                        vars.assign(b.class, target, value);
+                    }
+                }
+            }
+        }
+        a = stop + 1;
+    }
+}
+
+// Reads the logical line that starts at line index `i` from byte `from`,
+// and returns the number of its last line.
+#[allow(clippy::too_many_arguments)]
+fn read(
+    raws: &[&str],
+    code: &[String],
+    i: usize,
+    from: usize,
+    indent: Option<usize>,
+    (caller, class, binding): (usize, usize, Option<usize>),
+    vars: &mut Vars,
+    out: &mut Scan,
+) -> usize {
+    let text = logical(raws, code, i, from);
+    let b = Body {
+        text: &text,
+        line: i + 1,
+        caller,
+        class,
+        binding,
+    };
+    let end = text.tokens.len();
+    match indent {
+        Some(indent) => suite(&b, 0, end, indent, vars, out),
+        None => class_line(&b, 0, end, vars, out),
+    }
+    i + text.starts.len()
+}
+
+// Settles each call and connection whose receiver's class depends on
+// every assignment in its scope.
+fn settle(vars: &Vars, out: &mut Scan) {
+    let mut dropped_calls = HashSet::new();
+    let mut dropped_connections = HashSet::new();
+    for p in &vars.pending {
+        let outcome = vars.held(&p.holder);
+        let otherwise = match outcome {
+            Ok(_) => None,
+            Err(true) => Some(p.unheld),
+            Err(false) => Some(p.missing),
+        };
+        match (&p.slot, outcome) {
+            (&Slot::Call(i), Ok(class)) => {
+                out.references[i].class = Some(class);
+                out.references[i].binding = p.binding;
+            }
+            (&Slot::Connection(i), Ok(class)) => {
+                let c = &mut out.connections[i];
+                c.class = Some(class);
+                c.binding = p.binding;
+                c.receiver = None;
+            }
+            (&Slot::Call(i), Err(_)) => match otherwise {
+                Some(Otherwise::Drop) => {
+                    dropped_calls.insert(i);
+                }
+                Some(Otherwise::Foreign) => out.references[i].foreign = true,
+                _ => {}
+            },
+            (&Slot::Connection(i), Err(_)) => {
+                if matches!(otherwise, Some(Otherwise::Drop | Otherwise::Foreign)) {
+                    dropped_connections.insert(i);
+                }
+            }
+        }
+    }
+    let mut index = 0;
+    out.references.retain(|_| {
+        index += 1;
+        !dropped_calls.contains(&(index - 1))
+    });
+    let mut index = 0;
+    out.connections.retain(|_| {
+        index += 1;
+        !dropped_connections.contains(&(index - 1))
+    });
 }
 
 // The singletons a project file's `[autoload]` section declares, by name.
@@ -376,84 +1194,6 @@ pub(super) fn autoloads(text: &str) -> HashMap<String, String> {
     names
 }
 
-// The class a local holds: `var x: Class` or `var x = Class.new(...)` when
-// the constructor call is the whole initializer.
-fn local_class(code: &str) -> Option<(&str, bool)> {
-    if let Some(c) = re!(r"^\s*var\s+\w+\s*:\s*(\w+(?:\.\w+)*)\s*(?:=|$)").captures(code) {
-        return Some((c.get(1)?.as_str(), true));
-    }
-    let c = re!(r"^\s*var\s+\w+\s*(:?)=").captures(code)?;
-    new_class(&code[c.get(0)?.end()..]).map(|class| (class, !c[1].is_empty()))
-}
-
-// The class of a value written as one whole `Class.new(...)` call.
-fn new_class(value: &str) -> Option<&str> {
-    let c = re!(r"^\s*(\w+(?:\.\w+)*)\.new\s*\(").captures(value)?;
-    let class = c.get(1)?.as_str();
-    let mut depth = 1;
-    let rest = &value[c.get(0)?.end()..];
-    for (i, ch) in rest.char_indices() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            return rest[i + 1..].trim().is_empty().then_some(class);
-        }
-    }
-    None
-}
-
-// The assignments in `code`, by target and the class of a whole
-// `Class.new(...)` value. A bare name a local holds assigns the local;
-// `self.name`, `other.name` and any other bare name may assign a member.
-fn assignments<'a>(code: &'a str, locals: &[Local<'_>], out: &mut Vec<(&'a str, Option<&'a str>)>) {
-    for c in re!(r"(?:^|[^\w])(\w+)\s*=(?:[^=]|$)").captures_iter(code) {
-        let Some(target) = c.get(1) else {
-            continue;
-        };
-        let dotted = code[..target.start()].trim_end().ends_with('.');
-        if !dotted && find(locals, target.as_str()).is_some() {
-            continue;
-        }
-        let value = &code[target.end()..];
-        let Some(at) = value.find('=') else {
-            continue;
-        };
-        out.push((target.as_str(), new_class(&value[at + 1..])));
-    }
-}
-
-// The untyped locals a line declares: a loop variable and a `var`, except
-// one that starts a body line, which is registered with its class. In a
-// one-line function body, lambda parameters too. Each hides a member, an
-// autoload or a signal of its name on the line and in more deeply indented
-// lines.
-fn line_locals<'a>(code: &'a str, indent: usize, inline: bool, locals: &mut Vec<Local<'a>>) {
-    let leading = code.len() - code.trim_start().len();
-    if inline {
-        for m in re!(r"\bfunc\b(?:\s*\w+)?\s*\(").find_iter(code) {
-            Parameters::default().scan(&code[m.start()..], indent, locals);
-        }
-    }
-    for c in re!(r"\b(for|var)\s+(\w+)").captures_iter(code) {
-        let (Some(keyword), Some(name)) = (c.get(1), c.get(2)) else {
-            continue;
-        };
-        if !inline && keyword.as_str() == "var" && keyword.start() == leading {
-            continue;
-        }
-        locals.push(Local {
-            indent,
-            name: name.as_str(),
-            import: None,
-            class: None,
-            fixed: false,
-        });
-    }
-}
-
 // The input is masked, so only outer commas separate parameters.
 // Preserve the state across lines, including nested default expressions.
 #[derive(Default)]
@@ -462,41 +1202,64 @@ struct Parameters {
     expect_name: bool,
 }
 impl Parameters {
-    fn scan<'a>(
-        &mut self,
-        line: &'a str,
-        indent: usize,
-        locals: &mut Vec<Local<'a>>,
-    ) -> Option<&'a str> {
-        for (i, ch) in line.char_indices() {
-            match ch {
-                '(' | '[' | '{' => {
+    // Declares the parameters on a signature line and returns the body
+    // after the signature's colon once its parameters close.
+    fn scan<'a>(&mut self, line: &'a str, indent: usize, vars: &mut Vars) -> Option<&'a str> {
+        let text = Logical {
+            raw: line.to_owned(),
+            masked: line.to_owned(),
+            starts: vec![0],
+            tokens: tokens(line, 0),
+        };
+        let b = Body {
+            text: &text,
+            line: 0,
+            caller: 0,
+            class: 0,
+            binding: None,
+        };
+        for (k, t) in text.tokens.iter().enumerate() {
+            match t.kind {
+                Kind::Open(_) => {
                     self.depth += 1;
                     self.expect_name = self.depth == 1;
                 }
-                ')' | ']' | '}' => {
+                Kind::Close(_) => {
                     self.depth = self.depth.saturating_sub(1);
                     if self.depth == 0 {
                         self.expect_name = false;
-                        return line[i + 1..].split_once(':').map(|(_, body)| body);
+                        let colon = text.tokens[k + 1..]
+                            .iter()
+                            .find(|t| t.kind == Kind::Colon)?;
+                        return line.get(colon.end..);
                     }
                 }
-                ',' if self.depth == 1 => self.expect_name = true,
-                _ if self.expect_name && !ch.is_whitespace() => {
+                Kind::Comma if self.depth == 1 => self.expect_name = true,
+                _ if self.expect_name => {
                     self.expect_name = false;
-                    let param = re!(r"^(\w+)(?:\s*:\s*(\w+(?:\.\w+)*)\s*(?:[,=)]|$))?");
-                    if let Some((class, name)) = param
-                        .captures(&line[i..])
-                        .and_then(|c| Some((c.get(2), c.get(1)?)))
-                    {
-                        locals.push(Local {
-                            indent,
-                            name: name.as_str(),
-                            import: None,
-                            class: class.map(|m| m.as_str()),
-                            fixed: true,
-                        });
-                    }
+                    let Some(name) = b.word(k) else {
+                        continue;
+                    };
+                    // `name: Class` followed by a comma, a default, the
+                    // closing bracket or the end of the line.
+                    let class = b
+                        .class_at(k + 2)
+                        .filter(|&(_, next)| {
+                            b.is(k + 1, Kind::Colon)
+                                && (next == text.tokens.len()
+                                    || matches!(
+                                        text.tokens[next].kind,
+                                        Kind::Comma | Kind::Assign | Kind::Close(_)
+                                    ))
+                        })
+                        .map(|(c, _)| c);
+                    vars.declare(Record {
+                        indent,
+                        name: name.to_owned(),
+                        import: None,
+                        class,
+                        held: true,
+                    });
                 }
                 _ => {}
             }
@@ -529,13 +1292,12 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let root = out.define("class", name, &format!("class {name}"), line);
     out.defs[root].end = code.len();
     let mut classes = vec![(0, root)];
-    let mut locals = Vec::<Local>::new();
+    let mut vars = Vars::default();
     let mut params = Parameters::default();
-    let mut function: Option<(usize, usize)> = None;
-    // Members declared with a class, by qualified name, and every
-    // assignment that may give a member a value.
-    let mut typed = HashMap::<String, &str>::new();
-    let mut assigned = Vec::new();
+    // The open function: its indentation, definition and class.
+    let mut function: Option<(usize, usize, usize)> = None;
+    // The last line already read as part of a logical line.
+    let mut joined = 0;
     let raws: Vec<_> = src.lines().collect();
     for (i, (raw, masked)) in raws.iter().zip(code.iter()).enumerate() {
         let line = i + 1;
@@ -544,7 +1306,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             continue;
         }
         let indent = masked.len() - masked.trim_start().len();
-        if let Some((col, idx)) = function.filter(|_| params.depth > 0) {
+        if let Some((col, idx, owner)) = function.filter(|_| params.depth > 0) {
             // The closing delimiter may align with the declaration, even
             // inside an inner class. Resume indentation tracking on the body.
             let def = &mut out.defs[idx];
@@ -554,19 +1316,10 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             for &(_, class) in classes.iter().skip(1) {
                 out.defs[class].end = line;
             }
-            if let Some(body) = params.scan(s, col, &mut locals) {
-                let from = masked.len() - masked.trim_start().len() + s.len() - body.len();
-                line_locals(body, col + 1, true, &mut locals);
-                connections(
-                    &joined(&raws, &code, i, from),
-                    from,
-                    idx,
-                    line,
-                    out,
-                    &locals,
-                );
-                assignments(body, &locals, &mut assigned);
-                calls(body, idx, line, out, &locals);
+            if let Some(body) = params.scan(s, col, &mut vars) {
+                let from = indent + s.len() - body.len();
+                let at = (idx, owner, None);
+                joined = read(&raws, &code, i, from, Some(col + 1), at, &mut vars, out);
             }
             continue;
         }
@@ -576,12 +1329,14 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         for &(_, idx) in classes.iter().skip(1) {
             out.defs[idx].end = line
         }
-        if function.is_some_and(|(col, _)| col >= indent) {
+        if function.is_some_and(|(col, _, _)| col >= indent) {
             function = None;
-            locals.clear();
+            vars.visible.clear();
         }
-        while locals.last().is_some_and(|l| l.indent > indent) {
-            locals.pop();
+        let continued = line <= joined;
+        if !continued {
+            let records = &vars.records;
+            vars.visible.retain(|&r| records[r].indent <= indent);
         }
         let mut class = classes.last().unwrap().1;
         if let Some(c) = re!(r"^class\s+(\w+)").captures(s) {
@@ -603,42 +1358,6 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             out.extends(class, name, line);
         }
-        let declaration = re!(r"^\s*(?:const|var)\s+(\w+)").captures(masked);
-        if function.is_none() {
-            // A member hides a global name, such as an autoload, in its class.
-            if let Some((keyword, name, end)) =
-                re!(r"^(?:@\w+(?:\([^)]*\))?\s+)*(?:static\s+)?(var|const|enum)\s+(\w+)")
-                    .captures(s)
-                    .and_then(|c| Some((c.get(1)?.as_str(), c.get(2)?.as_str(), c.get(0)?.end())))
-            {
-                let member = format!("{}.{name}", out.defs[class].name);
-                // `var e: Class` or `var e := Class.new()` declares the
-                // member's class, and an initializer assigns it.
-                let rest = &s[end..];
-                let declared = re!(r"^\s*(?::\s*(\w+(?:\.\w+)*)\s*)?(:?=)?")
-                    .captures(rest)
-                    .filter(|_| keyword == "var");
-                if let Some(d) = declared {
-                    let value = &rest[d.get(0).map_or(0, |m| m.end())..];
-                    let class = match (d.get(1), d.get(2)) {
-                        (Some(class), Some(_)) => Some(class.as_str()),
-                        (Some(class), None) if value.trim().is_empty() => Some(class.as_str()),
-                        (None, Some(op)) if op.as_str() == ":=" => new_class(value),
-                        _ => None,
-                    };
-                    if d.get(2).is_some() {
-                        assigned.push((name, new_class(value)));
-                        assignments(value, &[], &mut assigned);
-                    }
-                    if let Some(class) = class {
-                        typed.insert(member.clone(), class);
-                    }
-                }
-                out.members.insert(member);
-            } else if !re!(r"^(?:static\s+)?func\b").is_match(s) {
-                assignments(s, &[], &mut assigned);
-            }
-        }
         let mut binding = None;
         for c in re!(r#"\b(?:preload|load)\s*\(\s*["']( *)["']"#).captures_iter(masked) {
             let path = &raw[c.get(1).unwrap().range()];
@@ -659,40 +1378,9 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             out.imports.push((path.into(), line));
         }
-        if function.is_some() {
-            // Any assignment can give an inferred variable another class,
-            // also after a colon or semicolon. A declaration's own name is
-            // not an assignment.
-            let rest = declaration
-                .as_ref()
-                .and_then(|d| d.get(0))
-                .map_or(s, |d| &masked[d.end()..]);
-            // A declaration's own initializer follows its type, if any.
-            let value = match &declaration {
-                Some(_) => re!(r"^\s*(?::[^=;]*)?:?=")
-                    .find(rest)
-                    .map_or(rest, |own| &rest[own.end()..]),
-                None => rest,
-            };
-            assignments(value, &locals, &mut assigned);
-            for c in re!(r"(?:^|[^\w.])(\w+)\s*=(?:[^=]|$)").captures_iter(rest) {
-                if let Some(l) = locals.iter_mut().rev().find(|l| l.name == &c[1]) {
-                    if !l.fixed {
-                        l.class = None;
-                    }
-                }
-            }
-            line_locals(s, indent + 1, false, &mut locals);
-            if let Some(decl) = declaration {
-                let class = local_class(masked).filter(|_| binding.is_none());
-                locals.push(Local {
-                    indent,
-                    name: decl.get(1).unwrap().as_str(),
-                    import: binding,
-                    class: class.map(|c| c.0),
-                    fixed: class.is_some_and(|c| c.1),
-                });
-            }
+        if function.is_none() && !continued {
+            let at = (root, class, None);
+            joined = read(&raws, &code, i, 0, None, at, &mut vars, out);
         }
         if let Some(c) = re!(r"^(?:static\s+)?(func|signal)\s+(\w+)").captures(s) {
             let qualified = format!("{}.{}", out.defs[class].name, &c[2]);
@@ -700,67 +1388,24 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 out.define("signal", &qualified, s, line);
             } else {
                 let idx = out.define("function", &qualified, s, line);
-                function = Some((indent, idx));
-                if let Some(body) = params.scan(s, indent, &mut locals) {
+                function = Some((indent, idx, class));
+                if let Some(body) = params.scan(s, indent, &mut vars) {
                     let from = indent + s.len() - body.len();
-                    line_locals(body, indent + 1, true, &mut locals);
-                    connections(
-                        &joined(&raws, &code, i, from),
-                        from,
-                        idx,
-                        line,
-                        out,
-                        &locals,
-                    );
-                    assignments(body, &locals, &mut assigned);
-                    calls(body, idx, line, out, &locals)
+                    let at = (idx, class, None);
+                    joined = read(&raws, &code, i, from, Some(indent + 1), at, &mut vars, out);
                 }
             }
-        } else if let Some((_, idx)) = function {
+        } else if let Some((_, idx, owner)) = function {
             out.defs[idx].end = line;
-            // Lambda parameters shadow outer variables on the lambda's line
-            // and in its more deeply indented body.
-            for m in re!(r"\bfunc\b(?:\s*\w+)?\s*\(").find_iter(s) {
-                Parameters::default().scan(&s[m.start()..], indent + 1, &mut locals);
+            if !continued {
+                let at = (idx, owner, binding);
+                joined = read(&raws, &code, i, 0, Some(indent), at, &mut vars, out);
             }
-            connections(&joined(&raws, &code, i, 0), 0, idx, line, out, &locals);
-            calls(s, idx, line, out, &locals);
         } else if s.starts_with("func ") || s == "func" || s == "class_name" {
             out.error = Some(format!("invalid declaration at line {line}"));
         }
     }
-    // A member declared with a class holds that class while every
-    // assignment in the script that may reach it is `Class.new()` of the
-    // same class. A receiver that is no local is such a member of the
-    // caller's class.
-    let held = |caller: usize, name: &str| {
-        let owner = out.defs.get(caller)?.name.rsplit_once('.')?.0;
-        let class = *typed.get(&format!("{owner}.{name}"))?;
-        assigned
-            .iter()
-            .filter(|a| a.0 == name)
-            .all(|a| a.1 == Some(class))
-            .then(|| class.to_owned())
-    };
-    let bound: Vec<_> = out
-        .receivers
-        .iter()
-        .filter_map(|(index, r)| Some((*index, held(out.references[*index].caller, r)?)))
-        .collect();
-    let classes: Vec<_> = out
-        .connections
-        .iter()
-        .map(|c| c.receiver.as_deref().and_then(|r| held(c.caller, r)))
-        .collect();
-    for (index, class) in bound {
-        out.references[index].class = Some(class);
-    }
-    for (c, class) in out.connections.iter_mut().zip(classes) {
-        if class.is_some() {
-            c.receiver = None;
-            c.class = class;
-        }
-    }
+    settle(&vars, out);
 }
 
 pub(super) fn dreammaker(src: &str, out: &mut Scan) {
@@ -802,7 +1447,7 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
         if let Some((col, caller)) = function {
             if col < indent {
                 out.defs[caller].end = line;
-                calls(s, caller, line, out, &[]);
+                calls(s, caller, line, out);
                 continue;
             }
             function = None;
@@ -852,7 +1497,7 @@ pub(super) fn dreammaker(src: &str, out: &mut Scan) {
             let caller = out.define(kind, &qualified, s, line);
             function = Some((indent, caller));
             if let Some((_, body)) = tail.split_once(')') {
-                calls(body, caller, line, out, &[])
+                calls(body, caller, line, out)
             }
         } else {
             let id = if path.ends_with("/proc") || path.ends_with("/verb") {

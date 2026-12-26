@@ -83,6 +83,9 @@ struct Reference {
     // The class of a typed GDScript receiver, which owns the method in
     // place of the receiver variable and is resolved only as a class.
     class: Option<String>,
+    // A GDScript receiver in a node path or read from another value,
+    // which names no class or autoload singleton.
+    foreign: bool,
 }
 
 // A GDScript signal connected to a method of the connecting object.
@@ -96,6 +99,8 @@ struct Connection {
     // The class of a typed local or member receiver, which declares the
     // signal.
     class: Option<String>,
+    // A script preloaded into a function variable that holds that class.
+    binding: Option<usize>,
     signal: String,
     handler: String,
     // The connecting call as written, for evidence.
@@ -117,9 +122,6 @@ struct Scan {
     connections: Vec<Connection>,
     // GDScript members by qualified name, which hide global names.
     members: HashSet<String>,
-    // GDScript calls whose receiver may be a member of the caller's class,
-    // by reference index and receiver name, bound once the script is read.
-    receivers: Vec<(usize, String)>,
     error: Option<String>,
 }
 
@@ -144,6 +146,7 @@ impl Scan {
             binding: None,
             package: String::new(),
             class: None,
+            foreign: false,
         });
     }
     fn extends(&mut self, caller: usize, name: &str, line: usize) {
@@ -155,6 +158,7 @@ impl Scan {
             binding: None,
             package: String::new(),
             class: None,
+            foreign: false,
         });
     }
 }
@@ -757,7 +761,11 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     })
                     .or_else(|| {
                         // A class that does not declare the method inherits it.
-                        if lang != "GDScript" || r.parent || matches!(owner, "" | "self") {
+                        if lang != "GDScript"
+                            || r.parent
+                            || r.foreign
+                            || matches!(owner, "" | "self")
+                        {
                             return None;
                         }
                         gd.class(
@@ -855,7 +863,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 .iter()
                 .find(|s| s.kind == "class" && s.qualified_name == caller_owner);
             let emitter = if let Some(class) = &c.class {
-                match scan.aliases.get(&format!("{caller_owner}.{class}")) {
+                let path = c.binding.map(|idx| &scan.imports[idx].0);
+                match path.or_else(|| scan.aliases.get(&format!("{caller_owner}.{class}"))) {
                     Some(path) => gd.class(path, &file.path, caller_owner),
                     None => gd.class(class, &file.path, caller_owner),
                 }
@@ -1386,10 +1395,10 @@ func ping():
         assert_eq!(
             gd_calls(&[("boss.gd", source), ("enemy.gd", ENEMY)]),
             [
+                // A typed local reassigned with another kind of value
+                // (`inferred`, `annotated`) holds no known class.
                 ("Boss.typed".into(), "Enemy.hurt".into()),
                 ("Boss.built".into(), "Enemy.hurt".into()),
-                ("Boss.inferred".into(), "Enemy.hurt".into()),
-                ("Boss.annotated".into(), "Enemy.hurt".into()),
                 ("Boss.ping".into(), "Enemy.ping".into()),
             ]
         );
@@ -1716,19 +1725,122 @@ func on_died():
 "#;
         let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
         let hurt = ("Boss.use".to_owned(), "Enemy.hurt".to_owned());
+        // `plain` and `elsewhere` are only ever given `Enemy.new()` in the
+        // class: `$Node.elsewhere` is a field of another value.
         assert_eq!(
             gd_calls(&sources),
             [
                 hurt.clone(),
                 hurt.clone(),
                 hurt.clone(),
-                hurt,
+                hurt.clone(),
                 ("Boss.use".into(), "Enemy.ping".into()),
+                hurt.clone(),
+                hurt,
             ]
         );
         assert_eq!(
             gd_listeners(&sources),
             [("Boss.on_died".into(), "Enemy.died".into())]
+        );
+    }
+
+    #[test]
+    fn gdscript_receiver_chains_read_tokens() {
+        let enemy =
+            "class_name Enemy\nsignal hit\nfunc hurt():\n    pass\nfunc ping():\n    pass\n";
+        let boss = r#"class_name Boss
+extends Node
+var e: Enemy
+var m: Enemy
+func explicit(e):
+    self.e.hurt()
+    e.ping()
+func operators(x, e: Enemy):
+    var a = x / e.hurt()
+    var b = x/e.hurt()
+    var c = x % e.ping()
+    $A/e.hurt()
+    $A/B/e.hurt()
+    %e.hurt()
+    return %e.ping()
+func semicolon():
+    pass; var e = make()
+    e.hurt()
+func built_after_semicolon():
+    pass; var e = Enemy.new()
+    e.ping()
+func preloaded():
+    const E = preload("res://enemy.gd")
+    E.new().hurt()
+    var e = E.new()
+    e.ping()
+    e.hit.connect(on_hit)
+func field():
+    $Node.m = make()
+    m.hurt()
+func on_hit():
+    pass
+"#;
+        let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
+        let call = |caller: &str, callee: &str| (format!("Boss.{caller}"), callee.to_owned());
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                // `self.e` is the member even where a parameter `e` exists.
+                call("explicit", "Enemy.hurt"),
+                // A division or remainder is no node path.
+                call("operators", "Enemy.hurt"),
+                call("operators", "Enemy.hurt"),
+                call("operators", "Enemy.ping"),
+                // A `var` after a semicolon stays in effect in its block.
+                call("built_after_semicolon", "Enemy.ping"),
+                // A preloaded class held in a function constant.
+                call("preloaded", "Enemy.hurt"),
+                call("preloaded", "Enemy.ping"),
+                call("field", "Enemy.hurt"),
+            ]
+        );
+        assert_eq!(
+            gd_listeners(&sources),
+            [("Boss.on_hit".into(), "Enemy.hit".into())]
+        );
+    }
+
+    #[test]
+    fn gdscript_typed_locals_and_members_follow_one_rule() {
+        let enemy = "class_name Enemy\nfunc hurt():\n    pass\n";
+        let boss = r#"class_name Boss
+var member: Enemy
+func swap():
+    member = make()
+func use():
+    var local: Enemy
+    local = make()
+    local.hurt()
+    member.hurt()
+"#;
+        assert_eq!(gd_calls(&[("boss.gd", boss), ("enemy.gd", enemy)]), []);
+    }
+
+    #[test]
+    fn gdscript_node_paths_are_no_autoloads() {
+        let project = "[autoload]\nGameState=\"*res://state.gd\"\n";
+        let main = r#"extends Node
+func run():
+    $GameState.save()
+    %GameState.save()
+    $Root/GameState.save()
+    get_node("x").GameState.save()
+    GameState.save()
+"#;
+        assert_eq!(
+            gd_calls(&[
+                ("project.godot", project),
+                ("state.gd", "extends Node\nfunc save():\n    pass\n"),
+                ("main.gd", main),
+            ]),
+            [("main.run".into(), "state.save".into())]
         );
     }
 
