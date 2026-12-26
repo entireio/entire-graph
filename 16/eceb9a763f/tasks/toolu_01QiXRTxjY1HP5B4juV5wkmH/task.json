@@ -1,0 +1,15 @@
+{
+  "tool_use_id": "toolu_01QiXRTxjY1HP5B4juV5wkmH",
+  "agent_id": "a8e0019933def2f62",
+  "subagent_type": "general-purpose",
+  "task_description": "Cold review of PR diff",
+  "token_usage": {
+    "input_tokens": 39,
+    "cache_creation_tokens": 143969,
+    "cache_read_tokens": 1763224,
+    "output_tokens": 48383,
+    "api_call_count": 20
+  },
+  "started_at": "2026-12-25T19:38:03.062679-08:00",
+  "completed_at": "2026-12-25T19:46:07.787223-08:00"
+}
