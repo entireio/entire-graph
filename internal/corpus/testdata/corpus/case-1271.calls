@@ -1,0 +1,5 @@
+Python resolves siblings and shadowing helpers in their lexical function
++ Python:n.py:function:sibling -> Python:n.py:function:inner
++ Python:n.py:function:outer -> Python:n.py:function:sibling
++ Python:n.py:function:shadow -> Python:n.py:function:helper#sig:4fd83bc1b168c988#2
++ Python:n.py:function:inner -> Python:n.py:function:helper#sig:4fd83bc1b168c988

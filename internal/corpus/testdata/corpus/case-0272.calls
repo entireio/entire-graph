@@ -1,0 +1,4 @@
+Java resolves enum calls through a package-qualified constant
++ Java:Main.java:method:Main.valid -> Java:pkg/Status.java:method:Status.log
++ Java:Main.java:method:Main.imported -> Java:pkg/Status.java:method:Status.log
++ Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:method:Status.log

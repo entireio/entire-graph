@@ -1,0 +1,4 @@
+A TypeScript static block calls the imported boot function as its own block symbol in its class
++ TypeScript:c.ts:block:C.static -> TypeScript:h.ts:function:boot
+- TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
++ TypeScript:c.ts:field:C.x -> TypeScript:h.ts:function:mk

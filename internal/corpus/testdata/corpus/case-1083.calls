@@ -1,0 +1,4 @@
+Rust scopes imported helper types to their declaring module
+- Rust:src/a.rs:function:a3 -> Rust:src/util.rs:method:Helper.helper
++ Rust:src/a.rs:function:a1 -> Rust:src/util.rs:method:Boxed.make
++ Rust:src/a.rs:function:a2 -> Rust:src/util.rs:method:Boxed.make

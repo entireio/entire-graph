@@ -1,0 +1,2 @@
+Zig standard-library calls exclude local functions with the same name
+- Zig:a.zig:function:run -> Zig:a.zig:function:print

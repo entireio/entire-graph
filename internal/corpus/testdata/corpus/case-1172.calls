@@ -1,0 +1,3 @@
+TypeScript tagged templates call their tag with or without type arguments
++ TypeScript:q.ts:function:count -> TypeScript:sql.ts:function:sql
++ TypeScript:ctl.ts:function:plain -> TypeScript:sql.ts:function:sql
