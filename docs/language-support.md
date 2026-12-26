@@ -236,15 +236,20 @@ including `local here` declared apart from its assignment. Any other mention
 of the name by any command (`let`, `read`, `printf -v`, `export`, `unset`,
 `declare -g`, a `for` or `select` loop, an arithmetic expression, a default
 such as `${here:=x}`, a nameref, or a command the engine does not know) gives
-it no edge anywhere in the file. A file that runs `eval`, or writes a variable
-whose name it computes (`declare "$name=x"`, `read "$name"`, `printf -v
-"$name"`, `let "$name=1"`, `unset "$name"`), gives no such edge at all.
+it no edge anywhere in the file. Names are read after quote removal, so
+`h\ere`, `"her""e"`, `$'here'`, an attached option such as `printf -vhere`
+and an assignment inside arithmetic text such as `let x=here=1` all count. A
+file that runs `eval`, sources a here-document or a here-string, or writes a
+variable whose name it computes (`declare "$name=x"`, `read "$name"`,
+`printf -v "$name"`, `wait -p "$name"`, `let "$name=1"`, `unset "$name"`,
+`(( $name = 1 ))`, `trap "$code" ...`, also after `builtin` or `command`)
+gives no such edge at all.
 
 A directory write must also reach the read and come first: earlier in the
 same function or at the top level, or anywhere at the top level for a read
 inside a function, which is assumed to run after the top-level assignments.
-A write in a subshell, a pipeline stage or a command substitution stays
-there; a `local` one stays in its function; one in a branch of `if`, `case`,
+A write in a subshell, a pipeline stage, a command substitution or a
+background job stays there; a `local` one stays in its function; one in a branch of `if`, `case`,
 `&&` or `||`, or in a loop, reaches only reads in that branch; a prefix such
 as `here=... cmd` sets nothing; a write in another function is not known to
 have run. A `local here` without a value hides the directory from every other

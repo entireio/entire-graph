@@ -114,27 +114,95 @@ fn narrower(a: Option<Range<usize>>, b: Option<Range<usize>>) -> Option<Range<us
     }
 }
 
-// A word with no expansion in it: plain text, a number, a single-quoted
-// string or a double-quoted one holding only text.
-fn fixed(node: Node) -> bool {
+// What a word with no expansion in it stands for once its quotes and
+// backslashes are removed: `h\ere`, `"her""e"` and `$'here'` all stand
+// for `here`. None when the word expands anything.
+fn unquoted(node: Node, src: &str) -> Option<String> {
+    let text = src.get(node.start()..node.end()).unwrap_or_default();
+    let unescape = |s: &str| {
+        let mut out = String::new();
+        let mut escaped = false;
+        for c in s.chars() {
+            match c {
+                '\\' if !escaped => escaped = true,
+                _ => {
+                    out.push(c);
+                    escaped = false;
+                }
+            }
+        }
+        out
+    };
     match node.ty() {
-        b"word" | b"number" | b"raw_string" | b"string_content" => true,
-        b"string" => node.children().iter().all(|c| c.ty() == b"string_content"),
-        _ => false,
+        b"word" | b"number" | b"string_content" => Some(unescape(text)),
+        b"raw_string" => Some(text.trim_matches('\'').into()),
+        b"ansi_c_string" => Some(unescape(text.strip_prefix('$')?.trim_matches('\''))),
+        b"string" | b"concatenation" => {
+            node.children()
+                .into_iter()
+                .try_fold(String::new(), |mut out, part| {
+                    out.push_str(&unquoted(part, src)?);
+                    Some(out)
+                })
+        }
+        _ => None,
     }
 }
 
-// The variable a command's word names, as in `here`, `here=1`, `here+=1`
-// or `here[0]=1`. The grammar leaves a command's arguments as opaque
-// words, so this reads the one word, never the surrounding source.
-fn named(word: &str) -> Option<&str> {
-    let end = word
-        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .unwrap_or(word.len());
-    let (name, rest) = word.split_at(end);
-    let name_like = name.chars().next().is_some_and(|c| !c.is_ascii_digit());
-    let target = rest.is_empty() || rest.starts_with(['=', '[']) || rest.starts_with("+=");
-    (name_like && target).then_some(name)
+// A word with no expansion in it.
+fn fixed(node: Node, src: &str) -> bool {
+    unquoted(node, src).is_some()
+}
+
+// Whether `c` may be part of a shell variable name.
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+// The variables a word names as a target, after quote removal: its leading
+// name when nothing, `=`, `+=` or `[` follows, as in `read here` or
+// `let here=1`; the same after an option letter, as in `printf -vhere`;
+// and any name an arithmetic assignment in the word writes, as in
+// `let x=here=1` or `'here = 1'`. The grammar leaves a command's arguments
+// as opaque words, so this reads the one word, never the surrounding source.
+fn named(word: &str) -> Vec<&str> {
+    let word = word.trim();
+    let leading = |w: &str| -> Option<usize> {
+        let end = w.find(|c: char| !name_char(c)).unwrap_or(w.len());
+        let (name, rest) = w.split_at(end);
+        let name_like = name.chars().next().is_some_and(|c| !c.is_ascii_digit());
+        let target = rest.is_empty() || rest.starts_with(['=', '[']) || rest.starts_with("+=");
+        (name_like && target).then_some(end)
+    };
+    let mut names = vec![];
+    names.extend(leading(word).map(|end| &word[..end]));
+    if let Some(attached) = word.strip_prefix('-').and_then(|w| w.get(1..)) {
+        names.extend(leading(attached).map(|end| &attached[..end]));
+    }
+    const ASSIGN: [&str; 12] = [
+        "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|=", "++", "--",
+    ];
+    let mut start = None;
+    for (i, c) in word.char_indices().chain([(word.len(), ' ')]) {
+        match (name_char(c), start) {
+            (true, None) => start = Some(i),
+            (false, Some(from)) => {
+                start = None;
+                let name = &word[from..i];
+                let after = word[i..].trim_start();
+                let before = word[..from].trim_end();
+                let assigns = (after.starts_with('=') && !after.starts_with("=="))
+                    || ASSIGN.iter().any(|op| after.starts_with(op))
+                    || before.ends_with("++")
+                    || before.ends_with("--");
+                if assigns && !name.starts_with(|c: char| c.is_ascii_digit()) {
+                    names.push(name);
+                }
+            }
+            _ => {}
+        }
+    }
+    names
 }
 
 // The part of `n` that its `child` runs in when that part may not run:
@@ -164,7 +232,11 @@ fn branch(n: Node, child: Node) -> Option<Range<usize>> {
             Some(n.start()..n.end())
         }
         b"list" => {
-            let all = n.all_children();
+            let all: Vec<_> = n
+                .all_children()
+                .into_iter()
+                .filter(|c| c.ty() != b"comment")
+                .collect();
             let [_, op, right] = all.as_slice() else {
                 return None;
             };
@@ -173,6 +245,33 @@ fn branch(n: Node, child: Node) -> Option<Range<usize>> {
         }
         _ => None,
     }
+}
+
+// Whether `read` stores into a computed name: a computed operand, or a
+// computed value of `-a`. The values of its other options are text.
+fn read_target_computed(args: &[Node], src: &str) -> bool {
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let Some(word) = unquoted(*arg, src).filter(|w| w.starts_with('-')) else {
+            if !fixed(*arg, src) {
+                return true;
+            }
+            continue;
+        };
+        for (i, letter) in word.char_indices().skip(1) {
+            let attached = i + 1 < word.len();
+            if letter == 'a' && !attached && rest.next().is_some_and(|a| !fixed(*a, src)) {
+                return true;
+            }
+            if "adinNptu".contains(letter) {
+                if !attached && letter != 'a' {
+                    rest.next();
+                }
+                break;
+            }
+        }
+    }
+    false
 }
 
 impl OwnDirs {
@@ -189,8 +288,8 @@ impl OwnDirs {
         // function.
         let mut declared = HashMap::<usize, bool>::new();
         type Span = Option<Range<usize>>;
-        let mut stack = vec![(root, root, Span::None, Span::None, Span::None, 0)];
-        while let Some((n, parent, function, confine, within, depth)) = stack.pop() {
+        let mut stack = vec![(root, root, Span::None, Span::None, Span::None, false, 0)];
+        while let Some((n, parent, function, confine, within, arith, depth)) = stack.pop() {
             if depth >= LIMIT {
                 continue;
             }
@@ -205,16 +304,38 @@ impl OwnDirs {
                 n.ty(),
                 b"subshell" | b"command_substitution" | b"process_substitution"
             );
+            // A statement that `&` ends runs in the background, in a child
+            // shell too.
+            let all = n.all_children();
+            let background: HashSet<usize> = all
+                .windows(2)
+                .filter(|p| p[1].ty() == b"&")
+                .map(|p| p[0].start())
+                .collect();
+            // Inside `$(( ))`, `(( ))` or a `for (( ))` header, `=` assigns.
+            let arith = match n.ty() {
+                b"arithmetic_expansion" | b"c_style_for_statement" => true,
+                b"command_substitution" | b"do_group" | b"compound_statement" => false,
+                _ => arith,
+            };
             for child in n.children().into_iter().rev() {
                 let confine = if inner {
                     Some(n.start()..n.end())
-                } else if n.ty() == b"pipeline" {
+                } else if n.ty() == b"pipeline" || background.contains(&child.start()) {
                     Some(child.start()..child.end())
                 } else {
                     confine.clone()
                 };
                 let within = narrower(within.clone(), branch(n, child));
-                stack.push((child, n, function.clone(), confine, within, depth + 1));
+                stack.push((
+                    child,
+                    n,
+                    function.clone(),
+                    confine,
+                    within,
+                    arith,
+                    depth + 1,
+                ));
             }
             let in_function = |name: &str| {
                 function
@@ -225,17 +346,14 @@ impl OwnDirs {
                 b"variable_name" if !known.contains(&n.start()) => {
                     dirs.unknown.insert(text(n).into());
                 }
-                b"word" | b"string_content" | b"raw_string" => {
-                    let word = text(n);
-                    let word = match n.ty() {
-                        b"raw_string" => word.trim_matches('\''),
-                        _ => word,
-                    };
-                    if word == "eval" {
-                        dirs.opaque = true;
-                    }
-                    if let Some(name) = named(word) {
-                        dirs.unknown.insert(name.into());
+                b"word" | b"string_content" | b"raw_string" | b"ansi_c_string" | b"string"
+                | b"concatenation" => {
+                    if let Some(word) = unquoted(n, src) {
+                        if word.trim() == "eval" {
+                            dirs.opaque = true;
+                        }
+                        dirs.unknown
+                            .extend(named(&word).into_iter().map(String::from));
                     }
                 }
                 b"simple_expansion" => known.extend(plain_variable(n).map(|v| v.start())),
@@ -263,7 +381,9 @@ impl OwnDirs {
                     let mut options = false;
                     for c in n.children() {
                         match c.ty() {
-                            b"word" if text(c).starts_with(['-', '+']) => {
+                            b"word"
+                                if unquoted(c, src).is_some_and(|w| w.starts_with(['-', '+'])) =>
+                            {
                                 options = true;
                                 // A nameref writes whatever variable it names.
                                 if local && text(c).contains('n') {
@@ -354,10 +474,11 @@ impl OwnDirs {
                     dirs.opaque |= n
                         .children()
                         .iter()
-                        .any(|c| c.ty() != b"variable_name" && !fixed(*c));
+                        .any(|c| c.ty() != b"variable_name" && !fixed(*c, src));
                 }
-                // `(( $name = 1 ))` assigns to the name a variable holds.
-                b"binary_expression" | b"postfix_expression" | b"unary_expression" => {
+                // `(( $name = 1 ))` assigns to the name a variable holds; a plain
+                // name there is a word or a variable name.
+                b"binary_expression" | b"postfix_expression" | b"unary_expression" if arith => {
                     let assigns = n.all_children().iter().any(|c| {
                         matches!(
                             c.ty(),
@@ -377,21 +498,57 @@ impl OwnDirs {
                     });
                     let target = n.field(b"left").or_else(|| n.children().into_iter().next());
                     dirs.opaque |= assigns
-                        && target
-                            .is_some_and(|t| !matches!(t.ty(), b"variable_name" | b"subscript"));
+                        && target.is_some_and(|t| {
+                            !matches!(t.ty(), b"variable_name" | b"subscript") && !fixed(t, src)
+                        });
                 }
                 // The builtins that store into a variable named by an
-                // operand, when that operand is computed.
+                // operand, or run text as commands, when that operand is
+                // computed. `builtin` and `command` run the builtin they name.
                 b"command" => {
-                    let name = n.field(b"name").map(text).unwrap_or_default();
-                    let args = arguments(n);
-                    dirs.opaque |= match name {
-                        "read" | "mapfile" | "readarray" | "getopts" => {
-                            args.iter().any(|a| !fixed(*a))
+                    let mut args = arguments(n);
+                    let mut name = n
+                        .field(b"name")
+                        .and_then(|c| unquoted(unwrap(c, b"command_name"), src));
+                    while matches!(name.as_deref(), Some("builtin" | "command")) {
+                        while args.first().is_some_and(|a| text(*a).starts_with('-')) {
+                            args.remove(0);
                         }
-                        "printf" => args.windows(2).any(|p| text(p[0]) == "-v" && !fixed(p[1])),
-                        // `let "$name=1"`.
-                        "let" => args.iter().any(|a| !fixed(*a)),
+                        name = (!args.is_empty())
+                            .then(|| unquoted(args.remove(0), src))
+                            .flatten();
+                    }
+                    let computed = |a: &Node| !fixed(*a, src);
+                    // A computed operand after `-v`, or `-v"$name"`.
+                    let option = |flag: &str| {
+                        args.windows(2)
+                            .any(|p| text(p[0]) == flag && computed(&p[1]))
+                            || args
+                                .iter()
+                                .any(|a| computed(a) && text(*a).starts_with(flag))
+                    };
+                    // `source` or `.` fed a here-document or a here-string
+                    // runs its text in this shell, like `eval`.
+                    let fed = |r: Node| {
+                        r.children()
+                            .iter()
+                            .any(|c| matches!(c.ty(), b"heredoc_redirect" | b"herestring_redirect"))
+                    };
+                    dirs.opaque |= match name.as_deref() {
+                        Some("source" | ".") => {
+                            fed(n) || (parent.ty() == b"redirected_statement" && fed(parent))
+                        }
+                        Some("read") => read_target_computed(&args, src),
+                        Some("mapfile" | "readarray" | "getopts" | "let" | "trap") => {
+                            args.iter().any(computed)
+                        }
+                        Some("declare" | "typeset" | "local" | "export" | "readonly") => {
+                            args.iter().any(|a| {
+                                computed(a) || (text(*a).starts_with('-') && text(*a).contains('n'))
+                            })
+                        }
+                        Some("printf") => option("-v"),
+                        Some("wait") => option("-p"),
                         _ => false,
                     };
                 }

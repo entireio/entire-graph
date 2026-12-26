@@ -770,6 +770,19 @@ mod tests {
                 "if here=$(dirname \"$0\"); then \"$here/b.sh\"; fi\n",
                 &[("CALLS", "scripts/b.sh")],
             ),
+            // Comparisons, prompts and arithmetic on other names.
+            (
+                "here=$(dirname \"$0\")\n[ \"$1\" = --help ] && exit 0\n[[ $x = y ]]\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nread -r -p \"Enter $x: \" ans\nwait \"$pid\"\nprintf \"%s\\n\" \"$x\"\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nfor ((i = 0; i < 2; i++)); do \"$here/b.sh\"; done\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
             // Text that only looks like the name is no mention of it.
             (
                 "here=$(dirname \"$0\")\necho \"here we go\" 'here, again'\n\"$here/b.sh\"\n",
@@ -822,6 +835,34 @@ mod tests {
             ("for f in a; do here=$(dirname \"$0\"); done\n\"$here/b.sh\"\n", &[]),
             ("[ -n \"$x\" ] && here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
             ("[ -n \"$x\" ] || here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\n", &[]),
+            // Names hidden by quoting, attached options, arithmetic text,
+            // `builtin` or `command`, a here-document, a comment or `&`.
+            ("here=$(dirname \"$0\")\nread -r h\\ere < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nunset \\here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n\\eval \"her\"\"e=/opt\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n$'eval' $'here=/opt'\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nprintf -vhere /opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nread -ahere < x\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nprintf -v\"$n\" /opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nwait -p \"$n\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet x=here=1\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nlet 'x = here = 1'\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ne='here = 1'\n: $((e))\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nbuiltin read -r \"${v}e\" <<< /opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ncommand printf -v \"${v}e\" /opt\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nbuiltin declare -n r=\"${v}e\"\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap \"$c\" RETURN\n\"$here/b.sh\"\n", &[]),
+            // The literal `/dev/stdin` stays an external import.
+            (
+                "here=$(dirname \"$0\")\n. /dev/stdin <<'EOF'\nhere=/opt\nEOF\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "external:import:/dev/stdin")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource /dev/stdin <<< \"$cmd\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "external:import:/dev/stdin")],
+            ),
+            ("[ -n \"$x\" ] && # set the directory\n  here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\") &\nwait\n\"$here/b.sh\"\n", &[]),
             // Writes that never reach the shell that reads them.
             ("here=$(dirname \"$0\") ./setup.sh\n\"$here/b.sh\"\n", &[]),
             ("echo | here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
@@ -877,7 +918,10 @@ mod tests {
                 found.sort_unstable();
                 let mut want: Vec<_> = expected
                     .iter()
-                    .map(|&(kind, path)| (kind, format!("file:{path}")))
+                    .map(|&(kind, path)| match path.strip_prefix("external:") {
+                        Some(_) => (kind, path.to_string()),
+                        None => (kind, format!("file:{path}")),
+                    })
                     .collect();
                 want.sort_unstable();
                 let want: Vec<_> = want.iter().map(|(k, p)| (*k, p.as_str())).collect();
