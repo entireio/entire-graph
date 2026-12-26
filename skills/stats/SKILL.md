@@ -23,11 +23,13 @@ entire graph stats --repo . --transcript "$session_path"
 
 The report reads existing Claude Code transcripts under
 `~/.claude/projects/<repo-path-slug>/` or `$CLAUDE_CONFIG_DIR/projects/`.
-It makes no network or model calls. Local summary caching can be disabled
+It also finds Codex rollouts for this checkout under `$CODEX_HOME/sessions/`
+(default `~/.codex/sessions/`). It makes no network or model calls. Local summary caching can be disabled
 with `--no-cache` or relocated with `--cache-dir`.
 
 Use `--sessions-dir <path>` to override discovery or `--transcript <path>`
-to narrow the report to one session and its subagent transcripts. These
+to narrow the report to one session. Claude includes subagent transcripts.
+Codex subagents count as separate sessions. These
 flags are mutually exclusive. If there are no sessions, give the scope and
 window checked. Use `--since all` to distinguish an empty time window from
 missing transcripts when appropriate.
@@ -44,6 +46,10 @@ missing transcripts when appropriate.
 3. For usage detail, use `--verbose` or JSON to break down Graph calls by
    verb and exploration calls by kind (Read, Grep, Glob, shell searches
    and reads). Label transcript-reported token usage as session totals.
+
+Report incomplete calls and ambiguous batch output separately when present.
+These commands count toward use, but their bytes stay outside the model.
+Polls and waits add no lookup. A batch consumes one window slot.
 
 The window covers the next five tool calls issued in the same transcript
 after delivery. Another lookup or search counts as a re-query if it comes

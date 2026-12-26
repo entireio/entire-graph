@@ -142,7 +142,10 @@ a loopback host, for its tests). The analysis it runs stays local.
   discard it.
 - `entire graph stats` reads Claude Code transcripts from
   `~/.claude/projects/<path-slug>/*.jsonl` or, when configured,
-  `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. Use `--sessions-dir` or
+  `$CLAUDE_CONFIG_DIR/projects/<path-slug>/*.jsonl`. It also checks local
+  rollout headers under `$CODEX_HOME/sessions/` (default `~/.codex/sessions/`)
+  to find Codex sessions for the selected checkout. Transcript commands are
+  inspected as data and never executed. Use `--sessions-dir` or
   `--transcript` to override discovery. The command leaves transcripts
   unchanged. Pass `--no-cache` to disable local summary caching.
   `entire graph statusline` reads the current session's transcript and
