@@ -9,6 +9,51 @@ pub(super) struct Registry {
     default_crate: String,
     modules: HashMap<String, usize>,
     aliases: HashMap<String, String>,
+    // Integration tests, examples and benches are crates of their own.
+    // `crate::` in tests/integ.rs names tests/integ.rs, so its modules
+    // (tests/common/mod.rs) live under a target key, never the library.
+    targets: Vec<Target>,
+    // Package directories: a nested package owns its files, even under
+    // an enclosing package's tests/, examples/ or benches/.
+    packages: Vec<String>,
+    // A Cargo target declared with a `path` outside the target directories
+    // is a crate root of its own: path -> crate key. Only the modules it
+    // declares belong to it; other files in its directory keep their crate.
+    explicit: HashMap<String, String>,
+    // For a file a declared root's walk reached: the module key and crate
+    // `crate::` names inside it, or None when several roots reach it.
+    reached: HashMap<String, Option<(String, String)>>,
+    // Directories of declared roots outside every library root. A file there
+    // that no walk reached (the walk's bounds cut it off) names no crate.
+    explicit_dirs: Vec<String>,
+    // Out-of-line `mod name;` declarations per declaring file. In Rust 2018
+    // a use path may start with such a child module instead of `self::`.
+    // Keyed by file: src/lib.rs and src/main.rs share a module key but are
+    // separate crates, and a library's child is not in the binary's scope.
+    children: HashMap<String, HashSet<String>>,
+    // Crate root files (lib.rs, main.rs) by path. Both map to the package's
+    // module key, but `crate` in each names its own root.
+    crate_roots: HashMap<String, usize>,
+    // Every file-level `mod name;`, including names that are ambiguous for
+    // the line-based use scan and so left out of `children`.
+    top_modules: HashMap<String, HashSet<String>>,
+    // Child names that a `use` inside an inline module also spells.
+    ambiguous_uses: HashMap<String, HashSet<String>>,
+    // Per crate: dependency name used in code -> package name.
+    renames: HashMap<String, HashMap<String, String>>,
+}
+
+// Cargo's auto-discovered target directories, relative to the package.
+const TARGET_DIRS: [&str; 4] = ["tests", "examples", "benches", "src/bin"];
+
+struct Target {
+    dir: String,
+    prefix: String,
+    krate: String,
+    // tests/*.rs: every top-level file is a crate root, keyed `krate/stem`,
+    // and the files below the directory are modules any root may declare.
+    // tests/name/main.rs: only main.rs is, and its siblings are its modules.
+    flat: bool,
 }
 
 fn join(base: &str, rest: &str) -> String {
@@ -18,27 +63,427 @@ fn join(base: &str, rest: &str) -> String {
     }
 }
 
-fn manifest(content: &str) -> (String, String) {
+fn crate_name(name: &str) -> String {
+    name.trim()
+        .trim_matches(['"', '\''])
+        .to_lowercase()
+        .replace('-', "_")
+}
+
+#[derive(Default)]
+struct Manifest {
+    package: String,
+    lib: String,
+    // Dependency key used in code -> package name, where they differ.
+    renames: HashMap<String, String>,
+    // The same for [workspace.dependencies], which members inherit.
+    workspace_renames: HashMap<String, String>,
+    // Keys declared `name.workspace = true` or `name = { workspace = true }`.
+    inherited: HashSet<String>,
+    // The `path` of every [[bin]], [[test]], [[example]] and [[bench]]
+    // target (each a crate root); one declared by name alone has Cargo's
+    // default path, both layouts offered, of which only an existing file
+    // is used.
+    targets: Vec<String>,
+    // Target directories `autobins = false` and its siblings take out of
+    // discovery.
+    undiscovered: Vec<&'static str>,
+}
+
+// The package name, the [lib] path, renamed dependencies (a key that
+// differs from its `package = "..."` is the name the crate's code uses),
+// target paths and undiscovered target directories.
+fn manifest(content: &str) -> Manifest {
     let mut section = "";
-    let mut package = String::new();
-    let mut lib = String::new();
-    for line in content.lines() {
+    let mut m = Manifest::default();
+    let mut target: Option<(String, String)> = None;
+    let flush = |m: &mut Manifest, section: &str, target: &mut Option<(String, String)>| {
+        let Some((name, path)) = target.take() else {
+            return;
+        };
+        if !path.is_empty() {
+            m.targets.push(path);
+            return;
+        }
+        let dir = match section {
+            "[[bin]]" => "src/bin",
+            "[[test]]" => "tests",
+            "[[example]]" => "examples",
+            _ => "benches",
+        };
+        if !name.is_empty() {
+            m.targets.push(format!("{dir}/{name}.rs"));
+            m.targets.push(format!("{dir}/{name}/main.rs"));
+        }
+    };
+    for line in content.lines().chain(std::iter::once("[]")) {
         let line = line.split('#').next().unwrap_or_default().trim();
         if line.starts_with('[') && line.ends_with(']') {
+            flush(&mut m, section, &mut target);
             section = line;
+            if matches!(
+                section,
+                "[[bin]]" | "[[test]]" | "[[example]]" | "[[bench]]"
+            ) {
+                target = Some(Default::default());
+            }
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
+        let table = section.trim_matches(['[', ']']).trim();
+        let dependencies = |name: &str| {
+            name == "dependencies"
+                || name.ends_with("-dependencies")
+                || (name.starts_with("target.") && name.ends_with(".dependencies"))
+        };
+        let workspace = |name: &str| name == "workspace.dependencies";
+        if dependencies(table) || workspace(table) {
+            let renames = if workspace(table) {
+                &mut m.workspace_renames
+            } else {
+                &mut m.renames
+            };
+            // nick = { package = "real", ... }
+            if let Some(c) = re!(r#"\bpackage\s*=\s*["']([^"']+)["']"#).captures(value) {
+                renames.insert(crate_name(key), crate_name(&c[1]));
+            }
+            // nick.workspace = true, or nick = { workspace = true }
+            let key = key.trim();
+            let inline = re!(r"\bworkspace\s*=\s*true\b").is_match(value);
+            let dotted = key.strip_suffix(".workspace").map(str::trim);
+            if let Some(name) = dotted.filter(|_| value.trim() == "true") {
+                m.inherited.insert(crate_name(name));
+            } else if inline && dependencies(table) {
+                m.inherited.insert(crate_name(key));
+            }
+            continue;
+        }
+        // [dependencies.nick] workspace = true
+        if key.trim() == "workspace" && value.trim() == "true" {
+            if let Some((parent, name)) = table.rsplit_once('.') {
+                if dependencies(parent) {
+                    m.inherited.insert(crate_name(name));
+                    continue;
+                }
+            }
+        }
+        if key.trim() == "package" {
+            // [dependencies.nick] package = "real"
+            if let Some((parent, name)) = table.rsplit_once('.') {
+                if dependencies(parent) {
+                    m.renames.insert(crate_name(name), crate_name(value));
+                    continue;
+                }
+                if workspace(parent) {
+                    m.workspace_renames
+                        .insert(crate_name(name), crate_name(value));
+                    continue;
+                }
+            }
+        }
         let value = value.trim().trim_matches(['"', '\'']);
-        if section == "[package]" && key.trim().eq_ignore_ascii_case("name") && package.is_empty() {
-            package = value.to_lowercase().replace('-', "_");
-        } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && lib.is_empty() {
-            lib = value.to_owned();
+        if section == "[package]" && key.trim().eq_ignore_ascii_case("name") && m.package.is_empty()
+        {
+            m.package = value.to_lowercase().replace('-', "_");
+        } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && m.lib.is_empty()
+        {
+            m.lib = value.to_owned();
+        } else if section == "[package]" && value.eq_ignore_ascii_case("false") {
+            let kind = match key.trim() {
+                "autobins" => "src/bin",
+                "autotests" => "tests",
+                "autoexamples" => "examples",
+                "autobenches" => "benches",
+                _ => continue,
+            };
+            m.undiscovered.push(kind);
+        } else if let Some((name, path)) = target.as_mut() {
+            match key.trim() {
+                "name" => *name = value.to_owned(),
+                "path" if value.ends_with(".rs") => *path = value.to_owned(),
+                _ => {}
+            }
         }
     }
-    (package, lib)
+    m.renames.retain(|alias, real| alias != real);
+    m.workspace_renames.retain(|alias, real| alias != real);
+    m
+}
+
+// One `mod name;` declaration, with the file its `#[path = "..."]`
+// attribute names. A declaration inside braces (an inline module or a
+// function body) is nested: its path is relative to that inner module.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct ModDecl {
+    pub name: String,
+    pub path: Option<String>,
+    pub nested: bool,
+}
+
+// The out-of-line module declarations of a Rust file, read from masked
+// source so that comments and strings never declare a module. Attributes
+// may sit on their own lines before an optional visibility.
+pub(super) fn rust_mod_decls(source: &str) -> Vec<ModDecl> {
+    if !source.contains("mod") {
+        return vec![];
+    }
+    mod_decls(source, &rust_masked(source))
+}
+
+// rust_mod_decls over `masked`, the masked `source`.
+fn mod_decls(source: &str, masked: &str) -> Vec<ModDecl> {
+    let m = masked.as_bytes();
+    let raw = source.as_bytes();
+    let n = m.len().min(raw.len());
+    // Identifiers may be non-ASCII (`mod café_mod;`).
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    let skip_space = |mut i: usize| {
+        while i < n && m[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        i
+    };
+    // The index after the bracket that closes the one at `i`.
+    let close = |i: usize, open: u8, shut: u8| {
+        let mut depth = 0usize;
+        let mut j = i;
+        while j < n {
+            if m[j] == open {
+                depth += 1;
+            } else if m[j] == shut {
+                depth -= 1;
+                if depth == 0 {
+                    return j + 1;
+                }
+            }
+            j += 1;
+        }
+        n
+    };
+    let mut out = vec![];
+    let mut depth = 0usize;
+    let mut path: Option<String> = None;
+    let mut i = 0;
+    while i < n {
+        let c = m[i];
+        if c.is_ascii_whitespace() {
+            i += 1;
+        } else if c == b'#' {
+            let open = skip_space(i + 1 + usize::from(m.get(i + 1) == Some(&b'!')));
+            if m.get(open) != Some(&b'[') {
+                path = None;
+                i += 1;
+                continue;
+            }
+            let end = close(open, b'[', b']');
+            let attribute = String::from_utf8_lossy(&raw[i..end]);
+            if let Some(c) = re!(r#"^#\s*\[\s*path\s*=\s*"([^"\\]*)"\s*\]$"#).captures(&attribute) {
+                path = Some(c[1].to_owned());
+            }
+            i = end;
+        } else if c == b'{' {
+            depth += 1;
+            path = None;
+            i += 1;
+        } else if c == b'}' {
+            depth = depth.saturating_sub(1);
+            path = None;
+            i += 1;
+        } else if word(c) && (i == 0 || !word(m[i - 1])) {
+            let start = i;
+            while i < n && word(m[i]) {
+                i += 1;
+            }
+            match &masked[start..i] {
+                "pub" => {
+                    let next = skip_space(i);
+                    if m.get(next) == Some(&b'(') {
+                        i = close(next, b'(', b')');
+                    }
+                }
+                "mod" => {
+                    let name_start = skip_space(i);
+                    let mut name_end = name_start;
+                    while name_end < n && word(m[name_end]) {
+                        name_end += 1;
+                    }
+                    let after = skip_space(name_end);
+                    if name_end > name_start && m.get(after) == Some(&b';') {
+                        out.push(ModDecl {
+                            name: masked[name_start..name_end].to_owned(),
+                            path: path.take(),
+                            nested: depth > 0,
+                        });
+                        i = after + 1;
+                    } else {
+                        i = name_end.max(i);
+                    }
+                    path = None;
+                }
+                _ => path = None,
+            }
+        } else {
+            path = None;
+            i += 1;
+        }
+    }
+    out
+}
+
+// An inline `mod name { ... }` body and its byte span, for the registry's
+// line-based `use` scan. Call-site scoping reads the syntax tree instead.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct InlineMod {
+    pub name: String,
+    pub span: std::ops::Range<usize>,
+    // Declared outside every brace of the file.
+    pub top: bool,
+}
+
+// The inline modules of a Rust file, from masked source.
+#[cfg(test)]
+pub(super) fn rust_inline_modules(source: &str) -> Vec<InlineMod> {
+    if !source.contains("mod") {
+        return vec![];
+    }
+    inline_modules(&rust_masked(source))
+}
+
+// At most this many inline modules are read from one file.
+const INLINE_MODULES: usize = 4096;
+
+// One pass over masked source with a brace stack. A module left open runs
+// to the end of the file.
+fn inline_modules(masked: &str) -> Vec<InlineMod> {
+    let mut out: Vec<InlineMod> = vec![];
+    // Each open brace, and the inline module it opens, if any.
+    let mut blocks: Vec<Option<usize>> = vec![];
+    let items = re!(r"\bmod\s+([\w\x{80}-\x{10FFFF}]+)\s*([;{])|[{}]");
+    for c in items.captures_iter(masked) {
+        let at = c.get(0).unwrap();
+        match (c.get(1), at.as_str()) {
+            (Some(name), _) => {
+                if &c[2] == "{" {
+                    if out.len() < INLINE_MODULES {
+                        out.push(InlineMod {
+                            name: name.as_str().to_owned(),
+                            span: at.end() - 1..masked.len(),
+                            top: blocks.is_empty(),
+                        });
+                        blocks.push(Some(out.len() - 1));
+                    } else {
+                        blocks.push(None);
+                    }
+                }
+            }
+            (None, "{") => blocks.push(None),
+            (None, "}") => {
+                if let Some(Some(index)) = blocks.pop() {
+                    out[index].span.end = at.end();
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+// Rust source with comments and literals blanked, offsets kept.
+fn rust_masked(source: &str) -> String {
+    String::from_utf8_lossy(&rust_tests::mask(source.as_bytes())).into_owned()
+}
+
+// The bounds of a declared root's module walk: a module nested deeper is
+// not followed, and the walk stops after reading this many declarations.
+const MODULE_DEPTH: usize = 32;
+const MODULE_DECLS: usize = 65_536;
+// All walks of one registry together read at most this many declarations.
+const WALK_DECLS: usize = 1 << 20;
+
+// What every module walk of one registry shares: each file is parsed at most
+// once, and the walks together stop after WALK_DECLS declarations.
+#[derive(Default)]
+pub(super) struct Walks {
+    parsed: HashMap<usize, std::rc::Rc<Vec<ModDecl>>>,
+    declarations: usize,
+}
+
+// What a declared root's module walk read: modules found, files entered
+// and declarations read.
+pub(super) struct ModuleWalk {
+    pub modules: Vec<(String, usize)>,
+    pub files: usize,
+    pub declarations: usize,
+}
+
+// The modules a crate root at file `root` declares, and the modules they
+// declare, as (key, file). Children of a root or mod.rs sit beside it,
+// those of name.rs in name/, and `#[path]` names a file relative to the
+// declaring file. Each file is entered at most once per root, and the walk
+// stops after MODULE_DECLS declarations, so its cost is linear in the
+// source; a file mounted under a second module path, or past a bound,
+// stays unresolved.
+fn declared_modules(
+    inv: &Inventory,
+    index: &HashMap<&str, usize>,
+    walks: &mut Walks,
+    root: usize,
+    krate: &str,
+) -> ModuleWalk {
+    let mut walk = ModuleWalk {
+        modules: vec![],
+        files: 0,
+        declarations: 0,
+    };
+    let mut visited = HashSet::from([root]);
+    let path = &inv.files[root].path;
+    let mut stack = vec![(krate.to_owned(), root, directory(path).to_owned(), 0usize)];
+    'walk: while let Some((key, file, base, depth)) = stack.pop() {
+        walk.files += 1;
+        let decls = walks
+            .parsed
+            .entry(file)
+            .or_insert_with(|| {
+                let source = String::from_utf8_lossy(&inv.files[file].content);
+                let decls = rust_mod_decls(&source).into_iter();
+                std::rc::Rc::new(decls.filter(|d| !d.nested).collect())
+            })
+            .clone();
+        for decl in decls.iter() {
+            if walk.declarations >= MODULE_DECLS || walks.declarations >= WALK_DECLS {
+                break 'walk;
+            }
+            walk.declarations += 1;
+            walks.declarations += 1;
+            let child = match &decl.path {
+                Some(rel) => {
+                    let path = clean(directory(&inv.files[file].path), rel);
+                    index.get(path.as_str()).map(|&j| (j, path))
+                }
+                None => [format!("{}.rs", decl.name), format!("{}/mod.rs", decl.name)]
+                    .iter()
+                    .map(|rel| clean(&base, rel))
+                    .find_map(|path| Some((index.get(path.as_str()).copied()?, path))),
+            };
+            let Some((j, child)) = child else {
+                continue;
+            };
+            if depth + 1 > MODULE_DEPTH || !visited.insert(j) {
+                continue;
+            }
+            let child_key = join(&key, &decl.name);
+            walk.modules.push((child_key.clone(), j));
+            let next = match child.strip_suffix("/mod.rs") {
+                Some(dir) => dir.to_owned(),
+                None if decl.path.is_some() => directory(&child).to_owned(),
+                None => child.strip_suffix(".rs").unwrap_or(&child).to_owned(),
+            };
+            stack.push((child_key, j, next, depth + 1));
+        }
+    }
+    walk
 }
 
 fn normalize(spec: &str) -> &str {
@@ -82,7 +527,12 @@ pub(in crate::edges) fn rust_bindings(content: &str, bind: &mut dyn FnMut(&str, 
             } else {
                 if !item.is_empty() {
                     let (item, alias) = item.rsplit_once(" as ").unwrap_or((item, ""));
-                    let path = join(&prefix, item.trim());
+                    let mut path = join(&prefix, item.trim());
+                    // Keep the root of `use ::name::...`: it names an extern
+                    // crate, never a child module of the same name.
+                    if expr.starts_with("::") {
+                        path.insert_str(0, "::");
+                    }
                     let path = path.strip_suffix("::self").unwrap_or(&path);
                     let local = if alias.trim().is_empty() {
                         path.rsplit("::").next().unwrap()
@@ -115,27 +565,181 @@ fn relative(current: &str, mut spec: &str) -> String {
 impl Registry {
     pub fn new(inv: &Inventory) -> Self {
         let mut this = Self::default();
-        for (path, content) in manifest_sources(inv) {
-            if path != "Cargo.toml" && !path.ends_with("/Cargo.toml") {
-                continue;
-            }
-            let (package, lib) = manifest(&String::from_utf8_lossy(content));
+        let mut packages = HashMap::new();
+        let mut declared = vec![];
+        let mut undiscovered_dirs = HashSet::new();
+        let paths: HashSet<&str> = inv.files.iter().map(|f| f.path.as_str()).collect();
+        let manifests: Vec<_> = manifest_sources(inv)
+            .filter(|(path, _)| *path == "Cargo.toml" || path.ends_with("/Cargo.toml"))
+            .map(|(path, content)| (path, manifest(&String::from_utf8_lossy(content))))
+            .collect();
+        // A member inherits a renamed key from the nearest enclosing
+        // workspace manifest that declares it.
+        let workspace_rename = |dir: &str, name: &str| {
+            manifests
+                .iter()
+                .filter(|(path, m)| {
+                    let root = directory(path);
+                    !m.workspace_renames.is_empty()
+                        && (root.is_empty()
+                            || dir == root
+                            || dir.strip_prefix(root).is_some_and(|r| r.starts_with('/')))
+                })
+                .max_by_key(|(path, _)| path.len())
+                .and_then(|(_, m)| m.workspace_renames.get(name).cloned())
+        };
+        for (path, m) in &manifests {
+            let Manifest {
+                package,
+                lib,
+                renames,
+                inherited,
+                targets: paths,
+                undiscovered,
+                ..
+            } = m;
             if package.is_empty() {
                 continue;
             }
             let dir = directory(path);
+            let mut renames = renames.clone();
+            for name in inherited {
+                if let Some(real) = workspace_rename(dir, name) {
+                    renames.entry(name.clone()).or_insert(real);
+                }
+            }
+            if !renames.is_empty() {
+                this.renames.insert(package.clone(), renames);
+            }
             let root = if lib.is_empty() {
                 clean(dir, "src")
             } else {
-                directory(&clean(dir, &lib)).to_owned()
+                directory(&clean(dir, lib)).to_owned()
             };
             if dir.is_empty() {
                 this.default_crate = package.clone();
             }
+            // The `#` keeps a target key from ever matching a crate name.
+            for kind in TARGET_DIRS {
+                // `[lib] path = "examples/lib.rs"` makes the directory the
+                // library's source root, not a target directory.
+                let prefix = format!("{}/", clean(dir, kind));
+                if format!("{root}/").starts_with(&prefix) || undiscovered.contains(&kind) {
+                    undiscovered_dirs.insert(prefix);
+                    continue;
+                }
+                this.targets.push(Target {
+                    dir: dir.to_owned(),
+                    prefix,
+                    krate: format!("{package}#{kind}"),
+                    flat: true,
+                });
+            }
+            for path in paths {
+                declared.push((package.clone(), clean(dir, path)));
+            }
+            this.packages.push(dir.to_owned());
+            packages.insert(dir.to_owned(), package.clone());
             this.crates.insert(package.clone());
-            this.roots.push((format!("{root}/"), package));
+            this.roots.push((format!("{root}/"), package.clone()));
+        }
+        // One pass finds tests/name/main.rs targets of every package.
+        for file in &inv.files {
+            let Some((parent, name)) = file
+                .path
+                .strip_suffix("/main.rs")
+                .and_then(|rest| rest.rsplit_once('/'))
+            else {
+                continue;
+            };
+            let Some((dir, kind, package)) = TARGET_DIRS.iter().find_map(|&kind| {
+                let dir = parent.strip_suffix(kind)?;
+                let dir = match dir.strip_suffix('/') {
+                    Some(dir) => dir,
+                    None if dir.is_empty() => dir,
+                    None => return None,
+                };
+                Some((dir, kind, packages.get(dir)?))
+            }) else {
+                continue;
+            };
+            if undiscovered_dirs.contains(&format!("{parent}/")) {
+                continue;
+            }
+            this.targets.push(Target {
+                dir: dir.to_owned(),
+                prefix: format!("{parent}/{name}/"),
+                krate: format!("{package}#{kind}/{name}"),
+                flat: false,
+            });
         }
         this.roots.sort_by_key(|r| std::cmp::Reverse(r.0.len()));
+        this.targets
+            .sort_by_key(|t| std::cmp::Reverse(t.prefix.len()));
+        let index: HashMap<&str, usize> = inv
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.path.as_str(), i))
+            .collect();
+        let mut walks = Walks::default();
+        for (package, path) in declared {
+            // tests/x.rs and src/bin/x.rs are already roots, and the library's
+            // own lib.rs or main.rs stays the package. A path declared again,
+            // by any manifest, keeps its first crate and is walked once.
+            let Some(&i) = index.get(path.as_str()) else {
+                continue;
+            };
+            if this.explicit.contains_key(&path) {
+                continue;
+            }
+            if this.target(&path).is_some() || this.context(&path).0 == package {
+                continue;
+            }
+            let krate = format!("{package}#{path}");
+            this.modules.entry(krate.clone()).or_insert(i);
+            for (key, file) in declared_modules(inv, &index, &mut walks, i, &krate).modules {
+                this.modules.entry(key.clone()).or_insert(file);
+                let reached = inv.files[file].path.clone();
+                match this.reached.get(&reached) {
+                    None => {
+                        this.reached.insert(reached, Some((key, krate.clone())));
+                    }
+                    Some(Some((_, other))) if *other != krate => {
+                        this.reached.insert(reached, None);
+                    }
+                    Some(_) => {}
+                }
+            }
+            if !this.in_library(&path) {
+                this.explicit_dirs.push(format!("{}/", directory(&path)));
+            }
+            this.explicit.insert(path, krate);
+        }
+        // A reached file in a library's tree that the library declares too
+        // belongs to both crates; one the library never declares is the
+        // declared root's alone.
+        if this.reached.keys().any(|path| this.in_library(path)) {
+            let mut library = HashSet::new();
+            for (i, file) in inv.files.iter().enumerate() {
+                if !file.path.ends_with(".rs") || !this.in_library(&file.path) {
+                    continue;
+                }
+                let (current, _) = this.context(&file.path);
+                if this.crates.contains(&current) {
+                    let walk = declared_modules(inv, &index, &mut walks, i, &current);
+                    library.extend(walk.modules.into_iter().map(|(_, j)| j));
+                }
+            }
+            for (path, owner) in this.reached.iter_mut() {
+                if index
+                    .get(path.as_str())
+                    .is_some_and(|i| library.contains(i))
+                {
+                    *owner = None;
+                }
+            }
+        }
         // Inventory paths are sorted. When both lib.rs and main.rs declare
         // the crate, take the first file as the module's canonical target.
         for (i, file) in inv.files.iter().enumerate() {
@@ -143,14 +747,103 @@ impl Registry {
                 continue;
             }
             let (current, package) = this.context(&file.path);
-            let package = package.to_owned();
             if !current.is_empty() {
                 this.modules.entry(current.clone()).or_insert(i);
             }
+            // A binary, test, example or bench target is its own crate.
+            if current == package || this.separate_target(&file.path) {
+                this.crate_roots.insert(file.path.clone(), i);
+            }
             let source = String::from_utf8_lossy(&file.content);
-            for c in re!(r#"#\s*\[\s*path\s*=\s*"([^"]+)"\s*\]\s*(?:pub\s+)?mod\s+([A-Za-z_][A-Za-z0-9_]*)\s*;"#).captures_iter(&source) {
-                let (target,_) = this.context(&clean(directory(&file.path),&c[1]));
-                if !target.is_empty() { this.aliases.insert(join(&current,&c[2]),target); }
+            // Mask once; both readers and the inline `use` scan share it.
+            let masked = source.contains("mod").then(|| rust_masked(&source));
+            let decls = masked
+                .as_deref()
+                .map_or_else(Vec::new, |masked| mod_decls(&source, masked));
+            // A file outside every source root and every target has no module
+            // path to extend.
+            let rooted = this.in_library(&file.path)
+                || this.target(&file.path).is_some()
+                || this.explicit.contains_key(&file.path)
+                || this.reached.contains_key(&file.path);
+            if let Some(masked) = masked.as_deref().filter(|_| rooted) {
+                // Only a file-level `mod name;` is a child of this module. A
+                // name an inline `mod outer { mod name; }` also declares is
+                // ambiguous without the use statement's lexical module, so it
+                // stays unresolved.
+                let top: HashSet<&str> = decls
+                    .iter()
+                    .filter(|d| !d.nested)
+                    .map(|d| d.name.as_str())
+                    .collect();
+                let nested: HashSet<&str> = decls
+                    .iter()
+                    .filter(|d| d.nested)
+                    .map(|d| d.name.as_str())
+                    .collect();
+                let inline = inline_modules(masked);
+                let inline_top: HashSet<&str> = inline
+                    .iter()
+                    .filter(|m| m.top)
+                    .map(|m| m.name.as_str())
+                    .collect();
+                // A `use name::...` inside an inline module names that module's
+                // scope, where the file's children are not visible. The use scan
+                // has no position, so such a name resolves nowhere in this file.
+                if !inline.is_empty() {
+                    for c in re!(
+                        r"(?m)^[ \t]*(?:pub(?:\([^)\n]*\))?[ \t]+)?use[ \t]+([A-Za-z_][A-Za-z0-9_]*)"
+                    )
+                    .captures_iter(masked)
+                    {
+                        let at = c.get(0).unwrap().start();
+                        if top.contains(&c[1]) && inline.iter().any(|m| m.span.contains(&at)) {
+                            this.ambiguous_uses
+                                .entry(file.path.clone())
+                                .or_default()
+                                .insert(c[1].to_owned());
+                        }
+                    }
+                }
+                if !top.is_empty() || !inline_top.is_empty() {
+                    this.top_modules.insert(
+                        file.path.clone(),
+                        top.union(&inline_top).map(|n| (*n).to_owned()).collect(),
+                    );
+                }
+                for name in top.difference(&nested) {
+                    this.children
+                        .entry(file.path.clone())
+                        .or_default()
+                        .insert((*name).to_owned());
+                }
+            }
+            let flat_root = this
+                .target(&file.path)
+                .filter(|(stem, target)| target.flat && !stem.contains('/'))
+                .map(|(_, target)| (target.prefix.clone(), target.krate.clone()));
+            if let Some((prefix, krate)) = flat_root {
+                // Only the modules a root declares are its own: tests/integ.rs
+                // reaches tests/common/mod.rs by `mod common;`, and a sibling
+                // root such as tests/common.rs by the same declaration.
+                for decl in decls.iter().filter(|d| !d.nested && d.path.is_none()) {
+                    let name = decl.name.as_str();
+                    let module = if paths.contains(format!("{prefix}{name}.rs").as_str()) {
+                        format!("{krate}/{name}")
+                    } else {
+                        join(&krate, name)
+                    };
+                    this.aliases.insert(join(&current, name), module);
+                }
+            }
+            for decl in decls.iter().filter(|d| !d.nested) {
+                let Some(path) = &decl.path else {
+                    continue;
+                };
+                let (target, _) = this.context(&clean(directory(&file.path), path));
+                if !target.is_empty() {
+                    this.aliases.insert(join(&current, &decl.name), target);
+                }
             }
             for c in re!(r"(?m)^\s*pub\s+use\s+([^;]+);").captures_iter(&source) {
                 let spec = c[1].trim();
@@ -176,17 +869,84 @@ impl Registry {
         this
     }
 
-    fn context(&self, path: &str) -> (String, &str) {
+    // The target crate a file belongs to, with its path stem in that target.
+    fn target<'a>(&self, path: &'a str) -> Option<(&'a str, &Target)> {
+        let (stem, target) = self.targets.iter().find_map(|t| {
+            let stem = path.strip_prefix(&t.prefix)?.strip_suffix(".rs")?;
+            Some((stem, t))
+        })?;
+        let inside = |dir: &str| {
+            dir.is_empty() || path.strip_prefix(dir).is_some_and(|r| r.starts_with('/'))
+        };
+        let nested = self
+            .packages
+            .iter()
+            .any(|dir| dir.len() > target.dir.len() && inside(dir));
+        (!nested).then_some((stem, target))
+    }
+
+    // Whether a library source root (or the package-less src/) holds `path`.
+    fn in_library(&self, path: &str) -> bool {
+        path.starts_with("src/")
+            || self
+                .roots
+                .iter()
+                .any(|(prefix, _)| path.starts_with(prefix.as_str()))
+    }
+
+    // The module and crate `crate::`, `self::` and `super::` name in `path`,
+    // or None when no single crate can be named: a module several roots
+    // load, or a file beside a declared root that no walk reached.
+    fn scope(&self, path: &str) -> Option<(String, String)> {
+        if let Some(owner) = self.reached.get(path) {
+            return owner.clone();
+        }
+        if !self.explicit.contains_key(path)
+            && self.target(path).is_none()
+            && !self.in_library(path)
+            && self
+                .explicit_dirs
+                .iter()
+                .any(|dir| path.starts_with(dir.as_str()))
+        {
+            return None;
+        }
+        Some(self.context(path))
+    }
+
+    fn context(&self, path: &str) -> (String, String) {
+        if let Some(krate) = self.explicit.get(path) {
+            return (krate.clone(), krate.clone());
+        }
+        if let Some((stem, target)) = self.target(path) {
+            if target.flat && !stem.contains('/') {
+                let krate = format!("{}/{stem}", target.krate);
+                return (krate.clone(), krate);
+            }
+            let module = if stem == "main" && !target.flat {
+                String::new()
+            } else {
+                stem.strip_suffix("/mod").unwrap_or(stem).replace('/', "::")
+            };
+            // Several flat roots may load tests/common/mod.rs, so `crate`
+            // in it names no single crate: keep it unresolved.
+            let krate = if target.flat {
+                format!("{}/", target.krate)
+            } else {
+                target.krate.clone()
+            };
+            return (join(&target.krate, &module), krate);
+        }
         let Some((rel, package)) = self
             .roots
             .iter()
             .find_map(|(prefix, package)| path.strip_prefix(prefix).map(|p| (p, package.as_str())))
             .or_else(|| path.strip_prefix("src/").map(|p| (p, "")))
         else {
-            return (String::new(), &self.default_crate);
+            return (String::new(), self.default_crate.clone());
         };
         let Some(stem) = rel.strip_suffix(".rs") else {
-            return (String::new(), package);
+            return (String::new(), package.to_owned());
         };
         let module = match stem {
             "lib" | "main" => String::new(),
@@ -195,23 +955,109 @@ impl Registry {
         (
             join(package, &module),
             if package.is_empty() {
-                &self.default_crate
+                self.default_crate.clone()
             } else {
-                package
+                package.to_owned()
             },
         )
     }
 
+    // A file outside every library source root (tests/, examples/, benches/)
+    // or a binary root under src/bin/ is the root of its own crate.
+    fn separate_target(&self, path: &str) -> bool {
+        let rooted = path.starts_with("src/")
+            || self
+                .roots
+                .iter()
+                .any(|(root, _)| path.starts_with(root.as_str()));
+        !rooted || re!(r"(?:^|/)src/bin/(?:[^/]+\.rs|[^/]+/main\.rs)$").is_match(path)
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
+        self.lookup(path, spec, false)
+    }
+
+    // The file of the module a path names, without dropping trailing
+    // segments: a missing module never falls back to an ancestor.
+    pub fn module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.lookup(path, spec, true)
+    }
+
+    fn lookup(&self, path: &str, spec: &str, exact: bool) -> Option<usize> {
         if self.modules.is_empty() {
             return None;
         }
+        // `::name` is an extern crate in Rust 2018, never a child module.
+        let absolute = spec.trim_start().starts_with("::");
         let spec = normalize(spec);
-        let (current, package) = self.context(path);
-        let mut key = match spec.split_once("::").unwrap_or((spec, "")) {
-            ("crate", rest) => join(package, rest),
-            ("self" | "super", _) if spec.contains("::") => relative(&current, spec),
-            (head, _) if self.crates.contains(head) => spec.to_owned(),
+        // The module and crate `crate::`, `self::` and `super::` name here;
+        // None in a module several roots load, which names no single crate.
+        let scope = self.scope(path);
+        let (current, package) = scope.clone().unwrap_or_default();
+        let (head, rest) = spec.split_once("::").unwrap_or((spec, ""));
+        // Dependencies belong to the Cargo package, whichever target it is.
+        let (_, cargo) = self.context(path);
+        let cargo = cargo.split('#').next().unwrap_or_default();
+        // A declared child module is local, ahead of any crate name. A
+        // dependency key that renames a package means only that package.
+        let renamed = self.renames.get(cargo).and_then(|r| r.get(head));
+        let mapped = self.target(path).is_some()
+            || self.explicit.contains_key(path)
+            || self.reached.contains_key(path);
+        let mut key = match head {
+            // In a separate target this mapping does not cover, `crate` is
+            // that file; its submodules are not mapped, so an exact lookup
+            // below it has no answer.
+            "crate" if exact && !mapped && self.separate_target(path) => {
+                return if rest.is_empty() {
+                    self.crate_roots.get(path).copied()
+                } else {
+                    None
+                };
+            }
+            "crate" | "self" | "super" if scope.is_none() => return None,
+            "crate" => join(&package, rest),
+            "self" if rest.is_empty() => current.clone(),
+            "super" if rest.is_empty() => current.rsplit_once("::").map_or("", |p| p.0).to_owned(),
+            "self" | "super" if spec.contains("::") => relative(&current, spec),
+            _ if !exact
+                && !absolute
+                && self
+                    .ambiguous_uses
+                    .get(path)
+                    .is_some_and(|names| names.contains(head)) =>
+            {
+                return None
+            }
+            _ if !absolute
+                && self
+                    .children
+                    .get(path)
+                    .is_some_and(|children| children.contains(head)) =>
+            {
+                if scope.is_none() {
+                    return None;
+                }
+                join(&current, spec)
+            }
+            // A file-level module of this name that is also declared inside a
+            // block is ambiguous here, but it still is not a crate.
+            _ if !absolute
+                && self
+                    .top_modules
+                    .get(path)
+                    .is_some_and(|names| names.contains(head)) =>
+            {
+                return None
+            }
+            _ if renamed.is_some() => {
+                let real = renamed?;
+                if !self.crates.contains(real) {
+                    return None;
+                }
+                join(real, rest)
+            }
+            _ if self.crates.contains(head) => spec.to_owned(),
             _ => return None,
         };
         let mut seen = HashSet::new();
@@ -219,6 +1065,13 @@ impl Registry {
         // prefix, finally remove an item name and try its enclosing module.
         for _ in 0..256 {
             if let Some(&i) = self.modules.get(&key) {
+                // Only `crate`, `self` or `super` name the importing root; the
+                // package name from main.rs is the library crate.
+                if key == package && matches!(head, "crate" | "self" | "super") {
+                    if let Some(&own) = self.crate_roots.get(path) {
+                        return Some(own);
+                    }
+                }
                 return Some(i);
             }
             if key.is_empty() || !seen.insert(key.clone()) {
@@ -235,6 +1088,8 @@ impl Registry {
             }
             if let Some(next) = expanded.filter(|next| *next != key) {
                 key = next;
+            } else if exact {
+                return None;
             } else {
                 let (parent, _) = key.rsplit_once("::")?;
                 key.truncate(parent.len());
@@ -386,5 +1241,199 @@ mod macro_tests {
         assert!(!masked.contains("generated"));
         assert!(!masked.contains("c()"));
         assert!(mask_codegen("parse_quote! { unclosed()").is_none());
+    }
+}
+
+#[cfg(test)]
+mod mod_decl_tests {
+    use super::*;
+
+    fn decl(name: &str, path: Option<&str>, nested: bool) -> ModDecl {
+        ModDecl {
+            name: name.into(),
+            path: path.map(str::to_owned),
+            nested,
+        }
+    }
+
+    #[test]
+    fn declarations_skip_comments_and_strings_and_read_attributes_on_their_own_lines() {
+        let source = "// #[path = \"old.rs\"] mod util;\nmod util;\n/* mod gone; */\nconst S: &str = \"mod fake;\";\n#[path = \"generated/db.rs\"]\n#[cfg(feature = \"db\")]\npub(crate) mod storage;\n#[cfg(test)]\nmod tests;\npub(in crate::a) mod scoped;\nmod outer {\n    mod inner;\n}\nfn f() { mod local; }\nmod inline { }\n";
+        assert_eq!(
+            rust_mod_decls(source),
+            [
+                decl("util", None, false),
+                decl("storage", Some("generated/db.rs"), false),
+                decl("tests", None, false),
+                decl("scoped", None, false),
+                decl("inner", None, true),
+                decl("local", None, true),
+            ]
+        );
+    }
+
+    #[test]
+    fn rust_literals_and_comments_never_open_a_block() {
+        let source = "const A: &str = r#\"{ \"quoted\" {\n{\"#;\nconst B: &str = \"multi {\nline\";\nconst C: char = '{';\nconst D: char = '\\'';\nfn nl() -> char {'\\n'}\nfn bs() -> char {'\\\\'}\nfn u() -> char {'\\u{7B}'}\nfn w(c: char) -> bool { if c == '\\n'{ true } else { false } }\nfn f<'a>(x: &'a str) -> &'a str { x }\n/* outer /* inner { */ still { */\nconst E: &[u8] = br\"{\";\n#[path = \"actual.rs\"]\nmod util;\n";
+        assert_eq!(
+            rust_mod_decls(source),
+            [decl("util", Some("actual.rs"), false)]
+        );
+    }
+
+    #[test]
+    fn an_unclosed_inline_module_ending_in_a_multibyte_character() {
+        let inline = rust_inline_modules("mod a {\n fn é");
+        assert_eq!(inline.len(), 1);
+        assert_eq!(inline[0].span, 6.."mod a {\n fn é".len());
+    }
+
+    #[test]
+    fn inline_modules_are_read_in_linear_time() {
+        let inline =
+            rust_inline_modules("mod a {\n    mod b {\n    }\n    fn f() { mod local; }\n}\n");
+        let tops: Vec<_> = inline.iter().map(|m| (m.name.as_str(), m.top)).collect();
+        assert_eq!(tops, [("a", true), ("b", false)]);
+        // Unclosed, deeply nested modules stay bounded.
+        let deep = "mod a{".repeat(20_000);
+        assert_eq!(rust_inline_modules(&deep).len(), INLINE_MODULES);
+    }
+
+    #[test]
+    fn a_path_attribute_applies_only_to_the_next_item() {
+        let source = "#[path = \"a.rs\"]\nuse x::y;\nmod plain;\n#[path = \"cli.rs\"]\nmod a;\n";
+        assert_eq!(
+            rust_mod_decls(source),
+            [decl("plain", None, false), decl("a", Some("cli.rs"), false)]
+        );
+    }
+
+    fn inventory(files: &[(&str, &str)]) -> (Inventory, HashMap<String, usize>) {
+        let inv = Inventory {
+            files: files
+                .iter()
+                .map(|(path, content)| File {
+                    path: (*path).into(),
+                    content: content.as_bytes().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let index = inv
+            .files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.path.clone(), i))
+            .collect();
+        (inv, index)
+    }
+
+    fn walk(files: &[(&str, &str)]) -> ModuleWalk {
+        let (inv, index) = inventory(files);
+        let index: HashMap<&str, usize> = index.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        declared_modules(&inv, &index, &mut Walks::default(), 0, "demo#root")
+    }
+
+    #[test]
+    fn walks_share_parses_and_skip_repeated_paths() {
+        // One path declared by a thousand targets is walked once, and roots
+        // mounting one file share its parse.
+        let mut manifest = String::from("[package]\nname = \"demo\"\n");
+        for k in 0..1_000 {
+            manifest += &format!("[[bin]]\nname = \"b{k}\"\npath = \"tools/cli.rs\"\n");
+        }
+        let mount = "#[path = \"big.rs\"]\nmod big;\n";
+        let mut files = vec![
+            ("Cargo.toml".to_owned(), manifest),
+            ("tools/cli.rs".to_owned(), mount.to_owned()),
+            (
+                "tools/big.rs".to_owned(),
+                (0..100).map(|k| format!("mod x{k};\n")).collect(),
+            ),
+        ];
+        for k in 0..50 {
+            files[0].1 += &format!("[[bin]]\nname = \"r{k}\"\npath = \"tools/r{k}.rs\"\n");
+            files.push((format!("tools/r{k}.rs"), mount.to_owned()));
+        }
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        let (inv, index) = inventory(&files);
+        let registry = Registry::new(&inv);
+        // cli.rs and the fifty roots, each walked once.
+        assert_eq!(registry.explicit.len(), 51);
+        assert_eq!(registry.explicit_dirs.len(), 51);
+        // Two roots mounting big.rs parse it once between them.
+        let index: HashMap<&str, usize> = index.iter().map(|(k, &v)| (k.as_str(), v)).collect();
+        let mut walks = Walks::default();
+        for root in ["tools/cli.rs", "tools/r0.rs"] {
+            declared_modules(&inv, &index, &mut walks, index[root], "demo#root");
+        }
+        assert_eq!((walks.parsed.len(), walks.declarations), (3, 2 * 101));
+    }
+
+    fn counts(w: &ModuleWalk) -> (usize, usize, usize) {
+        (w.modules.len(), w.files, w.declarations)
+    }
+
+    #[test]
+    fn each_file_is_entered_once_per_root() {
+        // A root that includes itself: its own file is already entered.
+        let w = walk(&[("tools/cli.rs", "#[path = \"cli.rs\"]\nmod a;\n")]);
+        assert_eq!(counts(&w), (0, 1, 1));
+        // Two files that include each other.
+        let w = walk(&[
+            ("tools/cli.rs", "#[path = \"b.rs\"]\nmod b;\n"),
+            ("tools/b.rs", "#[path = \"cli.rs\"]\nmod a;\n"),
+        ]);
+        assert_eq!(counts(&w), (1, 2, 2));
+        // A file mounted under a second module path stays unresolved there.
+        let w = walk(&[
+            ("tools/cli.rs", "mod a;\n#[path = \"a.rs\"]\nmod b;\n"),
+            ("tools/a.rs", "#[path = \"a.rs\"]\nmod again;\n"),
+        ]);
+        assert_eq!(counts(&w), (1, 2, 3));
+    }
+
+    #[test]
+    fn mutual_path_declarations_cost_linear_work() {
+        // Two files of N `#[path]` declarations naming each other: each file
+        // is entered once and each declaration read once.
+        for n in [1_500, 10_000] {
+            let decls = |target: &str| {
+                (0..n)
+                    .map(|k| format!("#[path = \"{target}\"]\nmod m{k};\n"))
+                    .collect::<String>()
+            };
+            let (a, b) = (decls("b.rs"), decls("a.rs"));
+            let w = walk(&[("tools/a.rs", a.as_str()), ("tools/b.rs", b.as_str())]);
+            assert_eq!(counts(&w), (1, 2, 2 * n), "{n}");
+        }
+        // Past the declaration bound the walk stops.
+        let many: String = (0..MODULE_DECLS + 10)
+            .map(|k| format!("mod m{k};\n"))
+            .collect();
+        let w = walk(&[("tools/a.rs", many.as_str())]);
+        assert_eq!((w.files, w.declarations), (1, MODULE_DECLS));
+    }
+
+    #[test]
+    fn the_walk_is_bounded_in_depth() {
+        let files: Vec<(String, String)> = (0..100)
+            .map(|i| {
+                (
+                    format!("deep/m{i}.rs"),
+                    format!("#[path = \"m{}.rs\"]\nmod next;\n", i + 1),
+                )
+            })
+            .collect();
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, c)| (p.as_str(), c.as_str()))
+            .collect();
+        // The root and MODULE_DEPTH levels below it.
+        assert_eq!(walk(&files).files, MODULE_DEPTH + 1);
     }
 }

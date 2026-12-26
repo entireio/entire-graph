@@ -1,0 +1,95 @@
+stats files=2 parsed=2 symbols=25 relations=61 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/lib.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/lib.rs:struct:Engine 1-1 "pub struct Engine"
+symbol Rust:src/lib.rs:field:Engine.n 1-1 "n i32" qualified "Engine.n" in Rust:src/lib.rs:struct:Engine
+symbol Rust:src/lib.rs:struct:Wheel 2-2 "pub struct Wheel"
+symbol Rust:src/lib.rs:field:Wheel.n 2-2 "n i32" qualified "Wheel.n" in Rust:src/lib.rs:struct:Wheel
+symbol Rust:src/lib.rs:method:Engine.new 4-4 "pub fn new() -> Self" qualified "Engine.new" in Rust:src/lib.rs:struct:Engine
+symbol Rust:src/lib.rs:method:Engine.start 5-5 "pub fn start(&self) -> i32" qualified "Engine.start" in Rust:src/lib.rs:struct:Engine
+symbol Rust:src/lib.rs:method:Wheel.new 8-8 "pub fn new() -> Self" qualified "Wheel.new" in Rust:src/lib.rs:struct:Wheel
+symbol Rust:src/lib.rs:method:Wheel.start 9-9 "pub fn start(&self) -> i32" qualified "Wheel.start" in Rust:src/lib.rs:struct:Wheel
+symbol Rust:src/lib.rs:struct:Car 11-11 "pub struct Car"
+symbol Rust:src/lib.rs:field:Car.engine 11-11 "engine Engine" qualified "Car.engine" in Rust:src/lib.rs:struct:Car
+symbol Rust:src/lib.rs:field:Car.wheel 11-11 "wheel Box<Wheel>" qualified "Car.wheel" in Rust:src/lib.rs:struct:Car
+symbol Rust:src/lib.rs:method:Car.drive 13-13 "pub fn drive(&self) -> i32" qualified "Car.drive" in Rust:src/lib.rs:struct:Car
+symbol Rust:src/lib.rs:method:Car.roll 14-14 "pub fn roll(&self) -> i32" qualified "Car.roll" in Rust:src/lib.rs:struct:Car
+symbol Rust:src/lib.rs:function:by_param 16-16 "pub fn by_param(e: &Engine) -> i32"
+symbol Rust:src/lib.rs:function:by_let_typed 17-17 "pub fn by_let_typed() -> i32"
+symbol Rust:src/lib.rs:function:by_let_ctor 18-18 "pub fn by_let_ctor() -> i32"
+symbol Rust:src/lib.rs:function:make_wheel 19-19 "pub fn make_wheel() -> Wheel"
+symbol Rust:src/lib.rs:function:by_fn_ret 20-20 "pub fn by_fn_ret() -> i32"
+symbol Rust:src/lib.rs:function:try_engine 21-21 "pub fn try_engine() -> Option<Engine>"
+symbol Rust:src/lib.rs:function:by_unwrap 22-22 "pub fn by_unwrap() -> i32"
+symbol Rust:src/lib.rs:function:by_closure 23-23 "pub fn by_closure() -> i32"
+CALLS Rust:src/lib.rs:function:by_closure -> Rust:src/lib.rs:function:make_wheel exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:by_fn_ret -> Rust:src/lib.rs:function:make_wheel exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:by_fn_ret -> Rust:src/lib.rs:method:Wheel.start type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:by_let_ctor -> Rust:src/lib.rs:method:Engine.start type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:by_let_typed -> Rust:src/lib.rs:method:Wheel.start type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:function:by_param -> Rust:src/lib.rs:method:Engine.start type_inferred 0.83 file/symbol
+CALLS Rust:src/lib.rs:function:by_unwrap -> Rust:src/lib.rs:function:try_engine exact 0.92 file/symbol
+CALLS Rust:src/lib.rs:function:by_unwrap -> Rust:src/lib.rs:method:Engine.start type_inferred 0.77 file/symbol
+CALLS Rust:src/lib.rs:method:Car.drive -> Rust:src/lib.rs:method:Engine.start type_inferred 0.81 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:field:Car.engine exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:field:Car.wheel exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:method:Car.drive exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:method:Car.roll exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Engine -> Rust:src/lib.rs:field:Engine.n exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Engine -> Rust:src/lib.rs:method:Engine.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Engine -> Rust:src/lib.rs:method:Engine.start exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Wheel -> Rust:src/lib.rs:field:Wheel.n exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Wheel -> Rust:src/lib.rs:method:Wheel.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Wheel -> Rust:src/lib.rs:method:Wheel.start exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Car.engine exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Car.wheel exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Engine.n exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Wheel.n exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_closure exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_fn_ret exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_let_ctor exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_let_typed exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_param exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:by_unwrap exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:make_wheel exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:try_engine exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Car.drive exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Car.roll exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Engine.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Engine.start exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Wheel.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Wheel.start exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Car exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Engine exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Wheel exact 1 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:by_param -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
+READS_FIELD Rust:src/lib.rs:method:Car.drive -> Rust:src/lib.rs:field:Car.engine type_inferred 0.9 file/symbol
+READS_FIELD Rust:src/lib.rs:method:Car.roll -> Rust:src/lib.rs:field:Car.wheel type_inferred 0.9 file/symbol
+READS_FIELD Rust:src/lib.rs:method:Engine.start -> Rust:src/lib.rs:field:Engine.n type_inferred 0.9 file/symbol
+READS_FIELD Rust:src/lib.rs:method:Wheel.start -> Rust:src/lib.rs:field:Wheel.n type_inferred 0.9 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:function:make_wheel -> Rust:src/lib.rs:struct:Wheel exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:function:try_engine -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Engine.start -> Rust:src/lib.rs:method:Wheel.start pattern 1 workspace/symbol
+USES_TYPE Rust:src/lib.rs:function:by_param -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:make_wheel -> Rust:src/lib.rs:struct:Wheel exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:try_engine -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:struct:Engine exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:Car -> Rust:src/lib.rs:struct:Wheel exact 0.85 file/symbol
+records sha256 d352e152970b2b21841d680b19e3d503d4a02ccb2b5f5f12555333c9300d348d

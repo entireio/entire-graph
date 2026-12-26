@@ -1,0 +1,45 @@
+stats files=7 parsed=7 symbols=12 relations=22 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "src/InJs.js" JavaScript
+file "src/Legacy.jsx" JavaScript
+file "src/Page.tsx" TypeScript
+file "src/PricingButton.tsx" TypeScript
+file "src/assert.ts" TypeScript
+file "src/mod.cts" TypeScript
+file "src/mod.mts" TypeScript
+external external:import:framer-motion import "framer-motion"
+symbol JavaScript:src/InJs.js:function:InJs 2-2 "function InJs()"
+symbol JavaScript:src/Legacy.jsx:function:Legacy 2-2 "function Legacy()"
+symbol TypeScript:src/Page.tsx:function:Page 3-5 "function Page()"
+symbol TypeScript:src/Page.tsx:function:div 6-6 "function div()"
+symbol TypeScript:src/PricingButton.tsx:function:PricingButton 1-1 "function PricingButton()"
+symbol TypeScript:src/PricingButton.tsx:function:Panel 2-2 "function Panel()"
+symbol TypeScript:src/PricingButton.tsx:variable:Tabs 2-2 "Tabs = { Panel: function Panel() { return <div/>; } }"
+symbol TypeScript:src/PricingButton.tsx:function:Panel2 3-3 "function Panel2()"
+symbol TypeScript:src/assert.ts:function:conv 1-1 "function conv(value: unknown)"
+symbol TypeScript:src/assert.ts:function:helperAfter 2-2 "function helperAfter(n: number)"
+symbol TypeScript:src/mod.cts:function:fromCts 1-1 "function fromCts()"
+symbol TypeScript:src/mod.mts:function:fromMts 1-1 "function fromMts()"
+CALLS JavaScript:src/Legacy.jsx:function:Legacy -> TypeScript:src/PricingButton.tsx:function:PricingButton import_resolved 0.95 module/symbol
+CALLS TypeScript:src/Page.tsx:function:Page -> TypeScript:src/PricingButton.tsx:function:PricingButton import_resolved 0.95 module/symbol
+CALLS TypeScript:src/PricingButton.tsx:variable:Tabs -> TypeScript:src/PricingButton.tsx:function:Panel exact 0.92 file/symbol
+CALLS TypeScript:src/assert.ts:function:conv -> TypeScript:src/assert.ts:function:helperAfter exact 0.92 file/symbol
+DATA_FLOWS TypeScript:src/assert.ts:function:helperAfter -> TypeScript:src/assert.ts:function:conv exact 0.75 file/symbol
+DEFINES file:src/InJs.js -> JavaScript:src/InJs.js:function:InJs exact 1 file/symbol
+DEFINES file:src/Legacy.jsx -> JavaScript:src/Legacy.jsx:function:Legacy exact 1 file/symbol
+DEFINES file:src/Page.tsx -> TypeScript:src/Page.tsx:function:Page exact 1 file/symbol
+DEFINES file:src/Page.tsx -> TypeScript:src/Page.tsx:function:div exact 1 file/symbol
+DEFINES file:src/PricingButton.tsx -> TypeScript:src/PricingButton.tsx:function:Panel exact 1 file/symbol
+DEFINES file:src/PricingButton.tsx -> TypeScript:src/PricingButton.tsx:function:Panel2 exact 1 file/symbol
+DEFINES file:src/PricingButton.tsx -> TypeScript:src/PricingButton.tsx:function:PricingButton exact 1 file/symbol
+DEFINES file:src/PricingButton.tsx -> TypeScript:src/PricingButton.tsx:variable:Tabs exact 1 file/symbol
+DEFINES file:src/assert.ts -> TypeScript:src/assert.ts:function:conv exact 1 file/symbol
+DEFINES file:src/assert.ts -> TypeScript:src/assert.ts:function:helperAfter exact 1 file/symbol
+DEFINES file:src/mod.cts -> TypeScript:src/mod.cts:function:fromCts exact 1 file/symbol
+DEFINES file:src/mod.mts -> TypeScript:src/mod.mts:function:fromMts exact 1 file/symbol
+IMPORTS file:src/InJs.js -> file:src/PricingButton.tsx import_resolved 0.95 module/file
+IMPORTS file:src/Legacy.jsx -> file:src/PricingButton.tsx import_resolved 0.95 module/file
+IMPORTS file:src/Page.tsx -> external:import:framer-motion name_only 0.8 external/external
+IMPORTS file:src/Page.tsx -> file:src/PricingButton.tsx import_resolved 0.95 module/file
+READS_FIELD TypeScript:src/Page.tsx:function:Page -> TypeScript:src/PricingButton.tsx:variable:Tabs import_resolved 0.85 module/symbol
+records sha256 f2ba722660f66f7fbc19afbdae8e4ed013c354c3318702c5142eb526b41bfbc0

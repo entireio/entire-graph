@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // A lookup verb (neighbors, def, impact, explain) answers one question about a
@@ -262,16 +264,20 @@ func positionalSymbolRefName(name string) bool {
 	return err == nil && line > 0
 }
 
-// foldSymbolName maps every rune to the smallest rune of its unicode.SimpleFold
-// orbit, so foldSymbolName(a) == foldSymbolName(b) exactly when
-// strings.EqualFold(a, b): EqualFold compares rune by rune, and two runes are
-// equal under it exactly when they share an orbit. Invalid UTF-8 decodes to
-// U+FFFD on both sides, as it does in EqualFold. sqlite's NOCASE folds ASCII
-// only, so the fold is computed here and stored.
+// foldSymbolName decomposes the name to Unicode Normalization Form D, then
+// maps every rune to the smallest rune of its unicode.SimpleFold orbit, so
+// foldSymbolName(a) == foldSymbolName(b) exactly when the NFD forms of a and b
+// are equal under strings.EqualFold: EqualFold compares rune by rune, and two
+// runes are equal under it exactly when they share an orbit. Exact resolution
+// compares names the same way (sameSpelling in internal/cli), so a name
+// recorded decomposed, or partly decomposed, is found by any spelling of it.
+// Invalid UTF-8 decodes to U+FFFD on both sides, as it does in EqualFold.
+// sqlite's NOCASE folds ASCII only, so the fold is computed here and stored;
+// stores share the search snapshot key, which carries IdentityRevision.
 func foldSymbolName(name string) string {
 	var folded strings.Builder
 	folded.Grow(len(name))
-	for _, r := range name {
+	for _, r := range norm.NFD.String(name) {
 		folded.WriteRune(foldSymbolRune(r))
 	}
 	return folded.String()
@@ -319,9 +325,12 @@ type focusedSymbolRow struct {
 }
 
 // meets reports whether the symbol passes focus.File and focus.Kind, with the
-// comparisons exact resolution makes.
+// comparisons exact resolution makes: the file case-insensitively and in
+// Unicode Normalization Form D, so a path typed in either normal form selects
+// the one recorded in the other.
 func (row *focusedSymbolRow) meets(focus SnapshotFocus) bool {
-	return (focus.File == "" || strings.EqualFold(row.filePath, focus.File)) &&
+	return (focus.File == "" ||
+		strings.EqualFold(norm.NFD.String(row.filePath), norm.NFD.String(focus.File))) &&
 		(focus.Kind == "" || strings.EqualFold(row.kind, focus.Kind))
 }
 
@@ -348,6 +357,9 @@ func readFocusedSearchStore(ctx context.Context, db *sql.DB, meta searchStoreMet
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
 	}
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
+		return cachedSearchSnapshot{}, storedRelationCounts{}, err
+	}
+	if err := readSearchStoreGenerated(ctx, db, meta, &cache); err != nil {
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
 	}
 

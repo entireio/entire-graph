@@ -1,0 +1,45 @@
+fixture-archive v1
+file "api/ds.go" 111
+package api
+
+func (hs *HTTPServer) health() string {
+	return hs.pluginContextProvider.GetWithDataSource("y")
+}
+
+file "api/server.go" 407
+package api
+
+import "example.com/m/plugincontext"
+
+type HTTPServer struct{ pluginContextProvider *plugincontext.Provider }
+
+func (hs *HTTPServer) check(name string) string {
+	return hs.pluginContextProvider.GetWithDataSource(name)
+}
+
+func ViaParam(p *plugincontext.Provider) string { return p.GetWithDataSource("x") }
+
+func ViaVar() string {
+	var p plugincontext.Provider
+	return p.GetWithDataSource("x")
+}
+
+file "decoy/d.go" 112
+package decoy
+
+type Provider struct{}
+
+func (p *Provider) GetWithDataSource(name string) string { return name }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "plugincontext/pc.go" 120
+package plugincontext
+
+type Provider struct{}
+
+func (p *Provider) GetWithDataSource(name string) string { return name }
+

@@ -44,8 +44,9 @@ const (
 	StatusLineForeign StatusLineKind = iota
 	// StatusLineOurs runs StatusLineCommand.
 	StatusLineOurs
-	// StatusLineLegacy runs the compatibility shim scripts/entire-graph-statusline.sh, the line the
-	// plugin manifest and docs installed before the subcommand existed. It is ours, only older:
+	// StatusLineLegacy runs the compatibility shim scripts/entire-graph-statusline.sh and nothing
+	// else (isLegacyShimCommand), the line the plugin manifest and docs installed before the
+	// subcommand existed. It is ours, only older:
 	// setup names it and the command to switch to, and --statusline replaces it in
 	// settings.local.json.
 	StatusLineLegacy
@@ -64,10 +65,89 @@ func statusLineKindOf(raw json.RawMessage) StatusLineKind {
 	switch {
 	case strings.Contains(line.Command, StatusLineCommand):
 		return StatusLineOurs
-	case strings.Contains(line.Command, legacyStatusLineScript):
+	case isLegacyShimCommand(line.Command):
 		return StatusLineLegacy
 	}
 	return StatusLineForeign
+}
+
+// isLegacyShimCommand reports whether command only runs the legacy shim: the script's path, alone
+// or after sh/bash, as the docs and plugin manifest wrote it (`sh "$CLAUDE_PLUGIN_ROOT/scripts/
+// entire-graph-statusline.sh"`). A command that does anything else around the script (a wrapper
+// that adds a segment, pipes it, or chains another command) is the user's own status line:
+// --statusline replaces the legacy line, and replacing a wrapper would lose what the user added.
+func isLegacyShimCommand(command string) bool {
+	words, ok := shellWords(command)
+	if !ok {
+		return false
+	}
+	if len(words) == 2 {
+		switch interpreter := words[0]; interpreter[strings.LastIndexAny(interpreter, `/\`)+1:] {
+		case "sh", "bash", "dash", "zsh":
+			words = words[1:]
+		}
+	}
+	if len(words) != 1 {
+		return false
+	}
+	script := words[0]
+	return script[strings.LastIndexAny(script, `/\`)+1:] == legacyStatusLineScript
+}
+
+// shellWords splits a simple command into words, removing single quotes, double quotes and
+// backslash escapes. ok is false for anything beyond one simple command: an operator, a
+// redirection, a subshell, a command substitution or an unterminated quote.
+func shellWords(command string) (words []string, ok bool) {
+	var word strings.Builder
+	inWord := false
+	for index := 0; index < len(command); index++ {
+		switch c := command[index]; {
+		case c == ' ' || c == '\t':
+			if inWord {
+				words = append(words, word.String())
+				word.Reset()
+				inWord = false
+			}
+		case c == '\'':
+			closing := strings.IndexByte(command[index+1:], '\'')
+			if closing < 0 {
+				return nil, false
+			}
+			word.WriteString(command[index+1 : index+1+closing])
+			index += closing + 1
+			inWord = true
+		case c == '"':
+			index++
+			for ; index < len(command) && command[index] != '"'; index++ {
+				if command[index] == '`' || strings.HasPrefix(command[index:], "$(") {
+					return nil, false
+				}
+				if command[index] == '\\' && index+1 < len(command) {
+					index++
+				}
+				word.WriteByte(command[index])
+			}
+			if index >= len(command) {
+				return nil, false
+			}
+			inWord = true
+		case c == '\\':
+			if index+1 < len(command) {
+				index++
+				word.WriteByte(command[index])
+			}
+			inWord = true
+		case strings.IndexByte(";&|<>()`\n\r", c) >= 0 || strings.HasPrefix(command[index:], "$("):
+			return nil, false
+		default:
+			word.WriteByte(c)
+			inWord = true
+		}
+	}
+	if inWord {
+		words = append(words, word.String())
+	}
+	return words, true
 }
 
 // mergeStatusLine adds our statusLine to a settings document. Every other key is preserved. An
@@ -123,6 +203,12 @@ func CheckClaudeStatusLine(root string) error {
 // InstallClaudeStatusLineChanged merges statusLine into <root>/.claude/settings.local.json.
 // It never touches a foreign statusLine in that file.
 func InstallClaudeStatusLineChanged(root string) (path string, created, changed, foreign bool, err error) {
+	return installClaudeStatusLine(root, nil)
+}
+
+// installClaudeStatusLine is InstallClaudeStatusLineChanged; with a plan it records the write
+// instead of making it (PlanClaudeStatusLine).
+func installClaudeStatusLine(root string, plan *Plan) (path string, created, changed, foreign bool, err error) {
 	repo, err := os.OpenRoot(root)
 	if err != nil {
 		return "", false, false, false, fmt.Errorf("setup: %w", err)
@@ -135,6 +221,10 @@ func InstallClaudeStatusLineChanged(root string) (path string, created, changed,
 	path = filepath.Join(root, filepath.FromSlash(ClaudeLocalSettings))
 	if !changed {
 		return path, false, false, foreign, nil
+	}
+	if plan != nil {
+		planClaudeSettings(plan, state)
+		return path, state.file == nil, true, false, nil
 	}
 	if err := writeClaudeSettings(repo, state, rendered); err != nil {
 		return path, false, false, false, fmt.Errorf("setup: %s: %w", ClaudeLocalSettings, err)
@@ -160,19 +250,32 @@ func InstallClaudeStatusLineChanged(root string) (path string, created, changed,
 // (Windows PowerShell 5.1 writes one); settings.local.json, which setup rewrites, is refused as
 // before by CheckClaudeStatusLine.
 func ActiveStatusLine(root, configDir string) (path string, kind StatusLineKind, err error) {
+	return ActiveStatusLineIn(root, root, configDir)
+}
+
+// ActiveStatusLineIn is ActiveStatusLine with settings.local.json read under localRoot, which
+// ClaudeLocalSettingsRoot gives: the main checkout's root for a linked worktree.
+func ActiveStatusLineIn(root, localRoot, configDir string) (path string, kind StatusLineKind, err error) {
 	repo, err := os.OpenRoot(root)
 	if err != nil {
 		return root, StatusLineForeign, err
 	}
 	defer repo.Close()
+	localRepo := repo
+	if localRoot != root {
+		if localRepo, err = os.OpenRoot(localRoot); err != nil {
+			return filepath.Join(localRoot, filepath.FromSlash(ClaudeLocalSettings)), StatusLineForeign, err
+		}
+		defer localRepo.Close()
+	}
 	type scope struct {
 		path  string
 		local bool
 		read  func() ([]byte, error)
 	}
-	repoScope := func(name string) scope {
+	repoScope := func(dir string, repo *os.Root, name string) scope {
 		return scope{
-			path:  filepath.Join(root, filepath.FromSlash(name)),
+			path:  filepath.Join(dir, filepath.FromSlash(name)),
 			local: name == ClaudeLocalSettings,
 			read: func() ([]byte, error) {
 				state, err := readRepoClaudeSettings(repo, name)
@@ -183,7 +286,7 @@ func ActiveStatusLine(root, configDir string) (path string, kind StatusLineKind,
 			},
 		}
 	}
-	scopes := []scope{repoScope(ClaudeLocalSettings), repoScope(claudeSharedSettings)}
+	scopes := []scope{repoScope(localRoot, localRepo, ClaudeLocalSettings), repoScope(root, repo, claudeSharedSettings)}
 	if configDir != "" {
 		user := filepath.Join(configDir, "settings.json")
 		scopes = append(scopes, scope{path: user, read: func() ([]byte, error) { return readSettingsFile(user) }})

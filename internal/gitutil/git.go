@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,6 +67,41 @@ func RepoRoot(ctx context.Context, cwd string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSuffix(out, "\n"), nil
+}
+
+// InfoExcludePath reports the absolute path of the repository's
+// `info/exclude` file. Git resolves it, so a linked worktree names the file in
+// the common directory that every worktree of the repository reads.
+func InfoExcludePath(ctx context.Context, repo string) (string, error) {
+	out, err := run(ctx, repo, "git", "rev-parse", "--git-path", "info/exclude")
+	if err != nil {
+		return "", err
+	}
+	path := strings.TrimSuffix(out, "\n")
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(repo, path)
+	}
+	return filepath.Abs(path)
+}
+
+// PathIgnored reports whether an ignore rule matches path (relative to repo),
+// as `git check-ignore --no-index` decides it: whether the path is tracked does
+// not matter. Exit status 1 is "not ignored"; any other failure is an error.
+// core.excludesFile is not read (see newCmd), so a rule that lives only there
+// is not seen.
+func PathIgnored(ctx context.Context, repo, path string) (bool, error) {
+	_, stderr, err := runWithStderr(ctx, repo, "git", "check-ignore", "-q", "--no-index", "--", path)
+	if err == nil {
+		return true, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && stderr == "" {
+		return false, nil
+	}
+	if stderr != "" {
+		return false, fmt.Errorf("git check-ignore: %s", stderr)
+	}
+	return false, fmt.Errorf("git check-ignore: %w", err)
 }
 
 // RepoPrefix reports cwd's path from the repository root, including Git's
@@ -175,6 +211,108 @@ func FirstParent(ctx context.Context, repo, rev string) (string, error) {
 		return "", fmt.Errorf("resolve first parent for %s: %w", rev, err)
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// MergeBases lists every best common ancestor of two commits, as `git merge-base --all` orders
+// them. Two histories with no common ancestor answer (nil, nil): merge-base exits 1 with no
+// output for that, and it is an answer rather than a failure. Callers pass resolved commit IDs;
+// --end-of-options still keeps a caller-supplied label from being read as an option.
+func MergeBases(ctx context.Context, repo, a, b string) ([]string, error) {
+	stdout, ok, err := runMergeBase(ctx, repo, "--all", "--end-of-options", a, b)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return strings.Fields(stdout), nil
+}
+
+// runMergeBase runs `git merge-base args...`. A silent exit 1 is merge-base's "no" (no common
+// ancestor, not an ancestor) and returns ok=false with no error; any other failure is an error.
+func runMergeBase(ctx context.Context, repo string, args ...string) (stdout string, ok bool, err error) {
+	args = append([]string{"merge-base"}, args...)
+	stdout, stderr, err := runWithStderr(ctx, repo, "git", args...)
+	if err != nil {
+		var exitError *exec.ExitError
+		if ctx.Err() == nil && errors.As(err, &exitError) && exitError.ExitCode() == 1 && stdout == "" && stderr == "" {
+			return "", false, nil
+		}
+		msg := strings.TrimSpace(stderr)
+		if msg == "" {
+			msg = err.Error()
+		}
+		return "", false, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+	}
+	return stdout, true, nil
+}
+
+// OnFirstParentChain reports whether commit is on tip's first-parent history: tip itself, its
+// first parent, that commit's first parent, and so on. A commit that reached tip only through
+// a merge's other parent is not. The walk stops at history commit's own parents already
+// reach, so it lists at most the first-parent commits between tip and commit's branch point.
+// commit must have a parent: for a root commit the walk would cover tip's whole history.
+func OnFirstParentChain(ctx context.Context, repo, tip, commit string) (bool, error) {
+	// ^<commit>^@ excludes everything commit's parents reach; commit itself stays listable.
+	out, err := run(ctx, repo, "git", "rev-list", "--first-parent", "--end-of-options", tip, "^"+commit+"^@")
+	if err != nil {
+		return false, err
+	}
+	for _, line := range strings.Fields(out) {
+		if line == commit {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// BringingMerge returns the commit on tip's first-parent history that first contains commit:
+// for a commit that reached tip through a merge's other parent, directly or through further
+// merges, the merge on tip's first-parent history that brought it in. It is "" when no
+// first-parent commit contains commit. commit must have a parent (see OnFirstParentChain).
+//
+// Containment is decided over the whole commit graph, not along first parents only: a branch
+// merged into another branch that was then merged into tip is reached through two merges. The
+// walk lists the first-parent commits between tip and commit's branch point; containment is
+// monotone along them, so a binary search asks `merge-base --is-ancestor` only log2 times.
+func BringingMerge(ctx context.Context, repo, tip, commit string) (string, error) {
+	out, err := run(ctx, repo, "git", "rev-list", "--first-parent", "--end-of-options", tip, "^"+commit+"^@")
+	if err != nil {
+		return "", err
+	}
+	chain := strings.Fields(out) // newest first
+	// Find the oldest chain entry that contains commit: entries [0, found] contain it.
+	found := -1
+	low, high := 0, len(chain)-1
+	for low <= high {
+		mid := (low + high) / 2
+		contains, err := IsAncestor(ctx, repo, commit, chain[mid])
+		if err != nil {
+			return "", err
+		}
+		if contains {
+			found, low = mid, mid+1
+		} else {
+			high = mid - 1
+		}
+	}
+	if found < 0 {
+		return "", nil
+	}
+	return chain[found], nil
+}
+
+// IsAncestor reports whether ancestor is reachable from descendant (or is it).
+func IsAncestor(ctx context.Context, repo, ancestor, descendant string) (bool, error) {
+	_, ok, err := runMergeBase(ctx, repo, "--is-ancestor", "--end-of-options", ancestor, descendant)
+	return ok, err
+}
+
+// IsShallow reports whether repo is a shallow clone, whose history stops at grafted
+// boundary commits.
+func IsShallow(ctx context.Context, repo string) (bool, error) {
+	out, err := run(ctx, repo, "git", "rev-parse", "--is-shallow-repository")
+	if err != nil {
+		return false, err
+	}
+	return strings.TrimSpace(out) == "true", nil
 }
 
 func FindCommitWithCheckpoint(ctx context.Context, repo, checkpointID string) (string, error) {
@@ -403,8 +541,26 @@ func readFileAtMost(name string, limit int) ([]byte, error) {
 // ListFiles is deliberately left alone: its other caller enumerates paths for
 // git log co-change, where a symlink costs nothing.
 func ListRegularFiles(ctx context.Context, repo, rev string) ([]string, error) {
+	files, _, err := ListTreeFiles(ctx, repo, rev)
+	return files, err
+}
+
+// TreeLink is a committed tree entry that is neither a regular file nor a
+// directory: a symlink (mode 120000), whose blob holds the link target, or a
+// gitlink (mode 160000), the commit a submodule is pinned to.
+type TreeLink struct {
+	Path   string
+	Object string
+	// Submodule is true for a gitlink and false for a symlink.
+	Submodule bool
+}
+
+// ListTreeFiles lists the regular files of rev, as ListRegularFiles does, and
+// separately the symlinks and submodules it leaves out, so a caller can report
+// or resolve them instead of dropping them without a trace.
+func ListTreeFiles(ctx context.Context, repo, rev string) ([]string, []TreeLink, error) {
 	if err := validateTreeish(rev); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// --end-of-options so the revision can only be read as a revision. Git
 	// parses options anywhere ahead of it otherwise, and an option-shaped token
@@ -412,9 +568,10 @@ func ListRegularFiles(ctx context.Context, repo, rev string) ([]string, error) {
 	// listing at exit 0, which reads downstream as "this tree has no files".
 	out, err := run(ctx, repo, "git", "ls-tree", "-r", "-z", "--end-of-options", rev)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var files []string
+	var links []TreeLink
 	for _, entry := range strings.Split(out, "\x00") {
 		if entry == "" {
 			continue
@@ -425,16 +582,20 @@ func ListRegularFiles(ctx context.Context, repo, rev string) ([]string, error) {
 		if !found || path == "" {
 			continue
 		}
-		mode, _, found := strings.Cut(meta, " ")
+		mode, rest, found := strings.Cut(meta, " ")
 		if !found {
 			continue
 		}
 		if !isRegularTreeMode(mode) {
+			if mode == "120000" || mode == "160000" {
+				_, object, _ := strings.Cut(rest, " ")
+				links = append(links, TreeLink{Path: path, Object: object, Submodule: mode == "160000"})
+			}
 			continue
 		}
 		files = append(files, path)
 	}
-	return files, nil
+	return files, links, nil
 }
 
 // isRegularTreeMode reports whether a `git ls-tree` mode is a regular file:
@@ -505,6 +666,126 @@ func ListWorktreeFiles(ctx context.Context, repo string) ([]string, error) {
 		return nil, err
 	}
 	return listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
+}
+
+// ChangedFromTree returns which of paths differ between tree and the working
+// tree, as Git sees them: `git diff --name-only <tree> -- <paths>`. Git applies
+// its own symlink rules, including core.symlinks=false checkouts, so a caller
+// need not reimplement them. It takes no optional locks.
+func ChangedFromTree(ctx context.Context, repo, tree string, paths []string) ([]string, error) {
+	if err := validateTreeish(tree); err != nil {
+		return nil, err
+	}
+	var changed []string
+	for start := 0; start < len(paths); {
+		args := []string{"--no-optional-locks", "diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", tree, "--"}
+		size := 0
+		end := start
+		for end < len(paths) && (end == start || size+len(paths[end]) < 64*1024) {
+			args = append(args, ":(literal)"+paths[end])
+			size += len(paths[end]) + len(":(literal)") + 1
+			end++
+		}
+		out, err := run(ctx, repo, "git", args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, path := range strings.Split(out, "\x00") {
+			if path != "" {
+				changed = append(changed, path)
+			}
+		}
+		start = end
+	}
+	return changed, nil
+}
+
+// IndexFlaggedPaths returns which of paths carry an index bit that makes Git
+// skip comparing them with the working tree: assume-unchanged (a lowercase
+// `git ls-files -v` tag) or skip-worktree (S). A comparison through Git is
+// not evidence for such a path.
+func IndexFlaggedPaths(ctx context.Context, repo string, paths []string) ([]string, error) {
+	var flagged []string
+	for start := 0; start < len(paths); {
+		args := []string{"--no-optional-locks", "ls-files", "-v", "-z", "--"}
+		size := 0
+		end := start
+		for end < len(paths) && (end == start || size+len(paths[end]) < 64*1024) {
+			args = append(args, ":(literal)"+paths[end])
+			size += len(paths[end]) + len(":(literal)") + 1
+			end++
+		}
+		out, err := run(ctx, repo, "git", args...)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range strings.Split(out, "\x00") {
+			tag, path, ok := strings.Cut(entry, " ")
+			if !ok || len(tag) != 1 {
+				continue
+			}
+			if c := tag[0]; c == 'S' || (c >= 'a' && c <= 'z') {
+				flagged = append(flagged, path)
+			}
+		}
+		start = end
+	}
+	return flagged, nil
+}
+
+// ListUntrackedNestedRepositories lists the untracked, not-ignored directories
+// of the working tree that hold their own Git repository (a `.git` directory
+// or file), such as a clone made inside the checkout. Git never descends into
+// them, so their files are in no listing; this names them so they can be
+// reported. Paths are relative to repo, without a trailing slash.
+func ListUntrackedNestedRepositories(ctx context.Context, repo string) ([]string, error) {
+	args, err := scopedWorktreeArgs(ctx, repo, "ls-files", "-z", "--others", "--directory", "--no-empty-directory", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := listBoundedWorktreePaths(newCmd(ctx, repo, "git", args...))
+	if err != nil {
+		return nil, err
+	}
+	var nested []string
+	budget := maxNestedRepositoryWalkEntries
+	for _, entry := range entries {
+		dir, ok := strings.CutSuffix(entry, "/")
+		if !ok || dir == "" {
+			continue
+		}
+		// --directory collapses a wholly untracked directory, so a clone
+		// below one (scratch/clone) is found by walking down from it.
+		nested = appendNestedRepositories(nested, repo, dir, &budget)
+	}
+	return nested, nil
+}
+
+// maxNestedRepositoryWalkEntries bounds the directories visited below
+// collapsed untracked directories while looking for nested repositories.
+const maxNestedRepositoryWalkEntries = 20000
+
+func appendNestedRepositories(nested []string, repo, dir string, budget *int) []string {
+	if *budget <= 0 {
+		return nested
+	}
+	*budget--
+	abs := filepath.Join(repo, filepath.FromSlash(dir))
+	if _, err := os.Lstat(filepath.Join(abs, ".git")); err == nil {
+		return append(nested, dir)
+	}
+	children, err := os.ReadDir(abs)
+	if err != nil {
+		return nested
+	}
+	for _, child := range children {
+		// Type() is from the directory entry, so a symlinked directory is
+		// not followed.
+		if child.Type()&fs.ModeType == fs.ModeDir {
+			nested = appendNestedRepositories(nested, repo, dir+"/"+child.Name(), budget)
+		}
+	}
+	return nested
 }
 
 // ListIgnoredWorktreeFiles lists the untracked working-tree files Git's exclude
@@ -961,7 +1242,7 @@ func grepTreePaths(ctx context.Context, repo, treeish string, patterns []string,
 }
 
 // files is nil for the whole tree before exclusions. Scoped callers must never pass an empty batch.
-func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string) ([]string, error) {
+func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns []string, textOnly, caseSensitive bool, files, exclude []string, extra ...string) ([]string, error) {
 	if strings.HasPrefix(treeish, "-") || strings.ContainsRune(treeish, '\x00') {
 		return nil, fmt.Errorf("invalid git grep treeish %q", treeish)
 	}
@@ -985,16 +1266,31 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	} else {
 		args = append(args, "-i", "-F", "-l")
 	}
+	args = append(args, extra...)
+	// Windows passes arguments as UTF-16, so a pattern that is not UTF-8
+	// (such as a byte-order mark) would reach Git as U+FFFD. Such patterns
+	// go to Git on stdin, byte for byte, one per line.
+	var stdinPatterns []string
 	patternCount := 0
 	for _, pattern := range patterns {
 		if pattern == "" {
 			continue
 		}
-		args = append(args, "-e", pattern)
+		if !utf8.ValidString(pattern) {
+			if strings.ContainsAny(pattern, "\n") {
+				return nil, fmt.Errorf("git grep pattern %q spans lines", pattern)
+			}
+			stdinPatterns = append(stdinPatterns, pattern)
+		} else {
+			args = append(args, "-e", pattern)
+		}
 		patternCount++
 	}
 	if patternCount == 0 {
 		return []string{}, nil
+	}
+	if len(stdinPatterns) > 0 {
+		args = append(args, "-f", "-")
 	}
 	// An empty treeish means the working tree: Git is given no revision at all, and the paths it
 	// prints then carry no `<treeish>:` display prefix.
@@ -1007,6 +1303,9 @@ func grepTreePathsWithFiles(ctx context.Context, repo, treeish string, patterns 
 	}
 	args = append(args, grepExcludePathspecs(exclude)...)
 	cmd := newGitCmdWithCallerLocale(ctx, repo, args...)
+	if len(stdinPatterns) > 0 {
+		cmd.Stdin = strings.NewReader(strings.Join(stdinPatterns, "\n") + "\n")
+	}
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -2819,8 +3118,9 @@ const (
 	gitCommandWaitDelay             = time.Second
 )
 
-// newGitCmdWithCallerLocale builds the two git-grep subprocesses whose
-// case-folding must retain the caller's locale. Like every other production Git
+// newGitCmdWithCallerLocale builds the git-grep subprocesses whose
+// case-folding must retain the caller's locale, and the attribute check
+// (AttributeBinaryPaths) that must read attributes as those greps do. Like every other production Git
 // subprocess in this package, it disables replace refs: exact tree/object IDs
 // are the immutable snapshot boundary, regardless of later refs/replace edits.
 // It also disables lazy fetching. Production entrypoints admit a partial
@@ -2838,7 +3138,7 @@ func newGitCmdWithCallerLocale(ctx context.Context, dir string, args ...string) 
 	// name the repository Git opens, rather than an inherited GIT_DIR or object
 	// store silently replacing it.
 	cmd.Env = gitSubprocessEnvironment(cmd.Environ(), dir)
-	hideConsoleWindow(cmd)
+	HideConsoleWindow(cmd)
 	return cmd
 }
 
@@ -3027,7 +3327,7 @@ func newCmd(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 		env = gitSubprocessEnvironment(env, dir)
 	}
 	cmd.Env = append(env, "LC_ALL=C", "LANG=C")
-	hideConsoleWindow(cmd)
+	HideConsoleWindow(cmd)
 	return cmd
 }
 

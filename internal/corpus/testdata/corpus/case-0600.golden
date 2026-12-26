@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "test_helpers/util.py" Python
+symbol Python:app.py:function:app 1-2 "def app()"
+symbol Python:test_helpers/util.py:function:util 1-2 "def util()"
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+DEFINES file:test_helpers/util.py -> Python:test_helpers/util.py:function:util exact 1 file/symbol
+records sha256 5492008fb36fe749b403bc1e83024841b92d88e1115aed554d262fa9321559ad

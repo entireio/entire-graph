@@ -1,0 +1,17 @@
+fixture-archive v1
+file "db.ts" 67
+export const db = { query: async (q: string) => [] as unknown[] };
+
+file "repo.py" 94
+def list_invoices(conn):
+    return conn.execute("SELECT id, total FROM invoices").fetchall()
+
+file "routes.ts" 137
+import { db } from "./db";
+export async function listInvoices() {
+  return db.query(`SELECT id, total FROM invoices WHERE total > 0`);
+}
+
+file "schema.sql" 63
+CREATE TABLE invoices (id INTEGER PRIMARY KEY, total NUMERIC);
+

@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=7 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "b.py" Python
+symbol Python:a.py:function:stale 1-2 "def stale()"
+symbol Python:a.py:function:process 4-8 "def process(pool, items)"
+symbol Python:a.py:function:inner 6-7 "def inner()" in Python:a.py:function:process
+symbol Python:a.py:function:outer 10-13 "def outer(pool)"
+symbol Python:a.py:function:cb 11-12 "def cb()" in Python:a.py:function:outer
+symbol Python:a.py:function:top 15-16 "def top(pool)"
+symbol Python:b.py:function:user 1-3 "def user(pool)"
+CONTAINS Python:a.py:function:outer -> Python:a.py:function:cb exact 1 file/symbol
+CONTAINS Python:a.py:function:process -> Python:a.py:function:inner exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:cb exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:inner exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:outer exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:process exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:stale exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:top exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:user exact 1 file/symbol
+records sha256 9017f2c0f02bfcda4221bb2df25ec8020ac98b9a18a1c90702d754d70637f774

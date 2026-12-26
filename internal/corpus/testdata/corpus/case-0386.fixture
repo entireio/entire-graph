@@ -1,0 +1,22 @@
+fixture-archive v1
+file "scripts/caller.py" 177
+import mod_a as m
+import mod_a
+from mod_a import target as t
+
+
+def go_alias():
+    return m.target()
+
+
+def go_plain():
+    return mod_a.target()
+
+
+def go_from():
+    return t()
+
+file "scripts/mod_a.py" 27
+def target():
+    return 1
+

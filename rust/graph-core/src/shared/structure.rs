@@ -315,24 +315,45 @@ impl Index {
             if !suffix.contains(&b'/') {
                 break;
             }
+            // A symlink alias registers a second path for the same file;
+            // only a different file makes the suffix ambiguous.
             self.suffixes
                 .entry(suffix.to_vec())
-                .and_modify(|v| *v = 0)
+                .and_modify(|v| {
+                    if *v != n {
+                        *v = 0
+                    }
+                })
                 .or_insert(n);
         }
     }
     // Standalone callers pass zero-based ordinals. Keep zero reserved for
     // ambiguous includes internally in both variants.
+    // A path recorded in another normal form is also registered composed;
+    // lookups compose the importer and specifier, so either spelling finds it.
     #[cfg(feature = "standalone")]
     pub(crate) fn push_file(&mut self, path: &str, ordinal: usize) {
         self.add_file(path.as_bytes(), ordinal + 1);
+        if let std::borrow::Cow::Owned(composed) = crate::unicode::nfc(path) {
+            if !self.files.contains_key(composed.as_bytes()) {
+                self.add_file(composed.as_bytes(), ordinal + 1);
+            }
+        }
     }
     #[cfg(feature = "standalone")]
     pub(crate) fn file(&self, path: &str) -> Option<usize> {
-        self.files.get(path.as_bytes())?.checked_sub(1)
+        self.files
+            .get(path.as_bytes())
+            .or_else(|| self.files.get(crate::unicode::nfc(path).as_bytes()))?
+            .checked_sub(1)
     }
     #[cfg(feature = "standalone")]
     pub(crate) fn import(&self, path: &str, spec: &str) -> Option<usize> {
-        self.local(path.as_bytes(), spec.as_bytes())?.checked_sub(1)
+        self.local(path.as_bytes(), spec.as_bytes())
+            .or_else(|| {
+                let (path, spec) = (crate::unicode::nfc(path), crate::unicode::nfc(spec));
+                self.local(path.as_bytes(), spec.as_bytes())
+            })?
+            .checked_sub(1)
     }
 }

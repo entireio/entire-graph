@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "parent/src/p.ts" TypeScript
+file "parent/toolforge/src/c.ts" TypeScript
+symbol TypeScript:parent/src/p.ts:function:parentOnly 1-1 "function parentOnly()"
+symbol TypeScript:parent/toolforge/src/c.ts:function:childOnly 1-1 "function childOnly()"
+DEFINES file:parent/src/p.ts -> TypeScript:parent/src/p.ts:function:parentOnly exact 1 file/symbol
+DEFINES file:parent/toolforge/src/c.ts -> TypeScript:parent/toolforge/src/c.ts:function:childOnly exact 1 file/symbol
+records sha256 7a23fcad6655371c5916f9b7f2be8a0e29ed0987fd539d5db389987c0d643256

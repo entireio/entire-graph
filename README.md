@@ -27,7 +27,7 @@ up to 71% depending on the coding scenario. As always, your mileage may vary.
 - Semantic parsing for 36 languages, including Go, Python, JavaScript, TypeScript, Java, Rust, C, C++, C#, Ruby, PHP, Swift, and Kotlin, plus inventory support for 149 additional language and filetype names. entire graph capabilities --json reports the installed build’s coverage.
 - Definition lookup and focused relationship queries for callers, callees, inheritance, type usage, field access, and supported framework routes.
 - Change-impact reports combining direct and transitive callers, callees, type consumers, data-flow relationships, same-container symbols, and files that historically change together.
-- Entity-level semantic diffs between Git revisions, including added, removed, renamed, signature-changed, and body-changed symbols, with heuristic dependent counts.
+- Entity-level semantic diffs between Git revisions, including added, removed, renamed, signature-changed, body-changed, and decoration-changed symbols, with heuristic dependent counts.
 - Commit and Entire checkpoint analysis for reviewing changes in their repository context.
 - Working-tree queries that include uncommitted edits by default, with explicit committed-tree queries and reusable caches for matching repository states and options.
 - Full graph export through versioned NDJSON snapshots, stable symbol identifiers, a compact NDJSON format, and experimental SCIP export.
@@ -69,6 +69,9 @@ Rust is the default graph engine. Keep the CLI and its `standalone-graph`
 companion together. The frozen Go engine remains available with
 `ENTIRE_GRAPH_ENGINE=go`. Releases cover Linux and macOS on amd64 and
 arm64, and Windows on amd64. Windows arm64 releases are discontinued.
+Linux archives need glibc 2.28 or later, such as RHEL 8, Debian 12 or
+Ubuntu 22.04. Each archive carries a signed build provenance attestation; see
+[Release archives](docs/operations.md#release-archives).
 
 ### Activate it for your agent
 
@@ -320,7 +323,9 @@ entire graph health --refresh
 Health defaults to committed `HEAD` and profile `full`. It reuses the matching
 index or announces and builds one; `--refresh` forces a rebuild. The report
 includes revision, profile, cache freshness, source totals, unique flagged
-files, language/category breakdowns, diagnostic details and intentional skips.
+files, language/category breakdowns, diagnostic details, intentional skips and
+every skipped path with its reason (submodule, symlink, nested repository,
+built-in directory rule, unrecognised extension, size, minified).
 `doctor` remains unchanged.
 
 The degradation threshold is **5% of eligible source files**, inclusive.

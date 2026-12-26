@@ -1,0 +1,10 @@
+stats files=2 parsed=2 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Bash=semantic Python=semantic
+file "job.py" Python
+file "run_job.sh" Bash
+symbol Python:job.py:function:main 1-2 "def main()"
+symbol Bash:run_job.sh:function:helper 2-2 "helper()"
+CALLS file:run_job.sh -> Bash:run_job.sh:function:helper exact 0.92 file/symbol
+DEFINES file:job.py -> Python:job.py:function:main exact 1 file/symbol
+DEFINES file:run_job.sh -> Bash:run_job.sh:function:helper exact 1 file/symbol
+records sha256 9a5155fe5710cd7ef7643d6350bc0e4bb56ec1f0634d859230cf1736fa9fe7ab

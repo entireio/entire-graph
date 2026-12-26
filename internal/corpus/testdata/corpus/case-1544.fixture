@@ -1,0 +1,74 @@
+fixture-archive v1
+file "src/expiry.ts" 114
+export function validateExpiry(t: string): boolean {
+  // token expiry check after parse
+  return t.length > 0;
+}
+
+file "src/header.ts" 114
+export function readHeader(h: string): string {
+  // header carries the auth token; parse it lazily
+  return h;
+}
+
+file "src/logout.ts" 65
+export function logout(t: string): void {
+  // drop auth token
+}
+
+file "src/session.ts" 123
+export function refreshSession(raw: string): string {
+  // parse token from the session header and refresh
+  return raw;
+}
+
+file "src/tokens.ts" 1328
+export function parseToken1(raw: string): string {
+  // parse the auth token variant 1 and validate token expiry
+  const token = raw.trim();
+  return token + "1";
+}
+
+export function parseToken2(raw: string): string {
+  // parse the auth token variant 2 and validate token expiry
+  const token = raw.trim();
+  return token + "2";
+}
+
+export function parseToken3(raw: string): string {
+  // parse the auth token variant 3 and validate token expiry
+  const token = raw.trim();
+  return token + "3";
+}
+
+export function parseToken4(raw: string): string {
+  // parse the auth token variant 4 and validate token expiry
+  const token = raw.trim();
+  return token + "4";
+}
+
+export function parseToken5(raw: string): string {
+  // parse the auth token variant 5 and validate token expiry
+  const token = raw.trim();
+  return token + "5";
+}
+
+export function parseToken6(raw: string): string {
+  // parse the auth token variant 6 and validate token expiry
+  const token = raw.trim();
+  return token + "6";
+}
+
+export function parseToken7(raw: string): string {
+  // parse the auth token variant 7 and validate token expiry
+  const token = raw.trim();
+  return token + "7";
+}
+
+export function parseToken8(raw: string): string {
+  // parse the auth token variant 8 and validate token expiry
+  const token = raw.trim();
+  return token + "8";
+}
+
+

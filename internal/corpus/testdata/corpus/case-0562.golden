@@ -1,0 +1,63 @@
+stats files=1 parsed=1 symbols=18 relations=41 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:_Pair 1-4 "public class _Pair"
+symbol C#:A.cs:method:_Pair.Swap 2-3 "public void Swap()" qualified "_Pair.Swap" in C#:A.cs:class:_Pair
+symbol C#:A.cs:class:pair 5-8 "public class pair"
+symbol C#:A.cs:method:pair.Flip 6-7 "public void Flip()" qualified "pair.Flip" in C#:A.cs:class:pair
+symbol C#:A.cs:class:Pair 9-12 "public class Pair"
+symbol C#:A.cs:method:Pair.Turn 10-11 "public void Turn()" qualified "Pair.Turn" in C#:A.cs:class:Pair
+symbol C#:A.cs:class:Other 13-20 "public class Other"
+symbol C#:A.cs:method:Other.Swap 14-15 "public void Swap()" qualified "Other.Swap" in C#:A.cs:class:Other
+symbol C#:A.cs:method:Other.Flip 16-17 "public void Flip()" qualified "Other.Flip" in C#:A.cs:class:Other
+symbol C#:A.cs:method:Other.Turn 18-19 "public void Turn()" qualified "Other.Turn" in C#:A.cs:class:Other
+symbol C#:A.cs:class:U 21-38 "public class U"
+symbol C#:A.cs:field:U._field 22-22 "_field _Pair" qualified "U._field" in C#:A.cs:class:U
+symbol C#:A.cs:field:U._lower 23-23 "_lower pair" qualified "U._lower" in C#:A.cs:class:U
+symbol C#:A.cs:field:U._ctl 24-24 "_ctl Pair" qualified "U._ctl" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.A 25-27 "public void A()" qualified "U.A" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.B 28-30 "public void B()" qualified "U.B" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.Ctl 31-33 "public void Ctl()" qualified "U.Ctl" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.P 34-37 "public void P(_Pair p, pair q)" qualified "U.P" in C#:A.cs:class:U
+CALLS C#:A.cs:method:U.A -> C#:A.cs:method:_Pair.Swap type_inferred 0.8 file/symbol
+CALLS C#:A.cs:method:U.B -> C#:A.cs:method:pair.Flip type_inferred 0.8 file/symbol
+CALLS C#:A.cs:method:U.Ctl -> C#:A.cs:method:Pair.Turn type_inferred 0.8 file/symbol
+CONTAINS C#:A.cs:class:Other -> C#:A.cs:method:Other.Flip exact 1 file/symbol
+CONTAINS C#:A.cs:class:Other -> C#:A.cs:method:Other.Swap exact 1 file/symbol
+CONTAINS C#:A.cs:class:Other -> C#:A.cs:method:Other.Turn exact 1 file/symbol
+CONTAINS C#:A.cs:class:Pair -> C#:A.cs:method:Pair.Turn exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._ctl exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._field exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._lower exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.A exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.B exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Ctl exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.P exact 1 file/symbol
+CONTAINS C#:A.cs:class:_Pair -> C#:A.cs:method:_Pair.Swap exact 1 file/symbol
+CONTAINS C#:A.cs:class:pair -> C#:A.cs:method:pair.Flip exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Other exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Pair exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:_Pair exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:pair exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._field exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._lower exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Other.Flip exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Other.Swap exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Other.Turn exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Pair.Turn exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.A exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.B exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.P exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:_Pair.Swap exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:pair.Flip exact 1 file/symbol
+PARAM_TYPE C#:A.cs:method:U.P -> C#:A.cs:class:_Pair exact 0.85 file/symbol
+PARAM_TYPE C#:A.cs:method:U.P -> C#:A.cs:class:pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:Pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:_Pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:U.P -> C#:A.cs:class:_Pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:U.P -> C#:A.cs:class:pair exact 0.85 file/symbol
+records sha256 0e4d40fa864cb814589042f1da24aa94ac30b5a5fc6cc7d976a1341c920223ca

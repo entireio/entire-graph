@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app/alpha/hooks.py" Python
+file "app/beta/hooks.py" Python
+file "app/main.py" Python
+symbol Python:app/alpha/hooks.py:function:handle 2-3 "def handle()"
+symbol Python:app/beta/hooks.py:function:handle 2-3 "def handle()"
+symbol Python:app/main.py:function:main 3-4 "def main()"
+CALLS Python:app/main.py:function:main -> Python:app/alpha/hooks.py:function:handle import_resolved 0.86 module/symbol
+DATA_FLOWS Python:app/alpha/hooks.py:function:handle -> Python:app/main.py:function:main import_resolved 0.75 module/symbol
+DEFINES file:app/alpha/hooks.py -> Python:app/alpha/hooks.py:function:handle exact 1 file/symbol
+DEFINES file:app/beta/hooks.py -> Python:app/beta/hooks.py:function:handle exact 1 file/symbol
+DEFINES file:app/main.py -> Python:app/main.py:function:main exact 1 file/symbol
+IMPORTS file:app/main.py -> file:app/alpha/hooks.py import_resolved 0.88 module/file
+records sha256 b991c75c8275071ea97e4fca3f20fe15e6f091473acb631455edc117157d54c9

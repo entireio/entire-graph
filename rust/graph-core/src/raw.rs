@@ -1,6 +1,7 @@
 //! Persistent change-analysis worker. One request at a time per pipe.
 //! Each field (path, language, source) starts with its u32 little-endian
-//! byte length. Source bytes go directly to the grammar, including NULs.
+//! byte length. Source bytes go directly to the grammar, including NULs,
+//! once a UTF-16, UTF-32 or Windows-1252 source is decoded (see encoding.rs).
 //! A response is one private JSON record, flushed before the next request.
 use crate::model::{Diagnostic, Entity, File, Parsed};
 use serde::Serialize;
@@ -14,6 +15,13 @@ struct Response<'a> {
     entities: &'a [Entity],
     failures: &'a [Diagnostic],
     warnings: &'a [Diagnostic],
+    // Comment- and whitespace-insensitive keys aligned with `entities`.
+    change: Option<crate::syntax::change::Change>,
+    // Per entity, a digest of the signature as written when the shown one
+    // redacts values (empty otherwise), so a diff without change keys still
+    // sees password="a" become password="b" as a signature change. Only the
+    // digest crosses the protocol, never the value.
+    written: Vec<String>,
 }
 
 fn field(input: &mut impl Read, max: usize) -> io::Result<Vec<u8>> {
@@ -82,11 +90,30 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
         let path = String::from_utf8_lossy(&field(&mut input, 4 << 20)?).into_owned();
         let language = String::from_utf8(field(&mut input, 64)?)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        let content = field(&mut input, 4 << 20)?;
-        let language = if (language == "V" && path.to_ascii_lowercase().ends_with(".v"))
-            || (language == "Puppet" && path.to_ascii_lowercase().ends_with(".pp"))
+        let mut content = field(&mut input, 4 << 20)?;
+        // A marked source that does not decode is not parsed; an unmarked
+        // one is parsed as it is, with a warning.
+        let (mut undecodable, mut undecoded) = (None, None);
+        // The original bytes of a decoded source: its encoding is part of the
+        // change, so it goes into the module key.
+        let mut decoded_from = None;
+        match crate::encoding::decode(&content) {
+            Ok(None) => {}
+            Ok(Some(text)) => decoded_from = Some(std::mem::replace(&mut content, text)),
+            Err(problem) if problem.marked => {
+                undecodable = Some(crate::encoding::diagnostic(&path, problem))
+            }
+            Err(problem) => undecoded = Some(crate::encoding::diagnostic(&path, problem)),
+        }
+        let lower = path.to_ascii_lowercase();
+        let language = if let Some(refined) =
+            crate::inventory::shared_extension_language(&path, &language, &content)
         {
-            crate::inventory::classify_content(&language, &content).to_owned()
+            refined.to_owned()
+        } else if (language == "V" && lower.ends_with(".v"))
+            || (language == "Puppet" && lower.ends_with(".pp"))
+        {
+            crate::inventory::classify_content(&path, &language, &content).to_owned()
         } else {
             language
         };
@@ -102,12 +129,37 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 && crate::pascal::unrelated_include(&file.path, &file.content))
             || crate::fallback::scripts::unclassified(&file.path, &file.language, &file.content);
         // Raw changes always need the full grammar, including C/C++.
+        let mut tree = None;
         let mut parsed = match file.language.as_str() {
             _ if unclassified => Default::default(),
+            _ if undecodable.is_some() => Parsed {
+                failures: undecodable.take().into_iter().collect(),
+                ..Default::default()
+            },
             "C" | "C++" => crate::syntax::c_family::parse(&file),
-            _ => crate::parse(&file),
+            _ => crate::parse_keeping(&file, Some(&mut tree)),
         };
+        if !unclassified {
+            parsed.warnings.extend(undecoded);
+        }
         combine_diagnostics(&mut parsed);
+        let change = (!unclassified)
+            .then(|| {
+                crate::syntax::change::keys(
+                    &file.path,
+                    &file.language,
+                    &file.content,
+                    &parsed.entities,
+                    tree.take(),
+                )
+            })
+            .flatten()
+            .map(|mut change| {
+                if let Some(original) = &decoded_from {
+                    change.mark_encoding(original);
+                }
+                change
+            });
         sequence += 1;
         serde_json::to_writer(
             &mut output,
@@ -118,6 +170,17 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
                 entities: &parsed.entities,
                 failures: &parsed.failures,
                 warnings: &parsed.warnings,
+                change,
+                written: parsed
+                    .entities
+                    .iter()
+                    .map(|e| {
+                        e.id_signature
+                            .as_deref()
+                            .map(crate::model::hash)
+                            .unwrap_or_default()
+                    })
+                    .collect(),
             },
         )?;
         output.write_all(b"\n")?;
@@ -169,6 +232,41 @@ mod tests {
     }
 
     #[test]
+    fn shared_extensions_follow_content_in_changes() {
+        let mut input = Vec::new();
+        for request in [
+            [
+                "foo.m",
+                "Objective-C",
+                "function y = foo(x)\n  y = x;\nend\n",
+            ],
+            [
+                "ctrl.m",
+                "Objective-C",
+                "@implementation Foo\n- (int)bar { return 1; }\n@end\n",
+            ],
+            ["shader.fs", "F#", "#version 330\nvoid main() {}\n"],
+            ["a.fs", "F#", "module M\nlet f x = x + 1\n"],
+        ] {
+            for field in request {
+                input.extend((field.len() as u32).to_le_bytes());
+                input.extend(field.as_bytes());
+            }
+        }
+        let mut output = Vec::new();
+        serve(&input[..], &mut output).unwrap();
+        let replies: Vec<_> = serde_json::Deserializer::from_slice(&output)
+            .into_iter::<serde_json::Value>()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let languages: Vec<_> = replies.iter().map(|r| r["language"].clone()).collect();
+        assert_eq!(languages, ["MATLAB", "Objective-C", "GLSL", "F#"]);
+        for reply in &replies {
+            assert_eq!(reply["failures"], serde_json::json!([]), "{reply}");
+        }
+    }
+
+    #[test]
     fn syntax_errors_take_precedence_over_partial_results_and_warnings() {
         let issue = |code: &str, detail: &str| Diagnostic {
             code: code.into(),
@@ -196,6 +294,43 @@ mod tests {
         ] {
             assert!(parsed.failures[0].detail.contains(expected));
         }
+    }
+
+    #[test]
+    fn decodes_other_encodings_and_names_undecodable_sources() {
+        let text = "def größe():\n    return 1\n";
+        let utf16: Vec<u8> = [0xFE, 0xFF]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_be_bytes))
+            .collect();
+        let mut input = Vec::new();
+        for source in [
+            text.as_bytes(),
+            &utf16,
+            b"def a():\n    return '\x81'\n",
+            b"\xff\xfed\x00e\x00f",
+        ] {
+            for field in [b"a.py".as_slice(), b"Python", source] {
+                input.extend((field.len() as u32).to_le_bytes());
+                input.extend(field);
+            }
+        }
+        let mut output = Vec::new();
+        serve(&input[..], &mut output).unwrap();
+        let replies: Vec<serde_json::Value> = serde_json::Deserializer::from_slice(&output)
+            .into_iter()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(replies[0]["entities"][0]["name"], "größe");
+        assert_eq!(replies[1]["entities"], replies[0]["entities"]);
+        assert_eq!(replies[1]["failures"], serde_json::json!([]));
+        // Unmarked and undecodable: parsed as it is, with a warning.
+        assert_eq!(replies[2]["entities"][0]["name"], "a");
+        assert_eq!(replies[2]["failures"], serde_json::json!([]));
+        assert_eq!(replies[2]["warnings"][0]["code"], "W_UNDECODED_SOURCE");
+        // A malformed UTF-16 source behind its mark is not parsed.
+        assert_eq!(replies[3]["entities"], serde_json::json!([]));
+        assert_eq!(replies[3]["failures"][0]["code"], "E_UNSUPPORTED_ENCODING");
     }
 
     #[test]
@@ -236,3 +371,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "raw_change_tests.rs"]
+mod change_tests;

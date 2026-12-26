@@ -1,0 +1,11 @@
+fixture-archive v1
+file "A.cs" 239
+public class Widget {}
+public class Box<T> {}
+public class Holder {
+    private readonly Box<Widget> _factory;
+    public Box<Widget> Prop { get; set; }
+    public Box<Widget> Ret() { return null; }
+    public void Par(Box<Widget> p) {}
+}
+

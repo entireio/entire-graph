@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Status.php" PHP
+symbol PHP:Status.php:enum:Status 2-6 "enum Status: string"
+symbol PHP:Status.php:field:Status.Active 3-3 "Active" qualified "Status.Active" in PHP:Status.php:enum:Status
+symbol PHP:Status.php:field:Status.Off 4-4 "Off" qualified "Status.Off" in PHP:Status.php:enum:Status
+symbol PHP:Status.php:method:Status.nameFor 5-5 "public function nameFor(): string" qualified "Status.nameFor" in PHP:Status.php:enum:Status
+symbol PHP:Status.php:function:helper152 7-7 "function helper152(string $v): string"
+symbol PHP:Status.php:function:topLevel 8-8 "function topLevel(): string"
+CALLS PHP:Status.php:method:Status.nameFor -> PHP:Status.php:function:helper152 exact 0.92 file/symbol
+CONTAINS PHP:Status.php:enum:Status -> PHP:Status.php:field:Status.Active exact 1 file/symbol
+CONTAINS PHP:Status.php:enum:Status -> PHP:Status.php:field:Status.Off exact 1 file/symbol
+CONTAINS PHP:Status.php:enum:Status -> PHP:Status.php:method:Status.nameFor exact 1 file/symbol
+DATA_FLOWS PHP:Status.php:function:helper152 -> PHP:Status.php:method:Status.nameFor exact 0.75 file/symbol
+DEFINES file:Status.php -> PHP:Status.php:enum:Status exact 1 file/symbol
+DEFINES file:Status.php -> PHP:Status.php:field:Status.Active exact 1 file/symbol
+DEFINES file:Status.php -> PHP:Status.php:field:Status.Off exact 1 file/symbol
+DEFINES file:Status.php -> PHP:Status.php:function:helper152 exact 1 file/symbol
+DEFINES file:Status.php -> PHP:Status.php:function:topLevel exact 1 file/symbol
+DEFINES file:Status.php -> PHP:Status.php:method:Status.nameFor exact 1 file/symbol
+USES_TYPE PHP:Status.php:function:topLevel -> PHP:Status.php:enum:Status import_resolved 0.85 module/symbol
+records sha256 b761457898ece2b6f4cc309c7644ef512dcc5b87d2a41cf6b542eabf525f5b06

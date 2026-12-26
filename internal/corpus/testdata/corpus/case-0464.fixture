@@ -1,0 +1,20 @@
+fixture-archive v1
+file "entry.sh" 61
+#!/bin/bash
+. ./lib/a.sh
+. ./lib/b.sh
+main() {
+  a_fn
+}
+main
+
+file "lib/a.sh" 18
+a_fn() {
+  b_fn
+}
+
+file "lib/b.sh" 20
+b_fn() {
+  echo b
+}
+

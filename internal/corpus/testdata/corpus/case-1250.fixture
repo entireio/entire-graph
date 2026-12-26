@@ -1,0 +1,37 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/c_alias.py" 87
+from pkg import gate as m_gate
+
+def run_plain_alias():
+    return m_gate.validate([1])
+
+file "pkg/c_direct.py" 74
+from pkg.gate import validate
+
+def run_direct():
+    return validate([1])
+
+file "pkg/c_dotted.py" 79
+import pkg.gate as g_alias
+
+def run_dotted():
+    return g_alias.validate([1])
+
+file "pkg/c_plain.py" 69
+from pkg import gate
+
+def run_plain():
+    return gate.validate([1])
+
+file "pkg/c_rel.py" 77
+from . import gate as r_gate
+
+def run_rel():
+    return r_gate.validate([1])
+
+file "pkg/gate.py" 42
+def validate(rows):
+    return bool(rows)
+

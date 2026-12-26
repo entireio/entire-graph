@@ -1,0 +1,9 @@
+fixture-archive v1
+file "cls.R" 354
+Base <- setRefClass("Base", fields = list(x = "numeric"))
+Derived <- setRefClass("Derived", contains = "Base", fields = list(y = "numeric"))
+B6 <- R6Class("B6", public = list(a = function() 1))
+D6 <- R6Class("D6", inherit = B6, public = list(b = function() 2))
+setClass("S4Base", representation(x = "numeric"))
+setClass("S4Derived", contains = "S4Base")
+

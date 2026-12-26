@@ -257,8 +257,10 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 	// dispatches to the focus), but it can still depend on the focus.
 	positions := map[string]int{}
 	seeds := map[string]bool{}
+	bases := map[string]bool{}
 	for _, t := range through {
 		seeds[t.id] = true
+		bases[t.id] = t.detail == impactThroughBaseDetail
 		push(node{t.id, t.path(), t.state, true})
 		r.Through = append(r.Through, endpoints[t.id])
 	}
@@ -275,6 +277,11 @@ func (g impactGraphIndex) traverse(ctx context.Context, focus string, through []
 			depth := len(current.path.Steps) + 1
 			var edges []sem.RelationRecord
 			for _, index := range g.incoming[current.id] {
+				// Another override of a base method is a sibling of the focus:
+				// changing the focus never changes it or calls made to it.
+				if current.seed && bases[current.id] && g.edges[index].Type == "OVERRIDES" {
+					continue
+				}
 				if g.allowed(g.edges[index]) {
 					edges = append(edges, g.edges[index])
 				}
@@ -403,4 +410,15 @@ func writeImpactPaths(out io.Writer, response impactResponse) {
 	}
 	section("Covering tests", r.CoveringTests)
 	section("Dependents", r.Results)
+	// Importers are files, which the symbol walk does not traverse.
+	if importers := response.Importers; importers != nil {
+		fmt.Fprintf(out, "\nImporters (%d):\n", importers.Total)
+		for i, entry := range importers.Entries {
+			if response.textLimit > 0 && i >= response.textLimit {
+				fmt.Fprintf(out, "- ... +%d more (use --format json for the full list)\n", importers.Total-i)
+				break
+			}
+			fmt.Fprintf(out, "- %s\n", formatImpactEntryLocation(entry))
+		}
+	}
 }

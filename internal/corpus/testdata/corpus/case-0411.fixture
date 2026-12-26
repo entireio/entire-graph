@@ -1,0 +1,15 @@
+fixture-archive v1
+file "p.sql" 322
+CREATE TABLE tenants (id INTEGER PRIMARY KEY);
+
+CREATE FUNCTION current_tenant() RETURNS INTEGER AS $$
+    SELECT 1;
+$$ LANGUAGE sql;
+
+ALTER TABLE tenants ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_isolation ON tenants
+  FOR SELECT USING (id = current_tenant());
+
+CREATE TABLE after_policy (id INTEGER PRIMARY KEY);
+

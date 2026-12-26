@@ -1,0 +1,19 @@
+fixture-archive v1
+file "b.sql" 365
+CREATE TABLE [dbo].[Alpha] (
+    [Id] INT NOT NULL PRIMARY KEY
+);
+
+CREATE TABLE [dbo].[Beta] (
+    [Id] INT NOT NULL PRIMARY KEY,
+    [AlphaId] INT NOT NULL,
+    CONSTRAINT [FK_Beta_Alpha] FOREIGN KEY ([AlphaId]) REFERENCES [dbo].[Alpha] ([Id])
+);
+
+CREATE PROCEDURE [dbo].[usp_GetAlpha]
+    @Id INT
+AS
+BEGIN
+    SELECT [Id] FROM [dbo].[Alpha] WHERE [Id] = @Id;
+END
+

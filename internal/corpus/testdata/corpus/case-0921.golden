@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "animal.lua" Lua
+symbol Lua:animal.lua:function:Animal.other 2-4 "function Animal:other() end" qualified "Animal.other"
+symbol Lua:animal.lua:function:Animal.helper 4-6 "function Animal.helper() end" qualified "Animal.helper"
+symbol Lua:animal.lua:function:Animal.speak 6-10 "function Animal:speak()" qualified "Animal.speak"
+symbol Lua:animal.lua:function:unrelated 10-12 "function unrelated() end"
+symbol Lua:animal.lua:function:Animal.walk 12-16 "function Animal:walk(o)" qualified "Animal.walk"
+CALLS Lua:animal.lua:function:Animal.speak -> Lua:animal.lua:function:Animal.helper exact 0.92 file/symbol
+CALLS Lua:animal.lua:function:Animal.speak -> Lua:animal.lua:function:Animal.other exact 0.92 file/symbol
+CALLS Lua:animal.lua:function:Animal.walk -> Lua:animal.lua:function:unrelated exact 0.92 file/symbol
+DEFINES file:animal.lua -> Lua:animal.lua:function:Animal.helper exact 1 file/symbol
+DEFINES file:animal.lua -> Lua:animal.lua:function:Animal.other exact 1 file/symbol
+DEFINES file:animal.lua -> Lua:animal.lua:function:Animal.speak exact 1 file/symbol
+DEFINES file:animal.lua -> Lua:animal.lua:function:Animal.walk exact 1 file/symbol
+DEFINES file:animal.lua -> Lua:animal.lua:function:unrelated exact 1 file/symbol
+records sha256 be9ec6571ab2b8b3329db1295109c4da2a9360dff60147e7e30f1ade86f75eca

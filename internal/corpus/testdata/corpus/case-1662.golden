@@ -1,0 +1,71 @@
+stats files=6 parsed=6 symbols=17 relations=43 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/base.ts" TypeScript
+file "src/index.ts" TypeScript
+file "src/named.ts" TypeScript
+file "src/ns.ts" TypeScript
+file "src/router.ts" TypeScript
+file "src/use.ts" TypeScript
+external external:type:Renamed type "Renamed"
+external external:type:Router2 type "Router2"
+symbol TypeScript:src/base.ts:class:Base 1-1 "class Base<T, U>"
+symbol TypeScript:src/base.ts:method:Base.run 1-1 "run(): void" qualified "Base.run" in TypeScript:src/base.ts:class:Base
+symbol TypeScript:src/base.ts:class:Plain 2-2 "class Plain"
+symbol TypeScript:src/base.ts:interface:C 3-3 "interface C"
+symbol TypeScript:src/base.ts:interface:D 4-4 "interface D<E>"
+symbol TypeScript:src/ns.ts:class:NsBase 1-1 "class NsBase"
+symbol TypeScript:src/ns.ts:method:NsBase.go 1-1 "go(): void" qualified "NsBase.go" in TypeScript:src/ns.ts:class:NsBase
+symbol TypeScript:src/router.ts:interface:Router 1-1 "interface Router<T>"
+symbol TypeScript:src/router.ts:class:RegExpRouter 2-4 "class RegExpRouter<T> implements Router<T>"
+symbol TypeScript:src/router.ts:method:RegExpRouter.add 3-3 "add(p: string, h: T): void" qualified "RegExpRouter.add" in TypeScript:src/router.ts:class:RegExpRouter
+symbol TypeScript:src/use.ts:class:LinearRouter 5-5 "class LinearRouter<T> implements Router2<T>"
+symbol TypeScript:src/use.ts:class:A 6-6 "class A<T> extends Base<T, string>"
+symbol TypeScript:src/use.ts:class:A2 7-7 "class A2 extends Plain implements C, D<number>"
+symbol TypeScript:src/use.ts:class:A3 8-8 "class A3 extends ns.NsBase"
+symbol TypeScript:src/use.ts:class:A4 9-9 "class A4 extends b.Base<number, string>"
+symbol TypeScript:src/use.ts:class:A5 10-10 "class A5 extends Renamed<number, string>"
+symbol TypeScript:src/use.ts:function:mk 11-11 "function mk()"
+CALLS TypeScript:src/use.ts:function:mk -> TypeScript:src/router.ts:method:RegExpRouter.add type_inferred 0.85 module/symbol
+CONSTRUCTS TypeScript:src/use.ts:function:mk -> TypeScript:src/router.ts:class:RegExpRouter import_resolved 0.86 module/symbol
+CONTAINS TypeScript:src/base.ts:class:Base -> TypeScript:src/base.ts:method:Base.run exact 1 file/symbol
+CONTAINS TypeScript:src/ns.ts:class:NsBase -> TypeScript:src/ns.ts:method:NsBase.go exact 1 file/symbol
+CONTAINS TypeScript:src/router.ts:class:RegExpRouter -> TypeScript:src/router.ts:method:RegExpRouter.add exact 1 file/symbol
+DEFINES file:src/base.ts -> TypeScript:src/base.ts:class:Base exact 1 file/symbol
+DEFINES file:src/base.ts -> TypeScript:src/base.ts:class:Plain exact 1 file/symbol
+DEFINES file:src/base.ts -> TypeScript:src/base.ts:interface:C exact 1 file/symbol
+DEFINES file:src/base.ts -> TypeScript:src/base.ts:interface:D exact 1 file/symbol
+DEFINES file:src/base.ts -> TypeScript:src/base.ts:method:Base.run exact 1 file/symbol
+DEFINES file:src/ns.ts -> TypeScript:src/ns.ts:class:NsBase exact 1 file/symbol
+DEFINES file:src/ns.ts -> TypeScript:src/ns.ts:method:NsBase.go exact 1 file/symbol
+DEFINES file:src/router.ts -> TypeScript:src/router.ts:class:RegExpRouter exact 1 file/symbol
+DEFINES file:src/router.ts -> TypeScript:src/router.ts:interface:Router exact 1 file/symbol
+DEFINES file:src/router.ts -> TypeScript:src/router.ts:method:RegExpRouter.add exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:class:A exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:class:A2 exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:class:A3 exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:class:A4 exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:class:A5 exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:class:LinearRouter exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:mk exact 1 file/symbol
+EXTENDS TypeScript:src/use.ts:class:A2 -> TypeScript:src/base.ts:class:Plain name_only 0.85 module/symbol
+EXTENDS TypeScript:src/use.ts:class:A3 -> TypeScript:src/ns.ts:class:NsBase name_only 0.85 module/symbol
+EXTENDS TypeScript:src/use.ts:class:A4 -> TypeScript:src/base.ts:class:Base name_only 0.85 module/symbol
+EXTENDS TypeScript:src/use.ts:class:A5 -> external:type:Renamed name_only 0.8 external/external
+EXTENDS TypeScript:src/use.ts:class:A -> TypeScript:src/base.ts:class:Base name_only 0.85 module/symbol
+IMPLEMENTS TypeScript:src/router.ts:class:RegExpRouter -> TypeScript:src/router.ts:interface:Router exact 0.9 file/symbol
+IMPLEMENTS TypeScript:src/use.ts:class:A2 -> TypeScript:src/base.ts:interface:C name_only 0.85 module/symbol
+IMPLEMENTS TypeScript:src/use.ts:class:A2 -> TypeScript:src/base.ts:interface:D name_only 0.85 module/symbol
+IMPLEMENTS TypeScript:src/use.ts:class:LinearRouter -> external:type:Router2 name_only 0.8 external/external
+IMPORTS file:src/index.ts -> file:src/base.ts import_resolved 0.95 module/file
+IMPORTS file:src/index.ts -> file:src/router.ts import_resolved 0.95 module/file
+IMPORTS file:src/named.ts -> file:src/base.ts import_resolved 0.95 module/file
+IMPORTS file:src/use.ts -> file:src/base.ts import_resolved 0.95 module/file
+IMPORTS file:src/use.ts -> file:src/index.ts import_resolved 0.95 module/file
+IMPORTS file:src/use.ts -> file:src/named.ts import_resolved 0.95 module/file
+IMPORTS file:src/use.ts -> file:src/ns.ts import_resolved 0.95 module/file
+INHERITS TypeScript:src/use.ts:class:A2 -> TypeScript:src/base.ts:class:Plain name_only 0.85 module/symbol
+INHERITS TypeScript:src/use.ts:class:A3 -> TypeScript:src/ns.ts:class:NsBase name_only 0.85 module/symbol
+INHERITS TypeScript:src/use.ts:class:A4 -> TypeScript:src/base.ts:class:Base name_only 0.85 module/symbol
+INHERITS TypeScript:src/use.ts:class:A5 -> external:type:Renamed name_only 0.8 external/external
+INHERITS TypeScript:src/use.ts:class:A -> TypeScript:src/base.ts:class:Base name_only 0.85 module/symbol
+records sha256 4873164a1bf30d0f94e8054602db511cceb0da2217ee5c05969d5e862595073c

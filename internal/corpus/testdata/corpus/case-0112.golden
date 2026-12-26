@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "m.sql" SQL
+symbol SQL:m.sql:table:users 1-1 "CREATE TABLE \"users\" (\"id\" integer PRIMARY KEY)"
+symbol SQL:m.sql:table:orders 2-2 "CREATE TABLE \"orders\" (\"id\" integer PRIMARY KEY, \"user_id\" integer)"
+symbol SQL:m.sql:table:plain_child 4-4 "CREATE TABLE plain_child (id int, uid int REFERENCES users(id))"
+DEFINES file:m.sql -> SQL:m.sql:table:orders exact 1 file/symbol
+DEFINES file:m.sql -> SQL:m.sql:table:plain_child exact 1 file/symbol
+DEFINES file:m.sql -> SQL:m.sql:table:users exact 1 file/symbol
+USES_TYPE SQL:m.sql:table:plain_child -> SQL:m.sql:table:users name_only 0.8 file/symbol
+records sha256 bdbd8798babdfe0f249541bc56c483ea26051ed3d6972d0daea6d78581e679a1

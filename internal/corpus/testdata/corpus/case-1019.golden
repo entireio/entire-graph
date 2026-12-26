@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "ov.py" Python
+external external:import:typing import "typing"
+external external:import:typing.overload import "typing.overload"
+symbol Python:ov.py:function:conv 7-8 "def conv(x)"
+symbol Python:ov.py:function:outer 10-17 "def outer()"
+symbol Python:ov.py:function:inner 15-16 "def inner(x)" in Python:ov.py:function:outer
+symbol Python:ov.py:class:K 19-25 "class K"
+symbol Python:ov.py:method:K.m 24-25 "def m(self, x)" qualified "K.m" in Python:ov.py:class:K
+symbol Python:ov.py:function:user 27-28 "def user()"
+CALLS Python:ov.py:function:user -> Python:ov.py:function:conv exact 0.92 file/symbol
+CONTAINS Python:ov.py:class:K -> Python:ov.py:method:K.m exact 1 file/symbol
+CONTAINS Python:ov.py:function:outer -> Python:ov.py:function:inner exact 1 file/symbol
+DATA_FLOWS Python:ov.py:function:conv -> Python:ov.py:function:user exact 0.75 file/symbol
+DEFINES file:ov.py -> Python:ov.py:class:K exact 1 file/symbol
+DEFINES file:ov.py -> Python:ov.py:function:conv exact 1 file/symbol
+DEFINES file:ov.py -> Python:ov.py:function:inner exact 1 file/symbol
+DEFINES file:ov.py -> Python:ov.py:function:outer exact 1 file/symbol
+DEFINES file:ov.py -> Python:ov.py:function:user exact 1 file/symbol
+DEFINES file:ov.py -> Python:ov.py:method:K.m exact 1 file/symbol
+IMPORTS file:ov.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:ov.py -> external:import:typing.overload name_only 0.8 external/external
+records sha256 8302b1ccf8651d13759e1d40dd71509e1651823b8bbf29ede05dda7826e559fe

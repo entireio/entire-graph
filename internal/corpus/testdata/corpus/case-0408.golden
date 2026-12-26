@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "t.sql" SQL
+symbol SQL:t.sql:table:dbo.Customer 1-3 "CREATE TABLE [dbo].[Customer] ( [Id] INT NOT NULL PRIMARY KEY )" qualified "dbo.Customer"
+symbol SQL:t.sql:table:dbo.Order 4-6 "CREATE TABLE [dbo].[Order] ( [Id] INT NOT NULL PRIMARY KEY )" qualified "dbo.Order"
+symbol SQL:t.sql:table:dbo.Invoice 7-9 "CREATE TABLE [dbo].[Invoice] ( [Id] INT NOT NULL PRIMARY KEY )" qualified "dbo.Invoice"
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.Customer exact 1 file/symbol
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.Invoice exact 1 file/symbol
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.Order exact 1 file/symbol
+records sha256 75dd52a12959e5af48e0d8db6ba5d50ea7fe357ae3f9cd02352a16ba52b80be0

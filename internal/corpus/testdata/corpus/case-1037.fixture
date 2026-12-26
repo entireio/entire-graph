@@ -1,0 +1,12 @@
+fixture-archive v1
+file "A.scala" 167
+package p
+trait Logging
+trait Database
+class Service { self: Logging with Database =>
+  def run(): Unit = ()
+}
+trait Cake { this: Logging =>
+  def bake(): Unit = ()
+}
+

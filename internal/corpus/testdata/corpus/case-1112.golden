@@ -1,0 +1,32 @@
+stats files=1 parsed=1 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:class:Base 1-4 "class Base"
+symbol Swift:a.swift:method:Base.ping 2-2 "func ping()" qualified "Base.ping" in Swift:a.swift:class:Base
+symbol Swift:a.swift:method:Base.save 3-3 "func save()" qualified "Base.save" in Swift:a.swift:class:Base
+symbol Swift:a.swift:class:Child 5-8 "class Child: Base"
+symbol Swift:a.swift:method:Child.ping 6-6 "override func ping()" qualified "Child.ping" in Swift:a.swift:class:Child
+symbol Swift:a.swift:method:Child.go 7-7 "func go()" qualified "Child.go" in Swift:a.swift:class:Child
+symbol Swift:a.swift:class:Other 9-12 "class Other"
+symbol Swift:a.swift:method:Other.ping 10-10 "func ping()" qualified "Other.ping" in Swift:a.swift:class:Other
+symbol Swift:a.swift:method:Other.save 11-11 "func save()" qualified "Other.save" in Swift:a.swift:class:Other
+CALLS Swift:a.swift:method:Child.go -> Swift:a.swift:method:Base.save name_only 0.62 file/symbol
+CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.ping exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.save exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Child -> Swift:a.swift:method:Child.go exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Child -> Swift:a.swift:method:Child.ping exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Other -> Swift:a.swift:method:Other.ping exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Other -> Swift:a.swift:method:Other.save exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Base exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Child exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Other exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Base.ping exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Base.save exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Child.go exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Child.ping exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Other.ping exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Other.save exact 1 file/symbol
+EXTENDS Swift:a.swift:class:Child -> Swift:a.swift:class:Base exact 0.9 file/symbol
+INHERITS Swift:a.swift:class:Child -> Swift:a.swift:class:Base exact 0.9 file/symbol
+OVERRIDES Swift:a.swift:method:Child.ping -> Swift:a.swift:method:Base.ping exact 0.85 module/symbol
+records sha256 f31824a531cc937fc3a5cba739ece12d6d0cdc3c5f1f6525c8597e2e8e8b43cd

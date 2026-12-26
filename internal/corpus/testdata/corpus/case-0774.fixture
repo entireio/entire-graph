@@ -1,0 +1,33 @@
+fixture-archive v1
+file "app/app.go" 236
+package app
+
+import "example.com/m/store"
+
+type Local struct{}
+
+func (l *Local) Save() {}
+
+func Shadow() {
+	{
+		store := &Local{}
+		store.Save()
+	}
+	store.Load()
+}
+
+func Param(store *Local) { store.Save() }
+
+func Ctl() { store.Save() }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "store/store.go" 45
+package store
+
+func Save() {}
+func Load() {}
+

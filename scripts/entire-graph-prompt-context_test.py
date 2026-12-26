@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Hermetic tests for entire-graph-prompt-context.py (fake graph binary, temp cache; no network, no real index)."""
+from pathlib import Path
 import importlib.util, io, json, os, stat, subprocess, sys, tempfile, unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("pc", os.path.join(HERE, "entire-graph-prompt-context.py"))
@@ -41,7 +42,7 @@ PROBE_OK = "#!/bin/sh\n[ \"$1\" = version ] && { echo '{\"provider\":\"entire-gr
 class T(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
-        self.fake = os.path.join(self.d, "fake-graph"); open(self.fake, "w").write(FAKE)
+        self.fake = os.path.join(self.d, "fake-graph"); Path(self.fake).write_text(FAKE)
         os.chmod(self.fake, os.stat(self.fake).st_mode | stat.S_IEXEC)
         self.args = os.path.join(self.d, "args")
         self.env = {"ENTIRE_GRAPH_PROMPT_CONTEXT": "1", "ENTIRE_GRAPH_BIN": self.fake, "FAKE_ARGS": self.args,
@@ -57,10 +58,10 @@ class T(unittest.TestCase):
     def test_reads_current_user_input_field(self):
         rc, out = self.run_hook({"user_input": "Fix the crash in Handler", "session_id": "u1", "cwd": self.d})
         self.assertTrue(out)
-        a = open(self.args).read().split("\n"); self.assertEqual(a[a.index("--query") + 1], "Fix the crash in Handler")
+        a = Path(self.args).read_text().split("\n"); self.assertEqual(a[a.index("--query") + 1], "Fix the crash in Handler")
     def test_user_input_preferred_over_legacy_prompt(self):
         self.run_hook({"user_input": "new field", "prompt": "old field", "session_id": "u2", "cwd": self.d})
-        a = open(self.args).read().split("\n"); self.assertEqual(a[a.index("--query") + 1], "new field")
+        a = Path(self.args).read_text().split("\n"); self.assertEqual(a[a.index("--query") + 1], "new field")
     def test_compact_tight_budget_forms_stripped(self):
         answer = ("I:miss/1349 Q:374 P:276 T:2001\n!D W1 F13 L9/72 X2\n!LOW s=8.4\n"
                   "1. src/a.go:10-20 Handler s=9.1\nfunc Handler() {}\nI:x = 1  // code line, kept\n")
@@ -86,7 +87,7 @@ class T(unittest.TestCase):
     def test_large_context_budget_has_a_finite_cap(self):
         env = dict(self.env, ENTIRE_GRAPH_PROMPT_CONTEXT_BYTES="999999999")
         self.run_hook(self.ev(), env)
-        args = open(self.args).read().splitlines()
+        args = Path(self.args).read_text().splitlines()
         self.assertEqual(args[args.index("--max-context-bytes") + 1], "16384")
     def test_diagnostic_only_answers_add_no_locations(self):
         for marker in ("!N I:miss X5", "!N X5", "!D", "!D W1 F2 L3/4 I:hit X5"):
@@ -106,7 +107,7 @@ class T(unittest.TestCase):
             self.assertNotIn(banned, ctx["additionalContext"])
     def test_query_is_first_nonempty_line_truncated_and_flags_pinned(self):
         self.run_hook(self.ev(prompt="\n\n  " + "x" * 300 + "  \nsecond"))
-        a = open(self.args).read().split("\n")
+        a = Path(self.args).read_text().split("\n")
         self.assertEqual(a[a.index("--query") + 1], "x" * 160)
         for flag, val in (("--format", "agent"), ("--max-context-bytes", "2048"), ("--profile", "full"), ("--repo", self.d)):
             self.assertEqual(a[a.index(flag) + 1], val)
@@ -119,16 +120,16 @@ class T(unittest.TestCase):
         self.assertEqual(self.run_hook(self.ev(prompt="/compact"))[1], "")
         self.assertEqual(self.run_hook(self.ev(prompt="   \n "))[1], "")
     def test_fails_open_on_error_and_bad_json(self):
-        bad = os.path.join(self.d, "bad"); open(bad, "w").write(PROBE_OK + "echo '1. src/a.go:1-2 X s=1'\necho 'partial output'\nexit 3\n"); os.chmod(bad, 0o755)
+        bad = os.path.join(self.d, "bad"); Path(bad).write_text(PROBE_OK + "echo '1. src/a.go:1-2 X s=1'\necho 'partial output'\nexit 3\n"); os.chmod(bad, 0o755)
         env = dict(self.env, ENTIRE_GRAPH_BIN=bad)
         self.assertEqual(self.run_hook(self.ev(), env), (0, ""))
         self.assertEqual(pc.main(stdin=io.StringIO("not json"), stdout=io.StringIO(), env=self.env), 0)
     def calls(self):
-        return open(self.args + ".calls").read().splitlines()
+        return Path(self.args + ".calls").read_text().splitlines()
     def test_searches_committed_tree_with_head(self):
         rc, out = self.run_hook(self.ev())
         self.assertTrue(out)
-        a = open(self.args).read().split("\n"); self.assertIn("--head", a)
+        a = Path(self.args).read_text().split("\n"); self.assertIn("--head", a)
         self.assertEqual(len([c for c in self.calls() if c.startswith("search ")]), 1)
     def test_falls_back_once_without_head_when_rejected(self):
         rc, out = self.run_hook(self.ev(), dict(self.env, FAKE_REJECT_HEAD="1"))
@@ -137,7 +138,7 @@ class T(unittest.TestCase):
         self.assertEqual(len(searches), 2)
         self.assertIn("--head", searches[0].split()); self.assertNotIn("--head", searches[1].split())
     def test_no_retry_on_other_failures(self):
-        bad = os.path.join(self.d, "bad"); open(bad, "w").write(
+        bad = os.path.join(self.d, "bad"); Path(bad).write_text(
             PROBE_OK + "echo x >> \"$FAKE_ARGS.calls\"\necho 'search does not accept --headx' >&2\nexit 2\n")
         os.chmod(bad, 0o755)
         self.assertEqual(self.run_hook(self.ev(), dict(self.env, ENTIRE_GRAPH_BIN=bad)), (0, ""))
@@ -159,19 +160,19 @@ class T(unittest.TestCase):
         finally:
             pc.run_bounded = real
         self.assertTrue(seen and all(t is not None and t <= 8 for t in seen), seen)
-        hooks = json.load(open(os.path.join(HERE, "..", "hooks", "hooks.json")))
+        hooks = json.loads((Path(HERE).parent / "hooks" / "hooks.json").read_text())
         cmd = [h for e in hooks["hooks"]["UserPromptSubmit"] for h in e["hooks"]
                if "entire-graph-prompt-context.py" in h["command"]][0]
         self.assertGreater(cmd["timeout"], pc.TIMEOUT_S + pc.PROBE_TIMEOUT_S)
     def test_timeout_fails_open(self):
-        slow = os.path.join(self.d, "slow"); open(slow, "w").write(PROBE_OK + "exec sleep 5\n"); os.chmod(slow, 0o755)
+        slow = os.path.join(self.d, "slow"); Path(slow).write_text(PROBE_OK + "exec sleep 5\n"); os.chmod(slow, 0o755)
         old = pc.TIMEOUT_S; pc.TIMEOUT_S = 0.3
         try:
             self.assertEqual(self.run_hook(self.ev(), dict(self.env, ENTIRE_GRAPH_BIN=slow)), (0, ""))
         finally:
             pc.TIMEOUT_S = old
     def marker(self, session="s1"):
-        return json.load(open(pc.once_marker(self.env, session)))
+        return json.loads(Path(pc.once_marker(self.env, session)).read_text())
     def test_probe_runs_once_before_search(self):
         self.assertTrue(self.run_hook(self.ev())[1])
         c = self.calls(); self.assertEqual(c[0], "version --json"); self.assertTrue(c[1].startswith("search "))
@@ -208,13 +209,13 @@ class T(unittest.TestCase):
         self.assertEqual(self.run_hook(self.ev(session="s9"), env), (0, ""))
         self.assertEqual(self.marker("s9"), {"probe": "absent"})
     def test_probe_rejects_other_provider_and_slow_probe(self):
-        other = os.path.join(self.d, "other"); open(other, "w").write(
+        other = os.path.join(self.d, "other"); Path(other).write_text(
             "#!/bin/sh\necho \"$*\" >> \"$FAKE_ARGS.calls\"\necho '{\"provider\":\"something-else\"}'\n")
         os.chmod(other, 0o755)
         self.assertEqual(self.run_hook(self.ev(), dict(self.env, ENTIRE_GRAPH_BIN=other)), (0, ""))
         self.assertEqual(self.calls(), ["version --json"])
         self.assertEqual(pc.PROBE_TIMEOUT_S, 3)
-        slow = os.path.join(self.d, "slowprobe"); open(slow, "w").write("#!/bin/sh\nexec sleep 5\n"); os.chmod(slow, 0o755)
+        slow = os.path.join(self.d, "slowprobe"); Path(slow).write_text("#!/bin/sh\nexec sleep 5\n"); os.chmod(slow, 0o755)
         old = pc.PROBE_TIMEOUT_S; pc.PROBE_TIMEOUT_S = 0.3
         try:
             self.assertEqual(self.run_hook(self.ev(session="s3"), dict(self.env, ENTIRE_GRAPH_BIN=slow)), (0, ""))
@@ -237,9 +238,9 @@ class T(unittest.TestCase):
         pc.handle(io.StringIO(json.dumps({"user_input": 3, "prompt": "Fix the crash", "session_id": "m4",
                                           "cwd": ["x"]})), out, env)
         self.assertTrue(out.getvalue())
-        a = open(self.args).read().split("\n"); self.assertEqual(a[a.index("--query") + 1], "Fix the crash")
+        a = Path(self.args).read_text().split("\n"); self.assertEqual(a[a.index("--query") + 1], "Fix the crash")
     def test_script_exits_zero_on_unexpected_error(self):
-        blocker = os.path.join(self.d, "cache-is-a-file"); open(blocker, "w").close()
+        blocker = os.path.join(self.d, "cache-is-a-file"); Path(blocker).touch()
         env = dict(self.env, XDG_CACHE_HOME=blocker)  # makedirs under a regular file raises
         with self.assertRaises(OSError):
             pc.handle(io.StringIO(json.dumps(self.ev())), io.StringIO(), env)
@@ -272,7 +273,7 @@ class T(unittest.TestCase):
 
     def test_budget_override(self):
         self.run_hook(self.ev(), dict(self.env, ENTIRE_GRAPH_PROMPT_CONTEXT_BYTES="4096"))
-        a = open(self.args).read().split("\n"); self.assertEqual(a[a.index("--max-context-bytes") + 1], "4096")
+        a = Path(self.args).read_text().split("\n"); self.assertEqual(a[a.index("--max-context-bytes") + 1], "4096")
 
     def test_bin_path_with_spaces(self):
         spaced = os.path.join(self.d, "graph with spaces")
@@ -312,7 +313,7 @@ class T(unittest.TestCase):
         self.assertFalse(os.path.exists(marker), "grandchild outlived timed-out hook")
 
     def test_disabled_shell_guard_needs_no_python(self):
-        hooks = json.load(open(os.path.join(HERE, "..", "hooks", "hooks.json")))
+        hooks = json.loads((Path(HERE).parent / "hooks" / "hooks.json").read_text())
         command = hooks["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
         result = subprocess.run(["/bin/sh", "-c", command], env={"PATH":"", "CLAUDE_PLUGIN_ROOT":HERE}, capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0,"",""))
@@ -343,11 +344,16 @@ class T(unittest.TestCase):
 
     def test_trailing_run_warning_is_not_injected(self):
         # query prints a run warning (sem.IsRunWarning) after its answer; it is not repository data.
-        for code in ("W_SEARCH_STORE_UNAVAILABLE", "W_CACHE_ENTRY_REBUILT", "W_SNAPSHOT_NOT_CACHED"):
+        for code in ("W_SEARCH_STORE_UNAVAILABLE", "W_CACHE_ENTRY_REBUILT", "W_SNAPSHOT_NOT_CACHED",
+                     "W_QUOTED_SOURCE_REWRITTEN: a.go"):
             answer = "1. a.go:1 X s=1\nfunc X() {}\n- warning " + code
             self.assertEqual(pc.clean(answer), "1. a.go:1 X s=1\nfunc X() {}", code)
         # A graph warning stays: only the run warnings are this run's own work.
         answer = "1. a.go:1 X s=1\nfunc X() {}\n- warning W_FILE_LIMIT"
+        self.assertEqual(pc.clean(answer), answer)
+        # The --head drift notice stays: the injected code for a.go is not what is on disk.
+        answer = ("1. a.go:1 X s=1\nfunc X() {}\n- warning W_HEAD_WORKTREE_DIFFERS: a.go "
+                  "(changed in the working tree; this answer shows the committed code, rerun without --head for the current file)")
         self.assertEqual(pc.clean(answer), answer)
 
     def test_compact_location_and_source_after_verify(self):
@@ -364,7 +370,7 @@ class T(unittest.TestCase):
     def test_detached_pipe_holder_cannot_block_cleanup(self):
         import time, signal
         pidfile = os.path.join(self.d, "detached-pid")
-        script = "import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'],start_new_session=True); open(sys.argv[1],'w').write(str(p.pid)); time.sleep(30)"
+        script = "import subprocess,sys,time; p=subprocess.Popen([sys.executable,'-c','import time; time.sleep(30)'],start_new_session=True); from pathlib import Path; Path(sys.argv[1]).write_text(str(p.pid)); time.sleep(30)"
         started = time.monotonic()
         try:
             with self.assertRaises(subprocess.TimeoutExpired):
@@ -373,7 +379,7 @@ class T(unittest.TestCase):
         finally:
             if os.path.exists(pidfile):
                 try:
-                    os.kill(int(open(pidfile).read()), signal.SIGKILL)
+                    os.kill(int(Path(pidfile).read_text()), signal.SIGKILL)
                 except ProcessLookupError:
                     pass
 

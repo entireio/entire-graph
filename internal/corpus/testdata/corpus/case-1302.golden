@@ -1,0 +1,23 @@
+stats files=4 parsed=4 symbols=7 relations=8 partial_failures=1 completeness=degraded
+languages JavaScript=semantic Python=semantic SQL=semantic
+failure E_PARSE_ERROR "views.sql"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 71 near \";\""
+file "models.py" Python
+file "tables.sql" SQL
+file "views.sql" SQL
+file "web.js" JavaScript
+symbol Python:models.py:class:Invoices 1-2 "class Invoices"
+symbol Python:models.py:function:compute_total 4-5 "def compute_total()"
+symbol SQL:tables.sql:table:dbo.Customers 1-1 "CREATE TABLE dbo.Customers (id INT PRIMARY KEY)" qualified "dbo.Customers"
+symbol SQL:views.sql:view:dbo.Recent 1-1 "CREATE VIEW dbo.Recent AS SELECT * FROM Invoices" qualified "dbo.Recent"
+symbol SQL:views.sql:view:dbo.ActiveCustomers 2-2 "CREATE VIEW dbo.ActiveCustomers AS SELECT * FROM dbo.Customers" qualified "dbo.ActiveCustomers"
+symbol SQL:views.sql:function:dbo.calc 3-3 "CREATE FUNCTION dbo.calc() RETURNS INT" qualified "dbo.calc"
+symbol JavaScript:web.js:function:run 1-1 "function run()"
+DEFINES file:models.py -> Python:models.py:class:Invoices exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:function:compute_total exact 1 file/symbol
+DEFINES file:tables.sql -> SQL:tables.sql:table:dbo.Customers exact 1 file/symbol
+DEFINES file:views.sql -> SQL:views.sql:function:dbo.calc exact 1 file/symbol
+DEFINES file:views.sql -> SQL:views.sql:view:dbo.ActiveCustomers exact 1 file/symbol
+DEFINES file:views.sql -> SQL:views.sql:view:dbo.Recent exact 1 file/symbol
+DEFINES file:web.js -> JavaScript:web.js:function:run exact 1 file/symbol
+USES_TYPE SQL:views.sql:view:dbo.ActiveCustomers -> SQL:tables.sql:table:dbo.Customers exact 0.95 module/symbol
+records sha256 c909519dd3582ed850e80b10e2aec7d12c2f38f90a7ccebc37d6051392ea5d48

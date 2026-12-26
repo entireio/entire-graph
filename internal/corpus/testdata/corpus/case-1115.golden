@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:class:Base 1-4 "class Base"
+symbol Swift:a.swift:method:Base.ping 2-2 "func ping()" qualified "Base.ping" in Swift:a.swift:class:Base
+symbol Swift:a.swift:method:Base.save 3-3 "func save()" qualified "Base.save" in Swift:a.swift:class:Base
+symbol Swift:a.swift:class:Child 5-8 "class Child: Base"
+symbol Swift:a.swift:method:Child.pong 6-6 "func pong()" qualified "Child.pong" in Swift:a.swift:class:Child
+symbol Swift:a.swift:method:Child.go 7-7 "func go()" qualified "Child.go" in Swift:a.swift:class:Child
+CALLS Swift:a.swift:method:Child.go -> Swift:a.swift:method:Base.save exact 0.92 file/symbol
+CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.ping exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Base -> Swift:a.swift:method:Base.save exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Child -> Swift:a.swift:method:Child.go exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Child -> Swift:a.swift:method:Child.pong exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Base exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Child exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Base.ping exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Base.save exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Child.go exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Child.pong exact 1 file/symbol
+EXTENDS Swift:a.swift:class:Child -> Swift:a.swift:class:Base exact 0.9 file/symbol
+INHERITS Swift:a.swift:class:Child -> Swift:a.swift:class:Base exact 0.9 file/symbol
+records sha256 31f77de011530f73452744a9c8f8cf55602ba0e87db404b35fecf643e7e5e4be

@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "base.ts" TypeScript
+file "dog.ts" TypeScript
+file "zoo.ts" TypeScript
+symbol TypeScript:base.ts:class:Animal 1-1 "class Animal"
+symbol TypeScript:base.ts:method:Animal.speak 1-1 "speak()" qualified "Animal.speak" in TypeScript:base.ts:class:Animal
+symbol TypeScript:base.ts:interface:Walker 2-2 "interface Walker"
+symbol TypeScript:dog.ts:class:Dog 2-2 "class Dog extends base.Animal implements base.Walker"
+symbol TypeScript:dog.ts:method:Dog.walk 2-2 "walk()" qualified "Dog.walk" in TypeScript:dog.ts:class:Dog
+symbol TypeScript:dog.ts:interface:FastWalker 3-3 "interface FastWalker extends base.Walker"
+symbol TypeScript:zoo.ts:class:Animal 1-1 "class Animal"
+symbol TypeScript:zoo.ts:method:Animal.other 1-1 "other()" qualified "Animal.other" in TypeScript:zoo.ts:class:Animal
+symbol TypeScript:zoo.ts:interface:Walker 2-2 "interface Walker"
+CONTAINS TypeScript:base.ts:class:Animal -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
+CONTAINS TypeScript:dog.ts:class:Dog -> TypeScript:dog.ts:method:Dog.walk exact 1 file/symbol
+CONTAINS TypeScript:zoo.ts:class:Animal -> TypeScript:zoo.ts:method:Animal.other exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Animal exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:interface:Walker exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:method:Animal.speak exact 1 file/symbol
+DEFINES file:dog.ts -> TypeScript:dog.ts:class:Dog exact 1 file/symbol
+DEFINES file:dog.ts -> TypeScript:dog.ts:interface:FastWalker exact 1 file/symbol
+DEFINES file:dog.ts -> TypeScript:dog.ts:method:Dog.walk exact 1 file/symbol
+DEFINES file:zoo.ts -> TypeScript:zoo.ts:class:Animal exact 1 file/symbol
+DEFINES file:zoo.ts -> TypeScript:zoo.ts:interface:Walker exact 1 file/symbol
+DEFINES file:zoo.ts -> TypeScript:zoo.ts:method:Animal.other exact 1 file/symbol
+EXTENDS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+EXTENDS TypeScript:dog.ts:interface:FastWalker -> TypeScript:base.ts:interface:Walker name_only 0.85 module/symbol
+IMPLEMENTS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:interface:Walker name_only 0.85 module/symbol
+IMPORTS file:dog.ts -> file:base.ts import_resolved 0.95 module/file
+INHERITS TypeScript:dog.ts:class:Dog -> TypeScript:base.ts:class:Animal name_only 0.85 module/symbol
+INHERITS TypeScript:dog.ts:interface:FastWalker -> TypeScript:base.ts:interface:Walker name_only 0.85 module/symbol
+records sha256 fec87a48fbbff5b27580353edf75f9b607c2ab1613232008e1d3248f8f2e1949

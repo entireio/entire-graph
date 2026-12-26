@@ -1,0 +1,16 @@
+fixture-archive v1
+file "a.ts" 90
+export function save(): number { return 1; }
+export function only(): number { return 2; }
+
+file "b.ts" 45
+export function save(): number { return 3; }
+
+file "use.ts" 216
+import { save } from "./a";
+import { only as o } from "./a";
+import * as A from "./a";
+export function run() { return save(); }
+export function runAlias() { return o(); }
+export function runNs() { return A.only(); }
+

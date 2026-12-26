@@ -1,0 +1,14 @@
+fixture-archive v1
+file "types.ts" 129
+export interface Authority { inspect(): void; redeem(): void }
+export interface Ports { authority: Authority; port?: Authority }
+
+file "use.ts" 474
+import { Ports } from './types';
+export function factory(ports: Ports) { const authority = ports.authority; authority.inspect(); }
+export function direct(deps: Ports) { deps.port!.inspect(); }
+export function plain(deps: Ports) { deps.authority.redeem(); }
+export function optional(deps: Ports) { deps.port?.redeem(); }
+export function picked(deps: Pick<Ports, 'authority'>) { deps.authority.inspect(); }
+export function ctl(a: import('./types').Authority) { a.inspect(); }
+

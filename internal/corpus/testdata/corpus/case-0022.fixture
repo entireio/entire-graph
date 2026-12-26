@@ -1,0 +1,23 @@
+fixture-archive v1
+file ".env" 47
+AWS_SECRET_ACCESS_KEY=abcd1234supersecretvalue
+
+file ".hermes/plans/p.md" 13
+# Plan Alpha
+
+file ".hidden/h.py" 26
+def hidden_fn(): return 1
+
+file "credentials.json" 31
+{"password":"hunter2secretpw"}
+
+file "id_rsa" 89 base64
+LS0tLS1CRUdJTiBSU0EgUFJJVkFURSBLRVktLS0tLQpNSUlFc3VwZXJzZWNyZXRrZXltYXRlcmlh
+bAotLS0tLUVORCBSU0EgUFJJVkFURSBLRVktLS0tLQo=
+file "secrets.py" 67
+API_TOKEN = "sk-live-abcdef0123456789"
+def tok(): return API_TOKEN
+
+file "src/a.py" 27
+def visible_fn(): return 1
+

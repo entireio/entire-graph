@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:Logger 1-1 "pub struct Logger"
+symbol Rust:src/lib.rs:struct:Dim 2-2 "pub struct Dim"
+symbol Rust:src/lib.rs:struct:Config 3-3 "pub struct Config"
+symbol Rust:src/lib.rs:enum:Event 4-7 "pub enum Event"
+symbol Rust:src/lib.rs:struct:TupleWrap 8-8 "pub struct TupleWrap"
+symbol Rust:src/lib.rs:struct:NamedWrap 9-9 "pub struct NamedWrap"
+symbol Rust:src/lib.rs:field:NamedWrap.cf 9-9 "cf Config" qualified "NamedWrap.cf" in Rust:src/lib.rs:struct:NamedWrap
+symbol Rust:src/lib.rs:field:NamedWrap.lg 9-9 "lg Logger" qualified "NamedWrap.lg" in Rust:src/lib.rs:struct:NamedWrap
+CONTAINS Rust:src/lib.rs:struct:NamedWrap -> Rust:src/lib.rs:field:NamedWrap.cf exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:NamedWrap -> Rust:src/lib.rs:field:NamedWrap.lg exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:enum:Event exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:NamedWrap.cf exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:NamedWrap.lg exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Config exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Dim exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Logger exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:NamedWrap exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:TupleWrap exact 1 file/symbol
+USES_TYPE Rust:src/lib.rs:enum:Event -> Rust:src/lib.rs:struct:Dim exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:enum:Event -> Rust:src/lib.rs:struct:Logger exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:NamedWrap -> Rust:src/lib.rs:struct:Config exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:NamedWrap -> Rust:src/lib.rs:struct:Logger exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:TupleWrap -> Rust:src/lib.rs:struct:Config exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:TupleWrap -> Rust:src/lib.rs:struct:Logger exact 0.85 file/symbol
+records sha256 b35b1768a6e389b452afb47db03856ffbedee1996a2d5db0b10363205e01bd33

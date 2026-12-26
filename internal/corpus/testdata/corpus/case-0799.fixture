@@ -1,0 +1,39 @@
+fixture-archive v1
+file "package.json" 59
+{"name":"root","private":true,"workspaces":["packages/*"]}
+
+file "packages/app/package.json" 63
+{"name":"app","dependencies":{"@example/pkg-a":"workspace:*"}}
+
+file "packages/app/src/main.ts" 359
+import { root } from "@example/pkg-a";
+import { value } from "@example/pkg-a/browser";
+import { cond } from "@example/pkg-a/cond";
+import { wild } from "@example/pkg-a/utils/str";
+
+export function useRoot() { return root() }
+export function useValue() { return value() }
+export function useCond() { return cond() }
+export function useWild() { return wild() }
+
+file "packages/pkg-a/package.json" 221
+{"name":"@example/pkg-a","version":"1.0.0",
+ "exports":{
+   ".":"./src/index.ts",
+   "./browser":"./src/browser.ts",
+   "./cond":{"import":"./src/cond.ts","default":"./lib/cond.js"},
+   "./utils/*":"./src/utils-*.ts"
+ }}
+
+file "packages/pkg-a/src/browser.ts" 37
+export function value() { return 1 }
+
+file "packages/pkg-a/src/cond.ts" 36
+export function cond() { return 1 }
+
+file "packages/pkg-a/src/index.ts" 36
+export function root() { return 1 }
+
+file "packages/pkg-a/src/utils-str.ts" 36
+export function wild() { return 1 }
+

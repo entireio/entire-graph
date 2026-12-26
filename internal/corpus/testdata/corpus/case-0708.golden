@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "index.ts" TypeScript
+file "types.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:index.ts:function:keep 2-2 "function keep(): number"
+symbol TypeScript:types.ts:type:FetchFn 1-1 "type FetchFn = (u: string) => void"
+symbol TypeScript:use.ts:function:u 2-2 "function u()"
+CALLS TypeScript:use.ts:function:u -> TypeScript:index.ts:function:keep import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:index.ts:function:keep -> TypeScript:use.ts:function:u import_resolved 0.75 module/symbol
+DEFINES file:index.ts -> TypeScript:index.ts:function:keep exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:type:FetchFn exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:u exact 1 file/symbol
+IMPORTS file:index.ts -> file:types.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:index.ts import_resolved 0.95 module/file
+records sha256 7ce7c20dad357b5e8f64b6caeb0f2cded1a21b8c09991d30e9ebbdff822be3fb

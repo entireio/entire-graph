@@ -1,0 +1,25 @@
+fixture-archive v1
+file "go.mod" 32
+module example.com/app
+
+go 1.22
+
+file "server.go" 185
+package main
+
+type Base struct{}
+
+func (b *Base) Hello() {}
+
+type Server struct {
+	Base
+	name string
+}
+
+func (s *Server) Start() { s.Hello() }
+
+func run() {
+	s := Server{}
+	s.Hello()
+}
+

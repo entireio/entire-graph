@@ -1,0 +1,14 @@
+fixture-archive v1
+file "src/engine_a.rs" 103
+pub fn before(s: Sink) -> Sink { s }
+pub struct Sink { pub a: u8 }
+pub fn after(s: Sink) -> Sink { s }
+
+file "src/engine_b.rs" 66
+pub struct Sink { pub b: u8 }
+pub fn other(s: Sink) -> Sink { s }
+
+file "src/lib.rs" 36
+pub mod engine_a;
+pub mod engine_b;
+

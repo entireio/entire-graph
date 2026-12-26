@@ -1,0 +1,8 @@
+fixture-archive v1
+file "a.zig" 138
+const Box = struct {
+    pub fn helper(self: Box) i32 { return 1; }
+};
+fn helper() i32 { return 2; }
+fn caller() i32 { return helper(); }
+

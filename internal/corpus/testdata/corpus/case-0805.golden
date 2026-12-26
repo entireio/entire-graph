@@ -1,0 +1,43 @@
+stats files=6 parsed=6 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages JSON=inventory-only Markdown=semantic Python=semantic
+file "café/main/.claude/settings.local.json" JSON
+file "café/main/.entire/agent-guide.md" Markdown
+file "café/main/AGENTS.md" Markdown
+file "café/main/CLAUDE.md" Markdown
+file "café/main/sub/deep/inner.py" Python
+file "café/main/top.py" Python
+external external:config:json/SubagentStart config "json/SubagentStart"
+external external:config:json/command config "json/command"
+external external:config:json/hooks config "json/hooks"
+external external:config:json/matcher config "json/matcher"
+external external:config:json/timeout config "json/timeout"
+external external:config:json/type config "json/type"
+external external:import:top import "top"
+external external:import:top.top import "top.top"
+symbol JSON:café/main/.claude/settings.local.json:section:hooks 2-2 "json key hooks"
+symbol JSON:café/main/.claude/settings.local.json:section:SubagentStart 3-3 "json key SubagentStart"
+symbol JSON:café/main/.claude/settings.local.json:section:command 7-7 "json key command"
+symbol JSON:café/main/.claude/settings.local.json:section:timeout 8-8 "json key timeout"
+symbol JSON:café/main/.claude/settings.local.json:section:type 9-9 "json key type"
+symbol JSON:café/main/.claude/settings.local.json:section:matcher 12-12 "json key matcher"
+symbol Python:café/main/sub/deep/inner.py:function:inner 2-3 "def inner()"
+symbol Python:café/main/top.py:function:top 1-2 "def top()"
+CALLS Python:café/main/sub/deep/inner.py:function:inner -> Python:café/main/top.py:function:top import_resolved 0.86 module/symbol
+CONFIGURES JSON:café/main/.claude/settings.local.json:section:SubagentStart -> external:config:json/SubagentStart pattern 0.65 external/config
+CONFIGURES JSON:café/main/.claude/settings.local.json:section:command -> external:config:json/command pattern 0.65 external/config
+CONFIGURES JSON:café/main/.claude/settings.local.json:section:hooks -> external:config:json/hooks pattern 0.65 external/config
+CONFIGURES JSON:café/main/.claude/settings.local.json:section:matcher -> external:config:json/matcher pattern 0.65 external/config
+CONFIGURES JSON:café/main/.claude/settings.local.json:section:timeout -> external:config:json/timeout pattern 0.65 external/config
+CONFIGURES JSON:café/main/.claude/settings.local.json:section:type -> external:config:json/type pattern 0.65 external/config
+DATA_FLOWS Python:café/main/top.py:function:top -> Python:café/main/sub/deep/inner.py:function:inner import_resolved 0.75 module/symbol
+DEFINES file:café/main/.claude/settings.local.json -> JSON:café/main/.claude/settings.local.json:section:SubagentStart exact 1 file/symbol
+DEFINES file:café/main/.claude/settings.local.json -> JSON:café/main/.claude/settings.local.json:section:command exact 1 file/symbol
+DEFINES file:café/main/.claude/settings.local.json -> JSON:café/main/.claude/settings.local.json:section:hooks exact 1 file/symbol
+DEFINES file:café/main/.claude/settings.local.json -> JSON:café/main/.claude/settings.local.json:section:matcher exact 1 file/symbol
+DEFINES file:café/main/.claude/settings.local.json -> JSON:café/main/.claude/settings.local.json:section:timeout exact 1 file/symbol
+DEFINES file:café/main/.claude/settings.local.json -> JSON:café/main/.claude/settings.local.json:section:type exact 1 file/symbol
+DEFINES file:café/main/sub/deep/inner.py -> Python:café/main/sub/deep/inner.py:function:inner exact 1 file/symbol
+DEFINES file:café/main/top.py -> Python:café/main/top.py:function:top exact 1 file/symbol
+IMPORTS file:café/main/sub/deep/inner.py -> external:import:top name_only 0.8 external/external
+IMPORTS file:café/main/sub/deep/inner.py -> external:import:top.top name_only 0.8 external/external
+records sha256 b6d658ef0080af16b3176e1a7958c2ce1d8c96c4c49a40db050cbcb4affca84d

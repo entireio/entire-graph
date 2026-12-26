@@ -294,10 +294,12 @@ fn external_kotlin_and_swift_bases_use_declaration_syntax() {
         [
             "Composite:EXTENDS:external:type:Runnable",
             "Composite:INHERITS:external:type:Runnable",
-            "Job:IMPLEMENTS:external:type:Runnable",
+            // Without parentheses or a declaration, a class's supertype may
+            // be a class or an interface: only the neutral relation is known.
+            "Job:INHERITS:external:type:Runnable",
             "Task:EXTENDS:external:type:Base",
-            "Task:IMPLEMENTS:external:type:Runnable",
             "Task:INHERITS:external:type:Base",
+            "Task:INHERITS:external:type:Runnable",
         ]
     );
     let swift = fixture("Swift", "Types.swift",
@@ -312,6 +314,349 @@ fn external_kotlin_and_swift_bases_use_declaration_syntax() {
             "Worker:IMPLEMENTS:external:type:Runnable",
             "Worker:INHERITS:external:type:NSObject",
         ]
+    );
+}
+
+fn kotlin_files(files: &[(&str, &str)]) -> Inventory {
+    kotlin_inventory(files, 1)
+}
+
+fn kotlin_inventory(files: &[(&str, &str)], workers: usize) -> Inventory {
+    let mut inv = Inventory {
+        key: "repo".into(),
+        full: true,
+        files: files
+            .iter()
+            .map(|(path, source)| File {
+                id: format!("repo:file:{path}"),
+                path: (*path).into(),
+                language: if path.ends_with(".java") {
+                    "Java"
+                } else {
+                    "Kotlin"
+                }
+                .into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    populate_with_options(&mut inv, workers, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    inv
+}
+
+#[test]
+fn kotlin_supertype_without_parentheses_takes_its_kind_from_the_declaration() {
+    let kinds = ["EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"];
+    let base = "package k\nopen class Base { open fun f() {} }\ninterface Marker { fun m() }\n";
+    let child = "package k\nclass Child : Base, Marker {\n    constructor() : super()\n    override fun f() {}\n    override fun m() {}\n}\n";
+    let want = [
+        "Child.f:OVERRIDES:Base.f",
+        "Child.m:OVERRIDES:Marker.m",
+        "Child:EXTENDS:Base",
+        "Child:IMPLEMENTS:Marker",
+        "Child:INHERITS:Base",
+    ];
+    let same_file = format!("{base}{}", child.trim_start_matches("package k\n"));
+    assert_eq!(
+        relations(&kotlin_files(&[("k/One.kt", &same_file)]), &kinds),
+        want,
+        "same file"
+    );
+    let cross_file = kotlin_files(&[("k/Base.kt", base), ("k/Child.kt", child)]);
+    assert_eq!(relations(&cross_file, &kinds), want, "cross file");
+    // The constructor-call spelling is the control and stays unchanged.
+    let paren = child.replace(
+        ": Base, Marker {\n    constructor() : super()\n",
+        ": Base(), Marker {\n",
+    );
+    for inv in [
+        kotlin_files(&[(
+            "k/One.kt",
+            &format!("{base}{}", paren.trim_start_matches("package k\n")),
+        )]),
+        kotlin_files(&[("k/Base.kt", base), ("k/Child.kt", &paren)]),
+    ] {
+        assert_eq!(relations(&inv, &kinds), want, "parenthesized control");
+    }
+    // An interface's supertype is extended whatever its declaration says.
+    let sub = kotlin_files(&[
+        ("k/Base.kt", base),
+        ("k/Sub.kt", "package k\ninterface Sub : Marker\n"),
+    ]);
+    assert_eq!(
+        relations(&sub, &["EXTENDS", "INHERITS", "IMPLEMENTS"]),
+        ["Sub:EXTENDS:Marker", "Sub:INHERITS:Marker"]
+    );
+}
+
+/// Inheritance relations with each target's file, so a test can tell
+/// same-named declarations apart.
+fn kotlin_bases(files: &[(&str, &str)], workers: usize) -> Vec<String> {
+    let inv = kotlin_inventory(files, workers);
+    let mut got = Vec::new();
+    edges::resolve(&inv, &mut |r| {
+        if matches!(r.kind.as_str(), "EXTENDS" | "INHERITS" | "IMPLEMENTS") {
+            let to = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .find(|s| s.id == r.to_id)
+                .map_or_else(
+                    || r.to_id.clone(),
+                    |s| format!("{}:{}", s.file_path, s.name),
+                );
+            got.push(format!("{} {to}", r.kind));
+        }
+    });
+    got.sort();
+    got
+}
+
+#[test]
+fn kotlin_ambiguous_supertype_kind_needs_agreeing_candidates() {
+    let class = |pkg: &str| format!("package {pkg}\nopen class Thing\n");
+    let interface = |pkg: &str| format!("package {pkg}\ninterface Thing\n");
+    let child = "package c\nclass C : Thing\n";
+    let undetermined = ["INHERITS external:type:Thing"];
+    // A class in one package and an interface in another, no import: the
+    // result is the same whichever file or worker comes first.
+    for (a, b) in [(class("a"), interface("b")), (interface("a"), class("b"))] {
+        for files in [
+            [
+                ("a/Thing.kt", a.as_str()),
+                ("b/Thing.kt", b.as_str()),
+                ("c/C.kt", child),
+            ],
+            [
+                ("c/C.kt", child),
+                ("b/Thing.kt", b.as_str()),
+                ("a/Thing.kt", a.as_str()),
+            ],
+        ] {
+            for workers in [1, 4] {
+                assert_eq!(kotlin_bases(&files, workers), undetermined, "{files:?}");
+            }
+        }
+    }
+    let both = |a: &str, b: &str| {
+        kotlin_bases(
+            &[("a/Thing.kt", a), ("b/Thing.kt", b), ("c/C.kt", child)],
+            1,
+        )
+    };
+    let extends = both(&class("a"), &class("b"));
+    assert_eq!(extends.len(), 2, "{extends:?}");
+    assert!(
+        extends[0].starts_with("EXTENDS ") && extends[1].starts_with("INHERITS "),
+        "{extends:?}"
+    );
+    let implements = both(&interface("a"), &interface("b"));
+    assert_eq!(implements.len(), 1, "{implements:?}");
+    assert!(implements[0].starts_with("IMPLEMENTS "), "{implements:?}");
+    // An import or the class's own package chooses the declaration.
+    let mixed = [("a/Thing.kt", class("a")), ("b/Thing.kt", interface("b"))];
+    let with = |path: &str, source: &str| {
+        let mut files: Vec<_> = mixed.iter().map(|(p, s)| (*p, s.as_str())).collect();
+        files.push((path, source));
+        kotlin_bases(&files, 1)
+    };
+    assert_eq!(
+        with("c/C.kt", "package c\nimport b.Thing\nclass C : Thing\n"),
+        ["IMPLEMENTS b/Thing.kt:Thing"]
+    );
+    assert_eq!(
+        with("c/C.kt", "package c\nimport a.*\nclass C : Thing\n"),
+        ["EXTENDS a/Thing.kt:Thing", "INHERITS a/Thing.kt:Thing"]
+    );
+    assert_eq!(
+        with("b/C.kt", "package b\nclass C : Thing\n"),
+        ["IMPLEMENTS b/Thing.kt:Thing"]
+    );
+    // An import from outside the repository is not a same-named local type.
+    assert_eq!(
+        with("c/C.kt", "package c\nimport ext.Thing\nclass C : Thing\n"),
+        undetermined
+    );
+}
+
+#[test]
+fn kotlin_same_file_supertype_wins_in_a_shared_default_package() {
+    let files = [
+        ("Base.java", "class Base {}\ninterface Shape {}\n"),
+        (
+            "a.kt",
+            "open class Base\ninterface Shape\nclass Kid : Base(), Shape\n",
+        ),
+    ];
+    assert_eq!(
+        kotlin_bases(&files, 1),
+        [
+            "EXTENDS a.kt:Base",
+            "IMPLEMENTS a.kt:Shape",
+            "INHERITS a.kt:Base"
+        ]
+    );
+}
+
+#[test]
+fn kotlin_nested_supertypes_shadow_imports_and_the_package() {
+    // A qualified supertype resolves by its first segment, not by an
+    // import of its last one.
+    let qualified = [
+        (
+            "p/A.kt",
+            "package p\nimport q.Base\nclass Outer {\n    open class Base { open fun f() {} }\n    class Child : Outer.Base() { override fun f() {} }\n}\n",
+        ),
+        ("q/Base.kt", "package q\nopen class Base { open fun f() {} }\n"),
+    ];
+    assert_eq!(
+        kotlin_bases(&qualified, 1),
+        ["EXTENDS p/A.kt:Base", "INHERITS p/A.kt:Base"]
+    );
+    let inv = kotlin_files(&qualified);
+    let mut overridden = Vec::new();
+    edges::resolve(&inv, &mut |r| {
+        if r.kind == "OVERRIDES" {
+            overridden.push(r.to_id);
+        }
+    });
+    assert_eq!(overridden.len(), 1, "{overridden:?}");
+    assert!(overridden[0].contains("p/A.kt"), "{overridden:?}");
+    // A type nested in an enclosing declaration hides a package-level one.
+    let nested = [
+        (
+            "p/Outer.kt",
+            "package p\nclass Outer {\n    interface Marker\n    class Child : Marker\n}\n",
+        ),
+        ("p/Marker.kt", "package p\nopen class Marker\n"),
+    ];
+    assert_eq!(kotlin_bases(&nested, 1), ["IMPLEMENTS p/Outer.kt:Marker"]);
+}
+
+#[test]
+fn kotlin_nested_type_hides_an_import_alias_of_the_same_name() {
+    let files = [
+        ("q/Marker.kt", "package q\ninterface Marker\n"),
+        (
+            "p/Outer.kt",
+            "package p\nimport q.Marker as M\nclass Outer {\n    open class M\n    class Child : M()\n}\n",
+        ),
+    ];
+    assert_eq!(
+        kotlin_bases(&files, 1),
+        ["EXTENDS p/Outer.kt:M", "INHERITS p/Outer.kt:M"]
+    );
+}
+
+#[test]
+fn kotlin_package_qualified_supertypes_take_their_declared_kind() {
+    let files = [
+        (
+            "lib/Decl.kt",
+            "package lib\nopen class Base\ninterface Marker\n",
+        ),
+        (
+            "other/Decl.kt",
+            "package other\ninterface Base\nopen class Marker\n",
+        ),
+        (
+            "c/C.kt",
+            "package c\nclass C : lib.Base, lib.Marker {\n    constructor() : super()\n}\n",
+        ),
+    ];
+    assert_eq!(
+        kotlin_bases(&files, 1),
+        [
+            "EXTENDS lib/Decl.kt:Base",
+            "IMPLEMENTS lib/Decl.kt:Marker",
+            "INHERITS lib/Decl.kt:Base"
+        ]
+    );
+}
+
+#[test]
+fn kotlin_expect_and_actual_declarations_resolve_as_one_type() {
+    let common = (
+        "src/commonMain/kotlin/a/Base.kt",
+        "package a\nexpect open class Base()\nexpect interface Marker\n",
+    );
+    let jvm = (
+        "src/jvmMain/kotlin/a/Base.kt",
+        "package a\nactual open class Base actual constructor()\nactual interface Marker\n",
+    );
+    let child = (
+        "src/commonMain/kotlin/c/C.kt",
+        "package c\nimport a.Base\nimport a.Marker\nclass C : Base(), Marker\nclass D : Base, Marker {\n    constructor() : super()\n}\n",
+    );
+    let want = [
+        "EXTENDS src/commonMain/kotlin/a/Base.kt:Base",
+        "EXTENDS src/commonMain/kotlin/a/Base.kt:Base",
+        "IMPLEMENTS src/commonMain/kotlin/a/Base.kt:Marker",
+        "IMPLEMENTS src/commonMain/kotlin/a/Base.kt:Marker",
+        "INHERITS src/commonMain/kotlin/a/Base.kt:Base",
+        "INHERITS src/commonMain/kotlin/a/Base.kt:Base",
+    ];
+    for files in [[common, jvm, child], [child, jvm, common]] {
+        assert_eq!(kotlin_bases(&files, 1), want, "{files:?}");
+    }
+}
+
+#[test]
+fn kotlin_aliased_supertype_takes_the_kind_of_its_declaration() {
+    let decls = (
+        "a/Decl.kt",
+        "package a\nopen class Base\ninterface Marker\n",
+    );
+    assert_eq!(
+        kotlin_bases(
+            &[
+                decls,
+                (
+                    "c/C.kt",
+                    "package c\nimport a.Base as B\nimport a.Marker as M\nclass C : B, M {\n    constructor() : super()\n}\n",
+                ),
+            ],
+            1
+        ),
+        [
+            "EXTENDS a/Decl.kt:Base",
+            "IMPLEMENTS a/Decl.kt:Marker",
+            "INHERITS a/Decl.kt:Base"
+        ]
+    );
+}
+
+#[test]
+fn kotlin_unresolved_supertype_is_not_given_a_guessed_kind() {
+    let inv = kotlin_files(&[(
+        "k/Child.kt",
+        "package k\ninterface Marker\nclass Child : Missing, Marker {\n    constructor() : super()\n}\n",
+    )]);
+    assert_eq!(
+        relations(&inv, &["EXTENDS", "INHERITS", "IMPLEMENTS"]),
+        [
+            "Child:IMPLEMENTS:Marker",
+            "Child:INHERITS:external:type:Missing"
+        ]
+    );
+    let mut reasons = Vec::new();
+    edges::resolve(&inv, &mut |r| {
+        if r.to_id == "external:type:Missing" {
+            reasons.push((r.kind, r.resolution, r.target_kind, r.reason));
+        }
+    });
+    assert_eq!(
+        reasons,
+        [(
+            "INHERITS".to_owned(),
+            "name_only".to_owned(),
+            "external".to_owned(),
+            "INHERITS unresolved supertype: no declaration decides EXTENDS or IMPLEMENTS"
+                .to_owned(),
+        )]
     );
 }
 
@@ -411,4 +756,86 @@ fn object_arrow_can_invoke_same_named_module_function() {
             );
         }
     }
+}
+
+#[test]
+fn attributes_are_not_declarations() {
+    // A leading attribute must neither name a class nor hide a declaration.
+    declarations("Objective-C", "A.h",
+        "__attribute__((objc_root_class))\n@interface Root\n- (void)go;\n@end\n__attribute__((visibility(\"default\")))\n@interface Vis : Root\n@end\n__attribute__((objc_subclassing_restricted))\n@protocol Proto\n- (void)p;\n@end\n",
+        "class:Root class:Vis interface:Proto");
+    declarations("Objective-C", "A.m",
+        "#import \"A.h\"\n__attribute__((objc_root_class))\n@implementation Root\n- (void)go {}\n@end\n",
+        "class:Root method:Root.go");
+    declarations("C", "a.c",
+        "struct __attribute__((packed)) Packed { int a; };\n__attribute__((visibility(\"default\"))) int vis_fn(void) { return 1; }\n__attribute__((noreturn)) void die(void) { for (;;) {} }\n__declspec(dllexport) void exported(void) {}\n",
+        "struct:Packed field:Packed.a function:vis_fn function:die function:exported");
+    declarations("C++", "k.cpp",
+        "class [[nodiscard]] Keep { public: int v(); };\nstruct alignas(16) Aligned { int a; };\n[[nodiscard]] int pure_fn() { return 1; }\nclass __attribute__((visibility(\"default\"))) Vc { void m(); };\n[[deprecated(\"x\")]] void old_fn() {}\n",
+        "class:Keep method:Keep.v struct:Aligned field:Aligned.a function:pure_fn class:Vc method:Vc.m function:old_fn");
+    // The fast profile reads C and C++ declarations from text.
+    for (language, path, source, want) in [
+        ("C", "a.c", "__attribute__((visibility(\"default\"))) int vis_fn(void) { return 1; }\nstruct __attribute__((packed)) Packed { int a; };\n__declspec(dllexport) void exported(void) {}\n", ["vis_fn", "Packed", "exported"]),
+        ("C++", "k.cpp", "struct alignas(16) Aligned { int a; };\n[[nodiscard]] int pure_fn() { return 1; }\nclass __attribute__((visibility(\"default\"))) Vc { void m(); };\n", ["Aligned", "pure_fn", "Vc"]),
+    ] {
+        let mut inv = parse_fixture(language, path, source);
+        inv.full = false;
+        let mut fast = Inventory { key: "repo".into(), ..Default::default() };
+        fast.files = std::mem::take(&mut inv.files);
+        for f in &mut fast.files {
+            f.symbols.clear();
+            f.cached = false;
+        }
+        populate_with_options(&mut fast, 1, false);
+        let names: Vec<_> = fast.files[0].symbols.iter().map(|s| s.name.as_str()).collect();
+        for bad in ["__attribute__", "__declspec", "alignas", "visibility", "packed", "nodiscard"] {
+            assert!(!names.contains(&bad), "{path}: {names:?}");
+        }
+        for name in want {
+            assert!(names.contains(&name), "{path}: {names:?}");
+        }
+    }
+}
+
+#[test]
+fn c_attribute_masking_ignores_literals_and_stays_linear() {
+    // A "[[" and "]]" in strings must not swallow the function between.
+    let source = "const char *opening = \"[[\";\nint between(int a,\n            int b) { return a + b; }\nconst char *closing = \"]]\";\n";
+    let mut fast = Inventory {
+        key: "repo".into(),
+        ..Default::default()
+    };
+    fast.files.push(File {
+        id: "repo:file:s.c".into(),
+        path: "s.c".into(),
+        language: "C".into(),
+        content: source.as_bytes().to_vec(),
+        ..Default::default()
+    });
+    // Unclosed openers stop at their statement instead of rescanning the file.
+    let unclosed = "[[ ".repeat(200_000) + "\nint after(void) { return 1; }\n";
+    fast.files.push(File {
+        id: "repo:file:u.c".into(),
+        path: "u.c".into(),
+        language: "C".into(),
+        content: unclosed.into_bytes(),
+        ..Default::default()
+    });
+    populate_with_options(&mut fast, 1, false);
+    let names = |i: usize| {
+        fast.files[i]
+            .symbols
+            .iter()
+            .map(|s| s.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert!(names(0).contains(&"between".to_owned()), "{:?}", names(0));
+    assert!(names(1).contains(&"after".to_owned()), "{:?}", names(1));
+}
+
+#[test]
+fn swift_locals_are_not_fields() {
+    declarations("Swift", "S.swift",
+        "struct P {\n  var x: Int\n  let y = 1\n  static let z = 2\n  var c: Int { let t = 1; return t + x }\n  func f() -> Int {\n    let local = 3\n    guard let g = Optional(1) else { return 0 }\n    if let h = Optional(2) { _ = h }\n    for i in 0..<2 { let inner = i; _ = inner }\n    switch x { case let s: _ = s }\n    let closure = { () -> Int in let cl = 1; return cl }\n    return local + g + closure()\n  }\n}\nenum E { case a; static let shared = 1 }\nclass K { var k = 0; init() { let tmp = 1; k = tmp } }\n",
+        "struct:P field:P.x field:P.y field:P.z field:P.c method:P.f enum:E field:E.a field:E.shared class:K field:K.k method:K.init");
 }

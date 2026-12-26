@@ -1,0 +1,48 @@
+fixture-archive v1
+file "Upper.R" 43
+upper_fn <- function(x) {
+  helper_fn(x)
+}
+
+file "helper.r" 37
+helper_fn <- function(x) {
+  x + 1
+}
+
+file "main.r" 460
+library(dplyr)
+require(stats)
+source("helper.r")
+
+arrow_fn <- function(x) {
+  helper_fn(x)
+}
+eq_fn = function(y) {
+  arrow_fn(y)
+}
+super_fn <<- function(z) {
+  eq_fn(z)
+}
+function(w) {
+  super_fn(w)
+} -> right_fn
+`%||%` <- function(a, b) if (is.null(a)) b else a
+outer_fn <- function(v) {
+  inner_fn <- function(q) {
+    helper_fn(q)
+  }
+  inner_fn(v)
+}
+piped <- function(d) {
+  d |> arrow_fn() |> eq_fn()
+}
+ns_call <- function(d) {
+  dplyr::filter(d, TRUE)
+}
+
+file "runme" 67
+#!/usr/bin/env Rscript
+script_fn <- function(x) {
+  helper_fn(x)
+}
+

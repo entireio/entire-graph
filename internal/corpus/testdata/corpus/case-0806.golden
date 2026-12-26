@@ -1,0 +1,79 @@
+stats files=7 parsed=7 symbols=22 relations=47 partial_failures=0 completeness=ok
+languages C++=semantic JavaScript=semantic Kotlin=semantic PHP=semantic Ruby=semantic Swift=semantic TypeScript=semantic
+file "a.js" JavaScript
+file "b.ts" TypeScript
+file "c.kt" Kotlin
+file "d.php" PHP
+file "e.rb" Ruby
+file "f.swift" Swift
+file "g.cpp" C++
+symbol JavaScript:a.js:class:Foo 1-3 "class Foo"
+symbol JavaScript:a.js:method:Foo.run 2-2 "run()" qualified "Foo.run" in JavaScript:a.js:class:Foo
+symbol JavaScript:a.js:function:foo 4-6 "function foo()"
+symbol JavaScript:a.js:function:caller 7-7 "function caller()"
+symbol TypeScript:b.ts:class:Bar 1-1 "class Bar"
+symbol TypeScript:b.ts:function:bar 2-2 "function bar(): Bar"
+symbol TypeScript:b.ts:function:useBar 3-3 "function useBar()"
+symbol Kotlin:c.kt:class:Baz 1-1 "class Baz"
+symbol Kotlin:c.kt:function:baz 2-2 "fun baz(): Baz"
+symbol Kotlin:c.kt:function:useBaz 3-3 "fun useBaz()"
+symbol PHP:d.php:class:Qux 2-2 "class Qux"
+symbol PHP:d.php:function:qux 3-3 "function qux()"
+symbol PHP:d.php:function:useQux 4-4 "function useQux()"
+symbol Ruby:e.rb:class:Zed 1-2 "class Zed end"
+symbol Ruby:e.rb:function:zed 3-5 "def zed"
+symbol Ruby:e.rb:function:use_zed 6-8 "def use_zed"
+symbol Swift:f.swift:class:Wob 1-1 "class Wob"
+symbol Swift:f.swift:function:wob 2-2 "func wob() -> Wob"
+symbol Swift:f.swift:function:useWob 3-3 "func useWob()"
+symbol C++:g.cpp:class:Vex 1-1 "class Vex"
+symbol C++:g.cpp:function:vex 2-2 "Vex vex()"
+symbol C++:g.cpp:function:useVex 3-3 "void useVex()"
+CALLS C++:g.cpp:function:useVex -> C++:g.cpp:function:vex exact 0.92 file/symbol
+CALLS JavaScript:a.js:function:caller -> JavaScript:a.js:function:foo exact 0.92 file/symbol
+CALLS Kotlin:c.kt:function:useBaz -> Kotlin:c.kt:function:baz exact 0.92 file/symbol
+CALLS PHP:d.php:function:useQux -> PHP:d.php:function:qux exact 0.92 file/symbol
+CALLS Swift:f.swift:function:useWob -> Swift:f.swift:function:wob exact 0.92 file/symbol
+CALLS TypeScript:b.ts:function:useBar -> TypeScript:b.ts:function:bar exact 0.92 file/symbol
+CONSTRUCTS C++:g.cpp:function:vex -> C++:g.cpp:class:Vex exact 0.92 file/symbol
+CONSTRUCTS JavaScript:a.js:function:foo -> JavaScript:a.js:class:Foo exact 0.92 file/symbol
+CONSTRUCTS Kotlin:c.kt:function:baz -> Kotlin:c.kt:class:Baz exact 0.92 file/symbol
+CONSTRUCTS PHP:d.php:function:qux -> PHP:d.php:class:Qux exact 0.92 file/symbol
+CONSTRUCTS Swift:f.swift:function:wob -> Swift:f.swift:class:Wob exact 0.92 file/symbol
+CONSTRUCTS TypeScript:b.ts:function:bar -> TypeScript:b.ts:class:Bar exact 0.92 file/symbol
+CONTAINS JavaScript:a.js:class:Foo -> JavaScript:a.js:method:Foo.run exact 1 file/symbol
+DATA_FLOWS C++:g.cpp:class:Vex -> C++:g.cpp:function:vex exact 0.75 file/symbol
+DATA_FLOWS JavaScript:a.js:function:foo -> JavaScript:a.js:function:caller exact 0.75 file/symbol
+DATA_FLOWS PHP:d.php:function:qux -> PHP:d.php:function:useQux exact 0.75 file/symbol
+DATA_FLOWS Swift:f.swift:class:Wob -> Swift:f.swift:function:wob exact 0.75 file/symbol
+DATA_FLOWS TypeScript:b.ts:function:bar -> TypeScript:b.ts:function:useBar exact 0.75 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:class:Foo exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:caller exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:foo exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:Foo.run exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:class:Bar exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:bar exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:useBar exact 1 file/symbol
+DEFINES file:c.kt -> Kotlin:c.kt:class:Baz exact 1 file/symbol
+DEFINES file:c.kt -> Kotlin:c.kt:function:baz exact 1 file/symbol
+DEFINES file:c.kt -> Kotlin:c.kt:function:useBaz exact 1 file/symbol
+DEFINES file:d.php -> PHP:d.php:class:Qux exact 1 file/symbol
+DEFINES file:d.php -> PHP:d.php:function:qux exact 1 file/symbol
+DEFINES file:d.php -> PHP:d.php:function:useQux exact 1 file/symbol
+DEFINES file:e.rb -> Ruby:e.rb:class:Zed exact 1 file/symbol
+DEFINES file:e.rb -> Ruby:e.rb:function:use_zed exact 1 file/symbol
+DEFINES file:e.rb -> Ruby:e.rb:function:zed exact 1 file/symbol
+DEFINES file:f.swift -> Swift:f.swift:class:Wob exact 1 file/symbol
+DEFINES file:f.swift -> Swift:f.swift:function:useWob exact 1 file/symbol
+DEFINES file:f.swift -> Swift:f.swift:function:wob exact 1 file/symbol
+DEFINES file:g.cpp -> C++:g.cpp:class:Vex exact 1 file/symbol
+DEFINES file:g.cpp -> C++:g.cpp:function:useVex exact 1 file/symbol
+DEFINES file:g.cpp -> C++:g.cpp:function:vex exact 1 file/symbol
+RETURNS_TYPE C++:g.cpp:function:vex -> C++:g.cpp:class:Vex exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:c.kt:function:baz -> Kotlin:c.kt:class:Baz exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:b.ts:function:bar -> TypeScript:b.ts:class:Bar exact 0.85 file/symbol
+USES_TYPE C++:g.cpp:function:vex -> C++:g.cpp:class:Vex exact 0.85 file/symbol
+USES_TYPE Kotlin:c.kt:function:baz -> Kotlin:c.kt:class:Baz exact 0.85 file/symbol
+USES_TYPE Swift:f.swift:function:wob -> Swift:f.swift:class:Wob exact 0.85 file/symbol
+USES_TYPE TypeScript:b.ts:function:bar -> TypeScript:b.ts:class:Bar exact 0.85 file/symbol
+records sha256 bcb4d34809c31bdc12ee67ed25b7e1b21d7fa7236b4703a654cf50a08f2c5779

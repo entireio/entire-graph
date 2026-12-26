@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages MATLAB=inventory-only
+file "a.m.matlab/foo.m" MATLAB
+symbol MATLAB:a.m.matlab/foo.m:document:foo 1-7 "matlab document foo"
+DEFINES file:a.m.matlab/foo.m -> MATLAB:a.m.matlab/foo.m:document:foo exact 1 file/symbol
+records sha256 646dab7aa0d3dd6eae258dfccc1ee1e551a80b767dc97a3e233bd911cd7da5b4

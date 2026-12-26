@@ -1,0 +1,8 @@
+fixture-archive v1
+file "g.mjs" 36
+export class Greeter { greet() {} }
+
+file "u.mjs" 97
+import { Greeter } from './g.mjs';
+export function run() { const g = new Greeter(); g.greet(); }
+

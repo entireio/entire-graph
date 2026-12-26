@@ -1,0 +1,104 @@
+fixture-archive v1
+file "app/mod.py" 512
+from logutil import log_helper
+
+def app_caller_1():
+    return log_helper("x")
+
+def app_caller_2():
+    return log_helper("x")
+
+def app_caller_3():
+    return log_helper("x")
+
+def app_caller_4():
+    return log_helper("x")
+
+def app_caller_5():
+    return log_helper("x")
+
+def app_caller_6():
+    return log_helper("x")
+
+def app_caller_7():
+    return log_helper("x")
+
+def app_caller_8():
+    return log_helper("x")
+
+def app_caller_9():
+    return log_helper("x")
+
+def app_caller_10():
+    return log_helper("x")
+
+file "jobs/mod.py" 522
+from logutil import log_helper
+
+def jobs_caller_1():
+    return log_helper("x")
+
+def jobs_caller_2():
+    return log_helper("x")
+
+def jobs_caller_3():
+    return log_helper("x")
+
+def jobs_caller_4():
+    return log_helper("x")
+
+def jobs_caller_5():
+    return log_helper("x")
+
+def jobs_caller_6():
+    return log_helper("x")
+
+def jobs_caller_7():
+    return log_helper("x")
+
+def jobs_caller_8():
+    return log_helper("x")
+
+def jobs_caller_9():
+    return log_helper("x")
+
+def jobs_caller_10():
+    return log_helper("x")
+
+file "lib/mod.py" 512
+from logutil import log_helper
+
+def lib_caller_1():
+    return log_helper("x")
+
+def lib_caller_2():
+    return log_helper("x")
+
+def lib_caller_3():
+    return log_helper("x")
+
+def lib_caller_4():
+    return log_helper("x")
+
+def lib_caller_5():
+    return log_helper("x")
+
+def lib_caller_6():
+    return log_helper("x")
+
+def lib_caller_7():
+    return log_helper("x")
+
+def lib_caller_8():
+    return log_helper("x")
+
+def lib_caller_9():
+    return log_helper("x")
+
+def lib_caller_10():
+    return log_helper("x")
+
+file "logutil.py" 36
+def log_helper(msg):
+    return msg
+

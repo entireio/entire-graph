@@ -1,0 +1,27 @@
+fixture-archive v1
+file "a.py" 324
+from typing import Optional
+from client import Client
+
+def bare_union(c: Client | None):
+    return c.send()
+
+def opt(c: Optional[Client]):
+    return c.send()
+
+def annlocal():
+    x: Client = get()
+    return x.send()
+
+def withb():
+    with Client() as cl:
+        return cl.send()
+
+def ctl(c: Client):
+    return c.send()
+
+file "client.py" 51
+class Client:
+    def send(self):
+        return 1
+

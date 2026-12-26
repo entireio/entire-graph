@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages C#=semantic
+file "M.cs" C#
+file "N2.cs" C#
+file "P.cs" C#
+symbol C#:M.cs:class:OrderPlaced 2-4 "public class OrderPlaced"
+symbol C#:M.cs:field:OrderPlaced.Id 3-3 "Id long" qualified "OrderPlaced.Id" in C#:M.cs:class:OrderPlaced
+symbol C#:N2.cs:class:Cache 2-3 "public class Cache"
+symbol C#:P.cs:class:Publisher 3-19 "public class Publisher"
+symbol C#:P.cs:method:Publisher.Init 4-6 "public void Init(long id)" qualified "Publisher.Init" in C#:P.cs:class:Publisher
+symbol C#:P.cs:method:Publisher.Paren 7-9 "public void Paren(long id)" qualified "Publisher.Paren" in C#:P.cs:class:Publisher
+symbol C#:P.cs:method:Publisher.Q 10-12 "public void Q()" qualified "Publisher.Q" in C#:P.cs:class:Publisher
+symbol C#:P.cs:method:Publisher.QCtl 13-15 "public void QCtl()" qualified "Publisher.QCtl" in C#:P.cs:class:Publisher
+symbol C#:P.cs:method:Publisher.Target 16-18 "public void Target()" qualified "Publisher.Target" in C#:P.cs:class:Publisher
+CONSTRUCTS C#:P.cs:method:Publisher.Paren -> C#:M.cs:class:OrderPlaced import_resolved 0.86 module/symbol
+CONSTRUCTS C#:P.cs:method:Publisher.QCtl -> C#:N2.cs:class:Cache name_only 0.68 workspace/symbol
+CONTAINS C#:M.cs:class:OrderPlaced -> C#:M.cs:field:OrderPlaced.Id exact 1 file/symbol
+CONTAINS C#:P.cs:class:Publisher -> C#:P.cs:method:Publisher.Init exact 1 file/symbol
+CONTAINS C#:P.cs:class:Publisher -> C#:P.cs:method:Publisher.Paren exact 1 file/symbol
+CONTAINS C#:P.cs:class:Publisher -> C#:P.cs:method:Publisher.Q exact 1 file/symbol
+CONTAINS C#:P.cs:class:Publisher -> C#:P.cs:method:Publisher.QCtl exact 1 file/symbol
+CONTAINS C#:P.cs:class:Publisher -> C#:P.cs:method:Publisher.Target exact 1 file/symbol
+DEFINES file:M.cs -> C#:M.cs:class:OrderPlaced exact 1 file/symbol
+DEFINES file:M.cs -> C#:M.cs:field:OrderPlaced.Id exact 1 file/symbol
+DEFINES file:N2.cs -> C#:N2.cs:class:Cache exact 1 file/symbol
+DEFINES file:P.cs -> C#:P.cs:class:Publisher exact 1 file/symbol
+DEFINES file:P.cs -> C#:P.cs:method:Publisher.Init exact 1 file/symbol
+DEFINES file:P.cs -> C#:P.cs:method:Publisher.Paren exact 1 file/symbol
+DEFINES file:P.cs -> C#:P.cs:method:Publisher.Q exact 1 file/symbol
+DEFINES file:P.cs -> C#:P.cs:method:Publisher.QCtl exact 1 file/symbol
+DEFINES file:P.cs -> C#:P.cs:method:Publisher.Target exact 1 file/symbol
+IMPORTS file:P.cs -> file:M.cs import_resolved 0.86 module/file
+records sha256 72657e13345ac173880b29752dde6dcf4659a40a0881ec62e5863f654403eb3d

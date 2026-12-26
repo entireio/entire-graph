@@ -1,0 +1,66 @@
+stats files=1 parsed=1 symbols=17 relations=45 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Repo 2-2 "class Repo"
+symbol PHP:a.php:method:Repo.load 2-2 "public function load()" qualified "Repo.load" in PHP:a.php:class:Repo
+symbol PHP:a.php:method:Repo.save 2-2 "public function save()" qualified "Repo.save" in PHP:a.php:class:Repo
+symbol PHP:a.php:class:Foo 3-3 "class Foo"
+symbol PHP:a.php:method:Foo.go 3-3 "public function go()" qualified "Foo.go" in PHP:a.php:class:Foo
+symbol PHP:a.php:class:Other 4-4 "class Other"
+symbol PHP:a.php:method:Other.go 4-4 "public function go()" qualified "Other.go" in PHP:a.php:class:Other
+symbol PHP:a.php:method:Other.stop 4-4 "public function stop()" qualified "Other.stop" in PHP:a.php:class:Other
+symbol PHP:a.php:function:helper 5-5 "function helper()"
+symbol PHP:a.php:class:CachedRepo 6-15 "class CachedRepo"
+symbol PHP:a.php:method:CachedRepo.__construct 8-8 "public function __construct(private ?Repo $inner)" qualified "CachedRepo.__construct" in PHP:a.php:class:CachedRepo
+symbol PHP:a.php:method:CachedRepo.a 9-9 "public function a(): void" qualified "CachedRepo.a" in PHP:a.php:class:CachedRepo
+symbol PHP:a.php:method:CachedRepo.b 10-10 "public function b(): void" qualified "CachedRepo.b" in PHP:a.php:class:CachedRepo
+symbol PHP:a.php:method:CachedRepo.save 11-11 "public function save(): void" qualified "CachedRepo.save" in PHP:a.php:class:CachedRepo
+symbol PHP:a.php:method:CachedRepo.h 12-12 "public function h($x): void" qualified "CachedRepo.h" in PHP:a.php:class:CachedRepo
+symbol PHP:a.php:method:CachedRepo.p1 13-13 "public function p1(Foo $g)" qualified "CachedRepo.p1" in PHP:a.php:class:CachedRepo
+symbol PHP:a.php:method:CachedRepo.p2 14-14 "public function p2(Other $g)" qualified "CachedRepo.p2" in PHP:a.php:class:CachedRepo
+CALLS PHP:a.php:method:CachedRepo.a -> PHP:a.php:method:Repo.load type_inferred 0.8 file/symbol
+CALLS PHP:a.php:method:CachedRepo.b -> PHP:a.php:method:Repo.load type_inferred 0.8 file/symbol
+CALLS PHP:a.php:method:CachedRepo.h -> PHP:a.php:function:helper exact 0.92 file/symbol
+CALLS PHP:a.php:method:CachedRepo.p1 -> PHP:a.php:method:Foo.go type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:CachedRepo.p2 -> PHP:a.php:method:Other.go type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:CachedRepo.p2 -> PHP:a.php:method:Other.stop type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:CachedRepo.save -> PHP:a.php:method:Repo.save type_inferred 0.8 file/symbol
+CONTAINS PHP:a.php:class:CachedRepo -> PHP:a.php:method:CachedRepo.__construct exact 1 file/symbol
+CONTAINS PHP:a.php:class:CachedRepo -> PHP:a.php:method:CachedRepo.a exact 1 file/symbol
+CONTAINS PHP:a.php:class:CachedRepo -> PHP:a.php:method:CachedRepo.b exact 1 file/symbol
+CONTAINS PHP:a.php:class:CachedRepo -> PHP:a.php:method:CachedRepo.h exact 1 file/symbol
+CONTAINS PHP:a.php:class:CachedRepo -> PHP:a.php:method:CachedRepo.p1 exact 1 file/symbol
+CONTAINS PHP:a.php:class:CachedRepo -> PHP:a.php:method:CachedRepo.p2 exact 1 file/symbol
+CONTAINS PHP:a.php:class:CachedRepo -> PHP:a.php:method:CachedRepo.save exact 1 file/symbol
+CONTAINS PHP:a.php:class:Foo -> PHP:a.php:method:Foo.go exact 1 file/symbol
+CONTAINS PHP:a.php:class:Other -> PHP:a.php:method:Other.go exact 1 file/symbol
+CONTAINS PHP:a.php:class:Other -> PHP:a.php:method:Other.stop exact 1 file/symbol
+CONTAINS PHP:a.php:class:Repo -> PHP:a.php:method:Repo.load exact 1 file/symbol
+CONTAINS PHP:a.php:class:Repo -> PHP:a.php:method:Repo.save exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:CachedRepo exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Foo exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Other exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Repo exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:helper exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CachedRepo.__construct exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CachedRepo.a exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CachedRepo.b exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CachedRepo.h exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CachedRepo.p1 exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CachedRepo.p2 exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:CachedRepo.save exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Foo.go exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Other.go exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Other.stop exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Repo.load exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Repo.save exact 1 file/symbol
+PARAM_TYPE PHP:a.php:method:CachedRepo.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:a.php:method:CachedRepo.p1 -> PHP:a.php:class:Foo import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:a.php:method:CachedRepo.p2 -> PHP:a.php:class:Other import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:a.php:method:Other.go -> PHP:a.php:method:Other.stop pattern 1 workspace/symbol
+SIMILAR_TO PHP:a.php:method:Repo.load -> PHP:a.php:method:Repo.save pattern 1 workspace/symbol
+USES_TYPE PHP:a.php:class:CachedRepo -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:CachedRepo.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:CachedRepo.p1 -> PHP:a.php:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:CachedRepo.p2 -> PHP:a.php:class:Other import_resolved 0.85 module/symbol
+records sha256 ee3711e41e683d4701e77c07e665d0f516ab31562335238ea6fbe42071729765

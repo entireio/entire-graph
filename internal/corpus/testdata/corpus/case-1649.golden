@@ -1,0 +1,49 @@
+stats files=2 parsed=2 symbols=13 relations=31 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Svc.php" PHP
+file "Use.php" PHP
+symbol PHP:Svc.php:class:A 2-2 "class A"
+symbol PHP:Svc.php:method:A.run 2-2 "public function run(): void" qualified "A.run" in PHP:Svc.php:class:A
+symbol PHP:Svc.php:class:B 3-3 "class B"
+symbol PHP:Svc.php:method:B.run 3-3 "public function run(): void" qualified "B.run" in PHP:Svc.php:class:B
+symbol PHP:Use.php:class:Outer 2-11 "class Outer"
+symbol PHP:Use.php:method:Outer.nullsafeLocal 4-4 "public function nullsafeLocal(?A $a): void" qualified "Outer.nullsafeLocal" in PHP:Use.php:class:Outer
+symbol PHP:Use.php:method:Outer.nullsafeProp 5-5 "public function nullsafeProp(): void" qualified "Outer.nullsafeProp" in PHP:Use.php:class:Outer
+symbol PHP:Use.php:method:Outer.plainProp 6-6 "public function plainProp(): void" qualified "Outer.plainProp" in PHP:Use.php:class:Outer
+symbol PHP:Use.php:method:Outer.anon 7-10 "public function anon(): void" qualified "Outer.anon" in PHP:Use.php:class:Outer
+symbol PHP:Use.php:function:Outer.anon.go 8-8 "public function go(): void" qualified "Outer.anon.go" in PHP:Use.php:method:Outer.anon
+symbol PHP:Use.php:function:Outer.anon.go2 9-9 "public function go2(): void" qualified "Outer.anon.go2" in PHP:Use.php:method:Outer.anon
+symbol PHP:Use.php:class:Other 12-12 "class Other"
+symbol PHP:Use.php:method:Other.plain 12-12 "public function plain(): void" qualified "Other.plain" in PHP:Use.php:class:Other
+CALLS PHP:Use.php:method:Other.plain -> PHP:Svc.php:method:B.run type_inferred 0.8 module/symbol
+CALLS PHP:Use.php:method:Outer.anon -> PHP:Svc.php:method:A.run type_inferred 0.8 module/symbol
+CALLS PHP:Use.php:method:Outer.nullsafeLocal -> PHP:Svc.php:method:A.run type_inferred 0.83 module/symbol
+CALLS PHP:Use.php:method:Outer.nullsafeProp -> PHP:Svc.php:method:A.run type_inferred 0.8 module/symbol
+CALLS PHP:Use.php:method:Outer.plainProp -> PHP:Svc.php:method:A.run type_inferred 0.8 module/symbol
+CONTAINS PHP:Svc.php:class:A -> PHP:Svc.php:method:A.run exact 1 file/symbol
+CONTAINS PHP:Svc.php:class:B -> PHP:Svc.php:method:B.run exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Other -> PHP:Use.php:method:Other.plain exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.anon exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.nullsafeLocal exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.nullsafeProp exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
+CONTAINS PHP:Use.php:method:Outer.anon -> PHP:Use.php:function:Outer.anon.go exact 1 file/symbol
+CONTAINS PHP:Use.php:method:Outer.anon -> PHP:Use.php:function:Outer.anon.go2 exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:class:A exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:class:B exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:method:A.run exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:method:B.run exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:class:Other exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:class:Outer exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:function:Outer.anon.go exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:function:Outer.anon.go2 exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Other.plain exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.anon exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.nullsafeLocal exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.nullsafeProp exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
+PARAM_TYPE PHP:Use.php:method:Outer.nullsafeLocal -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+USES_TYPE PHP:Use.php:class:Other -> PHP:Svc.php:class:B import_resolved 0.85 module/symbol
+USES_TYPE PHP:Use.php:class:Outer -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+USES_TYPE PHP:Use.php:method:Outer.nullsafeLocal -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+records sha256 086f4a145ddc1294f7d604fefc625c8babd2d49d9102611d408e589a8944e780

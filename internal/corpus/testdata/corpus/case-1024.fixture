@@ -1,0 +1,28 @@
+fixture-archive v1
+file "helper.rb" 109
+class Processor
+  def run(items)
+    items.map { |i| transform(i) }
+  end
+  def transform(i)
+    i
+  end
+end
+
+file "main.rb" 98
+def process_all(items)
+  p = Processor.new
+  p.run(items)
+end
+
+def unknown_recv(x)
+  x.run(1)
+end
+
+file "worker.rb" 63
+class Worker
+  def run(jobs)
+    jobs.each { |j| j }
+  end
+end
+

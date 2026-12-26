@@ -14,11 +14,6 @@ auto-generated notes on
 
 ### Added
 
-- The native parser starts as files arrive and defaults to one worker per
-  physical core. Use `--workers N` or `ENTIRE_GRAPH_WORKERS` to override the
-  default for `index`, `health`, `snapshot`, `symbols`, and `edges`. A worker panic
-  reports a partial failure for the affected file.
-
 - Exit codes say whether a lookup found anything. `query`, `def`,
   `neighbors` and `impact` exit 2 when nothing matches exactly and 3 when a
   name matches more than one definition. The answer is still printed in every
@@ -254,6 +249,14 @@ auto-generated notes on
   `setup` last.
 
 ### Fixed
+
+- OCaml calls through parameters, patterns, local `let` bindings and loop
+  variables no longer create `CALLS` edges to outer functions of the same
+  name. Local functions no longer make `def` ambiguous.
+
+- Ruby method declarations such as `def initialize(amount)` no longer create
+  false `CALLS` edges from enclosing modules. The full profile still resolves
+  `Invoice.new` to `Invoice.initialize`.
 
 - Terraform `RESOURCE_DEPENDS_ON` edges stay inside the module directory
   that declares their target. `var.cidr` in one module no longer binds to a

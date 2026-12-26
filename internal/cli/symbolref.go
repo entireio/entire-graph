@@ -13,7 +13,20 @@ import (
 
 	"github.com/entireio/entire-graph/internal/sem"
 	"github.com/entireio/entire-graph/internal/termsafe"
+	"golang.org/x/text/unicode/norm"
 )
+
+// sameSpelling reports whether a name or path the caller typed spells the one
+// the snapshot records: equal under strings.EqualFold once both are in
+// Unicode Normalization Form D (canonical decomposition). `café` typed with a
+// combining accent is the same name as `café` written precomposed, and case
+// folding applies to the base letters, so `J` plus a combining caron matches
+// the precomposed lowercase `ǰ`, which has no precomposed capital. The focused
+// store keys names by the same rule (foldSymbolName in internal/sem).
+func sameSpelling(typed, recorded string) bool {
+	return typed == recorded ||
+		strings.EqualFold(norm.NFD.String(typed), norm.NFD.String(recorded))
+}
 
 // Addressing one definition
 // =========================
@@ -153,13 +166,14 @@ func matchSnapshotFilePath(candidate string, filePaths []string) (string, bool) 
 		return "", false
 	}
 	for _, path := range filePaths {
-		if strings.EqualFold(path, candidate) {
+		if sameSpelling(candidate, path) {
 			return path, true
 		}
 	}
 	matched := ""
+	suffix := strings.ToLower(norm.NFD.String("/" + candidate))
 	for _, path := range filePaths {
-		if !strings.HasSuffix(strings.ToLower(path), strings.ToLower("/"+candidate)) {
+		if !strings.HasSuffix(strings.ToLower(norm.NFD.String(path)), suffix) {
 			continue
 		}
 		if matched != "" && matched != path {
@@ -202,12 +216,10 @@ func resolveFocusSymbols(symbols []sem.SymbolRecord, ref symbolRef) []sem.Symbol
 	}
 	matches := make([]sem.SymbolRecord, 0)
 	for _, symbol := range symbols {
-		if ref.Name != "" &&
-			!strings.EqualFold(symbol.Name, ref.Name) &&
-			!strings.EqualFold(symbol.QualifiedName, ref.Name) {
+		if ref.Name != "" && symbolSpellingRank(ref.Name, symbol) == spellingDiffers {
 			continue
 		}
-		if ref.File != "" && !strings.EqualFold(symbol.FilePath, ref.File) {
+		if ref.File != "" && !sameSpelling(ref.File, symbol.FilePath) {
 			continue
 		}
 		if ref.Kind != "" && !strings.EqualFold(symbol.Kind, ref.Kind) {
@@ -218,7 +230,101 @@ func resolveFocusSymbols(symbols []sem.SymbolRecord, ref symbolRef) []sem.Symbol
 	if ref.Line > 0 {
 		matches = filterFocusSymbolsByLine(matches, ref.Line)
 	}
-	return matches
+	if ref.Name != "" {
+		matches = keepClosestSpelling(matches, ref.Name)
+	}
+	return preferCodeOverHeadings(matches)
+}
+
+// spellingRank orders how closely a recorded name spells the typed one, best
+// first.
+type spellingRank int
+
+const (
+	// spellingExact: the same characters, in either normal form.
+	spellingExact spellingRank = iota
+	// spellingCaseFolded: equal under sameSpelling but not exactly.
+	spellingCaseFolded
+	// spellingAccentFolded: a name typed without accents equals the
+	// recorded one once its Latin letters' accents are removed, so `impot`
+	// spells `impôt`.
+	spellingAccentFolded
+	spellingDiffers
+)
+
+// symbolSpellingRank is the better of the ranks of the symbol's name and its
+// qualified name.
+func symbolSpellingRank(typed string, symbol sem.SymbolRecord) spellingRank {
+	return min(nameSpellingRank(typed, symbol.Name), nameSpellingRank(typed, symbol.QualifiedName))
+}
+
+func nameSpellingRank(typed, recorded string) spellingRank {
+	switch {
+	case recorded == "":
+		return spellingDiffers
+	case typed == recorded || norm.NFC.String(typed) == norm.NFC.String(recorded):
+		return spellingExact
+	case sameSpelling(typed, recorded):
+		return spellingCaseFolded
+	case sem.FoldLatinAccents(typed) == typed && sameSpelling(typed, sem.FoldLatinAccents(recorded)):
+		// Only a name typed without accents folds them: a typed accent is
+		// a deliberate spelling, and `cafè` is not `café`.
+		return spellingAccentFolded
+	}
+	return spellingDiffers
+}
+
+// keepClosestSpelling keeps the matches that spell the typed name best. Case
+// and accents are spelling a caller may not type, so they widen a lookup that
+// would otherwise miss; they do not make an exactly typed name ambiguous:
+// `Parser` selects the class Parser beside a function parser, and `impot`
+// selects impôt only when nothing is spelled impot.
+//
+// The focused store loads every name equal under sameSpelling, so it holds the
+// best rank whenever that rank is exact or case-folded; an accent-folded
+// match is absent from it, exact resolution misses there, and the verb reads
+// the full graph (SnapshotFocus.Accept).
+func keepClosestSpelling(matches []sem.SymbolRecord, typed string) []sem.SymbolRecord {
+	best := spellingDiffers
+	for _, symbol := range matches {
+		best = min(best, symbolSpellingRank(typed, symbol))
+	}
+	kept := matches[:0:0]
+	for _, symbol := range matches {
+		if symbolSpellingRank(typed, symbol) == best {
+			kept = append(kept, symbol)
+		}
+	}
+	return kept
+}
+
+// preferCodeOverHeadings drops document headings (Markdown sections) from a
+// set that also holds a symbol of program text: a README heading named like a
+// function documents the function, it is not a second definition of it. A set
+// of headings alone is kept, so a heading is still found by its own name.
+func preferCodeOverHeadings(matches []sem.SymbolRecord) []sem.SymbolRecord {
+	headings := 0
+	for _, symbol := range matches {
+		if documentHeading(symbol) {
+			headings++
+		}
+	}
+	if headings == 0 || headings == len(matches) {
+		return matches
+	}
+	kept := make([]sem.SymbolRecord, 0, len(matches)-headings)
+	for _, symbol := range matches {
+		if !documentHeading(symbol) {
+			kept = append(kept, symbol)
+		}
+	}
+	return kept
+}
+
+// documentHeading reports whether a symbol is a heading of prose or data
+// rather than a definition in program text.
+func documentHeading(symbol sem.SymbolRecord) bool {
+	return symbol.Kind == "section" && sem.NonProgramTextPath(symbol.FilePath)
 }
 
 // resolveFocusSymbolsByID returns the definitions whose stable ID is exactly `query`.
@@ -531,6 +637,9 @@ type symbolMatchTier int
 const (
 	symbolMatchExact symbolMatchTier = iota
 	symbolMatchCaseInsensitive
+	// symbolMatchModulePath ranks above the name rungs below it: a dotted
+	// path that names a module file is an address, not a spelling.
+	symbolMatchModulePath
 	symbolMatchSeparatorInsensitive
 	symbolMatchTokenSubset
 	symbolMatchSubstring
@@ -542,6 +651,8 @@ func (tier symbolMatchTier) label() string {
 		return "case-insensitive"
 	case symbolMatchSeparatorInsensitive:
 		return "separator-insensitive"
+	case symbolMatchModulePath:
+		return "module-path"
 	case symbolMatchTokenSubset:
 		return "identifier-token"
 	case symbolMatchSubstring:
@@ -555,7 +666,9 @@ func (tier symbolMatchTier) label() string {
 // Separator style is a spelling convention, not an identity.
 func compactSymbolIdentifier(value string) string {
 	var out strings.Builder
-	for _, r := range value {
+	// Compose first: a combining accent is not a letter, and dropping it
+	// would equate `café` with `cafe`.
+	for _, r := range norm.NFC.String(value) {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			out.WriteRune(unicode.ToLower(r))
 		}
@@ -574,7 +687,7 @@ func symbolIdentifierTokens(value string) map[string]bool {
 			current.Reset()
 		}
 	}
-	runes := []rune(value)
+	runes := []rune(norm.NFC.String(value))
 	for index, r := range runes {
 		switch {
 		case unicode.IsUpper(r):
@@ -612,6 +725,12 @@ func resolveFocusSymbolsOrFuzzy(
 	if ref.Name == "" || limit <= 0 {
 		return nil, symbolMatchExact, false
 	}
+	if module := resolveModulePathSymbols(symbols, ref); len(module) > 0 {
+		if len(module) > limit {
+			module = module[:limit]
+		}
+		return module, symbolMatchModulePath, true
+	}
 	wantCompact := compactSymbolIdentifier(ref.Name)
 	if wantCompact == "" {
 		return nil, symbolMatchExact, false
@@ -623,7 +742,7 @@ func resolveFocusSymbolsOrFuzzy(
 	}
 	var pool []scored
 	for _, symbol := range symbols {
-		if ref.File != "" && !strings.EqualFold(symbol.FilePath, ref.File) {
+		if ref.File != "" && !sameSpelling(ref.File, symbol.FilePath) {
 			continue
 		}
 		if ref.Kind != "" && !strings.EqualFold(symbol.Kind, ref.Kind) {
@@ -675,12 +794,60 @@ func resolveFocusSymbolsOrFuzzy(
 	return matches, pool[0].tier, true
 }
 
+// resolveModulePathSymbols answers a dotted module path that names no
+// symbol. `pkg.util.strings.slugify` is the symbol slugify of the module
+// pkg/util/strings; `pkg.util.strings` alone is the module, which the graph
+// records as a file, so its top-level definitions are listed in source order.
+// --file and --kind still narrow. A path that names no file selects nothing.
+func resolveModulePathSymbols(symbols []sem.SymbolRecord, ref symbolRef) []sem.SymbolRecord {
+	module, ok := sem.DottedModulePath(ref.Name)
+	if !ok {
+		return nil
+	}
+	selected := func(symbol sem.SymbolRecord) bool {
+		return (ref.File == "" || sameSpelling(ref.File, symbol.FilePath)) &&
+			(ref.Kind == "" || strings.EqualFold(symbol.Kind, ref.Kind))
+	}
+	var members, topLevel []sem.SymbolRecord
+	if cut := strings.LastIndexByte(module, '/'); cut > 0 {
+		owner, member := module[:cut], ref.Name[strings.LastIndexByte(ref.Name, '.')+1:]
+		for _, symbol := range symbols {
+			if selected(symbol) && symbol.ContainerID == "" &&
+				sem.ModulePathNamesFile(owner, symbol.FilePath) && sameSpelling(member, symbol.Name) {
+				members = append(members, symbol)
+			}
+		}
+	}
+	if len(members) > 0 {
+		return sortedBySource(members)
+	}
+	for _, symbol := range symbols {
+		if selected(symbol) && symbol.ContainerID == "" && sem.ModulePathNamesFile(module, symbol.FilePath) {
+			topLevel = append(topLevel, symbol)
+		}
+	}
+	return sortedBySource(topLevel)
+}
+
+func sortedBySource(symbols []sem.SymbolRecord) []sem.SymbolRecord {
+	sort.SliceStable(symbols, func(left, right int) bool {
+		if symbols[left].FilePath != symbols[right].FilePath {
+			return symbols[left].FilePath < symbols[right].FilePath
+		}
+		if symbols[left].StartLine != symbols[right].StartLine {
+			return symbols[left].StartLine < symbols[right].StartLine
+		}
+		return symbols[left].ID < symbols[right].ID
+	})
+	return symbols
+}
+
 // symbolNameMatchTier scores one candidate name against the query. Exact is excluded: the caller has
 // already tried it, so reporting it here would hide a real miss behind a tier that cannot happen.
 func symbolNameMatchTier(
 	candidate, want, wantCompact string, wantTokens map[string]bool,
 ) (symbolMatchTier, bool) {
-	if strings.EqualFold(candidate, want) {
+	if sameSpelling(want, candidate) {
 		return symbolMatchCaseInsensitive, true
 	}
 	candidateCompact := compactSymbolIdentifier(candidate)
@@ -864,7 +1031,7 @@ func fuzzyKindLabel(fuzzy bool, tier symbolMatchTier) string {
 // how well something matched.
 func symbolMatchTierFromLabel(label string) symbolMatchTier {
 	for _, tier := range []symbolMatchTier{
-		symbolMatchCaseInsensitive, symbolMatchSeparatorInsensitive,
+		symbolMatchCaseInsensitive, symbolMatchModulePath, symbolMatchSeparatorInsensitive,
 		symbolMatchTokenSubset, symbolMatchSubstring,
 	} {
 		if tier.label() == label {

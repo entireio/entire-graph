@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=10 relations=24 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Bar.php" PHP
+file "a.php" PHP
+symbol PHP:Bar.php:class:Bar 3-3 "class Bar"
+symbol PHP:Bar.php:method:Bar.__construct 3-3 "public function __construct(int $x)" qualified "Bar.__construct" in PHP:Bar.php:class:Bar
+symbol PHP:a.php:class:Bus 4-4 "class Bus"
+symbol PHP:a.php:method:Bus.dispatch 4-4 "public function dispatch($c)" qualified "Bus.dispatch" in PHP:a.php:class:Bus
+symbol PHP:a.php:class:Foo 5-11 "class Foo"
+symbol PHP:a.php:method:Foo.a 6-6 "public function a()" qualified "Foo.a" in PHP:a.php:class:Foo
+symbol PHP:a.php:method:Foo.b 7-7 "public function b(Bus $bus)" qualified "Foo.b" in PHP:a.php:class:Foo
+symbol PHP:a.php:method:Foo.c 8-8 "public function c()" qualified "Foo.c" in PHP:a.php:class:Foo
+symbol PHP:a.php:method:Foo.d 9-9 "public function d($cls)" qualified "Foo.d" in PHP:a.php:class:Foo
+symbol PHP:a.php:method:Foo.e 10-10 "public function e()" qualified "Foo.e" in PHP:a.php:class:Foo
+CALLS PHP:a.php:method:Foo.b -> PHP:a.php:method:Bus.dispatch type_inferred 0.83 file/symbol
+CONSTRUCTS PHP:a.php:method:Foo.a -> PHP:Bar.php:class:Bar import_resolved 0.86 module/symbol
+CONSTRUCTS PHP:a.php:method:Foo.b -> PHP:Bar.php:class:Bar import_resolved 0.86 module/symbol
+CONSTRUCTS PHP:a.php:method:Foo.c -> PHP:Bar.php:class:Bar import_resolved 0.86 module/symbol
+CONTAINS PHP:Bar.php:class:Bar -> PHP:Bar.php:method:Bar.__construct exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bus -> PHP:a.php:method:Bus.dispatch exact 1 file/symbol
+CONTAINS PHP:a.php:class:Foo -> PHP:a.php:method:Foo.a exact 1 file/symbol
+CONTAINS PHP:a.php:class:Foo -> PHP:a.php:method:Foo.b exact 1 file/symbol
+CONTAINS PHP:a.php:class:Foo -> PHP:a.php:method:Foo.c exact 1 file/symbol
+CONTAINS PHP:a.php:class:Foo -> PHP:a.php:method:Foo.d exact 1 file/symbol
+CONTAINS PHP:a.php:class:Foo -> PHP:a.php:method:Foo.e exact 1 file/symbol
+DEFINES file:Bar.php -> PHP:Bar.php:class:Bar exact 1 file/symbol
+DEFINES file:Bar.php -> PHP:Bar.php:method:Bar.__construct exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Bus exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Foo exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bus.dispatch exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Foo.a exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Foo.b exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Foo.c exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Foo.d exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Foo.e exact 1 file/symbol
+IMPORTS file:a.php -> file:Bar.php import_resolved 0.87 module/file
+PARAM_TYPE PHP:a.php:method:Foo.b -> PHP:a.php:class:Bus import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:Foo.b -> PHP:a.php:class:Bus import_resolved 0.85 module/symbol
+records sha256 85c32a99cdb5d1f72e0258e21aed240c6125194aadece01e70f71fd52a311ffd

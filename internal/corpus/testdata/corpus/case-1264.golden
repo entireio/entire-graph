@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Greeter.h" Objective-C
+file "Greeter.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Greeter.h:interface:Greeting 3-5 "@protocol Greeting - (void)hello; @end"
+symbol Objective-C:Greeter.h:class:Greeter 7-10 "@interface Greeter : NSObject <Greeting> - (void)greet; + (instancetype)shared; @end"
+symbol Objective-C:Greeter.m:class:Greeter 3-7 "@implementation Greeter - (void)greet { [self hello]; } - (void)hello {} + (instancetype)shared { return nil; } @end"
+symbol Objective-C:Greeter.m:method:Greeter.greet 4-4 "- (void)greet" qualified "Greeter.greet" in Objective-C:Greeter.m:class:Greeter
+symbol Objective-C:Greeter.m:method:Greeter.hello 5-5 "- (void)hello" qualified "Greeter.hello" in Objective-C:Greeter.m:class:Greeter
+symbol Objective-C:Greeter.m:method:Greeter.shared 6-6 "+ (instancetype)shared" qualified "Greeter.shared" in Objective-C:Greeter.m:class:Greeter
+CALLS Objective-C:Greeter.m:method:Greeter.greet -> Objective-C:Greeter.m:method:Greeter.hello type_inferred 0.9 file/symbol
+CONTAINS Objective-C:Greeter.m:class:Greeter -> Objective-C:Greeter.m:method:Greeter.greet exact 1 file/symbol
+CONTAINS Objective-C:Greeter.m:class:Greeter -> Objective-C:Greeter.m:method:Greeter.hello exact 1 file/symbol
+CONTAINS Objective-C:Greeter.m:class:Greeter -> Objective-C:Greeter.m:method:Greeter.shared exact 1 file/symbol
+DEFINES file:Greeter.h -> Objective-C:Greeter.h:class:Greeter exact 1 file/symbol
+DEFINES file:Greeter.h -> Objective-C:Greeter.h:interface:Greeting exact 1 file/symbol
+DEFINES file:Greeter.m -> Objective-C:Greeter.m:class:Greeter exact 1 file/symbol
+DEFINES file:Greeter.m -> Objective-C:Greeter.m:method:Greeter.greet exact 1 file/symbol
+DEFINES file:Greeter.m -> Objective-C:Greeter.m:method:Greeter.hello exact 1 file/symbol
+DEFINES file:Greeter.m -> Objective-C:Greeter.m:method:Greeter.shared exact 1 file/symbol
+EXTENDS Objective-C:Greeter.h:class:Greeter -> external:type:NSObject name_only 0.8 external/external
+IMPLEMENTS Objective-C:Greeter.h:class:Greeter -> Objective-C:Greeter.h:interface:Greeting exact 0.9 file/symbol
+INHERITS Objective-C:Greeter.h:class:Greeter -> external:type:NSObject name_only 0.8 external/external
+records sha256 826367f21e37db9d63baba1d12ef735c1fc65dc009e6257c88b321fc49e88229

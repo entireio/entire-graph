@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=1 relations=2 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "pkg.sql"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 19 near \"PACKAGE BODY billing AS\"; error ERROR at line 2 column 29 near \"VARCHAR2\"; error ERROR at line 2 column 39 near \"IS\"; error ERROR at line 4 column 47 near \";\"; error ERROR at line 5 column 7 near \"log_it\""
+file "pkg.sql" SQL
+symbol SQL:pkg.sql:function:log_it 1-5 "CREATE OR REPLACE PACKAGE BODY billing AS PROCEDURE log_it(p_msg IN VARCHAR2) IS BEGIN INSERT INTO audit_log (msg) VALUES (p_msg); END"
+CALLS file:pkg.sql -> SQL:pkg.sql:function:log_it exact 0.8 file/symbol
+DEFINES file:pkg.sql -> SQL:pkg.sql:function:log_it exact 1 file/symbol
+records sha256 de21829249bdb5dbd179817ed961deaa71705b76c4e928aad4b2074156f2d967

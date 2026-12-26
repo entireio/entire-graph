@@ -1,0 +1,19 @@
+fixture-archive v1
+file "lib/utils.sh" 26
+util_fn() {
+  echo real
+}
+
+file "scripts/deploy.sh" 129
+#!/usr/bin/env bash
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source "${ROOT}/lib/utils.sh"
+deploy() {
+  util_fn
+}
+
+file "scripts/lib/utils.sh" 27
+util_fn() {
+  echo decoy
+}
+

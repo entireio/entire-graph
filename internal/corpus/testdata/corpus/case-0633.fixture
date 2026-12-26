@@ -1,0 +1,22 @@
+fixture-archive v1
+file "ws.py" 261
+class Handler:
+    def vmsg(self, m):
+        return stable(m)
+
+class Server:
+    def vmsg(self, m):
+        return m
+
+def stable(m):
+    return m
+
+def patch(m):
+    return validate(m)
+
+def edit(m):
+    return validate(m)
+
+def validate(m):
+    return stable(m)
+

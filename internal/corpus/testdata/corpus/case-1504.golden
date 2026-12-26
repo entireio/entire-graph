@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a/m.py" Python
+file "b/m.py" Python
+file "main.py" Python
+symbol Python:a/m.py:function:run 1-1 "def run()"
+symbol Python:b/m.py:function:run 1-1 "def run()"
+symbol Python:main.py:function:go 2-3 "def go()"
+CALLS Python:main.py:function:go -> Python:a/m.py:function:run import_resolved 0.86 module/symbol
+DATA_FLOWS Python:a/m.py:function:run -> Python:main.py:function:go import_resolved 0.75 module/symbol
+DEFINES file:a/m.py -> Python:a/m.py:function:run exact 1 file/symbol
+DEFINES file:b/m.py -> Python:b/m.py:function:run exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+IMPORTS file:main.py -> file:a/m.py import_resolved 0.88 module/file
+records sha256 5f3df65153c4eb24f3b58bdbd766d0759ad92e11c9dd8c501da7b76b76735ee7

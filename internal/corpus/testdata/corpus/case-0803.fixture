@@ -1,0 +1,14 @@
+fixture-archive v1
+file "JSuit.java" 99
+public enum JSuit {
+    HEARTS,
+    SPADES;
+
+    public boolean red() { return this == HEARTS; }
+}
+
+file "Use.java" 63
+public class Use {
+    JSuit pick() { return JSuit.HEARTS; }
+}
+

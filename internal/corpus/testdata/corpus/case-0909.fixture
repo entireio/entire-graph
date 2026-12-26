@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Thing.m" 350
+#import <Foundation/Foundation.h>
+@interface Thing : NSObject
+@property (nonatomic) NSString *name;
+- (void)fetch;
+- (void)run;
+- (void)direct;
+@end
+@implementation Thing
+- (NSString *)name { return @"x"; }
+- (void)fetch {}
+- (void)run {
+  NSString *n = self.name;
+  [self performSelector:@selector(fetch)];
+}
+- (void)direct {
+  [self fetch];
+}
+@end
+

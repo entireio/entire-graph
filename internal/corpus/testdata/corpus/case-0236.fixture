@@ -1,0 +1,13 @@
+fixture-archive v1
+file ".gitignore" 9
+*.gen.py
+
+file "m.py" 14
+def m(): pass
+
+file "sub/.gitignore" 13
+!keep.gen.py
+
+file "sub/keep.gen.py" 21
+def sub_keep(): pass
+

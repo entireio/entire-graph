@@ -1,0 +1,47 @@
+stats files=2 parsed=2 symbols=16 relations=26 partial_failures=0 completeness=ok
+languages Go=semantic TypeScript=semantic
+file "g.go" Go
+file "m.ts" TypeScript
+symbol Go:g.go:type:Reader 2-2 "Reader interface{ Read() }"
+symbol Go:g.go:method:Reader.Read 2-2 "Read()" qualified "Reader.Read" in Go:g.go:type:Reader
+symbol Go:g.go:type:impl 3-3 "impl struct{}"
+symbol Go:g.go:method:impl.Read 4-4 "func (i impl) Read()" qualified "impl.Read" in Go:g.go:type:impl
+symbol Go:g.go:function:Exported 5-5 "func Exported()"
+symbol Go:g.go:function:unexported 6-6 "func unexported()"
+symbol TypeScript:m.ts:interface:IRec 1-1 "interface IRec"
+symbol TypeScript:m.ts:field:IRec.id 1-1 "id : string" qualified "IRec.id" in TypeScript:m.ts:interface:IRec
+symbol TypeScript:m.ts:class:Client 2-6 "abstract class Client"
+symbol TypeScript:m.ts:method:Client.insert 3-3 "public async insert(r: IRec): Promise<void>" qualified "Client.insert" in TypeScript:m.ts:class:Client
+symbol TypeScript:m.ts:method:Client.make 4-4 "private static make(): void" qualified "Client.make" in TypeScript:m.ts:class:Client
+symbol TypeScript:m.ts:field:Client.x 5-5 "x" qualified "Client.x" in TypeScript:m.ts:class:Client
+symbol TypeScript:m.ts:class:Hidden 7-7 "class Hidden"
+symbol TypeScript:m.ts:function:arrow 8-8 "arrow = async () =>"
+symbol TypeScript:m.ts:enum:E1 9-9 "enum E1"
+symbol TypeScript:m.ts:type:T1 10-10 "type T1 = string | number"
+CONTAINS Go:g.go:type:Reader -> Go:g.go:method:Reader.Read exact 1 file/symbol
+CONTAINS Go:g.go:type:impl -> Go:g.go:method:impl.Read exact 1 file/symbol
+CONTAINS TypeScript:m.ts:class:Client -> TypeScript:m.ts:field:Client.x exact 1 file/symbol
+CONTAINS TypeScript:m.ts:class:Client -> TypeScript:m.ts:method:Client.insert exact 1 file/symbol
+CONTAINS TypeScript:m.ts:class:Client -> TypeScript:m.ts:method:Client.make exact 1 file/symbol
+CONTAINS TypeScript:m.ts:interface:IRec -> TypeScript:m.ts:field:IRec.id exact 1 file/symbol
+DEFINES file:g.go -> Go:g.go:function:Exported exact 1 file/symbol
+DEFINES file:g.go -> Go:g.go:function:unexported exact 1 file/symbol
+DEFINES file:g.go -> Go:g.go:method:Reader.Read exact 1 file/symbol
+DEFINES file:g.go -> Go:g.go:method:impl.Read exact 1 file/symbol
+DEFINES file:g.go -> Go:g.go:type:Reader exact 1 file/symbol
+DEFINES file:g.go -> Go:g.go:type:impl exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:class:Client exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:class:Hidden exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:enum:E1 exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:field:Client.x exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:field:IRec.id exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:function:arrow exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:interface:IRec exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:method:Client.insert exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:method:Client.make exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:type:T1 exact 1 file/symbol
+IMPLEMENTS Go:g.go:type:impl -> Go:g.go:type:Reader type_inferred 0.85 file/symbol
+PARAM_TYPE TypeScript:m.ts:method:Client.insert -> TypeScript:m.ts:interface:IRec exact 0.85 file/symbol
+USES_TYPE Go:g.go:method:impl.Read -> Go:g.go:type:impl exact 0.85 file/symbol
+USES_TYPE TypeScript:m.ts:method:Client.insert -> TypeScript:m.ts:interface:IRec exact 0.85 file/symbol
+records sha256 1892484620af614ae82b92d9bd080d3113c05a814887f631edeb204f4f8f2bfb

@@ -1,0 +1,26 @@
+stats files=2 parsed=2 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "runner.py" Python
+external external:import:runner.AgentRunner import "runner.AgentRunner"
+symbol Python:a.py:class:Review 3-10 "class Review"
+symbol Python:a.py:method:Review.__init__ 4-6 "def __init__(self)" qualified "Review.__init__" in Python:a.py:class:Review
+symbol Python:a.py:method:Review.deep 7-8 "def deep(self, idea)" qualified "Review.deep" in Python:a.py:class:Review
+symbol Python:a.py:method:Review.deep2 9-10 "def deep2(self, idea)" qualified "Review.deep2" in Python:a.py:class:Review
+symbol Python:runner.py:class:AgentRunner 1-3 "class AgentRunner"
+symbol Python:runner.py:method:AgentRunner.bull_researcher 2-3 "def bull_researcher(self, idea)" qualified "AgentRunner.bull_researcher" in Python:runner.py:class:AgentRunner
+CALLS Python:a.py:method:Review.deep -> Python:runner.py:method:AgentRunner.bull_researcher type_inferred 0.86 module/symbol
+CONSTRUCTS Python:a.py:method:Review.__init__ -> Python:runner.py:class:AgentRunner import_resolved 0.86 module/symbol
+CONTAINS Python:a.py:class:Review -> Python:a.py:method:Review.__init__ exact 1 file/symbol
+CONTAINS Python:a.py:class:Review -> Python:a.py:method:Review.deep exact 1 file/symbol
+CONTAINS Python:a.py:class:Review -> Python:a.py:method:Review.deep2 exact 1 file/symbol
+CONTAINS Python:runner.py:class:AgentRunner -> Python:runner.py:method:AgentRunner.bull_researcher exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Review exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Review.__init__ exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Review.deep exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Review.deep2 exact 1 file/symbol
+DEFINES file:runner.py -> Python:runner.py:class:AgentRunner exact 1 file/symbol
+DEFINES file:runner.py -> Python:runner.py:method:AgentRunner.bull_researcher exact 1 file/symbol
+IMPORTS file:a.py -> external:import:runner.AgentRunner name_only 0.8 external/external
+IMPORTS file:a.py -> file:runner.py import_resolved 0.88 module/file
+records sha256 8c6f01cfb3f6a8180a50de9cf39c12c089b3275bc0efe4092c8fabc9932c13e6

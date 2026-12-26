@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages Python=semantic
+file "t.py" Python
+symbol Python:t.py:function:run_with_guard 1-2 "def run_with_guard(fn)"
+symbol Python:t.py:function:toplevel_cb 5-6 "def toplevel_cb()"
+symbol Python:t.py:function:test_alpha_scope 9-12 "def test_alpha_scope()"
+symbol Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 10-11 "def read_then_mutate()" in Python:t.py:function:test_alpha_scope
+symbol Python:t.py:function:test_beta_scope 15-18 "def test_beta_scope()"
+symbol Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 16-17 "def read_then_mutate()" in Python:t.py:function:test_beta_scope
+symbol Python:t.py:function:test_direct 21-24 "def test_direct()"
+symbol Python:t.py:function:local_fn 22-23 "def local_fn()" in Python:t.py:function:test_direct
+symbol Python:t.py:function:test_top 27-28 "def test_top()"
+CALLS Python:t.py:function:test_alpha_scope -> Python:t.py:function:run_with_guard exact 0.92 file/symbol
+CALLS Python:t.py:function:test_beta_scope -> Python:t.py:function:run_with_guard exact 0.92 file/symbol
+CALLS Python:t.py:function:test_top -> Python:t.py:function:run_with_guard exact 0.92 file/symbol
+CONTAINS Python:t.py:function:test_alpha_scope -> Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 exact 1 file/symbol
+CONTAINS Python:t.py:function:test_beta_scope -> Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
+CONTAINS Python:t.py:function:test_direct -> Python:t.py:function:local_fn exact 1 file/symbol
+DATA_FLOWS Python:t.py:function:run_with_guard -> Python:t.py:function:test_alpha_scope exact 0.75 file/symbol
+DATA_FLOWS Python:t.py:function:run_with_guard -> Python:t.py:function:test_beta_scope exact 0.75 file/symbol
+DATA_FLOWS Python:t.py:function:run_with_guard -> Python:t.py:function:test_top exact 0.75 file/symbol
+DEFINES file:t.py -> Python:t.py:function:local_fn exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25 exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:read_then_mutate#sig:665f8bcfb0ef0f25#2 exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:run_with_guard exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:test_alpha_scope exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:test_beta_scope exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:test_direct exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:test_top exact 1 file/symbol
+DEFINES file:t.py -> Python:t.py:function:toplevel_cb exact 1 file/symbol
+records sha256 c9554856426a9e0b4178dfe3842fb8a4d223c6ed246bba03df16cdab77fe9a6f

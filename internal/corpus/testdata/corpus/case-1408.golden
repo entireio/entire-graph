@@ -1,0 +1,20 @@
+stats files=3 parsed=3 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file ".claude/workflow.js" JavaScript
+file ".kb/engine.js" JavaScript
+file "site.js" JavaScript
+symbol JavaScript:.claude/workflow.js:function:workflowStep 1-1 "function workflowStep()"
+symbol JavaScript:.claude/workflow.js:function:workflowMain 2-2 "function workflowMain()"
+symbol JavaScript:.kb/engine.js:function:parseThing 1-1 "function parseThing(a)"
+symbol JavaScript:.kb/engine.js:function:runEngine 2-2 "function runEngine()"
+symbol JavaScript:site.js:function:siteMain 1-1 "function siteMain()"
+CALLS JavaScript:.claude/workflow.js:function:workflowMain -> JavaScript:.claude/workflow.js:function:workflowStep exact 0.92 file/symbol
+CALLS JavaScript:.kb/engine.js:function:runEngine -> JavaScript:.kb/engine.js:function:parseThing exact 0.92 file/symbol
+DATA_FLOWS JavaScript:.claude/workflow.js:function:workflowStep -> JavaScript:.claude/workflow.js:function:workflowMain exact 0.75 file/symbol
+DATA_FLOWS JavaScript:.kb/engine.js:function:parseThing -> JavaScript:.kb/engine.js:function:runEngine exact 0.75 file/symbol
+DEFINES file:.claude/workflow.js -> JavaScript:.claude/workflow.js:function:workflowMain exact 1 file/symbol
+DEFINES file:.claude/workflow.js -> JavaScript:.claude/workflow.js:function:workflowStep exact 1 file/symbol
+DEFINES file:.kb/engine.js -> JavaScript:.kb/engine.js:function:parseThing exact 1 file/symbol
+DEFINES file:.kb/engine.js -> JavaScript:.kb/engine.js:function:runEngine exact 1 file/symbol
+DEFINES file:site.js -> JavaScript:site.js:function:siteMain exact 1 file/symbol
+records sha256 5593c4608e113115f8ac8457aa674d2d26b446f88a9e1c2ed3827c742d77552c

@@ -1,0 +1,28 @@
+stats files=5 parsed=5 symbols=9 relations=11 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "a.mjs" JavaScript
+file "b.cjs" JavaScript
+file "c.mts" TypeScript
+file "d.cts" TypeScript
+file "e.ts" TypeScript
+symbol JavaScript:a.mjs:function:mjsFn 1-1 "function mjsFn()"
+symbol JavaScript:b.cjs:function:cjsFn 1-1 "function cjsFn()"
+symbol TypeScript:c.mts:interface:Cfg 1-1 "interface Cfg"
+symbol TypeScript:c.mts:field:Cfg.n 1-1 "n : number" qualified "Cfg.n" in TypeScript:c.mts:interface:Cfg
+symbol TypeScript:c.mts:function:mtsFn 2-2 "function mtsFn(): number"
+symbol TypeScript:d.cts:type:T 1-1 "type T = { n: number }"
+symbol TypeScript:d.cts:field:T.n 1-1 "n : number" qualified "T.n" in TypeScript:d.cts:type:T
+symbol TypeScript:d.cts:function:ctsFn 2-2 "function ctsFn(): number"
+symbol TypeScript:e.ts:function:tsFn 1-1 "function tsFn(): number"
+CONTAINS TypeScript:c.mts:interface:Cfg -> TypeScript:c.mts:field:Cfg.n exact 1 file/symbol
+CONTAINS TypeScript:d.cts:type:T -> TypeScript:d.cts:field:T.n exact 1 file/symbol
+DEFINES file:a.mjs -> JavaScript:a.mjs:function:mjsFn exact 1 file/symbol
+DEFINES file:b.cjs -> JavaScript:b.cjs:function:cjsFn exact 1 file/symbol
+DEFINES file:c.mts -> TypeScript:c.mts:field:Cfg.n exact 1 file/symbol
+DEFINES file:c.mts -> TypeScript:c.mts:function:mtsFn exact 1 file/symbol
+DEFINES file:c.mts -> TypeScript:c.mts:interface:Cfg exact 1 file/symbol
+DEFINES file:d.cts -> TypeScript:d.cts:field:T.n exact 1 file/symbol
+DEFINES file:d.cts -> TypeScript:d.cts:function:ctsFn exact 1 file/symbol
+DEFINES file:d.cts -> TypeScript:d.cts:type:T exact 1 file/symbol
+DEFINES file:e.ts -> TypeScript:e.ts:function:tsFn exact 1 file/symbol
+records sha256 61297f7357eabab54824a361c29359a6f7bad6a2ef5881f4809d29d7b4128088

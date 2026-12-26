@@ -1,0 +1,10 @@
+fixture-archive v1
+file "code.dm" 129
+/datum/object
+	var/name = "x"
+/datum/object/proc/bar()
+	return 1
+/proc/main()
+	var/datum/object/o = new /datum/object()
+	o.bar()
+

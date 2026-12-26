@@ -1,0 +1,19 @@
+fixture-archive v1
+file "doc.rst" 34
+Title
+=====
+
+Section
+-------
+text
+
+file "nb.ipynb" 180
+{"cells":[{"cell_type":"markdown","source":["# Notebook title"]},{"cell_type":"code","source":["def nbfunc():\n","    return 1\n"]}],"metadata":{},"nbformat":4,"nbformat_minor":5}
+
+file "notes.md" 107
+# Course A
+## Gradient descent
+Builds on calculus.
+## Convexity
+See [Gradient descent](#gradient-descent).
+

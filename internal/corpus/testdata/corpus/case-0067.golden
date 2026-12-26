@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "schema.sql" SQL
+symbol SQL:schema.sql:table:customer 1-1 "CREATE TABLE customer (id INT PRIMARY KEY)"
+symbol SQL:schema.sql:table:orders 2-2 "CREATE TABLE orders (id INT PRIMARY KEY, customer_id INT REFERENCES customer(id))"
+symbol SQL:schema.sql:view:v_orders 3-3 "CREATE VIEW v_orders AS SELECT o.id FROM orders o JOIN customer c ON c.id = o.customer_id"
+DEFINES file:schema.sql -> SQL:schema.sql:table:customer exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:orders exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:view:v_orders exact 1 file/symbol
+USES_TYPE SQL:schema.sql:table:orders -> SQL:schema.sql:table:customer name_only 0.8 file/symbol
+USES_TYPE SQL:schema.sql:view:v_orders -> SQL:schema.sql:table:customer name_only 0.8 file/symbol
+USES_TYPE SQL:schema.sql:view:v_orders -> SQL:schema.sql:table:orders name_only 0.8 file/symbol
+records sha256 86ff10eb2330fe41d478d54e915b75998cb855fdccb6278e0c1f84482bfdf7b4

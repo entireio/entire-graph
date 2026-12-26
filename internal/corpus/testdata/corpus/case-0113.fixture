@@ -1,0 +1,22 @@
+fixture-archive v1
+file ".github/workflows/ci.yml" 170
+name: ci
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+  test:
+    needs: build
+    uses: ./.github/workflows/reuse.yml
+
+file ".github/workflows/reuse.yml" 103
+name: reuse
+on: workflow_call
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo hi
+

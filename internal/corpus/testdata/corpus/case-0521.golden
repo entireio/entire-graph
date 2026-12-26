@@ -1,0 +1,37 @@
+stats files=1 parsed=1 symbols=11 relations=21 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+external external:import:N1 import "N1"
+symbol C#:A.cs:class:Cache#sig:ff8dc9e0887b2702 1-1 "public class Cache"
+symbol C#:A.cs:class:OrderPlaced 1-1 "public class OrderPlaced"
+symbol C#:A.cs:field:OrderPlaced.Id 1-1 "Id long" qualified "OrderPlaced.Id" in C#:A.cs:class:OrderPlaced
+symbol C#:A.cs:class:Cache#sig:ff8dc9e0887b2702#2 2-2 "public class Cache"
+symbol C#:A.cs:class:Gen 5-5 "public class Gen<T>"
+symbol C#:A.cs:class:Publisher 6-12 "public class Publisher"
+symbol C#:A.cs:method:Publisher.Publish 7-7 "public void Publish(long id)" qualified "Publisher.Publish" in C#:A.cs:class:Publisher
+symbol C#:A.cs:method:Publisher.Send 8-8 "private void Send(object payload)" qualified "Publisher.Send" in C#:A.cs:class:Publisher
+symbol C#:A.cs:method:Publisher.G 9-9 "public void G()" qualified "Publisher.G" in C#:A.cs:class:Publisher
+symbol C#:A.cs:method:Publisher.Q 10-10 "public void Q()" qualified "Publisher.Q" in C#:A.cs:class:Publisher
+symbol C#:A.cs:method:Publisher.A 11-11 "public void A()" qualified "Publisher.A" in C#:A.cs:class:Publisher
+CALLS C#:A.cs:method:Publisher.Publish -> C#:A.cs:method:Publisher.Send exact 0.92 file/symbol
+CONSTRUCTS C#:A.cs:method:Publisher.A -> C#:A.cs:class:Cache#sig:ff8dc9e0887b2702 import_resolved 0.86 module/symbol
+CONSTRUCTS C#:A.cs:method:Publisher.G -> C#:A.cs:class:Gen import_resolved 0.86 module/symbol
+CONTAINS C#:A.cs:class:OrderPlaced -> C#:A.cs:field:OrderPlaced.Id exact 1 file/symbol
+CONTAINS C#:A.cs:class:Publisher -> C#:A.cs:method:Publisher.A exact 1 file/symbol
+CONTAINS C#:A.cs:class:Publisher -> C#:A.cs:method:Publisher.G exact 1 file/symbol
+CONTAINS C#:A.cs:class:Publisher -> C#:A.cs:method:Publisher.Publish exact 1 file/symbol
+CONTAINS C#:A.cs:class:Publisher -> C#:A.cs:method:Publisher.Q exact 1 file/symbol
+CONTAINS C#:A.cs:class:Publisher -> C#:A.cs:method:Publisher.Send exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Cache#sig:ff8dc9e0887b2702 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Cache#sig:ff8dc9e0887b2702#2 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Gen exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:OrderPlaced exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Publisher exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:OrderPlaced.Id exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Publisher.A exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Publisher.G exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Publisher.Publish exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Publisher.Q exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Publisher.Send exact 1 file/symbol
+IMPORTS file:A.cs -> external:import:N1 name_only 0.8 external/external
+records sha256 fa4079f44dd6787813f67891a072ef647192fc5f736d7f78c40a15c0d5542ad7

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "hooks.ts" 112
+export function setFilters(x: number) { return x; }
+export function useListFilters() { return { setFilters }; }
+
+file "other.ts" 52
+export function setFilters(y: string) { return y; }
+
+file "page.ts" 136
+import { useListFilters } from './hooks';
+export function Page() {
+  const { setFilters } = useListFilters();
+  return setFilters(1);
+}
+

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Service.java" 163
+package p;
+public class Service {
+    public static final Service INSTANCE = new Service();
+    public void get() {}
+    public Service other() { return this; }
+}
+
+file "User.java" 181
+package p;
+public class User {
+    public void a() { Service.INSTANCE.get(); }
+    public void b() { Service.INSTANCE.other().get(); }
+    public void ctl(Service s) { s.get(); }
+}
+

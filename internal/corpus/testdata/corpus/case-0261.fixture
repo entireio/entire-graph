@@ -1,0 +1,35 @@
+fixture-archive v1
+file "go.mod" 180
+module example.com/demo
+
+go 1.21
+
+require github.com/pkg/errors v0.9.1
+
+require (
+	golang.org/x/sync v0.5.0 // indirect
+	example.com/lib v1.2.3
+)
+
+replace example.com/lib => ./lib
+
+file "lib/go.mod" 32
+module example.com/lib
+
+go 1.21
+
+file "lib/lib.go" 26
+package lib
+
+func Do() {}
+
+file "main.go" 116
+package main
+
+import (
+	"github.com/pkg/errors"
+	"example.com/lib"
+)
+
+func main() { _ = errors.New("x"); lib.Do() }
+

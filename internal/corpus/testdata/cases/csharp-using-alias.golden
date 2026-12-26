@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+file "B.cs" C#
+external external:import:System import "System"
+symbol C#:A.cs:class:User 5-13 "public class User"
+symbol C#:A.cs:method:User.Go 6-8 "public int Go()" qualified "User.Go" in C#:A.cs:class:User
+symbol C#:A.cs:method:User.Mk 9-12 "public void Mk()" qualified "User.Mk" in C#:A.cs:class:User
+symbol C#:B.cs:class:MathX 2-6 "public static class MathX"
+symbol C#:B.cs:method:MathX.Twice 3-5 "public static int Twice(int x)" qualified "MathX.Twice" in C#:B.cs:class:MathX
+symbol C#:B.cs:class:Widget 7-10 "public class Widget"
+symbol C#:B.cs:method:Widget.Spin 8-9 "public void Spin()" qualified "Widget.Spin" in C#:B.cs:class:Widget
+CALLS C#:A.cs:method:User.Go -> C#:B.cs:method:MathX.Twice import_resolved 0.86 module/symbol
+CALLS C#:A.cs:method:User.Mk -> C#:B.cs:method:Widget.Spin type_inferred 0.85 module/symbol
+CONSTRUCTS C#:A.cs:method:User.Mk -> C#:B.cs:class:Widget import_resolved 0.86 module/symbol
+CONTAINS C#:A.cs:class:User -> C#:A.cs:method:User.Go exact 1 file/symbol
+CONTAINS C#:A.cs:class:User -> C#:A.cs:method:User.Mk exact 1 file/symbol
+CONTAINS C#:B.cs:class:MathX -> C#:B.cs:method:MathX.Twice exact 1 file/symbol
+CONTAINS C#:B.cs:class:Widget -> C#:B.cs:method:Widget.Spin exact 1 file/symbol
+DATA_FLOWS C#:B.cs:method:MathX.Twice -> C#:A.cs:method:User.Go import_resolved 0.75 module/symbol
+DEFINES file:A.cs -> C#:A.cs:class:User exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:User.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:User.Mk exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:MathX exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:Widget exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:MathX.Twice exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:Widget.Spin exact 1 file/symbol
+IMPORTS file:A.cs -> external:import:System name_only 0.8 external/external
+IMPORTS file:A.cs -> file:B.cs import_resolved 0.86 module/file
+records sha256 ea1ef3b7acc61dafd163481cb86b2c3be00d060d0abb2eeba3bbf826d317514c

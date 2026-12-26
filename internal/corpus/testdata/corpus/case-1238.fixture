@@ -1,0 +1,13 @@
+fixture-archive v1
+file "outside/leak.py" 45
+def outside_secret():
+    return "TOPSECRET"
+
+file "outside/sub/mod.py" 32
+def outside_sub():
+    return 1
+
+file "repo/inside.py" 27
+def inside():
+    return 1
+

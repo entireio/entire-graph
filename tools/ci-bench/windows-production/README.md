@@ -1,8 +1,6 @@
-# Production native test sharding (Windows and macOS)
+# Production native test sharding
 
-This directory keeps its original name, but the harness in it now serves two
-native targets with one code path: `windows/amd64` and `darwin/arm64`. Linux
-still runs `go test ./...` as a single job.
+The harness serves Linux, Windows and macOS through one code path.
 
 For each target the `test` workflow compiles the configured CGO test binaries
 once on a standard ephemeral runner, inventories every default-runnable root
@@ -17,22 +15,22 @@ script takes `--target` (default `windows/amd64`, so the Windows invocations
 are unchanged); the workflow pins it, and it must agree with the settings file,
 the host platform, `go env`, and every artifact.
 
-| | `windows/amd64` | `darwin/arm64` |
-| --- | --- | --- |
-| Settings | `settings.json` | `settings.darwin-arm64.json` |
-| Weights | `historical-weights.json` | `historical-weights.darwin-arm64.json` |
-| Shards | 16 | 12 |
-| Test binaries | `*.test.exe` | `*.test` |
-| Command budget | 30000 UTF-16 units | 262144 argv bytes |
-| Budget record | `commandLineUtf16Units` | `commandLineArgvBytes` |
-| Workflow jobs, artifacts | `windows-test-*` | `macos-test-*` |
-| Aggregate required check | `test (windows-latest)` | `test (macos-latest)` |
+| | `windows/amd64` | `darwin/arm64` | `linux/amd64` |
+| --- | --- | --- | --- |
+| Settings | `settings.json` | `settings.darwin-arm64.json` | `settings.linux-amd64.json` |
+| Weights | `historical-weights.json` | `historical-weights.darwin-arm64.json` | `historical-weights.darwin-arm64.json` (seed) |
+| Shards | 16 | 12 | 12 |
+| Test binaries | `*.test.exe` | `*.test` | `*.test` |
+| Command budget | 30000 UTF-16 units | 262144 argv bytes | 131072 argv bytes |
+| Budget record | `commandLineUtf16Units` | `commandLineArgvBytes` | `commandLineArgvBytes` |
+| Workflow jobs, artifacts | `windows-test-*` | `macos-test-*` | `linux-test-*` |
+| Aggregate required check | `test (windows-latest)` | `test (macos-latest)` | `test (ubuntu-latest)` |
 
 A settings file names its target with a `target` key; `settings.json` predates
 the key and its absence means `windows/amd64`. Inside a bundle the settings and
 weights are always stored as `settings.json` and `historical-weights.json`.
 The JSON schema identifiers keep their historical `entire-graph.windows-ci.*`
-prefix for both targets; the target is carried by `targetEnvironment`.
+prefix for all targets; the target is carried by `targetEnvironment`.
 
 ## What bounds the wall time
 
@@ -143,14 +141,14 @@ python3 -B tools/ci-bench/windows-production/mutation_check.py
 ```
 
 `tests/test_verifier_guarantees.py` and `tests/test_runner_guarantees.py` hold
-one test per guarantee, each on a tiny synthetic bundle and for both targets:
+one test per guarantee, each on a tiny synthetic bundle and for all targets:
 start from evidence that verifies, change one thing, and require the verifier
 or runner to name it.
 
 ## Workflow contract
 
 `tests/test_workflow_contract.py` parses `.github/workflows/test.yml` and
-compares every job on both targets' test path, key by key and step by step,
+compares every job on all targets' test path, key by key and step by step,
 with the jobs it builds from one table. An edit that could let a required
 check pass without the tests having passed (an aggregate that no longer runs
 `if: always()`, a `continue-on-error`, a disabling `if`, an `|| true`, a
@@ -202,10 +200,10 @@ every inventory, plan, runner record, and verification boundary.
 `XTestGoFiles`; settings pin each top-level `TestMain` declaration by filename
 and the SHA-256 of its exact AST source range after LF normalization. That
 makes lifecycle-hook drift fail closed while remaining stable across LF and
-CRLF checkouts. On Windows the pinned declarations live in `*_windows_test.go`
-files; Go selects none of those on darwin and no other test file of the heavy
-packages declares `TestMain`, so the macOS pins are empty lists and a
-`TestMain` that appears later fails the prepare job until it is pinned.
+CRLF checkouts. Windows pins its existing `*_windows_test.go` entry points.
+Linux and macOS pin the CLI and semantic package entry points. macOS also
+pins the corpus and Git fixture setup that shortens default temporary paths.
+Any new or changed declaration fails the prepare job until reviewed and pinned.
 
 ## Command-line budgets
 
@@ -252,17 +250,17 @@ budgets agree. Exit fields are schema-mandated: prepare's top-level result and
 every expected operation, each shard's cache clean and planned invocation, and
 the non-heavy clean/test sequence must all be present and zero.
 
-The workflow keeps native `go build ./...` coverage on both targets and adds a
-native `go vet ./...` for each (a job on Windows, a step of the non-heavy job
-on macOS), because the harness compiles and runs with `-vet=off` and the lint
-job vets only the files Go selects on Linux. The harness unit tests run
+Each target runs `go build ./...` and `go vet ./...`. The harness uses
+`-vet=off`, so the required aggregate includes vet through a separate job on
+Windows and a step in the non-heavy job on Linux and macOS. The harness unit tests run
 natively in each target's non-heavy job, which the aggregate check requires,
 rather than in compile-and-plan, which every shard waits for. It uses only
 standard ephemeral hosted runners.
 
 ## Historical weights
 
-Weights are per target and only balance shards; they never decide what runs.
+Linux initially uses the macOS timings to balance shards. Each target inventories
+its own compiled tests, so weights never determine which tests run.
 A weight is a root's top-level elapsed time on the real CI runner, and the
 planner balances estimated wall time rather than summed weights. A shard runs
 one test process per heavy package, and `go test` runs a binary's serial roots
@@ -307,12 +305,37 @@ the same assertions; the planner can then spread them. One slow runner in the
 evidence run inflates the weights of the roots it ran, so prefer a run whose
 shards finished close together.
 
+## Focused local checks
+
+```sh
+mise run test:focus -- --plan ./internal/cli TestQueryAnyScriptFirstResult
+mise run test:focus -- ./internal/sem TestSearchRepositoryGitPreselectionKeepsFallbackTiers/morphology
+mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
+```
+
+`run_focused.py` compiles just the requested package and checks literal
+root names against the executable's listing. It accepts exact subtest paths
+and maps corpus fixtures to their current group. A preview checks only the
+roots. Available CI weights are elapsed times for whole top-level tests on
+the named platform. Their sum can overstate local time, especially when
+selecting a subset of a group.
+
+The runner uses the same working directory, executable protocol and
+`test2json` events as CI. It keeps the complete log at the printed local
+path. A missing, skipped or unfinished selection fails, as does an
+unexpected sibling. Skipped descendants of selected parents are counted.
+Use the full gate for release and CI coverage.
+
 ## Running a target locally
 
-On a machine of the target platform, at a clean committed checkout:
+Use a clean committed checkout on the target platform. This macOS example
+uses a private Go cache because each CI step clears the test cache.
 
 ```sh
 H=tools/ci-bench/windows-production; O=$(mktemp -d); SHA=$(git rev-parse HEAD)
+mise run build:rust
+export GOCACHE="$O/go-cache" ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 python3 -B $H/prepare.py --target darwin/arm64 --repository "$PWD" --output "$O/bundle" \
   --settings $H/settings.darwin-arm64.json --weights $H/historical-weights.darwin-arm64.json \
   --expected-repository-sha "$SHA"
@@ -323,5 +346,6 @@ done
 python3 -B $H/run_other.py --target darwin/arm64 --repository "$PWD" --bundle "$O/bundle" \
   --output "$O/other" --expected-repository-sha "$SHA"
 python3 -B $H/verify_results.py --target darwin/arm64 --bundle "$O/bundle" \
-  --shard-results "$O/shards" --other-results "$O/other" --output "$O/verification.json"
+  --shard-results "$O/shards" --other-results "$O/other" --output "$O/verification.json" \
+  --expected-repository-sha "$SHA"
 ```

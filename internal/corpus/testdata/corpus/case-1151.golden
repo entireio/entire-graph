@@ -1,0 +1,18 @@
+stats files=4 parsed=4 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "cache.ts" TypeScript
+file "domain/engine.ts" TypeScript
+file "domain/index.ts" TypeScript
+file "domain/types.ts" TypeScript
+symbol TypeScript:cache.ts:function:warm 2-2 "function warm()"
+symbol TypeScript:domain/engine.ts:function:evaluate 1-1 "function evaluate(ctx: string)"
+symbol TypeScript:domain/types.ts:interface:Rule 1-1 "interface Rule"
+CALLS TypeScript:cache.ts:function:warm -> TypeScript:domain/engine.ts:function:evaluate import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:domain/engine.ts:function:evaluate -> TypeScript:cache.ts:function:warm import_resolved 0.75 module/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:function:warm exact 1 file/symbol
+DEFINES file:domain/engine.ts -> TypeScript:domain/engine.ts:function:evaluate exact 1 file/symbol
+DEFINES file:domain/types.ts -> TypeScript:domain/types.ts:interface:Rule exact 1 file/symbol
+IMPORTS file:cache.ts -> file:domain/index.ts import_resolved 0.95 module/file
+IMPORTS file:domain/index.ts -> file:domain/engine.ts import_resolved 0.95 module/file
+IMPORTS file:domain/index.ts -> file:domain/types.ts import_resolved 0.95 module/file
+records sha256 446c2c257f64936420f36b808e4e8e386e5614425e42300dc334991e8289eb04

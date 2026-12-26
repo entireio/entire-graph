@@ -1,0 +1,54 @@
+stats files=1 parsed=1 symbols=15 relations=35 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:_Pair 1-1 "public class _Pair"
+symbol C#:A.cs:method:_Pair.Make 1-1 "public static void Make()" qualified "_Pair.Make" in C#:A.cs:class:_Pair
+symbol C#:A.cs:method:_Pair.Swap 1-1 "public void Swap()" qualified "_Pair.Swap" in C#:A.cs:class:_Pair
+symbol C#:A.cs:class:pair 2-2 "public class pair"
+symbol C#:A.cs:method:pair.Create 2-2 "public static void Create()" qualified "pair.Create" in C#:A.cs:class:pair
+symbol C#:A.cs:method:pair.Flip 2-2 "public void Flip()" qualified "pair.Flip" in C#:A.cs:class:pair
+symbol C#:A.cs:class:Other 3-3 "public class Other"
+symbol C#:A.cs:method:Other.Flip 3-3 "public void Flip()" qualified "Other.Flip" in C#:A.cs:class:Other
+symbol C#:A.cs:method:Other.Swap 3-3 "public void Swap()" qualified "Other.Swap" in C#:A.cs:class:Other
+symbol C#:A.cs:class:U 4-10 "public class U"
+symbol C#:A.cs:field:U._field 5-5 "_field _Pair" qualified "U._field" in C#:A.cs:class:U
+symbol C#:A.cs:field:U._lower 6-6 "_lower pair" qualified "U._lower" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.A 7-7 "public void A()" qualified "U.A" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.B 8-8 "public void B()" qualified "U.B" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.C 9-9 "public void C()" qualified "U.C" in C#:A.cs:class:U
+CALLS C#:A.cs:method:U.A -> C#:A.cs:method:_Pair.Swap type_inferred 0.8 file/symbol
+CALLS C#:A.cs:method:U.B -> C#:A.cs:method:pair.Flip type_inferred 0.8 file/symbol
+CALLS C#:A.cs:method:U.C -> C#:A.cs:method:_Pair.Make exact 0.82 file/symbol
+CALLS C#:A.cs:method:U.C -> C#:A.cs:method:pair.Create exact 0.82 file/symbol
+CONTAINS C#:A.cs:class:Other -> C#:A.cs:method:Other.Flip exact 1 file/symbol
+CONTAINS C#:A.cs:class:Other -> C#:A.cs:method:Other.Swap exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._field exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._lower exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.A exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.B exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.C exact 1 file/symbol
+CONTAINS C#:A.cs:class:_Pair -> C#:A.cs:method:_Pair.Make exact 1 file/symbol
+CONTAINS C#:A.cs:class:_Pair -> C#:A.cs:method:_Pair.Swap exact 1 file/symbol
+CONTAINS C#:A.cs:class:pair -> C#:A.cs:method:pair.Create exact 1 file/symbol
+CONTAINS C#:A.cs:class:pair -> C#:A.cs:method:pair.Flip exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Other exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:_Pair exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:pair exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._field exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._lower exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Other.Flip exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Other.Swap exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.A exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.B exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.C exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:_Pair.Make exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:_Pair.Swap exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:pair.Create exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:pair.Flip exact 1 file/symbol
+SIMILAR_TO C#:A.cs:method:Other.Flip -> C#:A.cs:method:Other.Swap pattern 1 workspace/symbol
+SIMILAR_TO C#:A.cs:method:_Pair.Make -> C#:A.cs:method:_Pair.Swap pattern 1 workspace/symbol
+SIMILAR_TO C#:A.cs:method:pair.Create -> C#:A.cs:method:pair.Flip pattern 1 workspace/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:_Pair exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:class:pair exact 0.85 file/symbol
+records sha256 144e93c205c957fe795c611d9ebde5755d49e9eb32c813e090cf3d99c2b6c9fb

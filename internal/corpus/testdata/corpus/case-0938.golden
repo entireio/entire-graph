@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=1 completeness=unsafe
+languages Objective-C=semantic
+failure E_PARSE_ERROR "Mode.h"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 26 near \", Mode\"; error ERROR at line 2 column 34 near \"{\\n  ModeOld API_DEPRECATED(\\\"x\\\", ios(1.0, 2.0)) = 1,\"; error ERROR at line 4 column 15 near \"= 2,\\n}\""
+file "Mode.h" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Mode.h:type:ModeCurrent 2-5 "typedef NS_ENUM(NSInteger, Mode) { ModeOld API_DEPRECATED(\"x\", ios(1.0, 2.0)) = 1, ModeCurrent = 2, }"
+symbol Objective-C:Mode.h:class:K 6-7 "@interface K : NSObject @end"
+DEFINES file:Mode.h -> Objective-C:Mode.h:class:K exact 1 file/symbol
+DEFINES file:Mode.h -> Objective-C:Mode.h:type:ModeCurrent exact 1 file/symbol
+EXTENDS Objective-C:Mode.h:class:K -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Mode.h:class:K -> external:type:NSObject name_only 0.8 external/external
+records sha256 d2484c0ccf55a408bb6d93bd361def2c019581f884dd0afbcbfae6a967302f55

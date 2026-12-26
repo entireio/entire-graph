@@ -1,0 +1,6 @@
+fixture-archive v1
+file "s.sql" 165
+CREATE TABLE profiles (id INT, owner INT);
+CREATE INDEX profiles_owner_idx ON profiles (owner);
+CREATE UNIQUE INDEX IF NOT EXISTS profiles_id_uniq ON profiles (id);
+

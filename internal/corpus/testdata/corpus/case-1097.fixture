@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.swift" 147
+struct Session {}
+struct Config {}
+enum Event {
+    case started(Session)
+    case failed(Config)
+    case idle
+}
+struct Holder { var s: Session }
+

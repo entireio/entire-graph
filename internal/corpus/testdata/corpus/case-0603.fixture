@@ -1,0 +1,12 @@
+fixture-archive v1
+file ".graphignore" 20
+service-account*.py
+
+file "app.py" 24
+def app():
+    return 1
+
+file "service-account-keys/prod.py" 25
+def prod():
+    return 1
+

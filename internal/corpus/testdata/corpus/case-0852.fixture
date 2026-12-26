@@ -1,0 +1,16 @@
+fixture-archive v1
+file "fn.ts" 53
+export default function plainDefault() { return 1; }
+
+file "native.ts" 70
+export default {
+  toast() { return 1; },
+  other() { return 2; },
+};
+
+file "use.ts" 141
+import native from './native';
+import pd from './fn';
+export function go() { return native.toast(); }
+export function ctl() { return pd(); }
+

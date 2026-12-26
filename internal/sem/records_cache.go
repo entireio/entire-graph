@@ -77,7 +77,9 @@ import (
 // v53 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
 // marks every function in such a module as a test or test support, and limits
 // an inner #![cfg(test)] in an inline module to that module.
-const providerRecordsCacheVersion = "provider-records-v53-" + IdentityRevision
+// v54 retires snapshots listed before submodules, symlinks and the built-in
+// directory rule were reported, and before a rule could re-include that directory.
+const providerRecordsCacheVersion = "provider-records-v54-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+
@@ -361,6 +363,32 @@ func (transaction *ProviderRecordsCacheTransaction) Load() ([]byte, *SnapshotSum
 	return records, cache.Summary, true
 }
 
+// LoadPortable is Load for a stream about to be written as command output:
+// the header's repo_root is PortableRepoRoot whether the entry was stored
+// with one (current builds) or with the checkout's absolute path (earlier
+// builds, restamped to this checkout by Load).
+func (transaction *ProviderRecordsCacheTransaction) LoadPortable() ([]byte, *SnapshotSummary, bool) {
+	records, summary, hit := transaction.Load()
+	if !hit {
+		return nil, nil, false
+	}
+	portable, ok := restampProviderRecordsRepoRoot(records, transaction.absRepo, PortableRepoRoot)
+	if !ok {
+		return nil, nil, false
+	}
+	return portable, summary, true
+}
+
+// PortableRepoRoot is the repo_root the snapshot, symbols and edges streams
+// carry in place of the checkout's absolute path: every path in them is
+// relative to the repository root, and a stream written to a file or shared
+// does not disclose where the repository was checked out.
+const PortableRepoRoot = "."
+
+// PortableRepoRootFeature is the schema_features entry that announces a
+// header whose repo_root is PortableRepoRoot.
+const PortableRepoRootFeature = "portable_repo_root"
+
 // restampProviderRecordsRepoRoot rewrites the header line's repo_root from the
 // checkout a stream was built in to the one replaying it, the only absolute path
 // a stream carries. Every other record is repository-relative.
@@ -381,6 +409,11 @@ func restampProviderRecordsRepoRoot(records []byte, from, to string) ([]byte, bo
 	end := bytes.IndexByte(records, '\n')
 	if end < 0 {
 		return nil, false
+	}
+	// A header that names no checkout (PortableRepoRoot) holds no path to
+	// restamp, so it is replayed as stored under any root.
+	if portable := providerRecordsRepoRootField(PortableRepoRoot); bytes.Count(records[:end], portable) == 1 {
+		return records, true
 	}
 	oldField, newField := providerRecordsRepoRootField(from), providerRecordsRepoRootField(to)
 	if oldField == nil || newField == nil || bytes.Count(records[:end], oldField) != 1 {

@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Foo.scala" Scala
+symbol Scala:Foo.scala:class:Foo 2-11 "class Foo"
+symbol Scala:Foo.scala:method:Foo.bar 4-4 "def bar(): Unit =" qualified "Foo.bar" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo._bar 5-5 "def _bar(): Unit =" qualified "Foo._bar" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.helper 6-6 "def helper(): Unit =" qualified "Foo.helper" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.other 7-7 "def other(): Unit =" qualified "Foo.other" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.size 8-8 "def size: Int =" qualified "Foo.size" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.size_= 9-9 "def size_=(v: Int): Unit =" qualified "Foo.size_=" in Scala:Foo.scala:class:Foo
+symbol Scala:Foo.scala:method:Foo.clamp 10-10 "def clamp(v: Int): Int =" qualified "Foo.clamp" in Scala:Foo.scala:class:Foo
+CALLS Scala:Foo.scala:method:Foo._bar -> Scala:Foo.scala:method:Foo.other exact 0.92 file/symbol
+CALLS Scala:Foo.scala:method:Foo.bar -> Scala:Foo.scala:method:Foo.helper exact 0.92 file/symbol
+CALLS Scala:Foo.scala:method:Foo.size_= -> Scala:Foo.scala:method:Foo.clamp exact 0.92 file/symbol
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo._bar exact 1 file/symbol
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.bar exact 1 file/symbol
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.clamp exact 1 file/symbol
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.helper exact 1 file/symbol
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.other exact 1 file/symbol
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.size exact 1 file/symbol
+CONTAINS Scala:Foo.scala:class:Foo -> Scala:Foo.scala:method:Foo.size_= exact 1 file/symbol
+DATA_FLOWS Scala:Foo.scala:method:Foo.size_= -> Scala:Foo.scala:method:Foo.clamp exact 0.7 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:class:Foo exact 1 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo._bar exact 1 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.bar exact 1 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.clamp exact 1 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.helper exact 1 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.other exact 1 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.size exact 1 file/symbol
+DEFINES file:Foo.scala -> Scala:Foo.scala:method:Foo.size_= exact 1 file/symbol
+records sha256 5b5f34721e8dc94a6c71314bac6e3bbfb0e47dba0d58a02345d0ccc095a72e92

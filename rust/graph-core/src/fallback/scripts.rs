@@ -54,6 +54,8 @@ pub(crate) fn unclassified_input(path: &str, lang: &str, data: &[u8], size: usiz
                         .map(str::trim)
                         .any(|line| !line.is_empty() && !line.starts_with('#')))
         }
+        // A Virtual Hard Disk image shares .vhd; source text holds no NUL byte.
+        "VHDL" if ext.eq_ignore_ascii_case("vhd") => data[..data.len().min(8000)].contains(&0),
         _ => false,
     }
 }
@@ -66,6 +68,9 @@ struct Declaration {
     end: usize,
 }
 
+// The caller of a reference outside every declaration: the file itself.
+const FILE: usize = usize::MAX;
+
 struct Reference {
     caller: usize,
     name: String,
@@ -73,6 +78,8 @@ struct Reference {
     parent: bool,
     // An import selected at the call site, before later bindings can shadow it.
     binding: Option<usize>,
+    // For a call from the file, the package current at the call.
+    package: String,
 }
 
 #[derive(Default)]
@@ -106,6 +113,7 @@ impl Scan {
             line,
             parent: false,
             binding: None,
+            package: String::new(),
         });
     }
     fn extends(&mut self, caller: usize, name: &str, line: usize) {
@@ -115,6 +123,7 @@ impl Scan {
             line,
             parent: true,
             binding: None,
+            package: String::new(),
         });
     }
 }
@@ -416,11 +425,20 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     .map(|s| (s.qualified_name.as_str(), r.name.as_str()))
             })
             .collect();
+        let top = Symbol {
+            id: file.id.clone(),
+            file_path: file.path.as_str().into(),
+            ..Default::default()
+        };
         for r in &scan.references {
             if r.parent && !inv.full {
                 continue;
             }
-            let Some(from) = file.symbols.get(r.caller) else {
+            let from = if r.caller == FILE && !r.parent {
+                &top
+            } else if let Some(from) = file.symbols.get(r.caller) {
+                from
+            } else {
                 continue;
             };
             let (owner, name) = if lang == "Robot Framework"
@@ -438,7 +456,11 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             } else {
                 ("", r.name.as_str())
             };
-            let caller_owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            let caller_owner = if r.caller == FILE {
+                r.package.as_str()
+            } else {
+                from.qualified_name.rsplit_once('.').map_or("", |p| p.0)
+            };
             let parent = parents.get(caller_owner).copied();
             let alias = if lang == "GDScript" && !owner.is_empty() {
                 r.binding
@@ -510,6 +532,11 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 )],
                 ..Default::default()
             };
+            if r.caller == FILE {
+                edge.evidence[0].kind = "top_level_call_site".into();
+                edge.confidence = edge.confidence.min(0.8);
+                edge.reason = "top-level call expression resolved to symbol".into();
+            }
             if r.parent {
                 emit(edge.clone());
                 edge.kind = "INHERITS".into();

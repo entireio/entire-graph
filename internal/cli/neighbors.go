@@ -100,6 +100,10 @@ type neighborFocus struct {
 	Incoming []neighborEdge   `json:"incoming"`
 	Outgoing []neighborEdge   `json:"outgoing"`
 	Paths    []neighborPath   `json:"paths,omitempty"`
+	// IncomingTotal and OutgoingTotal count every matching edge when --limit
+	// cut the list above it; absent when the list is whole.
+	IncomingTotal int `json:"incoming_total,omitempty"`
+	OutgoingTotal int `json:"outgoing_total,omitempty"`
 }
 
 type neighborResponse struct {
@@ -134,14 +138,19 @@ type neighborResponse struct {
 	FuzzyMatchKind string `json:"fuzzy_match_kind,omitempty"`
 	// MatchBodies carries source for the first few matched definitions, so an ambiguous or fuzzy
 	// answer removes the follow-up read instead of prescribing one.
-	MatchBodies            []symbolMatchBody      `json:"match_bodies,omitempty"`
-	FocusMatchesTruncated  bool                   `json:"focus_matches_truncated"`
-	DisambiguationRequired bool                   `json:"disambiguation_required"`
-	Matches                []neighborFocus        `json:"matches"`
-	Warnings               []sem.ProviderWarning  `json:"warnings,omitempty"`
-	PartialFailures        []sem.PartialFailure   `json:"partial_failures"`
-	Stats                  sem.ProviderStats      `json:"stats"`
-	Completeness           sem.CompletenessReport `json:"completeness"`
+	MatchBodies            []symbolMatchBody     `json:"match_bodies,omitempty"`
+	FocusMatchesTruncated  bool                  `json:"focus_matches_truncated"`
+	DisambiguationRequired bool                  `json:"disambiguation_required"`
+	Matches                []neighborFocus       `json:"matches"`
+	Warnings               []sem.ProviderWarning `json:"warnings,omitempty"`
+	PartialFailures        []sem.PartialFailure  `json:"partial_failures"`
+	Stats                  sem.ProviderStats     `json:"stats"`
+	// SkippedMentions names skipped files that contain the asked-for name
+	// when no symbol matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
+	SkippedMentionsTotal int                    `json:"skipped_mentions_total,omitempty"`
+	Completeness         sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	// The full lists stay untouched; this says which of them can matter here.
 	CompletenessScope completenessScope `json:"completeness_scope"`
@@ -155,6 +164,8 @@ type neighborResponse struct {
 	// verification path a reader should follow instead of trusting the edges above as
 	// complete. Empty whenever EvidenceState is not requires_verification.
 	EvidenceNote string `json:"evidence_note,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 
 	// endpointTruncated distinguishes a bounded neighbor list from the JSON-only
 	// explicit path expansion. Agent output can express the full Cartesian path
@@ -175,7 +186,7 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
 	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
@@ -193,7 +204,8 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// the query rather than to the index-cache telemetry. See runDef.
 	indexLatency := time.Since(indexStarted)
 	queryStarted := time.Now()
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
+	rewrites := &quotedRewrites{}
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -202,6 +214,10 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	// reader as fuzzy and ambiguous bodies. It runs after the graph query and is
 	// bounded by the answer's size.
 	annotateNeighborCallSites(&response, readSource)
+	if len(response.Matches) == 0 {
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+	}
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
@@ -209,14 +225,24 @@ func runNeighbors(ctx context.Context, opts Options, args []string) error {
 	response.IndexLatencyMS = indexLatency.Milliseconds()
 	response.QueryLatencyMS = queryLatency.Milliseconds()
 	response.TotalLatencyMS = time.Since(totalStarted).Milliseconds()
+	// The rewrite warning is decided against the answer as rendered: only a
+	// file whose rewritten lines it shows is named.
 	switch flags.Format {
 	case "json":
+		response.NextSteps = neighborNextSteps(response, flags)
+		response.Warnings = rewrites.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
 		err = encoder.Encode(response)
 	case "agent":
+		response.Warnings = rewrites.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeAgentNeighborsBounded(out, response, flags.MaxContextBytes)
+		}), false)
 		err = writeAgentNeighborsBounded(opts.Stdout, response, flags.MaxContextBytes)
 	case "text":
+		response.Warnings = rewrites.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeAgentNeighbors(out, response)
+		}), false)
 		err = writeAgentNeighbors(opts.Stdout, response)
 	default:
 		return fmt.Errorf("neighbors --format must be json, text, or agent, got %q", flags.Format)
@@ -499,10 +525,12 @@ func buildNeighborResponseFromReader(
 		if incomingTotals[focus.ID] > len(entry.Incoming) {
 			response.Truncated = true
 			response.endpointTruncated = true
+			entry.IncomingTotal = incomingTotals[focus.ID]
 		}
 		if outgoingTotals[focus.ID] > len(entry.Outgoing) {
 			response.Truncated = true
 			response.endpointTruncated = true
+			entry.OutgoingTotal = outgoingTotals[focus.ID]
 		}
 		if flags.Depth == 2 && flags.Direction == "both" {
 		paths:
@@ -539,15 +567,18 @@ func buildNeighborResponseFromReader(
 // disagree about how much this answer can be trusted.
 func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRecord, header *sem.SnapshotHeader) {
 	states := make([]sem.EvidenceState, 0, len(response.Matches)*2)
-	for _, match := range response.Matches {
-		for _, edge := range match.Incoming {
-			states = append(states, edge.EvidenceState)
-		}
-		for _, edge := range match.Outgoing {
-			states = append(states, edge.EvidenceState)
+	flagged := flaggedSourceFiles(header.PartialFailures)
+	for m := range response.Matches {
+		match := &response.Matches[m]
+		for _, edges := range [][]neighborEdge{match.Incoming, match.Outgoing} {
+			for i := range edges {
+				edges[i].EvidenceState = capEdgeEvidence(edges[i].EvidenceState, flagged, match.Symbol.FilePath, edges[i].Endpoint.FilePath)
+				states = append(states, edges[i].EvidenceState)
+			}
 		}
 	}
 	worst := sem.WorstEvidenceState(states...)
+	worst = sem.WorstEvidenceState(worst, completenessEvidenceCap(response.CompletenessScope))
 	for _, focus := range focuses {
 		worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(focus.Language))
 	}
@@ -559,7 +590,17 @@ func finalizeNeighborEvidence(response *neighborResponse, focuses []sem.SymbolRe
 				name = display
 			}
 		}
-		response.EvidenceNote = sem.EvidenceVerificationNote(name)
+		var flaggedAt []string
+		for _, match := range response.Matches {
+			for _, edges := range [][]neighborEdge{match.Incoming, match.Outgoing} {
+				for _, edge := range edges {
+					if edge.EvidenceState == sem.EvidenceRequiresVerification {
+						flaggedAt = append(flaggedAt, endpointLocation(edge.Endpoint, edge.CallSite))
+					}
+				}
+			}
+		}
+		response.EvidenceNote = verificationNote(name, response.CompletenessScope, flaggedAt)
 	}
 }
 
@@ -847,6 +888,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 	writeAgentNeighborCompleteness(out, response)
 	if len(response.Matches) == 0 {
 		writeNoFocusMatch(out, response.Query, response.File, response.Line)
+		writeSkippedMentions(out, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		return nil
 	}
 	if response.EvidenceState == sem.EvidenceRequiresVerification && response.EvidenceNote != "" {
@@ -911,7 +953,7 @@ func writeAgentNeighborsFull(out io.Writer, response neighborResponse) error {
 		}
 	}
 	if response.endpointTruncated {
-		fmt.Fprintln(out, "Neighbor lists truncated; increase --limit for more callers or callees.")
+		fmt.Fprintf(out, "Neighbor lists truncated (%s); increase --limit for more callers or callees.\n", neighborTruncationCounts(response))
 	}
 	return nil
 }
@@ -958,6 +1000,9 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 			fmt.Sprintf("No symbols matched %q; check the name with `search`.\n", response.Query),
 			fmt.Sprintf("No match: %s\n", response.Query),
 		)
+		var mentions strings.Builder
+		writeSkippedMentions(&mentions, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
+		appendVariant(mentions.String())
 	} else if response.DisambiguationRequired {
 		appendVariant(
 			fmt.Sprintf("Ambiguous %q: %d definitions; rerun with the selector shown.\n", response.Query, response.FocusMatchesTotal),
@@ -1002,7 +1047,8 @@ func compactAgentNeighbors(response neighborResponse, budget int) []byte {
 		}
 	}
 	if response.endpointTruncated {
-		appendVariant("!neighbor-list-truncated; raise --limit\n", "!neighbors-truncated\n")
+		appendVariant("!neighbor-list-truncated ("+neighborTruncationCounts(response)+"); raise --limit\n",
+			"!neighbor-list-truncated; raise --limit\n", "!neighbors-truncated\n")
 	}
 	cacheState := indexCacheState(response.IndexCacheHit)
 	latency := renderLatencyRung("I:%s/%d Q:%d T:%d\n", cacheState, response.IndexLatencyMS, response.QueryLatencyMS, response.TotalLatencyMS)
@@ -1140,8 +1186,7 @@ func writeNeighborEdgeList(out io.Writer, label string, edges []neighborEdge, bu
 			annotations = append(annotations, edge.Relation)
 		}
 		if edge.CallSite != nil && edge.CallSite.AdditionalSites > 0 {
-			annotations = append(annotations,
-				fmt.Sprintf("+%d more call site%s", edge.CallSite.AdditionalSites, pluralSuffix(edge.CallSite.AdditionalSites)))
+			annotations = append(annotations, additionalSitesLabel(edge.CallSite))
 		}
 		if edge.Resolution != "" {
 			annotations = append(annotations, edge.Resolution)
@@ -1224,4 +1269,20 @@ func endpointDisplayName(endpoint neighborEndpoint) string {
 		return endpoint.QualifiedName
 	}
 	return endpoint.Name
+}
+
+// neighborTruncationCounts says how many of each truncated list are shown:
+// "showing 5 of 12 callers of Foo, 5 of 9 callees of Foo".
+func neighborTruncationCounts(response neighborResponse) string {
+	var parts []string
+	for _, match := range response.Matches {
+		name := endpointDisplayName(match.Symbol)
+		if match.IncomingTotal > len(match.Incoming) {
+			parts = append(parts, fmt.Sprintf("%d of %d callers of %s", len(match.Incoming), match.IncomingTotal, name))
+		}
+		if match.OutgoingTotal > len(match.Outgoing) {
+			parts = append(parts, fmt.Sprintf("%d of %d callees of %s", len(match.Outgoing), match.OutgoingTotal, name))
+		}
+	}
+	return "showing " + strings.Join(parts, ", ")
 }

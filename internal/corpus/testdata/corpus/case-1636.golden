@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=5 partial_failures=1 completeness=unsafe
+languages PowerShell=semantic
+failure E_PARSE_ERROR "a.ps1"  "tree-sitter syntax error nodes present: error ERROR at line 10 column 16 near \"param($x)\""
+file "a.ps1" PowerShell
+file "m.psm1" PowerShell
+symbol PowerShell:a.ps1:function:Get-Thing 1-4 "function Get-Thing"
+symbol PowerShell:a.ps1:function:Use-Thing 6-8 "function Use-Thing"
+symbol PowerShell:a.ps1:function:One 10-10 "function One"
+symbol PowerShell:m.psm1:function:Export-It 1-3 "function Export-It"
+CALLS PowerShell:a.ps1:function:Use-Thing -> PowerShell:a.ps1:function:Get-Thing exact 0.95 file/symbol
+DEFINES file:a.ps1 -> PowerShell:a.ps1:function:Get-Thing exact 1 file/symbol
+DEFINES file:a.ps1 -> PowerShell:a.ps1:function:One exact 1 file/symbol
+DEFINES file:a.ps1 -> PowerShell:a.ps1:function:Use-Thing exact 1 file/symbol
+DEFINES file:m.psm1 -> PowerShell:m.psm1:function:Export-It exact 1 file/symbol
+records sha256 424e9763d7a95bd76d58812a0fda145c9b9bae6dff3abb985ecba98c6014c001

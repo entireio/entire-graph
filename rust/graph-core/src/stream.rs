@@ -3,6 +3,12 @@ use crate::model::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
+
+/// The identity revision the standalone stream header reports. It must equal
+/// IdentityRevision in internal/sem/provider.go;
+/// TestRustStreamIdentityRevisionMatchesProvider checks both.
+pub(crate) const IDENTITY_REVISION: &str = "60";
+
 pub struct Stream<W> {
     out: W,
     buf: Vec<u8>,
@@ -73,7 +79,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "35",
+            identity_revision: IDENTITY_REVISION,
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -315,7 +321,10 @@ impl<W: Write> Stream<W> {
                 continue;
             }
             let s = sources.entry(&d.file_path).or_insert((lang, false, false));
-            if matches!(d.code.as_str(), "E_MINIFIED" | "E_FILE_TOO_LARGE") {
+            if matches!(
+                d.code.as_str(),
+                "E_MINIFIED" | "E_FILE_TOO_LARGE" | crate::yaml::TEMPLATE_CODE
+            ) {
                 s.2 = true
             } else {
                 s.1 = true

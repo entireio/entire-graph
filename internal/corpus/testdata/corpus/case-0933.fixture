@@ -1,0 +1,8 @@
+fixture-archive v1
+file "foo.lua" 89
+local Foo = {}
+function Foo.a() end
+function Foo.b() end
+function Foo.c() end
+return Foo
+

@@ -1,0 +1,23 @@
+stats files=4 parsed=4 symbols=4 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "fns.ts" TypeScript
+file "index.ts" TypeScript
+file "types.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:fns.ts:function:doFetch 1-1 "function doFetch(): number"
+symbol TypeScript:types.ts:interface:FetchOpts 1-1 "interface FetchOpts"
+symbol TypeScript:types.ts:field:FetchOpts.u 1-1 "u : string" qualified "FetchOpts.u" in TypeScript:types.ts:interface:FetchOpts
+symbol TypeScript:use.ts:function:u 2-2 "function u(o: FetchOpts)"
+CALLS TypeScript:use.ts:function:u -> TypeScript:fns.ts:function:doFetch import_resolved 0.86 module/symbol
+CONTAINS TypeScript:types.ts:interface:FetchOpts -> TypeScript:types.ts:field:FetchOpts.u exact 1 file/symbol
+DATA_FLOWS TypeScript:fns.ts:function:doFetch -> TypeScript:use.ts:function:u import_resolved 0.75 module/symbol
+DEFINES file:fns.ts -> TypeScript:fns.ts:function:doFetch exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:FetchOpts.u exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:FetchOpts exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:u exact 1 file/symbol
+IMPORTS file:index.ts -> file:fns.ts import_resolved 0.95 module/file
+IMPORTS file:index.ts -> file:types.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:index.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:use.ts:function:u -> TypeScript:types.ts:interface:FetchOpts import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:u -> TypeScript:types.ts:interface:FetchOpts import_resolved 0.85 module/symbol
+records sha256 15779bf5f8cc4d1efd3f926088e4e2c913c3ddefd59a7baf4ad32517c02c1355

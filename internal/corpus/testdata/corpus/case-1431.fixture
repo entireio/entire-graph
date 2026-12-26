@@ -1,0 +1,20 @@
+fixture-archive v1
+file "src/App.tsx" 156
+import { Button } from './Button';
+import { helper } from './helper';
+
+export function App() {
+  const text = helper();
+  return <Button label={text} />;
+}
+
+file "src/Button.tsx" 92
+export function Button({ label }: { label: string }) {
+  return <button>{label}</button>;
+}
+
+file "src/helper.ts" 52
+export function helper(): string {
+  return 'hi';
+}
+

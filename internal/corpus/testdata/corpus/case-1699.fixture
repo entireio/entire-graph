@@ -1,0 +1,5 @@
+fixture-archive v1
+file "sh.sh" 71
+function helper_sh { echo 1; }
+function main_sh { helper_sh; echo 2; }
+

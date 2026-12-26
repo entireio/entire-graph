@@ -1,0 +1,21 @@
+stats files=4 parsed=4 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "app/app.go" Go
+file "app/ctl.go" Go
+file "go.mod" Go Module
+file "int/int.go" Go
+external external:import:github.com/acme/lib import "github.com/acme/lib"
+external external:symbol:github.com/acme/lib.Do symbol "github.com/acme/lib.Do"
+symbol Go:app/app.go:function:Run 5-5 "func Run(c *lib.Client) int"
+symbol Go:app/ctl.go:function:Ctl 5-5 "func Ctl() int"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:int/int.go:function:Do2 3-3 "func Do2() int"
+CALLS Go:app/app.go:function:Run -> external:symbol:github.com/acme/lib.Do import_external 0.78 external/external
+CALLS Go:app/ctl.go:function:Ctl -> Go:int/int.go:function:Do2 import_resolved 0.84 module/symbol
+DEFINES file:app/app.go -> Go:app/app.go:function:Run exact 1 file/symbol
+DEFINES file:app/ctl.go -> Go:app/ctl.go:function:Ctl exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:int/int.go -> Go:int/int.go:function:Do2 exact 1 file/symbol
+IMPORTS file:app/app.go -> external:import:github.com/acme/lib name_only 0.8 external/external
+IMPORTS file:app/ctl.go -> file:int/int.go import_resolved 0.93 module/file
+records sha256 28ce8cf4cd4d68a010047cb20198b4df116d3d2a5bbb49c55c48333abebd09b4

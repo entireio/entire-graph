@@ -1,0 +1,25 @@
+stats files=3 parsed=3 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+file "b.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:a.ts:function:save 1-1 "function save(): number"
+symbol TypeScript:a.ts:function:only 2-2 "function only(): number"
+symbol TypeScript:b.ts:function:save 1-1 "function save(): number"
+symbol TypeScript:use.ts:function:run 4-4 "function run()"
+symbol TypeScript:use.ts:function:runAlias 5-5 "function runAlias()"
+symbol TypeScript:use.ts:function:runNs 6-6 "function runNs()"
+CALLS TypeScript:use.ts:function:runAlias -> TypeScript:a.ts:function:only import_resolved 0.86 module/symbol
+CALLS TypeScript:use.ts:function:runNs -> TypeScript:a.ts:function:only import_resolved 0.84 module/symbol
+CALLS TypeScript:use.ts:function:run -> TypeScript:a.ts:function:save import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:a.ts:function:only -> TypeScript:use.ts:function:runAlias import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:a.ts:function:save -> TypeScript:use.ts:function:run import_resolved 0.75 module/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:only exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:save exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:save exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:run exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:runAlias exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:runNs exact 1 file/symbol
+IMPORTS file:use.ts -> file:a.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:a.ts:function:save -> TypeScript:b.ts:function:save pattern 1 workspace/symbol
+records sha256 15cabee69a4dcc764a504243fcd38f4b9b27954b8d92d94463c52d4ce0c75034

@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages Markdown=semantic
+file "g.md" Markdown
+symbol Markdown:g.md:section:Guide 1-25 "markdown heading Guide"
+symbol Markdown:g.md:code_fence:code_fence_1_text 3-3 "markdown code fence text" in Markdown:g.md:section:Guide
+symbol Markdown:g.md:code_fence:code_fence_2_text 7-7 "markdown code fence text" in Markdown:g.md:section:Guide
+symbol Markdown:g.md:code_fence:code_fence_3_text 14-14 "markdown code fence text" in Markdown:g.md:section:Guide
+symbol Markdown:g.md:section:After 20-24 "markdown heading After" in Markdown:g.md:section:Guide
+symbol Markdown:g.md:section:End 25-25 "markdown heading End" in Markdown:g.md:section:Guide
+CONTAINS Markdown:g.md:section:Guide -> Markdown:g.md:code_fence:code_fence_1_text exact 1 file/symbol
+CONTAINS Markdown:g.md:section:Guide -> Markdown:g.md:code_fence:code_fence_2_text exact 1 file/symbol
+CONTAINS Markdown:g.md:section:Guide -> Markdown:g.md:code_fence:code_fence_3_text exact 1 file/symbol
+CONTAINS Markdown:g.md:section:Guide -> Markdown:g.md:section:After exact 1 file/symbol
+CONTAINS Markdown:g.md:section:Guide -> Markdown:g.md:section:End exact 1 file/symbol
+DEFINES file:g.md -> Markdown:g.md:code_fence:code_fence_1_text exact 1 file/symbol
+DEFINES file:g.md -> Markdown:g.md:code_fence:code_fence_2_text exact 1 file/symbol
+DEFINES file:g.md -> Markdown:g.md:code_fence:code_fence_3_text exact 1 file/symbol
+DEFINES file:g.md -> Markdown:g.md:section:After exact 1 file/symbol
+DEFINES file:g.md -> Markdown:g.md:section:End exact 1 file/symbol
+DEFINES file:g.md -> Markdown:g.md:section:Guide exact 1 file/symbol
+records sha256 665ffa02af3f93e8fd108d18205c8ffa2d3cced672470319ad9d7379702a6e5a

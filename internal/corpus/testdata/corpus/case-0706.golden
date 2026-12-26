@@ -1,0 +1,70 @@
+stats files=4 parsed=4 symbols=20 relations=43 partial_failures=0 completeness=ok
+languages C#=semantic C++=semantic Java=semantic Scala=semantic
+file "Outer.cs" C#
+file "Outer.java" Java
+file "Outer.scala" Scala
+file "outer.cpp" C++
+symbol C#:Outer.cs:class:OuterCs 1-7 "public class OuterCs"
+symbol C#:Outer.cs:method:OuterCs.A 2-2 "void A()" qualified "OuterCs.A" in C#:Outer.cs:class:OuterCs
+symbol C#:Outer.cs:method:OuterCs.B 3-3 "void B()" qualified "OuterCs.B" in C#:Outer.cs:class:OuterCs
+symbol C#:Outer.cs:class:Inner 4-6 "class Inner" in C#:Outer.cs:class:OuterCs
+symbol C#:Outer.cs:method:Inner.B 5-5 "void B()" qualified "Inner.B" in C#:Outer.cs:class:Inner
+symbol Java:Outer.java:class:Outer 1-7 "public class Outer"
+symbol Java:Outer.java:method:Outer.a 2-2 "void a()" qualified "Outer.a" in Java:Outer.java:class:Outer
+symbol Java:Outer.java:method:Outer.b 3-3 "void b()" qualified "Outer.b" in Java:Outer.java:class:Outer
+symbol Java:Outer.java:class:Inner 4-6 "static class Inner" in Java:Outer.java:class:Outer
+symbol Java:Outer.java:method:Inner.b 5-5 "void b()" qualified "Inner.b" in Java:Outer.java:class:Inner
+symbol Scala:Outer.scala:class:OuterSc 1-7 "class OuterSc"
+symbol Scala:Outer.scala:method:OuterSc.a 2-2 "def a(): Unit =" qualified "OuterSc.a" in Scala:Outer.scala:class:OuterSc
+symbol Scala:Outer.scala:method:OuterSc.b 3-3 "def b(): Unit =" qualified "OuterSc.b" in Scala:Outer.scala:class:OuterSc
+symbol Scala:Outer.scala:class:Inner 4-6 "class Inner" in Scala:Outer.scala:class:OuterSc
+symbol Scala:Outer.scala:method:Inner.b 5-5 "def b(): Unit =" qualified "Inner.b" in Scala:Outer.scala:class:Inner
+symbol C++:outer.cpp:class:OuterCpp 1-9 "class OuterCpp"
+symbol C++:outer.cpp:method:OuterCpp.a 3-3 "void a()" qualified "OuterCpp.a" in C++:outer.cpp:class:OuterCpp
+symbol C++:outer.cpp:method:OuterCpp.b 4-4 "void b()" qualified "OuterCpp.b" in C++:outer.cpp:class:OuterCpp
+symbol C++:outer.cpp:class:Inner 5-8 "class Inner" in C++:outer.cpp:class:OuterCpp
+symbol C++:outer.cpp:method:Inner.b 7-7 "void b()" qualified "Inner.b" in C++:outer.cpp:class:Inner
+CALLS C#:Outer.cs:method:OuterCs.A -> C#:Outer.cs:method:OuterCs.B name_only 0.62 file/symbol
+CALLS C++:outer.cpp:method:OuterCpp.a -> C++:outer.cpp:method:OuterCpp.b name_only 0.62 file/symbol
+CALLS Java:Outer.java:method:Outer.a -> Java:Outer.java:method:Outer.b name_only 0.62 file/symbol
+CALLS Scala:Outer.scala:method:OuterSc.a -> Scala:Outer.scala:method:OuterSc.b name_only 0.62 file/symbol
+CONTAINS C#:Outer.cs:class:Inner -> C#:Outer.cs:method:Inner.B exact 1 file/symbol
+CONTAINS C#:Outer.cs:class:OuterCs -> C#:Outer.cs:class:Inner exact 1 file/symbol
+CONTAINS C#:Outer.cs:class:OuterCs -> C#:Outer.cs:method:OuterCs.A exact 1 file/symbol
+CONTAINS C#:Outer.cs:class:OuterCs -> C#:Outer.cs:method:OuterCs.B exact 1 file/symbol
+CONTAINS C++:outer.cpp:class:Inner -> C++:outer.cpp:method:Inner.b exact 1 file/symbol
+CONTAINS C++:outer.cpp:class:OuterCpp -> C++:outer.cpp:class:Inner exact 1 file/symbol
+CONTAINS C++:outer.cpp:class:OuterCpp -> C++:outer.cpp:method:OuterCpp.a exact 1 file/symbol
+CONTAINS C++:outer.cpp:class:OuterCpp -> C++:outer.cpp:method:OuterCpp.b exact 1 file/symbol
+CONTAINS Java:Outer.java:class:Inner -> Java:Outer.java:method:Inner.b exact 1 file/symbol
+CONTAINS Java:Outer.java:class:Outer -> Java:Outer.java:class:Inner exact 1 file/symbol
+CONTAINS Java:Outer.java:class:Outer -> Java:Outer.java:method:Outer.a exact 1 file/symbol
+CONTAINS Java:Outer.java:class:Outer -> Java:Outer.java:method:Outer.b exact 1 file/symbol
+CONTAINS Scala:Outer.scala:class:Inner -> Scala:Outer.scala:method:Inner.b exact 1 file/symbol
+CONTAINS Scala:Outer.scala:class:OuterSc -> Scala:Outer.scala:class:Inner exact 1 file/symbol
+CONTAINS Scala:Outer.scala:class:OuterSc -> Scala:Outer.scala:method:OuterSc.a exact 1 file/symbol
+CONTAINS Scala:Outer.scala:class:OuterSc -> Scala:Outer.scala:method:OuterSc.b exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:class:Inner exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:class:OuterCs exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:method:Inner.B exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:method:OuterCs.A exact 1 file/symbol
+DEFINES file:Outer.cs -> C#:Outer.cs:method:OuterCs.B exact 1 file/symbol
+DEFINES file:Outer.java -> Java:Outer.java:class:Inner exact 1 file/symbol
+DEFINES file:Outer.java -> Java:Outer.java:class:Outer exact 1 file/symbol
+DEFINES file:Outer.java -> Java:Outer.java:method:Inner.b exact 1 file/symbol
+DEFINES file:Outer.java -> Java:Outer.java:method:Outer.a exact 1 file/symbol
+DEFINES file:Outer.java -> Java:Outer.java:method:Outer.b exact 1 file/symbol
+DEFINES file:Outer.scala -> Scala:Outer.scala:class:Inner exact 1 file/symbol
+DEFINES file:Outer.scala -> Scala:Outer.scala:class:OuterSc exact 1 file/symbol
+DEFINES file:Outer.scala -> Scala:Outer.scala:method:Inner.b exact 1 file/symbol
+DEFINES file:Outer.scala -> Scala:Outer.scala:method:OuterSc.a exact 1 file/symbol
+DEFINES file:Outer.scala -> Scala:Outer.scala:method:OuterSc.b exact 1 file/symbol
+DEFINES file:outer.cpp -> C++:outer.cpp:class:Inner exact 1 file/symbol
+DEFINES file:outer.cpp -> C++:outer.cpp:class:OuterCpp exact 1 file/symbol
+DEFINES file:outer.cpp -> C++:outer.cpp:method:Inner.b exact 1 file/symbol
+DEFINES file:outer.cpp -> C++:outer.cpp:method:OuterCpp.a exact 1 file/symbol
+DEFINES file:outer.cpp -> C++:outer.cpp:method:OuterCpp.b exact 1 file/symbol
+SIMILAR_TO C#:Outer.cs:method:OuterCs.A -> C++:outer.cpp:method:OuterCpp.a pattern 1 workspace/symbol
+SIMILAR_TO C#:Outer.cs:method:OuterCs.A -> Java:Outer.java:method:Outer.a pattern 1 workspace/symbol
+SIMILAR_TO C++:outer.cpp:method:OuterCpp.a -> Java:Outer.java:method:Outer.a pattern 1 workspace/symbol
+records sha256 615390373bc10b6531c7eb887b291c94a86bc54c9fd4868da0c92657dfc81faa

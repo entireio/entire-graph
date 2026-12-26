@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "schema.sql" SQL
+symbol SQL:schema.sql:table:customers 2-5 "CREATE TABLE customers ( id INT PRIMARY KEY, name TEXT )"
+symbol SQL:schema.sql:table:orders 6-10 "CREATE TABLE orders ( id INT PRIMARY KEY, customer_id INT REFERENCES customers(id), total NUMERIC )"
+symbol SQL:schema.sql:index:idx_orders_customer 11-11 "CREATE INDEX idx_orders_customer ON orders(customer_id)"
+symbol SQL:schema.sql:view:order_totals 12-13 "CREATE VIEW order_totals AS SELECT c.name, o.total FROM orders o JOIN customers c ON c.id = o.customer_id"
+DEFINES file:schema.sql -> SQL:schema.sql:index:idx_orders_customer exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:customers exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:orders exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:view:order_totals exact 1 file/symbol
+USES_TYPE SQL:schema.sql:table:orders -> SQL:schema.sql:table:customers name_only 0.8 file/symbol
+USES_TYPE SQL:schema.sql:view:order_totals -> SQL:schema.sql:table:customers name_only 0.8 file/symbol
+USES_TYPE SQL:schema.sql:view:order_totals -> SQL:schema.sql:table:orders name_only 0.8 file/symbol
+records sha256 e85f9084c7e729ad3d370a4f6fd766d205b289971a5bbd375e9829d9f9bb2257

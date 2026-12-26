@@ -11,6 +11,7 @@ fn provider(cached: Option<&[Value]>, malformed: bool) -> Vec<Value> {
         ("lib.clj","Clojure","(ns lib)\n(defn target [] 1)\n(defn fake [] '(target))\n(defn real [] (target))\n"),
         ("App.kt","Kotlin","class App {\n fun target() {}\n fun fake() { list.forEach { target -> target() } }\n fun real() { target() }\n}\n"),
         ("app.php","PHP","<?php\nfunction target() {}\nfunction fake() { return target(...); }\nfunction real() { target(); }\n"),
+        ("a.go","Go","package a\ntype T struct{ r interface{ target() int } }\nfunc target() int { return 0 }\nfunc fake(target func() int) int { return target() }\nfunc real() int { return target() }\n"),
         ("app.ts","TypeScript","// import('./fake')\nimport('./real');\n"),
         ("fake.ts","TypeScript","export const fake=1;\n"),
         ("real.ts","TypeScript","export const real=1;\n"),
@@ -67,7 +68,7 @@ fn cached_symbols_keep_call_exclusions() {
     let cold = provider(None, false);
     assert_eq!(cold.last().unwrap()["failures"], json!([]));
     let warm = provider(Some(&cold), false);
-    assert_eq!(warm[0], json!([2, 8, 8]));
+    assert_eq!(warm[0], json!([2, 9, 9]));
     assert_eq!(warm[1..], cold[1..]);
 }
 

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "a.js" 296
+function sink(f) { return f; }
+export const run = k => k(1);
+export const run2 = (r) => r(2);
+export function run3(handlers) {
+  try { boom(); } catch (k) { k(); }
+}
+export function buildSheet(rows) {
+  return rows.map((r) => r(3));
+}
+export function ctl() { return real(1); }
+function boom() {}
+
+file "b.js" 252
+import { k, r, real } from "./vendor.js";
+export const srun = k => k(1);
+export function srun3() {
+  try { real(); } catch (r) { r(); }
+}
+export function bs(rows) {
+  return rows.map((real) => real(3));
+}
+export function ctl2() { return k(1) + r(2); }
+
+file "vendor.js" 120
+export function k(a) { return a; }
+export function r(v) { return Math.round(v); }
+export function real(v) { return v; }
+

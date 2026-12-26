@@ -1,0 +1,32 @@
+stats files=3 parsed=3 symbols=7 relations=19 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "alpha/s.go" Go
+file "beta/s.go" Go
+file "go.mod" Go Module
+symbol Go:alpha/s.go:type:Service 3-3 "Service struct{}"
+symbol Go:alpha/s.go:method:Service.helper 5-5 "func (s *Service) helper() int" qualified "Service.helper" in Go:alpha/s.go:type:Service
+symbol Go:alpha/s.go:method:Service.Run 7-7 "func (s *Service) Run() int" qualified "Service.Run" in Go:alpha/s.go:type:Service
+symbol Go:beta/s.go:type:Service 3-3 "Service struct{}"
+symbol Go:beta/s.go:method:Service.helper 5-5 "func (s *Service) helper() int" qualified "Service.helper" in Go:beta/s.go:type:Service
+symbol Go:beta/s.go:method:Service.Run 7-7 "func (s *Service) Run() int" qualified "Service.Run" in Go:beta/s.go:type:Service
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+CALLS Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:method:Service.helper type_inferred 0.85 file/symbol
+CALLS Go:beta/s.go:method:Service.Run -> Go:beta/s.go:method:Service.helper type_inferred 0.85 file/symbol
+CONTAINS Go:alpha/s.go:type:Service -> Go:alpha/s.go:method:Service.Run exact 1 file/symbol
+CONTAINS Go:alpha/s.go:type:Service -> Go:alpha/s.go:method:Service.helper exact 1 file/symbol
+CONTAINS Go:beta/s.go:type:Service -> Go:beta/s.go:method:Service.Run exact 1 file/symbol
+CONTAINS Go:beta/s.go:type:Service -> Go:beta/s.go:method:Service.helper exact 1 file/symbol
+DEFINES file:alpha/s.go -> Go:alpha/s.go:method:Service.Run exact 1 file/symbol
+DEFINES file:alpha/s.go -> Go:alpha/s.go:method:Service.helper exact 1 file/symbol
+DEFINES file:alpha/s.go -> Go:alpha/s.go:type:Service exact 1 file/symbol
+DEFINES file:beta/s.go -> Go:beta/s.go:method:Service.Run exact 1 file/symbol
+DEFINES file:beta/s.go -> Go:beta/s.go:method:Service.helper exact 1 file/symbol
+DEFINES file:beta/s.go -> Go:beta/s.go:type:Service exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+SIMILAR_TO Go:alpha/s.go:method:Service.Run -> Go:beta/s.go:method:Service.Run pattern 1 workspace/symbol
+SIMILAR_TO Go:alpha/s.go:method:Service.helper -> Go:beta/s.go:method:Service.helper pattern 1 workspace/symbol
+USES_TYPE Go:alpha/s.go:method:Service.Run -> Go:alpha/s.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:alpha/s.go:method:Service.helper -> Go:alpha/s.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:beta/s.go:method:Service.Run -> Go:beta/s.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:beta/s.go:method:Service.helper -> Go:beta/s.go:type:Service exact 0.85 file/symbol
+records sha256 02936f6a14c0e5ce5bac1379e86b0cba149b5f096db6378b5d0795b6569cfc69

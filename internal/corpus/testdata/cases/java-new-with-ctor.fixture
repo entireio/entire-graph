@@ -1,0 +1,41 @@
+fixture-archive v1
+file "Plain.cs" 248
+public class PlainCs {
+    public int V() { return 1; }
+}
+public class WithCtorCs {
+    public WithCtorCs(int x) { }
+}
+public class UseCs {
+    public void Go() {
+        PlainCs p = new PlainCs();
+        WithCtorCs w = new WithCtorCs(1);
+    }
+}
+
+file "Plain.java" 68
+public class Plain {
+    public int v() {
+        return 1;
+    }
+}
+
+file "Use.java" 215
+public class Use {
+    public void go() {
+        Plain p = new Plain();
+        WithCtor w = new WithCtor(1);
+        Object o = new Plain();
+        foo(new WithCtor(2));
+    }
+
+    void foo(WithCtor w) {
+    }
+}
+
+file "WithCtor.java" 61
+public class WithCtor {
+    public WithCtor(int x) {
+    }
+}
+

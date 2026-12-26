@@ -1,0 +1,40 @@
+stats files=9 parsed=9 symbols=11 relations=14 partial_failures=0 completeness=ok
+languages C=semantic JavaScript=semantic Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/m1.rs" Rust
+file "src/m2.rs" Rust
+file "src/m3.rs" Rust
+file "src/m4.rs" Rust
+file "src/m5.rs" Rust
+file "src/m6.rs" Rust
+file "static/js/a.js" JavaScript
+file "tests/t.c" C
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:src/m1.rs:function:f1 1-1 "pub fn f1() -> i32"
+symbol Rust:src/m2.rs:function:f2 1-1 "pub fn f2() -> i32"
+symbol Rust:src/m3.rs:function:f3 1-1 "pub fn f3() -> i32"
+symbol Rust:src/m4.rs:function:f4 1-1 "pub fn f4() -> i32"
+symbol Rust:src/m5.rs:function:f5 1-1 "pub fn f5() -> i32"
+symbol Rust:src/m6.rs:function:f6 1-1 "pub fn f6() -> i32"
+symbol JavaScript:static/js/a.js:function:a 1-1 "function a()"
+symbol C:tests/t.c:function:main 1-1 "int main(void)"
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/m1.rs -> Rust:src/m1.rs:function:f1 exact 1 file/symbol
+DEFINES file:src/m2.rs -> Rust:src/m2.rs:function:f2 exact 1 file/symbol
+DEFINES file:src/m3.rs -> Rust:src/m3.rs:function:f3 exact 1 file/symbol
+DEFINES file:src/m4.rs -> Rust:src/m4.rs:function:f4 exact 1 file/symbol
+DEFINES file:src/m5.rs -> Rust:src/m5.rs:function:f5 exact 1 file/symbol
+DEFINES file:src/m6.rs -> Rust:src/m6.rs:function:f6 exact 1 file/symbol
+DEFINES file:static/js/a.js -> JavaScript:static/js/a.js:function:a exact 1 file/symbol
+DEFINES file:tests/t.c -> C:tests/t.c:function:main exact 1 file/symbol
+records sha256 1069f0a22f7633ebb293b9f62edadfb69e919b2c29392bedd9595eb6bfbd9faf

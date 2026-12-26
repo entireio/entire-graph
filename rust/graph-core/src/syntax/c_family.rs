@@ -611,6 +611,11 @@ fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
     true
 }
 
+// The C++ source as the parser sees it, with offsets preserved.
+pub(super) fn masked(src: &[u8]) -> Vec<u8> {
+    mask::mask(src, true)
+}
+
 pub(crate) fn parse(file: &File) -> Parsed {
     let path = &file.path;
     let src = &file.content;
@@ -638,7 +643,7 @@ pub(crate) fn parse(file: &File) -> Parsed {
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     if !cpp {
-        parsed.call_exclusions = call_sites::c_exclusions(root);
+        parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
         if file.cached {
             return parsed;
         }

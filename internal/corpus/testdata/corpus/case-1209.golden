@@ -1,0 +1,30 @@
+stats files=3 parsed=3 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Bash=semantic YAML=semantic
+file ".github/workflows/ci.yml" YAML
+file "scripts/build.sh" Bash
+file "scripts/test.sh" Bash
+external external:config:github-actions/build config "github-actions/build"
+external external:config:github-actions/ci config "github-actions/ci"
+external external:config:github-actions/on config "github-actions/on"
+external external:config:github-actions/test config "github-actions/test"
+symbol YAML:.github/workflows/ci.yml:workflow:ci 1-16 "workflow ci"
+symbol YAML:.github/workflows/ci.yml:section:on 2-5 "section on" in YAML:.github/workflows/ci.yml:workflow:ci
+symbol YAML:.github/workflows/ci.yml:job:jobs.build 7-10 "job jobs.build" qualified "jobs.build"
+symbol YAML:.github/workflows/ci.yml:job:jobs.test 11-16 "job jobs.test" qualified "jobs.test"
+symbol Bash:scripts/build.sh:function:build 2-2 "build()"
+symbol Bash:scripts/test.sh:function:runtests 2-2 "runtests()"
+CALLS file:scripts/build.sh -> Bash:scripts/build.sh:function:build exact 0.92 file/symbol
+CALLS file:scripts/test.sh -> Bash:scripts/test.sh:function:runtests exact 0.92 file/symbol
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.test -> external:config:github-actions/test pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
+CONTAINS YAML:.github/workflows/ci.yml:workflow:ci -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.test exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
+DEFINES file:scripts/build.sh -> Bash:scripts/build.sh:function:build exact 1 file/symbol
+DEFINES file:scripts/test.sh -> Bash:scripts/test.sh:function:runtests exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.test -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+records sha256 7e0ea7d69b50cd9ce8e3be12283cf2599cd440dfa9e0db394cb679dea52b43a2

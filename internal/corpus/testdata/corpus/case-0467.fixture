@@ -1,0 +1,45 @@
+fixture-archive v1
+file "Cargo.toml" 54
+[workspace]
+members = ["app","storage","cache","ctl"]
+
+file "app/Cargo.toml" 115
+[package]
+name = "app"
+version = "0.1.0"
+[dependencies]
+db = { path = "../storage", package = "internal-storage" }
+
+file "app/src/main.rs" 29
+fn main() { db::connect(); }
+
+file "cache/Cargo.toml" 43
+[package]
+name = "cache"
+version = "0.1.0"
+
+file "cache/src/lib.rs" 30
+pub fn connect() -> u32 { 2 }
+
+file "ctl/Cargo.toml" 129
+[package]
+name = "ctl"
+version = "0.1.0"
+[dependencies]
+internal-storage = { path = "../storage" }
+cache = { path = "../cache" }
+
+file "ctl/src/lib.rs" 111
+use cache::connect;
+fn a() { internal_storage::connect(); }
+fn b() { cache::connect(); }
+fn c() { connect(); }
+
+file "storage/Cargo.toml" 54
+[package]
+name = "internal-storage"
+version = "0.1.0"
+
+file "storage/src/lib.rs" 30
+pub fn connect() -> u32 { 1 }
+

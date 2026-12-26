@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Bag.php" 348
+<?php
+class Bag {
+    public function empty() { return true; }
+    public function isset() { return true; }
+    public function list() { return []; }
+    public function add($x) { if (empty($x)) { return; } if (isset($x)) { return; } }
+    public function real() { return $this->empty(); }
+    public function viaList() { return $this->list(); }
+}
+
+file "Mailer.php" 136
+<?php
+class Mailer {
+    public function deliver() {}
+    public function send($to) { if (empty($to)) { return; } $this->deliver(); }
+}
+

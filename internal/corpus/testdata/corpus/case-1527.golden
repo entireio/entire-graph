@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Java=semantic
+file "A.java" Java
+symbol Java:A.java:class:Base 1-3 "class Base"
+symbol Java:A.java:method:Base.go 2-2 "void go()" qualified "Base.go" in Java:A.java:class:Base
+symbol Java:A.java:class:Kid 4-9 "class Kid extends Base"
+symbol Java:A.java:method:Kid.run 5-8 "void run()" qualified "Kid.run" in Java:A.java:class:Kid
+CALLS Java:A.java:method:Kid.run -> Java:A.java:method:Base.go exact 0.92 file/symbol
+CONSTRUCTS Java:A.java:method:Kid.run -> Java:A.java:class:Base exact 0.92 file/symbol
+CONTAINS Java:A.java:class:Base -> Java:A.java:method:Base.go exact 1 file/symbol
+CONTAINS Java:A.java:class:Kid -> Java:A.java:method:Kid.run exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:Base exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:Kid exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:Base.go exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:Kid.run exact 1 file/symbol
+EXTENDS Java:A.java:class:Kid -> Java:A.java:class:Base exact 0.9 file/symbol
+INHERITS Java:A.java:class:Kid -> Java:A.java:class:Base exact 0.9 file/symbol
+records sha256 d95428dc74492a3518cef62769d0aaf5534abcef00360776b656d12c75e4d958

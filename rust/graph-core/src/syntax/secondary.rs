@@ -58,7 +58,13 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             _ => None,
         };
         if let Some(mut kind) = kind {
+            let selector;
             let name = match n.ty() {
+                // An Objective-C method is named by its full selector.
+                b"method_definition" if lang == Language::ObjectiveC => {
+                    selector = objc::method_selector(n, src);
+                    &selector[..]
+                }
                 b"method_definition" => children
                     .iter()
                     .find(|c| c.ty() == b"identifier")
@@ -74,6 +80,17 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                     .rev()
                     .find(|c| c.ty() == b"type_identifier" || c.ty().ends_with(b"declarator"))
                     .map_or_else(|| n.name(src, LIMIT), |c| c.first_name(src, LIMIT)),
+                // An Objective-C class, implementation or protocol is named
+                // by its own identifier. A leading __attribute__((...)) is
+                // part of the node and must not lend its argument as a name.
+                b"class_interface" | b"class_implementation" | b"protocol_declaration"
+                    if lang == Language::ObjectiveC =>
+                {
+                    children
+                        .iter()
+                        .find(|c| c.ty() == b"identifier")
+                        .map_or(&b""[..], |c| trim(c.text(src)))
+                }
                 b"struct_specifier" | b"enum_specifier" if lang == Language::ObjectiveC => n
                     .field(b"name")
                     .map_or(&b""[..], |name| trim(name.text(src))),

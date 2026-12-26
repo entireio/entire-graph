@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "ok.ts" TypeScript
+file "renamed.py" Python
+symbol TypeScript:ok.ts:function:fine 1-1 "function fine()"
+symbol Python:renamed.py:function:only_fn 1-2 "def only_fn()"
+DEFINES file:ok.ts -> TypeScript:ok.ts:function:fine exact 1 file/symbol
+DEFINES file:renamed.py -> Python:renamed.py:function:only_fn exact 1 file/symbol
+records sha256 b94543161faeda445576f9ac0e6049da96541ea908b3675e58c4c61a661fc10d

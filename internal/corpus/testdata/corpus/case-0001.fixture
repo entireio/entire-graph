@@ -1,0 +1,11 @@
+fixture-archive v1
+file "m.py" 76
+def a():
+    return b()
+
+def b():
+    return 2
+
+def fresh():
+    return a()
+

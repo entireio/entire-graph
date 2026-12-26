@@ -1,0 +1,52 @@
+stats files=1 parsed=1 symbols=15 relations=33 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:interface:IStore 1-1 "public interface IStore"
+symbol C#:A.cs:method:IStore.Save 1-1 "void Save()" qualified "IStore.Save" in C#:A.cs:interface:IStore
+symbol C#:A.cs:class:Store 2-2 "public class Store : IStore"
+symbol C#:A.cs:method:Store.Save 2-2 "public void Save()" qualified "Store.Save" in C#:A.cs:class:Store
+symbol C#:A.cs:class:Other 3-3 "public class Other"
+symbol C#:A.cs:method:Other.Save 3-3 "public void Save()" qualified "Other.Save" in C#:A.cs:class:Other
+symbol C#:A.cs:class:U 4-10 "public class U"
+symbol C#:A.cs:field:U._obj 5-5 "_obj object" qualified "U._obj" in C#:A.cs:class:U
+symbol C#:A.cs:field:U._typed 6-6 "_typed IStore" qualified "U._typed" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.Cast 7-7 "public void Cast()" qualified "U.Cast" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.As 8-8 "public void As()" qualified "U.As" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.Ctl 9-9 "public void Ctl()" qualified "U.Ctl" in C#:A.cs:class:U
+symbol C#:A.cs:class:V 11-14 "public class V"
+symbol C#:A.cs:field:V.Store 12-12 "Store IStore" qualified "V.Store" in C#:A.cs:class:V
+symbol C#:A.cs:method:V.Run 13-13 "public void Run()" qualified "V.Run" in C#:A.cs:class:V
+CALLS C#:A.cs:method:U.Ctl -> C#:A.cs:method:IStore.Save type_inferred 0.8 file/symbol
+CALLS C#:A.cs:method:U.Ctl -> C#:A.cs:method:Store.Save type_inferred 0.7 file/symbol
+CALLS C#:A.cs:method:V.Run -> C#:A.cs:method:IStore.Save type_inferred 0.8 file/symbol
+CALLS C#:A.cs:method:V.Run -> C#:A.cs:method:Store.Save exact 0.82 file/symbol
+CONTAINS C#:A.cs:class:Other -> C#:A.cs:method:Other.Save exact 1 file/symbol
+CONTAINS C#:A.cs:class:Store -> C#:A.cs:method:Store.Save exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._obj exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:field:U._typed exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.As exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Cast exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Ctl exact 1 file/symbol
+CONTAINS C#:A.cs:class:V -> C#:A.cs:field:V.Store exact 1 file/symbol
+CONTAINS C#:A.cs:class:V -> C#:A.cs:method:V.Run exact 1 file/symbol
+CONTAINS C#:A.cs:interface:IStore -> C#:A.cs:method:IStore.Save exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Other exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Store exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:V exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._obj exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:U._typed exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:V.Store exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:interface:IStore exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:IStore.Save exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Other.Save exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Store.Save exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.As exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Cast exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:V.Run exact 1 file/symbol
+IMPLEMENTS C#:A.cs:class:Store -> C#:A.cs:interface:IStore exact 0.7 file/symbol
+OVERRIDES C#:A.cs:method:Store.Save -> C#:A.cs:method:IStore.Save exact 0.85 module/symbol
+USES_TYPE C#:A.cs:class:U -> C#:A.cs:interface:IStore exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:V -> C#:A.cs:interface:IStore exact 0.85 file/symbol
+records sha256 445a939817b178c1718c692d0ce06630ba065aa7ce91468d9ede8f07264dd526

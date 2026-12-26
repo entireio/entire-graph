@@ -1,0 +1,17 @@
+fixture-archive v1
+file ".graphignore" 32
+logs/   # two spaces
+tmp/	# tab
+
+file "keep.py" 25
+def keep():
+    return 1
+
+file "logs/l.py" 25
+def logf():
+    return 1
+
+file "tmp/t.py" 25
+def tmpf():
+    return 1
+

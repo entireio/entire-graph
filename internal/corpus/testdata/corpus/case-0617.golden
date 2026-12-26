@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=6 relations=11 partial_failures=1 completeness=unsafe
+languages Dart=semantic
+failure E_PARSE_ERROR "g.dart"  "tree-sitter syntax error nodes present: missing Function at line 9 column 24 near \"typedef Identity<T> = T;\""
+file "g.dart" Dart
+symbol Dart:g.dart:class:Container 1-1 "class Container<T>"
+symbol Dart:g.dart:class:ApiService 2-2 "class ApiService"
+symbol Dart:g.dart:class:Wrapper 3-8 "class Wrapper<T, U> extends Container<T>"
+symbol Dart:g.dart:method:Wrapper.first 6-6 "R first<R>(List<R> xs)" qualified "Wrapper.first" in Dart:g.dart:class:Wrapper
+symbol Dart:g.dart:type:Identity 9-9 "typedef Identity<T> = T"
+symbol Dart:g.dart:function:ident 10-10 "T ident<T>(T x)"
+CONSTRUCTS file:g.dart -> Dart:g.dart:class:ApiService exact 0.92 file/symbol
+CONTAINS Dart:g.dart:class:Wrapper -> Dart:g.dart:method:Wrapper.first exact 1 file/symbol
+DEFINES file:g.dart -> Dart:g.dart:class:ApiService exact 1 file/symbol
+DEFINES file:g.dart -> Dart:g.dart:class:Container exact 1 file/symbol
+DEFINES file:g.dart -> Dart:g.dart:class:Wrapper exact 1 file/symbol
+DEFINES file:g.dart -> Dart:g.dart:function:ident exact 1 file/symbol
+DEFINES file:g.dart -> Dart:g.dart:method:Wrapper.first exact 1 file/symbol
+DEFINES file:g.dart -> Dart:g.dart:type:Identity exact 1 file/symbol
+EXTENDS Dart:g.dart:class:Wrapper -> Dart:g.dart:class:Container exact 0.9 file/symbol
+INHERITS Dart:g.dart:class:Wrapper -> Dart:g.dart:class:Container exact 0.9 file/symbol
+USES_TYPE Dart:g.dart:class:Wrapper -> Dart:g.dart:class:ApiService exact 0.85 file/symbol
+records sha256 e99b9bbb6b7864d0242da65c11d5e41c504977b3af29abff594158791aed9f35

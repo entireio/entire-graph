@@ -397,14 +397,15 @@ func TestAnalyzeGitRangeSurfacesModuleScopeChange(t *testing.T) {
 	git(t, repo, "commit", "-m", "initial")
 	base := rev(t, repo, "HEAD")
 
-	// Only module-scope code changes: a trailing top-level comment is added
-	// while validate_token stays byte-for-byte identical. Without module-scope
-	// attribution this diff would collapse to an empty (null) files list.
+	// Only module-scope code changes: a top-level statement is added while
+	// validate_token stays byte-for-byte identical. Without module-scope
+	// attribution this diff would collapse to an empty (null) files list. A
+	// comment alone is not a change (TestAnalyzeReportsOnlyRealChanges).
 	write(t, repo, "auth.py", `def validate_token(token):
     return bool(token)
 
 
-# module-level configuration note
+TOKEN_TTL = 30
 `)
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-m", "module-scope edit")

@@ -1,0 +1,46 @@
+fixture-archive v1
+file "m1.py" 149
+from pkg import sub as s
+import pkg.sub
+import pkg.sub as ps
+
+def a():
+    return s.f()
+
+def b():
+    return pkg.sub.f()
+
+def c():
+    return ps.f()
+
+file "m2.py" 47
+from pk2 import sub
+
+def d():
+    return sub()
+
+file "m3.py" 73
+import util
+
+def e():
+    util = object()
+    return util.resolve_plan()
+
+file "pk2/__init__.py" 24
+def sub():
+    return 5
+
+file "pk2/sub.py" 22
+def f():
+    return 1
+
+file "pkg/__init__.py" 0
+
+file "pkg/sub.py" 22
+def f():
+    return 1
+
+file "util.py" 33
+def resolve_plan():
+    return 1
+

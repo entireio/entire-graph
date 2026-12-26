@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Base 2-2 "class Base"
+symbol PHP:a.php:class:Builder 3-8 "class Builder extends Base"
+symbol PHP:a.php:method:Builder.make 4-4 "public function make(): self" qualified "Builder.make" in PHP:a.php:class:Builder
+symbol PHP:a.php:method:Builder.create 5-5 "public static function create(): STATIC" qualified "Builder.create" in PHP:a.php:class:Builder
+symbol PHP:a.php:method:Builder.base 6-6 "public function base(): parent" qualified "Builder.base" in PHP:a.php:class:Builder
+symbol PHP:a.php:method:Builder.other 7-7 "public function other(): Base" qualified "Builder.other" in PHP:a.php:class:Builder
+CONSTRUCTS PHP:a.php:method:Builder.make -> PHP:a.php:class:Builder exact 0.92 file/symbol
+CONTAINS PHP:a.php:class:Builder -> PHP:a.php:method:Builder.base exact 1 file/symbol
+CONTAINS PHP:a.php:class:Builder -> PHP:a.php:method:Builder.create exact 1 file/symbol
+CONTAINS PHP:a.php:class:Builder -> PHP:a.php:method:Builder.make exact 1 file/symbol
+CONTAINS PHP:a.php:class:Builder -> PHP:a.php:method:Builder.other exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Base exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Builder exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Builder.base exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Builder.create exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Builder.make exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Builder.other exact 1 file/symbol
+EXTENDS PHP:a.php:class:Builder -> PHP:a.php:class:Base exact 0.9 file/symbol
+INHERITS PHP:a.php:class:Builder -> PHP:a.php:class:Base exact 0.9 file/symbol
+RETURNS_TYPE PHP:a.php:method:Builder.other -> PHP:a.php:class:Base import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:Builder.other -> PHP:a.php:class:Base import_resolved 0.85 module/symbol
+records sha256 319eb3aa1fa9711a14f79fe4ab3b17fe7660d91133e2af221d97c4441249e49c

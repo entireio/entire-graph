@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/mod.py" Python
+file "pkg/user.py" Python
+symbol Python:pkg/mod.py:function:fn 1-2 "def fn()"
+symbol Python:pkg/user.py:function:a 5-6 "def a()"
+symbol Python:pkg/user.py:function:b 9-10 "def b()"
+CALLS Python:pkg/user.py:function:a -> Python:pkg/mod.py:function:fn import_resolved 0.84 module/symbol
+CALLS Python:pkg/user.py:function:b -> Python:pkg/mod.py:function:fn import_resolved 0.84 module/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:fn exact 1 file/symbol
+DEFINES file:pkg/user.py -> Python:pkg/user.py:function:a exact 1 file/symbol
+DEFINES file:pkg/user.py -> Python:pkg/user.py:function:b exact 1 file/symbol
+IMPORTS file:pkg/user.py -> file:pkg/mod.py import_resolved 0.95 module/file
+records sha256 211de8ea5efd55fd55c6fbb50f253f65e15965349a5c2dec739d3803ab5104c0

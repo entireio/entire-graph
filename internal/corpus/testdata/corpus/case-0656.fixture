@@ -1,0 +1,11 @@
+fixture-archive v1
+file "ChatType.kt" 126
+enum class ChatType {
+    NORMAL,
+    GROUP,
+    SYSTEM
+}
+fun isSys(t: ChatType): Boolean {
+    return t == ChatType.SYSTEM
+}
+

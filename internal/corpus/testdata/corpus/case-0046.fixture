@@ -1,0 +1,17 @@
+fixture-archive v1
+file "audit.py" 160
+def audit():
+    return 1
+
+
+def audit_log():
+    return audit()
+
+
+def audit_runner():
+    return audit_log()
+
+
+def run_audit_trail():
+    return audit_runner()
+

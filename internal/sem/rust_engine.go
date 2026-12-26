@@ -10,7 +10,20 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
 )
+
+// UnsupportedEncodingCode is the companion's partial failure for a source file
+// whose byte-order mark declares UTF-16 or UTF-32 but whose bytes are not
+// valid in it. The file record stays; its symbols do not.
+const UnsupportedEncodingCode = "E_UNSUPPORTED_ENCODING"
+
+// UndecodedSourceCode is the companion's warning for a source file that is
+// neither UTF-8 nor an encoding it decodes, and has no byte-order mark
+// (Shift-JIS, GBK, a stray byte). The file is parsed as it is: its ASCII
+// identifiers survive, other text may not.
+const UndecodedSourceCode = "W_UNDECODED_SOURCE"
 
 // Only release builds carry an embedded copy for single-file plugin installers.
 var releaseCompanion func() (string, error)
@@ -84,12 +97,15 @@ func pascalInclude(path, language string) bool {
 
 // Shared script suffixes also require markers on oversized or skipped inputs.
 func sharedScriptExtension(path, language string) bool {
-	if language != "Common Lisp" && language != "Robot Framework" {
+	if language != "Common Lisp" && language != "Robot Framework" && language != "VHDL" {
 		return false
 	}
 	ext := strings.ToLower(filepath.Ext(path))
-	return (ext == ".cl" || ext == ".resource") && rustLanguageExtensions[ext].language == language
+	return (ext == ".cl" || ext == ".resource" || ext == ".vhd") && rustLanguageExtensions[ext].language == language
 }
+
+// binarySniffLimit bounds the NUL-byte check, as Git's own binary detection does.
+const binarySniffLimit = 8000
 
 // Keep the shared-extension markers aligned with fallback::scripts::unclassified.
 // Snapshot workers also use these for files too large to send to the companion.
@@ -98,6 +114,10 @@ var robotSection = regexp.MustCompile(`(?im)^[ \t]*\|?[ \t]*\*{3,}[ \t]*(setting
 func scriptContentMatches(path, language, content string) bool {
 	if !sharedScriptExtension(path, language) {
 		return true
+	}
+	if language == "VHDL" {
+		// A Virtual Hard Disk image shares .vhd; source text holds no NUL byte.
+		return !strings.Contains(content[:min(len(content), binarySniffLimit)], "\x00")
 	}
 	content = strings.TrimLeft(content, "\ufeff")
 	if language == "Robot Framework" {
@@ -119,7 +139,7 @@ func scriptPrefixMatches(path, language, prefix string, size int64) bool {
 	if scriptContentMatches(path, language, prefix) {
 		return true
 	}
-	if int64(len(prefix)) >= size {
+	if int64(len(prefix)) >= size || language == "VHDL" {
 		return false
 	}
 	comment := ";"
@@ -179,6 +199,7 @@ func rustCommand(ctx context.Context, binary string, changes bool) *exec.Cmd {
 		mode = "--parse-v2"
 	}
 	cmd := exec.CommandContext(ctx, binary, mode)
+	gitutil.HideConsoleWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
 	return cmd
 }

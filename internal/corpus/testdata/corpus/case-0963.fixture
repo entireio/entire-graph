@@ -1,0 +1,13 @@
+fixture-archive v1
+file "Bag.php" 65
+<?php
+class Bag {
+    public function empty() { return true; }
+}
+
+file "user.php" 59
+<?php
+function user($x) {
+    if (empty($x)) { return; }
+}
+

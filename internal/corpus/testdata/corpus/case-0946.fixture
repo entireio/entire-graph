@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.php" 119
+<?php
+class Throttle {}
+class RateLimiter { public function limit() { return config('throttle.api.per_second', 1); } }
+
+file "config/throttle.php" 45
+<?php
+return ['api' => ['per_second' => 5]];
+

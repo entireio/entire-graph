@@ -1,0 +1,48 @@
+fixture-archive v1
+file "deep/__init__.py" 0
+
+file "deep/l0/__init__.py" 0
+
+file "deep/l0/m14.py" 30
+def value_m14():
+    return 0
+
+file "deep/l1/__init__.py" 0
+
+file "deep/l1/caller.py" 69
+from deep.l0.m14 import value_m14
+
+def use():
+    return value_m14()
+
+file "deep/l1/caller2.py" 64
+from deep.l0 import m14
+
+def use2():
+    return m14.value_m14()
+
+file "deep/l1/caller3.py" 64
+import deep.l0.m14 as mm
+
+def use3():
+    return mm.value_m14()
+
+file "deep/l1/caller4.py" 64
+from ..l0.m14 import value_m14 as v
+
+def use4():
+    return v()
+
+file "deep/l1/m14.py" 30
+def value_m14():
+    return 1
+
+file "deep/l1/shadow.py" 113
+def value_m14():
+    return 9
+
+from deep.l0.m14 import value_m14 as imported
+
+def use5():
+    return value_m14()
+

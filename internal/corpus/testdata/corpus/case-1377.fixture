@@ -1,0 +1,33 @@
+fixture-archive v1
+file "broken.py" 115
+from lib import only_dyn
+
+def broken(:
+    x = [1,
+    return only_dyn(1)
+
+class K(
+  def m(self):
+     only_dyn(2
+
+file "dyn.py" 234
+import lib
+
+class Bot:
+    def _greet(self, m):
+        return m
+    def _bye(self, m):
+        return m
+    def run(self, kind, m):
+        return getattr(self, "_" + kind)(m)
+
+def dispatch(name, x):
+    return getattr(lib, name)(x)
+
+file "lib.py" 60
+def _hidden(x):
+    return x
+
+def only_dyn(x):
+    return x
+

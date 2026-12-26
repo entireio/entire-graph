@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=4 relations=6 partial_failures=1 completeness=unsafe
+languages PowerShell=semantic Zig=semantic
+failure E_PARSE_ERROR "a.ps1"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 22 near \"param($x) return\""
+file "a.ps1" PowerShell
+file "b.zig" Zig
+file "other.zig" Zig
+symbol PowerShell:a.ps1:function:Get-Thing 1-1 "function Get-Thing"
+symbol PowerShell:a.ps1:function:Use-Thing 2-2 "function Use-Thing"
+symbol Zig:b.zig:function:main 3-3 "pub fn main() void"
+symbol Zig:other.zig:function:go 1-1 "pub fn go() void"
+CALLS PowerShell:a.ps1:function:Use-Thing -> PowerShell:a.ps1:function:Get-Thing exact 0.95 file/symbol
+CALLS Zig:b.zig:function:main -> Zig:other.zig:function:go name_only 0.68 workspace/symbol
+DEFINES file:a.ps1 -> PowerShell:a.ps1:function:Get-Thing exact 1 file/symbol
+DEFINES file:a.ps1 -> PowerShell:a.ps1:function:Use-Thing exact 1 file/symbol
+DEFINES file:b.zig -> Zig:b.zig:function:main exact 1 file/symbol
+DEFINES file:other.zig -> Zig:other.zig:function:go exact 1 file/symbol
+records sha256 c7378477fed81483434bce78e3103b792ffd7f523daa285a0c92f75ab4d694a8

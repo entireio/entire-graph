@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "lib.rb" Ruby
+file "main.rb" Ruby
+symbol Ruby:lib.rb:function:helper_fn 1-1 "def helper_fn; end"
+symbol Ruby:lib.rb:function:helper_paren 2-2 "def helper_paren; end"
+symbol Ruby:lib.rb:module:Util 3-5 "module Util"
+symbol Ruby:lib.rb:method:Util.shared 4-4 "def self.shared; end" qualified "Util.shared" in Ruby:lib.rb:module:Util
+symbol Ruby:main.rb:function:go 1-5 "def go"
+CALLS Ruby:main.rb:function:go -> Ruby:lib.rb:function:helper_paren name_only 0.68 workspace/symbol
+CALLS Ruby:main.rb:function:go -> Ruby:lib.rb:method:Util.shared name_only 0.66 module/symbol
+CONTAINS Ruby:lib.rb:module:Util -> Ruby:lib.rb:method:Util.shared exact 1 file/symbol
+DEFINES file:lib.rb -> Ruby:lib.rb:function:helper_fn exact 1 file/symbol
+DEFINES file:lib.rb -> Ruby:lib.rb:function:helper_paren exact 1 file/symbol
+DEFINES file:lib.rb -> Ruby:lib.rb:method:Util.shared exact 1 file/symbol
+DEFINES file:lib.rb -> Ruby:lib.rb:module:Util exact 1 file/symbol
+DEFINES file:main.rb -> Ruby:main.rb:function:go exact 1 file/symbol
+records sha256 7ed1583b8e39d814d36f4d5bf245faecab45f77e773b881758247e1a3e04a341

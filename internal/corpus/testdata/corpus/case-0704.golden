@@ -1,0 +1,52 @@
+stats files=5 parsed=5 symbols=15 relations=29 partial_failures=0 completeness=ok
+languages C#=semantic Java=semantic Python=semantic
+file "cp.cs" C#
+file "cp.py" Python
+file "u16be.cs" C#
+file "u16le.java" Java
+file "u16le.py" Python
+symbol C#:cp.cs:class:CaféOrder 1-3 "public class CaféOrder"
+symbol C#:cp.cs:method:CaféOrder.Go 2-2 "public void Go()" qualified "CaféOrder.Go" in C#:cp.cs:class:CaféOrder
+symbol C#:cp.cs:class:After 4-4 "public class After"
+symbol C#:cp.cs:method:After.X 4-4 "public void X()" qualified "After.X" in C#:cp.cs:class:After
+symbol Python:cp.py:function:café_order 1-2 "def café_order()"
+symbol Python:cp.py:function:use 4-5 "def use()"
+symbol C#:u16be.cs:class:Svc 1-4 "public class Svc"
+symbol C#:u16be.cs:method:Svc.Run 2-2 "public void Run()" qualified "Svc.Run" in C#:u16be.cs:class:Svc
+symbol C#:u16be.cs:method:Svc.Help 3-3 "public void Help()" qualified "Svc.Help" in C#:u16be.cs:class:Svc
+symbol Java:u16le.java:class:Jv 1-4 "public class Jv"
+symbol Java:u16le.java:method:Jv.run 2-2 "void run()" qualified "Jv.run" in Java:u16le.java:class:Jv
+symbol Java:u16le.java:method:Jv.help 3-3 "void help()" qualified "Jv.help" in Java:u16le.java:class:Jv
+symbol Python:u16le.py:class:Order 1-3 "class Order"
+symbol Python:u16le.py:method:Order.total 2-3 "def total(self)" qualified "Order.total" in Python:u16le.py:class:Order
+symbol Python:u16le.py:function:helper 5-6 "def helper()"
+CALLS C#:u16be.cs:method:Svc.Run -> C#:u16be.cs:method:Svc.Help exact 0.92 file/symbol
+CALLS Java:u16le.java:method:Jv.run -> Java:u16le.java:method:Jv.help exact 0.92 file/symbol
+CALLS Python:cp.py:function:use -> Python:cp.py:function:café_order exact 0.92 file/symbol
+CALLS Python:u16le.py:method:Order.total -> Python:u16le.py:function:helper exact 0.92 file/symbol
+CONTAINS C#:cp.cs:class:After -> C#:cp.cs:method:After.X exact 1 file/symbol
+CONTAINS C#:cp.cs:class:CaféOrder -> C#:cp.cs:method:CaféOrder.Go exact 1 file/symbol
+CONTAINS C#:u16be.cs:class:Svc -> C#:u16be.cs:method:Svc.Help exact 1 file/symbol
+CONTAINS C#:u16be.cs:class:Svc -> C#:u16be.cs:method:Svc.Run exact 1 file/symbol
+CONTAINS Java:u16le.java:class:Jv -> Java:u16le.java:method:Jv.help exact 1 file/symbol
+CONTAINS Java:u16le.java:class:Jv -> Java:u16le.java:method:Jv.run exact 1 file/symbol
+CONTAINS Python:u16le.py:class:Order -> Python:u16le.py:method:Order.total exact 1 file/symbol
+DATA_FLOWS Python:cp.py:function:café_order -> Python:cp.py:function:use exact 0.75 file/symbol
+DATA_FLOWS Python:u16le.py:function:helper -> Python:u16le.py:method:Order.total exact 0.75 file/symbol
+DEFINES file:cp.cs -> C#:cp.cs:class:After exact 1 file/symbol
+DEFINES file:cp.cs -> C#:cp.cs:class:CaféOrder exact 1 file/symbol
+DEFINES file:cp.cs -> C#:cp.cs:method:After.X exact 1 file/symbol
+DEFINES file:cp.cs -> C#:cp.cs:method:CaféOrder.Go exact 1 file/symbol
+DEFINES file:cp.py -> Python:cp.py:function:café_order exact 1 file/symbol
+DEFINES file:cp.py -> Python:cp.py:function:use exact 1 file/symbol
+DEFINES file:u16be.cs -> C#:u16be.cs:class:Svc exact 1 file/symbol
+DEFINES file:u16be.cs -> C#:u16be.cs:method:Svc.Help exact 1 file/symbol
+DEFINES file:u16be.cs -> C#:u16be.cs:method:Svc.Run exact 1 file/symbol
+DEFINES file:u16le.java -> Java:u16le.java:class:Jv exact 1 file/symbol
+DEFINES file:u16le.java -> Java:u16le.java:method:Jv.help exact 1 file/symbol
+DEFINES file:u16le.java -> Java:u16le.java:method:Jv.run exact 1 file/symbol
+DEFINES file:u16le.py -> Python:u16le.py:class:Order exact 1 file/symbol
+DEFINES file:u16le.py -> Python:u16le.py:function:helper exact 1 file/symbol
+DEFINES file:u16le.py -> Python:u16le.py:method:Order.total exact 1 file/symbol
+SIMILAR_TO C#:u16be.cs:method:Svc.Run -> Java:u16le.java:method:Jv.run pattern 0.91 workspace/symbol
+records sha256 b092ec69734acdc5b816144d6c86b6ee916699a5fe3946ac9cb3ccba47f82573

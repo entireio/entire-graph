@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "base.rb" Ruby
+symbol Ruby:base.rb:module:Helpers 1-8 "module Helpers"
+symbol Ruby:base.rb:method:Helpers.not_found 2-4 "def not_found" qualified "Helpers.not_found" in Ruby:base.rb:module:Helpers
+symbol Ruby:base.rb:method:Helpers.error 5-7 "def error" qualified "Helpers.error" in Ruby:base.rb:module:Helpers
+symbol Ruby:base.rb:class:Base 9-16 "class Base"
+symbol Ruby:base.rb:method:Base.go 10-12 "def go" qualified "Base.go" in Ruby:base.rb:class:Base
+symbol Ruby:base.rb:method:Base.error 13-15 "def error" qualified "Base.error" in Ruby:base.rb:class:Base
+symbol Ruby:base.rb:class:Third 17-24 "class Third"
+symbol Ruby:base.rb:method:Third.go 18-20 "def go" qualified "Third.go" in Ruby:base.rb:class:Third
+symbol Ruby:base.rb:method:Third.error 21-23 "def error" qualified "Third.error" in Ruby:base.rb:class:Third
+CALLS Ruby:base.rb:method:Base.go -> Ruby:base.rb:method:Base.error type_inferred 0.85 file/symbol
+CALLS Ruby:base.rb:method:Helpers.not_found -> Ruby:base.rb:method:Helpers.error type_inferred 0.85 file/symbol
+CALLS Ruby:base.rb:method:Third.go -> Ruby:base.rb:method:Third.error type_inferred 0.9 file/symbol
+CONTAINS Ruby:base.rb:class:Base -> Ruby:base.rb:method:Base.error exact 1 file/symbol
+CONTAINS Ruby:base.rb:class:Base -> Ruby:base.rb:method:Base.go exact 1 file/symbol
+CONTAINS Ruby:base.rb:class:Third -> Ruby:base.rb:method:Third.error exact 1 file/symbol
+CONTAINS Ruby:base.rb:class:Third -> Ruby:base.rb:method:Third.go exact 1 file/symbol
+CONTAINS Ruby:base.rb:module:Helpers -> Ruby:base.rb:method:Helpers.error exact 1 file/symbol
+CONTAINS Ruby:base.rb:module:Helpers -> Ruby:base.rb:method:Helpers.not_found exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:class:Base exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:class:Third exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:method:Base.error exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:method:Base.go exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:method:Helpers.error exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:method:Helpers.not_found exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:method:Third.error exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:method:Third.go exact 1 file/symbol
+DEFINES file:base.rb -> Ruby:base.rb:module:Helpers exact 1 file/symbol
+records sha256 98254597387f5e9e0f463166722770394e734ead335f3ab0ff9cc69ca47f3771

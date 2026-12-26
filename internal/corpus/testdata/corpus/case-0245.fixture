@@ -1,0 +1,6 @@
+fixture-archive v1
+file "t.py" 103
+def tokenize(text):
+    """日本語のクエリを分かち書きする。"""
+    return text.split()
+

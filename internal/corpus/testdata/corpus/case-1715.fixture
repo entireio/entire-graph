@@ -1,0 +1,8 @@
+fixture-archive v1
+file "e.mq5" 45
+#include "h.mqh"
+void OnTick() { Helper(); }
+
+file "h.mqh" 17
+void Helper() {}
+

@@ -1,0 +1,47 @@
+fixture-archive v1
+file "src/Comp.vue" 258
+<template>
+  <div @click="load">{{ name }}</div>
+</template>
+
+<script setup lang="ts">
+import { fetchUser } from "./api";
+
+function load(): string {
+  return fetchUser(1);
+}
+
+const arrow = () => load();
+</script>
+
+<style scoped>
+div { color: red; }
+</style>
+
+file "src/Opt.vue" 184
+<template><p/></template>
+<script lang="ts" data-x="1">
+import { fetchUser } from "./api";
+export default {
+  methods: {
+    go() {
+      return fetchUser(2);
+    },
+  },
+};
+</script>
+
+file "src/Wid.svelte" 135
+<script lang="ts">
+  import { fetchUser } from "./api";
+  function sv(): string {
+    return fetchUser(3);
+  }
+</script>
+<p>{sv()}</p>
+
+file "src/api.ts" 69
+export function fetchUser(id: number): string {
+  return "u" + id;
+}
+

@@ -1,0 +1,31 @@
+stats files=2 parsed=2 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "store.ts" TypeScript
+file "two.ts" TypeScript
+symbol TypeScript:store.ts:interface:Store 1-3 "interface Store"
+symbol TypeScript:store.ts:function:persist 4-6 "function persist(store: Store)"
+symbol TypeScript:two.ts:interface:Sink 1-1 "interface Sink"
+symbol TypeScript:two.ts:class:A 2-2 "class A implements Sink"
+symbol TypeScript:two.ts:method:A.put 2-2 "put(k: string)" qualified "A.put" in TypeScript:two.ts:class:A
+symbol TypeScript:two.ts:class:B 3-3 "class B implements Sink"
+symbol TypeScript:two.ts:method:B.put 3-3 "put(k: string)" qualified "B.put" in TypeScript:two.ts:class:B
+symbol TypeScript:two.ts:function:use 4-4 "function use(s: Sink)"
+CALLS TypeScript:two.ts:function:use -> TypeScript:two.ts:method:A.put type_inferred 0.7 file/symbol
+CALLS TypeScript:two.ts:function:use -> TypeScript:two.ts:method:B.put type_inferred 0.7 file/symbol
+CONTAINS TypeScript:two.ts:class:A -> TypeScript:two.ts:method:A.put exact 1 file/symbol
+CONTAINS TypeScript:two.ts:class:B -> TypeScript:two.ts:method:B.put exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:function:persist exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:interface:Store exact 1 file/symbol
+DEFINES file:two.ts -> TypeScript:two.ts:class:A exact 1 file/symbol
+DEFINES file:two.ts -> TypeScript:two.ts:class:B exact 1 file/symbol
+DEFINES file:two.ts -> TypeScript:two.ts:function:use exact 1 file/symbol
+DEFINES file:two.ts -> TypeScript:two.ts:interface:Sink exact 1 file/symbol
+DEFINES file:two.ts -> TypeScript:two.ts:method:A.put exact 1 file/symbol
+DEFINES file:two.ts -> TypeScript:two.ts:method:B.put exact 1 file/symbol
+IMPLEMENTS TypeScript:two.ts:class:A -> TypeScript:two.ts:interface:Sink exact 0.9 file/symbol
+IMPLEMENTS TypeScript:two.ts:class:B -> TypeScript:two.ts:interface:Sink exact 0.9 file/symbol
+PARAM_TYPE TypeScript:store.ts:function:persist -> TypeScript:store.ts:interface:Store exact 0.85 file/symbol
+PARAM_TYPE TypeScript:two.ts:function:use -> TypeScript:two.ts:interface:Sink exact 0.85 file/symbol
+USES_TYPE TypeScript:store.ts:function:persist -> TypeScript:store.ts:interface:Store exact 0.85 file/symbol
+USES_TYPE TypeScript:two.ts:function:use -> TypeScript:two.ts:interface:Sink exact 0.85 file/symbol
+records sha256 561f5499b20f067d038d896bd4cd6a19a7a0bf530fabf9c599af0daae3b5a985

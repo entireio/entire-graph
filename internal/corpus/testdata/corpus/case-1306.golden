@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "queries.ts" TypeScript
+symbol TypeScript:queries.ts:function:sql 1-1 "function sql<T>(strings: TemplateStringsArray): T"
+symbol TypeScript:queries.ts:function:loadRows 2-4 "function loadRows()"
+symbol TypeScript:queries.ts:function:afterRows 5-5 "function afterRows()"
+CALLS TypeScript:queries.ts:function:afterRows -> TypeScript:queries.ts:function:loadRows exact 0.92 file/symbol
+DATA_FLOWS TypeScript:queries.ts:function:loadRows -> TypeScript:queries.ts:function:afterRows exact 0.75 file/symbol
+DEFINES file:queries.ts -> TypeScript:queries.ts:function:afterRows exact 1 file/symbol
+DEFINES file:queries.ts -> TypeScript:queries.ts:function:loadRows exact 1 file/symbol
+DEFINES file:queries.ts -> TypeScript:queries.ts:function:sql exact 1 file/symbol
+records sha256 91d62d477bc8a56910e920e5d3c65fe2e0e81dd6730a57d9cff8b76c26c8e4bf

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "m.sql" 443
+CREATE TABLE "users" (
+    "id" serial PRIMARY KEY NOT NULL
+);
+CREATE TABLE "public"."companies" (
+    "id" serial PRIMARY KEY NOT NULL
+);
+CREATE TABLE archive.users (
+    id integer PRIMARY KEY
+);
+CREATE TABLE "posts" (
+    "id" serial PRIMARY KEY NOT NULL,
+    "user_id" integer NOT NULL
+);
+ALTER TABLE "posts" ADD CONSTRAINT "posts_user_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;
+

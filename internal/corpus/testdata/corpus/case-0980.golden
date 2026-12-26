@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:B 2-6 "class B"
+symbol PHP:a.php:method:B._x 3-3 "private function _x()" qualified "B._x" in PHP:a.php:class:B
+symbol PHP:a.php:method:B.x 4-4 "public function x()" qualified "B.x" in PHP:a.php:class:B
+symbol PHP:a.php:method:B.y 5-5 "public function y()" qualified "B.y" in PHP:a.php:class:B
+symbol PHP:a.php:function:outside 7-7 "function outside()"
+CALLS PHP:a.php:function:outside -> PHP:a.php:method:B.x type_inferred 0.85 file/symbol
+CALLS PHP:a.php:method:B.x -> PHP:a.php:method:B._x type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:B.y -> PHP:a.php:method:B.x type_inferred 0.9 file/symbol
+CONSTRUCTS PHP:a.php:function:outside -> PHP:a.php:class:B exact 0.92 file/symbol
+CONTAINS PHP:a.php:class:B -> PHP:a.php:method:B._x exact 1 file/symbol
+CONTAINS PHP:a.php:class:B -> PHP:a.php:method:B.x exact 1 file/symbol
+CONTAINS PHP:a.php:class:B -> PHP:a.php:method:B.y exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:B exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:outside exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:B._x exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:B.x exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:B.y exact 1 file/symbol
+records sha256 badd649bfe93cbdbccaac03dcbe3d867b4a5551fafbc6eb09d9e678646aeb233

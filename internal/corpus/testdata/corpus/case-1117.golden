@@ -1,0 +1,44 @@
+stats files=1 parsed=1 symbols=11 relations=29 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Store.swift" Swift
+symbol Swift:Store.swift:struct:Item 1-1 "struct Item"
+symbol Swift:Store.swift:protocol:Store 2-2 "protocol Store"
+symbol Swift:Store.swift:method:Store.fetch 2-2 "func fetch() -> [Item]" qualified "Store.fetch" in Swift:Store.swift:protocol:Store
+symbol Swift:Store.swift:struct:RemoteStore 3-5 "struct RemoteStore: Store"
+symbol Swift:Store.swift:method:RemoteStore.fetch 4-4 "func fetch() -> [Item]" qualified "RemoteStore.fetch" in Swift:Store.swift:struct:RemoteStore
+symbol Swift:Store.swift:class:Unrelated 6-8 "class Unrelated"
+symbol Swift:Store.swift:method:Unrelated.fetch 7-7 "func fetch() -> [Item]" qualified "Unrelated.fetch" in Swift:Store.swift:class:Unrelated
+symbol Swift:Store.swift:class:ItemModel 9-13 "final class ItemModel"
+symbol Swift:Store.swift:field:ItemModel.store 10-10 "store Store" qualified "ItemModel.store" in Swift:Store.swift:class:ItemModel
+symbol Swift:Store.swift:method:ItemModel.init 11-11 "init(store: Store)" qualified "ItemModel.init" in Swift:Store.swift:class:ItemModel
+symbol Swift:Store.swift:method:ItemModel.load 12-12 "func load() -> [Item]" qualified "ItemModel.load" in Swift:Store.swift:class:ItemModel
+CALLS Swift:Store.swift:method:ItemModel.load -> Swift:Store.swift:method:Store.fetch type_inferred 0.8 file/symbol
+CONTAINS Swift:Store.swift:class:ItemModel -> Swift:Store.swift:field:ItemModel.store exact 1 file/symbol
+CONTAINS Swift:Store.swift:class:ItemModel -> Swift:Store.swift:method:ItemModel.init exact 1 file/symbol
+CONTAINS Swift:Store.swift:class:ItemModel -> Swift:Store.swift:method:ItemModel.load exact 1 file/symbol
+CONTAINS Swift:Store.swift:class:Unrelated -> Swift:Store.swift:method:Unrelated.fetch exact 1 file/symbol
+CONTAINS Swift:Store.swift:protocol:Store -> Swift:Store.swift:method:Store.fetch exact 1 file/symbol
+CONTAINS Swift:Store.swift:struct:RemoteStore -> Swift:Store.swift:method:RemoteStore.fetch exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:class:ItemModel exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:class:Unrelated exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:field:ItemModel.store exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:method:ItemModel.init exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:method:ItemModel.load exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:method:RemoteStore.fetch exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:method:Store.fetch exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:method:Unrelated.fetch exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:protocol:Store exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:struct:Item exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:struct:RemoteStore exact 1 file/symbol
+IMPLEMENTS Swift:Store.swift:struct:RemoteStore -> Swift:Store.swift:protocol:Store exact 0.9 file/symbol
+OVERRIDES Swift:Store.swift:method:RemoteStore.fetch -> Swift:Store.swift:method:Store.fetch exact 0.85 module/symbol
+PARAM_TYPE Swift:Store.swift:method:ItemModel.init -> Swift:Store.swift:protocol:Store exact 0.85 file/symbol
+SIMILAR_TO Swift:Store.swift:method:RemoteStore.fetch -> Swift:Store.swift:method:Unrelated.fetch pattern 1 workspace/symbol
+USES_TYPE Swift:Store.swift:class:ItemModel -> Swift:Store.swift:protocol:Store exact 0.85 file/symbol
+USES_TYPE Swift:Store.swift:method:ItemModel.init -> Swift:Store.swift:protocol:Store exact 0.85 file/symbol
+USES_TYPE Swift:Store.swift:method:ItemModel.load -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
+USES_TYPE Swift:Store.swift:method:RemoteStore.fetch -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
+USES_TYPE Swift:Store.swift:method:Store.fetch -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
+USES_TYPE Swift:Store.swift:method:Unrelated.fetch -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
+WRITES_FIELD Swift:Store.swift:method:ItemModel.init -> Swift:Store.swift:field:ItemModel.store type_inferred 0.9 file/symbol
+records sha256 faa3569c7f3158da4b88909fc899997de32cd188d37dfb3b7da16ce17dcc9339

@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "comp.tsx" TypeScript
+file "main.ts" TypeScript
+file "util.ts" TypeScript
+symbol TypeScript:comp.tsx:function:Comp 1-1 "function Comp()"
+symbol TypeScript:main.ts:function:main 3-3 "function main()"
+symbol TypeScript:util.ts:function:util 1-1 "function util()"
+CALLS TypeScript:main.ts:function:main -> TypeScript:comp.tsx:function:Comp import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:function:main -> TypeScript:util.ts:function:util import_resolved 0.86 module/symbol
+DEFINES file:comp.tsx -> TypeScript:comp.tsx:function:Comp exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:main exact 1 file/symbol
+DEFINES file:util.ts -> TypeScript:util.ts:function:util exact 1 file/symbol
+IMPORTS file:main.ts -> file:comp.tsx import_resolved 0.95 module/file
+IMPORTS file:main.ts -> file:util.ts import_resolved 0.95 module/file
+records sha256 4c62d22033d74e0c826efde75671636a1199dd3341880e1419b5745e0739bdf5

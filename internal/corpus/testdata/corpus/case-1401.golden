@@ -1,0 +1,30 @@
+stats files=3 parsed=3 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages TypeScript=semantic Vue=semantic
+file "src/Cart.vue" Vue
+file "src/Legacy.vue" Vue
+file "src/util.ts" TypeScript
+symbol Vue:src/Cart.vue:document:Cart 1-17 "html document Cart"
+symbol Vue:src/Cart.vue:component:Cart 1-17 "Vue component Cart"
+symbol Vue:src/Cart.vue:function:computeTotal 8-10 "function computeTotal(n: number): string" in Vue:src/Cart.vue:component:Cart
+symbol Vue:src/Legacy.vue:document:Legacy 1-10 "html document Legacy"
+symbol Vue:src/Legacy.vue:component:Legacy 1-10 "Vue component Legacy"
+symbol Vue:src/Legacy.vue:method:show 6-6 "show()" in Vue:src/Legacy.vue:component:Legacy
+symbol TypeScript:src/util.ts:function:formatPrice 1-1 "function formatPrice(n: number): string"
+CALLS Vue:src/Cart.vue:component:Cart -> Vue:src/Cart.vue:function:computeTotal exact 0.8 file/symbol
+CALLS Vue:src/Cart.vue:function:computeTotal -> TypeScript:src/util.ts:function:formatPrice import_resolved 0.86 module/symbol
+CALLS Vue:src/Legacy.vue:method:show -> TypeScript:src/util.ts:function:formatPrice import_resolved 0.86 module/symbol
+CONTAINS Vue:src/Cart.vue:component:Cart -> Vue:src/Cart.vue:function:computeTotal exact 1 file/symbol
+CONTAINS Vue:src/Legacy.vue:component:Legacy -> Vue:src/Legacy.vue:method:show exact 1 file/symbol
+DATA_FLOWS TypeScript:src/util.ts:function:formatPrice -> Vue:src/Cart.vue:function:computeTotal import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/util.ts:function:formatPrice -> Vue:src/Legacy.vue:method:show import_resolved 0.75 module/symbol
+DATA_FLOWS Vue:src/Cart.vue:function:computeTotal -> TypeScript:src/util.ts:function:formatPrice import_resolved 0.7 module/symbol
+DEFINES file:src/Cart.vue -> Vue:src/Cart.vue:component:Cart exact 1 file/symbol
+DEFINES file:src/Cart.vue -> Vue:src/Cart.vue:document:Cart exact 1 file/symbol
+DEFINES file:src/Cart.vue -> Vue:src/Cart.vue:function:computeTotal exact 1 file/symbol
+DEFINES file:src/Legacy.vue -> Vue:src/Legacy.vue:component:Legacy exact 1 file/symbol
+DEFINES file:src/Legacy.vue -> Vue:src/Legacy.vue:document:Legacy exact 1 file/symbol
+DEFINES file:src/Legacy.vue -> Vue:src/Legacy.vue:method:show exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:formatPrice exact 1 file/symbol
+IMPORTS file:src/Cart.vue -> file:src/util.ts import_resolved 0.95 module/file
+IMPORTS file:src/Legacy.vue -> file:src/util.ts import_resolved 0.95 module/file
+records sha256 c56df3156d40a05bb9cff6f7f4cf94179a9fd2414e226ab63b053418f259edad

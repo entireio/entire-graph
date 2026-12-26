@@ -1,0 +1,33 @@
+fixture-archive v1
+file ".gitignore" 14
+gen/
+*.log.py
+
+file "a.py" 28
+def tracked():
+    return 1
+
+file "gen/g.py" 32
+def gen_ignored():
+    return 1
+
+file "new.py" 34
+def untracked_new():
+    return 1
+
+file "sub/.gitignore" 12
+tmp/
+!keep/
+
+file "sub/keep/k.py" 29
+def sub_kept():
+    return 1
+
+file "sub/tmp/t.py" 32
+def sub_ignored():
+    return 1
+
+file "x.log.py" 40
+def tracked_but_ignored():
+    return 1
+

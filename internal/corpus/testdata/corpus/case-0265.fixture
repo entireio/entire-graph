@@ -1,0 +1,15 @@
+fixture-archive v1
+file "Logger.scala" 185
+trait Logger {
+  def prefix(): String = "x"
+  def log(msg: String): Unit = {
+    println(prefix() + msg)
+  }
+}
+
+class Service extends Logger {
+  def run(): Unit = {
+    log("hi")
+  }
+}
+

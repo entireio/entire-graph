@@ -1,0 +1,76 @@
+fixture-archive v1
+file "Z/util.js" 82
+function helperJs() { return 1; }
+function controlCaller() { return helperJs(); }
+
+file "_x/m.py" 481
+def run_with_guard(fn):
+    return fn()
+
+def read_then_mutate():
+    return "module"
+
+def test_alpha_scope():
+    def read_then_mutate():
+        return "alpha"
+    return run_with_guard(read_then_mutate)
+
+def test_beta_scope():
+    def read_then_mutate():
+        return "beta"
+    return run_with_guard(read_then_mutate)
+
+def test_gamma_direct():
+    def inner():
+        return 1
+    return inner()
+
+def test_delta_direct():
+    def inner():
+        return 2
+    return inner()
+
+file "a/a.dart" 91
+String sep() { return r'\'; }
+int helper() { return 1; }
+int caller() { return helper(); }
+
+file "a/barrel.ts" 117
+export type * from './types';
+export type * as T from './types';
+export function afterBarrel(): number { return 1; }
+
+file "a/control.dart" 94
+String sep2() { return 'x'; }
+int helper2() { return 1; }
+int caller2() { return helper2(); }
+
+file "a/control.ts" 78
+export * from './types';
+export function afterControl(): number { return 1; }
+
+file "a/types.ts" 92
+export interface User { id: number }
+export function makeUser(): User { return { id: 1 }; }
+
+file "a/use.ts" 145
+import type { User } from './barrel';
+import { afterBarrel } from './barrel';
+export function consume(u: User): number { return afterBarrel(); }
+
+file "b/__init__.py" 0
+
+file "b/a.py" 106
+from .exc import BadData, helper
+def run():
+    helper()
+    raise BadData()
+class Sub(BadData):
+    pass
+
+file "b/exc.py" 62
+class BadData(Exception):
+    pass
+def helper():
+    return 1
+

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "A.scala" 122
+package p
+class BaseClient
+class Other
+class HttpClient {
+  var fallback: BaseClient = null
+  val primary: Other = null
+}
+

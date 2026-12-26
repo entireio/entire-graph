@@ -1,0 +1,40 @@
+fixture-archive v1
+file "A.java" 37
+public class A {
+    public A() {}
+}
+
+file "B.java" 88
+public class B extends A {
+    public static A make() {
+        return new A();
+    }
+}
+
+file "shape.cpp" 157
+class Shape {
+ public:
+  virtual double area() const = 0;
+};
+
+class Square : public Shape {
+ public:
+  double area() const override {
+    return 1.0;
+  }
+};
+
+file "w.dart" 139
+class Widget {
+  String build() {
+    return '';
+  }
+}
+
+class Button extends Widget {
+  @override
+  String build() {
+    return 'b';
+  }
+}
+

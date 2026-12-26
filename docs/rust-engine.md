@@ -11,11 +11,15 @@ not search PATH or the repository for a worker. The CLI supplies source
 through private local pipes. No runtime downloads are needed.
 
 The Entire index installer extracts only the CLI from the archive.
-Release builds and `scripts/install-local.sh` embed the matching companion
-and its build digest. The status line and cache lookups use that digest
+Release builds and `scripts/install-local.sh` embed a Zstandard-compressed copy
+of the companion and the SHA-256 digest of the uncompressed executable.
+The status line and cache lookups use that digest
 without extracting the worker. Before execution, the CLI verifies the
 worker against it. If a sibling is absent or stale, the CLI writes a
 private `standalone-graph-<digest>` executable beside the installed CLI.
+It decompresses only on installation or repair, limits the decoder window
+and output length, and verifies the byte count and digest before publication.
+Each subsequent launch verifies the installed executable without unpacking it.
 It repairs corrupt private copies and leaves unrelated siblings intact.
 First installation of the private copy requires a writable directory with
 hard link support. For a read-only installation, unpack the full archive.
@@ -91,6 +95,11 @@ uses vendored grammars and the Tree-sitter module pinned in `go.mod`.
 Cargo also compiles the PowerShell parser and scanner from
 `tree-sitter-powershell` 0.25.9 (ABI 14). The release includes its
 [upstream license](../rust/graph-core/licenses/tree-sitter-powershell-0.25.9.LICENSE).
+It also compiles the ArkTS and Luau grammars from `tree-sitter-arkts` 0.3.0
+and `tree-sitter-luau` 1.2.0 (ABI 14), which only locate dialect syntax
+before it is rewritten for the TypeScript and Lua grammars. The release
+includes the Luau grammar's
+[upstream license](../rust/graph-core/licenses/tree-sitter-luau-1.2.0.LICENSE).
 `TestPowerShellEngineProfiles` checks PowerShell extraction in Rust and
 the Go fallback's exclusion of these files.
 
@@ -99,6 +108,43 @@ mise run build
 ./entire-graph symbols --repo . --worktree
 mise run check
 ```
+
+`mise run check` is the local gate. It runs the Go tests CI runs: the plain
+suite, the race-detector equivalence guard
+(`TestLookupsAnswerIdenticallyFromSidecarAndFullLoad`, as
+`mise run test:race:guard`) and the cache-encoder tests built with
+`GOEXPERIMENT=nojsonv2`. It does not run the whole suite under the race
+detector, which outlasts the 30-minute package limit on an 8-core machine.
+After changing Go code that shares state across goroutines, also run
+`mise run test:race`.
+
+For a local edit, run a named regression, for example
+`mise run test:focus -- ./internal/sem TestCacheEngineTracksCompanionContents`.
+Go is the host for both engines. Many Go tests run the default Rust
+companion through real searches or corpus fixtures. Tests that exercise the
+frozen parser directly include `TestGoDeclarationsLostAgreesWithCleanParses`
+and the subprocess crash check `TestRAssignmentChainIsBoundedNotFatal`.
+Both stay in the full suite.
+
+On macOS and Linux the full mise Go tasks give the CLI and semantic test
+binaries a private, read-only copy of the companion. Each binary hashes its
+copy once during setup and removes it on exit. Explicit replacement paths
+still use content hashing. The setting `ENTIRE_GRAPH_TEST_PIN` is consumed
+only by test setup. On macOS the Git-heavy test packages also shorten the
+default system temporary path to reduce repeated filesystem checks. A custom
+`TMPDIR` is preserved.
+
+Engine code must not gain new `unwrap` or `expect` calls outside tests.
+`scripts/unwrap-allowlist.py check` compares the calls in
+`rust/graph-core/src` with `rust/graph-core/unwrap-allowlist.txt`, a count
+per file, and fails when a file has more calls than its entry or fewer.
+Handle the missing case in new code. After removing calls, run
+`python3 scripts/unwrap-allowlist.py update` so the list only shrinks.
+`mise run lint:rust` (part of `check`) and the security workflow run the
+check. The security workflow also runs `cargo deny` against
+`rust/graph-core/deny.toml` for advisories, licences and sources, and
+`scripts/cargo-deny-canary.py` proves the policy fails on a seeded
+advisory and a seeded licence.
 
 Without mise, build the companion and CLI in the repository root. Test
 binaries live in temporary directories, so pass an absolute path to the
@@ -114,23 +160,79 @@ ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test -timeout 30m ./...
 
 The provider fixtures in `internal/sem/testdata/fixtures` and the change
 parser fixture in `internal/sem/testdata/rust-change-parser.golden` record
-Rust output. The provider, mixed-language and Vue helpdesk examples keep
-their full-profile streams in `testdata/rust-*.ndjson.golden` for review.
-Other worker-order cases pin the record count and SHA-256 of the normalized
-Rust stream in `rust-streams.golden`.
-These checks include diagnostics and relation evidence. For a readable
-fixture, a mismatch reports the first differing line and a short excerpt
-from both streams. Digest mismatches print the actual stream. Review the
-output before accepting a change. To update a single
-stream fixture on Unix, run its test with `-update`, as in the second
-command below.
+Rust output. Every worker-order case records its stream in its own file,
+`internal/sem/testdata/streams/<test name>/<profile>.ndjson`, where the test
+name is the full subtest path: the header, then every record sorted, one per
+line. The provider, mixed-language and Vue helpdesk examples keep their
+full-profile streams in record order in `testdata/rust-*.ndjson.golden`.
+Neither form keeps the header fields that describe the provider build or the
+temporary checkout rather than the fixture: the identity revision, schema
+and provider versions, capabilities, schema features, grammar pins, the
+relation set, and the repository root and key. The commit and tree stay, with
+a non-empty value replaced by `<git-id>`, so a committed-tree stream still
+differs from a working-tree stream. A revision bump therefore changes no
+expectation, and a change to one language's output changes only the files of
+fixtures with that language.
+
+These checks include diagnostics and relation evidence. A mismatch names the
+fixture and its file, prints the command that records it, and lists the
+records only the expectation has (`-`) and only the stream has (`+`).
+After a passing run, every stream expectation of a top-level test that ran
+with all its subtests must be a file that test read or wrote: a file left by
+a renamed or deleted subtest or profile fails the run and is named. This
+holds for the whole package and for a run narrowed to whole tests, such as
+`-run '^TestX$'`; a run that selects subtests or uses `-skip` does not check
+it. A test the platform does not build leaves its expectations to the
+platforms that build it. `TestStreamExpectationsHaveTests` fails on an
+expectation whose top-level test no test file declares, on any platform.
+Review the output before accepting a change. `-update-streams` rewrites the
+stream expectations of the tests that run, both the files under
+`testdata/streams` and the three representative streams, and no other golden
+file; it also deletes the leftovers of the tests that ran completely.
+`mise run update:streams` builds the companion and runs the whole package
+with it, so it records every fixture a change touches, rewrites the rest
+byte for byte and deletes the leftovers; arguments after `--` reach
+`go test`, so the printed `-run` pattern records one fixture. The
+first command below is the same without mise. `-update` also rewrites the
+stream expectations, together with the other golden files, as in the second
+command.
 
 ```sh
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem -update-streams
 ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
   -run '^(TestProviderGoldenSnapshots|TestRustChangeParserGolden)$' -update
-ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/sem \
-  -run '^TestRustMixedLanguageWorkerOrder$' -update
 git diff -- internal/sem/testdata
+```
+
+Goldens record what the engine does, not what is right. The ground-truth
+checks in `internal/cli/groundtruth_test.go` score the engine against answers
+that `internal/groundtruth` derives from its own generated fixtures: a seeded
+layered TypeScript and Python module graph in which every module reuses the
+same function names, and a fixed list of call shapes with the CALLS edges that
+must and must not exist. They compare import edges, call edges and
+`impact --depth all` dependents exactly. A known wrong answer is listed in
+`internal/groundtruth/gaps.txt`; when a change fixes it, the test fails until
+the entry is removed. Record a gap only for a wrong answer `main` already
+gives, never for a regression a change introduces.
+
+The fixture corpus in `internal/corpus/testdata` holds about 1,800 small
+fixtures, each exercising one behaviour, with a golden rendering of the
+committed-tree snapshot beside each and a `.gap` note where the recorded
+output is known to be wrong. `TestCorpus00` to `TestCorpus15` run it in
+`go test`, one top-level test per CI shard. A parser or resolver change that
+moves a fixture's output fails it until the golden is regenerated and
+reviewed; see that directory's README.
+
+A regenerated golden passes whatever it removed, so CI also replays the corpus
+through a build of each pull request's merge base and a build of its head, in
+all three profiles. The `merge-base compare` check fails when a symbol or
+relation recorded at the merge base is absent at the head and not listed, with
+a reason, as an intended removal. Run it locally with
+`mise run compare:merge-base`; see `tools/mergebasecompare/README.md`.
+
+```sh
+ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/corpus \
+  -run 'TestCorpus[0-9]+/corpus/case-0239$' -update
 ```
 
 ## Component support

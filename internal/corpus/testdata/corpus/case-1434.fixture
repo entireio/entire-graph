@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Expert.mq5" 160
+#property copyright "x"
+input int Period = 14;
+struct Risk { double lot; };
+double CalcLot(double bal) { return bal * 0.01; }
+void OnTick() { CalcLot(100.0); }
+
+file "Lib.mqh" 160
+#property copyright "x"
+input int Period = 14;
+struct Risk { double lot; };
+double CalcLot(double bal) { return bal * 0.01; }
+void OnTick() { CalcLot(100.0); }
+
+file "ctl.cpp" 87
+double CalcLot2(double bal) { return bal * 0.01; }
+void OnTick2() { CalcLot2(100.0); }
+
+file "m.f90" 101
+subroutine hello()
+  print *, "hi"
+end subroutine hello
+program main
+  call hello()
+end program main
+
+file "u16.py" 60 base64
+//5kAGUAZgAgAHUAdABmADEANgBfAGYAbgAoACkAOgAKACAAIAAgACAAcgBlAHQAdQByAG4AIAAx
+AAoA

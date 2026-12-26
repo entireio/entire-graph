@@ -1,0 +1,28 @@
+fixture-archive v1
+file "lib.js" 37
+export function boot() { return 1; }
+
+file "lib.py" 54
+def setup():
+    return 1
+
+def train(x):
+    return x
+
+file "main.js" 72
+import { boot } from './lib.js';
+boot();
+function control() { boot(); }
+
+file "script.py" 124
+from lib import setup, train
+
+cfg = setup()
+train(cfg)
+
+def control():
+    setup()
+
+if __name__ == "__main__":
+    train(1)
+

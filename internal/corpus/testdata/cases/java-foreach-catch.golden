@@ -1,0 +1,70 @@
+stats files=4 parsed=4 symbols=15 relations=45 partial_failures=0 completeness=ok
+languages Java=semantic
+file "p/Ann.java" Java
+file "p/Err.java" Java
+file "p/Foo.java" Java
+file "p/Use.java" Java
+external external:import:java.util.List import "java.util.List"
+external external:type:AutoCloseable type "AutoCloseable"
+external external:type:RuntimeException type "RuntimeException"
+symbol Java:p/Ann.java:annotation:Ann 2-2 "public @interface Ann"
+symbol Java:p/Err.java:class:Err 2-2 "public class Err extends RuntimeException"
+symbol Java:p/Err.java:method:Err.report 2-2 "public void report()" qualified "Err.report" in Java:p/Err.java:class:Err
+symbol Java:p/Foo.java:class:Foo 2-2 "public class Foo implements AutoCloseable"
+symbol Java:p/Foo.java:method:Foo.close 2-2 "public void close()" qualified "Foo.close" in Java:p/Foo.java:class:Foo
+symbol Java:p/Foo.java:method:Foo.go 2-2 "public void go()" qualified "Foo.go" in Java:p/Foo.java:class:Foo
+symbol Java:p/Use.java:class:Use 3-12 "public class Use"
+symbol Java:p/Use.java:method:Use.varLocal 4-4 "void varLocal()" qualified "Use.varLocal" in Java:p/Use.java:class:Use
+symbol Java:p/Use.java:method:Use.typed 5-5 "void typed()" qualified "Use.typed" in Java:p/Use.java:class:Use
+symbol Java:p/Use.java:method:Use.varargs 6-6 "void varargs(Foo... args)" qualified "Use.varargs" in Java:p/Use.java:class:Use
+symbol Java:p/Use.java:method:Use.twr 7-7 "void twr()" qualified "Use.twr" in Java:p/Use.java:class:Use
+symbol Java:p/Use.java:method:Use.twrVar 8-8 "void twrVar()" qualified "Use.twrVar" in Java:p/Use.java:class:Use
+symbol Java:p/Use.java:method:Use.each 9-9 "void each(List<Foo> xs)" qualified "Use.each" in Java:p/Use.java:class:Use
+symbol Java:p/Use.java:method:Use.caught 10-10 "void caught()" qualified "Use.caught" in Java:p/Use.java:class:Use
+symbol Java:p/Use.java:method:Use.arr 11-11 "void arr(Foo[] fs)" qualified "Use.arr" in Java:p/Use.java:class:Use
+CALLS Java:p/Use.java:method:Use.twrVar -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
+CALLS Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
+CALLS Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
+CALLS Java:p/Use.java:method:Use.varLocal -> Java:p/Foo.java:method:Foo.go type_inferred 0.85 module/symbol
+CONSTRUCTS Java:p/Use.java:method:Use.twrVar -> Java:p/Foo.java:class:Foo import_resolved 0.86 module/symbol
+CONSTRUCTS Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:class:Foo import_resolved 0.86 module/symbol
+CONSTRUCTS Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:class:Foo import_resolved 0.86 module/symbol
+CONSTRUCTS Java:p/Use.java:method:Use.varLocal -> Java:p/Foo.java:class:Foo import_resolved 0.86 module/symbol
+CONTAINS Java:p/Err.java:class:Err -> Java:p/Err.java:method:Err.report exact 1 file/symbol
+CONTAINS Java:p/Foo.java:class:Foo -> Java:p/Foo.java:method:Foo.close exact 1 file/symbol
+CONTAINS Java:p/Foo.java:class:Foo -> Java:p/Foo.java:method:Foo.go exact 1 file/symbol
+CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.arr exact 1 file/symbol
+CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.caught exact 1 file/symbol
+CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.each exact 1 file/symbol
+CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.twr exact 1 file/symbol
+CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.twrVar exact 1 file/symbol
+CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.typed exact 1 file/symbol
+CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.varLocal exact 1 file/symbol
+CONTAINS Java:p/Use.java:class:Use -> Java:p/Use.java:method:Use.varargs exact 1 file/symbol
+DEFINES file:p/Ann.java -> Java:p/Ann.java:annotation:Ann exact 1 file/symbol
+DEFINES file:p/Err.java -> Java:p/Err.java:class:Err exact 1 file/symbol
+DEFINES file:p/Err.java -> Java:p/Err.java:method:Err.report exact 1 file/symbol
+DEFINES file:p/Foo.java -> Java:p/Foo.java:class:Foo exact 1 file/symbol
+DEFINES file:p/Foo.java -> Java:p/Foo.java:method:Foo.close exact 1 file/symbol
+DEFINES file:p/Foo.java -> Java:p/Foo.java:method:Foo.go exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:class:Use exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:method:Use.arr exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:method:Use.caught exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:method:Use.each exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:method:Use.twr exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:method:Use.twrVar exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:method:Use.typed exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:method:Use.varLocal exact 1 file/symbol
+DEFINES file:p/Use.java -> Java:p/Use.java:method:Use.varargs exact 1 file/symbol
+EXTENDS Java:p/Err.java:class:Err -> external:type:RuntimeException name_only 0.8 external/external
+IMPLEMENTS Java:p/Foo.java:class:Foo -> external:type:AutoCloseable name_only 0.8 external/external
+IMPORTS file:p/Use.java -> external:import:java.util.List name_only 0.8 external/external
+INHERITS Java:p/Err.java:class:Err -> external:type:RuntimeException name_only 0.8 external/external
+PARAM_TYPE Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
+PARAM_TYPE Java:p/Use.java:method:Use.each -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
+PARAM_TYPE Java:p/Use.java:method:Use.varargs -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
+SIMILAR_TO Java:p/Foo.java:method:Foo.close -> Java:p/Foo.java:method:Foo.go pattern 1 workspace/symbol
+USES_TYPE Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE Java:p/Use.java:method:Use.each -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE Java:p/Use.java:method:Use.varargs -> Java:p/Foo.java:class:Foo import_resolved 0.85 module/symbol
+records sha256 d0f065edf50e846521e77d13ceb43e87cb17de6b9b110fef3361615a121fdaee

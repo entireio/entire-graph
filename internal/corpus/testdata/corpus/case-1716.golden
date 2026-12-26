@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages JavaScript=semantic Markdown=semantic TypeScript=semantic
+file "INDEX.md" Markdown
+file "index.ts" TypeScript
+file "src/service.js" JavaScript
+file "src/service.ts" TypeScript
+symbol Markdown:INDEX.md:section:Index 1-1 "markdown heading Index"
+symbol TypeScript:index.ts:function:idx 1-1 "function idx()"
+symbol JavaScript:src/service.js:function:fromJs 1-1 "function fromJs()"
+symbol TypeScript:src/service.ts:function:fromTs 1-1 "function fromTs()"
+DEFINES file:INDEX.md -> Markdown:INDEX.md:section:Index exact 1 file/symbol
+DEFINES file:index.ts -> TypeScript:index.ts:function:idx exact 1 file/symbol
+DEFINES file:src/service.js -> JavaScript:src/service.js:function:fromJs exact 1 file/symbol
+DEFINES file:src/service.ts -> TypeScript:src/service.ts:function:fromTs exact 1 file/symbol
+records sha256 5f0115a009f352d4a8f193fdb21e758b03258275ce47c7887db25aca629ed697

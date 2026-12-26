@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages YAML=semantic
+file "docker-compose.yml" YAML
+external external:config:compose/image/nginx config "compose/image/nginx"
+external external:config:compose/image/postgres config "compose/image/postgres"
+external external:config:compose/service/db config "compose/service/db"
+external external:config:compose/service/web config "compose/service/web"
+symbol YAML:docker-compose.yml:section:x-a 1-3 "section x-a"
+symbol YAML:docker-compose.yml:section:x-b 4-6 "section x-b"
+symbol YAML:docker-compose.yml:section:services 7-15 "section services"
+symbol YAML:docker-compose.yml:resource:compose.service.web 8-10 "docker compose service web" qualified "compose.service.web"
+symbol YAML:docker-compose.yml:resource:compose.service.db 11-15 "docker compose service db" qualified "compose.service.db"
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.db -> external:config:compose/image/postgres pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.db -> external:config:compose/service/db pattern 0.9 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.web -> external:config:compose/image/nginx pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.web -> external:config:compose/service/web pattern 0.9 external/config
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.db exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.web exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:services exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:x-a exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:x-b exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.db -> YAML:docker-compose.yml:resource:compose.service.web exact 0.9 file/symbol
+records sha256 df5cd4e3de1c1dfe4d45449969434959b469e1df16f3e46b955e441de2eea9d8

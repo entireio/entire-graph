@@ -1,0 +1,32 @@
+stats files=1 parsed=1 symbols=10 relations=18 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:function:isOk 2-2 "fun isOk(x: Int): Boolean"
+symbol Kotlin:a.kt:function:ctlFn 3-3 "fun ctlFn(x: Int): Boolean"
+symbol Kotlin:a.kt:class:D 4-4 "class D"
+symbol Kotlin:a.kt:method:D.m 4-4 "fun m(x: Int)" qualified "D.m" in Kotlin:a.kt:class:D
+symbol Kotlin:a.kt:class:C 5-11 "class C"
+symbol Kotlin:a.kt:method:C.own 6-6 "fun own(x: Int): Boolean" qualified "C.own" in Kotlin:a.kt:class:C
+symbol Kotlin:a.kt:method:C.run 7-7 "fun run(xs: List<Int>)" qualified "C.run" in Kotlin:a.kt:class:C
+symbol Kotlin:a.kt:method:C.run2 8-8 "fun run2(xs: List<Int>)" qualified "C.run2" in Kotlin:a.kt:class:C
+symbol Kotlin:a.kt:method:C.ctl 9-9 "fun ctl(xs: List<Int>)" qualified "C.ctl" in Kotlin:a.kt:class:C
+symbol Kotlin:a.kt:method:C.k 10-10 "fun k()" qualified "C.k" in Kotlin:a.kt:class:C
+CALLS Kotlin:a.kt:method:C.ctl -> Kotlin:a.kt:function:ctlFn exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.ctl exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.k exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.own exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.run exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.run2 exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:D -> Kotlin:a.kt:method:D.m exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:C exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:D exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:ctlFn exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:isOk exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.ctl exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.k exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.own exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.run exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.run2 exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:D.m exact 1 file/symbol
+USES_TYPE Kotlin:a.kt:method:C.k -> Kotlin:a.kt:class:D exact 0.85 file/symbol
+records sha256 85423e1da69abddc72c0c660055fbc918d7021d1b4e1b9ca0d150e864fcabb8c

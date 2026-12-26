@@ -1,0 +1,47 @@
+stats files=2 parsed=2 symbols=10 relations=32 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "s.go" Go
+symbol Go Module:go.mod:module:ex.com/h 1-1 "module ex.com/h"
+symbol Go:s.go:type:Handler 3-3 "Handler func()"
+symbol Go:s.go:type:Server 5-5 "Server struct{}"
+symbol Go:s.go:method:Server.Ready 7-7 "func (s *Server) Ready()" qualified "Server.Ready" in Go:s.go:type:Server
+symbol Go:s.go:method:Server.Live 8-8 "func (s *Server) Live()" qualified "Server.Live" in Go:s.go:type:Server
+symbol Go:s.go:function:register 10-10 "func register(h Handler)"
+symbol Go:s.go:method:Server.Slice 12-14 "func (s *Server) Slice() []Handler" qualified "Server.Slice" in Go:s.go:type:Server
+symbol Go:s.go:method:Server.Map 16-18 "func (s *Server) Map() map[string]Handler" qualified "Server.Map" in Go:s.go:type:Server
+symbol Go:s.go:method:Server.Arg 20-22 "func (s *Server) Arg()" qualified "Server.Arg" in Go:s.go:type:Server
+symbol Go:s.go:method:Server.Direct 24-26 "func (s *Server) Direct()" qualified "Server.Direct" in Go:s.go:type:Server
+CALLS Go:s.go:method:Server.Arg -> Go:s.go:function:register exact 0.92 file/symbol
+CALLS Go:s.go:method:Server.Direct -> Go:s.go:method:Server.Live type_inferred 0.85 file/symbol
+CONTAINS Go:s.go:type:Server -> Go:s.go:method:Server.Arg exact 1 file/symbol
+CONTAINS Go:s.go:type:Server -> Go:s.go:method:Server.Direct exact 1 file/symbol
+CONTAINS Go:s.go:type:Server -> Go:s.go:method:Server.Live exact 1 file/symbol
+CONTAINS Go:s.go:type:Server -> Go:s.go:method:Server.Map exact 1 file/symbol
+CONTAINS Go:s.go:type:Server -> Go:s.go:method:Server.Ready exact 1 file/symbol
+CONTAINS Go:s.go:type:Server -> Go:s.go:method:Server.Slice exact 1 file/symbol
+DATA_FLOWS Go:s.go:method:Server.Arg -> Go:s.go:function:register exact 0.7 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex.com/h exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:register exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Server.Arg exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Server.Direct exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Server.Live exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Server.Map exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Server.Ready exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Server.Slice exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Handler exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Server exact 1 file/symbol
+PARAM_TYPE Go:s.go:function:register -> Go:s.go:type:Handler exact 0.85 file/symbol
+RETURNS_TYPE Go:s.go:method:Server.Map -> Go:s.go:type:Handler exact 0.85 file/symbol
+RETURNS_TYPE Go:s.go:method:Server.Slice -> Go:s.go:type:Handler exact 0.85 file/symbol
+USES_TYPE Go:s.go:function:register -> Go:s.go:type:Handler exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Server.Arg -> Go:s.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Server.Direct -> Go:s.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Server.Live -> Go:s.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Server.Map -> Go:s.go:type:Handler exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Server.Map -> Go:s.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Server.Ready -> Go:s.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Server.Slice -> Go:s.go:type:Handler exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Server.Slice -> Go:s.go:type:Server exact 0.85 file/symbol
+X-ENTIRE:REFERENCES Go:s.go:method:Server.Arg -> Go:s.go:method:Server.Ready type_inferred 0.9 file/symbol
+records sha256 96facb4c6471ce958209d4035a48b0bb6d53cdb9e1d5156bef2deb73305c2161

@@ -1,0 +1,6 @@
+fixture-archive v1
+file "include/api.h" 87
+struct api_params { int n; };
+int api_init(struct api_params *p);
+void api_free(void);
+

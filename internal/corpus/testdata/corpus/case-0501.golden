@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=8 relations=12 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:type:Session 1-1 "using Session = int;"
+symbol C++:a.cpp:function:session 2-2 "void session()"
+symbol C++:a.cpp:struct:Holder 3-3 "struct Holder"
+symbol C++:a.cpp:field:Holder.s 3-3 "s Session" qualified "Holder.s" in C++:a.cpp:struct:Holder
+symbol C++:a.cpp:class:Token 4-4 "class Token"
+symbol C++:a.cpp:function:token 5-5 "void token()"
+symbol C++:a.cpp:struct:H2 6-6 "struct H2"
+symbol C++:a.cpp:field:H2.t 6-6 "t Token" qualified "H2.t" in C++:a.cpp:struct:H2
+CONTAINS C++:a.cpp:struct:H2 -> C++:a.cpp:field:H2.t exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Holder -> C++:a.cpp:field:Holder.s exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Token exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:H2.t exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Holder.s exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:session exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:token exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:H2 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:Holder exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:type:Session exact 1 file/symbol
+USES_TYPE C++:a.cpp:struct:H2 -> C++:a.cpp:class:Token exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:struct:Holder -> C++:a.cpp:type:Session exact 0.85 file/symbol
+records sha256 1c4410bfdbf30f491f8778bae38473af0efd291de56add8ce809d8f3150a9ffb

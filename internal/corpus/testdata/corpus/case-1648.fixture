@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Controller.php" 632
+<?php
+namespace App;
+class Controller {
+    private LeadService $leadService;
+    private $untyped;
+    public function __construct(LeadService $leadService, private LeadService $promoted) {
+        $this->leadService = $leadService;
+    }
+    public function viaTypedProp(): void { $this->leadService->unlockLead(1); }
+    public function viaPromoted(): void { $this->promoted->unlockLead(2); }
+    public function viaNullsafe(): void { $this->leadService?->lockLead(3); }
+    public function viaLocal(): void { $s = new LeadService(); $s->unlockLead(4); }
+    public function viaParam(LeadService $p): void { $p->lockLead(5); }
+}
+
+file "LeadService.php" 139
+<?php
+namespace App;
+class LeadService {
+    public function unlockLead(int $id): void {}
+    public function lockLead(int $id): void {}
+}
+

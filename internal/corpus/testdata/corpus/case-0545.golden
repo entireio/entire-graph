@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A1.cs" C#
+file "A2.cs" C#
+symbol C#:A1.cs:class:Engine 2-6 "public partial class Engine"
+symbol C#:A1.cs:method:Engine.Start 3-5 "public void Start()" qualified "Engine.Start" in C#:A1.cs:class:Engine
+symbol C#:A2.cs:class:Engine 2-5 "public partial class Engine"
+symbol C#:A2.cs:method:Engine.Helper 3-4 "public void Helper()" qualified "Engine.Helper" in C#:A2.cs:class:Engine
+CALLS C#:A1.cs:method:Engine.Start -> C#:A2.cs:method:Engine.Helper name_only 0.68 workspace/symbol
+CONTAINS C#:A1.cs:class:Engine -> C#:A1.cs:method:Engine.Start exact 1 file/symbol
+CONTAINS C#:A1.cs:class:Engine -> C#:A2.cs:method:Engine.Helper exact 1 module/symbol
+DEFINES file:A1.cs -> C#:A1.cs:class:Engine exact 1 file/symbol
+DEFINES file:A1.cs -> C#:A1.cs:method:Engine.Start exact 1 file/symbol
+DEFINES file:A2.cs -> C#:A2.cs:class:Engine exact 1 file/symbol
+DEFINES file:A2.cs -> C#:A2.cs:method:Engine.Helper exact 1 file/symbol
+records sha256 4c3054892312d2c5ab54fc411e3e54ad7d2d1ecd6461fdee57e19024fbde4b42

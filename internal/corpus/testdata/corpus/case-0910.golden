@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "P.h" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:P.h:interface:Base 2-4 "@protocol Base - (void)a; @end"
+symbol Objective-C:P.h:interface:Derived 5-7 "@protocol Derived <Base> - (void)b; @end"
+symbol Objective-C:P.h:class:Foo 8-9 "@interface Foo : NSObject <Derived> @end"
+symbol Objective-C:P.h:class:Bar 10-11 "@interface Bar : Foo @end"
+DEFINES file:P.h -> Objective-C:P.h:class:Bar exact 1 file/symbol
+DEFINES file:P.h -> Objective-C:P.h:class:Foo exact 1 file/symbol
+DEFINES file:P.h -> Objective-C:P.h:interface:Base exact 1 file/symbol
+DEFINES file:P.h -> Objective-C:P.h:interface:Derived exact 1 file/symbol
+EXTENDS Objective-C:P.h:class:Bar -> Objective-C:P.h:class:Foo exact 0.9 file/symbol
+EXTENDS Objective-C:P.h:class:Foo -> external:type:NSObject name_only 0.8 external/external
+EXTENDS Objective-C:P.h:interface:Derived -> Objective-C:P.h:interface:Base exact 0.9 file/symbol
+IMPLEMENTS Objective-C:P.h:class:Foo -> Objective-C:P.h:interface:Derived exact 0.9 file/symbol
+INHERITS Objective-C:P.h:class:Bar -> Objective-C:P.h:class:Foo exact 0.9 file/symbol
+INHERITS Objective-C:P.h:class:Foo -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:P.h:interface:Derived -> Objective-C:P.h:interface:Base exact 0.9 file/symbol
+records sha256 620998838fe8028bae5eaf7b3b78d67cf3c32cb6931a2da2f6bc4c15ada0c196

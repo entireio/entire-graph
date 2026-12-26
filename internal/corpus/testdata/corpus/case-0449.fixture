@@ -1,0 +1,24 @@
+fixture-archive v1
+file "a.py" 46
+class Foo:
+    pass
+
+def used():
+    return 1
+
+file "b.py" 75
+from a import Foo, used
+HANDLERS = [Foo]
+
+def call_it():
+    return used()
+
+file "c.ts" 65
+export class Widget {}
+export function mk(): number { return 1 }
+
+file "d.ts" 105
+import { Widget, mk } from './c';
+export const registry = [Widget];
+export function z() { return mk(); }
+

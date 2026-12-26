@@ -1,0 +1,45 @@
+stats files=4 parsed=4 symbols=10 relations=28 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Boss.java" Java
+file "Boss2.java" Java
+file "RealWorker.java" Java
+file "Worker.java" Java
+symbol Java:Boss.java:class:Boss 2-6 "public class Boss"
+symbol Java:Boss.java:field:Boss.worker 3-3 "worker Worker" qualified "Boss.worker" in Java:Boss.java:class:Boss
+symbol Java:Boss.java:method:Boss.go 4-4 "public void go()" qualified "Boss.go" in Java:Boss.java:class:Boss
+symbol Java:Boss.java:method:Boss.ctl 5-5 "public void ctl(RealWorker r)" qualified "Boss.ctl" in Java:Boss.java:class:Boss
+symbol Java:Boss2.java:class:Boss2 2-4 "public class Boss2"
+symbol Java:Boss2.java:method:Boss2.viaParam 3-3 "public void viaParam(Worker w)" qualified "Boss2.viaParam" in Java:Boss2.java:class:Boss2
+symbol Java:RealWorker.java:class:RealWorker 2-2 "public class RealWorker implements Worker"
+symbol Java:RealWorker.java:method:RealWorker.run 2-2 "public void run()" qualified "RealWorker.run" in Java:RealWorker.java:class:RealWorker
+symbol Java:Worker.java:interface:Worker 2-2 "public interface Worker"
+symbol Java:Worker.java:method:Worker.run 2-2 "void run()" qualified "Worker.run" in Java:Worker.java:interface:Worker
+CALLS Java:Boss.java:method:Boss.ctl -> Java:RealWorker.java:method:RealWorker.run type_inferred 0.83 module/symbol
+CALLS Java:Boss.java:method:Boss.go -> Java:Worker.java:method:Worker.run type_inferred 0.81 module/symbol
+CALLS Java:Boss2.java:method:Boss2.viaParam -> Java:RealWorker.java:method:RealWorker.run type_inferred 0.7 module/symbol
+CALLS Java:Boss2.java:method:Boss2.viaParam -> Java:Worker.java:method:Worker.run type_inferred 0.83 module/symbol
+CONTAINS Java:Boss.java:class:Boss -> Java:Boss.java:field:Boss.worker exact 1 file/symbol
+CONTAINS Java:Boss.java:class:Boss -> Java:Boss.java:method:Boss.ctl exact 1 file/symbol
+CONTAINS Java:Boss.java:class:Boss -> Java:Boss.java:method:Boss.go exact 1 file/symbol
+CONTAINS Java:Boss2.java:class:Boss2 -> Java:Boss2.java:method:Boss2.viaParam exact 1 file/symbol
+CONTAINS Java:RealWorker.java:class:RealWorker -> Java:RealWorker.java:method:RealWorker.run exact 1 file/symbol
+CONTAINS Java:Worker.java:interface:Worker -> Java:Worker.java:method:Worker.run exact 1 file/symbol
+DEFINES file:Boss.java -> Java:Boss.java:class:Boss exact 1 file/symbol
+DEFINES file:Boss.java -> Java:Boss.java:field:Boss.worker exact 1 file/symbol
+DEFINES file:Boss.java -> Java:Boss.java:method:Boss.ctl exact 1 file/symbol
+DEFINES file:Boss.java -> Java:Boss.java:method:Boss.go exact 1 file/symbol
+DEFINES file:Boss2.java -> Java:Boss2.java:class:Boss2 exact 1 file/symbol
+DEFINES file:Boss2.java -> Java:Boss2.java:method:Boss2.viaParam exact 1 file/symbol
+DEFINES file:RealWorker.java -> Java:RealWorker.java:class:RealWorker exact 1 file/symbol
+DEFINES file:RealWorker.java -> Java:RealWorker.java:method:RealWorker.run exact 1 file/symbol
+DEFINES file:Worker.java -> Java:Worker.java:interface:Worker exact 1 file/symbol
+DEFINES file:Worker.java -> Java:Worker.java:method:Worker.run exact 1 file/symbol
+IMPLEMENTS Java:RealWorker.java:class:RealWorker -> Java:Worker.java:interface:Worker name_only 0.85 module/symbol
+OVERRIDES Java:RealWorker.java:method:RealWorker.run -> Java:Worker.java:method:Worker.run exact 0.85 module/symbol
+PARAM_TYPE Java:Boss.java:method:Boss.ctl -> Java:RealWorker.java:class:RealWorker import_resolved 0.85 module/symbol
+PARAM_TYPE Java:Boss2.java:method:Boss2.viaParam -> Java:Worker.java:interface:Worker import_resolved 0.85 module/symbol
+READS_FIELD Java:Boss.java:method:Boss.go -> Java:Boss.java:field:Boss.worker type_inferred 0.9 file/symbol
+USES_TYPE Java:Boss.java:class:Boss -> Java:Worker.java:interface:Worker import_resolved 0.85 module/symbol
+USES_TYPE Java:Boss.java:method:Boss.ctl -> Java:RealWorker.java:class:RealWorker import_resolved 0.85 module/symbol
+USES_TYPE Java:Boss2.java:method:Boss2.viaParam -> Java:Worker.java:interface:Worker import_resolved 0.85 module/symbol
+records sha256 90c0436e519b6f47673a240dde7077f0cc0ab43c9686f039647b5f2128774725

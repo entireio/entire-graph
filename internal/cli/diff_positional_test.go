@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -215,8 +216,9 @@ func TestDiffWarnsWhenAPathFilterMatchesOnlyExcludedFiles(t *testing.T) {
 		if err != nil {
 			t.Fatalf("diff %v: %v", args, err)
 		}
-		if codes := diffWarningCodes(t, out); len(codes) != 1 || codes[0] != sem.PathFilterNoMatchCode {
-			t.Fatalf("diff %v warnings = %v; want one %s", args, codes, sem.PathFilterNoMatchCode)
+		// The excluded file still changed, so it is also named as changed, not analysed.
+		if codes := diffWarningCodes(t, out); !slices.Equal(codes, []string{sem.PathFilterNoMatchCode, sem.ChangedNotAnalyzedCode}) {
+			t.Fatalf("diff %v warnings = %v; want %s then %s", args, codes, sem.PathFilterNoMatchCode, sem.ChangedNotAnalyzedCode)
 		}
 		if !strings.Contains(out, "all excluded from the graph") {
 			t.Fatalf("diff %v does not say the matched files are excluded:\n%s", args, out)

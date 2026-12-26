@@ -3,6 +3,7 @@
 pub(crate) mod history;
 mod languages;
 mod platform;
+mod shared;
 mod vendor;
 
 use crate::model::{Diagnostic, File, Inventory};
@@ -18,6 +19,23 @@ const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;
 
 fn git(root: &Path) -> Command {
     let mut cmd = Command::new("git");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleProcessList(processes: *mut u32, count: u32) -> u32;
+        }
+        // As in gitutil, let Git share an existing console for Ctrl-C.
+        // A windowless console also counts. A short buffer returns the
+        // required count, so one slot suffices to test for attachment.
+        let mut pid = 0;
+        // SAFETY: pid provides one writable DWORD for the duration of the call.
+        if unsafe { GetConsoleProcessList(&mut pid, 1) } == 0 {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+    }
     for (name, _) in std::env::vars_os() {
         if name
             .to_string_lossy()
@@ -239,6 +257,7 @@ fn shebang(src: &[u8]) -> Option<&'static str> {
         "perl" => Some("Perl"),
         "ruby" => Some("Ruby"),
         "node" | "nodejs" => Some("JavaScript"),
+        "rscript" => Some("R"),
         _ => None,
     }
 }
@@ -540,7 +559,19 @@ pub(crate) fn verilog_source(data: &[u8]) -> bool {
     matches!(state, State::Body) && !matches!(v_decl, VDecl::Found)
 }
 
-pub(crate) fn classify_content<'a>(language: &'a str, data: &[u8]) -> &'a str {
+// The language a shared extension's content selects, if not the extension's own.
+pub(crate) fn shared_extension_language(
+    path: &str,
+    language: &str,
+    data: &[u8],
+) -> Option<&'static str> {
+    shared::classify(path, language, data)
+}
+
+pub(crate) fn classify_content<'a>(path: &str, language: &'a str, data: &[u8]) -> &'a str {
+    if let Some(other) = shared::classify(path, language, data) {
+        return other;
+    }
     if language == "Puppet" && crate::pascal::is_source(data) {
         return "Pascal";
     }
@@ -606,9 +637,16 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     let Contents {
         mut data,
         size,
-        digest,
+        mut digest,
     } = blob;
-    let Some(language) = languages::for_path(path).or_else(|| shebang(&data)) else {
+    // A UTF-16 or UTF-32 script routes by its decoded first line.
+    let Some(language) = languages::for_path(path)
+        .or_else(|| shebang(&data))
+        .or_else(|| {
+            crate::encoding::decode_prefix(&data[..data.len().min(4096)])
+                .and_then(|text| shebang(&text))
+        })
+    else {
         if let Some((_, ext)) = path.rsplit_once('.') {
             if matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp") {
                 inv.failures.push(failure(
@@ -628,6 +666,23 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         }
         return;
     };
+    let mut failures = Vec::new();
+    if size <= LIMIT {
+        match crate::encoding::decode(&data) {
+            Ok(None) => {}
+            Ok(Some(text)) => {
+                // The file record names the bytes on disk, not their decoding.
+                digest.get_or_insert_with(|| format!("{:x}", Sha256::digest(&data)));
+                data = text;
+            }
+            Err(problem) if problem.marked => {
+                failures.push(crate::encoding::diagnostic(path, problem))
+            }
+            Err(problem) => inv
+                .warnings
+                .push(crate::encoding::diagnostic(path, problem)),
+        }
+    }
     if language == "Pascal" && crate::pascal::unrelated_include(path, &data) {
         return;
     }
@@ -637,7 +692,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size <= LIMIT && language == "Apex" && crate::syntax::apex::unrelated_class(path, &data) {
         return;
     }
-    let language = classify_content(language, &data);
+    let language = classify_content(path, language, &data);
     if language == "Go Module" && size <= LIMIT {
         // Full Go import resolution reads the manifests independently of symbols.
         inv.manifests.insert(path.to_owned(), data.clone());
@@ -645,11 +700,10 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
     if size <= LIMIT && language == "Go" && !platform::include(path, &data) {
         return;
     }
-    let mut failures = Vec::new();
     if size > LIMIT {
         data.clear();
         failures.push(failure(path,"E_FILE_TOO_LARGE",format!("file is {size} bytes, above max parser input {LIMIT} bytes; content was never held in memory")));
-    } else if minified(&data) {
+    } else if failures.is_empty() && minified(&data) {
         failures.push(failure(
             path,
             "E_MINIFIED",
@@ -815,6 +869,30 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
     Ok(inv)
 }
 
+// Classifies in-memory files exactly as load does, without a repository.
+#[cfg(test)]
+pub(crate) fn fixture_files(files: &[(String, String)]) -> Inventory {
+    let mut inv = Inventory {
+        full: true,
+        key: "fixture".into(),
+        ..Default::default()
+    };
+    let mut files = files.to_vec();
+    files.sort();
+    for (path, code) in files {
+        include(
+            &mut inv,
+            &path,
+            Contents {
+                data: code.as_bytes().to_vec(),
+                size: code.len(),
+                digest: None,
+            },
+        );
+    }
+    inv
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -974,12 +1052,20 @@ mod tests {
         );
         assert_eq!(inv.manifests[path], data);
         assert!(languages::for_path("other.mod").is_none());
+        // Rake files are Ruby, so their task blocks are read (trail #3480).
+        for path in ["Rakefile", "lib/tasks/ops.rake", "Rakefile.rb"] {
+            assert_eq!(languages::for_path(path), Some("Ruby"), "{path}");
+        }
         let file = &inv.files[0];
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
-        assert_eq!(symbols.len(), 1);
+        // The module, then its one required dependency.
+        assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].kind, "module");
         assert_eq!(symbols[0].name, "example.org/~user/a.b");
         assert_eq!(symbols[0].start_line, 2);
+        assert_eq!(symbols[1].kind, "dependency");
+        assert_eq!(symbols[1].name, "example.org/dep");
+        assert_eq!(symbols[1].start_line, 3);
     }
 
     #[test]
@@ -1004,6 +1090,10 @@ mod tests {
     }
 
     fn fixture(path: &str, code: &str) -> Inventory {
+        fixture_bytes(path, code.as_bytes())
+    }
+
+    fn fixture_bytes(path: &str, code: &[u8]) -> Inventory {
         let mut inv = Inventory {
             full: true,
             key: "fixture".into(),
@@ -1013,13 +1103,114 @@ mod tests {
             &mut inv,
             path,
             Contents {
-                data: code.as_bytes().to_vec(),
+                data: code.to_vec(),
                 size: code.len(),
                 digest: None,
             },
         );
         crate::populate(&mut inv);
         inv
+    }
+
+    #[test]
+    fn nested_declarations_do_not_call_constructors() {
+        for (path, expected, source) in [
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  TYPE = Invoice\n  def render()\n  end\nend"),
+            ("billing.rb", "Billing.render", "class Invoice\nend\nmodule Billing\n  def Invoice.render()\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n    def initialize(amount)\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "class Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.render", "module Billing\n  module Invoice\n    def render()\n    end\n  end\nend"),
+            ("billing.rb", "Invoice.initialize", "module Billing\n  class Invoice\n  end\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.py", "Invoice.__init__", "class Billing:\n    class Invoice:\n        def __init__(self):\n            pass\n"),
+            ("billing.cr", "billing", "module Billing\n  class Invoice\n    def initialize()\n    end\n  end\nend"),
+            ("billing.ex", "Invoice.new", "defmodule Billing do\n  defmodule Invoice do\n    def new(), do: %{}\n  end\nend"),
+        ] {
+            let mut inv = fixture(path, source);
+            let file = &inv.files[0];
+            assert!(file.failures.is_empty(), "{path}: {:?}", file.failures);
+            // Crystal has inventory coverage only. Verify the document reaches
+            // resolution without claiming it has a parsed constructor.
+            let kind = if path == "billing.cr" {
+                assert_eq!(file.language, "Crystal");
+                "document"
+            } else {
+                "method"
+            };
+            assert!(file.symbols.iter().any(|s| s.kind == kind && s.qualified_name == expected), "{path}: {expected}");
+            for full in [false, true] {
+                inv.full = full;
+                crate::edges::resolve(&inv, &mut |row| {
+                    assert!(!matches!(row.kind.as_str(), "CALLS" | "CONSTRUCTS"), "{path} full={full}: {} {} -> {}\n{source}", row.kind, row.from_id, row.to_id);
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn other_encodings_yield_the_symbols_of_their_utf8_twin() {
+        let text = "class Grüße:\n    def größe(self):\n        return 1\n";
+        let names = |inv: &Inventory| -> Vec<String> {
+            inv.files[0]
+                .symbols
+                .iter()
+                .map(|s| format!("{} {}", s.qualified_name.as_str(), s.signature))
+                .collect()
+        };
+        let twin = fixture("twin.py", text);
+        assert_eq!(
+            names(&twin),
+            ["Grüße class Grüße", "Grüße.größe def größe(self)"]
+        );
+        let utf16: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(text.encode_utf16().flat_map(u16::to_le_bytes))
+            .collect();
+        let latin: Vec<u8> = text
+            .chars()
+            .map(|c| u8::try_from(u32::from(c)).unwrap())
+            .collect();
+        for data in [utf16, latin] {
+            let inv = fixture_bytes("twin.py", &data);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert_eq!(names(&inv), names(&twin));
+            // The file record still describes the bytes on disk.
+            assert_eq!(inv.files[0].bytes, data.len());
+            assert_eq!(inv.files[0].blob, format!("{:x}", Sha256::digest(&data)));
+        }
+        // Unmarked text in another encoding (a byte Windows-1252 leaves
+        // unassigned; Shift-JIS punctuation 、。 is 81 41 81 42) is parsed as
+        // it is, as before decoding, so its ASCII identifiers survive.
+        for data in [
+            b"def plain():\n    return '\x81'\n".as_slice(),
+            b"# \x81\x41\x81\x42\ndef plain():\n    return 1\n",
+        ] {
+            let inv = fixture_bytes("other.py", data);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert!(!inv.files[0].skip);
+            assert_eq!(names(&inv), ["plain def plain()"]);
+            assert_eq!(inv.warnings.len(), 1, "{:?}", inv.warnings);
+            assert_eq!(inv.warnings[0].code, "W_UNDECODED_SOURCE");
+            assert_eq!(inv.warnings[0].file_path, "other.py");
+        }
+        // An extensionless UTF-16 script routes by its decoded shebang.
+        let script: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(
+                "#!/usr/bin/env python3\ndef tool():\n    return 1\n"
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes),
+            )
+            .collect();
+        let inv = fixture_bytes("bin/tool", &script);
+        assert_eq!(inv.files.len(), 1);
+        assert_eq!(inv.files[0].language, "Python");
+        assert_eq!(names(&inv), ["tool def tool()"]);
+        // A byte-order mark that misdescribes the file: nothing to parse.
+        let inv = fixture_bytes("bad.py", b"\xff\xfed\x00e\x00f");
+        assert!(inv.files[0].symbols.is_empty() && inv.files[0].skip);
+        assert_eq!(inv.failures.len(), 1);
+        assert_eq!(inv.failures[0].code, "E_UNSUPPORTED_ENCODING");
+        assert_eq!(inv.failures[0].file_path, "bad.py");
     }
 
     #[test]
@@ -1079,7 +1270,12 @@ mod tests {
 
     #[test]
     fn dialect_recovery_keeps_symbols_and_reports_failure() {
+        // Valid Luau is read through its projection onto Lua.
         let inv = fixture("lib.luau", "function keep() end\nlocal x: number = 42\n");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        // Invalid source keeps its recovered symbols and its failure.
+        let inv = fixture("lib.luau", "function keep() end\nlocal x: = 42\n");
         assert!(inv.files[0].symbols.iter().any(|s| s.name == "keep"));
         assert!(inv
             .failures
@@ -1159,6 +1355,115 @@ mod tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn listed_extensions_filenames_and_shebangs_map_to_their_language() {
+        for (path, source, language) in [
+            (
+                "Jenkinsfile",
+                "pipeline {\n  agent any\n  stages {\n    stage('Build') {\n      steps { sh 'make' }\n    }\n  }\n}\n",
+                "Groovy",
+            ),
+            ("ci/deploy.jenkinsfile", "node {\n  stage('Deploy') { echo 'go' }\n}\n", "Groovy"),
+            ("Code.gs", "function onOpen() {\n  SpreadsheetApp.getUi();\n}\n", "JavaScript"),
+            ("shader.gs", "#version 330\nvoid main() {}\n", "GLSL"),
+            (
+                "rtl/counter.vhd",
+                "library ieee;\nentity counter is\n  port (clk : in bit);\nend counter;\n",
+                "VHDL",
+            ),
+            ("Main.lhs", "Prose.\n\n> module Main where\n> main = putStrLn \"hi\"\n", "Literate Haskell"),
+            ("db/billing.pks", "CREATE OR REPLACE PACKAGE billing AS\n  PROCEDURE charge;\nEND billing;\n/\n", "PLSQL"),
+            ("db/billing.pkb", "CREATE OR REPLACE PACKAGE BODY billing AS\nEND billing;\n/\n", "PLSQL"),
+            ("recipes/demo_1.0.bb", "SUMMARY = \"demo\"\nLICENSE = \"MIT\"\n", "BitBake"),
+            ("bb/tasks.bb", "(ns tasks)\n(defn run [] (println 1))\n", "Clojure"),
+            ("report.qmd", "---\ntitle: Report\n---\n\n# Intro\n\nText.\n", "Markdown"),
+            ("views/page.phtml", "<?php\nfunction render($x) { return $x; }\n?>\n<div><?= render(1) ?></div>\n", "PHP"),
+            ("bin/analyze", "#!/usr/bin/env Rscript\nsquare <- function(x) x * x\n", "R"),
+            ("bin/report", "#!/usr/local/bin/Rscript --vanilla\nprint(1)\n", "R"),
+        ] {
+            let inv = fixture(path, source);
+            assert_eq!(inv.files.len(), 1, "{path}");
+            assert_eq!(inv.files[0].language, language, "{path}");
+            assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+        }
+        // Controls: extensions main already read keep their language.
+        for (path, source, language) in [
+            ("a.js", "function f() {}\n", "JavaScript"),
+            ("a.hs", "module A where\nf = 1\n", "Haskell"),
+            ("a.php", "<?php function f() {}\n", "PHP"),
+            ("a.sql", "SELECT 1;\n", "SQL"),
+            ("a.vhdl", "entity e is\nend e;\n", "VHDL"),
+            ("a.mdx", "# T\n", "Markdown"),
+            ("build.groovy", "def f() { 1 }\n", "Groovy"),
+            ("bin/tool", "#!/usr/bin/env python3\nprint(1)\n", "Python"),
+        ] {
+            assert_eq!(fixture(path, source).files[0].language, language, "{path}");
+        }
+        // Names that only contain a listed word are not matched.
+        for path in [
+            "Jenkinsfile.txt.bak",
+            "notes.jenkins",
+            "a.lhs.orig",
+            "bin/r-like",
+        ] {
+            assert!(fixture(path, "R\n").files.is_empty(), "{path}");
+        }
+        // A Virtual Hard Disk image shares the .vhd extension.
+        let mut image = b"conectix".to_vec();
+        image.extend([0u8; 64]);
+        let mut inv = Inventory {
+            full: true,
+            key: "fixture".into(),
+            ..Default::default()
+        };
+        include(
+            &mut inv,
+            "disk.vhd",
+            Contents {
+                size: image.len(),
+                data: image,
+                digest: None,
+            },
+        );
+        assert!(
+            inv.files.is_empty(),
+            "{:?}",
+            inv.files.iter().map(|f| &f.language).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn shared_m_and_fs_extensions_follow_content() {
+        for (path, source, language) in [
+            (
+                "foo.m",
+                "function y = foo(x)\n  y = bar(x);\nend\nfunction y = bar(x)\n  y = x + 1;\nend\n",
+                "MATLAB",
+            ),
+            (
+                "shader.fs",
+                "#version 330 core\nout vec4 FragColor;\nvoid main() {\n  FragColor = vec4(1.0);\n}\n",
+                "GLSL",
+            ),
+            ("forth.fs", ": square ( n -- n ) dup * ;\n", "Forth"),
+        ] {
+            let inv = fixture(path, source);
+            assert_eq!(inv.files[0].language, language, "{path}");
+            assert!(inv.failures.is_empty(), "{path}: {:?}", inv.failures);
+            assert_eq!(inv.files[0].symbols[0].kind, "document", "{path}");
+        }
+        // Controls keep the extension's parsed language.
+        let inv = fixture(
+            "ctrl.m",
+            "#import <Foundation/Foundation.h>\n@implementation Foo\n- (int)bar { return 1; }\n@end\n",
+        );
+        assert_eq!(inv.files[0].language, "Objective-C");
+        assert!(inv.files[0].symbols.iter().any(|s| s.name.ends_with("bar")));
+        let inv = fixture("a.fs", "module M\nlet f x = x + 1\n");
+        assert_eq!(inv.files[0].language, "F#");
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
     }
 
     #[test]

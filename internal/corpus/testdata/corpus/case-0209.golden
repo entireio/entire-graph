@@ -1,0 +1,62 @@
+stats files=1 parsed=1 symbols=16 relations=42 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+symbol C#:a.cs:class:Payload 2-2 "public class Payload"
+symbol C#:a.cs:class:Bag 3-10 "public class Bag<T>"
+symbol C#:a.cs:method:Bag.Make 4-6 "public static Bag<T> Make()" qualified "Bag.Make" in C#:a.cs:class:Bag
+symbol C#:a.cs:method:Bag.Read 7-9 "public T Read<U>()" qualified "Bag.Read" in C#:a.cs:class:Bag
+symbol C#:a.cs:class:Bag2 11-13 "public class Bag2"
+symbol C#:a.cs:method:Bag2.Make 12-12 "public static void Make()" qualified "Bag2.Make" in C#:a.cs:class:Bag2
+symbol C#:a.cs:class:Registry 14-18 "public static class Registry"
+symbol C#:a.cs:method:Registry.Fetch 15-17 "public static T Fetch<T>()" qualified "Registry.Fetch" in C#:a.cs:class:Registry
+symbol C#:a.cs:class:User 19-39 "public class User"
+symbol C#:a.cs:method:User.Local 20-20 "void Local<T>()" qualified "User.Local" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.A 21-23 "public void A()" qualified "User.A" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.A2 24-26 "public void A2()" qualified "User.A2" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.B 27-29 "public void B()" qualified "User.B" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.C 30-32 "public void C(Bag<Payload> box)" qualified "User.C" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.D 33-35 "public void D()" qualified "User.D" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.D2 36-38 "public void D2()" qualified "User.D2" in C#:a.cs:class:User
+CALLS C#:a.cs:method:User.A2 -> C#:a.cs:method:Bag2.Make type_inferred 0.82 file/symbol
+CALLS C#:a.cs:method:User.B -> C#:a.cs:method:Registry.Fetch type_inferred 0.82 file/symbol
+CALLS C#:a.cs:method:User.C -> C#:a.cs:method:Bag.Read type_inferred 0.83 file/symbol
+CALLS C#:a.cs:method:User.D2 -> C#:a.cs:method:User.Local type_inferred 0.9 file/symbol
+CALLS C#:a.cs:method:User.D -> C#:a.cs:method:User.Local exact 0.92 file/symbol
+CONTAINS C#:a.cs:class:Bag2 -> C#:a.cs:method:Bag2.Make exact 1 file/symbol
+CONTAINS C#:a.cs:class:Bag -> C#:a.cs:method:Bag.Make exact 1 file/symbol
+CONTAINS C#:a.cs:class:Bag -> C#:a.cs:method:Bag.Read exact 1 file/symbol
+CONTAINS C#:a.cs:class:Registry -> C#:a.cs:method:Registry.Fetch exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.A exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.A2 exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.B exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.C exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.D exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.D2 exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.Local exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Bag exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Bag2 exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Payload exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Registry exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:User exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Bag.Make exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Bag.Read exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Bag2.Make exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Registry.Fetch exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.A exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.A2 exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.B exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.C exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.D exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.D2 exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.Local exact 1 file/symbol
+PARAM_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Bag import_resolved 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:a.cs:method:Bag.Make -> C#:a.cs:class:Bag import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Bag.Make -> C#:a.cs:class:Bag import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.A -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.B -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Bag import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.D2 -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.D -> C#:a.cs:class:Payload import_resolved 0.85 module/symbol
+records sha256 be0b5bc87d541c6ea882af2483e4fd26401f0eda6d1912752323340000d23872

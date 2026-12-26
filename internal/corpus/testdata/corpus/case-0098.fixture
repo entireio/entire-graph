@@ -1,0 +1,11 @@
+fixture-archive v1
+file "foo.dart" 155
+class Foo {
+  const Foo._();
+  Foo.named();
+  factory Foo() => const Foo._();
+  void bar() {}
+}
+void _() {}
+void main() { Foo(); Foo.named().bar(); _(); }
+

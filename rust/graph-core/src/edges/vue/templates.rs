@@ -97,7 +97,7 @@ pub(crate) struct Renders {
     handlers: Vec<Relation>,
 }
 impl Renders {
-    fn add(&mut self, from: &Symbol, to: &Symbol, tag: &str, line: usize, full: bool) {
+    fn add(&mut self, from: &Symbol, to: &Symbol, tag: &str, line: usize, full: bool) -> &Relation {
         let idx = self.index.entry(to.id.clone()).or_insert_with(|| {
             let mut r = script_relation(
                 from,
@@ -117,6 +117,7 @@ impl Renders {
                 Evidence::new("render_site", &from.file_path, line, line, tag),
             )
         }
+        &self.edges[*idx]
     }
     pub(crate) fn merge(&mut self, r: &mut Relation) {
         if r.kind != "CALLS" {
@@ -184,6 +185,7 @@ impl<'a> Vue<'a> {
         stores: &Stores<'a>,
         scripts: &HashMap<&str, crate::syntax::js_scopes::VueScript>,
         emit: &mut dyn FnMut(Relation),
+        positions: Option<&scip::Sites<'_>>,
     ) -> Renders {
         let mut renders = Renders::default();
         let Some(owner) = component(f) else {
@@ -215,13 +217,7 @@ impl<'a> Vue<'a> {
         let mut handlers = HashMap::new();
         let mut options = HashMap::new();
         for s in &file.symbols {
-            if s.kind == "function"
-                && !s.local
-                && s.name
-                    .as_bytes()
-                    .first()
-                    .is_some_and(u8::is_ascii_uppercase)
-            {
+            if s.kind == "function" && !s.local && crate::unicode::capitalised(&*s.name) {
                 add(&mut script, &s.name, Some(s));
             }
             match s.vue.as_deref() {
@@ -295,6 +291,19 @@ impl<'a> Vue<'a> {
             scope?.setup_values.get(root).cloned()
         };
         let mut handler_index = HashMap::new();
+        let markup = String::from_utf8_lossy(&f.vue_template);
+        // HTML and Pug callbacks borrow slices of the same original
+        // markup view. Derive their offsets without searching by spelling.
+        let record = |sites: &scip::Sites<'_>, edge: &Relation, token: &str| {
+            let start = (token.as_ptr() as usize).checked_sub(markup.as_ptr() as usize);
+            if let Some(start) =
+                start.filter(|&at| markup.get(at..at.saturating_add(token.len())) == Some(token))
+            {
+                sites.markup(edge, token, start);
+            } else {
+                sites.omit(edge, 1);
+            }
+        };
         let mut visit = |name: &str, attrs: &str, line: usize, scope: &TemplateScope| {
             let custom = !native(name) && !raw_text(name);
             let child = if custom {
@@ -309,7 +318,10 @@ impl<'a> Vue<'a> {
                 None
             };
             if let Some(to) = child {
-                renders.add(owner, to, name, line, inv.full)
+                let edge = renders.add(owner, to, name, line, inv.full);
+                if let Some(sites) = positions {
+                    record(sites, edge, name);
+                }
             }
             for attr in attributes().captures_iter(attrs) {
                 let name = &attr[1];
@@ -320,6 +332,7 @@ impl<'a> Vue<'a> {
                     .next()
                     .map_or("", |m| m.as_str());
                 // Decode after tokenization so quoted text stays inside its attribute.
+                let raw = value;
                 let decoded = html_escape::decode_html_entities(value);
                 let value = decoded.as_ref();
                 if name == "ref" {
@@ -415,6 +428,24 @@ impl<'a> Vue<'a> {
                             "template_call",
                             detail,
                         );
+                        if let Some(sites) = positions {
+                            // Wrapping an object adds one leading byte. If
+                            // entity decoding changed offsets the original
+                            // token cannot be mapped safely.
+                            let token = m.get(2).or_else(|| m.get(1)).unwrap();
+                            let prefix = usize::from(value.len() != decoded.len());
+                            if let Some(raw_token) = token
+                                .start()
+                                .checked_sub(prefix)
+                                .filter(|_| raw == decoded)
+                                .and_then(|at| raw.get(at..at + token.len()))
+                                .filter(|s| *s == token.as_str())
+                            {
+                                record(sites, &edge, raw_token);
+                            } else {
+                                sites.omit(&edge, 1);
+                            }
+                        }
                         edge.evidence[0].start_line = line;
                         edge.evidence[0].end_line = line;
                         if let Some(&index) = handler_index.get(&to.id) {
@@ -427,7 +458,6 @@ impl<'a> Vue<'a> {
                 }
             }
         };
-        let markup = String::from_utf8_lossy(&f.vue_template);
         let (mut start, mut line) = (0, 1);
         for block in &f.vue_blocks {
             line += markup[start..block.body.start].matches('\n').count();

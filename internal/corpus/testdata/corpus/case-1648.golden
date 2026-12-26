@@ -1,0 +1,44 @@
+stats files=2 parsed=2 symbols=10 relations=29 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Controller.php" PHP
+file "LeadService.php" PHP
+symbol PHP:Controller.php:class:Controller 3-14 "class Controller"
+symbol PHP:Controller.php:method:Controller.__construct 6-8 "public function __construct(LeadService $leadService, private LeadService $promoted)" qualified "Controller.__construct" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.viaTypedProp 9-9 "public function viaTypedProp(): void" qualified "Controller.viaTypedProp" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.viaPromoted 10-10 "public function viaPromoted(): void" qualified "Controller.viaPromoted" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.viaNullsafe 11-11 "public function viaNullsafe(): void" qualified "Controller.viaNullsafe" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.viaLocal 12-12 "public function viaLocal(): void" qualified "Controller.viaLocal" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.viaParam 13-13 "public function viaParam(LeadService $p): void" qualified "Controller.viaParam" in PHP:Controller.php:class:Controller
+symbol PHP:LeadService.php:class:LeadService 3-6 "class LeadService"
+symbol PHP:LeadService.php:method:LeadService.unlockLead 4-4 "public function unlockLead(int $id): void" qualified "LeadService.unlockLead" in PHP:LeadService.php:class:LeadService
+symbol PHP:LeadService.php:method:LeadService.lockLead 5-5 "public function lockLead(int $id): void" qualified "LeadService.lockLead" in PHP:LeadService.php:class:LeadService
+CALLS PHP:Controller.php:method:Controller.viaLocal -> PHP:LeadService.php:method:LeadService.unlockLead type_inferred 0.85 module/symbol
+CALLS PHP:Controller.php:method:Controller.viaNullsafe -> PHP:LeadService.php:method:LeadService.lockLead type_inferred 0.8 module/symbol
+CALLS PHP:Controller.php:method:Controller.viaParam -> PHP:LeadService.php:method:LeadService.lockLead type_inferred 0.83 module/symbol
+CALLS PHP:Controller.php:method:Controller.viaPromoted -> PHP:LeadService.php:method:LeadService.unlockLead type_inferred 0.8 module/symbol
+CALLS PHP:Controller.php:method:Controller.viaTypedProp -> PHP:LeadService.php:method:LeadService.unlockLead type_inferred 0.8 module/symbol
+CONSTRUCTS PHP:Controller.php:method:Controller.viaLocal -> PHP:LeadService.php:class:LeadService import_resolved 0.86 module/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.__construct exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.viaLocal exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.viaNullsafe exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.viaParam exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.viaPromoted exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.viaTypedProp exact 1 file/symbol
+CONTAINS PHP:LeadService.php:class:LeadService -> PHP:LeadService.php:method:LeadService.lockLead exact 1 file/symbol
+CONTAINS PHP:LeadService.php:class:LeadService -> PHP:LeadService.php:method:LeadService.unlockLead exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:class:Controller exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.__construct exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.viaLocal exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.viaNullsafe exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.viaParam exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.viaPromoted exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.viaTypedProp exact 1 file/symbol
+DEFINES file:LeadService.php -> PHP:LeadService.php:class:LeadService exact 1 file/symbol
+DEFINES file:LeadService.php -> PHP:LeadService.php:method:LeadService.lockLead exact 1 file/symbol
+DEFINES file:LeadService.php -> PHP:LeadService.php:method:LeadService.unlockLead exact 1 file/symbol
+PARAM_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:Controller.php:method:Controller.viaParam -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:class:Controller -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:method:Controller.viaParam -> PHP:LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+records sha256 b7bc8784d536f7e98416c71d1f52e1f8397e47bddba39044d25a59b58445d906

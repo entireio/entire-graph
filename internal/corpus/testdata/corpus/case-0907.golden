@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:function:target 2-2 "fun target()"
+symbol Kotlin:a.kt:function:ctlTarget 3-3 "fun ctlTarget()"
+symbol Kotlin:a.kt:function:outer 4-8 "fun outer()"
+symbol Kotlin:a.kt:function:local 5-5 "fun local()" in Kotlin:a.kt:function:outer
+CALLS Kotlin:a.kt:function:local -> Kotlin:a.kt:function:target exact 0.92 file/symbol
+CALLS Kotlin:a.kt:function:outer -> Kotlin:a.kt:function:ctlTarget exact 0.92 file/symbol
+CALLS Kotlin:a.kt:function:outer -> Kotlin:a.kt:function:target exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:function:outer -> Kotlin:a.kt:function:local exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:ctlTarget exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:local exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:outer exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:target exact 1 file/symbol
+records sha256 61324dc7651dd31c7017c9d0decbae1a1d48dd243cac5ba15ea596a6a84351cb

@@ -1,0 +1,41 @@
+stats files=4 parsed=4 symbols=7 relations=25 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "cache.ts" TypeScript
+file "ext.ts" TypeScript
+file "shadow.ts" TypeScript
+file "use.ts" TypeScript
+external external:import:lru-external import "lru-external"
+external external:symbol:lru-external.create symbol "lru-external.create"
+symbol TypeScript:cache.ts:class:Cache 1-3 "class Cache"
+symbol TypeScript:cache.ts:method:Cache.create 2-2 "static create(): Cache" qualified "Cache.create" in TypeScript:cache.ts:class:Cache
+symbol TypeScript:cache.ts:function:local 4-4 "function local(): Cache"
+symbol TypeScript:ext.ts:function:extBuild 2-2 "function extBuild()"
+symbol TypeScript:shadow.ts:function:shadowed 1-1 "function shadowed(Cache: { create(): number })"
+symbol TypeScript:use.ts:function:build 3-3 "function build(): Cache"
+symbol TypeScript:use.ts:function:aliased 4-4 "function aliased(): Cache"
+CALLS TypeScript:cache.ts:function:local -> TypeScript:cache.ts:method:Cache.create exact 0.82 file/symbol
+CALLS TypeScript:ext.ts:function:extBuild -> external:symbol:lru-external.create import_external 0.78 external/external
+CALLS TypeScript:shadow.ts:function:shadowed -> TypeScript:cache.ts:method:Cache.create name_only 0.66 module/symbol
+CALLS TypeScript:use.ts:function:aliased -> TypeScript:cache.ts:method:Cache.create import_resolved 0.84 module/symbol
+CALLS TypeScript:use.ts:function:build -> TypeScript:cache.ts:method:Cache.create type_inferred 0.82 module/symbol
+CONSTRUCTS TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.92 file/symbol
+CONTAINS TypeScript:cache.ts:class:Cache -> TypeScript:cache.ts:method:Cache.create exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:class:Cache exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:function:local exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:method:Cache.create exact 1 file/symbol
+DEFINES file:ext.ts -> TypeScript:ext.ts:function:extBuild exact 1 file/symbol
+DEFINES file:shadow.ts -> TypeScript:shadow.ts:function:shadowed exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:aliased exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:build exact 1 file/symbol
+IMPORTS file:ext.ts -> external:import:lru-external name_only 0.8 external/external
+IMPORTS file:use.ts -> file:cache.ts import_resolved 0.95 module/file
+RETURNS_TYPE TypeScript:cache.ts:function:local -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:use.ts:function:aliased -> TypeScript:cache.ts:class:Cache import_resolved 0.85 module/symbol
+RETURNS_TYPE TypeScript:use.ts:function:build -> TypeScript:cache.ts:class:Cache import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:cache.ts:function:local -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+USES_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+USES_TYPE TypeScript:shadow.ts:function:shadowed -> TypeScript:cache.ts:class:Cache name_only 0.75 module/symbol
+USES_TYPE TypeScript:use.ts:function:aliased -> TypeScript:cache.ts:class:Cache import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:build -> TypeScript:cache.ts:class:Cache import_resolved 0.85 module/symbol
+records sha256 16efbdfc48c7c0e7eaeccb172fcd4c7bdceb5b65b95a2d37afba63934b6346ef

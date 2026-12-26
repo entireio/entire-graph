@@ -1,0 +1,12 @@
+fixture-archive v1
+file "m.ts" 43
+export const x = 1;
+export function g() {}
+
+file "t.ts" 205
+export async function cmp(a: number, c: number) {
+  const r = a < (await import("./m")).x && (await import ("./m")).x > c
+  return r
+}
+export async function ctl() { const m = await import("./m"); m.g(); }
+

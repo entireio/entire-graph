@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=5 relations=5 partial_failures=1 completeness=unsafe
+languages SQL=semantic
+failure E_PARSE_ERROR "t.sql"  "tree-sitter syntax error nodes present: error ERROR at line 5 column 19 near \";\"; error ERROR at line 6 column 56 near \";\"; error ERROR at line 7 column 14 near \";\""
+file "ctl.sql" SQL
+file "t.sql" SQL
+symbol SQL:ctl.sql:view:dbo.CtlView 1-2 "CREATE VIEW dbo.CtlView AS SELECT Id FROM dbo.Orders" qualified "dbo.CtlView"
+symbol SQL:ctl.sql:table:dbo.CtlTable 4-4 "CREATE TABLE dbo.CtlTable (Id INT PRIMARY KEY)" qualified "dbo.CtlTable"
+symbol SQL:t.sql:function:dbo.GetTotal 1-8 "CREATE FUNCTION dbo.GetTotal (@id INT) RETURNS INT" qualified "dbo.GetTotal"
+symbol SQL:t.sql:view:dbo.ActiveOrders 11-12 "CREATE VIEW dbo.ActiveOrders AS SELECT Id FROM dbo.Orders" qualified "dbo.ActiveOrders"
+symbol SQL:t.sql:table:dbo.AfterTable 15-15 "CREATE TABLE dbo.AfterTable (Id INT PRIMARY KEY)" qualified "dbo.AfterTable"
+DEFINES file:ctl.sql -> SQL:ctl.sql:table:dbo.CtlTable exact 1 file/symbol
+DEFINES file:ctl.sql -> SQL:ctl.sql:view:dbo.CtlView exact 1 file/symbol
+DEFINES file:t.sql -> SQL:t.sql:function:dbo.GetTotal exact 1 file/symbol
+DEFINES file:t.sql -> SQL:t.sql:table:dbo.AfterTable exact 1 file/symbol
+DEFINES file:t.sql -> SQL:t.sql:view:dbo.ActiveOrders exact 1 file/symbol
+records sha256 f936d2b3b5a4f5d458b00dd5a84383ea10d245126ed840fa2efe67ec24ee9154

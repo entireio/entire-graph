@@ -105,7 +105,49 @@ fn rewrite(line: &mut [u8], value: &[u8]) {
     fill(&mut line[start..], value);
 }
 
+/// Blank each `__attribute__((...))` with balanced parentheses. Attribute
+/// arguments can nest, as in __attribute__((visibility("default"))), which
+/// the one-level ANNOTATION_MACRO pattern cannot span.
+fn blank_attributes(line: &mut [u8]) {
+    let mut from = 0;
+    while let Some(at) = line[from..]
+        .windows(13)
+        .position(|w| w == b"__attribute__")
+        .map(|i| i + from)
+    {
+        let mut i = at + 13;
+        while line.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        if line.get(i) != Some(&b'(') {
+            from = at + 13;
+            continue;
+        }
+        let mut depth = 0;
+        let mut end = None;
+        for (j, &b) in line.iter().enumerate().skip(i) {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(j + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else {
+            return;
+        };
+        line[at..end].fill(b' ');
+        from = end;
+    }
+}
+
 fn c_inline(line: &mut [u8]) {
+    blank_attributes(line);
     for (pat, value) in [
         (&*STRING_MACRO, &b"\"\""[..]),
         (&ANNOTATION_MACRO, b""),
@@ -275,8 +317,17 @@ fn c_line(lines: &mut [&mut [u8]], i: usize) -> usize {
         }
         c_inline(lines[i]);
     } else if t.starts_with(b"__attribute__") && !t.windows(8).any(|s| s == b" extern ") {
-        let semi = t.ends_with(b";");
-        rewrite(lines[i], if semi { b";" } else { b"" });
+        // A declaration after the attribute on the same line stays.
+        let mut rest = lines[i].to_vec();
+        blank_attributes(&mut rest);
+        let tail = rest.trim_ascii();
+        if tail.is_empty() || tail == b";" {
+            let semi = t.ends_with(b";");
+            rewrite(lines[i], if semi { b";" } else { b"" });
+        } else {
+            lines[i].copy_from_slice(&rest);
+            c_inline(lines[i]);
+        }
     } else if BARE_MACRO_OPEN_LINE.is_match(t) {
         let (end, balanced) = macro_span(lines, i);
         if balanced

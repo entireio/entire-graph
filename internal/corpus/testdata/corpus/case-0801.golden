@@ -1,0 +1,40 @@
+stats files=3 parsed=3 symbols=10 relations=24 partial_failures=0 completeness=ok
+languages Go=semantic JavaScript=semantic Python=semantic
+file "islem.py" Python
+file "t.go" Go
+file "t.js" JavaScript
+symbol Python:islem.py:function:İslemYap 1-2 "def İslemYap()"
+symbol Python:islem.py:function:İkinci 4-5 "def İkinci()"
+symbol Python:islem.py:function:caller 7-8 "def caller()"
+symbol Python:islem.py:function:ascii_ctl 10-11 "def ascii_ctl()"
+symbol Go:t.go:function:İslemYap 3-3 "func İslemYap() int"
+symbol Go:t.go:function:Çağır 5-5 "func Çağır() int"
+symbol Go:t.go:function:Ctl 7-7 "func Ctl() int"
+symbol JavaScript:t.js:function:İçerik 1-1 "function İçerik()"
+symbol JavaScript:t.js:function:straße 2-2 "function straße()"
+symbol JavaScript:t.js:function:ctl 3-3 "function ctl()"
+CALLS Go:t.go:function:Ctl -> Go:t.go:function:Çağır exact 0.92 file/symbol
+CALLS Go:t.go:function:Çağır -> Go:t.go:function:İslemYap exact 0.92 file/symbol
+CALLS JavaScript:t.js:function:ctl -> JavaScript:t.js:function:straße exact 0.92 file/symbol
+CALLS JavaScript:t.js:function:straße -> JavaScript:t.js:function:İçerik exact 0.92 file/symbol
+CALLS Python:islem.py:function:ascii_ctl -> Python:islem.py:function:caller exact 0.92 file/symbol
+CALLS Python:islem.py:function:caller -> Python:islem.py:function:İkinci exact 0.92 file/symbol
+CALLS Python:islem.py:function:İkinci -> Python:islem.py:function:İslemYap exact 0.92 file/symbol
+DATA_FLOWS Go:t.go:function:Çağır -> Go:t.go:function:Ctl exact 0.75 file/symbol
+DATA_FLOWS Go:t.go:function:İslemYap -> Go:t.go:function:Çağır exact 0.75 file/symbol
+DATA_FLOWS JavaScript:t.js:function:straße -> JavaScript:t.js:function:ctl exact 0.75 file/symbol
+DATA_FLOWS JavaScript:t.js:function:İçerik -> JavaScript:t.js:function:straße exact 0.75 file/symbol
+DATA_FLOWS Python:islem.py:function:caller -> Python:islem.py:function:ascii_ctl exact 0.75 file/symbol
+DATA_FLOWS Python:islem.py:function:İkinci -> Python:islem.py:function:caller exact 0.75 file/symbol
+DATA_FLOWS Python:islem.py:function:İslemYap -> Python:islem.py:function:İkinci exact 0.75 file/symbol
+DEFINES file:islem.py -> Python:islem.py:function:ascii_ctl exact 1 file/symbol
+DEFINES file:islem.py -> Python:islem.py:function:caller exact 1 file/symbol
+DEFINES file:islem.py -> Python:islem.py:function:İkinci exact 1 file/symbol
+DEFINES file:islem.py -> Python:islem.py:function:İslemYap exact 1 file/symbol
+DEFINES file:t.go -> Go:t.go:function:Ctl exact 1 file/symbol
+DEFINES file:t.go -> Go:t.go:function:Çağır exact 1 file/symbol
+DEFINES file:t.go -> Go:t.go:function:İslemYap exact 1 file/symbol
+DEFINES file:t.js -> JavaScript:t.js:function:ctl exact 1 file/symbol
+DEFINES file:t.js -> JavaScript:t.js:function:straße exact 1 file/symbol
+DEFINES file:t.js -> JavaScript:t.js:function:İçerik exact 1 file/symbol
+records sha256 3b2be80ccdea9098bdde8e6e64b7eef0ce7bf3781b7db3e131ec1dd9826ac28c

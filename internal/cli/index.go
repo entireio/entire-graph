@@ -32,6 +32,10 @@ type indexFlags struct {
 }
 
 type indexResponse struct {
+	sem.IndexResolutionStats
+	Store           sem.IndexStoreStats    `json:"store_publication"`
+	FilesNotReused  []sem.IndexMiss        `json:"files_not_reused"`
+	PhaseTimings    sem.IndexTimings       `json:"phase_timings_ms"`
 	FormatVersion   int                    `json:"format_version"`
 	Provider        string                 `json:"provider"`
 	ProviderVersion string                 `json:"provider_version"`
@@ -39,12 +43,16 @@ type indexResponse struct {
 	Commit          string                 `json:"commit"`
 	Tree            string                 `json:"tree"`
 	Profile         string                 `json:"profile"`
+	FilesReused     int                    `json:"files_reused"`
 	IndexCacheHit   bool                   `json:"index_cache_hit"`
 	IndexLatencyMS  int64                  `json:"index_latency_ms"`
 	Counts          sem.ProviderStats      `json:"counts"`
 	Warnings        []sem.ProviderWarning  `json:"warnings"`
 	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
 	Completeness    sem.CompletenessReport `json:"completeness"`
+	// SkippedPaths counts and lists, by reason, the committed paths the graph
+	// leaves out, including those with no partial failure of their own.
+	SkippedPaths sem.SkipReport `json:"skipped_paths"`
 }
 
 func runIndex(ctx context.Context, opts Options, args []string) error {
@@ -94,17 +102,27 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	if cacheDir == "" {
 		return errors.New("index requires --cache-dir or ENTIRE_PLUGIN_DATA_DIR: this platform has no resolvable per-user cache directory")
 	}
+	var reused int
+	var misses []sem.IndexMiss
+	var resolution sem.IndexResolutionStats
+	var timings sem.IndexTimings
+	var store sem.IndexStoreStats
 	snapOptions := sem.ProviderSnapshotOptions{
-		Workers:      flags.Workers,
-		NoNetwork:    true,
-		Profile:      profile,
-		IgnoreFiles:  flags.IgnoreFiles,
-		IncludeFiles: flags.IncludeFiles,
-		ForceRebuild: flags.Force,
+		Workers:          flags.Workers,
+		IndexResolution:  &resolution,
+		IndexFilesReused: &reused,
+		IndexMisses:      &misses,
+		IndexTimings:     &timings,
+		IndexStore:       &store,
+		NoNetwork:        true,
+		Profile:          profile,
+		IgnoreFiles:      flags.IgnoreFiles,
+		IncludeFiles:     flags.IncludeFiles,
+		ForceRebuild:     flags.Force,
 	}
 	// Draw a live progress bar on stderr when it's a terminal. It only fires on a
 	// cache miss (the build emits the events); a cache hit returns instantly with
@@ -151,19 +169,36 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 		partialFailures = []sem.PartialFailure{}
 	}
 	response := indexResponse{
-		FormatVersion:   1,
-		Provider:        sem.ProviderName,
-		ProviderVersion: opts.Version,
-		RepoRoot:        header.RepoRoot,
-		Commit:          header.Commit,
-		Tree:            header.Tree,
-		Profile:         header.Profile,
-		IndexCacheHit:   cacheHit,
-		IndexLatencyMS:  time.Since(started).Milliseconds(),
-		Counts:          header.Stats,
-		Warnings:        warnings,
-		PartialFailures: partialFailures,
-		Completeness:    header.Completeness,
+		FormatVersion:        1,
+		Provider:             sem.ProviderName,
+		ProviderVersion:      opts.Version,
+		RepoRoot:             header.RepoRoot,
+		Commit:               header.Commit,
+		Tree:                 header.Tree,
+		Profile:              header.Profile,
+		IndexResolutionStats: resolution,
+		FilesReused:          reused,
+		FilesNotReused:       misses,
+		PhaseTimings:         timings,
+		Store:                store,
+		IndexCacheHit:        cacheHit,
+		IndexLatencyMS:       time.Since(started).Milliseconds(),
+		Counts:               header.Stats,
+		Warnings:             warnings,
+		PartialFailures:      partialFailures,
+		Completeness:         header.Completeness,
+	}
+	// The skip report is an account of the index, not part of it: a failure
+	// to list it is a warning, so the index result still reaches the caller.
+	response.SkippedPaths, err = sem.CommittedSkipReport(ctx, repo, header.Commit, snapOptions, partialFailures)
+	if err != nil {
+		response.SkippedPaths = sem.SkipReport{ByReason: map[string]int{}, Paths: []sem.SkippedPath{}}
+		response.Warnings = append(response.Warnings, sem.ProviderWarning{
+			Code:                 "W_SKIP_REPORT_UNAVAILABLE",
+			Severity:             "warning",
+			EffectOnCompleteness: "skipped paths could not be listed; skipped_paths may be incomplete",
+			Detail:               err.Error(),
+		})
 	}
 	command := "index"
 	if health {
@@ -219,9 +254,13 @@ func strictIndexOutcome(command string, strict bool, response indexResponse) err
 	if status == "" {
 		status = "unknown"
 	}
+	because := ""
+	if reason := sem.GraphHealthReason(response.Completeness.Health, response.Counts); reason != "" {
+		because = "; health is " + status + " because " + reason
+	}
 	return &ResultError{Code: ExitIncomplete, Reason: termsafe.Line(fmt.Sprintf(
-		"%s --strict: graph health is %s; %d file(s) not fully analyzed (the partial graph was cached and reported)",
-		command, status, len(failed)))}
+		"%s --strict: graph health is %s; %d file(s) not fully analyzed (the partial graph was cached and reported)%s",
+		command, status, len(failed), because))}
 }
 
 // indexTextPartialFailures caps how many unparsed files the summary names before it defers the rest
@@ -249,6 +288,23 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 		fmt.Fprintf(w, "  built in %s\n", time.Duration(r.IndexLatencyMS)*time.Millisecond)
 	}
 
+	t := r.PhaseTimings
+	fmt.Fprintf(w, "  extraction %.2f ms · resolution %.2f ms · serialization %.2f ms · store publication %.2f ms\n", t.Extraction, t.Resolution, t.Serialization, t.StorePublication)
+	fmt.Fprintf(w, "  %s files resolved (full resolution fallback: %t)\n", humanInt(int64(r.FilesResolved)), r.ResolutionFallback)
+	fmt.Fprintf(w, "  %s files reused\n", humanInt(int64(r.FilesReused)))
+	if s := r.Store; s.Mode != "" {
+		fmt.Fprintf(w, "  store %s · %d records written · %d kept · %d deleted\n", s.Mode, s.Written, s.Kept, s.Deleted)
+		if s.Reason != "" {
+			fmt.Fprintf(w, "    %s\n", termsafe.Line(s.Reason))
+		}
+	}
+	shownMisses := min(len(r.FilesNotReused), indexTextPartialFailures)
+	for _, miss := range r.FilesNotReused[:shownMisses] {
+		fmt.Fprintf(w, "    %s (%s)\n", termsafe.Line(miss.Path), termsafe.Line(miss.Reason))
+	}
+	if remaining := len(r.FilesNotReused) - shownMisses; remaining > 0 {
+		fmt.Fprintf(w, "    … %d more — run with --format json for every path and reason\n", remaining)
+	}
 	c := r.Counts
 	fmt.Fprintf(w, "  %s of %s files parsed · %s symbols · %s relations\n",
 		humanInt(int64(c.ParsedFiles)), humanInt(int64(c.Files)),
@@ -294,6 +350,19 @@ func writeIndexText(w io.Writer, r indexResponse, reportPath string) error {
 				code = "unknown"
 			}
 			fmt.Fprintf(w, "      %s (%s)\n", label, code)
+		}
+		if remaining := n - len(shown); remaining > 0 {
+			fmt.Fprintf(w, "      %d more — run with --format json for the rest\n", remaining)
+		}
+	}
+	if n := r.SkippedPaths.Total; n > 0 {
+		fmt.Fprintf(w, "  %d path(s) skipped%s:\n", n, skipReasonCounts(r.SkippedPaths))
+		shown := r.SkippedPaths.Paths
+		if len(shown) > indexTextPartialFailures {
+			shown = shown[:indexTextPartialFailures]
+		}
+		for _, skipped := range shown {
+			fmt.Fprintf(w, "      %s (%s)\n", termsafe.Line(skipped.Path), termsafe.Line(skipped.Reason))
 		}
 		if remaining := n - len(shown); remaining > 0 {
 			fmt.Fprintf(w, "      %d more — run with --format json for the rest\n", remaining)

@@ -1,0 +1,24 @@
+stats files=5 parsed=5 symbols=7 relations=7 partial_failures=2 completeness=ok
+languages Python=semantic YAML=semantic
+failure E_TEMPLATE "chart/templates/deploy.yaml"  "file holds template expressions ({{ }}) and is not YAML until rendered; not analyzed"
+failure E_PARSE_ERROR "src/bad.yaml"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"key: [unclosed\\n  bad:\""
+file "chart/Chart.yaml" YAML
+file "chart/templates/deploy.yaml" YAML
+file "chart/values.yaml" YAML
+file "src/a.py" Python
+file "src/bad.yaml" YAML
+symbol YAML:chart/Chart.yaml:section:apiVersion 1-1 "section apiVersion"
+symbol YAML:chart/Chart.yaml:section:version 3-4 "section version"
+symbol YAML:chart/values.yaml:section:enabled 1-1 "section enabled"
+symbol YAML:chart/values.yaml:section:replicas 2-2 "section replicas"
+symbol YAML:chart/values.yaml:section:image 3-4 "section image"
+symbol Python:src/a.py:function:f 1-2 "def f()"
+symbol YAML:src/bad.yaml:section:key 1-3 "section key"
+DEFINES file:chart/Chart.yaml -> YAML:chart/Chart.yaml:section:apiVersion exact 1 file/symbol
+DEFINES file:chart/Chart.yaml -> YAML:chart/Chart.yaml:section:version exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:enabled exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:image exact 1 file/symbol
+DEFINES file:chart/values.yaml -> YAML:chart/values.yaml:section:replicas exact 1 file/symbol
+DEFINES file:src/a.py -> Python:src/a.py:function:f exact 1 file/symbol
+DEFINES file:src/bad.yaml -> YAML:src/bad.yaml:section:key exact 1 file/symbol
+records sha256 1d380d53a4b1defd0b7966ac00a6b26e4ca1f474ed6a56da8ffe2f84c7b34741

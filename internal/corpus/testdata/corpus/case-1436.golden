@@ -1,0 +1,35 @@
+stats files=3 parsed=3 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Dart=semantic YAML=semantic
+file "lib/src/home.dart" Dart
+file "lib/src/service.dart" Dart
+file "pubspec.yaml" YAML
+symbol Dart:lib/src/home.dart:class:Home 3-22 "class Home"
+symbol Dart:lib/src/home.dart:method:Home.Home 6-6 "Home(this.plain)" qualified "Home.Home" in Dart:lib/src/home.dart:class:Home
+symbol Dart:lib/src/home.dart:method:Home.ready 8-10 "bool ready()" qualified "Home.ready" in Dart:lib/src/home.dart:class:Home
+symbol Dart:lib/src/home.dart:method:Home.viaPlain 11-13 "bool viaPlain()" qualified "Home.viaPlain" in Dart:lib/src/home.dart:class:Home
+symbol Dart:lib/src/home.dart:method:Home.viaLocal 14-17 "bool viaLocal()" qualified "Home.viaLocal" in Dart:lib/src/home.dart:class:Home
+symbol Dart:lib/src/home.dart:method:Home.viaLocalVar 18-21 "bool viaLocalVar()" qualified "Home.viaLocalVar" in Dart:lib/src/home.dart:class:Home
+symbol Dart:lib/src/service.dart:class:AuthService 1-3 "class AuthService"
+symbol Dart:lib/src/service.dart:method:AuthService.signedIn 2-2 "bool signedIn()" qualified "AuthService.signedIn" in Dart:lib/src/service.dart:class:AuthService
+CALLS Dart:lib/src/home.dart:method:Home.viaLocalVar -> Dart:lib/src/service.dart:method:AuthService.signedIn type_inferred 0.85 module/symbol
+CALLS Dart:lib/src/home.dart:method:Home.viaLocal -> Dart:lib/src/service.dart:method:AuthService.signedIn type_inferred 0.85 module/symbol
+CONSTRUCTS Dart:lib/src/home.dart:method:Home.viaLocalVar -> Dart:lib/src/service.dart:class:AuthService import_resolved 0.9 module/symbol
+CONSTRUCTS Dart:lib/src/home.dart:method:Home.viaLocal -> Dart:lib/src/service.dart:class:AuthService import_resolved 0.9 module/symbol
+CONSTRUCTS file:lib/src/home.dart -> Dart:lib/src/service.dart:class:AuthService import_resolved 0.9 module/symbol
+CONTAINS Dart:lib/src/home.dart:class:Home -> Dart:lib/src/home.dart:method:Home.Home exact 1 file/symbol
+CONTAINS Dart:lib/src/home.dart:class:Home -> Dart:lib/src/home.dart:method:Home.ready exact 1 file/symbol
+CONTAINS Dart:lib/src/home.dart:class:Home -> Dart:lib/src/home.dart:method:Home.viaLocal exact 1 file/symbol
+CONTAINS Dart:lib/src/home.dart:class:Home -> Dart:lib/src/home.dart:method:Home.viaLocalVar exact 1 file/symbol
+CONTAINS Dart:lib/src/home.dart:class:Home -> Dart:lib/src/home.dart:method:Home.viaPlain exact 1 file/symbol
+CONTAINS Dart:lib/src/service.dart:class:AuthService -> Dart:lib/src/service.dart:method:AuthService.signedIn exact 1 file/symbol
+DEFINES file:lib/src/home.dart -> Dart:lib/src/home.dart:class:Home exact 1 file/symbol
+DEFINES file:lib/src/home.dart -> Dart:lib/src/home.dart:method:Home.Home exact 1 file/symbol
+DEFINES file:lib/src/home.dart -> Dart:lib/src/home.dart:method:Home.ready exact 1 file/symbol
+DEFINES file:lib/src/home.dart -> Dart:lib/src/home.dart:method:Home.viaLocal exact 1 file/symbol
+DEFINES file:lib/src/home.dart -> Dart:lib/src/home.dart:method:Home.viaLocalVar exact 1 file/symbol
+DEFINES file:lib/src/home.dart -> Dart:lib/src/home.dart:method:Home.viaPlain exact 1 file/symbol
+DEFINES file:lib/src/service.dart -> Dart:lib/src/service.dart:class:AuthService exact 1 file/symbol
+DEFINES file:lib/src/service.dart -> Dart:lib/src/service.dart:method:AuthService.signedIn exact 1 file/symbol
+IMPORTS file:lib/src/home.dart -> file:lib/src/service.dart import_resolved 0.9 module/file
+USES_TYPE Dart:lib/src/home.dart:class:Home -> Dart:lib/src/service.dart:class:AuthService name_only 0.75 module/symbol
+records sha256 5525164e46d63cb56a10ab2fae07f8b7dba366613ae88808bcbf4ff69fd53503

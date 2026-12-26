@@ -1,0 +1,10 @@
+fixture-archive v1
+file "src/lib.rs" 235
+pub trait Lonely {
+    fn only_signature(&self) -> u8;
+    fn with_default(&self) -> u8 { 42 }
+}
+pub trait Greeter { fn greet(&self) -> String; }
+pub struct Alice;
+impl Greeter for Alice { fn greet(&self) -> String { String::new() } }
+

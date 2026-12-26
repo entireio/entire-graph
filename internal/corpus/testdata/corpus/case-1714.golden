@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+symbol TypeScript:a.ts:function:野 1-1 "function 野()"
+symbol TypeScript:a.ts:function:𠮷野家 2-2 "function 𠮷野家()"
+symbol TypeScript:a.ts:function:東京タワー 3-3 "function 東京タワー()"
+symbol TypeScript:a.ts:function:plainName 4-4 "function plainName()"
+CALLS TypeScript:a.ts:function:plainName -> TypeScript:a.ts:function:東京タワー exact 0.92 file/symbol
+CALLS TypeScript:a.ts:function:plainName -> TypeScript:a.ts:function:野 exact 0.92 file/symbol
+CALLS TypeScript:a.ts:function:plainName -> TypeScript:a.ts:function:𠮷野家 exact 0.92 file/symbol
+DATA_FLOWS TypeScript:a.ts:function:野 -> TypeScript:a.ts:function:plainName exact 0.75 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:plainName exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:東京タワー exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:野 exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:𠮷野家 exact 1 file/symbol
+records sha256 5c4308b76f4099fdae1abf881121d38fee6961c3a70b27733f0f6c1da5588d0f

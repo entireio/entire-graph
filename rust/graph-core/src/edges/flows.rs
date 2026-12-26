@@ -225,7 +225,7 @@ fn return_flows(text: &str, lang: &str, out: &mut Facts) {
             // Match assignments of the returned variable itself. A more
             // general assignment pattern may consume the variable as part
             // of a type annotation or an earlier expression on the line.
-            let assignment=regex::Regex::new(&format!(r"(?m)(?-u:\b)(?:const|let|var)?\s*\$?{}\s*(?::\s*[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][a-zA-Z0-9_$]*)\s*\(",regex::escape(v))).unwrap();
+            let assignment=regex::Regex::new(&crate::unicode::pattern(&format!(r"(?m)(?-u:\b)(?:const|let|var)?\s*\$?{}\s*(?::\s*[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][a-zA-Z0-9_$]*)\s*\(",regex::escape(v)))).unwrap();
             for part in [1, 2] {
                 for a in assignment.captures_iter(c.get(part).unwrap().as_str()) {
                     let n = capture(&a, 1);
@@ -696,6 +696,18 @@ impl<'a> Pending<'a> {
         }
         pending
     }
+    // Cached frames carry the previous inventory's ordinals. Both endpoints
+    // are stable IDs, so inserting or deleting a preceding path is harmless.
+    pub fn reposition(&self, index: usize, r: &mut Relation) {
+        let mut last = index;
+        for id in [&r.from_id, &r.to_id] {
+            if let Some(&other) = self.files.get(id.as_str()) {
+                last = last.max(other);
+            }
+        }
+        r.flow_file = last + 1;
+    }
+
     pub fn add(
         &mut self,
         index: usize,

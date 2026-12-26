@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Go=semantic
+file "m.go" Go
+symbol Go:m.go:function:Fact 3-8 "func Fact(n int) int"
+symbol Go:m.go:function:Entry 10-10 "func Entry() int"
+CALLS Go:m.go:function:Entry -> Go:m.go:function:Fact exact 0.92 file/symbol
+DATA_FLOWS Go:m.go:function:Fact -> Go:m.go:function:Entry exact 0.75 file/symbol
+DEFINES file:m.go -> Go:m.go:function:Entry exact 1 file/symbol
+DEFINES file:m.go -> Go:m.go:function:Fact exact 1 file/symbol
+records sha256 47d3a12df12e2e2942d0746c17c1081a2577226a2823d6218e0798f21cfeb496

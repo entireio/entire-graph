@@ -1,0 +1,8 @@
+fixture-archive v1
+file "한글모듈.py" 66
+def 계산(x):
+    return x
+
+def ascii_fn():
+    return 계산(1)
+

@@ -1,0 +1,20 @@
+stats files=2 parsed=2 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "ctrl.py" Python
+file "types_mod.py" Python
+external external:import:typing import "typing"
+external external:import:typing.NewType import "typing.NewType"
+external external:import:typing.TypeAlias import "typing.TypeAlias"
+symbol Python:ctrl.py:class:Control 6-7 "class Control"
+symbol Python:types_mod.py:class:Control 7-8 "class Control"
+symbol Python:types_mod.py:function:norm 10-11 "def norm(v: Vector) -> float"
+DEFINES file:ctrl.py -> Python:ctrl.py:class:Control exact 1 file/symbol
+DEFINES file:types_mod.py -> Python:types_mod.py:class:Control exact 1 file/symbol
+DEFINES file:types_mod.py -> Python:types_mod.py:function:norm exact 1 file/symbol
+IMPORTS file:ctrl.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:ctrl.py -> external:import:typing.NewType name_only 0.8 external/external
+IMPORTS file:ctrl.py -> external:import:typing.TypeAlias name_only 0.8 external/external
+IMPORTS file:types_mod.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:types_mod.py -> external:import:typing.NewType name_only 0.8 external/external
+IMPORTS file:types_mod.py -> external:import:typing.TypeAlias name_only 0.8 external/external
+records sha256 1fb4a9fc9e14a42aff5e2cb46737a24463f8622c061f1ee572612b4a33468051

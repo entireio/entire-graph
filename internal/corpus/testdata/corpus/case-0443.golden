@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "Confirmé.md" Markdown
+file "Expérience.py" Python
+file "use.py" Python
+external external:import:Expérience.total import "Expérience.total"
+symbol Markdown:Confirmé.md:section:Confirmé 1-1 "markdown heading Confirmé"
+symbol Python:Expérience.py:function:total 1-2 "def total()"
+symbol Python:use.py:function:go 2-3 "def go()"
+CALLS Python:use.py:function:go -> Python:Expérience.py:function:total import_resolved 0.86 module/symbol
+DATA_FLOWS Python:Expérience.py:function:total -> Python:use.py:function:go import_resolved 0.75 module/symbol
+DEFINES file:Confirmé.md -> Markdown:Confirmé.md:section:Confirmé exact 1 file/symbol
+DEFINES file:Expérience.py -> Python:Expérience.py:function:total exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:go exact 1 file/symbol
+IMPORTS file:use.py -> external:import:Expérience.total name_only 0.8 external/external
+IMPORTS file:use.py -> file:Expérience.py import_resolved 0.88 module/file
+records sha256 f499f6d28d26072f039f33e75e25961b7edd54ced4356bac9544b33c2e23cc0c

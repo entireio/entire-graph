@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=9 relations=23 partial_failures=0 completeness=ok
+languages Java=semantic
+file "OrderDto.java" Java
+file "Svc.java" Java
+external external:import:java.util.List import "java.util.List"
+external external:import:java.util.Map import "java.util.Map"
+symbol Java:OrderDto.java:class:OrderDto 2-2 "public class OrderDto"
+symbol Java:Svc.java:class:Svc 4-12 "public class Svc"
+symbol Java:Svc.java:field:Svc.name 5-5 "name String" qualified "Svc.name" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:field:Svc.ids 6-6 "ids List<Integer>" qualified "Svc.ids" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:field:Svc.orders 7-7 "orders java.util.List<OrderDto>" qualified "Svc.orders" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.lookup 8-8 "public Map<String, Object> lookup(Long id)" qualified "Svc.lookup" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.flag 9-9 "public java.util.Optional<Boolean> flag()" qualified "Svc.flag" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.first 10-10 "public OrderDto first()" qualified "Svc.first" in Java:Svc.java:class:Svc
+symbol Java:Svc.java:method:Svc.all 11-11 "public List<OrderDto> all()" qualified "Svc.all" in Java:Svc.java:class:Svc
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:field:Svc.ids exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:field:Svc.name exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:field:Svc.orders exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.all exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.first exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.flag exact 1 file/symbol
+CONTAINS Java:Svc.java:class:Svc -> Java:Svc.java:method:Svc.lookup exact 1 file/symbol
+DEFINES file:OrderDto.java -> Java:OrderDto.java:class:OrderDto exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:class:Svc exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:field:Svc.ids exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:field:Svc.name exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:field:Svc.orders exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.all exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.first exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.flag exact 1 file/symbol
+DEFINES file:Svc.java -> Java:Svc.java:method:Svc.lookup exact 1 file/symbol
+IMPORTS file:Svc.java -> external:import:java.util.List name_only 0.8 external/external
+IMPORTS file:Svc.java -> external:import:java.util.Map name_only 0.8 external/external
+RETURNS_TYPE Java:Svc.java:method:Svc.all -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
+RETURNS_TYPE Java:Svc.java:method:Svc.first -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
+USES_TYPE Java:Svc.java:class:Svc -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
+USES_TYPE Java:Svc.java:method:Svc.all -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
+USES_TYPE Java:Svc.java:method:Svc.first -> Java:OrderDto.java:class:OrderDto import_resolved 0.85 module/symbol
+records sha256 3bd3ec9ee91b6e8a5aa9f8ac3526bfaf90f889cc7bb2915aea06c062d5838307

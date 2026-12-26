@@ -1,0 +1,30 @@
+fixture-archive v1
+file "r.jl" 412
+struct Circle
+    r::Float64
+end
+helper(x) = x
+function area(x)::Float64
+    helper(x)
+end
+function Base.show(io::IO, c::Circle)
+    helper(c)
+end
+Base.:+(a::Circle, b::Circle) = helper(a)
++(a::Circle, b::Int) = helper(a)
+function (c::Circle)(x)
+    helper(x)
+end
+function bc(xs)
+    helper.(xs)
+end
+function pipe(x)
+    x |> helper
+end
+function pipes(xs)
+    xs .|> helper
+end
+function ctl(x)
+    helper(x)
+end
+

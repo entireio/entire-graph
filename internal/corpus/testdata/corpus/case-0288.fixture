@@ -1,0 +1,17 @@
+fixture-archive v1
+file "db.ts" 47
+export function query(q: string) { return q; }
+
+file "repo.ts" 219
+import { query } from "./db";
+export const userRepo = {
+  findById(id: string) { return query(id); },
+  create: async (name: string) => { return query(name); },
+  remove: function (id: string) { return query(id); },
+};
+
+file "svc.ts" 172
+import { userRepo } from "./repo";
+export function getUser(id: string) { return userRepo.findById(id); }
+export async function mk(n: string) { return userRepo.create(n); }
+

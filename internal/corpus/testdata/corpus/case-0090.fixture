@@ -1,0 +1,24 @@
+fixture-archive v1
+file "car.py" 218
+from models import Engine, Wheel
+
+class Car:
+    def go(self):
+        e = Engine()
+        e.start()
+
+class Bike:
+    def go(self):
+        w = Wheel()
+        w.spin()
+
+class Sled:
+    def go(self):
+        return 1
+
+file "models.py" 78
+class Engine:
+    def start(self): pass
+class Wheel:
+    def spin(self): pass
+

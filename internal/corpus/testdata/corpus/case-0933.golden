@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "foo.lua" Lua
+symbol Lua:foo.lua:function:Foo.a 1-2 "function Foo.a() end" qualified "Foo.a"
+symbol Lua:foo.lua:function:Foo.b 2-3 "function Foo.b() end" qualified "Foo.b"
+symbol Lua:foo.lua:function:Foo.c 3-4 "function Foo.c() end" qualified "Foo.c"
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.a exact 1 file/symbol
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.b exact 1 file/symbol
+DEFINES file:foo.lua -> Lua:foo.lua:function:Foo.c exact 1 file/symbol
+records sha256 b43b289d8de6187706f70288031d2e6216b2930591e8362ce08b9b09e07493c1

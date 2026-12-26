@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "base.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:base.ts:class:Base 1-1 "class Base"
+symbol TypeScript:base.ts:method:Base.ping 1-1 "ping(): number" qualified "Base.ping" in TypeScript:base.ts:class:Base
+symbol TypeScript:use.ts:function:go 2-2 "function go()"
+symbol TypeScript:use.ts:function:ctl 3-3 "function ctl()"
+CALLS TypeScript:use.ts:function:ctl -> TypeScript:base.ts:method:Base.ping type_inferred 0.85 module/symbol
+CALLS TypeScript:use.ts:function:go -> TypeScript:base.ts:method:Base.ping type_inferred 0.8 module/symbol
+CONSTRUCTS TypeScript:use.ts:function:ctl -> TypeScript:base.ts:class:Base import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:use.ts:function:go -> TypeScript:base.ts:class:Base import_resolved 0.86 module/symbol
+CONTAINS TypeScript:base.ts:class:Base -> TypeScript:base.ts:method:Base.ping exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Base exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:method:Base.ping exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:ctl exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:go exact 1 file/symbol
+IMPORTS file:use.ts -> file:base.ts import_resolved 0.95 module/file
+records sha256 6d1beafa6b5fb4c19efee42293c00b607a8e14ec3e784e6920b5cdcd14b8a406

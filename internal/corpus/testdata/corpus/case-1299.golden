@@ -1,0 +1,21 @@
+stats files=5 parsed=5 symbols=3 relations=10 partial_failures=0 completeness=ok
+languages C=semantic
+file "app/local.c" C
+file "app/local.h" C
+file "app/main.c" C
+file "include/util/strutil.h" C
+file "src/util/strutil.c" C
+symbol C:app/local.c:function:local_fn 2-2 "int local_fn(void)"
+symbol C:app/main.c:function:main 3-3 "int main(void)"
+symbol C:src/util/strutil.c:function:str_len 2-2 "int str_len(const char* s)"
+CALLS C:app/main.c:function:main -> C:app/local.c:function:local_fn name_only 0.68 workspace/symbol
+CALLS C:app/main.c:function:main -> C:src/util/strutil.c:function:str_len name_only 0.68 workspace/symbol
+DATA_FLOWS C:src/util/strutil.c:function:str_len -> C:app/main.c:function:main name_only 0.68 workspace/symbol
+DEFINES file:app/local.c -> C:app/local.c:function:local_fn exact 1 file/symbol
+DEFINES file:app/main.c -> C:app/main.c:function:main exact 1 file/symbol
+DEFINES file:src/util/strutil.c -> C:src/util/strutil.c:function:str_len exact 1 file/symbol
+IMPORTS file:app/local.c -> file:app/local.h import_resolved 0.95 module/file
+IMPORTS file:app/main.c -> file:app/local.h import_resolved 0.95 module/file
+IMPORTS file:app/main.c -> file:include/util/strutil.h import_resolved 0.95 module/file
+IMPORTS file:src/util/strutil.c -> file:include/util/strutil.h import_resolved 0.95 module/file
+records sha256 49798877fef9b8a49c9c0a4eeb0b6938c2e0e88cd55b1a32d48c0bfd39cd4833

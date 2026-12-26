@@ -97,6 +97,9 @@ type impactSection struct {
 }
 
 type impactResponse struct {
+	// quoted records the lines the source reader rewrote; the warning is
+	// decided against the rendered answer (quotedRewrites.withWarning).
+	quoted *quotedRewrites
 	// Text groups and counts must be computed before the display limit is applied.
 	textLimit          int
 	FormatVersion      int               `json:"format_version"`
@@ -133,25 +136,36 @@ type impactResponse struct {
 	// EvidenceNote explains, when EvidenceState is requires_verification, what to do about
 	// it: the source/test verification path a reader should follow instead of trusting the
 	// counts above as complete. Empty whenever EvidenceState is not requires_verification.
-	EvidenceNote           string                 `json:"evidence_note,omitempty"`
-	MatchBodies            []symbolMatchBody      `json:"match_bodies,omitempty"`
-	DisambiguationRequired bool                   `json:"disambiguation_required"`
-	Definitions            []neighborEndpoint     `json:"definitions,omitempty"`
-	Focus                  *neighborEndpoint      `json:"focus,omitempty"`
-	Container              *neighborEndpoint      `json:"container,omitempty"`
-	Callers                impactSection          `json:"callers"`
-	Callees                impactSection          `json:"callees"`
-	TypeConsumers          impactSection          `json:"type_consumers"`
-	DataFlows              impactSection          `json:"data_flows"`
-	CoChanges              impactSection          `json:"co_changes"`
-	Siblings               impactSection          `json:"siblings"`
-	Traversal              *impactPathReport      `json:"traversal,omitempty"`
-	Warnings               []sem.ProviderWarning  `json:"warnings,omitempty"`
-	PartialFailures        []sem.PartialFailure   `json:"partial_failures"`
-	Stats                  sem.ProviderStats      `json:"stats"`
-	Completeness           sem.CompletenessReport `json:"completeness"`
+	EvidenceNote           string             `json:"evidence_note,omitempty"`
+	MatchBodies            []symbolMatchBody  `json:"match_bodies,omitempty"`
+	DisambiguationRequired bool               `json:"disambiguation_required"`
+	Definitions            []neighborEndpoint `json:"definitions,omitempty"`
+	Focus                  *neighborEndpoint  `json:"focus,omitempty"`
+	Container              *neighborEndpoint  `json:"container,omitempty"`
+	Callers                impactSection      `json:"callers"`
+	Callees                impactSection      `json:"callees"`
+	TypeConsumers          impactSection      `json:"type_consumers"`
+	// Readers lists the code that reads the focus as a value, such as a
+	// constant. It is present only when there is one.
+	Readers         *impactSection         `json:"readers,omitempty"`
+	DataFlows       impactSection          `json:"data_flows"`
+	CoChanges       impactSection          `json:"co_changes"`
+	Siblings        impactSection          `json:"siblings"`
+	Importers       *impactSection         `json:"importers,omitempty"`
+	Traversal       *impactPathReport      `json:"traversal,omitempty"`
+	Warnings        []sem.ProviderWarning  `json:"warnings,omitempty"`
+	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
+	Stats           sem.ProviderStats      `json:"stats"`
+	Completeness    sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	CompletenessScope completenessScope `json:"completeness_scope"`
+	// SkippedMentions names files the graph could not see that contain the
+	// asked-for name when no symbol matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
+	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 }
 
 func runImpact(ctx context.Context, opts Options, args []string) error {
@@ -173,10 +187,15 @@ func runImpact(ctx context.Context, opts Options, args []string) error {
 	}
 	switch flags.Format {
 	case "json":
+		response.NextSteps = impactNextSteps(response, flags)
+		response.Warnings = response.quoted.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
 		err = encoder.Encode(response)
 	case "text":
+		response.Warnings = response.quoted.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeImpactBounded(out, response, flags.MaxContextBytes)
+		}), false)
 		err = writeImpactBounded(opts.Stdout, response, flags.MaxContextBytes)
 	default:
 		return fmt.Errorf("impact --format must be text or json, got %q", flags.Format)
@@ -198,7 +217,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	if err != nil {
 		return impactResponse{}, err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
 	snapshotOptions := sem.ProviderSnapshotOptions{
@@ -230,7 +249,8 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 		report.update("Checking committed graph cache", "Cache hit; parsing and linking skipped")
 	}
 	report.update("Collecting impact", "Callers, dependencies, types and coupling")
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr)
+	rewrites := &quotedRewrites{}
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -240,12 +260,17 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	}
 	report.update("Locating caller source lines", "")
 	annotateImpactCallSites(&response, readSource)
+	response.quoted = rewrites
 	// The verdict is computed once, on the finished response, so the text marker and the JSON fields
 	// can never disagree about whether this answer was worth reading.
 	if reason := impactDegenerateReason(response); reason != "" {
 		response.Degenerate, response.DegenerateReason = true, reason
 	}
 	finalizeImpactEvidence(&response, &snapshot.Header)
+	if response.FocusMatchesTotal == 0 {
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+	}
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	report.update("Preparing results", "Grouping callers and tests; formatting the summary")
 	queryLatency := time.Since(queryStarted)
 	response.Overlay = snapshot.Overlay
@@ -567,7 +592,7 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	// adjacency (needed for the depth-2 caller walk) and the focus-touching
 	// edges for every other section on the fly.
 	callsIn := make(map[string][]sem.RelationRecord)
-	var callees, typeEntries, flowEntries, cochangeEntries []impactEntry
+	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries []impactEntry
 	seenCallee := map[string]bool{}
 	seenTouching := map[string]bool{}
 	seenCochange := map[string]bool{}
@@ -616,6 +641,10 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 			appendTouching(&typeEntries, relation)
 		case relation.Type == "DATA_FLOWS":
 			appendTouching(&flowEntries, relation)
+		case relation.Type == "READS_FIELD" && relation.ToID == focus.ID:
+			appendTouching(&readerEntries, relation)
+		case relation.Type == "IMPORTS" && relation.ToID == focus.ID:
+			appendTouching(&importEntries, relation)
 		case relation.Type == "FILE_CHANGES_WITH" && focusFileID != "":
 			otherID := ""
 			if relation.FromID == focusFileID {
@@ -761,8 +790,18 @@ func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, fla
 	response.Callees = impactSectionOf(callees, limit)
 	response.TypeConsumers = impactSectionOf(typeEntries, limit)
 	response.DataFlows = impactSectionOf(flowEntries, limit)
+	if len(readerEntries) > 0 {
+		readers := impactSectionOf(readerEntries, limit)
+		response.Readers = &readers
+	}
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
 	response.Siblings = impactSectionOf(siblings, limit)
+	// What imports the focus, such as the files that import the package a
+	// manifest's dependency record declares. Absent when nothing does.
+	if len(importEntries) > 0 {
+		importers := impactSectionOf(importEntries, limit)
+		response.Importers = &importers
+	}
 	return response, nil
 }
 
@@ -809,7 +848,8 @@ func formatImpactEntryLocation(entry impactEntry) string {
 	return fmt.Sprintf("%s (%s:%d)", name, path, line)
 }
 
-// impactSectionOf sorts entries deterministically (depth, then file/line/name),
+// impactSectionOf sorts entries deterministically (depth, production before
+// tests, resolved before guessed, then file/line/name),
 // records the pre-cap totals and direction breakdowns, and applies the
 // per-section entry cap.
 func impactSectionOf(entries []impactEntry, limit int) impactSection {
@@ -824,6 +864,14 @@ func impactSectionOf(entries []impactEntry, limit int) impactSection {
 		}
 		if entries[left].Depth != entries[right].Depth {
 			return entries[left].Depth < entries[right].Depth
+		}
+		// Relevance before position, so the cap keeps what is most likely to break: production
+		// code ahead of tests, and a resolved relation ahead of a guessed one.
+		if leftTest, rightTest := endpointIsTest(entries[left].Endpoint), endpointIsTest(entries[right].Endpoint); leftTest != rightTest {
+			return rightTest
+		}
+		if leftRank, rightRank := evidenceOrder(entries[left].EvidenceState), evidenceOrder(entries[right].EvidenceState); leftRank != rightRank {
+			return leftRank < rightRank
 		}
 		if entries[left].Endpoint.FilePath != entries[right].Endpoint.FilePath {
 			return entries[left].Endpoint.FilePath < entries[right].Endpoint.FilePath
@@ -901,9 +949,16 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 		}
 		rendered = reduced.Bytes()
 	}
-	const marker = "!output-truncated; use --format json\n\n"
-	if len(marker) >= budget {
-		return []byte(marker[:budget])
+	// The marker counts the lines it dropped. Its width is reserved for the largest count the
+	// rendering could need, so where the cut lands does not depend on how many lines it removes.
+	totalLines := bytes.Count(rendered, []byte{'\n'})
+	truncationMarker := func(dropped int) string {
+		return fmt.Sprintf("!output-truncated: %d of %d lines dropped; use --format json\n\n", dropped, totalLines)
+	}
+	reserved := len(truncationMarker(totalLines))
+	if reserved >= budget {
+		marker := truncationMarker(totalLines)
+		return []byte(marker[:min(budget, len(marker))])
 	}
 	// Telemetry is last. Drop it before a hard cut so line selection cannot
 	// depend on the measured latency's width.
@@ -911,7 +966,7 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 		rendered = rendered[:footer+1]
 	}
 	cut := -1
-	if window := min(budget-len(marker), len(rendered)); window > 0 {
+	if window := min(budget-reserved, len(rendered)); window > 0 {
 		cut = bytes.LastIndexByte(rendered[:window], '\n')
 	}
 	if cut < 0 {
@@ -919,7 +974,16 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 	} else {
 		cut++
 	}
-	return append(rendered[:cut:cut], marker...)
+	dropped := totalLines - bytes.Count(rendered[:cut], []byte{'\n'})
+	return append(rendered[:cut:cut], truncationMarker(dropped)...)
+}
+
+// readers returns the Readers section, empty when the focus has none.
+func (response impactResponse) readers() impactSection {
+	if response.Readers == nil {
+		return impactSection{}
+	}
+	return *response.Readers
 }
 
 func capImpactSections(response impactResponse, limit int) impactResponse {
@@ -948,6 +1012,7 @@ func writeImpactText(out io.Writer, response impactResponse) {
 	}
 	if response.FocusMatchesTotal == 0 {
 		writeNoFocusMatch(out, response.Query, response.File, response.Line)
+		writeSkippedMentions(out, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		return
 	}
 	if response.FuzzyMatch {
@@ -1004,12 +1069,11 @@ func writeImpactSection(out io.Writer, header string, section impactSection, arr
 		fmt.Fprintf(out, "- %s%s", prefix, formatImpactEntryLocation(entry))
 		annotations := make([]string, 0, 4)
 		if entry.CallSite != nil && entry.CallSite.AdditionalSites > 0 {
-			annotations = append(annotations,
-				fmt.Sprintf("+%d more call site%s", entry.CallSite.AdditionalSites, pluralSuffix(entry.CallSite.AdditionalSites)))
+			annotations = append(annotations, additionalSitesLabel(entry.CallSite))
 		}
-		// CALLS is the section default and DATA_FLOWS is its whole section's
-		// relation, so annotating either would be noise.
-		if entry.Relation != "" && entry.Relation != "CALLS" && entry.Relation != "DATA_FLOWS" {
+		// CALLS is the section default, and DATA_FLOWS and IMPORTS are their
+		// whole section's relation, so annotating any of them would be noise.
+		if entry.Relation != "" && entry.Relation != "CALLS" && entry.Relation != "DATA_FLOWS" && entry.Relation != "IMPORTS" {
 			annotations = append(annotations, entry.Relation)
 		}
 		if entry.Via != "" {
@@ -1094,7 +1158,7 @@ func impactBundlePath(filePath string) bool {
 // about what its change breaks.
 func impactDegenerateReason(response impactResponse) string {
 	if r := response.Traversal; r != nil {
-		if len(r.Results)+len(r.CoveringTests) == 0 {
+		if len(r.Results)+len(r.CoveringTests) == 0 && response.Importers == nil {
 			return "no dependency paths found within traversal limits"
 		}
 		return ""
@@ -1121,16 +1185,21 @@ func impactDegenerateReason(response impactResponse) string {
 	// though it were a blast radius. Co-change joins the numerator because it is the one heuristic that
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
 	structural := response.Callers.Total + response.Callees.Total +
-		response.TypeConsumers.Total + response.CoChanges.Total
+		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
+	if response.Importers != nil {
+		structural += response.Importers.Total
+	}
 	if structural == 0 {
 		return impactDegenerateNoRelations
 	}
 	// Every hit in built output, and there has to BE at least one hit — an all-empty section set is the
 	// case above, not this one.
 	seen := false
-	for _, section := range []impactSection{
-		response.Callers, response.Callees, response.TypeConsumers, response.DataFlows,
-	} {
+	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows}
+	if response.Importers != nil {
+		sections = append(sections, *response.Importers)
+	}
+	for _, section := range sections {
 		for _, entry := range section.Entries {
 			if entry.Endpoint.FilePath == "" {
 				continue
@@ -1196,11 +1265,33 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 	if response == nil || response.Focus == nil {
 		return
 	}
+	flagged := flaggedSourceFiles(header.PartialFailures)
+	sections := []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
+		&response.DataFlows, &response.CoChanges, &response.Siblings}
+	if response.Readers != nil {
+		sections = append(sections, response.Readers)
+	}
+	if response.Importers != nil {
+		sections = append(sections, response.Importers)
+	}
+	for _, section := range sections {
+		for i := range section.Entries {
+			entry := &section.Entries[i]
+			entry.EvidenceState = capEdgeEvidence(entry.EvidenceState, flagged, response.Focus.FilePath, entry.Endpoint.FilePath)
+			section.EvidenceState = sem.WorstEvidenceState(section.EvidenceState, entry.EvidenceState)
+		}
+	}
 	worst := sem.WorstEvidenceState(
 		response.Callers.EvidenceState, response.Callees.EvidenceState,
 		response.TypeConsumers.EvidenceState, response.DataFlows.EvidenceState,
 		response.CoChanges.EvidenceState, response.Siblings.EvidenceState,
 	)
+	if response.Readers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
+	}
+	if response.Importers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Importers.EvidenceState)
+	}
 	if r := response.Traversal; r != nil {
 		worst = sem.WorstEvidenceState(worst, r.EvidenceState)
 	}
@@ -1208,12 +1299,21 @@ func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader
 		worst = sem.WorstEvidenceState(worst, sem.EvidenceRequiresVerification)
 	}
 	worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(response.Focus.Language))
+	worst = sem.WorstEvidenceState(worst, completenessEvidenceCap(response.CompletenessScope))
 	response.EvidenceState = worst
 	if worst == sem.EvidenceRequiresVerification {
 		name := response.Query
 		if display := endpointDisplayName(*response.Focus); display != "" {
 			name = display
 		}
-		response.EvidenceNote = sem.EvidenceVerificationNote(name)
+		var flaggedAt []string
+		for _, section := range sections {
+			for _, entry := range section.Entries {
+				if entry.EvidenceState == sem.EvidenceRequiresVerification {
+					flaggedAt = append(flaggedAt, endpointLocation(entry.Endpoint, entry.CallSite))
+				}
+			}
+		}
+		response.EvidenceNote = verificationNote(name, response.CompletenessScope, flaggedAt)
 	}
 }

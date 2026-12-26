@@ -1,0 +1,22 @@
+fixture-archive v1
+file "src/components/SiteHeader.vue" 85
+<script setup lang="ts">
+const t = 1
+</script>
+<template><h1>{{ t }}</h1></template>
+
+file "src/index.ts" 114
+export { default as SiteHeader } from './components/SiteHeader.vue'
+export { tsHelper as th } from './lib/helper'
+
+file "src/lib/helper.ts" 41
+export function tsHelper() { return 1; }
+
+file "src/main.ts" 139
+import { tsHelper } from '@/lib/helper'
+import SiteHeader from '@/components/SiteHeader.vue'
+export function boot() { return tsHelper(); }
+
+file "tsconfig.json" 73
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } } }
+

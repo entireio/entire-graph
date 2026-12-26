@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Svc.groovy" 328
+package demo
+import groovy.json.JsonSlurper
+interface Greeter { String greet(String n) }
+class Base { def helper() { 1 } }
+class Svc extends Base implements Greeter {
+    String greet(String n) { return fmt(n) }
+    private String fmt(String n) { "hi $n" }
+    def run() { helper(); greet("x") }
+}
+def top() { new Svc().run() }
+
+file "build.gradle" 103
+plugins { id 'java' }
+dependencies { implementation 'x:y:1.0' }
+task hello { doLast { println 'hi' } }
+

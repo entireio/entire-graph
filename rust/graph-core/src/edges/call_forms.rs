@@ -2,7 +2,12 @@
 use super::*;
 use std::collections::BTreeMap;
 
-pub(super) fn extend<'a>(lang: &str, text: &'a str, names: &mut BTreeMap<&'a str, bool>) {
+pub(super) fn extend<'a>(
+    lang: &str,
+    text: &'a str,
+    names: &mut BTreeMap<&'a str, bool>,
+    mut tokens: Option<&mut scip::Tokens>,
+) {
     let pattern = match lang {
         "Clojure" | "ClojureScript" => re!(r"\(\s*([A-Za-z0-9_.$!?*+\-<>=/]+)"),
         "Kotlin" => re!(r"\b([A-Za-z_]\w*)[ \t]*\{"),
@@ -186,6 +191,22 @@ pub(super) fn extend<'a>(lang: &str, text: &'a str, names: &mut BTreeMap<&'a str
             continue;
         }
         names.insert(name, false);
+        if let Some(tokens) = tokens.as_deref_mut() {
+            // Lua and Zig additions are member accesses. Their bare calls
+            // already use the common scanner. Julia has a separate resolver.
+            // syntax::call_sites already masks data in SQL and Clojure.
+            match lang {
+                "SQL" | "Kotlin" => tokens.push(name, span.start),
+                "Clojure" | "ClojureScript" => {
+                    // Measure only the name after an optional namespace.
+                    // Omit .member and Class. interop from direct-call sites.
+                    if text[span.clone()].rsplit('/').next() == Some(name) {
+                        tokens.push(name, span.end - name.len());
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -202,6 +223,30 @@ pub(super) fn local_reason(lang: &str, to: &Symbol) -> &'static str {
 mod tests {
     use super::*;
     #[test]
+    fn measured_head_offsets_keep_the_written_token() {
+        for (lang, text, name) in [
+            (
+                "SQL",
+                "SELECT '🐍 price(0)'; CREATE FUNCTION run() RETURNS int AS 'SELECT price(1) + price(2);' LANGUAGE SQL; -- price(3)",
+                "price",
+            ),
+            (
+                "Clojure",
+                "(do \"🐍 go!\" (ns/go! 1) (go! 2) \"go!\")",
+                "go!",
+            ),
+        ] {
+            let mut names = BTreeMap::new();
+            let mut tokens = scip::Tokens::default();
+            let file = File { language: lang.into(), ..Default::default() };
+            let filtered = crate::syntax::call_sites::filtered(&file, text);
+            extend(lang, filtered.as_deref().unwrap_or(text), &mut names, Some(&mut tokens));
+            let offsets: Vec<_> = text.match_indices(name).map(|(i, _)| i).collect();
+            assert_eq!(tokens.offsets(name), &offsets[1..3], "{lang}");
+        }
+    }
+
+    #[test]
     fn list_heads_and_selectors() {
         for (lang, body, name) in [
             ("Clojure", "(defn run [] (lib/do-it 3))", "do-it"),
@@ -211,7 +256,7 @@ mod tests {
             ("Julia", "update!(a)", "update!"),
         ] {
             let mut names = BTreeMap::new();
-            extend(lang, body, &mut names);
+            extend(lang, body, &mut names, None);
             assert_eq!(names.into_keys().collect::<Vec<_>>(), [name], "{lang}");
         }
     }

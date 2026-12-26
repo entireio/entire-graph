@@ -1,0 +1,64 @@
+stats files=3 parsed=3 symbols=17 relations=41 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "oth/oth.go" Go
+file "svc/svc.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:oth/oth.go:type:X 3-3 "X struct{}"
+symbol Go:oth/oth.go:method:X.Greet 5-5 "func (x *X) Greet()" qualified "X.Greet" in Go:oth/oth.go:type:X
+symbol Go:oth/oth.go:method:X.Log 6-6 "func (x *X) Log()" qualified "X.Log" in Go:oth/oth.go:type:X
+symbol Go:svc/svc.go:type:Greeter 3-3 "Greeter struct{}"
+symbol Go:svc/svc.go:method:Greeter.Greet 5-5 "func (g *Greeter) Greet()" qualified "Greeter.Greet" in Go:svc/svc.go:type:Greeter
+symbol Go:svc/svc.go:type:Logger 7-7 "Logger struct{}"
+symbol Go:svc/svc.go:method:Logger.Log 9-9 "func (l *Logger) Log()" qualified "Logger.Log" in Go:svc/svc.go:type:Logger
+symbol Go:svc/svc.go:type:Server 11-11 "Server struct{ logger *Logger }"
+symbol Go:svc/svc.go:field:Server.logger 11-11 "logger *Logger" qualified "Server.logger" in Go:svc/svc.go:type:Server
+symbol Go:svc/svc.go:method:Server.Run 13-13 "func (s *Server) Run()" qualified "Server.Run" in Go:svc/svc.go:type:Server
+symbol Go:svc/svc.go:function:ViaParam 15-15 "func ViaParam(g *Greeter)"
+symbol Go:svc/svc.go:function:ViaVar 17-20 "func ViaVar()"
+symbol Go:svc/svc.go:function:ViaLit 22-25 "func ViaLit()"
+symbol Go:svc/svc.go:function:ViaVarLit 27-30 "func ViaVarLit()"
+symbol Go:svc/svc.go:function:NewGreeter 32-32 "func NewGreeter() *Greeter"
+symbol Go:svc/svc.go:function:ViaCtor 34-37 "func ViaCtor()"
+CALLS Go:svc/svc.go:function:ViaCtor -> Go:svc/svc.go:function:NewGreeter exact 0.92 file/symbol
+CALLS Go:svc/svc.go:function:ViaCtor -> Go:svc/svc.go:method:Greeter.Greet type_inferred 0.77 file/symbol
+CALLS Go:svc/svc.go:function:ViaLit -> Go:svc/svc.go:method:Greeter.Greet type_inferred 0.85 file/symbol
+CALLS Go:svc/svc.go:function:ViaParam -> Go:svc/svc.go:method:Greeter.Greet type_inferred 0.85 file/symbol
+CALLS Go:svc/svc.go:function:ViaVarLit -> Go:svc/svc.go:method:Greeter.Greet type_inferred 0.85 file/symbol
+CALLS Go:svc/svc.go:function:ViaVar -> Go:svc/svc.go:method:Greeter.Greet type_inferred 0.85 file/symbol
+CALLS Go:svc/svc.go:method:Server.Run -> Go:svc/svc.go:method:Logger.Log type_inferred 0.77 file/symbol
+CONTAINS Go:oth/oth.go:type:X -> Go:oth/oth.go:method:X.Greet exact 1 file/symbol
+CONTAINS Go:oth/oth.go:type:X -> Go:oth/oth.go:method:X.Log exact 1 file/symbol
+CONTAINS Go:svc/svc.go:type:Greeter -> Go:svc/svc.go:method:Greeter.Greet exact 1 file/symbol
+CONTAINS Go:svc/svc.go:type:Logger -> Go:svc/svc.go:method:Logger.Log exact 1 file/symbol
+CONTAINS Go:svc/svc.go:type:Server -> Go:svc/svc.go:field:Server.logger exact 1 file/symbol
+CONTAINS Go:svc/svc.go:type:Server -> Go:svc/svc.go:method:Server.Run exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:oth/oth.go -> Go:oth/oth.go:method:X.Greet exact 1 file/symbol
+DEFINES file:oth/oth.go -> Go:oth/oth.go:method:X.Log exact 1 file/symbol
+DEFINES file:oth/oth.go -> Go:oth/oth.go:type:X exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:field:Server.logger exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:NewGreeter exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:ViaCtor exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:ViaLit exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:ViaParam exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:ViaVar exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:function:ViaVarLit exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:method:Greeter.Greet exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:method:Logger.Log exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:method:Server.Run exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:type:Greeter exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:type:Logger exact 1 file/symbol
+DEFINES file:svc/svc.go -> Go:svc/svc.go:type:Server exact 1 file/symbol
+PARAM_TYPE Go:svc/svc.go:function:ViaParam -> Go:svc/svc.go:type:Greeter exact 0.85 file/symbol
+READS_FIELD Go:svc/svc.go:method:Server.Run -> Go:svc/svc.go:field:Server.logger type_inferred 0.9 file/symbol
+RETURNS_TYPE Go:svc/svc.go:function:NewGreeter -> Go:svc/svc.go:type:Greeter exact 0.85 file/symbol
+USES_TYPE Go:oth/oth.go:method:X.Greet -> Go:oth/oth.go:type:X exact 0.85 file/symbol
+USES_TYPE Go:oth/oth.go:method:X.Log -> Go:oth/oth.go:type:X exact 0.85 file/symbol
+USES_TYPE Go:svc/svc.go:function:NewGreeter -> Go:svc/svc.go:type:Greeter exact 0.85 file/symbol
+USES_TYPE Go:svc/svc.go:function:ViaParam -> Go:svc/svc.go:type:Greeter exact 0.85 file/symbol
+USES_TYPE Go:svc/svc.go:method:Greeter.Greet -> Go:svc/svc.go:type:Greeter exact 0.85 file/symbol
+USES_TYPE Go:svc/svc.go:method:Logger.Log -> Go:svc/svc.go:type:Logger exact 0.85 file/symbol
+USES_TYPE Go:svc/svc.go:method:Server.Run -> Go:svc/svc.go:type:Server exact 0.85 file/symbol
+USES_TYPE Go:svc/svc.go:type:Server -> Go:svc/svc.go:type:Logger exact 0.85 file/symbol
+records sha256 e4582a6d2b0508031414617aba695b3b60f2203a7e36faec5286f9dffcb7e7f7

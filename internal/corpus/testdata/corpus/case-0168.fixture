@@ -1,0 +1,49 @@
+fixture-archive v1
+file "matlab/Shape.m" 222
+classdef Shape < handle
+    properties
+        Name
+    end
+    methods
+        function obj = Shape(name)
+            obj.Name = name;
+        end
+        function a = area(obj)
+            a = 0;
+        end
+    end
+end
+
+file "matlab/loadjson.m" 428
+function data = loadjson(fname, varargin)
+% LOADJSON parse a JSON file
+    opt = struct('a', 1);
+    str = fileread(fname);
+    data = parse_value(str, opt);
+end
+
+function val = parse_value(str, opt)
+    if str(1) == '['
+        val = parse_array(str, opt);
+    else
+        val = str2double(str);
+    end
+end
+
+function arr = parse_array(str, opt)
+    arr = {};
+    for i = 1:numel(str)
+        arr{end+1} = str(i);
+    end
+end
+
+file "objc/Foo.m" 161
+#import <Foundation/Foundation.h>
+@interface Foo : NSObject
+- (int)bar;
+@end
+@implementation Foo
+- (int)bar { return [self baz]; }
+- (int)baz { return 1; }
+@end
+

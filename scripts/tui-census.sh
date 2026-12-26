@@ -104,6 +104,7 @@ cmd_plan() {
     context)      echo "run:--task 'greet by name'" ;;
     snapshot|symbols|edges) echo "run:" ;;
     stats)        echo "run:--sessions-dir '$SESSIONS_DIR'" ;;
+    cache)        echo "run:prune --dry-run" ;;  # reports only; removes nothing
     setup)        echo "run:--no-claude-hook" ;;  # writes only inside the scratch repo
     hook)         echo "skip:Claude Code hook plumbing; expects hook JSON on stdin" ;;
     snapshot-query) echo "skip:needs a pregenerated compact snapshot (--input); output is machine NDJSON" ;;

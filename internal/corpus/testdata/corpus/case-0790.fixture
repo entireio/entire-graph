@@ -1,0 +1,24 @@
+fixture-archive v1
+file "frm.py" 55
+from pkg import helper
+
+def go2():
+    return helper()
+
+file "main.py" 63
+import pkg
+
+def go():
+    pkg.helper()
+    return pkg.Engine()
+
+file "pkg/__init__.py" 33
+from .core import Engine, helper
+
+file "pkg/core.py" 51
+class Engine:
+    pass
+
+def helper():
+    return 1
+

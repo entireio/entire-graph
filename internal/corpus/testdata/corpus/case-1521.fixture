@@ -1,0 +1,30 @@
+fixture-archive v1
+file "a.R" 767
+library(R6)
+require(stats)
+source("b.R")
+add <- function(x, y) { helper(x) + y }
+sub = function(x, y) x - y
+function(x) { x * 2 } -> dbl
+Animal <- R6::R6Class("Animal",
+  public = list(
+    speak = function() { private$noise(); self$name() },
+    name = function() "a"
+  ),
+  private = list(noise = function() add(1, 2))
+)
+Dog <- R6Class("Dog", inherit = Animal, public = list(
+  speak = function() { super$speak(); helper(1) }
+))
+setClass("Person", representation(name = "character"))
+setClass("Student", contains = "Person")
+setGeneric("greet", function(obj) standardGeneric("greet"))
+setMethod("greet", "Person", function(obj) { add(1, 2) })
+print.Animal <- function(x, ...) { add(1, 2) }
+read.thing <- function(p) p
+#' @export
+exported_fn <- function() helper(1)
+
+file "b.R" 24
+helper <- function(x) x
+

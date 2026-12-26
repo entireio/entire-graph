@@ -1,0 +1,17 @@
+fixture-archive v1
+file "lib.ts" 74
+export function bar() { return 1; }
+export function plain() { return 2; }
+
+file "use.ts" 182
+import { bar as baz, plain } from './lib';
+export function useAlias() {
+  return baz();
+}
+export const arrow = () => {
+  return baz();
+};
+export function ctl() {
+  return plain();
+}
+

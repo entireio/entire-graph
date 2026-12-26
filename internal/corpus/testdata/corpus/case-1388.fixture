@@ -1,0 +1,22 @@
+fixture-archive v1
+file "app/templates/base.html" 60
+<html><body>{% block content %}{% endblock %}</body></html>
+
+file "app/templates/owners/owner_detail.html" 60
+{% extends "base.html" %}
+{% include "owners/_pets.html" %}
+
+file "app/templates/owners/owner_list.html" 123
+{% extends "base.html" %}
+{% block content %}<ul>{% for o in owners %}<li>{{ o.name }}</li>{% endfor %}</ul>{% endblock %}
+
+file "app/views.py" 254
+from django.shortcuts import render
+from django.views.generic import ListView
+
+class OwnerListView(ListView):
+    template_name = "owners/owner_list.html"
+
+def owner_detail(request, pk):
+    return render(request, "owners/owner_detail.html", {"pk": pk})
+

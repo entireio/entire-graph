@@ -1,0 +1,32 @@
+fixture-archive v1
+file "src/InJs.js" 102
+import { PricingButton } from './PricingButton';
+export function InJs() { return <PricingButton />; }
+
+file "src/Legacy.jsx" 123
+import { PricingButton } from './PricingButton';
+export function Legacy() { return <section><PricingButton /></section>; }
+
+file "src/Page.tsx" 231
+import { PricingButton, Tabs } from './PricingButton';
+import { motion } from 'framer-motion';
+export function Page() {
+  return <div><PricingButton /><Tabs.Panel>hi</Tabs.Panel><motion.div /></div>;
+}
+function div() { return 1; }
+
+file "src/PricingButton.tsx" 178
+export function PricingButton() { return <button>Buy</button>; }
+export const Tabs = { Panel: function Panel() { return <div/>; } };
+export function Panel2() { return <span/>; }
+
+file "src/assert.ts" 142
+export function conv(value: unknown) { const n = <number>value; return helperAfter(n); }
+export function helperAfter(n: number) { return n; }
+
+file "src/mod.cts" 40
+export function fromCts() { return 1; }
+
+file "src/mod.mts" 40
+export function fromMts() { return 1; }
+

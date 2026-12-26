@@ -1,0 +1,32 @@
+fixture-archive v1
+file "A.java" 138
+class JBase { public int init() { return 1; } }
+class JChild extends JBase {
+  @Override public int init() { return super.init() + 1; }
+}
+
+file "a.kt" 137
+open class KBase { open fun init(): Int { return 1 } }
+class KChild : KBase() {
+  override fun init(): Int { return super.init() + 1 }
+}
+
+file "a.py" 220
+class PBase:
+    def __init__(self):
+        self.x = 1
+    def init(self):
+        return 1
+
+class PChild(PBase):
+    def __init__(self):
+        super().__init__()
+    def init(self):
+        return super().init() + 1
+
+file "a.ts" 133
+export class Base { init(): number { return 1; } }
+export class Child extends Base {
+  init(): number { return super.init() + 1; }
+}
+

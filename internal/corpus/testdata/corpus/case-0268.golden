@@ -1,0 +1,73 @@
+stats files=6 parsed=6 symbols=17 relations=43 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/lib.rs" Rust
+file "src/manager.rs" Rust
+file "src/other.rs" Rust
+file "src/reexp.rs" Rust
+file "src/types.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/manager.rs:function:run 5-9 "pub fn run(p: &Foo) -> i32"
+symbol Rust:src/other.rs:struct:Foo 1-1 "pub struct Foo"
+symbol Rust:src/other.rs:field:Foo.a 1-1 "a i32" qualified "Foo.a" in Rust:src/other.rs:struct:Foo
+symbol Rust:src/other.rs:method:Foo.build 3-3 "pub fn build() -> Foo" qualified "Foo.build" in Rust:src/other.rs:struct:Foo
+symbol Rust:src/other.rs:method:Foo.go 4-4 "pub fn go(&self) -> i32" qualified "Foo.go" in Rust:src/other.rs:struct:Foo
+symbol Rust:src/other.rs:function:helper 6-6 "pub fn helper() -> i32"
+symbol Rust:src/reexp.rs:function:viaglob 3-3 "pub fn viaglob() -> i32"
+symbol Rust:src/types.rs:struct:Foo 1-1 "pub struct Foo"
+symbol Rust:src/types.rs:field:Foo.a 1-1 "a i32" qualified "Foo.a" in Rust:src/types.rs:struct:Foo
+symbol Rust:src/types.rs:method:Foo.build 3-3 "pub fn build() -> Foo" qualified "Foo.build" in Rust:src/types.rs:struct:Foo
+symbol Rust:src/types.rs:method:Foo.go 4-4 "pub fn go(&self) -> i32" qualified "Foo.go" in Rust:src/types.rs:struct:Foo
+symbol Rust:src/types.rs:enum:Mode 6-6 "pub enum Mode"
+symbol Rust:src/types.rs:function:helper 7-7 "pub fn helper() -> i32"
+CALLS Rust:src/manager.rs:function:run -> Rust:src/other.rs:function:helper import_resolved 0.86 module/symbol
+CALLS Rust:src/manager.rs:function:run -> Rust:src/other.rs:method:Foo.build import_resolved 0.86 module/symbol
+CALLS Rust:src/manager.rs:function:run -> Rust:src/other.rs:method:Foo.go type_inferred 0.77 module/symbol
+CALLS Rust:src/reexp.rs:function:viaglob -> Rust:src/types.rs:function:helper import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/other.rs:struct:Foo -> Rust:src/other.rs:field:Foo.a exact 1 file/symbol
+CONTAINS Rust:src/other.rs:struct:Foo -> Rust:src/other.rs:method:Foo.build exact 1 file/symbol
+CONTAINS Rust:src/other.rs:struct:Foo -> Rust:src/other.rs:method:Foo.go exact 1 file/symbol
+CONTAINS Rust:src/types.rs:struct:Foo -> Rust:src/types.rs:field:Foo.a exact 1 file/symbol
+CONTAINS Rust:src/types.rs:struct:Foo -> Rust:src/types.rs:method:Foo.build exact 1 file/symbol
+CONTAINS Rust:src/types.rs:struct:Foo -> Rust:src/types.rs:method:Foo.go exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/manager.rs -> Rust:src/manager.rs:function:run exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:field:Foo.a exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:function:helper exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:method:Foo.build exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:method:Foo.go exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:struct:Foo exact 1 file/symbol
+DEFINES file:src/reexp.rs -> Rust:src/reexp.rs:function:viaglob exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:enum:Mode exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:field:Foo.a exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:function:helper exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:method:Foo.build exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:method:Foo.go exact 1 file/symbol
+DEFINES file:src/types.rs -> Rust:src/types.rs:struct:Foo exact 1 file/symbol
+IMPORTS file:src/manager.rs -> file:src/other.rs import_resolved 0.88 module/file
+IMPORTS file:src/manager.rs -> file:src/types.rs import_resolved 0.88 module/file
+IMPORTS file:src/reexp.rs -> file:src/types.rs import_resolved 0.88 module/file
+PARAM_TYPE Rust:src/manager.rs:function:run -> Rust:src/other.rs:struct:Foo import_resolved 0.85 module/symbol
+RETURNS_TYPE Rust:src/other.rs:method:Foo.build -> Rust:src/other.rs:struct:Foo exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/types.rs:method:Foo.build -> Rust:src/types.rs:struct:Foo exact 0.85 file/symbol
+SIMILAR_TO Rust:src/other.rs:function:helper -> Rust:src/types.rs:function:helper pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/other.rs:method:Foo.build -> Rust:src/types.rs:method:Foo.build pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/other.rs:method:Foo.go -> Rust:src/types.rs:method:Foo.go pattern 1 workspace/symbol
+USES_TYPE Rust:src/manager.rs:function:run -> Rust:src/other.rs:struct:Foo import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/other.rs:method:Foo.build -> Rust:src/other.rs:struct:Foo exact 0.85 file/symbol
+USES_TYPE Rust:src/types.rs:method:Foo.build -> Rust:src/types.rs:struct:Foo exact 0.85 file/symbol
+records sha256 f03e227178e11bda7b5e55342130f6ea8fc284d6116ca11f7574d61613b1c7ed

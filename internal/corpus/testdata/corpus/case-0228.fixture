@@ -1,0 +1,31 @@
+fixture-archive v1
+file "a.php" 1447
+<?php
+class Repo { public function find(): void {} public function __construct() {} }
+class Mailer { public function send(): void {} public function find(): void {} }
+class Factory {
+    public function repo(): Repo { return new Repo(); }
+    /** @return Mailer */
+    public function mailer() { return new Mailer(); }
+    public function inferred() { return new Mailer(); }
+    public static function make(): Factory { return new Factory(); }
+}
+function makeRepo(): Repo { return new Repo(); }
+class User {
+    private $stored;
+    private static ?Repo $inst = null;
+    public function __construct() { $this->stored = new Mailer(); }
+    public function viaReturn(Factory $f): void { $r = $f->repo(); $r->find(); }
+    public function viaChain(Factory $f): void { $f->repo()->find(); }
+    public function viaDocReturn(Factory $f): void { $f->mailer()->send(); }
+    public function viaInferred(Factory $f): void { $f->inferred()->send(); }
+    public function viaFunc(): void { makeRepo()->find(); }
+    public function viaStaticChain(): void { Factory::make()->repo()->find(); }
+    /** @param Mailer $m */
+    public function viaDocParam($m): void { $m->send(); }
+    public function viaVar($x): void { /** @var Mailer $y */ $y = $x; $y->send(); }
+    public function viaStoredProp(): void { $this->stored->send(); }
+    public function viaStaticProp(): void { self::$inst->find(); }
+    public function viaNew(): void { $r = new Repo(); }
+}
+

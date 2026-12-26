@@ -1,0 +1,11 @@
+fixture-archive v1
+file "café.py" 56
+def brew():
+    return 1
+def serve():
+    return brew()
+
+file "plain.py" 25
+def brew():
+    return 2
+

@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=5 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:class:用户 1-2 "class 用户"
+symbol Python:m.py:class:订单 3-4 "class 订单"
+symbol Python:m.py:class:Заказ 5-6 "class Заказ"
+symbol Python:m.py:class:URLСервис 7-8 "class URLСервис"
+symbol Python:m.py:class:URL 9-10 "class URL"
+DEFINES file:m.py -> Python:m.py:class:URL exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:URLСервис exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:Заказ exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:用户 exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:订单 exact 1 file/symbol
+records sha256 36624d2a99a5acb9b4f97541030d8c9b03ca1eccd5613ce8f37e26a72a9edacf

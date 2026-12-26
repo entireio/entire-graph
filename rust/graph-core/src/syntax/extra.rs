@@ -8,8 +8,17 @@ extern "C" {
     fn ts_node_parent(n: Node) -> Node;
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static PARENT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Node {
     pub(super) fn parent(self) -> Option<Node> {
+        // ts_node_parent searches down from the root; the scope table's
+        // counting test asserts it never calls this.
+        #[cfg(test)]
+        PARENT_CALLS.with(|c| c.set(c.get() + 1));
         let n = unsafe { ts_node_parent(self) };
         (!n.id.is_null()).then_some(n)
     }
@@ -95,6 +104,58 @@ fn clojure_symbol(n: Node, src: &[u8]) -> Option<&[u8]> {
     trim(n.field(b"name").unwrap_or(n).text(src))
         .rsplit(|&b| b == b'/')
         .next()
+}
+
+/// Byte ranges of the code an OCaml implementation runs at its top level,
+/// read from the syntax tree whatever lines it spans: the body of a `let`
+/// that binds no name (`let () = ...`, `let _ = ...`) and a top-level
+/// expression item. None when the tree has an error, so nothing is guessed.
+pub(crate) fn ocaml_top_level(src: &[u8]) -> Option<Vec<std::ops::Range<usize>>> {
+    let masked = module_sites::masked(Language::OCaml, src);
+    let mut parser = Parser::new(unsafe { tree_sitter_ocaml() });
+    let tree = parser.parse(&masked)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    if root.has_error() {
+        return None;
+    }
+    let mut out = Vec::new();
+    for n in root.children() {
+        match n.ty() {
+            b"value_definition" if !ocaml_binds_name(n, &masked) => {
+                for binding in n.children() {
+                    if let Some(body) = binding
+                        .field(b"body")
+                        .filter(|_| binding.ty() == b"let_binding")
+                    {
+                        out.push(body.start()..body.end());
+                    }
+                }
+            }
+            b"expression_item" => out.push(n.start()..n.end()),
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+// Whether a let definition binds any name: a unit or wildcard pattern in
+// every binding binds none.
+fn ocaml_binds_name(n: Node, src: &[u8]) -> bool {
+    let bindings: Vec<_> = n
+        .children()
+        .into_iter()
+        .filter(|c| c.ty() == b"let_binding")
+        .collect();
+    bindings.is_empty()
+        || bindings.into_iter().any(|binding| {
+            let Some(pattern) = binding
+                .field(b"pattern")
+                .or_else(|| binding.children().into_iter().next())
+            else {
+                return true;
+            };
+            !(pattern.ty() == b"unit" || pattern.ty() == b"value_name" && pattern.text(src) == b"_")
+        })
 }
 
 fn haskell_adjacent(n: Node, next: bool) -> Option<Node> {
@@ -280,6 +341,8 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"class" if lang == Language::Haskell => Class,
         b"record_declaration" if matches!(lang, Language::Java | Language::CSharp) => Class,
+        // `@interface Audited` declares the annotation type `@Audited` uses.
+        b"annotation_type_declaration" if lang == Language::Java => Annotation,
         b"delegate_declaration" if lang == Language::CSharp => Type,
         b"mixin_declaration" if lang == Language::Dart => Trait,
         b"object_declaration" if lang == Language::Kotlin => Class,
@@ -405,6 +468,9 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         b"function_declaration" if lang == Language::Kotlin => {
             return Some((Function, n.child(b"simple_identifier")?.text(src)))
         }
+        // `let () = main ()` and `let _ = f ()` bind no name: they are
+        // top-level code, not declarations.
+        b"value_definition" if lang == Language::OCaml && !ocaml_binds_name(n, src) => return None,
         b"function_declaration" | b"value_definition" => Function,
         b"function_definition" if lang == Language::R => return None,
         b"function_definition" | b"macro_definition" if lang == Language::Julia => {
@@ -415,7 +481,7 @@ fn declaration(n: Node, src: &[u8], lang: Language, local: bool) -> Option<(Kind
         }
         b"function_definition" => Function,
         b"function_statement" if lang == Language::Lua => {
-            let line = trim(n.text(src));
+            let line = trim(&src[lua_head_start(n)..n.end()]);
             let head = trim(line.strip_prefix(b"local").unwrap_or(line));
             let name = trim(head.strip_prefix(b"function")?)
                 .split(|&b| b == b'(')
@@ -517,6 +583,60 @@ fn sql_declaration(n: Node, src: &[u8]) -> Option<(Kind, Vec<u8>)> {
     Some((kind, name))
 }
 
+// The PHP mask parses a constant in an enum body as a case. In the original
+// source its `case` keyword token is `const` or a modifier instead. Check
+// the token, not the node: a node starts at its attributes.
+fn php_enum_const(n: Node, src: &[u8]) -> bool {
+    n.all_children()
+        .into_iter()
+        .find(|c| c.ty() == b"case")
+        .is_some_and(|keyword| !src[keyword.start()..keyword.end()].eq_ignore_ascii_case(b"case"))
+}
+
+// The byte ranges of a masked enum constant's elements, each `NAME = value`
+// as a const_element would span it, read from the original source.
+fn php_const_elements(n: Node, src: &[u8]) -> Vec<(usize, usize)> {
+    let Some(name) = n.child(b"name") else {
+        return Vec::new();
+    };
+    let base = name.start();
+    let comments = super::mask::php_blank_comments(&src[base..n.end()], true);
+    let code = super::mask::php_blank_code(&src[base..n.end()], true);
+    let mut spans = Vec::new();
+    let (mut depth, mut from) = (0usize, 0);
+    for (i, &c) in code.iter().enumerate() {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' | b';' if depth == 0 => {
+                spans.push((from, i));
+                from = i + 1;
+            }
+            _ => {}
+        }
+    }
+    spans.push((from, code.len()));
+    // Trim with comments blanked, so a comment around an element is not
+    // part of it; string literals stay.
+    spans
+        .into_iter()
+        .filter_map(|(a, b)| {
+            let text = &comments[a..b];
+            let lead = text.len() - text.trim_ascii_start().len();
+            let text = text.trim_ascii();
+            (!text.is_empty()).then(|| (base + a + lead, base + a + lead + text.len()))
+        })
+        .collect()
+}
+
+fn php_const_name(src: &[u8], start: usize) -> &[u8] {
+    let len = src[start..]
+        .iter()
+        .take_while(|&&c| c == b'_' || c.is_ascii_alphanumeric() || c >= 0x80)
+        .count();
+    &src[start..start + len]
+}
+
 fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
     match n.ty() {
         b"field_declaration" if matches!(lang, Language::Java | Language::CSharp) => {
@@ -529,7 +649,9 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
                 .filter(|s| !s.is_empty())
                 .collect();
         }
-        b"enum_case" if lang == Language::Php => return vec![n.ident(src)],
+        b"enum_case" if lang == Language::Php && !php_enum_const(n, src) => {
+            return vec![n.ident(src)]
+        }
         b"enum_member_declaration" if lang == Language::CSharp => return vec![n.ident(src)],
         b"enum_entry" if matches!(lang, Language::Kotlin | Language::Swift) => {
             return n
@@ -587,6 +709,17 @@ fn fields(n: Node, src: &[u8], lang: Language, local: bool) -> Vec<&[u8]> {
                     return vec![];
                 }
             }
+            if lang == Language::Swift {
+                // A let or var in a function, closure, accessor or other
+                // statement list is a local, not a stored property.
+                let mut parent = unsafe { ts_node_parent(n) };
+                if parent.ty() == b"ERROR" && parent.children().len() == 1 {
+                    parent = unsafe { ts_node_parent(parent) };
+                }
+                if !matches!(parent.ty(), b"class_body" | b"enum_class_body") {
+                    return vec![];
+                }
+            }
             let name = n.field(b"name").or_else(|| {
                 n.child(b"variable_declaration")?
                     .child(b"simple_identifier")
@@ -629,6 +762,19 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             }
             ctx.initializer = false;
         }
+        // The PHP mask parses an enum constant as one bare case. Publish
+        // each of its elements as the class constant it is.
+        if lang == Language::Php && n.ty() == b"enum_case" && php_enum_const(n, src) {
+            let mut line = unsafe { ts_node_start_point(n).row as usize + 1 };
+            let mut at = n.start();
+            for (start, end) in php_const_elements(n, src) {
+                line += src[at..start].iter().filter(|&&b| b == b'\n').count();
+                at = start;
+                let row = out.emit(n, Variable, ctx.owner, php_const_name(src, start), ELEMENT);
+                out.elements.insert(row, (start, end, line));
+            }
+            continue;
+        }
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
@@ -665,14 +811,23 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             let lua_name;
             let name = if lang == Language::Lua && n.ty() == b"function_statement" {
                 // Both "A.B" and "A:B" publish the qualified name "A.B".
-                lua_name = n
-                    .child(b"function_name")
-                    .into_iter()
-                    .flat_map(Node::children)
-                    .filter(|child| child.ty() == b"identifier")
-                    .map(|child| trim(child.text(src)))
-                    .collect::<Vec<_>>()
-                    .join(&b'.');
+                // A projected Luau head keeps `<T>` in the file's text
+                // before "(", which no Lua name contains. Only then, and only
+                // in an intact node, the name is the identifier node instead.
+                lua_name = match n.child(b"function_name") {
+                    Some(qualified) => qualified
+                        .children()
+                        .into_iter()
+                        .filter(|child| child.ty() == b"identifier")
+                        .map(|child| trim(child.text(src)))
+                        .collect::<Vec<_>>()
+                        .join(&b'.'),
+                    None => n
+                        .child(b"identifier")
+                        .filter(|_| name.contains(&b'<') && !n.has_error())
+                        .map(|id| trim(id.text(src)).to_vec())
+                        .unwrap_or_default(),
+                };
                 if lua_name.is_empty() {
                     name
                 } else {
@@ -715,6 +870,15 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 && n.parent().is_some_and(|p| p.ty() == b"protocol_body")
             {
                 BODYLESS
+            } else if lang == Language::OCaml {
+                // A let expression also occurs outside a named callable.
+                if n.ty() == b"value_definition"
+                    && n.parent().is_some_and(|p| p.ty() == b"let_expression")
+                {
+                    LOCAL
+                } else {
+                    0
+                }
             } else if callable && ctx.local {
                 LOCAL
             } else {
@@ -761,10 +925,27 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         }
         stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
     }
-    out.rows.retain(|r| r.flags & SCOPE_ONLY == 0);
+    drop_scope_only(&mut out);
     out
 }
 const SCOPE_ONLY: u32 = 1 << 31;
+
+// Drop rows that only scope their children, keeping each element span on
+// the row it belongs to as the indices shift.
+fn drop_scope_only(out: &mut Declarations) {
+    let mut kept = 0;
+    let mut elements = std::collections::HashMap::with_capacity(out.elements.len());
+    for (i, row) in out.rows.iter().enumerate() {
+        if row.flags & SCOPE_ONLY == 0 {
+            if let Some(&span) = out.elements.get(&i) {
+                elements.insert(kept, span);
+            }
+            kept += 1;
+        }
+    }
+    out.elements = elements;
+    out.rows.retain(|r| r.flags & SCOPE_ONLY == 0);
+}
 
 fn dart_body(n: Node) -> Option<Node> {
     let p = unsafe { ts_node_parent(n) };
@@ -801,7 +982,13 @@ fn enclosing_js_block(mut node: Node) -> std::ops::Range<u32> {
     }
 }
 
-pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> Entity {
+pub(super) fn adjust(
+    row: &Row,
+    src: &[u8],
+    lang: Language,
+    mut e: Entity,
+    element: Option<(usize, usize, usize)>,
+) -> Entity {
     let n = row.node;
     let header = |end: usize| normalize(&String::from_utf8_lossy(&src[n.start()..end]));
     match lang {
@@ -809,8 +996,25 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
             // The Lua grammar includes preceding whitespace in the node.
             // Keep the published span, but do not consume a sibling on the
             // previous line when assigning calls to their enclosing function.
-            let body = n.text(src);
-            let prefix = &body[..body.len() - body.trim_ascii_start().len()];
+            let head = lua_head_start(n);
+            let prefix = &src[n.start()..head];
+            // Only a projected Luau file folds erased syntax into the span.
+            // Such a declaration starts at its own keyword.
+            if !prefix.iter().all(u8::is_ascii_whitespace) {
+                let block = String::from_utf8_lossy(&src[head..n.end()]);
+                e.start_line += prefix.iter().filter(|&&b| b == b'\n').count();
+                e.source_start_byte = head;
+                e.signature = normalize(&String::from_utf8_lossy(
+                    &src[head..n.header_end(src).max(head)],
+                ))
+                .trim_end_matches(['{', ':', ';', ' ', '\t', '\r', '\n'])
+                .trim()
+                .to_owned();
+                e.body_hash = hash(&normalize(&block));
+                e.fingerprint = fingerprint(&e, &block);
+                e.declaration_line = e.start_line;
+                return e;
+            }
             e.declaration_line = e.start_line + prefix.iter().filter(|&&b| b == b'\n').count();
             return e;
         }
@@ -907,6 +1111,24 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
                 return e;
             }
         }
+        Language::Hcl => return super::hcl::adjust(row, src, e),
+        Language::Php if n.ty() == b"enum_case" && row.kind == Kind::Variable => {
+            // Publish the span a class constant's const_element would have:
+            // from the name through the value, which the mask blanked.
+            let Some((start, end, line)) = element else {
+                return e;
+            };
+            let text = &src[start..end];
+            let block = String::from_utf8_lossy(text);
+            e.start_line = line;
+            e.end_line = e.start_line + text.iter().filter(|&&b| b == b'\n').count();
+            e.source_start_byte = start;
+            e.source_end_byte = end;
+            e.signature = normalize(&block).trim().to_owned();
+            e.body_hash = hash(&normalize(&block));
+            e.fingerprint = fingerprint(&e, &block);
+            return e;
+        }
         Language::Cue => {
             e.signature = n.signature(src);
             e.body_hash = hash(&normalize(&String::from_utf8_lossy(n.text(src))))
@@ -950,4 +1172,48 @@ pub(super) fn adjust(row: &Row, src: &[u8], lang: Language, mut e: Entity) -> En
         &String::from_utf8_lossy(&src[e.source_start_byte..e.source_end_byte]),
     );
     e
+}
+
+#[cfg(test)]
+mod element_span_tests {
+    use super::*;
+
+    #[test]
+    fn element_spans_follow_their_rows_past_scope_only_rows() {
+        let mut parser = Parser::new(unsafe { tree_sitter_php() });
+        let src = b"<?php\n";
+        let tree = parser.parse(src).unwrap();
+        let node = unsafe { ts_tree_root_node(tree.0) };
+        let mut out = Declarations::default();
+        out.emit(node, Kind::Class, None, b"Scope", SCOPE_ONLY);
+        let first = out.emit(node, Kind::Variable, None, b"A", ELEMENT);
+        out.emit(node, Kind::Class, None, b"Other", SCOPE_ONLY);
+        let second = out.emit(node, Kind::Variable, None, b"B", ELEMENT);
+        out.elements.insert(first, (1, 2, 3));
+        out.elements.insert(second, (4, 5, 6));
+        drop_scope_only(&mut out);
+        assert_eq!(out.rows.len(), 2);
+        assert_eq!(out.elements.get(&0), Some(&(1, 2, 3)));
+        assert_eq!(out.elements.get(&1), Some(&(4, 5, 6)));
+    }
+}
+
+// The pinned Lua grammar folds the whitespace before a function into its
+// first token. In a projected Luau file that span can hold erased syntax
+// (a type alias, an annotation), so the head starts where the keyword token
+// ends, less the keyword itself. In any other file the span is whitespace.
+fn lua_head_start(n: Node) -> usize {
+    let Some(first) = n.all_children().into_iter().next() else {
+        return n.start();
+    };
+    let keyword = match first.ty() {
+        b"local" => 5,
+        b"function_start" => 8,
+        _ => return n.start(),
+    };
+    first
+        .end()
+        .checked_sub(keyword)
+        .filter(|&start| start >= n.start())
+        .unwrap_or(n.start())
 }

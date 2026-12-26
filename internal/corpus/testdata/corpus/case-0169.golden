@@ -1,0 +1,144 @@
+stats files=20 parsed=20 symbols=21 relations=99 partial_failures=0 completeness=ok
+languages Python=semantic
+file "aaa_01.py" Python
+file "aaa_02.py" Python
+file "aaa_03.py" Python
+file "aaa_04.py" Python
+file "aaa_05.py" Python
+file "aaa_06.py" Python
+file "aaa_07.py" Python
+file "aaa_08.py" Python
+file "aaa_09.py" Python
+file "aaa_10.py" Python
+file "aaa_11.py" Python
+file "aaa_12.py" Python
+file "aaa_13.py" Python
+file "aaa_14.py" Python
+file "aaa_15.py" Python
+file "aaa_16.py" Python
+file "aaa_17.py" Python
+file "aaa_18.py" Python
+file "core.py" Python
+file "zzz.py" Python
+external external:import:core.save import "core.save"
+symbol Python:aaa_01.py:function:use_01 3-4 "def use_01()"
+symbol Python:aaa_02.py:function:use_02 3-4 "def use_02()"
+symbol Python:aaa_03.py:function:use_03 3-4 "def use_03()"
+symbol Python:aaa_04.py:function:use_04 3-4 "def use_04()"
+symbol Python:aaa_05.py:function:use_05 3-4 "def use_05()"
+symbol Python:aaa_06.py:function:use_06 3-4 "def use_06()"
+symbol Python:aaa_07.py:function:use_07 3-4 "def use_07()"
+symbol Python:aaa_08.py:function:use_08 3-4 "def use_08()"
+symbol Python:aaa_09.py:function:use_09 3-4 "def use_09()"
+symbol Python:aaa_10.py:function:use_10 3-4 "def use_10()"
+symbol Python:aaa_11.py:function:use_11 3-4 "def use_11()"
+symbol Python:aaa_12.py:function:use_12 3-4 "def use_12()"
+symbol Python:aaa_13.py:function:use_13 3-4 "def use_13()"
+symbol Python:aaa_14.py:function:use_14 3-4 "def use_14()"
+symbol Python:aaa_15.py:function:use_15 3-4 "def use_15()"
+symbol Python:aaa_16.py:function:use_16 3-4 "def use_16()"
+symbol Python:aaa_17.py:function:use_17 3-4 "def use_17()"
+symbol Python:aaa_18.py:function:use_18 3-4 "def use_18()"
+symbol Python:core.py:function:save 1-2 "def save(x)"
+symbol Python:zzz.py:function:sync 3-7 "def sync()"
+symbol Python:zzz.py:function:reset 9-11 "def reset()"
+CALLS Python:aaa_01.py:function:use_01 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_02.py:function:use_02 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_03.py:function:use_03 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_04.py:function:use_04 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_05.py:function:use_05 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_06.py:function:use_06 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_07.py:function:use_07 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_08.py:function:use_08 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_09.py:function:use_09 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_10.py:function:use_10 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_11.py:function:use_11 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_12.py:function:use_12 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_13.py:function:use_13 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_14.py:function:use_14 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_15.py:function:use_15 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_16.py:function:use_16 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_17.py:function:use_17 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:aaa_18.py:function:use_18 -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:zzz.py:function:reset -> Python:core.py:function:save import_resolved 0.86 module/symbol
+CALLS Python:zzz.py:function:sync -> Python:core.py:function:save import_resolved 0.86 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_01.py:function:use_01 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_02.py:function:use_02 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_03.py:function:use_03 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_04.py:function:use_04 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_05.py:function:use_05 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_06.py:function:use_06 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_07.py:function:use_07 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_08.py:function:use_08 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_09.py:function:use_09 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_10.py:function:use_10 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_11.py:function:use_11 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_12.py:function:use_12 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_13.py:function:use_13 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_14.py:function:use_14 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_15.py:function:use_15 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_16.py:function:use_16 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_17.py:function:use_17 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:aaa_18.py:function:use_18 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:zzz.py:function:reset import_resolved 0.75 module/symbol
+DATA_FLOWS Python:core.py:function:save -> Python:zzz.py:function:sync import_resolved 0.75 module/symbol
+DEFINES file:aaa_01.py -> Python:aaa_01.py:function:use_01 exact 1 file/symbol
+DEFINES file:aaa_02.py -> Python:aaa_02.py:function:use_02 exact 1 file/symbol
+DEFINES file:aaa_03.py -> Python:aaa_03.py:function:use_03 exact 1 file/symbol
+DEFINES file:aaa_04.py -> Python:aaa_04.py:function:use_04 exact 1 file/symbol
+DEFINES file:aaa_05.py -> Python:aaa_05.py:function:use_05 exact 1 file/symbol
+DEFINES file:aaa_06.py -> Python:aaa_06.py:function:use_06 exact 1 file/symbol
+DEFINES file:aaa_07.py -> Python:aaa_07.py:function:use_07 exact 1 file/symbol
+DEFINES file:aaa_08.py -> Python:aaa_08.py:function:use_08 exact 1 file/symbol
+DEFINES file:aaa_09.py -> Python:aaa_09.py:function:use_09 exact 1 file/symbol
+DEFINES file:aaa_10.py -> Python:aaa_10.py:function:use_10 exact 1 file/symbol
+DEFINES file:aaa_11.py -> Python:aaa_11.py:function:use_11 exact 1 file/symbol
+DEFINES file:aaa_12.py -> Python:aaa_12.py:function:use_12 exact 1 file/symbol
+DEFINES file:aaa_13.py -> Python:aaa_13.py:function:use_13 exact 1 file/symbol
+DEFINES file:aaa_14.py -> Python:aaa_14.py:function:use_14 exact 1 file/symbol
+DEFINES file:aaa_15.py -> Python:aaa_15.py:function:use_15 exact 1 file/symbol
+DEFINES file:aaa_16.py -> Python:aaa_16.py:function:use_16 exact 1 file/symbol
+DEFINES file:aaa_17.py -> Python:aaa_17.py:function:use_17 exact 1 file/symbol
+DEFINES file:aaa_18.py -> Python:aaa_18.py:function:use_18 exact 1 file/symbol
+DEFINES file:core.py -> Python:core.py:function:save exact 1 file/symbol
+DEFINES file:zzz.py -> Python:zzz.py:function:reset exact 1 file/symbol
+DEFINES file:zzz.py -> Python:zzz.py:function:sync exact 1 file/symbol
+IMPORTS file:aaa_01.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_01.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_02.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_02.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_03.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_03.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_04.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_04.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_05.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_05.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_06.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_06.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_07.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_07.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_08.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_08.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_09.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_09.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_10.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_10.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_11.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_11.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_12.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_12.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_13.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_13.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_14.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_14.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_15.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_15.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_16.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_16.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_17.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_17.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:aaa_18.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:aaa_18.py -> file:core.py import_resolved 0.88 module/file
+IMPORTS file:zzz.py -> external:import:core.save name_only 0.8 external/external
+IMPORTS file:zzz.py -> file:core.py import_resolved 0.88 module/file
+records sha256 9d46a654cee69be0dfcb04709cd2fda5880707f8886ec387c1c875cbf173c2c7

@@ -1,0 +1,21 @@
+fixture-archive v1
+file "Svc.java" 119
+package p;
+public class Svc {
+    public void tick() {}
+    public static void stat() {}
+    public void direct() {}
+}
+
+file "User.java" 285
+package p;
+import java.util.function.*;
+public class User {
+    private Svc svc;
+    void run() {}
+    public void a() { Runnable r = svc::tick; }
+    public void b() { Runnable r = this::run; }
+    public void c() { Runnable r = Svc::stat; }
+    public void ctl() { svc.direct(); }
+}
+

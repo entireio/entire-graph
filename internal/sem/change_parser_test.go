@@ -132,3 +132,50 @@ func TestRustChangeParserVerilog(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRustChangeParserSharedExtensions(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	for _, tc := range []struct{ path, src, want string }{
+		{"foo.m", "function y = foo(x)\n  y = x;\nend\n", "MATLAB"},
+		{"ctrl.m", "@implementation Foo\n- (int)bar { return 1; }\n@end\n", "Objective-C"},
+		{"shader.fs", "#version 330\nvoid main() {}\n", "GLSL"},
+		{"forth.fs", ": square ( n -- n ) dup * ;\n", "Forth"},
+		{"a.fs", "module M\nlet f x = x + 1\n", "F#"},
+	} {
+		_, language, status, err := p.parse(t.Context(), tc.path, tc.src)
+		if err != nil || language != tc.want || status.ParseError {
+			t.Fatalf("%s: language=%q status=%+v err=%v want %q", tc.path, language, status, err, tc.want)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRustRefinedLanguageIsBoundToExtension(t *testing.T) {
+	for _, tc := range []struct {
+		path, requested, replied string
+		want                     bool
+	}{
+		{"a.go", "Go", "Go", true},
+		{"chip.V", "V", "Verilog", true},
+		{"a.pp", "Puppet", "Pascal", true},
+		{"foo.M", "Objective-C", "MATLAB", true},
+		{"a.fs", "F#", "GLSL", true},
+		{"a.fs", "F#", "Forth", true},
+		{"a.h", "Objective-C", "MATLAB", false},
+		{"a.fsx", "F#", "GLSL", false},
+		{"a.m", "Objective-C", "GLSL", false},
+		{"a.fs", "F#", "MATLAB", false},
+		{"a.go", "Go", "Rust", false},
+	} {
+		if got := rustRefinedLanguage(tc.path, tc.requested, tc.replied); got != tc.want {
+			t.Errorf("rustRefinedLanguage(%q, %q, %q) = %v, want %v", tc.path, tc.requested, tc.replied, got, tc.want)
+		}
+	}
+}

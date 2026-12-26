@@ -1,0 +1,9 @@
+fixture-archive v1
+file "app.ts" 124
+import { getFoo } from "./generated/api";
+import { real } from "./real";
+export function go() { return getFoo() + real(); }
+
+file "real.ts" 37
+export function real() { return 1; }
+

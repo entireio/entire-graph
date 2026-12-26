@@ -1,4 +1,6 @@
-//! Production flow expressions. Go uses ASCII word boundaries and classes.
+//! Production flow expressions. re! widens the identifier classes to Unicode
+//! letters and, with them, turns each ASCII word boundary `(?-u:\b)` into a
+//! Unicode one, so a variable such as `合计` has a boundary like `total`.
 pub(super) fn return_call() -> &'static regex::Regex {
     re!(
         r#"(?m)(?-u:\b)return[ \t\n\r\x0C]+(?:await[ \t\n\r\x0C]+)?([A-Za-z_$][A-Za-z0-9_$]*)[ \t\n\r\x0C]*\("#

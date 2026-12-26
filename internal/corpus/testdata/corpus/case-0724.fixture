@@ -1,0 +1,41 @@
+fixture-archive v1
+file "V.cs" 113
+class Enricher {}
+class PlainC {}
+class VC {
+    void Enrich(params Enricher[] e) {}
+    void One(PlainC p) {}
+}
+
+file "V.java" 107
+class TypeName {}
+class PlainJ {}
+class V {
+    void add(TypeName... types) {}
+    void one(PlainJ p) {}
+}
+
+file "V.scala" 154
+class Shellable
+class Opt
+class PlainS
+object VS {
+  def proc(cmd: Shellable*): Unit = {}
+  def f(o: => Opt): Unit = {}
+  def one(p: PlainS): Unit = {}
+}
+
+file "v.go" 100
+package p
+type Option struct{}
+type Plain struct{}
+func New(opts ...Option) {}
+func Old(p Plain) {}
+
+file "v.php" 91
+<?php
+class OptP {}
+class PlainP {}
+function fv(OptP ...$os) {}
+function one(PlainP $p) {}
+

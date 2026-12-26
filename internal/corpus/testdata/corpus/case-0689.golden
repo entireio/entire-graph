@@ -1,0 +1,65 @@
+stats files=7 parsed=7 symbols=14 relations=38 partial_failures=0 completeness=ok
+languages C#=semantic Python=semantic
+file "app/__init__.py" Python
+file "app/engine.py" Python
+file "app/engine2.py" Python
+file "app/engines/__init__.py" Python
+file "app/engines/transcript.py" Python
+file "cs/Use.cs" C#
+file "cs/Widget.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+external external:import:typing import "typing"
+external external:import:typing.Optional import "typing.Optional"
+symbol Python:app/engine.py:class:Engine 3-7 "class Engine"
+symbol Python:app/engine.py:method:Engine.detect 4-5 "def detect(self)" qualified "Engine.detect" in Python:app/engine.py:class:Engine
+symbol Python:app/engine.py:method:Engine.get_parser 6-7 "def get_parser(self) -> Optional[Parser]" qualified "Engine.get_parser" in Python:app/engine.py:class:Engine
+symbol Python:app/engine2.py:class:Engine2 2-4 "class Engine2"
+symbol Python:app/engine2.py:method:Engine2.detect 3-4 "def detect(self)" qualified "Engine2.detect" in Python:app/engine2.py:class:Engine2
+symbol Python:app/engines/transcript.py:class:Parser 1-3 "class Parser"
+symbol Python:app/engines/transcript.py:method:Parser.parse 2-3 "def parse(self)" qualified "Parser.parse" in Python:app/engines/transcript.py:class:Parser
+symbol C#:cs/Use.cs:class:Use 3-6 "public class Use"
+symbol C#:cs/Use.cs:field:Use.all 4-4 "all List<Widget>" qualified "Use.all" in C#:cs/Use.cs:class:Use
+symbol C#:cs/Use.cs:method:Use.Make 5-5 "Widget Make()" qualified "Use.Make" in C#:cs/Use.cs:class:Use
+symbol C#:cs/Widget.cs:enum:Kind 1-1 "public enum Kind"
+symbol C#:cs/Widget.cs:field:Kind.List 1-1 "List" qualified "Kind.List" in C#:cs/Widget.cs:enum:Kind
+symbol C#:cs/Widget.cs:field:Kind.Other 1-1 "Other" qualified "Kind.Other" in C#:cs/Widget.cs:enum:Kind
+symbol C#:cs/Widget.cs:class:Widget 1-1 "public class Widget"
+CONSTRUCTS C#:cs/Use.cs:method:Use.Make -> C#:cs/Widget.cs:class:Widget import_resolved 0.86 module/symbol
+CONSTRUCTS Python:app/engine.py:method:Engine.detect -> Python:app/engines/transcript.py:class:Parser import_resolved 0.86 module/symbol
+CONSTRUCTS Python:app/engine2.py:method:Engine2.detect -> Python:app/engines/transcript.py:class:Parser import_resolved 0.86 module/symbol
+CONTAINS C#:cs/Use.cs:class:Use -> C#:cs/Use.cs:field:Use.all exact 1 file/symbol
+CONTAINS C#:cs/Use.cs:class:Use -> C#:cs/Use.cs:method:Use.Make exact 1 file/symbol
+CONTAINS C#:cs/Widget.cs:enum:Kind -> C#:cs/Widget.cs:field:Kind.List exact 1 file/symbol
+CONTAINS C#:cs/Widget.cs:enum:Kind -> C#:cs/Widget.cs:field:Kind.Other exact 1 file/symbol
+CONTAINS Python:app/engine.py:class:Engine -> Python:app/engine.py:method:Engine.detect exact 1 file/symbol
+CONTAINS Python:app/engine.py:class:Engine -> Python:app/engine.py:method:Engine.get_parser exact 1 file/symbol
+CONTAINS Python:app/engine2.py:class:Engine2 -> Python:app/engine2.py:method:Engine2.detect exact 1 file/symbol
+CONTAINS Python:app/engines/transcript.py:class:Parser -> Python:app/engines/transcript.py:method:Parser.parse exact 1 file/symbol
+DATA_FLOWS Python:app/engines/transcript.py:class:Parser -> Python:app/engine.py:method:Engine.detect import_resolved 0.75 module/symbol
+DATA_FLOWS Python:app/engines/transcript.py:class:Parser -> Python:app/engine2.py:method:Engine2.detect import_resolved 0.75 module/symbol
+DEFINES file:app/engine.py -> Python:app/engine.py:class:Engine exact 1 file/symbol
+DEFINES file:app/engine.py -> Python:app/engine.py:method:Engine.detect exact 1 file/symbol
+DEFINES file:app/engine.py -> Python:app/engine.py:method:Engine.get_parser exact 1 file/symbol
+DEFINES file:app/engine2.py -> Python:app/engine2.py:class:Engine2 exact 1 file/symbol
+DEFINES file:app/engine2.py -> Python:app/engine2.py:method:Engine2.detect exact 1 file/symbol
+DEFINES file:app/engines/transcript.py -> Python:app/engines/transcript.py:class:Parser exact 1 file/symbol
+DEFINES file:app/engines/transcript.py -> Python:app/engines/transcript.py:method:Parser.parse exact 1 file/symbol
+DEFINES file:cs/Use.cs -> C#:cs/Use.cs:class:Use exact 1 file/symbol
+DEFINES file:cs/Use.cs -> C#:cs/Use.cs:field:Use.all exact 1 file/symbol
+DEFINES file:cs/Use.cs -> C#:cs/Use.cs:method:Use.Make exact 1 file/symbol
+DEFINES file:cs/Widget.cs -> C#:cs/Widget.cs:class:Widget exact 1 file/symbol
+DEFINES file:cs/Widget.cs -> C#:cs/Widget.cs:enum:Kind exact 1 file/symbol
+DEFINES file:cs/Widget.cs -> C#:cs/Widget.cs:field:Kind.List exact 1 file/symbol
+DEFINES file:cs/Widget.cs -> C#:cs/Widget.cs:field:Kind.Other exact 1 file/symbol
+IMPORTS file:app/engine.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:app/engine.py -> external:import:typing.Optional name_only 0.8 external/external
+IMPORTS file:app/engine.py -> file:app/engines/transcript.py import_resolved 0.88 module/file
+IMPORTS file:app/engine2.py -> file:app/engines/transcript.py import_resolved 0.88 module/file
+IMPORTS file:cs/Use.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+RETURNS_TYPE C#:cs/Use.cs:method:Use.Make -> C#:cs/Widget.cs:class:Widget import_resolved 0.85 module/symbol
+RETURNS_TYPE Python:app/engine.py:method:Engine.get_parser -> Python:app/engines/transcript.py:class:Parser import_resolved 0.85 module/symbol
+SIMILAR_TO Python:app/engine.py:method:Engine.detect -> Python:app/engine2.py:method:Engine2.detect pattern 1 workspace/symbol
+USES_TYPE C#:cs/Use.cs:class:Use -> C#:cs/Widget.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:cs/Use.cs:method:Use.Make -> C#:cs/Widget.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE Python:app/engine.py:method:Engine.get_parser -> Python:app/engines/transcript.py:class:Parser import_resolved 0.85 module/symbol
+records sha256 24b8c06769a62888afc314655890de2c2f31bfb54cc09c2a63f9ece860dd07e7

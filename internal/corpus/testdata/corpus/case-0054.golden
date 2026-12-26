@@ -1,0 +1,140 @@
+stats files=10 parsed=10 symbols=41 relations=80 partial_failures=0 completeness=ok
+languages C#=semantic C++=semantic Go=semantic Java=semantic Kotlin=semantic PHP=semantic Python=semantic Rust=semantic Swift=semantic TypeScript=semantic
+file "F.cs" C#
+file "F.java" Java
+file "f.cpp" C++
+file "f.go" Go
+file "f.kt" Kotlin
+file "f.php" PHP
+file "f.py" Python
+file "f.rs" Rust
+file "f.swift" Swift
+file "f.ts" TypeScript
+external external:import:System import "System"
+external external:import:dataclasses import "dataclasses"
+external external:import:dataclasses.dataclass import "dataclasses.dataclass"
+external external:import:java.lang.annotation.* import "java.lang.annotation.*"
+external external:symbol:dataclasses.dataclass symbol "dataclasses.dataclass"
+external external:type:Attribute type "Attribute"
+symbol C#:F.cs:class:GMarkAttribute 3-3 "public class GMarkAttribute : Attribute"
+symbol C#:F.cs:class:GDep 4-4 "public class GDep"
+symbol C#:F.cs:class:GHolder 5-11 "[GMark] public class GHolder"
+symbol C#:F.cs:field:GHolder.dep 7-7 "dep GDep" qualified "GHolder.dep" in C#:F.cs:class:GHolder
+symbol C#:F.cs:field:GHolder.Prop 8-8 "Prop GDep" qualified "GHolder.Prop" in C#:F.cs:class:GHolder
+symbol C#:F.cs:method:GHolder.Go 9-10 "[GMark] public void Go()" qualified "GHolder.Go" in C#:F.cs:class:GHolder
+symbol Java:F.java:annotation:FMark 3-4 "@Retention(RetentionPolicy.RUNTIME) @interface FMark"
+symbol Java:F.java:class:FDep 5-5 "class FDep"
+symbol Java:F.java:class:FHolder 6-11 "class FHolder"
+symbol Java:F.java:field:FHolder.dep 7-7 "dep FDep" qualified "FHolder.dep" in Java:F.java:class:FHolder
+symbol Java:F.java:field:FHolder.deps 8-8 "deps java.util.List<FDep>" qualified "FHolder.deps" in Java:F.java:class:FHolder
+symbol Java:F.java:method:FHolder.go 9-10 "@FMark(\"x\") void go()" qualified "FHolder.go" in Java:F.java:class:FHolder
+symbol C++:f.cpp:class:QDep 1-1 "class QDep"
+symbol C++:f.cpp:class:QHolder 2-6 "class QHolder"
+symbol C++:f.cpp:field:QHolder.dep 4-4 "dep QDep" qualified "QHolder.dep" in C++:f.cpp:class:QHolder
+symbol C++:f.cpp:field:QHolder.ptr 5-5 "*ptr QDep" qualified "QHolder.ptr" in C++:f.cpp:class:QHolder
+symbol Go:f.go:type:MDep 3-3 "MDep struct{}"
+symbol Go:f.go:type:MHolder 4-7 "MHolder struct { Dep MDep Deps []*MDep }"
+symbol Go:f.go:field:MHolder.Dep 5-5 "Dep MDep" qualified "MHolder.Dep" in Go:f.go:type:MHolder
+symbol Go:f.go:field:MHolder.Deps 6-6 "Deps []*MDep" qualified "MHolder.Deps" in Go:f.go:type:MHolder
+symbol Kotlin:f.kt:class:NDep 3-3 "class NDep"
+symbol Kotlin:f.kt:class:NHolder 5-7 "class NHolder"
+symbol Kotlin:f.kt:field:NHolder.dep 6-6 "dep NDep" qualified "NHolder.dep" in Kotlin:f.kt:class:NHolder
+symbol PHP:f.php:class:PDep 3-3 "class PDep"
+symbol PHP:f.php:class:PHolder 4-6 "class PHolder"
+symbol Python:f.py:function:kmark 4-5 "def kmark(fn)"
+symbol Python:f.py:class:KDep 8-9 "class KDep"
+symbol Python:f.py:class:KHolder 12-18 "class KHolder"
+symbol Python:f.py:method:KHolder.go 16-18 "def go(self)" qualified "KHolder.go" in Python:f.py:class:KHolder
+symbol Rust:f.rs:struct:LDep 1-1 "pub struct LDep"
+symbol Rust:f.rs:struct:LHolder 2-2 "pub struct LHolder"
+symbol Rust:f.rs:field:LHolder.dep 2-2 "dep LDep" qualified "LHolder.dep" in Rust:f.rs:struct:LHolder
+symbol Swift:f.swift:class:ODep 1-1 "class ODep"
+symbol Swift:f.swift:class:OHolder 2-4 "class OHolder"
+symbol Swift:f.swift:field:OHolder.dep 3-3 "dep ODep?" qualified "OHolder.dep" in Swift:f.swift:class:OHolder
+symbol TypeScript:f.ts:class:HDep 1-1 "class HDep"
+symbol TypeScript:f.ts:function:hmark 2-2 "function hmark(t: any)"
+symbol TypeScript:f.ts:class:HHolder 3-8 "class HHolder"
+symbol TypeScript:f.ts:field:HHolder.dep 4-4 "dep : HDep" qualified "HHolder.dep" in TypeScript:f.ts:class:HHolder
+symbol TypeScript:f.ts:field:HHolder.deps 5-5 "deps : HDep[]" qualified "HHolder.deps" in TypeScript:f.ts:class:HHolder
+symbol TypeScript:f.ts:method:HHolder.go 7-7 "go(): void" qualified "HHolder.go" in TypeScript:f.ts:class:HHolder
+CALLS Python:f.py:class:KHolder -> external:symbol:dataclasses.dataclass import_external 0.78 external/external
+CALLS Python:f.py:method:KHolder.go -> Python:f.py:function:kmark exact 0.85 file/symbol
+CALLS TypeScript:f.ts:method:HHolder.go -> TypeScript:f.ts:function:hmark exact 0.85 file/symbol
+CONTAINS C#:F.cs:class:GHolder -> C#:F.cs:field:GHolder.Prop exact 1 file/symbol
+CONTAINS C#:F.cs:class:GHolder -> C#:F.cs:field:GHolder.dep exact 1 file/symbol
+CONTAINS C#:F.cs:class:GHolder -> C#:F.cs:method:GHolder.Go exact 1 file/symbol
+CONTAINS C++:f.cpp:class:QHolder -> C++:f.cpp:field:QHolder.dep exact 1 file/symbol
+CONTAINS C++:f.cpp:class:QHolder -> C++:f.cpp:field:QHolder.ptr exact 1 file/symbol
+CONTAINS Go:f.go:type:MHolder -> Go:f.go:field:MHolder.Dep exact 1 file/symbol
+CONTAINS Go:f.go:type:MHolder -> Go:f.go:field:MHolder.Deps exact 1 file/symbol
+CONTAINS Java:F.java:class:FHolder -> Java:F.java:field:FHolder.dep exact 1 file/symbol
+CONTAINS Java:F.java:class:FHolder -> Java:F.java:field:FHolder.deps exact 1 file/symbol
+CONTAINS Java:F.java:class:FHolder -> Java:F.java:method:FHolder.go exact 1 file/symbol
+CONTAINS Kotlin:f.kt:class:NHolder -> Kotlin:f.kt:field:NHolder.dep exact 1 file/symbol
+CONTAINS Python:f.py:class:KHolder -> Python:f.py:method:KHolder.go exact 1 file/symbol
+CONTAINS Rust:f.rs:struct:LHolder -> Rust:f.rs:field:LHolder.dep exact 1 file/symbol
+CONTAINS Swift:f.swift:class:OHolder -> Swift:f.swift:field:OHolder.dep exact 1 file/symbol
+CONTAINS TypeScript:f.ts:class:HHolder -> TypeScript:f.ts:field:HHolder.dep exact 1 file/symbol
+CONTAINS TypeScript:f.ts:class:HHolder -> TypeScript:f.ts:field:HHolder.deps exact 1 file/symbol
+CONTAINS TypeScript:f.ts:class:HHolder -> TypeScript:f.ts:method:HHolder.go exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:class:GDep exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:class:GHolder exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:class:GMarkAttribute exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:field:GHolder.Prop exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:field:GHolder.dep exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:GHolder.Go exact 1 file/symbol
+DEFINES file:F.java -> Java:F.java:annotation:FMark exact 1 file/symbol
+DEFINES file:F.java -> Java:F.java:class:FDep exact 1 file/symbol
+DEFINES file:F.java -> Java:F.java:class:FHolder exact 1 file/symbol
+DEFINES file:F.java -> Java:F.java:field:FHolder.dep exact 1 file/symbol
+DEFINES file:F.java -> Java:F.java:field:FHolder.deps exact 1 file/symbol
+DEFINES file:F.java -> Java:F.java:method:FHolder.go exact 1 file/symbol
+DEFINES file:f.cpp -> C++:f.cpp:class:QDep exact 1 file/symbol
+DEFINES file:f.cpp -> C++:f.cpp:class:QHolder exact 1 file/symbol
+DEFINES file:f.cpp -> C++:f.cpp:field:QHolder.dep exact 1 file/symbol
+DEFINES file:f.cpp -> C++:f.cpp:field:QHolder.ptr exact 1 file/symbol
+DEFINES file:f.go -> Go:f.go:field:MHolder.Dep exact 1 file/symbol
+DEFINES file:f.go -> Go:f.go:field:MHolder.Deps exact 1 file/symbol
+DEFINES file:f.go -> Go:f.go:type:MDep exact 1 file/symbol
+DEFINES file:f.go -> Go:f.go:type:MHolder exact 1 file/symbol
+DEFINES file:f.kt -> Kotlin:f.kt:class:NDep exact 1 file/symbol
+DEFINES file:f.kt -> Kotlin:f.kt:class:NHolder exact 1 file/symbol
+DEFINES file:f.kt -> Kotlin:f.kt:field:NHolder.dep exact 1 file/symbol
+DEFINES file:f.php -> PHP:f.php:class:PDep exact 1 file/symbol
+DEFINES file:f.php -> PHP:f.php:class:PHolder exact 1 file/symbol
+DEFINES file:f.py -> Python:f.py:class:KDep exact 1 file/symbol
+DEFINES file:f.py -> Python:f.py:class:KHolder exact 1 file/symbol
+DEFINES file:f.py -> Python:f.py:function:kmark exact 1 file/symbol
+DEFINES file:f.py -> Python:f.py:method:KHolder.go exact 1 file/symbol
+DEFINES file:f.rs -> Rust:f.rs:field:LHolder.dep exact 1 file/symbol
+DEFINES file:f.rs -> Rust:f.rs:struct:LDep exact 1 file/symbol
+DEFINES file:f.rs -> Rust:f.rs:struct:LHolder exact 1 file/symbol
+DEFINES file:f.swift -> Swift:f.swift:class:ODep exact 1 file/symbol
+DEFINES file:f.swift -> Swift:f.swift:class:OHolder exact 1 file/symbol
+DEFINES file:f.swift -> Swift:f.swift:field:OHolder.dep exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:class:HDep exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:class:HHolder exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:field:HHolder.dep exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:field:HHolder.deps exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:hmark exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:method:HHolder.go exact 1 file/symbol
+EXTENDS C#:F.cs:class:GMarkAttribute -> external:type:Attribute name_only 0.7 external/external
+IMPORTS file:F.cs -> external:import:System name_only 0.8 external/external
+IMPORTS file:F.java -> external:import:java.lang.annotation.* name_only 0.8 external/external
+IMPORTS file:f.py -> external:import:dataclasses name_only 0.8 external/external
+IMPORTS file:f.py -> external:import:dataclasses.dataclass name_only 0.8 external/external
+INHERITS C#:F.cs:class:GMarkAttribute -> external:type:Attribute name_only 0.7 external/external
+USES_TYPE C#:F.cs:class:GHolder -> C#:F.cs:class:GDep import_resolved 0.85 module/symbol
+USES_TYPE C#:F.cs:class:GHolder -> C#:F.cs:class:GMarkAttribute import_resolved 0.85 module/symbol
+USES_TYPE C#:F.cs:method:GHolder.Go -> C#:F.cs:class:GMarkAttribute import_resolved 0.85 module/symbol
+USES_TYPE C++:f.cpp:class:QHolder -> C++:f.cpp:class:QDep exact 0.85 file/symbol
+USES_TYPE Go:f.go:type:MHolder -> Go:f.go:type:MDep exact 0.85 file/symbol
+USES_TYPE Java:F.java:class:FHolder -> Java:F.java:class:FDep import_resolved 0.85 module/symbol
+USES_TYPE Java:F.java:method:FHolder.go -> Java:F.java:annotation:FMark import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:f.kt:class:NHolder -> Kotlin:f.kt:class:NDep exact 0.85 file/symbol
+USES_TYPE PHP:f.php:class:PHolder -> PHP:f.php:class:PDep import_resolved 0.85 module/symbol
+USES_TYPE Python:f.py:class:KHolder -> Python:f.py:class:KDep exact 0.85 file/symbol
+USES_TYPE Rust:f.rs:struct:LHolder -> Rust:f.rs:struct:LDep exact 0.85 file/symbol
+USES_TYPE Swift:f.swift:class:OHolder -> Swift:f.swift:class:ODep exact 0.85 file/symbol
+USES_TYPE TypeScript:f.ts:class:HHolder -> TypeScript:f.ts:class:HDep exact 0.85 file/symbol
+records sha256 9f92ba4e77a227e6d8a3422585d6a7ef28eecc3771447cd7bb4e5f7bad7c13bf

@@ -1,0 +1,37 @@
+stats files=2 parsed=2 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "lib.php" PHP
+file "multi.php" PHP
+symbol PHP:lib.php:class:Client 3-3 "class Client"
+symbol PHP:lib.php:method:Client.get 3-3 "public function get(): void" qualified "Client.get" in PHP:lib.php:class:Client
+symbol PHP:multi.php:class:Http2 4-4 "class Http2"
+symbol PHP:multi.php:method:Http2.get 4-4 "public function get(): void" qualified "Http2.get" in PHP:multi.php:class:Http2
+symbol PHP:multi.php:class:A 5-5 "class A"
+symbol PHP:multi.php:method:A.f 5-5 "public function f(Http $c): void" qualified "A.f" in PHP:multi.php:class:A
+symbol PHP:multi.php:class:Http 8-8 "class Http"
+symbol PHP:multi.php:method:Http.get 8-8 "public function get(): void" qualified "Http.get" in PHP:multi.php:class:Http
+symbol PHP:multi.php:class:B 9-9 "class B"
+symbol PHP:multi.php:method:B.g 9-9 "public function g(Http $c): void" qualified "B.g" in PHP:multi.php:class:B
+CALLS PHP:multi.php:method:A.f -> PHP:lib.php:method:Client.get type_inferred 0.83 module/symbol
+CALLS PHP:multi.php:method:B.g -> PHP:multi.php:method:Http.get type_inferred 0.83 file/symbol
+CONTAINS PHP:lib.php:class:Client -> PHP:lib.php:method:Client.get exact 1 file/symbol
+CONTAINS PHP:multi.php:class:A -> PHP:multi.php:method:A.f exact 1 file/symbol
+CONTAINS PHP:multi.php:class:B -> PHP:multi.php:method:B.g exact 1 file/symbol
+CONTAINS PHP:multi.php:class:Http2 -> PHP:multi.php:method:Http2.get exact 1 file/symbol
+CONTAINS PHP:multi.php:class:Http -> PHP:multi.php:method:Http.get exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:class:Client exact 1 file/symbol
+DEFINES file:lib.php -> PHP:lib.php:method:Client.get exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:class:A exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:class:B exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:class:Http exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:class:Http2 exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:method:A.f exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:method:B.g exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:method:Http.get exact 1 file/symbol
+DEFINES file:multi.php -> PHP:multi.php:method:Http2.get exact 1 file/symbol
+IMPORTS file:multi.php -> file:lib.php import_resolved 0.87 module/file
+PARAM_TYPE PHP:multi.php:method:A.f -> PHP:lib.php:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:multi.php:method:B.g -> PHP:multi.php:class:Http import_resolved 0.85 module/symbol
+USES_TYPE PHP:multi.php:method:A.f -> PHP:lib.php:class:Client import_resolved 0.85 module/symbol
+USES_TYPE PHP:multi.php:method:B.g -> PHP:multi.php:class:Http import_resolved 0.85 module/symbol
+records sha256 ecdcdc7bf07459d146df86030e50c9a79fee650552276dad58bc9a611bf6aa71

@@ -1,0 +1,57 @@
+stats files=5 parsed=5 symbols=16 relations=33 partial_failures=0 completeness=ok
+languages Go=semantic Java=semantic JavaScript=semantic Python=semantic Rust=semantic
+file "U.java" Java
+file "u.go" Go
+file "u.js" JavaScript
+file "u.py" Python
+file "u.rs" Rust
+symbol Java:U.java:class:U 1-5 "class U"
+symbol Java:U.java:method:U.café 2-2 "int café()" qualified "U.café" in Java:U.java:class:U
+symbol Java:U.java:method:U.计算 3-3 "int 计算()" qualified "U.计算" in Java:U.java:class:U
+symbol Java:U.java:method:U.javaCaller 4-4 "int javaCaller()" qualified "U.javaCaller" in Java:U.java:class:U
+symbol Go:u.go:function:café 3-3 "func café() int"
+symbol Go:u.go:function:计算 4-4 "func 计算() int"
+symbol Go:u.go:function:goCaller 5-5 "func goCaller() int"
+symbol JavaScript:u.js:function:café 1-1 "function café()"
+symbol JavaScript:u.js:function:计算 2-2 "function 计算()"
+symbol JavaScript:u.js:function:jsCaller 3-3 "function jsCaller()"
+symbol Python:u.py:function:café 1-2 "def café()"
+symbol Python:u.py:function:计算 5-6 "def 计算()"
+symbol Python:u.py:function:caller 9-11 "def caller()"
+symbol Rust:u.rs:function:café 1-1 "fn café() -> i32"
+symbol Rust:u.rs:function:计算 2-2 "fn 计算() -> i32"
+symbol Rust:u.rs:function:rs_caller 3-3 "fn rs_caller() -> i32"
+CALLS Go:u.go:function:goCaller -> Go:u.go:function:café exact 0.92 file/symbol
+CALLS Go:u.go:function:goCaller -> Go:u.go:function:计算 exact 0.92 file/symbol
+CALLS Java:U.java:method:U.javaCaller -> Java:U.java:method:U.café exact 0.92 file/symbol
+CALLS Java:U.java:method:U.javaCaller -> Java:U.java:method:U.计算 exact 0.92 file/symbol
+CALLS JavaScript:u.js:function:jsCaller -> JavaScript:u.js:function:café exact 0.92 file/symbol
+CALLS JavaScript:u.js:function:jsCaller -> JavaScript:u.js:function:计算 exact 0.92 file/symbol
+CALLS Python:u.py:function:caller -> Python:u.py:function:café exact 0.92 file/symbol
+CALLS Python:u.py:function:caller -> Python:u.py:function:计算 exact 0.92 file/symbol
+CALLS Rust:u.rs:function:rs_caller -> Rust:u.rs:function:café exact 0.92 file/symbol
+CALLS Rust:u.rs:function:rs_caller -> Rust:u.rs:function:计算 exact 0.92 file/symbol
+CONTAINS Java:U.java:class:U -> Java:U.java:method:U.café exact 1 file/symbol
+CONTAINS Java:U.java:class:U -> Java:U.java:method:U.javaCaller exact 1 file/symbol
+CONTAINS Java:U.java:class:U -> Java:U.java:method:U.计算 exact 1 file/symbol
+DATA_FLOWS Go:u.go:function:计算 -> Go:u.go:function:goCaller exact 0.75 file/symbol
+DATA_FLOWS Java:U.java:method:U.计算 -> Java:U.java:method:U.javaCaller exact 0.75 file/symbol
+DATA_FLOWS JavaScript:u.js:function:计算 -> JavaScript:u.js:function:jsCaller exact 0.75 file/symbol
+DATA_FLOWS Python:u.py:function:计算 -> Python:u.py:function:caller exact 0.75 file/symbol
+DEFINES file:U.java -> Java:U.java:class:U exact 1 file/symbol
+DEFINES file:U.java -> Java:U.java:method:U.café exact 1 file/symbol
+DEFINES file:U.java -> Java:U.java:method:U.javaCaller exact 1 file/symbol
+DEFINES file:U.java -> Java:U.java:method:U.计算 exact 1 file/symbol
+DEFINES file:u.go -> Go:u.go:function:café exact 1 file/symbol
+DEFINES file:u.go -> Go:u.go:function:goCaller exact 1 file/symbol
+DEFINES file:u.go -> Go:u.go:function:计算 exact 1 file/symbol
+DEFINES file:u.js -> JavaScript:u.js:function:café exact 1 file/symbol
+DEFINES file:u.js -> JavaScript:u.js:function:jsCaller exact 1 file/symbol
+DEFINES file:u.js -> JavaScript:u.js:function:计算 exact 1 file/symbol
+DEFINES file:u.py -> Python:u.py:function:café exact 1 file/symbol
+DEFINES file:u.py -> Python:u.py:function:caller exact 1 file/symbol
+DEFINES file:u.py -> Python:u.py:function:计算 exact 1 file/symbol
+DEFINES file:u.rs -> Rust:u.rs:function:café exact 1 file/symbol
+DEFINES file:u.rs -> Rust:u.rs:function:rs_caller exact 1 file/symbol
+DEFINES file:u.rs -> Rust:u.rs:function:计算 exact 1 file/symbol
+records sha256 73d0ce47fec73a7642bf4e30948539b2fc28790d7a5305ea52952ae62e6ecdeb

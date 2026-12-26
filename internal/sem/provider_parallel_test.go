@@ -3,6 +3,7 @@ package sem
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -488,11 +489,12 @@ func TestProviderFilePipelineIsolatesPanic(t *testing.T) {
 	}
 }
 
-func TestParallelCommittedReadersPreserveOversizeRecords(t *testing.T) {
+// TestSnapshotHashMatchesSingleWorkerAcrossRuns checks that the parallel
+// parse folds results in file order: every run at any worker count hashes
+// like the single-worker snapshot, including oversized-file failures.
+func TestSnapshotHashMatchesSingleWorkerAcrossRuns(t *testing.T) {
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
-	// Enough inputs to open two independent cat-file readers. Include
-	// oversized files on both readers, alongside normal parsed inputs.
 	for i := range 512 {
 		body := "export function f() {}\n"
 		if i == 1 || i == 2 {
@@ -505,11 +507,11 @@ func TestParallelCommittedReadersPreserveOversizeRecords(t *testing.T) {
 	}
 	git(t, repo, "add", ".")
 	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
-	run := func(profile Profile, workers int) []byte {
+	run := func(profile Profile, workers int) [sha256.Size]byte {
 		var out bytes.Buffer
 		enc := json.NewEncoder(&out)
-		// Bypass the host CPU cap so even one-core runners exercise both
-		// Git readers. Library tests run without the CLI memory controller.
+		// Bypass the host CPU cap so one-core runners still schedule
+		// several parsers. Library tests run without the memory controller.
 		opts := ProviderSnapshotOptions{MaxParseBytes: 128, Profile: profile}
 		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, func(row any) error {
 			if summary, ok := row.(SnapshotSummary); ok {
@@ -526,15 +528,22 @@ func TestParallelCommittedReadersPreserveOversizeRecords(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		return out.Bytes()
-	}
-	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFull} {
-		serial := run(profile, 1)
-		if !bytes.Equal(serial, run(profile, 8)) {
-			t.Fatalf("%s committed snapshot changed with worker count", profile)
-		}
-		if profile == ProfileFull && !bytes.Contains(serial, []byte(`"SIMILAR_TO"`)) {
+		if profile == ProfileFull && !bytes.Contains(out.Bytes(), []byte(`"SIMILAR_TO"`)) {
 			t.Fatal("full profile did not exercise similarity resolution")
+		}
+		return sha256.Sum256(out.Bytes())
+	}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		serial := run(profile, 1)
+		runs := 1
+		if profile == ProfileFull {
+			runs = 10
+		}
+		for i := range runs {
+			workers := []int{8, 2, 3, 4}[i%4]
+			if got := run(profile, workers); got != serial {
+				t.Fatalf("%s run %d with %d workers: snapshot hash %x, single worker %x", profile, i+1, workers, got, serial)
+			}
 		}
 	}
 }

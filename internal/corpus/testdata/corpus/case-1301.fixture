@@ -1,0 +1,9 @@
+fixture-archive v1
+file "Types.h" 177
+#import <Foundation/Foundation.h>
+typedef enum { PlainA, PlainB } PlainKind;
+enum MYColor { MYColorRed, MYColorGreen };
+@interface Painter : NSObject
+- (void)paint:(int)c;
+@end
+

@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:R 1-1 "pub struct R"
+symbol Rust:src/lib.rs:struct:T 2-2 "pub struct T"
+symbol Rust:src/lib.rs:struct:Node 3-3 "pub struct Node"
+symbol Rust:src/lib.rs:function:generic 4-4 "pub fn generic<R, T>(r: R, t: T) -> T"
+symbol Rust:src/lib.rs:struct:Wrap 5-5 "pub struct Wrap<T>"
+symbol Rust:src/lib.rs:field:Wrap.inner 5-5 "inner T" qualified "Wrap.inner" in Rust:src/lib.rs:struct:Wrap
+symbol Rust:src/lib.rs:field:Wrap.n 5-5 "n Node" qualified "Wrap.n" in Rust:src/lib.rs:struct:Wrap
+symbol Rust:src/lib.rs:method:Wrap.get 6-6 "pub fn get(&self) -> &T" qualified "Wrap.get" in Rust:src/lib.rs:struct:Wrap
+symbol Rust:src/lib.rs:function:concrete 7-7 "pub fn concrete(r: R) -> T"
+ACCESSES Rust:src/lib.rs:method:Wrap.get -> Rust:src/lib.rs:field:Wrap.inner type_inferred 0.9 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Wrap -> Rust:src/lib.rs:field:Wrap.inner exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Wrap -> Rust:src/lib.rs:field:Wrap.n exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Wrap -> Rust:src/lib.rs:method:Wrap.get exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Wrap.inner exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:field:Wrap.n exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:concrete exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:generic exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Wrap.get exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Node exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:R exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:T exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Wrap exact 1 file/symbol
+PARAM_TYPE Rust:src/lib.rs:function:concrete -> Rust:src/lib.rs:struct:R exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:function:concrete -> Rust:src/lib.rs:struct:T exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:concrete -> Rust:src/lib.rs:struct:R exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:function:concrete -> Rust:src/lib.rs:struct:T exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:struct:Wrap -> Rust:src/lib.rs:struct:Node exact 0.85 file/symbol
+records sha256 8d22a92bdf52513b85c0b5ed9212e517dd57ce56982c2eb578e711a755f448c6

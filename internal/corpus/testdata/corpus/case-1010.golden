@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Python=semantic
+file "base.py" Python
+file "repo.py" Python
+external external:import:base.Base import "base.Base"
+external external:import:base.Plain import "base.Plain"
+external external:import:typing import "typing"
+external external:import:typing.Generic import "typing.Generic"
+external external:import:typing.TypeVar import "typing.TypeVar"
+symbol Python:base.py:class:Base 4-6 "class Base(Generic[T])"
+symbol Python:base.py:method:Base.m 5-6 "def m(self)" qualified "Base.m" in Python:base.py:class:Base
+symbol Python:base.py:class:Plain 8-10 "class Plain"
+symbol Python:base.py:method:Plain.p 9-10 "def p(self)" qualified "Plain.p" in Python:base.py:class:Plain
+symbol Python:repo.py:class:Repo 3-5 "class Repo(Base[int])"
+symbol Python:repo.py:method:Repo.go 4-5 "def go(self)" qualified "Repo.go" in Python:repo.py:class:Repo
+symbol Python:repo.py:class:Ctl 7-9 "class Ctl(Plain)"
+symbol Python:repo.py:method:Ctl.go 8-9 "def go(self)" qualified "Ctl.go" in Python:repo.py:class:Ctl
+CALLS Python:repo.py:method:Ctl.go -> Python:base.py:method:Plain.p type_inferred 0.82 module/symbol
+CONTAINS Python:base.py:class:Base -> Python:base.py:method:Base.m exact 1 file/symbol
+CONTAINS Python:base.py:class:Plain -> Python:base.py:method:Plain.p exact 1 file/symbol
+CONTAINS Python:repo.py:class:Ctl -> Python:repo.py:method:Ctl.go exact 1 file/symbol
+CONTAINS Python:repo.py:class:Repo -> Python:repo.py:method:Repo.go exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:class:Base exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:class:Plain exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:method:Base.m exact 1 file/symbol
+DEFINES file:base.py -> Python:base.py:method:Plain.p exact 1 file/symbol
+DEFINES file:repo.py -> Python:repo.py:class:Ctl exact 1 file/symbol
+DEFINES file:repo.py -> Python:repo.py:class:Repo exact 1 file/symbol
+DEFINES file:repo.py -> Python:repo.py:method:Ctl.go exact 1 file/symbol
+DEFINES file:repo.py -> Python:repo.py:method:Repo.go exact 1 file/symbol
+EXTENDS Python:repo.py:class:Ctl -> Python:base.py:class:Plain name_only 0.85 module/symbol
+IMPORTS file:base.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:base.py -> external:import:typing.Generic name_only 0.8 external/external
+IMPORTS file:base.py -> external:import:typing.TypeVar name_only 0.8 external/external
+IMPORTS file:repo.py -> external:import:base.Base name_only 0.8 external/external
+IMPORTS file:repo.py -> external:import:base.Plain name_only 0.8 external/external
+IMPORTS file:repo.py -> file:base.py import_resolved 0.88 module/file
+INHERITS Python:repo.py:class:Ctl -> Python:base.py:class:Plain name_only 0.85 module/symbol
+records sha256 a94d4ad3cf5e451b7440f729c6f8cf7531f0ce213ede5eb077e163b1e56de4ae

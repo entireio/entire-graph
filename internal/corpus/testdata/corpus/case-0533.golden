@@ -1,0 +1,33 @@
+stats files=2 parsed=2 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages C#=semantic
+file "crlf/A.cs" C#
+file "lf/A.cs" C#
+symbol C#:crlf/A.cs:class:U 2-14 "public class U"
+symbol C#:crlf/A.cs:method:U.Go#sig:f4a71a453a5358e5 3-6 "public void Go(int a)" qualified "U.Go" in C#:crlf/A.cs:class:U
+symbol C#:crlf/A.cs:method:U.Go#sig:d182c25705025771 7-11 "public void Go(int a, int b)" qualified "U.Go" in C#:crlf/A.cs:class:U
+symbol C#:crlf/A.cs:method:U.Leaf 12-13 "void Leaf()" qualified "U.Leaf" in C#:crlf/A.cs:class:U
+symbol C#:lf/A.cs:class:U 2-14 "public class U"
+symbol C#:lf/A.cs:method:U.Go#sig:f4a71a453a5358e5 3-6 "public void Go(int a)" qualified "U.Go" in C#:lf/A.cs:class:U
+symbol C#:lf/A.cs:method:U.Go#sig:d182c25705025771 7-11 "public void Go(int a, int b)" qualified "U.Go" in C#:lf/A.cs:class:U
+symbol C#:lf/A.cs:method:U.Leaf 12-13 "void Leaf()" qualified "U.Leaf" in C#:lf/A.cs:class:U
+CALLS C#:crlf/A.cs:method:U.Go#sig:d182c25705025771 -> C#:crlf/A.cs:method:U.Leaf exact 0.92 file/symbol
+CALLS C#:crlf/A.cs:method:U.Go#sig:f4a71a453a5358e5 -> C#:crlf/A.cs:method:U.Leaf exact 0.92 file/symbol
+CALLS C#:lf/A.cs:method:U.Go#sig:d182c25705025771 -> C#:lf/A.cs:method:U.Leaf exact 0.92 file/symbol
+CALLS C#:lf/A.cs:method:U.Go#sig:f4a71a453a5358e5 -> C#:lf/A.cs:method:U.Leaf exact 0.92 file/symbol
+CONTAINS C#:crlf/A.cs:class:U -> C#:crlf/A.cs:method:U.Go#sig:d182c25705025771 exact 1 file/symbol
+CONTAINS C#:crlf/A.cs:class:U -> C#:crlf/A.cs:method:U.Go#sig:f4a71a453a5358e5 exact 1 file/symbol
+CONTAINS C#:crlf/A.cs:class:U -> C#:crlf/A.cs:method:U.Leaf exact 1 file/symbol
+CONTAINS C#:lf/A.cs:class:U -> C#:lf/A.cs:method:U.Go#sig:d182c25705025771 exact 1 file/symbol
+CONTAINS C#:lf/A.cs:class:U -> C#:lf/A.cs:method:U.Go#sig:f4a71a453a5358e5 exact 1 file/symbol
+CONTAINS C#:lf/A.cs:class:U -> C#:lf/A.cs:method:U.Leaf exact 1 file/symbol
+DEFINES file:crlf/A.cs -> C#:crlf/A.cs:class:U exact 1 file/symbol
+DEFINES file:crlf/A.cs -> C#:crlf/A.cs:method:U.Go#sig:d182c25705025771 exact 1 file/symbol
+DEFINES file:crlf/A.cs -> C#:crlf/A.cs:method:U.Go#sig:f4a71a453a5358e5 exact 1 file/symbol
+DEFINES file:crlf/A.cs -> C#:crlf/A.cs:method:U.Leaf exact 1 file/symbol
+DEFINES file:lf/A.cs -> C#:lf/A.cs:class:U exact 1 file/symbol
+DEFINES file:lf/A.cs -> C#:lf/A.cs:method:U.Go#sig:d182c25705025771 exact 1 file/symbol
+DEFINES file:lf/A.cs -> C#:lf/A.cs:method:U.Go#sig:f4a71a453a5358e5 exact 1 file/symbol
+DEFINES file:lf/A.cs -> C#:lf/A.cs:method:U.Leaf exact 1 file/symbol
+SIMILAR_TO C#:crlf/A.cs:method:U.Go#sig:d182c25705025771 -> C#:lf/A.cs:method:U.Go#sig:d182c25705025771 pattern 1 workspace/symbol
+SIMILAR_TO C#:crlf/A.cs:method:U.Go#sig:f4a71a453a5358e5 -> C#:lf/A.cs:method:U.Go#sig:f4a71a453a5358e5 pattern 1 workspace/symbol
+records sha256 c95dc65935cc0ef615e7ec312cf1a05dc5aa41f9b98ac28a30aa2b1e2d021651

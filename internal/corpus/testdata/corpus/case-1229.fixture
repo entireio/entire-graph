@@ -1,0 +1,32 @@
+fixture-archive v1
+file "a.ts" 232
+import Foo from './foo';
+import helper from './helper';
+import { Named, namedFn } from './named';
+export function useA(): number {
+  const f = new Foo();
+  const n = new Named();
+  return f.run() + helper() + n.run() + namedFn();
+}
+
+file "b.ts" 148
+import Bar from './foo';
+import h2, { namedFn } from './helper';
+export function useB(): number {
+  const b = new Bar();
+  return b.run() + h2();
+}
+
+file "foo.ts" 59
+export default class Foo {
+  run(): number { return 1; }
+}
+
+file "helper.ts" 63
+function helper(): number { return 2; }
+export default helper;
+
+file "named.ts" 99
+export class Named { run(): number { return 3; } }
+export function namedFn(): number { return 4; }
+

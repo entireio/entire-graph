@@ -1,0 +1,12 @@
+fixture-archive v1
+file "Base.java" 42
+public class Base { public void go() {} }
+
+file "JSub.java" 35
+public class JSub extends Base { }
+
+file "Sub.kt" 44
+class Sub : Base() {
+    fun x() { go() }
+}
+

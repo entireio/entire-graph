@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 macro_rules! re {
     ($s:literal) => {{
         static RE: std::sync::LazyLock<regex::Regex> =
-            std::sync::LazyLock::new(|| regex::Regex::new($s).unwrap());
+            std::sync::LazyLock::new(|| regex::Regex::new(&crate::unicode::pattern($s)).unwrap());
         &*RE
     }};
 }

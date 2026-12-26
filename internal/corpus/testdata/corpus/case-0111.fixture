@@ -1,0 +1,9 @@
+fixture-archive v1
+file "roas.py" 167
+def helper_note():
+    """Computes Return On Ad Spend (ROAS) notes for display only."""
+    return "n/a"
+
+def compute_roas(revenue, spend):
+    return revenue / spend
+

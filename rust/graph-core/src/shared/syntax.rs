@@ -135,9 +135,35 @@ fn trim(s: &[u8]) -> &[u8] {
     std::str::from_utf8(s).map_or_else(|_| s.trim_ascii(), |v| v.trim().as_bytes())
 }
 
+// The receiver's type name from the syntax tree: `q *Queue[K, V]` names
+// Queue, `b *pkg.Box` names Box. Comments are not types.
+fn receiver_type(n: Node, src: &[u8]) -> Option<Vec<u8>> {
+    let param = n
+        .field(b"receiver")?
+        .children()
+        .into_iter()
+        .find(|c| c.ty() == b"parameter_declaration")?;
+    let mut t = param.field(b"type")?;
+    loop {
+        t = match t.ty() {
+            b"pointer_type" | b"parenthesized_type" => t
+                .children()
+                .into_iter()
+                .find(|c| c.ty() != b"comment")?,
+            b"generic_type" => t.field(b"type")?,
+            b"qualified_type" => t.field(b"name")?,
+            b"type_identifier" => return Some(trim(t.text(src)).to_vec()),
+            _ => return None,
+        };
+    }
+}
+
 fn receiver(n: Node, src: &[u8]) -> Vec<u8> {
-    // goReceiverName examines the normalized signature before the body.
-    // Preserve its exact delimiter and generic type handling.
+    if let Some(name) = receiver_type(n, src) {
+        return name;
+    }
+    // A receiver the tree does not spell out falls back to goReceiverName's
+    // reading of the normalized signature before the body.
     let text = unsafe {
         let end = n
             .field(b"body")
@@ -154,11 +180,15 @@ fn receiver(n: Node, src: &[u8]) -> Vec<u8> {
     let Some((raw, _)) = tail.split_once(')') else {
         return vec![];
     };
+    // `q *Queue[K, V]` names Queue. Its type arguments are not the receiver.
     let spelling = raw
+        .split('[')
+        .next()
+        .unwrap_or("")
         .split_whitespace()
         .next_back()
         .unwrap_or("")
-        .trim_matches(['*', '[', ']']);
+        .trim_matches(['*', '(', ')']);
     spelling
         .rsplit('.')
         .next()
@@ -204,10 +234,17 @@ enum Kind {
     Index,
     #[cfg(feature = "standalone")]
     Trigger,
+    // A Java `@interface`. Search never ranks it; see the host's
+    // searchExcludedKind.
+    #[cfg(feature = "standalone")]
+    Annotation,
 }
 const BODYLESS: u32 = 1;
 const LOCAL: u32 = 2;
 const METHOD_FIELD: u32 = 4;
+// One element of a multi-element declaration node: its own span is in
+// `Declarations::elements`, so per-row metadata must not cost the whole node.
+const ELEMENT: u32 = 1 << 30;
 
 #[repr(C)]
 struct Row {
@@ -223,6 +260,8 @@ struct Declarations {
     rows: Vec<Row>,
     names: Vec<u8>,
     exceeded: bool,
+    // Source span and start line of each ELEMENT row, by row index.
+    elements: std::collections::HashMap<usize, (usize, usize, usize)>,
 }
 impl Declarations {
     fn scope(&self, owner: Option<usize>) -> &[u8] {

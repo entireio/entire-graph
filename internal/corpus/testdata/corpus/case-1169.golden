@@ -1,0 +1,32 @@
+stats files=2 parsed=2 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "port.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:port.ts:type:Port 1-1 "type Port = { write: (n: number) => void; size: number }"
+symbol TypeScript:port.ts:field:Port.size 1-1 "size : number" qualified "Port.size" in TypeScript:port.ts:type:Port
+symbol TypeScript:port.ts:field:Port.write 1-1 "write : (n: number) => void" qualified "Port.write" in TypeScript:port.ts:type:Port
+symbol TypeScript:port.ts:interface:IPort 2-2 "interface IPort"
+symbol TypeScript:port.ts:field:IPort.size 2-2 "size : number" qualified "IPort.size" in TypeScript:port.ts:interface:IPort
+symbol TypeScript:port.ts:field:IPort.write 2-2 "write : (n: number) => void" qualified "IPort.write" in TypeScript:port.ts:interface:IPort
+symbol TypeScript:use.ts:function:u 2-2 "function u(p: Port)"
+symbol TypeScript:use.ts:function:v 3-3 "function v(p: IPort)"
+CONTAINS TypeScript:port.ts:interface:IPort -> TypeScript:port.ts:field:IPort.size exact 1 file/symbol
+CONTAINS TypeScript:port.ts:interface:IPort -> TypeScript:port.ts:field:IPort.write exact 1 file/symbol
+CONTAINS TypeScript:port.ts:type:Port -> TypeScript:port.ts:field:Port.size exact 1 file/symbol
+CONTAINS TypeScript:port.ts:type:Port -> TypeScript:port.ts:field:Port.write exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:field:IPort.size exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:field:IPort.write exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:field:Port.size exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:field:Port.write exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:interface:IPort exact 1 file/symbol
+DEFINES file:port.ts -> TypeScript:port.ts:type:Port exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:u exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:v exact 1 file/symbol
+IMPORTS file:use.ts -> file:port.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:use.ts:function:u -> TypeScript:port.ts:type:Port import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:v -> TypeScript:port.ts:interface:IPort import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:use.ts:function:u -> TypeScript:port.ts:field:Port.size type_inferred 0.83 module/symbol
+READS_FIELD TypeScript:use.ts:function:v -> TypeScript:port.ts:field:IPort.size type_inferred 0.83 module/symbol
+USES_TYPE TypeScript:use.ts:function:u -> TypeScript:port.ts:type:Port import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:v -> TypeScript:port.ts:interface:IPort import_resolved 0.85 module/symbol
+records sha256 12372a9fb5c0e86230c33f21b8d554a2e8748e83a20d2b678345177186f97774

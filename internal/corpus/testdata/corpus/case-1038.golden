@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Rec 1-20 "class Rec"
+symbol Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c 2-4 "def save" qualified "Rec.save" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.save! 5-7 "def save!" qualified "Rec.save!" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.save? 8-10 "def save?" qualified "Rec.save?" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 11-13 "def save=(v)" qualified "Rec.save" in Ruby:a.rb:class:Rec
+symbol Ruby:a.rb:method:Rec.go 14-19 "def go" qualified "Rec.go" in Ruby:a.rb:class:Rec
+CALLS Ruby:a.rb:method:Rec.go -> Ruby:a.rb:method:Rec.save! exact 0.92 file/symbol
+CALLS Ruby:a.rb:method:Rec.go -> Ruby:a.rb:method:Rec.save? exact 0.92 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.go exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.save! exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Rec -> Ruby:a.rb:method:Rec.save? exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Rec exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.go exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.save! exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.save#sig:5771d71648ff512c exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.save#sig:8423d825b2ac18d7 exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Rec.save? exact 1 file/symbol
+records sha256 cb12c8529927d1bfe3428b9602e7093aef43f367cc45fbaf6a568351a4c2c7c5

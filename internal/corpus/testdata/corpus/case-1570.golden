@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "w.go" Go
+symbol Go Module:go.mod:module:x 1-1 "module x"
+symbol Go:w.go:type:Widget 3-3 "Widget struct{ n int }"
+symbol Go:w.go:field:Widget.n 3-3 "n int" qualified "Widget.n" in Go:w.go:type:Widget
+symbol Go:w.go:function:build 5-8 "func build() Widget"
+CONTAINS Go:w.go:type:Widget -> Go:w.go:field:Widget.n exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:x exact 1 file/symbol
+DEFINES file:w.go -> Go:w.go:field:Widget.n exact 1 file/symbol
+DEFINES file:w.go -> Go:w.go:function:build exact 1 file/symbol
+DEFINES file:w.go -> Go:w.go:type:Widget exact 1 file/symbol
+RETURNS_TYPE Go:w.go:function:build -> Go:w.go:type:Widget exact 0.85 file/symbol
+USES_TYPE Go:w.go:function:build -> Go:w.go:type:Widget exact 0.85 file/symbol
+records sha256 2a2fbf865f888621fb3a4cf5f64673a812e9b392b77d70d8ed9754867a0fbb01

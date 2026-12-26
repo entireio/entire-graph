@@ -36,6 +36,9 @@ func TestVerifiedWorktreeLookupMatchesSource(t *testing.T) {
 					t.Fatalf("hit=%v, want %v", result["index_cache_hit"], wantHit)
 				}
 				delete(result, "index_cache_disabled") // --no-cache reports this explicitly.
+				// next_steps carry --head into the commands they suggest, so the two
+				// views differ there by design; the answers themselves must not.
+				delete(result, "next_steps")
 				for key := range result {
 					if strings.HasSuffix(key, "_latency_ms") || key == "index_cache_hit" {
 						delete(result, key)

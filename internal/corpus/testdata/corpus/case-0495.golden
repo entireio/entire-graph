@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages C++=semantic
+file "include/widget.h" C++
+file "src/widget.cpp" C++
+file "src/zother.cpp" C++
+symbol C++:include/widget.h:class:Widget 1-5 "class Widget"
+symbol C++:include/widget.h:method:Widget.render#sig:4aa902d5b492827d 3-3 "void render()" qualified "Widget.render" in C++:include/widget.h:class:Widget
+symbol C++:include/widget.h:method:Widget.helper#sig:f6822f6ea2992a9a 4-4 "void helper()" qualified "Widget.helper" in C++:include/widget.h:class:Widget
+symbol C++:src/widget.cpp:function:helper 2-2 "void Widget::helper()"
+symbol C++:src/widget.cpp:function:render 3-3 "void Widget::render()"
+symbol C++:src/zother.cpp:function:helper 1-1 "void helper()"
+symbol C++:src/zother.cpp:function:unrelated 2-2 "void unrelated()"
+CALLS C++:src/widget.cpp:function:render -> C++:src/widget.cpp:function:helper exact 0.92 file/symbol
+CALLS C++:src/zother.cpp:function:unrelated -> C++:src/zother.cpp:function:helper exact 0.92 file/symbol
+CONTAINS C++:include/widget.h:class:Widget -> C++:include/widget.h:method:Widget.helper#sig:f6822f6ea2992a9a exact 1 file/symbol
+CONTAINS C++:include/widget.h:class:Widget -> C++:include/widget.h:method:Widget.render#sig:4aa902d5b492827d exact 1 file/symbol
+DEFINES file:include/widget.h -> C++:include/widget.h:class:Widget exact 1 file/symbol
+DEFINES file:include/widget.h -> C++:include/widget.h:method:Widget.helper#sig:f6822f6ea2992a9a exact 1 file/symbol
+DEFINES file:include/widget.h -> C++:include/widget.h:method:Widget.render#sig:4aa902d5b492827d exact 1 file/symbol
+DEFINES file:src/widget.cpp -> C++:src/widget.cpp:function:helper exact 1 file/symbol
+DEFINES file:src/widget.cpp -> C++:src/widget.cpp:function:render exact 1 file/symbol
+DEFINES file:src/zother.cpp -> C++:src/zother.cpp:function:helper exact 1 file/symbol
+DEFINES file:src/zother.cpp -> C++:src/zother.cpp:function:unrelated exact 1 file/symbol
+IMPORTS file:src/widget.cpp -> file:include/widget.h import_resolved 0.95 module/file
+USES_TYPE C++:src/widget.cpp:function:helper -> C++:include/widget.h:class:Widget name_only 0.75 module/symbol
+USES_TYPE C++:src/widget.cpp:function:render -> C++:include/widget.h:class:Widget name_only 0.75 module/symbol
+records sha256 26f4e0e58612a210a0854ba45dd6c715aa34316b51bc3c8cc9122b38d1932bda

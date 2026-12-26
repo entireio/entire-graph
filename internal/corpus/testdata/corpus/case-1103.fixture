@@ -1,0 +1,7 @@
+fixture-archive v1
+file "s.sql" 105
+CREATE TABLE alpha (id integer PRIMARY KEY);
+BEGIN;
+CREATE TABLE gamma (id integer PRIMARY KEY);
+COMMIT;
+

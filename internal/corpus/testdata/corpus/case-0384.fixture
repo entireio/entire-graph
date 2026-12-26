@@ -1,0 +1,22 @@
+fixture-archive v1
+file "app.py" 234
+def helper():
+    return 1
+
+
+def other():
+    return 2
+
+
+async def endpoint():
+    async def generate():
+        helper()
+        yield 1
+    return generate()
+
+
+def outer():
+    def inner():
+        return other()
+    return inner()
+

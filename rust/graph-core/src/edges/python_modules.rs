@@ -153,6 +153,18 @@ impl Registry {
                 }
             }
         }
+        // A module file named in another normal form is also found composed.
+        let decomposed: Vec<_> = result
+            .modules
+            .iter()
+            .filter_map(|(key, entries)| match crate::unicode::nfc(key) {
+                std::borrow::Cow::Owned(composed) => Some((composed, entries.clone())),
+                std::borrow::Cow::Borrowed(_) => None,
+            })
+            .collect();
+        for (composed, entries) in decomposed {
+            result.modules.entry(composed).or_insert(entries);
+        }
         result
     }
 
@@ -163,7 +175,10 @@ impl Registry {
         spec: &str,
     ) -> Option<(usize, f64, &'static str)> {
         let spec = spec.trim().trim_matches('.');
-        let entries = self.modules.get(spec)?;
+        let entries = self
+            .modules
+            .get(spec)
+            .or_else(|| self.modules.get(crate::unicode::nfc(spec).as_ref()))?;
         let (i, namespace) = match entries.as_slice() {
             [only] => *only,
             _ => type_imports::nearest(

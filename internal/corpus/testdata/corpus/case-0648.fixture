@@ -1,0 +1,24 @@
+fixture-archive v1
+file "a.py" 437
+import threading
+from concurrent.futures import ThreadPoolExecutor
+def handler(x):
+    return x * 2
+def other(x):
+    return x
+def direct():
+    return handler(1)
+def via_submit(pool):
+    pool.submit(handler, 1)
+def via_thread():
+    threading.Thread(target=handler)
+ROUTES = {"create": handler}
+def bind():
+    cb = handler
+    return cb
+def make():
+    return other
+def dispatch(obj):
+    fn = getattr(obj, "handler")
+    return fn()
+

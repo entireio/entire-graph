@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "apps/api/a.ts" TypeScript
+file "apps/web/w.ts" TypeScript
+file "libs/l.ts" TypeScript
+file "r.ts" TypeScript
+symbol TypeScript:apps/api/a.ts:function:api 1-1 "function api()"
+symbol TypeScript:apps/web/w.ts:function:web 1-1 "function web()"
+symbol TypeScript:libs/l.ts:function:lib 1-1 "function lib()"
+symbol TypeScript:r.ts:function:root 1-1 "function root()"
+DEFINES file:apps/api/a.ts -> TypeScript:apps/api/a.ts:function:api exact 1 file/symbol
+DEFINES file:apps/web/w.ts -> TypeScript:apps/web/w.ts:function:web exact 1 file/symbol
+DEFINES file:libs/l.ts -> TypeScript:libs/l.ts:function:lib exact 1 file/symbol
+DEFINES file:r.ts -> TypeScript:r.ts:function:root exact 1 file/symbol
+records sha256 25beec8cedecdb83df427a297af4aa00b94331f253565f5e1772a6ce420aed21

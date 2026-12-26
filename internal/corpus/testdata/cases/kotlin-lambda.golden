@@ -1,0 +1,67 @@
+stats files=1 parsed=1 symbols=17 relations=46 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "A.kt" Kotlin
+symbol Kotlin:A.kt:class:Svc 2-2 "class Svc"
+symbol Kotlin:A.kt:method:Svc.handle 2-2 "fun handle(): Int" qualified "Svc.handle" in Kotlin:A.kt:class:Svc
+symbol Kotlin:A.kt:class:Other 3-3 "class Other"
+symbol Kotlin:A.kt:method:Other.handle 3-3 "fun handle(): Int" qualified "Other.handle" in Kotlin:A.kt:class:Other
+symbol Kotlin:A.kt:class:Utils 4-4 "object Utils"
+symbol Kotlin:A.kt:method:Utils.util 4-4 "fun util(): Int" qualified "Utils.util" in Kotlin:A.kt:class:Utils
+symbol Kotlin:A.kt:function:makeOther 5-5 "fun makeOther(): Other"
+symbol Kotlin:A.kt:class:Builder 6-6 "class Builder"
+symbol Kotlin:A.kt:method:Builder.handle 6-6 "fun handle(): Int" qualified "Builder.handle" in Kotlin:A.kt:class:Builder
+symbol Kotlin:A.kt:class:Host 7-21 "class Host(val svc: Svc)"
+symbol Kotlin:A.kt:method:Host.constructor 7-7 "(val svc: Svc)" qualified "Host.constructor" in Kotlin:A.kt:class:Host
+symbol Kotlin:A.kt:field:Host.svc 7-7 "svc Svc" qualified "Host.svc" in Kotlin:A.kt:class:Host
+symbol Kotlin:A.kt:method:Host.handle 8-8 "fun handle(): Int" qualified "Host.handle" in Kotlin:A.kt:class:Host
+symbol Kotlin:A.kt:method:Host.shadow 9-12 "fun shadow(): Int" qualified "Host.shadow" in Kotlin:A.kt:class:Host
+symbol Kotlin:A.kt:method:Host.lam 13-16 "fun lam(items: List<Other>): Int" qualified "Host.lam" in Kotlin:A.kt:class:Host
+symbol Kotlin:A.kt:method:Host.recv 17-19 "fun recv(): Builder" qualified "Host.recv" in Kotlin:A.kt:class:Host
+symbol Kotlin:A.kt:method:Host.obj 20-20 "fun obj(): Int" qualified "Host.obj" in Kotlin:A.kt:class:Host
+CALLS Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:method:Svc.handle type_inferred 0.8 file/symbol
+CALLS Kotlin:A.kt:method:Host.obj -> Kotlin:A.kt:method:Utils.util exact 0.82 file/symbol
+CALLS Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:method:Host.handle name_only 0.62 file/symbol
+CALLS Kotlin:A.kt:method:Host.shadow -> Kotlin:A.kt:function:makeOther exact 0.92 file/symbol
+CALLS Kotlin:A.kt:method:Host.shadow -> Kotlin:A.kt:method:Other.handle type_inferred 0.77 file/symbol
+CONSTRUCTS Kotlin:A.kt:function:makeOther -> Kotlin:A.kt:class:Other exact 0.92 file/symbol
+CONSTRUCTS Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:class:Builder exact 0.92 file/symbol
+CONTAINS Kotlin:A.kt:class:Builder -> Kotlin:A.kt:method:Builder.handle exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:field:Host.svc exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:method:Host.constructor exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:method:Host.handle exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:method:Host.lam exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:method:Host.obj exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:method:Host.recv exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:method:Host.shadow exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Other -> Kotlin:A.kt:method:Other.handle exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Svc -> Kotlin:A.kt:method:Svc.handle exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Utils -> Kotlin:A.kt:method:Utils.util exact 1 file/symbol
+DATA_FLOWS Kotlin:A.kt:class:Builder -> Kotlin:A.kt:method:Host.recv exact 0.75 file/symbol
+DATA_FLOWS Kotlin:A.kt:class:Other -> Kotlin:A.kt:function:makeOther exact 0.75 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Builder exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Host exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Other exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Svc exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Utils exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:field:Host.svc exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:function:makeOther exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Builder.handle exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Host.constructor exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Host.handle exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Host.lam exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Host.obj exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Host.recv exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Host.shadow exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Other.handle exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Svc.handle exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Utils.util exact 1 file/symbol
+PARAM_TYPE Kotlin:A.kt:method:Host.constructor -> Kotlin:A.kt:class:Svc exact 0.85 file/symbol
+PARAM_TYPE Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:A.kt:function:makeOther -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:class:Builder exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Host -> Kotlin:A.kt:class:Svc exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:function:makeOther -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:method:Host.constructor -> Kotlin:A.kt:class:Svc exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:class:Builder exact 0.85 file/symbol
+records sha256 9858f8a1fd19d8ee6d80f3c16fdd1b55c8a8bdcfa6b931303864d131d1ca1b0f

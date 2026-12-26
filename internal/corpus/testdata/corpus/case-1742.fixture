@@ -1,0 +1,17 @@
+fixture-archive v1
+file "other/util.ts" 37
+export function help() { return 2; }
+
+file "src/main.ts" 73
+import { help } from '@/util';
+export function main() { return help(); }
+
+file "src/util.ts" 37
+export function help() { return 1; }
+
+file "tooling/base.json" 42
+{ "compilerOptions": { "strict": true } }
+
+file "tsconfig.json" 93
+{ "extends": "./tooling/base.json", "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }
+

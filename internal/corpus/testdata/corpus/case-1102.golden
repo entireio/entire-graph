@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:users 1-1 "CREATE TABLE users (id SERIAL PRIMARY KEY, role TEXT NOT NULL)"
+symbol SQL:s.sql:view:v_roles 3-5 "CREATE VIEW v_roles AS WITH levels AS (SELECT 'admin' AS role) SELECT * FROM users JOIN levels ON levels.role = users.role"
+DEFINES file:s.sql -> SQL:s.sql:table:users exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:view:v_roles exact 1 file/symbol
+USES_TYPE SQL:s.sql:view:v_roles -> SQL:s.sql:table:users name_only 0.8 file/symbol
+records sha256 7c1259364e104801ea9a5a5c255c0ca3dc7886609c36b06880bd834640a30473

@@ -1,0 +1,24 @@
+fixture-archive v1
+file ".mockery.yaml" 62
+packages:
+  example.com/m/pod:
+    interfaces:
+      Manager:
+
+file "app/app.go" 88
+package app
+
+import "example.com/m/pod"
+
+func Use(m pod.Manager) int { return m.Get() }
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "pod/pod.go" 49
+package pod
+
+type Manager interface{ Get() int }
+

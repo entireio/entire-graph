@@ -1,0 +1,26 @@
+fixture-archive v1
+file "use.py" 213
+from worker import Worker
+
+def a(w: Worker):
+    return w.run()
+
+def b():
+    return Worker.run(None)
+
+def c():
+    w = Worker()
+    return w._run()
+
+class Sub(Worker):
+    def go(self):
+        return self.run()
+
+file "worker.py" 98
+class Worker:
+    def run(self):
+        return self._run()
+
+    def _run(self):
+        return 1
+

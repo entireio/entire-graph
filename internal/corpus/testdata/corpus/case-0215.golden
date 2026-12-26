@@ -1,0 +1,78 @@
+stats files=1 parsed=1 symbols=20 relations=53 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:a.cs:class:Order 3-3 "public class Order"
+symbol C#:a.cs:class:Ctx 4-10 "public class Ctx"
+symbol C#:a.cs:field:Ctx.Items 5-5 "Items List<Order>" qualified "Ctx.Items" in C#:a.cs:class:Ctx
+symbol C#:a.cs:field:Ctx.Count 6-6 "Count int" qualified "Ctx.Count" in C#:a.cs:class:Ctx
+symbol C#:a.cs:field:Ctx.Orders 7-7 "Orders List<Order>" qualified "Ctx.Orders" in C#:a.cs:class:Ctx
+symbol C#:a.cs:method:Ctx.Save 8-8 "public void Save()" qualified "Ctx.Save" in C#:a.cs:class:Ctx
+symbol C#:a.cs:field:Ctx.Instance 9-9 "Instance Ctx" qualified "Ctx.Instance" in C#:a.cs:class:Ctx
+symbol C#:a.cs:class:Other 11-14 "public class Other"
+symbol C#:a.cs:field:Other.Items 12-12 "Items List<Order>" qualified "Other.Items" in C#:a.cs:class:Other
+symbol C#:a.cs:field:Other.Count 13-13 "Count int" qualified "Other.Count" in C#:a.cs:class:Other
+symbol C#:a.cs:class:User 15-39 "public class User"
+symbol C#:a.cs:field:User._ctx 16-16 "_ctx Ctx" qualified "User._ctx" in C#:a.cs:class:User
+symbol C#:a.cs:field:User.Total 17-17 "Total int" qualified "User.Total" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.A 18-20 "public void A(Ctx ctx)" qualified "User.A" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.B 21-23 "public void B(Ctx ctx)" qualified "User.B" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.B2 24-26 "public void B2(Ctx ctx)" qualified "User.B2" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.C 27-29 "public void C(Ctx db)" qualified "User.C" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.D 30-32 "public void D()" qualified "User.D" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.D2 33-35 "public void D2()" qualified "User.D2" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.E 36-38 "public void E()" qualified "User.E" in C#:a.cs:class:User
+CONTAINS C#:a.cs:class:Ctx -> C#:a.cs:field:Ctx.Count exact 1 file/symbol
+CONTAINS C#:a.cs:class:Ctx -> C#:a.cs:field:Ctx.Instance exact 1 file/symbol
+CONTAINS C#:a.cs:class:Ctx -> C#:a.cs:field:Ctx.Items exact 1 file/symbol
+CONTAINS C#:a.cs:class:Ctx -> C#:a.cs:field:Ctx.Orders exact 1 file/symbol
+CONTAINS C#:a.cs:class:Ctx -> C#:a.cs:method:Ctx.Save exact 1 file/symbol
+CONTAINS C#:a.cs:class:Other -> C#:a.cs:field:Other.Count exact 1 file/symbol
+CONTAINS C#:a.cs:class:Other -> C#:a.cs:field:Other.Items exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:field:User.Total exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:field:User._ctx exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.A exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.B exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.B2 exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.C exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.D exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.D2 exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.E exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Ctx exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Order exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Other exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:User exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Ctx.Count exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Ctx.Instance exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Ctx.Items exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Ctx.Orders exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Other.Count exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Other.Items exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:User.Total exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:User._ctx exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Ctx.Save exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.A exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.B exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.B2 exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.C exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.D exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.D2 exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.E exact 1 file/symbol
+IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+PARAM_TYPE C#:a.cs:method:User.A -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:User.B2 -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:User.B -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+PARAM_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+READS_FIELD C#:a.cs:method:User.A -> C#:a.cs:field:Ctx.Items type_inferred 0.83 file/symbol
+READS_FIELD C#:a.cs:method:User.B -> C#:a.cs:field:Ctx.Count type_inferred 0.83 file/symbol
+READS_FIELD C#:a.cs:method:User.C -> C#:a.cs:field:Ctx.Orders type_inferred 0.83 file/symbol
+READS_FIELD C#:a.cs:method:User.D -> C#:a.cs:field:User.Total type_inferred 0.9 file/symbol
+USES_TYPE C#:a.cs:class:Ctx -> C#:a.cs:class:Order import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Other -> C#:a.cs:class:Order import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:User -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.A -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.B2 -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.B -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Ctx import_resolved 0.85 module/symbol
+WRITES_FIELD C#:a.cs:method:User.B2 -> C#:a.cs:field:Ctx.Count type_inferred 0.83 file/symbol
+records sha256 f53b01ba7a293d05f94a9e295751ee62925d2c3a6c6d0f812ccffecaebb9a333

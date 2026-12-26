@@ -1,0 +1,13 @@
+fixture-archive v1
+file "README.md" 19
+# fetchThing
+Docs.
+
+file "lib.ts" 331
+export class Service { process(n: number) { return n; } }
+export function fetchThing() { return 1; }
+export function useIt() { return fetchThing(); }
+export function typed(svc: Service) { return svc.process(1); }
+export function untyped(svc: any) { return svc.process(1); }
+export function untyped2(svc) { return svc.process(1); }
+

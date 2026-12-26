@@ -1,0 +1,40 @@
+stats files=8 parsed=8 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app/__init__.py" Python
+file "app/a_control.py" Python
+file "app/b_from_module.py" Python
+file "app/c_from_as.py" Python
+file "app/d_rel.py" Python
+file "app/e_shadow.py" Python
+file "app/services/__init__.py" Python
+file "app/services/billing.py" Python
+symbol Python:app/a_control.py:function:control 3-4 "def control()"
+symbol Python:app/b_from_module.py:function:from_module 3-4 "def from_module()"
+symbol Python:app/c_from_as.py:function:from_as 3-4 "def from_as()"
+symbol Python:app/d_rel.py:function:rel 3-4 "def rel()"
+symbol Python:app/e_shadow.py:function:shadowed 3-4 "def shadowed(billing)"
+symbol Python:app/e_shadow.py:function:rebound 6-8 "def rebound()"
+symbol Python:app/services/billing.py:function:charge 1-2 "def charge(a, b)"
+symbol Python:app/services/billing.py:function:reserve 4-5 "def reserve(n)"
+CALLS Python:app/a_control.py:function:control -> Python:app/services/billing.py:function:reserve import_resolved 0.86 module/symbol
+CALLS Python:app/b_from_module.py:function:from_module -> Python:app/services/billing.py:function:reserve import_resolved 0.86 module/symbol
+CALLS Python:app/c_from_as.py:function:from_as -> Python:app/services/billing.py:function:charge import_resolved 0.86 module/symbol
+CALLS Python:app/d_rel.py:function:rel -> Python:app/services/billing.py:function:charge import_resolved 0.84 module/symbol
+DATA_FLOWS Python:app/services/billing.py:function:reserve -> Python:app/a_control.py:function:control import_resolved 0.75 module/symbol
+DEFINES file:app/a_control.py -> Python:app/a_control.py:function:control exact 1 file/symbol
+DEFINES file:app/b_from_module.py -> Python:app/b_from_module.py:function:from_module exact 1 file/symbol
+DEFINES file:app/c_from_as.py -> Python:app/c_from_as.py:function:from_as exact 1 file/symbol
+DEFINES file:app/d_rel.py -> Python:app/d_rel.py:function:rel exact 1 file/symbol
+DEFINES file:app/e_shadow.py -> Python:app/e_shadow.py:function:rebound exact 1 file/symbol
+DEFINES file:app/e_shadow.py -> Python:app/e_shadow.py:function:shadowed exact 1 file/symbol
+DEFINES file:app/services/billing.py -> Python:app/services/billing.py:function:charge exact 1 file/symbol
+DEFINES file:app/services/billing.py -> Python:app/services/billing.py:function:reserve exact 1 file/symbol
+IMPORTS file:app/a_control.py -> file:app/services/billing.py import_resolved 0.88 module/file
+IMPORTS file:app/b_from_module.py -> file:app/services/__init__.py import_resolved 0.88 module/file
+IMPORTS file:app/b_from_module.py -> file:app/services/billing.py import_resolved 0.88 module/file
+IMPORTS file:app/c_from_as.py -> file:app/services/__init__.py import_resolved 0.88 module/file
+IMPORTS file:app/c_from_as.py -> file:app/services/billing.py import_resolved 0.88 module/file
+IMPORTS file:app/d_rel.py -> file:app/services/__init__.py import_resolved 0.95 module/file
+IMPORTS file:app/d_rel.py -> file:app/services/billing.py import_resolved 0.95 module/file
+IMPORTS file:app/e_shadow.py -> file:app/services/billing.py import_resolved 0.88 module/file
+records sha256 aa0691f2bc801055842b85f0abf0b47958c926dffc74dc66328ee75948b6342c

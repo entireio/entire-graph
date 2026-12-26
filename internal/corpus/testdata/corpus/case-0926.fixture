@@ -1,0 +1,10 @@
+fixture-archive v1
+file "Mode.h" 134
+#import <Foundation/Foundation.h>
+typedef NS_CLOSED_ENUM(NSInteger, Mode) {
+  ModeOld,
+  ModeCurrent,
+};
+@interface K : NSObject
+@end
+

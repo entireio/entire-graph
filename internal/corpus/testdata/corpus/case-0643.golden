@@ -1,0 +1,28 @@
+stats files=6 parsed=6 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/lib/types/type-helpers.ts" TypeScript
+file "src/routes/one.ts" TypeScript
+file "src/routes/page.ts" TypeScript
+file "src/routes/two.ts" TypeScript
+file "src/two/t.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:src/lib/types/type-helpers.ts:function:helper 1-1 "function helper(): number"
+symbol TypeScript:src/routes/one.ts:function:one 2-2 "function one()"
+symbol TypeScript:src/routes/page.ts:function:page 2-2 "function page()"
+symbol TypeScript:src/routes/two.ts:function:two 2-2 "function two()"
+symbol TypeScript:src/two/t.ts:function:tfn 1-1 "function tfn()"
+CALLS TypeScript:src/routes/one.ts:function:one -> TypeScript:src/two/t.ts:function:tfn import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/page.ts:function:page -> TypeScript:src/lib/types/type-helpers.ts:function:helper import_resolved 0.86 module/symbol
+CALLS TypeScript:src/routes/two.ts:function:two -> TypeScript:src/two/t.ts:function:tfn import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/lib/types/type-helpers.ts:function:helper -> TypeScript:src/routes/page.ts:function:page import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/two/t.ts:function:tfn -> TypeScript:src/routes/one.ts:function:one import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/two/t.ts:function:tfn -> TypeScript:src/routes/two.ts:function:two import_resolved 0.75 module/symbol
+DEFINES file:src/lib/types/type-helpers.ts -> TypeScript:src/lib/types/type-helpers.ts:function:helper exact 1 file/symbol
+DEFINES file:src/routes/one.ts -> TypeScript:src/routes/one.ts:function:one exact 1 file/symbol
+DEFINES file:src/routes/page.ts -> TypeScript:src/routes/page.ts:function:page exact 1 file/symbol
+DEFINES file:src/routes/two.ts -> TypeScript:src/routes/two.ts:function:two exact 1 file/symbol
+DEFINES file:src/two/t.ts -> TypeScript:src/two/t.ts:function:tfn exact 1 file/symbol
+IMPORTS file:src/routes/one.ts -> file:src/two/t.ts import_resolved 0.9 module/file
+IMPORTS file:src/routes/page.ts -> file:src/lib/types/type-helpers.ts import_resolved 0.9 module/file
+IMPORTS file:src/routes/two.ts -> file:src/two/t.ts import_resolved 0.9 module/file
+records sha256 2d2c581a12ec94d0a5ebb404fee4f5464367dfc0604e48bc487ff4efb0b5e17f

@@ -1,0 +1,54 @@
+stats files=5 parsed=5 symbols=15 relations=27 partial_failures=0 completeness=ok
+languages Go=semantic Rust=semantic TOML=inventory-only TypeScript=semantic
+file "Cargo.toml" TOML
+file "src/cart.ts" TypeScript
+file "src/lib.rs" Rust
+file "src/user.go" Go
+file "src/x.pb.go" Go
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol TypeScript:src/cart.ts:class:Cart 1-4 "class Cart"
+symbol TypeScript:src/cart.ts:method:Cart.total 2-2 "total()" qualified "Cart.total" in TypeScript:src/cart.ts:class:Cart
+symbol TypeScript:src/cart.ts:method:Cart.other 3-3 "other()" qualified "Cart.other" in TypeScript:src/cart.ts:class:Cart
+symbol TypeScript:src/cart.ts:function:useCart 5-5 "function useCart()"
+symbol Rust:src/lib.rs:struct:S 1-1 "pub struct S"
+symbol Rust:src/lib.rs:method:S.a 5-5 "pub fn a(&self) -> u32" qualified "S.a" in Rust:src/lib.rs:struct:S
+symbol Rust:src/lib.rs:method:S.b 6-6 "pub fn b(&self) -> u32" qualified "S.b" in Rust:src/lib.rs:struct:S
+symbol Rust:src/lib.rs:function:f 9-9 "pub fn f() -> u32"
+symbol Rust:src/lib.rs:function:g 10-10 "pub fn g() -> u32"
+symbol Go:src/user.go:function:User 3-3 "func User() int"
+symbol Go:src/x.pb.go:function:GenA 4-4 "func GenA() int"
+CALLS Go:src/user.go:function:User -> Go:src/x.pb.go:function:GenA package 0.8 module/symbol
+CALLS TypeScript:src/cart.ts:function:useCart -> TypeScript:src/cart.ts:method:Cart.total type_inferred 0.8 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONSTRUCTS TypeScript:src/cart.ts:function:useCart -> TypeScript:src/cart.ts:class:Cart exact 0.92 file/symbol
+CONTAINS Rust:src/lib.rs:struct:S -> Rust:src/lib.rs:method:S.a exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:S -> Rust:src/lib.rs:method:S.b exact 1 file/symbol
+CONTAINS TypeScript:src/cart.ts:class:Cart -> TypeScript:src/cart.ts:method:Cart.other exact 1 file/symbol
+CONTAINS TypeScript:src/cart.ts:class:Cart -> TypeScript:src/cart.ts:method:Cart.total exact 1 file/symbol
+DATA_FLOWS Go:src/x.pb.go:function:GenA -> Go:src/user.go:function:User package 0.75 module/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/cart.ts -> TypeScript:src/cart.ts:class:Cart exact 1 file/symbol
+DEFINES file:src/cart.ts -> TypeScript:src/cart.ts:function:useCart exact 1 file/symbol
+DEFINES file:src/cart.ts -> TypeScript:src/cart.ts:method:Cart.other exact 1 file/symbol
+DEFINES file:src/cart.ts -> TypeScript:src/cart.ts:method:Cart.total exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:f exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:g exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:S.a exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:S.b exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:S exact 1 file/symbol
+DEFINES file:src/user.go -> Go:src/user.go:function:User exact 1 file/symbol
+DEFINES file:src/x.pb.go -> Go:src/x.pb.go:function:GenA exact 1 file/symbol
+records sha256 cd749646b43e6815374673f0741252631df72e0ad35304b639b005e17c7a2936

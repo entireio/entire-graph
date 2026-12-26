@@ -1,5 +1,5 @@
 use super::*;
-use quick_xml::{events::Event, name::ResolveResult, NsReader};
+use quick_xml::{events::Event, name::ResolveResult, NsReader, XmlVersion};
 
 pub(super) fn extension(path: &str) -> String {
     path.rsplit_once('.')
@@ -73,7 +73,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
     let mut line = 1;
     let mut offset = 0;
     loop {
-        let before = xml.buffer_position();
+        let before = usize::try_from(xml.buffer_position()).map_err(|e| e.to_string())?;
         let event = xml.read_event().map_err(|e| e.to_string())?;
         line += text.as_bytes()[offset..before]
             .iter()
@@ -89,12 +89,14 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             }
             Event::Eof => break,
             Event::DocType(_) => return Err("DTD declarations are unsupported".into()),
-            Event::Text(t) if depth == 0 && !t.as_ref().trim_ascii().is_empty() => {
+            Event::Text(t) if depth == 0 && !t.trim_ascii().is_empty() => {
                 return Err("text outside document root".into())
             }
+            // An entity reference is its own event, not part of the text.
+            Event::GeneralRef(_) if depth == 0 => return Err("text outside document root".into()),
             _ => continue,
         };
-        let (binding, local) = xml.resolve_element(element.name());
+        let (binding, local) = xml.resolver().resolve_element(element.name());
         let name = std::str::from_utf8(local.as_ref()).map_err(|e| e.to_string())?;
         if depth == 0 {
             let want = if ext == "slnx" { "Solution" } else { "Project" };
@@ -124,7 +126,11 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
             let key = std::str::from_utf8(attr.key.as_ref()).map_err(|e| e.to_string())?;
             conditional |= key.eq_ignore_ascii_case("Condition");
             let value = attr
-                .unescape_value_with(quick_xml::escape::resolve_predefined_entity)
+                .normalized_value_with(
+                    XmlVersion::Implicit1_0,
+                    128,
+                    quick_xml::escape::resolve_predefined_entity,
+                )
                 .map_err(|e| e.to_string())?;
             let value = value.trim();
             if value.is_empty() {
@@ -137,7 +143,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                 sdk_project = true;
             }
             if xaml {
-                let (ns, local) = xml.resolve_attribute(attr.key);
+                let (ns, local) = xml.resolver().resolve_attribute(attr.key);
                 let directive = key == "x:Class"
                     || (local.as_ref() == b"Class"
                         && matches!(ns, ResolveResult::Bound(uri) if uri.as_ref()==b"http://schemas.microsoft.com/winfx/2006/xaml"));
@@ -164,6 +170,7 @@ pub(super) fn scan(path: &str, text: &str, xaml: bool) -> Result<Markup, String>
                     ambiguous_root = true;
                 } else {
                     let raw = xml.read_text(element.name()).map_err(|e| e.to_string())?;
+                    let raw = raw.decode().map_err(|e| e.to_string())?;
                     let value = raw.trim().to_lowercase();
                     if !re!(r"^[\p{L}_]\w*(?:\.[\p{L}_]\w*)*$").is_match(&value)
                         || (!out.root_namespace.is_empty() && out.root_namespace != value)

@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=9 relations=24 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Svc.php" PHP
+file "Use.php" PHP
+symbol PHP:Svc.php:class:A 2-2 "class A"
+symbol PHP:Svc.php:method:A.run 2-2 "public function run(): void" qualified "A.run" in PHP:Svc.php:class:A
+symbol PHP:Svc.php:class:B 3-3 "class B"
+symbol PHP:Svc.php:method:B.run 3-3 "public function run(): void" qualified "B.run" in PHP:Svc.php:class:B
+symbol PHP:Use.php:class:Outer 2-8 "class Outer"
+symbol PHP:Use.php:method:Outer.plainProp 4-4 "public function plainProp(): void" qualified "Outer.plainProp" in PHP:Use.php:class:Outer
+symbol PHP:Use.php:method:Outer.nullsafeProp 5-5 "public function nullsafeProp(): void" qualified "Outer.nullsafeProp" in PHP:Use.php:class:Outer
+symbol PHP:Use.php:method:Outer.nullsafeLocal 6-6 "public function nullsafeLocal(?A $a): void" qualified "Outer.nullsafeLocal" in PHP:Use.php:class:Outer
+symbol PHP:Use.php:method:Outer.nullable 7-7 "public function nullable(?A $a): void" qualified "Outer.nullable" in PHP:Use.php:class:Outer
+CALLS PHP:Use.php:method:Outer.nullable -> PHP:Svc.php:method:A.run type_inferred 0.83 module/symbol
+CALLS PHP:Use.php:method:Outer.nullsafeLocal -> PHP:Svc.php:method:A.run type_inferred 0.83 module/symbol
+CALLS PHP:Use.php:method:Outer.nullsafeProp -> PHP:Svc.php:method:A.run type_inferred 0.8 module/symbol
+CALLS PHP:Use.php:method:Outer.plainProp -> PHP:Svc.php:method:A.run type_inferred 0.8 module/symbol
+CONTAINS PHP:Svc.php:class:A -> PHP:Svc.php:method:A.run exact 1 file/symbol
+CONTAINS PHP:Svc.php:class:B -> PHP:Svc.php:method:B.run exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.nullable exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.nullsafeLocal exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.nullsafeProp exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:class:A exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:class:B exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:method:A.run exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:method:B.run exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:class:Outer exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.nullable exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.nullsafeLocal exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.nullsafeProp exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
+PARAM_TYPE PHP:Use.php:method:Outer.nullable -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:Use.php:method:Outer.nullsafeLocal -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+USES_TYPE PHP:Use.php:class:Outer -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+USES_TYPE PHP:Use.php:method:Outer.nullable -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+USES_TYPE PHP:Use.php:method:Outer.nullsafeLocal -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+records sha256 c80e4c49a3b07ab2bc79298f4f8840536c639124c488f532aa63dbe70572d357

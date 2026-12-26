@@ -1,0 +1,20 @@
+stats files=3 parsed=3 symbols=4 relations=9 partial_failures=1 completeness=unsafe
+languages TypeScript=semantic
+failure E_PARSE_ERROR "bad.ts"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"export function bad() { return target(;;; }\\nclass { {{{ \\nexport function hidden(...\"; missing ) at line 1 column 39 near \"export function bad() { return target(;;; }\"; error ERROR at line 2 column 9 near \"{{{ \\nexport function\""
+file "bad.ts" TypeScript
+file "good.ts" TypeScript
+file "user.ts" TypeScript
+symbol TypeScript:bad.ts:function:bad 1-1 "function bad()"
+symbol TypeScript:good.ts:function:good 1-1 "function good()"
+symbol TypeScript:good.ts:function:target 2-2 "function target()"
+symbol TypeScript:user.ts:function:user2 2-2 "function user2()"
+CALLS TypeScript:good.ts:function:good -> TypeScript:good.ts:function:target exact 0.92 file/symbol
+CALLS TypeScript:user.ts:function:user2 -> TypeScript:good.ts:function:target import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:good.ts:function:target -> TypeScript:good.ts:function:good exact 0.75 file/symbol
+DATA_FLOWS TypeScript:good.ts:function:target -> TypeScript:user.ts:function:user2 import_resolved 0.75 module/symbol
+DEFINES file:bad.ts -> TypeScript:bad.ts:function:bad exact 1 file/symbol
+DEFINES file:good.ts -> TypeScript:good.ts:function:good exact 1 file/symbol
+DEFINES file:good.ts -> TypeScript:good.ts:function:target exact 1 file/symbol
+DEFINES file:user.ts -> TypeScript:user.ts:function:user2 exact 1 file/symbol
+IMPORTS file:user.ts -> file:good.ts import_resolved 0.95 module/file
+records sha256 37b8ece3b6c1f197f8a056e1b879d43d3b31cc293f862a9c344e82d553f1eeb8

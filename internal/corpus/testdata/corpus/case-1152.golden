@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages SystemVerilog=semantic Verilog=semantic
+file "p.sv" SystemVerilog
+file "t.v" Verilog
+symbol SystemVerilog:p.sv:class:Packet 1-4 "class Packet"
+symbol SystemVerilog:p.sv:function:Packet.new 2-2 "function new(int d)" qualified "Packet.new" in SystemVerilog:p.sv:class:Packet
+symbol SystemVerilog:p.sv:task:Packet.run_sim 3-3 "task run_sim()" qualified "Packet.run_sim" in SystemVerilog:p.sv:class:Packet
+symbol Verilog:t.v:module:counter 1-2 "module counter(input clk, output reg [7:0] count)"
+symbol Verilog:t.v:module:top 3-5 "module top"
+CONSTRUCTS Verilog:t.v:module:top -> Verilog:t.v:module:counter exact 1 module/symbol
+CONTAINS SystemVerilog:p.sv:class:Packet -> SystemVerilog:p.sv:function:Packet.new exact 1 file/symbol
+CONTAINS SystemVerilog:p.sv:class:Packet -> SystemVerilog:p.sv:task:Packet.run_sim exact 1 file/symbol
+DEFINES file:p.sv -> SystemVerilog:p.sv:class:Packet exact 1 file/symbol
+DEFINES file:p.sv -> SystemVerilog:p.sv:function:Packet.new exact 1 file/symbol
+DEFINES file:p.sv -> SystemVerilog:p.sv:task:Packet.run_sim exact 1 file/symbol
+DEFINES file:t.v -> Verilog:t.v:module:counter exact 1 file/symbol
+DEFINES file:t.v -> Verilog:t.v:module:top exact 1 file/symbol
+records sha256 007251da26b770d604b3b4702d6c376b1a342412819c2d327bf8af205c7d43e3

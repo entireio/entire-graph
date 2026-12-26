@@ -1,0 +1,17 @@
+fixture-archive v1
+file "defs.vh" 73
+`define WIDTH 8
+module hdr(input a, output b);
+  assign b = a;
+endmodule
+
+file "top.v" 83
+`include "defs.vh"
+module top(input a, output b);
+  hdr h(.a(a), .b(b));
+endmodule
+
+file "x.sv" 41
+module svm(input a, output b);
+endmodule
+

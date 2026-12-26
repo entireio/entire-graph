@@ -1,0 +1,52 @@
+stats files=3 parsed=3 symbols=13 relations=33 partial_failures=0 completeness=ok
+languages C++=semantic
+file "thing.cpp" C++
+file "thing.h" C++
+file "use.cpp" C++
+symbol C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 2-2 "bool Thing::IsOk() const"
+symbol C++:thing.cpp:function:IsOk#sig:bdb51772dbb0adec 3-3 "bool Other::IsOk() const"
+symbol C++:thing.h:class:Thing 2-5 "class Thing"
+symbol C++:thing.h:method:Thing.IsOk#sig:c9459ae7fd687a1a 4-4 "bool IsOk() const" qualified "Thing.IsOk" in C++:thing.h:class:Thing
+symbol C++:thing.h:class:Other 6-9 "class Other"
+symbol C++:thing.h:method:Other.IsOk#sig:c9459ae7fd687a1a 8-8 "bool IsOk() const" qualified "Other.IsOk" in C++:thing.h:class:Other
+symbol C++:use.cpp:class:Holder 2-6 "class Holder"
+symbol C++:use.cpp:field:Holder.member 4-4 "member Thing" qualified "Holder.member" in C++:use.cpp:class:Holder
+symbol C++:use.cpp:method:Holder.viaField 5-5 "bool viaField()" qualified "Holder.viaField" in C++:use.cpp:class:Holder
+symbol C++:use.cpp:function:viaLocal 7-7 "bool viaLocal()"
+symbol C++:use.cpp:function:viaRef 8-8 "bool viaRef(const Thing& T)"
+symbol C++:use.cpp:function:viaPtr 9-9 "bool viaPtr(Thing* P)"
+symbol C++:use.cpp:function:viaValue 10-10 "bool viaValue(Thing V)"
+CALLS C++:use.cpp:function:viaLocal -> C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 type_inferred 0.85 module/symbol
+CALLS C++:use.cpp:function:viaPtr -> C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 type_inferred 0.83 module/symbol
+CALLS C++:use.cpp:function:viaRef -> C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 type_inferred 0.83 module/symbol
+CALLS C++:use.cpp:function:viaValue -> C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 type_inferred 0.83 module/symbol
+CALLS C++:use.cpp:method:Holder.viaField -> C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 type_inferred 0.8 module/symbol
+CONTAINS C++:thing.h:class:Other -> C++:thing.h:method:Other.IsOk#sig:c9459ae7fd687a1a exact 1 file/symbol
+CONTAINS C++:thing.h:class:Thing -> C++:thing.h:method:Thing.IsOk#sig:c9459ae7fd687a1a exact 1 file/symbol
+CONTAINS C++:use.cpp:class:Holder -> C++:use.cpp:field:Holder.member exact 1 file/symbol
+CONTAINS C++:use.cpp:class:Holder -> C++:use.cpp:method:Holder.viaField exact 1 file/symbol
+DEFINES file:thing.cpp -> C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 exact 1 file/symbol
+DEFINES file:thing.cpp -> C++:thing.cpp:function:IsOk#sig:bdb51772dbb0adec exact 1 file/symbol
+DEFINES file:thing.h -> C++:thing.h:class:Other exact 1 file/symbol
+DEFINES file:thing.h -> C++:thing.h:class:Thing exact 1 file/symbol
+DEFINES file:thing.h -> C++:thing.h:method:Other.IsOk#sig:c9459ae7fd687a1a exact 1 file/symbol
+DEFINES file:thing.h -> C++:thing.h:method:Thing.IsOk#sig:c9459ae7fd687a1a exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:class:Holder exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:field:Holder.member exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaLocal exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaPtr exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaRef exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:viaValue exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:method:Holder.viaField exact 1 file/symbol
+IMPORTS file:thing.cpp -> file:thing.h import_resolved 0.95 module/file
+IMPORTS file:use.cpp -> file:thing.h import_resolved 0.95 module/file
+PARAM_TYPE C++:use.cpp:function:viaPtr -> C++:thing.h:class:Thing name_only 0.75 module/symbol
+PARAM_TYPE C++:use.cpp:function:viaRef -> C++:thing.h:class:Thing name_only 0.75 module/symbol
+PARAM_TYPE C++:use.cpp:function:viaValue -> C++:thing.h:class:Thing name_only 0.75 module/symbol
+USES_TYPE C++:thing.cpp:function:IsOk#sig:86e1dc4598edf696 -> C++:thing.h:class:Thing name_only 0.75 module/symbol
+USES_TYPE C++:thing.cpp:function:IsOk#sig:bdb51772dbb0adec -> C++:thing.h:class:Other name_only 0.75 module/symbol
+USES_TYPE C++:use.cpp:class:Holder -> C++:thing.h:class:Thing name_only 0.75 module/symbol
+USES_TYPE C++:use.cpp:function:viaPtr -> C++:thing.h:class:Thing name_only 0.75 module/symbol
+USES_TYPE C++:use.cpp:function:viaRef -> C++:thing.h:class:Thing name_only 0.75 module/symbol
+USES_TYPE C++:use.cpp:function:viaValue -> C++:thing.h:class:Thing name_only 0.75 module/symbol
+records sha256 c4372d0a7a50f8832219cd24cdb20f73286d95759ecf402b6fb949f8352fca9d

@@ -1,0 +1,34 @@
+fixture-archive v1
+file "Ctl.php" 615
+<?php
+namespace App\Http;
+use App\Svc\Service;
+class Ctl {
+    private Service $svc;
+    public function __construct(private Service $promoted) {}
+    public function a(): void { $this->svc->run(); }
+    public function b(): void { $this->promoted->run(); }
+    public function c(Service $p): void { $p->run(); }
+    public function d(): void { $l = new Service(); $l->run(); }
+    public function e(?Service $p): void { $p?->run(); }
+    public function f(): void { (new Service())->run(); }
+    public function g($untyped): void { $untyped->run(); }
+    public function h(): void { $f = $this->svc->run(...); }
+}
+
+file "Service.php" 112
+<?php
+namespace App\Svc;
+class Service {
+    public function run(): void {}
+    public function go(): void {}
+}
+
+file "Zother.php" 128
+<?php
+namespace App\Other;
+class Service {
+    public function run(): void {}
+}
+class Other2 { public function run(): void {} }
+

@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/Entity.java" Java
+file "src/MyAnno.java" Java
+file "src/Person.java" Java
+external external:import:javax.persistence.Entity import "javax.persistence.Entity"
+symbol Java:src/Entity.java:class:Entity 2-2 "public class Entity"
+symbol Java:src/MyAnno.java:annotation:MyAnno 2-2 "public @interface MyAnno"
+symbol Java:src/Person.java:class:Person 4-12 "@MyAnno @Entity public class Person"
+symbol Java:src/Person.java:method:Person.id 7-8 "@MyAnno(value = \"x\") public int id()" qualified "Person.id" in Java:src/Person.java:class:Person
+symbol Java:src/Person.java:field:Person.f 10-11 "f int" qualified "Person.f" in Java:src/Person.java:class:Person
+CONTAINS Java:src/Person.java:class:Person -> Java:src/Person.java:field:Person.f exact 1 file/symbol
+CONTAINS Java:src/Person.java:class:Person -> Java:src/Person.java:method:Person.id exact 1 file/symbol
+DEFINES file:src/Entity.java -> Java:src/Entity.java:class:Entity exact 1 file/symbol
+DEFINES file:src/MyAnno.java -> Java:src/MyAnno.java:annotation:MyAnno exact 1 file/symbol
+DEFINES file:src/Person.java -> Java:src/Person.java:class:Person exact 1 file/symbol
+DEFINES file:src/Person.java -> Java:src/Person.java:field:Person.f exact 1 file/symbol
+DEFINES file:src/Person.java -> Java:src/Person.java:method:Person.id exact 1 file/symbol
+IMPORTS file:src/Person.java -> external:import:javax.persistence.Entity name_only 0.8 external/external
+USES_TYPE Java:src/Person.java:class:Person -> Java:src/MyAnno.java:annotation:MyAnno import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Person.java:field:Person.f -> Java:src/MyAnno.java:annotation:MyAnno import_resolved 0.85 module/symbol
+USES_TYPE Java:src/Person.java:method:Person.id -> Java:src/MyAnno.java:annotation:MyAnno import_resolved 0.85 module/symbol
+records sha256 6c50c17eeddc2ce6e634ea754b72d5051e06f20ee23920d1bbb699f9d87ae2aa

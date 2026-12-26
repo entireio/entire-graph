@@ -1,0 +1,17 @@
+fixture-archive v1
+file "src/page.tsx" 159
+import { useRouter } from 'next/navigation';
+import { helper as h2 } from './util';
+export function Page() {
+  const r = useRouter();
+  h2();
+  return null;
+}
+
+file "src/util.ts" 28
+export function helper() {}
+
+file "test/mocks.ts" 71
+export function useRouter() { return {}; }
+export function helper() {}
+

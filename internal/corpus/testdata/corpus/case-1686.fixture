@@ -1,0 +1,27 @@
+fixture-archive v1
+file "go.mod" 29
+module example.com/m
+go 1.22
+
+file "handler.go" 242
+package m
+func handle(s *Server) { s.Start() }
+func handleVal(s Server) { s.Stop() }
+func grouped(a, b *Server) { b.Start() }
+func shadow(s *Server) {
+	s := other()
+	s.Start()
+}
+func slice(ss []*Server) {
+	for _, s := range ss { s.Stop() }
+}
+
+file "server.go" 178
+package m
+type Server struct{}
+func (s *Server) Start() {}
+func (s *Server) Stop()  {}
+type Client struct{}
+func (c *Client) Start() {}
+func other() *Client { return &Client{} }
+

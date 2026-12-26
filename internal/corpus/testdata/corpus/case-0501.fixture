@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.cpp" 125
+using Session = int;
+void session() {}
+struct Holder { Session s; };
+class Token {};
+void token() {}
+struct H2 { Token t; };
+

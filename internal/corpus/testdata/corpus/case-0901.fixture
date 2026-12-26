@@ -1,0 +1,15 @@
+fixture-archive v1
+file "base.kt" 47
+package lib
+open class Base
+interface Contract
+
+file "primary.kt" 146
+package app
+import lib.Base
+import lib.Contract
+class Primary : Base(), Contract
+class Secondary : Contract, Base {
+    constructor() : super()
+}
+

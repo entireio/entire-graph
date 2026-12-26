@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=10 relations=24 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Controller.php" PHP
+file "Service.php" PHP
+symbol PHP:Controller.php:class:Controller 3-10 "class Controller"
+symbol PHP:Controller.php:method:Controller.__construct 4-4 "public function __construct(private Service $service)" qualified "Controller.__construct" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.post 5-5 "public function post(int $id): void" qualified "Controller.post" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.store 6-6 "public function store(int $id): void" qualified "Controller.store" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.raw 7-7 "public function raw($client): void" qualified "Controller.raw" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.helper 8-8 "public function helper(): void" qualified "Controller.helper" in PHP:Controller.php:class:Controller
+symbol PHP:Controller.php:method:Controller.run 9-9 "public function run(): void" qualified "Controller.run" in PHP:Controller.php:class:Controller
+symbol PHP:Service.php:class:Service 3-6 "class Service"
+symbol PHP:Service.php:method:Service.post 4-4 "public function post(int $id): void" qualified "Service.post" in PHP:Service.php:class:Service
+symbol PHP:Service.php:method:Service.save 5-5 "public function save(int $id): void" qualified "Service.save" in PHP:Service.php:class:Service
+CALLS PHP:Controller.php:method:Controller.post -> PHP:Service.php:method:Service.post type_inferred 0.8 module/symbol
+CALLS PHP:Controller.php:method:Controller.run -> PHP:Controller.php:method:Controller.helper type_inferred 0.9 file/symbol
+CALLS PHP:Controller.php:method:Controller.store -> PHP:Service.php:method:Service.save type_inferred 0.8 module/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.__construct exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.helper exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.post exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.raw exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.run exact 1 file/symbol
+CONTAINS PHP:Controller.php:class:Controller -> PHP:Controller.php:method:Controller.store exact 1 file/symbol
+CONTAINS PHP:Service.php:class:Service -> PHP:Service.php:method:Service.post exact 1 file/symbol
+CONTAINS PHP:Service.php:class:Service -> PHP:Service.php:method:Service.save exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:class:Controller exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.__construct exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.helper exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.post exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.raw exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.run exact 1 file/symbol
+DEFINES file:Controller.php -> PHP:Controller.php:method:Controller.store exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:class:Service exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:method:Service.post exact 1 file/symbol
+DEFINES file:Service.php -> PHP:Service.php:method:Service.save exact 1 file/symbol
+PARAM_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:class:Controller -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+USES_TYPE PHP:Controller.php:method:Controller.__construct -> PHP:Service.php:class:Service import_resolved 0.85 module/symbol
+records sha256 c40fdb13ff221dae35c3c4bd7d1d8092f6657ef1047c4ccefb803b5c3fefff78

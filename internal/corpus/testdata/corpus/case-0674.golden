@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "t.ts" TypeScript
+symbol TypeScript:t.ts:interface:T 1-1 "interface T"
+symbol TypeScript:t.ts:field:T.a 1-1 "a : number" qualified "T.a" in TypeScript:t.ts:interface:T
+symbol TypeScript:t.ts:function:g 2-2 "function g<A, B>(a: A): B"
+CONTAINS TypeScript:t.ts:interface:T -> TypeScript:t.ts:field:T.a exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:T.a exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:g exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:interface:T exact 1 file/symbol
+records sha256 23dd16c3c9e0754c4e52c03140fdaca68aaf6f2f3d8fdc82270a61ca75ed138c

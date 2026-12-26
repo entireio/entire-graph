@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.py" 118
+def b():
+    return 1
+
+def a():
+    x = b()
+    y = 2
+    z = b()
+    return x + z
+
+def rec(n):
+    return rec(n - 1)
+

@@ -1,0 +1,13 @@
+fixture-archive v1
+file "f.dart" 233
+void helper() {}
+void other() {}
+class Foo {
+  void bar() { helper(); }
+  void _bar() { other(); }
+  void doIt() { helper(); }
+  void doit() { other(); }
+}
+class A { void build() { helper(); } }
+class B { void build() { other(); } }
+

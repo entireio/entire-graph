@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "a.lua" Lua
+symbol Lua:a.lua:function:helper 1-1 "local function helper()"
+symbol Lua:a.lua:function:A.m 2-3 "function A.m()" qualified "A.m"
+symbol Lua:a.lua:function:A.s 3-4 "function A.s()" qualified "A.s"
+CALLS Lua:a.lua:function:A.m -> Lua:a.lua:function:helper exact 0.92 file/symbol
+CALLS Lua:a.lua:function:A.s -> Lua:a.lua:function:A.m exact 0.92 file/symbol
+DATA_FLOWS Lua:a.lua:function:helper -> Lua:a.lua:function:A.m exact 0.75 file/symbol
+DEFINES file:a.lua -> Lua:a.lua:function:A.m exact 1 file/symbol
+DEFINES file:a.lua -> Lua:a.lua:function:A.s exact 1 file/symbol
+DEFINES file:a.lua -> Lua:a.lua:function:helper exact 1 file/symbol
+records sha256 b0777a47fa9d98c021c876c87b58b8b1e82e4b50e563b035201965f0ee7fe4ab

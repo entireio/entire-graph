@@ -1,0 +1,28 @@
+fixture-archive v1
+file "m.py" 481
+def run_with_guard(fn):
+    return fn()
+
+def read_then_mutate():
+    return "module"
+
+def test_alpha_scope():
+    def read_then_mutate():
+        return "alpha"
+    return run_with_guard(read_then_mutate)
+
+def test_beta_scope():
+    def read_then_mutate():
+        return "beta"
+    return run_with_guard(read_then_mutate)
+
+def test_gamma_direct():
+    def inner():
+        return 1
+    return inner()
+
+def test_delta_direct():
+    def inner():
+        return 2
+    return inner()
+

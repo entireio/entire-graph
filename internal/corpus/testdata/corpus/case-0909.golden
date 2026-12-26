@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Thing.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Thing.m:class:Thing#sig:f02987d293e266f7 2-7 "@interface Thing : NSObject @property (nonatomic) NSString *name; - (void)fetch; - (void)run; - (void)direct; @end"
+symbol Objective-C:Thing.m:class:Thing#sig:aff62a860062608b 8-18 "@implementation Thing - (NSString *)name { return @\"x\"; } - (void)fetch {} - (void)run { NSString *n = self.name; [self performSelector:@selector(fetch)]; } - (void)direct { [self fetch]; } @end"
+symbol Objective-C:Thing.m:method:Thing.name 9-9 "- (NSString *)name" qualified "Thing.name" in Objective-C:Thing.m:class:Thing#sig:aff62a860062608b
+symbol Objective-C:Thing.m:method:Thing.fetch 10-10 "- (void)fetch" qualified "Thing.fetch" in Objective-C:Thing.m:class:Thing#sig:aff62a860062608b
+symbol Objective-C:Thing.m:method:Thing.run 11-14 "- (void)run" qualified "Thing.run" in Objective-C:Thing.m:class:Thing#sig:aff62a860062608b
+symbol Objective-C:Thing.m:method:Thing.direct 15-17 "- (void)direct" qualified "Thing.direct" in Objective-C:Thing.m:class:Thing#sig:aff62a860062608b
+CALLS Objective-C:Thing.m:method:Thing.direct -> Objective-C:Thing.m:method:Thing.fetch type_inferred 0.9 file/symbol
+CONTAINS Objective-C:Thing.m:class:Thing#sig:aff62a860062608b -> Objective-C:Thing.m:method:Thing.direct exact 1 file/symbol
+CONTAINS Objective-C:Thing.m:class:Thing#sig:aff62a860062608b -> Objective-C:Thing.m:method:Thing.fetch exact 1 file/symbol
+CONTAINS Objective-C:Thing.m:class:Thing#sig:aff62a860062608b -> Objective-C:Thing.m:method:Thing.name exact 1 file/symbol
+CONTAINS Objective-C:Thing.m:class:Thing#sig:aff62a860062608b -> Objective-C:Thing.m:method:Thing.run exact 1 file/symbol
+DEFINES file:Thing.m -> Objective-C:Thing.m:class:Thing#sig:aff62a860062608b exact 1 file/symbol
+DEFINES file:Thing.m -> Objective-C:Thing.m:class:Thing#sig:f02987d293e266f7 exact 1 file/symbol
+DEFINES file:Thing.m -> Objective-C:Thing.m:method:Thing.direct exact 1 file/symbol
+DEFINES file:Thing.m -> Objective-C:Thing.m:method:Thing.fetch exact 1 file/symbol
+DEFINES file:Thing.m -> Objective-C:Thing.m:method:Thing.name exact 1 file/symbol
+DEFINES file:Thing.m -> Objective-C:Thing.m:method:Thing.run exact 1 file/symbol
+EXTENDS Objective-C:Thing.m:class:Thing#sig:f02987d293e266f7 -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Thing.m:class:Thing#sig:f02987d293e266f7 -> external:type:NSObject name_only 0.8 external/external
+records sha256 ee38f10eab85bd89dbb958585c2577f5d112221090a4afc7eeee6841d99d0df0

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Factory.java" 152
+package p;
+public class Factory {
+    public Gateway create() { return new Gateway(); }
+    public static Factory builder() { return new Factory(); }
+}
+
+file "Gateway.java" 107
+package p;
+public class Gateway {
+    public void charge() {}
+    public Gateway self() { return this; }
+}
+
+file "User.java" 338
+package p;
+public class User {
+    public void chained(Factory factory) { factory.create().charge(); }
+    public void viaNew() { new Gateway().charge(); }
+    public void viaCast(Object o) { ((Gateway) o).charge(); }
+    public void staticChain() { Factory.builder().create().charge(); }
+    public void ctl(Gateway g) { g.charge(); }
+}
+

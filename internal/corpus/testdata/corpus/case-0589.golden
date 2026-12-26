@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file "Orçamento/c.py" Python
+file "keep.py" Python
+file "plain/p.py" Python
+symbol Python:Orçamento/c.py:function:contrato 1-2 "def contrato()"
+symbol Python:keep.py:function:keep 1-2 "def keep()"
+symbol Python:plain/p.py:function:pp 1-2 "def pp()"
+DEFINES file:Orçamento/c.py -> Python:Orçamento/c.py:function:contrato exact 1 file/symbol
+DEFINES file:keep.py -> Python:keep.py:function:keep exact 1 file/symbol
+DEFINES file:plain/p.py -> Python:plain/p.py:function:pp exact 1 file/symbol
+records sha256 ef62c25fba0c9f32652e254d0cde89eb5c197fbb5f68c0d4b72486e7bd517c3b

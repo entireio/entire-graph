@@ -1,0 +1,13 @@
+fixture-archive v1
+file "g.dart" 236
+class Container<T> {}
+class ApiService {}
+class Wrapper<T, U> extends Container<T> {
+  T? item;
+  U? other;
+  R first<R>(List<R> xs) { return xs.first; }
+  ApiService svc = ApiService();
+}
+typedef Identity<T> = T;
+T ident<T>(T x) => x;
+

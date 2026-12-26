@@ -209,7 +209,7 @@ func TestSnapshotLineReaderDegradesWhenCommittedReaderCannotOpen(t *testing.T) {
 			RepoRoot: filepath.Join(t.TempDir(), "not-a-directory"),
 			Commit:   "0000000000000000000000000000000000000000",
 		},
-	}, false, &warn)
+	}, false, &warn, nil)
 	if read == nil {
 		t.Fatal("degraded reader is nil, but call-site annotation reads through it unconditionally")
 	}

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "package.json" 13
+{"name":"x"}
+
+file "src/adapter.js" 52
+export function enableBackgroundBle() { return 1; }
+
+file "src/app/ctl.js" 114
+import { enableBackgroundBle } from "../adapter.js";
+export function startCtl() { return enableBackgroundBle(); }
+
+file "src/app/main.js" 110
+import { enableBackgroundBle } from "@/adapter.js";
+export function start() { return enableBackgroundBle(); }
+

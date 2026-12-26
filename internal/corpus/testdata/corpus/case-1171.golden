@@ -1,0 +1,60 @@
+stats files=2 parsed=2 symbols=14 relations=41 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "types.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:types.ts:class:Authority 1-1 "class Authority"
+symbol TypeScript:types.ts:method:Authority.inspect 1-1 "inspect()" qualified "Authority.inspect" in TypeScript:types.ts:class:Authority
+symbol TypeScript:types.ts:method:Authority.redeem 1-1 "redeem()" qualified "Authority.redeem" in TypeScript:types.ts:class:Authority
+symbol TypeScript:types.ts:interface:Ports 2-2 "interface Ports"
+symbol TypeScript:types.ts:field:Ports.authority 2-2 "authority : Authority" qualified "Ports.authority" in TypeScript:types.ts:interface:Ports
+symbol TypeScript:types.ts:field:Ports.nested 2-2 "nested : { inner: Authority }" qualified "Ports.nested" in TypeScript:types.ts:interface:Ports
+symbol TypeScript:types.ts:field:Ports.port 2-2 "port : Authority" qualified "Ports.port" in TypeScript:types.ts:interface:Ports
+symbol TypeScript:use.ts:function:alias 2-2 "function alias(ports: Ports)"
+symbol TypeScript:use.ts:function:nonnull 3-3 "function nonnull(deps: Ports)"
+symbol TypeScript:use.ts:function:plain 4-4 "function plain(deps: Ports)"
+symbol TypeScript:use.ts:function:optional 5-5 "function optional(deps: Ports)"
+symbol TypeScript:use.ts:function:picked 6-6 "function picked(deps: Pick<Ports, 'authority'>)"
+symbol TypeScript:use.ts:function:destr 7-7 "function destr(a: Authority)"
+symbol TypeScript:use.ts:function:ctl 8-8 "function ctl(a: Authority)"
+CALLS TypeScript:use.ts:function:ctl -> TypeScript:types.ts:method:Authority.inspect type_inferred 0.83 module/symbol
+CONTAINS TypeScript:types.ts:class:Authority -> TypeScript:types.ts:method:Authority.inspect exact 1 file/symbol
+CONTAINS TypeScript:types.ts:class:Authority -> TypeScript:types.ts:method:Authority.redeem exact 1 file/symbol
+CONTAINS TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:field:Ports.authority exact 1 file/symbol
+CONTAINS TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:field:Ports.nested exact 1 file/symbol
+CONTAINS TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:field:Ports.port exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:class:Authority exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:Ports.authority exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:Ports.nested exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:Ports.port exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:Ports exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:method:Authority.inspect exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:method:Authority.redeem exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:alias exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:ctl exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:destr exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:nonnull exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:optional exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:picked exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:plain exact 1 file/symbol
+IMPORTS file:use.ts -> file:types.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:use.ts:function:alias -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:class:Authority import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:destr -> TypeScript:types.ts:class:Authority import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:nonnull -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:optional -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:picked -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:plain -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:use.ts:function:alias -> TypeScript:types.ts:field:Ports.authority type_inferred 0.83 module/symbol
+READS_FIELD TypeScript:use.ts:function:nonnull -> TypeScript:types.ts:field:Ports.port type_inferred 0.83 module/symbol
+READS_FIELD TypeScript:use.ts:function:optional -> TypeScript:types.ts:field:Ports.port type_inferred 0.83 module/symbol
+READS_FIELD TypeScript:use.ts:function:plain -> TypeScript:types.ts:field:Ports.authority type_inferred 0.83 module/symbol
+SIMILAR_TO TypeScript:types.ts:method:Authority.inspect -> TypeScript:types.ts:method:Authority.redeem pattern 1 workspace/symbol
+USES_TYPE TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:class:Authority exact 0.85 file/symbol
+USES_TYPE TypeScript:use.ts:function:alias -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:class:Authority import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:destr -> TypeScript:types.ts:class:Authority import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:nonnull -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:optional -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:picked -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:plain -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+records sha256 26abfbda79410b768de7d6c554f07375573f5a2cae82a465b5f55b60c178bf20

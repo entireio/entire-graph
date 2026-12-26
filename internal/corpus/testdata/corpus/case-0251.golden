@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "m.ts" TypeScript
+symbol TypeScript:m.ts:function:fact 1-1 "function fact(n: number): number"
+symbol TypeScript:m.ts:function:entry 2-2 "function entry()"
+symbol TypeScript:m.ts:class:T 3-3 "class T"
+symbol TypeScript:m.ts:method:T.walk 3-3 "walk(n: number): number" qualified "T.walk" in TypeScript:m.ts:class:T
+CALLS TypeScript:m.ts:function:entry -> TypeScript:m.ts:function:fact exact 0.92 file/symbol
+CONTAINS TypeScript:m.ts:class:T -> TypeScript:m.ts:method:T.walk exact 1 file/symbol
+DATA_FLOWS TypeScript:m.ts:function:fact -> TypeScript:m.ts:function:entry exact 0.75 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:class:T exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:function:entry exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:function:fact exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:method:T.walk exact 1 file/symbol
+records sha256 39a311eb453290c26b11506d35f27f7723394887ea94543d9495fa1d0a520b60

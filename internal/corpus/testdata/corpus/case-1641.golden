@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "f.py" Python
+symbol Python:f.py:function:f 1-1 "def f()"
+DEFINES file:f.py -> Python:f.py:function:f exact 1 file/symbol
+records sha256 3b299752ce4293f33e16b771d883c152f9d102327987ccb809ff8bdf0c152fff

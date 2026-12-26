@@ -1,0 +1,27 @@
+stats files=4 parsed=4 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages C++=semantic
+file "fwd.h" C++
+file "service.cpp" C++
+file "service.h" C++
+file "use.cpp" C++
+symbol C++:fwd.h:class:Service 1-1 "class Service"
+symbol C++:service.cpp:function:Run 2-2 "void Service::Run()"
+symbol C++:service.cpp:function:Count 3-3 "int Service::Count()"
+symbol C++:service.h:class:Service 1-1 "class Service"
+symbol C++:service.h:method:Service.Count#sig:3cf77996094fcccb 1-1 "int Count()" qualified "Service.Count" in C++:service.h:class:Service
+symbol C++:service.h:method:Service.Run#sig:ac3584044d4382b4 1-1 "void Run()" qualified "Service.Run" in C++:service.h:class:Service
+symbol C++:use.cpp:function:Use 2-2 "void Use()"
+CALLS C++:use.cpp:function:Use -> C++:service.cpp:function:Run type_inferred 0.85 module/symbol
+CONTAINS C++:service.h:class:Service -> C++:service.h:method:Service.Count#sig:3cf77996094fcccb exact 1 file/symbol
+CONTAINS C++:service.h:class:Service -> C++:service.h:method:Service.Run#sig:ac3584044d4382b4 exact 1 file/symbol
+DEFINES file:fwd.h -> C++:fwd.h:class:Service exact 1 file/symbol
+DEFINES file:service.cpp -> C++:service.cpp:function:Count exact 1 file/symbol
+DEFINES file:service.cpp -> C++:service.cpp:function:Run exact 1 file/symbol
+DEFINES file:service.h -> C++:service.h:class:Service exact 1 file/symbol
+DEFINES file:service.h -> C++:service.h:method:Service.Count#sig:3cf77996094fcccb exact 1 file/symbol
+DEFINES file:service.h -> C++:service.h:method:Service.Run#sig:ac3584044d4382b4 exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:Use exact 1 file/symbol
+IMPORTS file:service.cpp -> file:service.h import_resolved 0.95 module/file
+IMPORTS file:use.cpp -> file:service.h import_resolved 0.95 module/file
+SIMILAR_TO C++:service.h:method:Service.Count#sig:3cf77996094fcccb -> C++:service.h:method:Service.Run#sig:ac3584044d4382b4 pattern 1 workspace/symbol
+records sha256 515ca82be249b7ffed5f1b2b6893bc6e39557e769ee7be82da85dc9529ae1655

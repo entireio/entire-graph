@@ -47,8 +47,8 @@ type commandArgSpec struct {
 
 var (
 	policyFlags       = []string{"--ignore-file", "--include-file"}
-	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--workers", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation"}
-	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head"}
+	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--workers", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
+	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head", "--ignore-file", "--include-file"}
 )
 
 var commandArgSpecs = map[string]commandArgSpec{
@@ -80,13 +80,34 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"neighbors": {
-		values:     []string{"--repo", "--symbol", "--file", "--line", "--kind", "--format", "--profile", "--relation", "--direction", "--depth", "--limit", "--max-context-bytes", "--ignore-file", "--include-file", "--cache-dir"},
-		repeatable: policyFlags,
+		values: []string{"--repo", "--symbol", "--file", "--line", "--kind", "--format", "--profile", "--relation", "--direction", "--depth", "--limit", "--max-context-bytes", "--ignore-file", "--include-file", "--cache-dir"},
+		// Each --symbol is answered as its own lookup (runPerSymbol).
+		repeatable: append([]string{"--symbol"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
 	"impact": {
 		values:     []string{"--repo", "--symbol", "--file", "--line", "--kind", "--format", "--profile", "--depth", "--max-nodes", "--max-edges", "--max-paths", "--max-path-steps", "--limit", "--max-context-bytes", "--ignore-file", "--include-file", "--cache-dir"},
-		repeatable: policyFlags,
+		repeatable: append([]string{"--symbol"}, policyFlags...),
+		json:       jsonViaFormat,
+	},
+	"file": {
+		values:     append([]string{"--path"}, graphLookupValueFlags...),
+		repeatable: append([]string{"--path"}, policyFlags...),
+		json:       jsonViaFormat,
+	},
+	"path": {
+		values:     []string{"--from", "--to", "--relation", "--max-depth", "--repo", "--format", "--profile", "--cache-dir", "--ignore-file", "--include-file"},
+		repeatable: append([]string{"--relation"}, policyFlags...),
+		json:       jsonViaFormat,
+	},
+	"entry-points": {
+		values:     append([]string{"--kind"}, graphLookupValueFlags...),
+		repeatable: append([]string{"--kind"}, policyFlags...),
+		json:       jsonViaFormat,
+	},
+	"relation-diff": {
+		values:     append([]string{"--base", "--head", "--relation", "--file"}, graphLookupValueFlags...),
+		repeatable: append([]string{"--relation", "--file"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
 	"explain": {
@@ -104,16 +125,17 @@ var commandArgSpecs = map[string]commandArgSpec{
 		repeatable: policyFlags,
 		json:       jsonAlways,
 	},
-	"snapshot":       {values: providerArgValues, repeatable: append([]string{"--relation"}, policyFlags...), json: jsonNone},
-	"symbols":        {values: providerArgValues, repeatable: append([]string{"--relation"}, policyFlags...), json: jsonNone},
-	"edges":          {values: providerArgValues, repeatable: append([]string{"--relation"}, policyFlags...), json: jsonNone},
+	"snapshot":       {values: providerArgValues, repeatable: append([]string{"--relation", "--resolution", "--provenance"}, policyFlags...), json: jsonNone},
+	"symbols":        {values: providerArgValues, repeatable: append([]string{"--relation", "--resolution", "--provenance"}, policyFlags...), json: jsonNone},
+	"edges":          {values: providerArgValues, repeatable: append([]string{"--relation", "--resolution", "--provenance"}, policyFlags...), json: jsonNone},
 	"snapshot-query": {values: []string{"--input", "--symbol", "--from", "--relation", "--format"}},
-	"diff":           {values: analyzeArgValues, json: jsonViaBool},
-	"commit":         {values: analyzeArgValues, json: jsonViaBool},
-	"checkpoint":     {values: analyzeArgValues, json: jsonViaBool},
+	"diff":           {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
+	"commit":         {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
+	"checkpoint":     {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
 	"risk": {
-		values: []string{"--repo", "--base", "--head", "--checkpoint", "--format", "--profile", "--max-entities"},
-		json:   jsonViaFormat,
+		values:     []string{"--repo", "--base", "--head", "--checkpoint", "--format", "--profile", "--max-entities", "--fail-on", "--max-dependents", "--ignore-file", "--include-file"},
+		repeatable: policyFlags,
+		json:       jsonViaFormat,
 	},
 	"stats": {
 		values: []string{"--repo", "--since", "--format", "--sessions-dir", "--transcript", "--cache-dir"},
@@ -122,7 +144,8 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"statusline":   {values: []string{"--cache-dir"}},
 	"setup":        {values: []string{"--repo"}},
 	"agent-guide":  {values: []string{"--repo"}},
-	"doctor":       {values: []string{"--assert"}, repeatable: []string{"--assert"}, json: jsonViaBool},
+	"doctor":       {values: []string{"--assert", "--cache-dir", "--repo"}, repeatable: []string{"--assert"}, json: jsonViaBool},
+	"cache":        {values: []string{"--repo", "--cache-dir", "--older-than", "--format"}, json: jsonViaFormat},
 	"capabilities": {json: jsonViaBool},
 	"version":      {json: jsonViaBool},
 }

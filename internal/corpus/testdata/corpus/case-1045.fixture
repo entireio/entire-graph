@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.ts" 422
+import { Base, Result } from "./base";
+export function named() {
+  class Local extends Base { get(): Result { return new Result(); } }
+  return new Local();
+}
+export const cb = [1].map(() => { class CbLocal extends Base {} return CbLocal; });
+export abstract class Abs { abstract make(): Result; concrete(): Result { return new Result(); } }
+export class Visible extends Base { method(): Result { return new Result(); } }
+
+file "base.ts" 82
+export class Base { m(): Result { return new Result(); } }
+export class Result {}
+

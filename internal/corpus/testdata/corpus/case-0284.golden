@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Main.java" Java
+symbol Java:Main.java:class:Main 1-8 "public class Main"
+symbol Java:Main.java:class:Base 2-5 "static class Base" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Base.Base 3-3 "Base()" qualified "Base.Base" in Java:Main.java:class:Base
+symbol Java:Main.java:method:Base.ping 4-4 "void ping()" qualified "Base.ping" in Java:Main.java:class:Base
+symbol Java:Main.java:method:Main.plain 6-6 "void plain()" qualified "Main.plain" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.plainCall 7-7 "void plainCall()" qualified "Main.plainCall" in Java:Main.java:class:Main
+CALLS Java:Main.java:method:Main.plainCall -> Java:Main.java:method:Base.Base name_only 0.62 file/symbol
+CALLS Java:Main.java:method:Main.plainCall -> Java:Main.java:method:Base.ping type_inferred 0.78 file/symbol
+CALLS Java:Main.java:method:Main.plain -> Java:Main.java:method:Base.Base name_only 0.62 file/symbol
+CONTAINS Java:Main.java:class:Base -> Java:Main.java:method:Base.Base exact 1 file/symbol
+CONTAINS Java:Main.java:class:Base -> Java:Main.java:method:Base.ping exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:class:Base exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.plain exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.plainCall exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Base exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Main exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Base.Base exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Base.ping exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.plain exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.plainCall exact 1 file/symbol
+records sha256 e1ec0aceb3681d0f3c2ea994231fef5b174146f2045e1175b1b62838bb873867

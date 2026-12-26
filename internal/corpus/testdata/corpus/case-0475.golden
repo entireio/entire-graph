@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Holder.m" Objective-C
+file "ToolEvent.h" Objective-C
+file "ToolEvent.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Holder.m:function:top 3-3 "void top(void)"
+symbol Objective-C:ToolEvent.h:class:ToolEvent 3-6 "@interface ToolEvent : NSObject - (void)fire; + (void)boot; @end"
+symbol Objective-C:ToolEvent.m:function:helper_c 2-2 "void helper_c(void)"
+symbol Objective-C:ToolEvent.m:class:ToolEvent 3-6 "@implementation ToolEvent - (void)fire { helper_c(); } + (void)boot {} @end"
+symbol Objective-C:ToolEvent.m:method:ToolEvent.fire 4-4 "- (void)fire" qualified "ToolEvent.fire" in Objective-C:ToolEvent.m:class:ToolEvent
+symbol Objective-C:ToolEvent.m:method:ToolEvent.boot 5-5 "+ (void)boot" qualified "ToolEvent.boot" in Objective-C:ToolEvent.m:class:ToolEvent
+CALLS Objective-C:Holder.m:function:top -> Objective-C:ToolEvent.m:function:helper_c name_only 0.68 workspace/symbol
+CALLS Objective-C:Holder.m:function:top -> Objective-C:ToolEvent.m:method:ToolEvent.boot type_inferred 0.82 module/symbol
+CALLS Objective-C:ToolEvent.m:method:ToolEvent.fire -> Objective-C:ToolEvent.m:function:helper_c exact 0.92 file/symbol
+CALLS file:ToolEvent.h -> Objective-C:ToolEvent.m:function:helper_c name_only 0.68 workspace/symbol
+CONTAINS Objective-C:ToolEvent.m:class:ToolEvent -> Objective-C:ToolEvent.m:method:ToolEvent.boot exact 1 file/symbol
+CONTAINS Objective-C:ToolEvent.m:class:ToolEvent -> Objective-C:ToolEvent.m:method:ToolEvent.fire exact 1 file/symbol
+DEFINES file:Holder.m -> Objective-C:Holder.m:function:top exact 1 file/symbol
+DEFINES file:ToolEvent.h -> Objective-C:ToolEvent.h:class:ToolEvent exact 1 file/symbol
+DEFINES file:ToolEvent.m -> Objective-C:ToolEvent.m:class:ToolEvent exact 1 file/symbol
+DEFINES file:ToolEvent.m -> Objective-C:ToolEvent.m:function:helper_c exact 1 file/symbol
+DEFINES file:ToolEvent.m -> Objective-C:ToolEvent.m:method:ToolEvent.boot exact 1 file/symbol
+DEFINES file:ToolEvent.m -> Objective-C:ToolEvent.m:method:ToolEvent.fire exact 1 file/symbol
+EXTENDS Objective-C:ToolEvent.h:class:ToolEvent -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:ToolEvent.h:class:ToolEvent -> external:type:NSObject name_only 0.8 external/external
+records sha256 6c51be9fdf1b20a5cf5712b9f0e9ee720fb01648d043a89c1be8c48568d9ab38

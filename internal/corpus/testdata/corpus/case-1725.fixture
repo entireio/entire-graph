@@ -1,0 +1,27 @@
+fixture-archive v1
+file "a.py" 169
+def 野():
+    return 1
+
+def field():
+    return 2
+
+def caller():
+    return 野() + field()
+
+def 計算する():
+    return 3
+
+def caller2():
+    return 計算する()
+
+file "b.js" 65
+function 野() { return 1; }
+function caller() { return 野(); }
+
+file "c.go" 74
+package c
+
+func 野() int { return 1 }
+func Caller() int { return 野() }
+

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "app.py" 118
+from store import CachedStore, Plain
+
+
+def build():
+    return CachedStore()
+
+
+def build_plain():
+    return Plain(1)
+
+file "store.py" 193
+def open_db():
+    return 1
+
+
+class Store:
+    def __init__(self):
+        self.db = open_db()
+
+
+class CachedStore(Store):
+    pass
+
+
+class Plain:
+    def __init__(self, x):
+        self.x = x
+

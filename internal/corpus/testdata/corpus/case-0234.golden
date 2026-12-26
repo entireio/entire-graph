@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file ".gitignore" Git Ignore
+file "main.py" Python
+file "sub/keep.gen.py" Python
+file "sub/local_only.py" Python
+symbol Git Ignore:.gitignore:document:.gitignore 1-3 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:main.py:function:main 1-1 "def main()"
+symbol Python:sub/keep.gen.py:function:sub_keep 1-1 "def sub_keep()"
+symbol Python:sub/local_only.py:function:nested_only 1-1 "def nested_only()"
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:main exact 1 file/symbol
+DEFINES file:sub/keep.gen.py -> Python:sub/keep.gen.py:function:sub_keep exact 1 file/symbol
+DEFINES file:sub/local_only.py -> Python:sub/local_only.py:function:nested_only exact 1 file/symbol
+records sha256 e4813fe431b0cedfc86480f06c0e604a07f488be50e78b052e510386096614c4

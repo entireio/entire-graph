@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "mem.ts" TypeScript
+file "run.ts" TypeScript
+file "store.ts" TypeScript
+symbol TypeScript:mem.ts:class:MemStore 2-5 "class MemStore implements LockingStore"
+symbol TypeScript:mem.ts:method:MemStore.save 3-3 "async save(id: string): Promise<void>" qualified "MemStore.save" in TypeScript:mem.ts:class:MemStore
+symbol TypeScript:mem.ts:method:MemStore.lock 4-4 "async lock(id: string): Promise<boolean>" qualified "MemStore.lock" in TypeScript:mem.ts:class:MemStore
+symbol TypeScript:run.ts:function:persist 2-4 "async function persist(store: Store): Promise<void>"
+symbol TypeScript:run.ts:function:guarded 5-7 "async function guarded(store: LockingStore): Promise<void>"
+symbol TypeScript:store.ts:interface:Store 1-3 "interface Store"
+symbol TypeScript:store.ts:interface:LockingStore 4-6 "interface LockingStore extends Store"
+CALLS TypeScript:run.ts:function:guarded -> TypeScript:mem.ts:method:MemStore.lock type_inferred 0.72 module/symbol
+CALLS TypeScript:run.ts:function:guarded -> TypeScript:mem.ts:method:MemStore.save type_inferred 0.72 module/symbol
+CALLS TypeScript:run.ts:function:persist -> TypeScript:mem.ts:method:MemStore.save type_inferred 0.72 module/symbol
+CONTAINS TypeScript:mem.ts:class:MemStore -> TypeScript:mem.ts:method:MemStore.lock exact 1 file/symbol
+CONTAINS TypeScript:mem.ts:class:MemStore -> TypeScript:mem.ts:method:MemStore.save exact 1 file/symbol
+DEFINES file:mem.ts -> TypeScript:mem.ts:class:MemStore exact 1 file/symbol
+DEFINES file:mem.ts -> TypeScript:mem.ts:method:MemStore.lock exact 1 file/symbol
+DEFINES file:mem.ts -> TypeScript:mem.ts:method:MemStore.save exact 1 file/symbol
+DEFINES file:run.ts -> TypeScript:run.ts:function:guarded exact 1 file/symbol
+DEFINES file:run.ts -> TypeScript:run.ts:function:persist exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:interface:LockingStore exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:interface:Store exact 1 file/symbol
+EXTENDS TypeScript:store.ts:interface:LockingStore -> TypeScript:store.ts:interface:Store exact 0.9 file/symbol
+IMPLEMENTS TypeScript:mem.ts:class:MemStore -> TypeScript:store.ts:interface:LockingStore name_only 0.85 module/symbol
+IMPORTS file:mem.ts -> file:store.ts import_resolved 0.95 module/file
+IMPORTS file:run.ts -> file:store.ts import_resolved 0.95 module/file
+INHERITS TypeScript:store.ts:interface:LockingStore -> TypeScript:store.ts:interface:Store exact 0.9 file/symbol
+PARAM_TYPE TypeScript:run.ts:function:guarded -> TypeScript:store.ts:interface:LockingStore import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:run.ts:function:persist -> TypeScript:store.ts:interface:Store import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:run.ts:function:guarded -> TypeScript:store.ts:interface:LockingStore import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:run.ts:function:persist -> TypeScript:store.ts:interface:Store import_resolved 0.85 module/symbol
+records sha256 0c9f0c36e6b774798eb879fcf3b425056483305efa0acd152e4415c964c7ee97

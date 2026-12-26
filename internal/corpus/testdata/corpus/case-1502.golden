@@ -1,0 +1,47 @@
+stats files=5 parsed=5 symbols=10 relations=27 partial_failures=0 completeness=ok
+languages Dart=semantic Kotlin=semantic YAML=semantic
+file "kt/Gear.kt" Kotlin
+file "kt/Kid.kt" Kotlin
+file "lib/main.dart" Dart
+file "lib/src/gear.dart" Dart
+file "pubspec.yaml" YAML
+external external:import:app.helper import "app.helper"
+external external:symbol:app.helper.helper symbol "app.helper.helper"
+symbol Kotlin:kt/Gear.kt:class:Gear 2-4 "open class Gear"
+symbol Kotlin:kt/Gear.kt:method:Gear.turn 3-3 "fun turn()" qualified "Gear.turn" in Kotlin:kt/Gear.kt:class:Gear
+symbol Kotlin:kt/Gear.kt:function:helper 5-5 "fun helper()"
+symbol Kotlin:kt/Kid.kt:class:Kid 4-10 "class Kid : Gear()"
+symbol Kotlin:kt/Kid.kt:method:Kid.run 5-9 "fun run()" qualified "Kid.run" in Kotlin:kt/Kid.kt:class:Kid
+symbol Dart:lib/main.dart:class:Kid 3-9 "class Kid extends Gear"
+symbol Dart:lib/main.dart:method:Kid.run 4-8 "void run()" qualified "Kid.run" in Dart:lib/main.dart:class:Kid
+symbol Dart:lib/src/gear.dart:class:Gear 1-3 "class Gear"
+symbol Dart:lib/src/gear.dart:method:Gear.turn 2-2 "void turn()" qualified "Gear.turn" in Dart:lib/src/gear.dart:class:Gear
+symbol Dart:lib/src/gear.dart:function:helper 4-4 "void helper()"
+CALLS Dart:lib/main.dart:method:Kid.run -> Dart:lib/src/gear.dart:function:helper import_resolved 0.9 module/symbol
+CALLS Dart:lib/main.dart:method:Kid.run -> Dart:lib/src/gear.dart:method:Gear.turn type_inferred 0.85 module/symbol
+CALLS Kotlin:kt/Kid.kt:method:Kid.run -> external:symbol:app.helper.helper import_external 0.78 external/external
+CALLS Kotlin:kt/Kid.kt:method:Kid.run -> Kotlin:kt/Gear.kt:method:Gear.turn type_inferred 0.85 module/symbol
+CONSTRUCTS Dart:lib/main.dart:method:Kid.run -> Dart:lib/src/gear.dart:class:Gear import_resolved 0.9 module/symbol
+CONSTRUCTS Kotlin:kt/Kid.kt:method:Kid.run -> Kotlin:kt/Gear.kt:class:Gear import_resolved 0.86 module/symbol
+CONTAINS Dart:lib/main.dart:class:Kid -> Dart:lib/main.dart:method:Kid.run exact 1 file/symbol
+CONTAINS Dart:lib/src/gear.dart:class:Gear -> Dart:lib/src/gear.dart:method:Gear.turn exact 1 file/symbol
+CONTAINS Kotlin:kt/Gear.kt:class:Gear -> Kotlin:kt/Gear.kt:method:Gear.turn exact 1 file/symbol
+CONTAINS Kotlin:kt/Kid.kt:class:Kid -> Kotlin:kt/Kid.kt:method:Kid.run exact 1 file/symbol
+DEFINES file:kt/Gear.kt -> Kotlin:kt/Gear.kt:class:Gear exact 1 file/symbol
+DEFINES file:kt/Gear.kt -> Kotlin:kt/Gear.kt:function:helper exact 1 file/symbol
+DEFINES file:kt/Gear.kt -> Kotlin:kt/Gear.kt:method:Gear.turn exact 1 file/symbol
+DEFINES file:kt/Kid.kt -> Kotlin:kt/Kid.kt:class:Kid exact 1 file/symbol
+DEFINES file:kt/Kid.kt -> Kotlin:kt/Kid.kt:method:Kid.run exact 1 file/symbol
+DEFINES file:lib/main.dart -> Dart:lib/main.dart:class:Kid exact 1 file/symbol
+DEFINES file:lib/main.dart -> Dart:lib/main.dart:method:Kid.run exact 1 file/symbol
+DEFINES file:lib/src/gear.dart -> Dart:lib/src/gear.dart:class:Gear exact 1 file/symbol
+DEFINES file:lib/src/gear.dart -> Dart:lib/src/gear.dart:function:helper exact 1 file/symbol
+DEFINES file:lib/src/gear.dart -> Dart:lib/src/gear.dart:method:Gear.turn exact 1 file/symbol
+EXTENDS Dart:lib/main.dart:class:Kid -> Dart:lib/src/gear.dart:class:Gear name_only 0.85 module/symbol
+EXTENDS Kotlin:kt/Kid.kt:class:Kid -> Kotlin:kt/Gear.kt:class:Gear name_only 0.85 module/symbol
+IMPORTS file:kt/Kid.kt -> external:import:app.helper name_only 0.8 external/external
+IMPORTS file:kt/Kid.kt -> file:kt/Gear.kt import_resolved 0.9 module/file
+IMPORTS file:lib/main.dart -> file:lib/src/gear.dart import_resolved 0.9 module/file
+INHERITS Dart:lib/main.dart:class:Kid -> Dart:lib/src/gear.dart:class:Gear name_only 0.85 module/symbol
+INHERITS Kotlin:kt/Kid.kt:class:Kid -> Kotlin:kt/Gear.kt:class:Gear name_only 0.85 module/symbol
+records sha256 12a343ee8abbfaedbb10178b656fc27b71ae9b753a02950b386d471bf3486668

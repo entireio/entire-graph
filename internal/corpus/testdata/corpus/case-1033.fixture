@@ -1,0 +1,19 @@
+fixture-archive v1
+file "bar.js" 34
+export function M() { return 1; }
+
+file "bar.ts" 30
+export { M } from "./bar.js";
+
+file "foo.mjs" 34
+export function N() { return 1; }
+
+file "foo.ts" 70
+export { N } from "./foo.mjs";
+export function tsOnly() { return 1; }
+
+file "use.ts" 89
+import { N } from "./foo";
+import { M } from "./bar";
+export function go() { N(); M(); }
+

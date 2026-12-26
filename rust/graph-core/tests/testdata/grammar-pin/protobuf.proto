@@ -1,0 +1,26 @@
+// Valid Protocol Buffers constructs that the pinned grammar must keep.
+// pin: enum Color
+// pin: message Account
+// pin: rpc Ledger.Add
+// pin: service Ledger
+syntax = "proto3";
+
+package pin;
+
+message Account {
+  int64 id = 1;
+  string owner = 2;
+  repeated string tags = 3;
+  oneof kind {
+    string email = 4;
+  }
+}
+
+enum Color {
+  COLOR_UNSPECIFIED = 0;
+  COLOR_RED = 1;
+}
+
+service Ledger {
+  rpc Add(Account) returns (Account);
+}

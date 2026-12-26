@@ -1,0 +1,18 @@
+stats files=3 parsed=3 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/app.py" Python
+file "src/pay.py" Python
+file "tests/test_pay.py" Python
+symbol Python:src/app.py:function:checkout 3-4 "def checkout()"
+symbol Python:src/pay.py:function:charge 1-2 "def charge(amount)"
+symbol Python:tests/test_pay.py:function:test_charge 3-4 "def test_charge()"
+CALLS Python:src/app.py:function:checkout -> Python:src/pay.py:function:charge import_resolved 0.86 module/symbol
+CALLS Python:tests/test_pay.py:function:test_charge -> Python:src/pay.py:function:charge import_resolved 0.86 module/symbol
+DATA_FLOWS Python:src/pay.py:function:charge -> Python:src/app.py:function:checkout import_resolved 0.75 module/symbol
+DEFINES file:src/app.py -> Python:src/app.py:function:checkout exact 1 file/symbol
+DEFINES file:src/pay.py -> Python:src/pay.py:function:charge exact 1 file/symbol
+DEFINES file:tests/test_pay.py -> Python:tests/test_pay.py:function:test_charge exact 1 file/symbol
+IMPORTS file:src/app.py -> file:src/pay.py import_resolved 0.88 module/file
+IMPORTS file:tests/test_pay.py -> file:src/pay.py import_resolved 0.88 module/file
+TESTS Python:tests/test_pay.py:function:test_charge -> Python:src/pay.py:function:charge import_resolved 0.8 module/symbol
+records sha256 b8a013c54d56d0520ba2b139f70ae121888329a74c84dcf4c5eff9c19ec6217c

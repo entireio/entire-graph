@@ -1,0 +1,9 @@
+fixture-archive v1
+file "email.py" 97
+class EmailController:
+    def send(self):
+        pass
+
+def use():
+    EmailController().send()
+

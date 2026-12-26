@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=9 relations=25 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Alias.swift" Swift
+file "Other.swift" Swift
+symbol Swift:Alias.swift:struct:Payload 1-1 "struct Payload"
+symbol Swift:Alias.swift:type:Handler 2-2 "typealias Handler = (Int) -> Void"
+symbol Swift:Alias.swift:type:JSON 3-3 "public typealias JSON = [String: Any]"
+symbol Swift:Alias.swift:type:Body 4-4 "typealias Body = Payload"
+symbol Swift:Alias.swift:struct:Client 5-8 "struct Client"
+symbol Swift:Alias.swift:field:Client.onDone 6-6 "onDone Handler" qualified "Client.onDone" in Swift:Alias.swift:struct:Client
+symbol Swift:Alias.swift:method:Client.send 7-7 "func send(_ j: JSON) -> Body" qualified "Client.send" in Swift:Alias.swift:struct:Client
+symbol Swift:Other.swift:function:decode 1-1 "func decode(_ j: JSON) -> Body"
+symbol Swift:Other.swift:method:Body.size 3-3 "func size() -> Int" qualified "Body.size"
+CONSTRUCTS Swift:Alias.swift:method:Client.send -> Swift:Alias.swift:struct:Payload exact 0.92 file/symbol
+CONSTRUCTS Swift:Other.swift:function:decode -> Swift:Alias.swift:type:Body name_only 0.68 workspace/symbol
+CONTAINS Swift:Alias.swift:struct:Client -> Swift:Alias.swift:field:Client.onDone exact 1 file/symbol
+CONTAINS Swift:Alias.swift:struct:Client -> Swift:Alias.swift:method:Client.send exact 1 file/symbol
+CONTAINS Swift:Alias.swift:type:Body -> Swift:Other.swift:method:Body.size exact 1 module/symbol
+DATA_FLOWS Swift:Alias.swift:struct:Payload -> Swift:Alias.swift:method:Client.send exact 0.75 file/symbol
+DATA_FLOWS Swift:Alias.swift:type:Body -> Swift:Other.swift:function:decode name_only 0.68 workspace/symbol
+DEFINES file:Alias.swift -> Swift:Alias.swift:field:Client.onDone exact 1 file/symbol
+DEFINES file:Alias.swift -> Swift:Alias.swift:method:Client.send exact 1 file/symbol
+DEFINES file:Alias.swift -> Swift:Alias.swift:struct:Client exact 1 file/symbol
+DEFINES file:Alias.swift -> Swift:Alias.swift:struct:Payload exact 1 file/symbol
+DEFINES file:Alias.swift -> Swift:Alias.swift:type:Body exact 1 file/symbol
+DEFINES file:Alias.swift -> Swift:Alias.swift:type:Handler exact 1 file/symbol
+DEFINES file:Alias.swift -> Swift:Alias.swift:type:JSON exact 1 file/symbol
+DEFINES file:Other.swift -> Swift:Other.swift:function:decode exact 1 file/symbol
+DEFINES file:Other.swift -> Swift:Other.swift:method:Body.size exact 1 file/symbol
+PARAM_TYPE Swift:Alias.swift:method:Client.send -> Swift:Alias.swift:type:JSON exact 0.85 file/symbol
+PARAM_TYPE Swift:Other.swift:function:decode -> Swift:Alias.swift:type:JSON name_only 0.75 module/symbol
+RETURNS_TYPE Swift:Alias.swift:method:Client.send -> Swift:Alias.swift:type:Body exact 0.85 file/symbol
+RETURNS_TYPE Swift:Other.swift:function:decode -> Swift:Alias.swift:type:Body name_only 0.75 module/symbol
+USES_TYPE Swift:Alias.swift:method:Client.send -> Swift:Alias.swift:type:Body exact 0.85 file/symbol
+USES_TYPE Swift:Alias.swift:method:Client.send -> Swift:Alias.swift:type:JSON exact 0.85 file/symbol
+USES_TYPE Swift:Alias.swift:struct:Client -> Swift:Alias.swift:type:Handler exact 0.85 file/symbol
+USES_TYPE Swift:Other.swift:function:decode -> Swift:Alias.swift:type:Body name_only 0.75 module/symbol
+USES_TYPE Swift:Other.swift:function:decode -> Swift:Alias.swift:type:JSON name_only 0.75 module/symbol
+records sha256 7b7c39357003c2169baa72c22447230543d9bbdff3ec3106b9ad63c35bac520a

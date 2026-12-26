@@ -1,0 +1,4 @@
+fixture-archive v1
+file "ws/a/g.py" 18
+def g(): return 1
+

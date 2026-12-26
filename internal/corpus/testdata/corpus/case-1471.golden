@@ -1,0 +1,32 @@
+stats files=2 parsed=2 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "s.go" Go
+symbol Go Module:go.mod:module:example.com/app 1-1 "module example.com/app"
+symbol Go:s.go:type:Greeter 3-5 "Greeter interface { Hello() }"
+symbol Go:s.go:method:Greeter.Hello 4-4 "Hello()" qualified "Greeter.Hello" in Go:s.go:type:Greeter
+symbol Go:s.go:type:Loud 7-10 "Loud interface { Greeter Shout() }"
+symbol Go:s.go:method:Loud.Shout 9-9 "Shout()" qualified "Loud.Shout" in Go:s.go:type:Loud
+symbol Go:s.go:type:Wrapper 12-14 "Wrapper struct { Greeter }"
+symbol Go:s.go:function:viaIface 16-16 "func viaIface(l Loud)"
+symbol Go:s.go:function:viaStruct 18-18 "func viaStruct(w Wrapper)"
+CALLS Go:s.go:function:viaStruct -> Go:s.go:method:Greeter.Hello type_inferred 0.85 file/symbol
+CONTAINS Go:s.go:type:Greeter -> Go:s.go:method:Greeter.Hello exact 1 file/symbol
+CONTAINS Go:s.go:type:Loud -> Go:s.go:method:Loud.Shout exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/app exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:viaIface exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:viaStruct exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Greeter.Hello exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Loud.Shout exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Greeter exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Loud exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Wrapper exact 1 file/symbol
+EXTENDS Go:s.go:type:Loud -> Go:s.go:type:Greeter exact 0.9 file/symbol
+EXTENDS Go:s.go:type:Wrapper -> Go:s.go:type:Greeter exact 0.9 file/symbol
+INHERITS Go:s.go:type:Loud -> Go:s.go:type:Greeter exact 0.9 file/symbol
+INHERITS Go:s.go:type:Wrapper -> Go:s.go:type:Greeter exact 0.9 file/symbol
+PARAM_TYPE Go:s.go:function:viaIface -> Go:s.go:type:Loud exact 0.85 file/symbol
+PARAM_TYPE Go:s.go:function:viaStruct -> Go:s.go:type:Wrapper exact 0.85 file/symbol
+USES_TYPE Go:s.go:function:viaIface -> Go:s.go:type:Loud exact 0.85 file/symbol
+USES_TYPE Go:s.go:function:viaStruct -> Go:s.go:type:Wrapper exact 0.85 file/symbol
+records sha256 df3d5e7b28fc81683a42d2c2b37c27d99e3a2158ac48a98b0c5a983e7385c0d3

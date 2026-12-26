@@ -1,0 +1,31 @@
+stats files=1 parsed=1 symbols=7 relations=20 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:function:helper 2-2 "fn helper() i32"
+symbol Zig:a.zig:enum:Color 3-6 "const Color = enum { red, green, pub fn isRed(self: Color) bool { return self == .red; } }"
+symbol Zig:a.zig:function:isRed 5-5 "pub fn isRed(self: Color) bool" in Zig:a.zig:enum:Color
+symbol Zig:a.zig:type:Shape 7-11 "const Shape = union(enum) { circle: f64, point, pub fn area(self: Shape) i32 { return helper(); } }"
+symbol Zig:a.zig:method:Shape.area 10-10 "pub fn area(self: Shape) i32" qualified "Shape.area" in Zig:a.zig:type:Shape
+symbol Zig:a.zig:struct:Pt 12-15 "const Pt = struct { x: i32, pub fn norm(self: Pt) i32 { return helper(); } }"
+symbol Zig:a.zig:method:Pt.norm 14-14 "pub fn norm(self: Pt) i32" qualified "Pt.norm" in Zig:a.zig:struct:Pt
+CALLS Zig:a.zig:method:Pt.norm -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CALLS Zig:a.zig:method:Shape.area -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CONTAINS Zig:a.zig:enum:Color -> Zig:a.zig:function:isRed exact 1 file/symbol
+CONTAINS Zig:a.zig:struct:Pt -> Zig:a.zig:method:Pt.norm exact 1 file/symbol
+CONTAINS Zig:a.zig:type:Shape -> Zig:a.zig:method:Shape.area exact 1 file/symbol
+DATA_FLOWS Zig:a.zig:function:helper -> Zig:a.zig:method:Pt.norm exact 0.75 file/symbol
+DATA_FLOWS Zig:a.zig:function:helper -> Zig:a.zig:method:Shape.area exact 0.75 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:enum:Color exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:helper exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:isRed exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:Pt.norm exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:Shape.area exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:struct:Pt exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:type:Shape exact 1 file/symbol
+PARAM_TYPE Zig:a.zig:function:isRed -> Zig:a.zig:enum:Color exact 0.85 file/symbol
+PARAM_TYPE Zig:a.zig:method:Pt.norm -> Zig:a.zig:struct:Pt exact 0.85 file/symbol
+PARAM_TYPE Zig:a.zig:method:Shape.area -> Zig:a.zig:type:Shape exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:function:isRed -> Zig:a.zig:enum:Color exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:Pt.norm -> Zig:a.zig:struct:Pt exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:Shape.area -> Zig:a.zig:type:Shape exact 0.85 file/symbol
+records sha256 aa25cc7905570256e5c9dc7cd5432859a151867770458ad4936091876669619d

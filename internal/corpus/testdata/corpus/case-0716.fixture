@@ -1,0 +1,48 @@
+fixture-archive v1
+file "Box.cs" 70
+class BoxC<T> {
+    T item;
+    T Get() { return item; }
+}
+class T {}
+
+file "box.go" 155
+package p
+type Box[T any] struct{ item T }
+func (b Box[T]) Get() T { return b.item }
+func Ident[K any](k K) K { return k }
+type T struct{}
+type K struct{}
+
+file "box.py" 56
+class T:
+    pass
+def ident[T](k: T) -> T:
+    return k
+
+file "box.rs" 78
+pub struct T;
+pub struct BoxR<T> { item: T }
+pub fn ident<T>(k: T) -> T { k }
+
+file "box.ts" 117
+export class Box<T> {
+  item!: T;
+  get(): T { return this.item; }
+}
+export function ident<K>(k: K): K { return k; }
+
+file "other/Box.kt" 78
+package other
+class KBox<Elem>(val item: Elem) {
+    fun get(): Elem = item
+}
+
+file "other2/Elem.kt" 26
+package other2
+class Elem
+
+file "t.ts" 36
+export class T {}
+export class K {}
+

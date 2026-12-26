@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages BASIC=inventory-only Visual Basic .NET=semantic
+file "c.vb" Visual Basic .NET
+file "m.bas" BASIC
+symbol Visual Basic .NET:c.vb:document:c 1-8 "visual basic .net document c"
+symbol Visual Basic .NET:c.vb:class:C 1-7 "Public Class C" in Visual Basic .NET:c.vb:document:c
+symbol Visual Basic .NET:c.vb:method:C.A 2-4 "Public Sub A()" qualified "C.A" in Visual Basic .NET:c.vb:class:C
+symbol Visual Basic .NET:c.vb:method:C.B 5-6 "Public Sub B()" qualified "C.B" in Visual Basic .NET:c.vb:class:C
+symbol BASIC:m.bas:document:m 1-4 "basic document m"
+CALLS Visual Basic .NET:c.vb:method:C.A -> Visual Basic .NET:c.vb:method:C.B exact 0.9 module/symbol
+CONTAINS Visual Basic .NET:c.vb:class:C -> Visual Basic .NET:c.vb:method:C.A exact 1 file/symbol
+CONTAINS Visual Basic .NET:c.vb:class:C -> Visual Basic .NET:c.vb:method:C.B exact 1 file/symbol
+CONTAINS Visual Basic .NET:c.vb:document:c -> Visual Basic .NET:c.vb:class:C exact 1 file/symbol
+DEFINES file:c.vb -> Visual Basic .NET:c.vb:class:C exact 1 file/symbol
+DEFINES file:c.vb -> Visual Basic .NET:c.vb:document:c exact 1 file/symbol
+DEFINES file:c.vb -> Visual Basic .NET:c.vb:method:C.A exact 1 file/symbol
+DEFINES file:c.vb -> Visual Basic .NET:c.vb:method:C.B exact 1 file/symbol
+DEFINES file:m.bas -> BASIC:m.bas:document:m exact 1 file/symbol
+records sha256 167c6a36507b975d55efa4775ba08d6645c1647a0801cf67d5429bc13bed8dcf

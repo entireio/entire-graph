@@ -1,0 +1,38 @@
+stats files=4 parsed=4 symbols=8 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "main.py" Python
+file "session.py" Python
+file "store.ts" TypeScript
+file "use.ts" TypeScript
+external external:import:session.Session import "session.Session"
+symbol Python:main.py:function:run 3-6 "def run()"
+symbol Python:session.py:class:Session 1-6 "class Session"
+symbol Python:session.py:method:Session.open 2-3 "def open(self)" qualified "Session.open" in Python:session.py:class:Session
+symbol Python:session.py:method:Session.close2 5-6 "def close2(self)" qualified "Session.close2" in Python:session.py:class:Session
+symbol TypeScript:store.ts:class:Store 1-4 "class Store"
+symbol TypeScript:store.ts:method:Store.set 2-2 "set(k: string)" qualified "Store.set" in TypeScript:store.ts:class:Store
+symbol TypeScript:store.ts:method:Store.put 3-3 "put(k: string)" qualified "Store.put" in TypeScript:store.ts:class:Store
+symbol TypeScript:use.ts:function:go 3-7 "function go()"
+CALLS Python:main.py:function:run -> Python:session.py:method:Session.close2 type_inferred 0.85 module/symbol
+CALLS Python:main.py:function:run -> Python:session.py:method:Session.open type_inferred 0.85 module/symbol
+CALLS TypeScript:use.ts:function:go -> TypeScript:store.ts:method:Store.put type_inferred 0.85 module/symbol
+CALLS TypeScript:use.ts:function:go -> TypeScript:store.ts:method:Store.set type_inferred 0.85 module/symbol
+CONSTRUCTS Python:main.py:function:run -> Python:session.py:class:Session import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:use.ts:function:go -> TypeScript:store.ts:class:Store import_resolved 0.86 module/symbol
+CONTAINS Python:session.py:class:Session -> Python:session.py:method:Session.close2 exact 1 file/symbol
+CONTAINS Python:session.py:class:Session -> Python:session.py:method:Session.open exact 1 file/symbol
+CONTAINS TypeScript:store.ts:class:Store -> TypeScript:store.ts:method:Store.put exact 1 file/symbol
+CONTAINS TypeScript:store.ts:class:Store -> TypeScript:store.ts:method:Store.set exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:run exact 1 file/symbol
+DEFINES file:session.py -> Python:session.py:class:Session exact 1 file/symbol
+DEFINES file:session.py -> Python:session.py:method:Session.close2 exact 1 file/symbol
+DEFINES file:session.py -> Python:session.py:method:Session.open exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:class:Store exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:method:Store.put exact 1 file/symbol
+DEFINES file:store.ts -> TypeScript:store.ts:method:Store.set exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:go exact 1 file/symbol
+IMPORTS file:main.py -> external:import:session.Session name_only 0.8 external/external
+IMPORTS file:main.py -> file:session.py import_resolved 0.88 module/file
+IMPORTS file:use.ts -> file:store.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:store.ts:method:Store.put -> TypeScript:store.ts:method:Store.set pattern 0.84 workspace/symbol
+records sha256 f8df834d652c2504ee74e20478be6f46eda7741dde1154d3cd1d4db33f4931e5

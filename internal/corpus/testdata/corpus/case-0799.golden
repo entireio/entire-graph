@@ -1,0 +1,46 @@
+stats files=8 parsed=8 symbols=10 relations=24 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "package.json" JSON
+file "packages/app/package.json" JSON
+file "packages/app/src/main.ts" TypeScript
+file "packages/pkg-a/package.json" JSON
+file "packages/pkg-a/src/browser.ts" TypeScript
+file "packages/pkg-a/src/cond.ts" TypeScript
+file "packages/pkg-a/src/index.ts" TypeScript
+file "packages/pkg-a/src/utils-str.ts" TypeScript
+external external:config:json/exports config "json/exports"
+symbol JSON:packages/app/package.json:dependency:@example/pkg-a 1-1 "dependencies: @example/pkg-a workspace:*"
+symbol TypeScript:packages/app/src/main.ts:function:useRoot 6-6 "function useRoot()"
+symbol TypeScript:packages/app/src/main.ts:function:useValue 7-7 "function useValue()"
+symbol TypeScript:packages/app/src/main.ts:function:useCond 8-8 "function useCond()"
+symbol TypeScript:packages/app/src/main.ts:function:useWild 9-9 "function useWild()"
+symbol JSON:packages/pkg-a/package.json:section:exports 2-2 "json key exports"
+symbol TypeScript:packages/pkg-a/src/browser.ts:function:value 1-1 "function value()"
+symbol TypeScript:packages/pkg-a/src/cond.ts:function:cond 1-1 "function cond()"
+symbol TypeScript:packages/pkg-a/src/index.ts:function:root 1-1 "function root()"
+symbol TypeScript:packages/pkg-a/src/utils-str.ts:function:wild 1-1 "function wild()"
+CALLS TypeScript:packages/app/src/main.ts:function:useCond -> TypeScript:packages/pkg-a/src/cond.ts:function:cond import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/app/src/main.ts:function:useRoot -> TypeScript:packages/pkg-a/src/index.ts:function:root import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/app/src/main.ts:function:useValue -> TypeScript:packages/pkg-a/src/browser.ts:function:value import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/app/src/main.ts:function:useWild -> TypeScript:packages/pkg-a/src/utils-str.ts:function:wild import_resolved 0.86 module/symbol
+CONFIGURES JSON:packages/pkg-a/package.json:section:exports -> external:config:json/exports pattern 0.65 external/config
+DATA_FLOWS TypeScript:packages/pkg-a/src/browser.ts:function:value -> TypeScript:packages/app/src/main.ts:function:useValue import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:packages/pkg-a/src/cond.ts:function:cond -> TypeScript:packages/app/src/main.ts:function:useCond import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:packages/pkg-a/src/index.ts:function:root -> TypeScript:packages/app/src/main.ts:function:useRoot import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:packages/pkg-a/src/utils-str.ts:function:wild -> TypeScript:packages/app/src/main.ts:function:useWild import_resolved 0.75 module/symbol
+DEFINES file:packages/app/package.json -> JSON:packages/app/package.json:dependency:@example/pkg-a exact 1 file/symbol
+DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:useCond exact 1 file/symbol
+DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:useRoot exact 1 file/symbol
+DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:useValue exact 1 file/symbol
+DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:useWild exact 1 file/symbol
+DEFINES file:packages/pkg-a/package.json -> JSON:packages/pkg-a/package.json:section:exports exact 1 file/symbol
+DEFINES file:packages/pkg-a/src/browser.ts -> TypeScript:packages/pkg-a/src/browser.ts:function:value exact 1 file/symbol
+DEFINES file:packages/pkg-a/src/cond.ts -> TypeScript:packages/pkg-a/src/cond.ts:function:cond exact 1 file/symbol
+DEFINES file:packages/pkg-a/src/index.ts -> TypeScript:packages/pkg-a/src/index.ts:function:root exact 1 file/symbol
+DEFINES file:packages/pkg-a/src/utils-str.ts -> TypeScript:packages/pkg-a/src/utils-str.ts:function:wild exact 1 file/symbol
+IMPORTS file:packages/app/src/main.ts -> JSON:packages/app/package.json:dependency:@example/pkg-a import_resolved 0.85 module/symbol
+IMPORTS file:packages/app/src/main.ts -> file:packages/pkg-a/src/browser.ts import_resolved 0.91 module/file
+IMPORTS file:packages/app/src/main.ts -> file:packages/pkg-a/src/cond.ts import_resolved 0.91 module/file
+IMPORTS file:packages/app/src/main.ts -> file:packages/pkg-a/src/index.ts import_resolved 0.91 module/file
+IMPORTS file:packages/app/src/main.ts -> file:packages/pkg-a/src/utils-str.ts import_resolved 0.91 module/file
+records sha256 6d40f2d3cc9ccd402c1f08ab1f7473ac35d184212008f65eb65de0e02e94cecf

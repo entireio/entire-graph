@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Svc.php" PHP
+file "Use.php" PHP
+symbol PHP:Svc.php:class:A 2-2 "class A"
+symbol PHP:Svc.php:method:A.run 2-2 "public function run(): void" qualified "A.run" in PHP:Svc.php:class:A
+symbol PHP:Svc.php:class:B 3-3 "class B"
+symbol PHP:Svc.php:method:B.run 3-3 "public function run(): void" qualified "B.run" in PHP:Svc.php:class:B
+symbol PHP:Use.php:class:Outer 2-5 "class Outer"
+symbol PHP:Use.php:method:Outer.plainProp 4-4 "public function plainProp(): void" qualified "Outer.plainProp" in PHP:Use.php:class:Outer
+CALLS PHP:Use.php:method:Outer.plainProp -> PHP:Svc.php:method:A.run type_inferred 0.8 module/symbol
+CONTAINS PHP:Svc.php:class:A -> PHP:Svc.php:method:A.run exact 1 file/symbol
+CONTAINS PHP:Svc.php:class:B -> PHP:Svc.php:method:B.run exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:class:A exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:class:B exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:method:A.run exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:method:B.run exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:class:Outer exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
+USES_TYPE PHP:Use.php:class:Outer -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+records sha256 e3ed773fe5b8e12d219b79219f952a6e1a7ea8548bb5618c0125e5bf0a7613c7

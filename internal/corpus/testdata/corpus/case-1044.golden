@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "other.rb" Ruby
+file "thing.rb" Ruby
+symbol Ruby:other.rb:class:Other 1-4 "class Other"
+symbol Ruby:other.rb:method:Other.work 2-2 "def work =" qualified "Other.work" in Ruby:other.rb:class:Other
+symbol Ruby:other.rb:method:Other.ctl 3-3 "def ctl =" qualified "Other.ctl" in Ruby:other.rb:class:Other
+symbol Ruby:thing.rb:class:Thing 1-5 "class Thing"
+symbol Ruby:thing.rb:class:Base 2-4 "class Base" in Ruby:thing.rb:class:Thing
+symbol Ruby:thing.rb:method:Base.transaction 3-3 "def self.transaction; end" qualified "Base.transaction" in Ruby:thing.rb:class:Base
+CALLS Ruby:other.rb:method:Other.ctl -> Ruby:thing.rb:method:Base.transaction name_only 0.66 module/symbol
+CALLS Ruby:other.rb:method:Other.work -> Ruby:thing.rb:method:Base.transaction name_only 0.66 module/symbol
+CONTAINS Ruby:other.rb:class:Other -> Ruby:other.rb:method:Other.ctl exact 1 file/symbol
+CONTAINS Ruby:other.rb:class:Other -> Ruby:other.rb:method:Other.work exact 1 file/symbol
+CONTAINS Ruby:thing.rb:class:Base -> Ruby:thing.rb:method:Base.transaction exact 1 file/symbol
+CONTAINS Ruby:thing.rb:class:Thing -> Ruby:thing.rb:class:Base exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:class:Other exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Other.ctl exact 1 file/symbol
+DEFINES file:other.rb -> Ruby:other.rb:method:Other.work exact 1 file/symbol
+DEFINES file:thing.rb -> Ruby:thing.rb:class:Base exact 1 file/symbol
+DEFINES file:thing.rb -> Ruby:thing.rb:class:Thing exact 1 file/symbol
+DEFINES file:thing.rb -> Ruby:thing.rb:method:Base.transaction exact 1 file/symbol
+records sha256 91cb8d2ee74b4626375a004cdd66267c52d406be166a76d64d3a7f975fe20d0d

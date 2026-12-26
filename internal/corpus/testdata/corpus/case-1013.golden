@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "mod.py" Python
+external external:import:absent_external_package import "absent_external_package"
+external external:import:absent_external_package.main import "absent_external_package.main"
+external external:import:absent_external_package.x import "absent_external_package.x"
+symbol Python:mod.py:function:main 1-2 "def main()"
+symbol Python:mod.py:function:target 4-5 "def target()"
+symbol Python:mod.py:function:caller 7-9 "def caller()"
+symbol Python:mod.py:function:caller_alias 11-13 "def caller_alias()"
+symbol Python:mod.py:function:control 15-16 "def control()"
+CALLS Python:mod.py:function:caller -> Python:mod.py:function:main exact 0.92 file/symbol
+CALLS Python:mod.py:function:control -> Python:mod.py:function:main exact 0.92 file/symbol
+DEFINES file:mod.py -> Python:mod.py:function:caller exact 1 file/symbol
+DEFINES file:mod.py -> Python:mod.py:function:caller_alias exact 1 file/symbol
+DEFINES file:mod.py -> Python:mod.py:function:control exact 1 file/symbol
+DEFINES file:mod.py -> Python:mod.py:function:main exact 1 file/symbol
+DEFINES file:mod.py -> Python:mod.py:function:target exact 1 file/symbol
+IMPORTS file:mod.py -> external:import:absent_external_package name_only 0.8 external/external
+IMPORTS file:mod.py -> external:import:absent_external_package.main name_only 0.8 external/external
+IMPORTS file:mod.py -> external:import:absent_external_package.x name_only 0.8 external/external
+records sha256 198804dc96a290a15ca6356b4c5862c38f07f955d2b94623f8a2244921a60562

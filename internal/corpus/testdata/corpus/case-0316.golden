@@ -1,0 +1,32 @@
+stats files=9 parsed=9 symbols=7 relations=13 partial_failures=0 completeness=ok
+languages JSON=inventory-only JavaScript=semantic TypeScript=semantic
+file "package.json" JSON
+file "packages/app/package.json" JSON
+file "packages/app/src/main.ts" TypeScript
+file "packages/lib/dist/index.d.ts" TypeScript
+file "packages/lib/dist/index.js" JavaScript
+file "packages/lib/dist/testing/index.js" JavaScript
+file "packages/lib/package.json" JSON
+file "packages/lib/src/index.ts" TypeScript
+file "packages/lib/src/testing/index.ts" TypeScript
+symbol JSON:packages/app/package.json:dependency:@acme/lib 1-1 "dependencies: @acme/lib workspace:*"
+symbol TypeScript:packages/app/src/main.ts:function:main 3-3 "function main()"
+symbol TypeScript:packages/lib/dist/index.d.ts:function:root 1-1 "function root(): number"
+symbol JavaScript:packages/lib/dist/index.js:function:root 1-1 "function root()"
+symbol JavaScript:packages/lib/dist/testing/index.js:function:mock 1-1 "function mock()"
+symbol TypeScript:packages/lib/src/index.ts:function:root 1-1 "function root()"
+symbol TypeScript:packages/lib/src/testing/index.ts:function:mock 1-1 "function mock()"
+CALLS TypeScript:packages/app/src/main.ts:function:main -> JavaScript:packages/lib/dist/index.js:function:root import_resolved 0.86 module/symbol
+CALLS TypeScript:packages/app/src/main.ts:function:main -> JavaScript:packages/lib/dist/testing/index.js:function:mock import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:packages/lib/dist/index.js:function:root -> TypeScript:packages/app/src/main.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:packages/app/package.json -> JSON:packages/app/package.json:dependency:@acme/lib exact 1 file/symbol
+DEFINES file:packages/app/src/main.ts -> TypeScript:packages/app/src/main.ts:function:main exact 1 file/symbol
+DEFINES file:packages/lib/dist/index.d.ts -> TypeScript:packages/lib/dist/index.d.ts:function:root exact 1 file/symbol
+DEFINES file:packages/lib/dist/index.js -> JavaScript:packages/lib/dist/index.js:function:root exact 1 file/symbol
+DEFINES file:packages/lib/dist/testing/index.js -> JavaScript:packages/lib/dist/testing/index.js:function:mock exact 1 file/symbol
+DEFINES file:packages/lib/src/index.ts -> TypeScript:packages/lib/src/index.ts:function:root exact 1 file/symbol
+DEFINES file:packages/lib/src/testing/index.ts -> TypeScript:packages/lib/src/testing/index.ts:function:mock exact 1 file/symbol
+IMPORTS file:packages/app/src/main.ts -> JSON:packages/app/package.json:dependency:@acme/lib import_resolved 0.85 module/symbol
+IMPORTS file:packages/app/src/main.ts -> file:packages/lib/dist/index.js import_resolved 0.91 module/file
+IMPORTS file:packages/app/src/main.ts -> file:packages/lib/dist/testing/index.js import_resolved 0.91 module/file
+records sha256 7b57e909e63ac5f625845007b86d008b8e19c5f89e5e85265862a00ef4809837

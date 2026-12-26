@@ -1,0 +1,36 @@
+stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Panel.kt" Kotlin
+symbol Kotlin:Panel.kt:class:Theme 1-5 "class Theme"
+symbol Kotlin:Panel.kt:method:Theme.icon 2-4 "fun icon(): Int" qualified "Theme.icon" in Kotlin:Panel.kt:class:Theme
+symbol Kotlin:Panel.kt:class:Fallback 7-11 "object Fallback"
+symbol Kotlin:Panel.kt:method:Fallback.icon 8-10 "fun icon(): Int" qualified "Fallback.icon" in Kotlin:Panel.kt:class:Fallback
+symbol Kotlin:Panel.kt:class:Alt 13-17 "class Alt"
+symbol Kotlin:Panel.kt:method:Alt.icon 14-16 "fun icon(): Int" qualified "Alt.icon" in Kotlin:Panel.kt:class:Alt
+symbol Kotlin:Panel.kt:class:Panel 19-32 "class Panel"
+symbol Kotlin:Panel.kt:method:Panel.defaultIcon 20-22 "fun defaultIcon(): Int" qualified "Panel.defaultIcon" in Kotlin:Panel.kt:class:Panel
+symbol Kotlin:Panel.kt:method:Panel.parameter 24-26 "fun parameter(Fallback: Theme): Int" qualified "Panel.parameter" in Kotlin:Panel.kt:class:Panel
+symbol Kotlin:Panel.kt:method:Panel.local 28-31 "fun local(): Int" qualified "Panel.local" in Kotlin:Panel.kt:class:Panel
+CALLS Kotlin:Panel.kt:method:Panel.defaultIcon -> Kotlin:Panel.kt:method:Fallback.icon exact 0.82 file/symbol
+CALLS Kotlin:Panel.kt:method:Panel.local -> Kotlin:Panel.kt:method:Alt.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:Panel.kt:method:Panel.parameter -> Kotlin:Panel.kt:method:Theme.icon type_inferred 0.83 file/symbol
+CONSTRUCTS Kotlin:Panel.kt:method:Panel.local -> Kotlin:Panel.kt:class:Alt exact 0.92 file/symbol
+CONTAINS Kotlin:Panel.kt:class:Alt -> Kotlin:Panel.kt:method:Alt.icon exact 1 file/symbol
+CONTAINS Kotlin:Panel.kt:class:Fallback -> Kotlin:Panel.kt:method:Fallback.icon exact 1 file/symbol
+CONTAINS Kotlin:Panel.kt:class:Panel -> Kotlin:Panel.kt:method:Panel.defaultIcon exact 1 file/symbol
+CONTAINS Kotlin:Panel.kt:class:Panel -> Kotlin:Panel.kt:method:Panel.local exact 1 file/symbol
+CONTAINS Kotlin:Panel.kt:class:Panel -> Kotlin:Panel.kt:method:Panel.parameter exact 1 file/symbol
+CONTAINS Kotlin:Panel.kt:class:Theme -> Kotlin:Panel.kt:method:Theme.icon exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:class:Alt exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:class:Fallback exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:class:Panel exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:class:Theme exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:method:Alt.icon exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:method:Fallback.icon exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:method:Panel.defaultIcon exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:method:Panel.local exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:method:Panel.parameter exact 1 file/symbol
+DEFINES file:Panel.kt -> Kotlin:Panel.kt:method:Theme.icon exact 1 file/symbol
+PARAM_TYPE Kotlin:Panel.kt:method:Panel.parameter -> Kotlin:Panel.kt:class:Theme exact 0.85 file/symbol
+USES_TYPE Kotlin:Panel.kt:method:Panel.parameter -> Kotlin:Panel.kt:class:Theme exact 0.85 file/symbol
+records sha256 22e2bdf0b9fb83a21d52700c07f233d0d3ae3d0dbf07ed77c35d29329f3afd3d

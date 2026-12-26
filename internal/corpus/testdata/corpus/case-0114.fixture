@@ -1,0 +1,16 @@
+fixture-archive v1
+file "a/Config.java" 143
+package a;
+public class Config {
+    public static final int MAX_RETRIES = 3;
+    private String name;
+    public int helper() { return 1; }
+}
+
+file "a/User.java" 126
+package a;
+public class User {
+    int run() { return Config.MAX_RETRIES; }
+    int ctl() { return new Config().helper(); }
+}
+

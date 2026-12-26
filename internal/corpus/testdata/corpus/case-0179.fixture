@@ -1,0 +1,21 @@
+fixture-archive v1
+file "a.c" 261
+void helper(void) {}
+void g(void) { helper(); }
+void f(
+#ifdef FEATURE
+    int x
+#else
+    void
+#endif
+) { helper(); }
+int h(int a) {
+  if (a) { helper(); }
+#ifdef X
+  else if (a > 2) { helper(); }
+#endif
+  else { g(); }
+  return 0;
+}
+void after(void) { g(); }
+

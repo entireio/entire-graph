@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Groovy=semantic Java=semantic
+file "JSuit.java" Java
+file "Suit.groovy" Groovy
+symbol Java:JSuit.java:enum:JSuit 1-1 "enum JSuit"
+symbol Java:JSuit.java:class:JDeck 2-2 "class JDeck"
+symbol Java:JSuit.java:method:JDeck.pick 2-2 "JSuit pick()" qualified "JDeck.pick" in Java:JSuit.java:class:JDeck
+symbol Groovy:Suit.groovy:enum:Suit 1-1 "enum Suit"
+symbol Groovy:Suit.groovy:class:Deck 3-5 "class Deck"
+symbol Groovy:Suit.groovy:method:Deck.pick 4-4 "Suit pick()" qualified "Deck.pick" in Groovy:Suit.groovy:class:Deck
+CONTAINS Groovy:Suit.groovy:class:Deck -> Groovy:Suit.groovy:method:Deck.pick exact 1 file/symbol
+CONTAINS Java:JSuit.java:class:JDeck -> Java:JSuit.java:method:JDeck.pick exact 1 file/symbol
+DEFINES file:JSuit.java -> Java:JSuit.java:class:JDeck exact 1 file/symbol
+DEFINES file:JSuit.java -> Java:JSuit.java:enum:JSuit exact 1 file/symbol
+DEFINES file:JSuit.java -> Java:JSuit.java:method:JDeck.pick exact 1 file/symbol
+DEFINES file:Suit.groovy -> Groovy:Suit.groovy:class:Deck exact 1 file/symbol
+DEFINES file:Suit.groovy -> Groovy:Suit.groovy:enum:Suit exact 1 file/symbol
+DEFINES file:Suit.groovy -> Groovy:Suit.groovy:method:Deck.pick exact 1 file/symbol
+RETURNS_TYPE Groovy:Suit.groovy:method:Deck.pick -> Groovy:Suit.groovy:enum:Suit exact 0.85 file/symbol
+RETURNS_TYPE Java:JSuit.java:method:JDeck.pick -> Java:JSuit.java:enum:JSuit exact 0.85 file/symbol
+USES_TYPE Groovy:Suit.groovy:method:Deck.pick -> Groovy:Suit.groovy:enum:Suit exact 0.85 file/symbol
+USES_TYPE Java:JSuit.java:method:JDeck.pick -> Java:JSuit.java:enum:JSuit exact 0.85 file/symbol
+records sha256 8d1465bdc917836307ac661e1026ddd70bc48368906adbb26947c8ef5fe8d2ff

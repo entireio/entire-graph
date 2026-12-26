@@ -1,0 +1,65 @@
+fixture-archive v1
+file "Pet.java" 260
+interface Pet {
+  String owner();
+  default String tag() {
+    return "t";
+  }
+}
+class Dog implements Pet {
+  public String owner() {
+    return "d";
+  }
+}
+class Use {
+  String a(Pet p) {
+    return p.owner();
+  }
+  String b(Dog d) {
+    return d.tag();
+  }
+}
+
+file "h.py" 243
+from abc import ABC, abstractmethod
+class Handler(ABC):
+    @abstractmethod
+    def process(self, x):
+        ...
+class UpperHandler(Handler):
+    def process(self, x):
+        return x.upper()
+def drive(h: Handler):
+    return h.process("a")
+
+file "k.kt" 302
+interface Shape {
+    fun area(): Int
+}
+open class KB {
+    open fun go(): Int {
+        return 1
+    }
+}
+class Sq : Shape {
+    override fun area(): Int {
+        return 1
+    }
+}
+class KC : KB() {
+    override fun go(): Int {
+        return 2
+    }
+}
+fun total(s: Shape): Int {
+    return s.area()
+}
+
+file "repo.ts" 134
+export interface Repo { find(id: number): string; }
+export class SqlRepo implements Repo { find(id: number): string { return "x"; } }
+
+file "svc.ts" 82
+import { Repo } from './repo';
+export function get(r: Repo) { return r.find(1); }
+

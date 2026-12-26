@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=7 relations=19 partial_failures=0 completeness=ok
+languages Dart=semantic Git Ignore=inventory-only
+file ".gitignore" Git Ignore
+file "lib/bird.dart" Dart
+file "lib/game.dart" Dart
+external external:import:package:flutter/widgets.dart import "package:flutter/widgets.dart"
+external external:type:StatelessWidget type "StatelessWidget"
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Dart:lib/bird.dart:class:Bird 2-6 "class Bird extends StatelessWidget"
+symbol Dart:lib/bird.dart:method:Bird.Bird 3-3 "const Bird({super.key})" qualified "Bird.Bird" in Dart:lib/bird.dart:class:Bird
+symbol Dart:lib/bird.dart:method:Bird.build 5-5 "Widget build(BuildContext context)" qualified "Bird.build" in Dart:lib/bird.dart:class:Bird
+symbol Dart:lib/game.dart:class:Game 3-9 "class Game extends StatelessWidget"
+symbol Dart:lib/game.dart:method:Game.Game 4-4 "const Game({super.key})" qualified "Game.Game" in Dart:lib/game.dart:class:Game
+symbol Dart:lib/game.dart:method:Game.build 6-8 "Widget build(BuildContext context)" qualified "Game.build" in Dart:lib/game.dart:class:Game
+CONSTRUCTS Dart:lib/game.dart:method:Game.build -> Dart:lib/bird.dart:class:Bird import_resolved 0.9 module/symbol
+CONTAINS Dart:lib/bird.dart:class:Bird -> Dart:lib/bird.dart:method:Bird.Bird exact 1 file/symbol
+CONTAINS Dart:lib/bird.dart:class:Bird -> Dart:lib/bird.dart:method:Bird.build exact 1 file/symbol
+CONTAINS Dart:lib/game.dart:class:Game -> Dart:lib/game.dart:method:Game.Game exact 1 file/symbol
+CONTAINS Dart:lib/game.dart:class:Game -> Dart:lib/game.dart:method:Game.build exact 1 file/symbol
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:lib/bird.dart -> Dart:lib/bird.dart:class:Bird exact 1 file/symbol
+DEFINES file:lib/bird.dart -> Dart:lib/bird.dart:method:Bird.Bird exact 1 file/symbol
+DEFINES file:lib/bird.dart -> Dart:lib/bird.dart:method:Bird.build exact 1 file/symbol
+DEFINES file:lib/game.dart -> Dart:lib/game.dart:class:Game exact 1 file/symbol
+DEFINES file:lib/game.dart -> Dart:lib/game.dart:method:Game.Game exact 1 file/symbol
+DEFINES file:lib/game.dart -> Dart:lib/game.dart:method:Game.build exact 1 file/symbol
+EXTENDS Dart:lib/bird.dart:class:Bird -> external:type:StatelessWidget name_only 0.8 external/external
+EXTENDS Dart:lib/game.dart:class:Game -> external:type:StatelessWidget name_only 0.8 external/external
+IMPORTS file:lib/bird.dart -> external:import:package:flutter/widgets.dart name_only 0.8 external/external
+IMPORTS file:lib/game.dart -> external:import:package:flutter/widgets.dart name_only 0.8 external/external
+IMPORTS file:lib/game.dart -> file:lib/bird.dart import_resolved 0.9 module/file
+INHERITS Dart:lib/bird.dart:class:Bird -> external:type:StatelessWidget name_only 0.8 external/external
+INHERITS Dart:lib/game.dart:class:Game -> external:type:StatelessWidget name_only 0.8 external/external
+records sha256 3829b78419ebb243f9c3acec784daba0ffdd3f64de89381dffaf5a7f56ce3b6e

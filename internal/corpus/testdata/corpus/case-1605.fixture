@@ -1,0 +1,9 @@
+fixture-archive v1
+file "big/src/a.py" 22
+def f():
+    return 1
+
+file "nogit/a.py" 22
+def f():
+    return 1
+

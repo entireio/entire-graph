@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages Protocol Buffers=semantic
+file "money.proto" Protocol Buffers
+file "orders.proto" Protocol Buffers
+external external:grpc:S/Get grpc "S/Get"
+external external:import:money.proto import "money.proto"
+symbol Protocol Buffers:money.proto:message:Money 3-3 "message Money"
+symbol Protocol Buffers:orders.proto:message:Order 4-4 "message Order"
+symbol Protocol Buffers:orders.proto:service:S 5-5 "service S { rpc Get(Order) returns (Money); }"
+symbol Protocol Buffers:orders.proto:rpc:S.Get 5-5 "rpc Get(Order) returns (Money)" qualified "S.Get" in Protocol Buffers:orders.proto:service:S
+CONTAINS Protocol Buffers:orders.proto:service:S -> Protocol Buffers:orders.proto:rpc:S.Get exact 1 file/symbol
+DEFINES file:money.proto -> Protocol Buffers:money.proto:message:Money exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:message:Order exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:rpc:S.Get exact 1 file/symbol
+DEFINES file:orders.proto -> Protocol Buffers:orders.proto:service:S exact 1 file/symbol
+HANDLES_GRPC Protocol Buffers:orders.proto:rpc:S.Get -> external:grpc:S/Get pattern 0.95 external/grpc
+IMPORTS file:orders.proto -> external:import:money.proto name_only 0.8 external/external
+IMPORTS file:orders.proto -> file:money.proto import_resolved 0.95 module/file
+PARAM_TYPE Protocol Buffers:orders.proto:rpc:S.Get -> Protocol Buffers:orders.proto:message:Order exact 0.92 file/symbol
+RETURNS_TYPE Protocol Buffers:orders.proto:rpc:S.Get -> Protocol Buffers:money.proto:message:Money import_resolved 0.88 module/symbol
+USES_TYPE Protocol Buffers:orders.proto:message:Order -> Protocol Buffers:money.proto:message:Money import_resolved 0.88 module/symbol
+records sha256 0c2a51286e88ac3247f366183b9c7ec61d627def39daf01440c22244d7b191fd

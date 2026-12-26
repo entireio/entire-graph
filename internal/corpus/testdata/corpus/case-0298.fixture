@@ -1,0 +1,15 @@
+fixture-archive v1
+file "main.ts" 291
+export async function f(a: number, b: number) {
+  const flag = a < b
+  const mod = await import("./mod")
+  const ok = b > (a)
+  return mod.m()
+}
+export function g<T>(x: T) { return x }
+export type Foo = ReturnType<typeof import("./mod").m>
+export const v = g<import("./mod").m>(null as any)
+
+file "mod.ts" 34
+export function m() { return 1; }
+

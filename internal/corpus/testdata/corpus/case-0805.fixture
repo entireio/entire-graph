@@ -1,0 +1,43 @@
+fixture-archive v1
+file "café/main/.claude/settings.local.json" 286
+{
+  "hooks": {
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "command": "entire graph hook claude-subagent-start 2>/dev/null || true",
+            "timeout": 10,
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ]
+  }
+}
+
+file "café/main/.entire/agent-guide.md" 26
+stale older-release guide
+
+file "café/main/AGENTS.md" 184
+<!-- entire-agent:begin -->
+Read .entire/agent-guide.md for this repository's workflow, source inspection, and verification guidance.
+@.entire/agent-guide.md
+<!-- entire-agent:end -->
+
+file "café/main/CLAUDE.md" 184
+<!-- entire-agent:begin -->
+Read .entire/agent-guide.md for this repository's workflow, source inspection, and verification guidance.
+@.entire/agent-guide.md
+<!-- entire-agent:end -->
+
+file "café/main/sub/deep/inner.py" 50
+from top import top
+def inner():
+    return top()
+
+file "café/main/top.py" 24
+def top():
+    return 1
+

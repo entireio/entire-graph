@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=4 relations=5 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "p.sql" SQL
+symbol SQL:p.sql:table:tenants 1-1 "CREATE TABLE tenants (id INTEGER PRIMARY KEY)"
+symbol SQL:p.sql:function:current_tenant 3-5 "CREATE FUNCTION current_tenant() RETURNS INTEGER AS $$"
+symbol SQL:p.sql:policy:tenant_isolation 9-10 "CREATE POLICY tenant_isolation ON tenants"
+symbol SQL:p.sql:table:after_policy 12-12 "CREATE TABLE after_policy (id INTEGER PRIMARY KEY)"
+CALLS SQL:p.sql:policy:tenant_isolation -> SQL:p.sql:function:current_tenant exact 0.92 file/symbol
+DEFINES file:p.sql -> SQL:p.sql:function:current_tenant exact 1 file/symbol
+DEFINES file:p.sql -> SQL:p.sql:policy:tenant_isolation exact 1 file/symbol
+DEFINES file:p.sql -> SQL:p.sql:table:after_policy exact 1 file/symbol
+DEFINES file:p.sql -> SQL:p.sql:table:tenants exact 1 file/symbol
+records sha256 978a6a94ae335c24ea33906fb0efcb462b375a5558f67098729e926ec0ea0f54

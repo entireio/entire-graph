@@ -1,0 +1,15 @@
+fixture-archive v1
+file "src/App.jl" 50
+module App
+function caller()
+    target()
+end
+end
+
+file "src/Util.jl" 44
+module Util
+function target()
+    1
+end
+end
+

@@ -1,0 +1,49 @@
+fixture-archive v1
+file "a_lazy.tsx" 50
+export const Lazy = () => import('./pages/Page');
+
+file "b_await.ts" 83
+export async function boot() { const m = await import('./pages/Page'); return m; }
+
+file "c_tmpl.ts" 65
+export async function boot2() { return import(`./pages/Page`); }
+
+file "d_type.ts" 48
+export type P = import('./pages/Page').default;
+
+file "e_then.ts" 72
+export function go() { import('./pages/Page').then(m => m.default()); }
+
+file "eq.ts" 60
+import cfg = require('./lib/config');
+export const y = cfg;
+
+file "f_shadow.js" 86
+function wrap(require) { return require('./lib/config'); }
+module.exports = { wrap };
+
+file "g_dyn.js" 146
+function dyn(name) { return require('./lib/' + name); }
+function res() { return require.resolve('./lib/config'); }
+module.exports = { dyn, res };
+
+file "h_inner.js" 99
+function late() { const c = require('./lib/config'); return c.load(); }
+module.exports = { late };
+
+file "lib/config.js" 57
+function load() { return 1; }
+module.exports = { load };
+
+file "pages/Page.tsx" 48
+export default function Page() { return null; }
+
+file "server.js" 111
+const config = require('./lib/config');
+function start() { return config.load(); }
+module.exports = { start };
+
+file "static.ts" 56
+import Page from './pages/Page';
+export const x = Page;
+

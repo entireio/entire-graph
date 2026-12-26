@@ -18,7 +18,7 @@ impl Annotations {
             .trim_end_matches(['?', '!']);
         let t = strip_generics(t);
         let ty = last_segment(&t);
-        if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || name.is_empty() {
+        if !crate::unicode::capitalised(ty) || name.is_empty() {
             return;
         }
         let ty = if t.contains('.') { t.as_str() } else { ty };
@@ -125,6 +125,9 @@ pub(super) struct Variables {
     pub fields: Types,
     pub methods: Types,
     pub shadows: Shadows,
+    // Kotlin class properties, own and inherited, the nearest owner first;
+    // an empty type when the declaration names none.
+    pub properties: Types,
 }
 impl Variables {
     pub(super) fn shadow_at(&self, name: &str, pos: usize) -> Option<(&str, Source)> {
@@ -149,12 +152,6 @@ impl Variables {
             {
                 methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
             }
-        }
-        if from.language == "Objective-C" {
-            for c in re!(r":\s*\(\s*([A-Z]\w*)\s*\*\s*\)\s*(\w+)").captures_iter(&from.signature) {
-                methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
-            }
-            shadows = objc_locals(block);
         }
         if from.language == "Rust" {
             let mut annotations = Annotations::default();
@@ -238,7 +235,7 @@ impl Variables {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
                 let name=receiver_name(&from.language, &c[1]);
                 let factory=receiver_name(&from.language, &c[2]);
-                if factory=="new"||factory.as_bytes().first().is_some_and(u8::is_ascii_uppercase){continue}
+                if factory=="new"||factory.starts_with(char::is_uppercase){continue}
                 if let Some(ty)=returns.get(factory).and_then(|v|v.first()){
                     if matches!(from.language.as_str(), "C++" | "Java") {
                         if let Some(shadow) = shadows.get_mut(name).and_then(|locals| locals.iter_mut().rev().find(|s| s.range.contains(&c.get(1).unwrap().start()))) {
@@ -249,7 +246,9 @@ impl Variables {
                             continue;
                         }
                     }
-                    methods.entry(name.into()).and_modify(|v|v.1=Source::Factory).or_insert((ty.clone(),Source::Factory));
+                    // `v = 合计()` may also have read the call as a constructor of
+                    // a type named after the function; the function's result wins.
+                    methods.entry(name.into()).and_modify(|v|{if v.0==factory{v.0.clone_from(ty);}v.1=Source::Factory}).or_insert((ty.clone(),Source::Factory));
                 }
             }
         }
@@ -257,59 +256,9 @@ impl Variables {
             fields,
             methods,
             shadows,
+            properties: Types::new(),
         }
     }
-}
-
-// Objective-C message sends can use the same receiver spelling before,
-// inside and after a nested compound statement. Keep declarations in source
-// order so shadow_at finds the innermost binding visible at the message.
-fn objc_locals(block: &str) -> Shadows {
-    let mut shadows = Shadows::new();
-    let mut scopes = Vec::<Vec<(&str, usize)>>::new();
-    let declaration = re!(r"\b(?:([A-Z]\w*)\s*\*\s*|id\s+)([A-Za-z_]\w*)\b");
-    // A block parameter, loop variable or caught exception belongs
-    // to the following body. Consume its header with the opening brace.
-    let tokens = re!(r"(?x)
-        [{}]
-        | (?: \^ \s* (?: \w+ \s* \*? \s* )? | @catch | \bfor )
-          \s* \( [^{}()]* \) \s* \{
-        | \b (?: [A-Z]\w* \s* \* \s* | id \s+ ) [A-Za-z_]\w* \s* [,;=]
-    ");
-    for token in tokens.find_iter(block) {
-        if token.as_str() == "}" {
-            for (name, index) in scopes.pop().unwrap_or_default() {
-                shadows.get_mut(name).unwrap()[index].range.end = token.start();
-            }
-            continue;
-        }
-        let opens = token.as_str().ends_with('{');
-        if opens {
-            scopes.push(vec![]);
-            if token.as_str() == "{" {
-                continue;
-            }
-        }
-        let Some(scope) = scopes.last_mut() else {
-            continue;
-        };
-        for c in declaration.captures_iter(token.as_str()) {
-            let name = c.get(2).unwrap();
-            let entries = shadows.entry(name.as_str().to_owned()).or_default();
-            scope.push((name.as_str(), entries.len()));
-            let start = if opens {
-                token.end()
-            } else {
-                token.start() + name.end()
-            };
-            entries.push(Shadow {
-                range: start..block.len(),
-                ty: c.get(1).map_or("", |ty| ty.as_str()).to_owned(),
-                source: Source::Local,
-            });
-        }
-    }
-    shadows
 }
 
 // A dollar sign is part of a JS identifier, including in TypeScript

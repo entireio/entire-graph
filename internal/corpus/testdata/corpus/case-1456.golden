@@ -1,0 +1,33 @@
+stats files=7 parsed=7 symbols=4 relations=19 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/domain/index.ts" TypeScript
+file "src/domain/other.ts" TypeScript
+file "src/domain/score.ts" TypeScript
+file "src/entry.ts" TypeScript
+file "src/services/ranking.ts" TypeScript
+file "tests/ranking.test.ts" TypeScript
+file "tests/score.test.ts" TypeScript
+symbol TypeScript:src/domain/other.ts:function:otherThing 1-1 "function otherThing(): number"
+symbol TypeScript:src/domain/score.ts:function:computeScore 1-1 "function computeScore(x: number): number"
+symbol TypeScript:src/entry.ts:function:main 2-2 "function main()"
+symbol TypeScript:src/services/ranking.ts:function:rank 2-2 "function rank(xs: number[]): number[]"
+CALLS TypeScript:src/entry.ts:function:main -> TypeScript:src/services/ranking.ts:function:rank import_resolved 0.86 module/symbol
+CALLS TypeScript:src/services/ranking.ts:function:rank -> TypeScript:src/domain/other.ts:function:otherThing import_resolved 0.86 module/symbol
+CALLS TypeScript:src/services/ranking.ts:function:rank -> TypeScript:src/domain/score.ts:function:computeScore import_resolved 0.86 module/symbol
+CALLS file:tests/ranking.test.ts -> TypeScript:src/services/ranking.ts:function:rank import_resolved 0.8 module/symbol
+CALLS file:tests/score.test.ts -> TypeScript:src/domain/score.ts:function:computeScore import_resolved 0.8 module/symbol
+DATA_FLOWS TypeScript:src/services/ranking.ts:function:rank -> TypeScript:src/domain/score.ts:function:computeScore import_resolved 0.7 module/symbol
+DATA_FLOWS TypeScript:src/services/ranking.ts:function:rank -> TypeScript:src/entry.ts:function:main import_resolved 0.75 module/symbol
+DEFINES file:src/domain/other.ts -> TypeScript:src/domain/other.ts:function:otherThing exact 1 file/symbol
+DEFINES file:src/domain/score.ts -> TypeScript:src/domain/score.ts:function:computeScore exact 1 file/symbol
+DEFINES file:src/entry.ts -> TypeScript:src/entry.ts:function:main exact 1 file/symbol
+DEFINES file:src/services/ranking.ts -> TypeScript:src/services/ranking.ts:function:rank exact 1 file/symbol
+IMPORTS file:src/domain/index.ts -> file:src/domain/other.ts import_resolved 0.95 module/file
+IMPORTS file:src/domain/index.ts -> file:src/domain/score.ts import_resolved 0.95 module/file
+IMPORTS file:src/entry.ts -> file:src/services/ranking.ts import_resolved 0.95 module/file
+IMPORTS file:src/services/ranking.ts -> file:src/domain/index.ts import_resolved 0.95 module/file
+IMPORTS file:tests/ranking.test.ts -> file:src/services/ranking.ts import_resolved 0.95 module/file
+IMPORTS file:tests/score.test.ts -> file:src/domain/score.ts import_resolved 0.95 module/file
+TESTS file:tests/ranking.test.ts -> TypeScript:src/services/ranking.ts:function:rank import_resolved 0.9 module/symbol
+TESTS file:tests/score.test.ts -> TypeScript:src/domain/score.ts:function:computeScore import_resolved 0.9 module/symbol
+records sha256 d56ba59f3f7b45af696ffabecab10b36fa393c1cadd71efbddeb5361fc35c886

@@ -1,0 +1,12 @@
+fixture-archive v1
+file "comp.tsx" 42
+export function Comp() { return <div/>; }
+
+file "main.ts" 111
+import { Comp } from "./comp.js";
+import { util } from "./util.js";
+export function main() { Comp(); util(); }
+
+file "util.ts" 37
+export function util() { return 1; }
+

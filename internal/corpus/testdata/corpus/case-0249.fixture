@@ -1,0 +1,8 @@
+fixture-archive v1
+file "m.js" 115
+function run() {
+  const run = () => 1;
+  return run();
+}
+function fact(n) { return n < 2 ? 1 : n * fact(n - 1); }
+

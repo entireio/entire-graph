@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Seeder 2-10 "final class Seeder"
+symbol PHP:a.php:method:Seeder.direct 4-4 "public function direct(): int" qualified "Seeder.direct" in PHP:a.php:class:Seeder
+symbol PHP:a.php:method:Seeder.viaArrow 5-5 "public function viaArrow(): int" qualified "Seeder.viaArrow" in PHP:a.php:class:Seeder
+symbol PHP:a.php:method:Seeder.viaArg 6-6 "public function viaArg(): array" qualified "Seeder.viaArg" in PHP:a.php:class:Seeder
+symbol PHP:a.php:method:Seeder.viaClosure 7-7 "public function viaClosure(): array" qualified "Seeder.viaClosure" in PHP:a.php:class:Seeder
+symbol PHP:a.php:method:Seeder.inst 8-8 "public function inst($n)" qualified "Seeder.inst" in PHP:a.php:class:Seeder
+symbol PHP:a.php:method:Seeder.helper 9-9 "public static function helper(int $n): int" qualified "Seeder.helper" in PHP:a.php:class:Seeder
+CALLS PHP:a.php:method:Seeder.direct -> PHP:a.php:method:Seeder.helper type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:Seeder.viaArg -> PHP:a.php:method:Seeder.helper type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:Seeder.viaArrow -> PHP:a.php:method:Seeder.helper type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:Seeder.viaClosure -> PHP:a.php:method:Seeder.inst type_inferred 0.9 file/symbol
+CONTAINS PHP:a.php:class:Seeder -> PHP:a.php:method:Seeder.direct exact 1 file/symbol
+CONTAINS PHP:a.php:class:Seeder -> PHP:a.php:method:Seeder.helper exact 1 file/symbol
+CONTAINS PHP:a.php:class:Seeder -> PHP:a.php:method:Seeder.inst exact 1 file/symbol
+CONTAINS PHP:a.php:class:Seeder -> PHP:a.php:method:Seeder.viaArg exact 1 file/symbol
+CONTAINS PHP:a.php:class:Seeder -> PHP:a.php:method:Seeder.viaArrow exact 1 file/symbol
+CONTAINS PHP:a.php:class:Seeder -> PHP:a.php:method:Seeder.viaClosure exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Seeder exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Seeder.direct exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Seeder.helper exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Seeder.inst exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Seeder.viaArg exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Seeder.viaArrow exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Seeder.viaClosure exact 1 file/symbol
+records sha256 2e6961c2ab321a702d06a0a15ac993af1eade53d68006b9b83437ee1882e1518

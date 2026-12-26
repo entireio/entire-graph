@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Markdown=semantic TypeScript=semantic
+file "docs/adr/ADR-0011-routing.md" Markdown
+file "router.ts" TypeScript
+symbol Markdown:docs/adr/ADR-0011-routing.md:section:ADR-0011-Routing 1-2 "markdown heading ADR-0011 Routing"
+symbol TypeScript:router.ts:function:route 3-3 "function route(p: string): string"
+DEFINES file:docs/adr/ADR-0011-routing.md -> Markdown:docs/adr/ADR-0011-routing.md:section:ADR-0011-Routing exact 1 file/symbol
+DEFINES file:router.ts -> TypeScript:router.ts:function:route exact 1 file/symbol
+records sha256 25fd5f46a9b73865032da2d3019d82992578306596f97cad6828a6991a108714

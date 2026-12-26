@@ -1,0 +1,43 @@
+fixture-archive v1
+file "a.cs" 893
+namespace App {
+    public class Payload {}
+    public class Bag<T> {
+        public static Bag<T> Make() {
+            return null;
+        }
+        public T Read<U>() {
+            return default(T);
+        }
+    }
+    public class Bag2 {
+        public static void Make() {}
+    }
+    public static class Registry {
+        public static T Fetch<T>() {
+            return default(T);
+        }
+    }
+    public class User {
+        void Local<T>() {}
+        public void A() {
+            Bag<Payload>.Make();
+        }
+        public void A2() {
+            Bag2.Make();
+        }
+        public void B() {
+            Registry.Fetch<Payload>();
+        }
+        public void C(Bag<Payload> box) {
+            box.Read<Payload>();
+        }
+        public void D() {
+            Local<Payload>();
+        }
+        public void D2() {
+            this.Local<Payload>();
+        }
+    }
+}
+

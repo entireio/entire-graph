@@ -1,0 +1,19 @@
+fixture-archive v1
+file "s.sql" 258
+CREATE SCHEMA api;
+
+DO $do$
+BEGIN
+  execute $sql$
+    CREATE TABLE api.t (id int)
+  $sql$;
+  execute $sql$
+    CREATE FUNCTION api.f() RETURNS int LANGUAGE sql AS 'select 1'
+  $sql$;
+END
+$do$;
+
+CREATE FUNCTION api.g() RETURNS int
+LANGUAGE sql
+AS 'select 2';
+

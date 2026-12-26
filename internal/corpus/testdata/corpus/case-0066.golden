@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages Haskell=semantic
+file "Main.hs" Haskell
+file "Types.hs" Haskell
+file "Util/Fmt.hs" Haskell
+symbol Haskell:Main.hs:type:Wrapper 7-7 "newtype Wrapper = Wrapper Int"
+symbol Haskell:Main.hs:type:Name 8-8 "type Name = String"
+symbol Haskell:Main.hs:class:Describable 10-11 "class Describable a where describe :: a -> String"
+symbol Haskell:Main.hs:method:Describable.describe 11-11 "describe :: a -> String" qualified "Describable.describe" in Haskell:Main.hs:class:Describable
+symbol Haskell:Main.hs:function:describe 14-14 "describe (Wrapper n) = render n"
+symbol Haskell:Main.hs:function:main 17-17 "main = putStrLn (describe (Wrapper 1))"
+symbol Haskell:Types.hs:type:Color 3-3 "data Color = Red | Green"
+symbol Haskell:Util/Fmt.hs:function:render 4-4 "render n = show n"
+CALLS Haskell:Main.hs:function:describe -> Haskell:Util/Fmt.hs:function:render import_resolved 0.86 module/symbol
+CALLS Haskell:Main.hs:function:main -> Haskell:Main.hs:function:describe exact 0.92 file/symbol
+CONTAINS Haskell:Main.hs:class:Describable -> Haskell:Main.hs:method:Describable.describe exact 1 file/symbol
+DEFINES file:Main.hs -> Haskell:Main.hs:class:Describable exact 1 file/symbol
+DEFINES file:Main.hs -> Haskell:Main.hs:function:describe exact 1 file/symbol
+DEFINES file:Main.hs -> Haskell:Main.hs:function:main exact 1 file/symbol
+DEFINES file:Main.hs -> Haskell:Main.hs:method:Describable.describe exact 1 file/symbol
+DEFINES file:Main.hs -> Haskell:Main.hs:type:Name exact 1 file/symbol
+DEFINES file:Main.hs -> Haskell:Main.hs:type:Wrapper exact 1 file/symbol
+DEFINES file:Types.hs -> Haskell:Types.hs:type:Color exact 1 file/symbol
+DEFINES file:Util/Fmt.hs -> Haskell:Util/Fmt.hs:function:render exact 1 file/symbol
+PARAM_TYPE Haskell:Main.hs:function:describe -> Haskell:Main.hs:type:Wrapper exact 0.85 file/symbol
+PARAM_TYPE Haskell:Main.hs:function:main -> Haskell:Main.hs:type:Wrapper exact 0.85 file/symbol
+USES_TYPE Haskell:Main.hs:function:describe -> Haskell:Main.hs:type:Wrapper exact 0.85 file/symbol
+USES_TYPE Haskell:Main.hs:function:main -> Haskell:Main.hs:type:Wrapper exact 0.85 file/symbol
+records sha256 3e0d3ff115fc20b8ff7ee917a1090065541b8f8a41436133cb27b091e78350bc

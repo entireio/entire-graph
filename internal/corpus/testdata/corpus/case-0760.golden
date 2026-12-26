@@ -1,0 +1,21 @@
+stats files=4 parsed=4 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "a/a.go" Go
+file "b/b.go" Go
+file "b/c.go" Go
+file "go.mod" Go Module
+external external:import:fmt import "fmt"
+external external:symbol:fmt.Println symbol "fmt.Println"
+symbol Go:a/a.go:function:Run 8-8 "func Run()"
+symbol Go:b/b.go:function:F 3-3 "func F() int"
+symbol Go:b/c.go:function:G 3-3 "func G() int"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+CALLS Go:a/a.go:function:Run -> external:symbol:fmt.Println import_external 0.78 external/external
+CALLS Go:a/a.go:function:Run -> Go:b/b.go:function:F import_resolved 0.84 module/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:Run exact 1 file/symbol
+DEFINES file:b/b.go -> Go:b/b.go:function:F exact 1 file/symbol
+DEFINES file:b/c.go -> Go:b/c.go:function:G exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+IMPORTS file:a/a.go -> external:import:fmt name_only 0.8 external/external
+IMPORTS file:a/a.go -> file:b/b.go import_resolved 0.93 module/file
+records sha256 a17222a807b435ebf9adbba575bbb493d3e90c106d8e6b2b37fca7be8d3d0fef

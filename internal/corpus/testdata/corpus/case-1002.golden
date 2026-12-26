@@ -1,0 +1,37 @@
+stats files=2 parsed=2 symbols=8 relations=23 partial_failures=0 completeness=ok
+languages Python=semantic
+file "use.py" Python
+file "worker.py" Python
+external external:import:worker.Worker import "worker.Worker"
+symbol Python:use.py:function:a 3-4 "def a(w: Worker)"
+symbol Python:use.py:function:b 6-7 "def b()"
+symbol Python:use.py:function:c 9-11 "def c()"
+symbol Python:use.py:class:Sub 13-15 "class Sub(Worker)"
+symbol Python:use.py:method:Sub.go 14-15 "def go(self)" qualified "Sub.go" in Python:use.py:class:Sub
+symbol Python:worker.py:class:Worker 1-6 "class Worker"
+symbol Python:worker.py:method:Worker.run 2-3 "def run(self)" qualified "Worker.run" in Python:worker.py:class:Worker
+symbol Python:worker.py:method:Worker._run 5-6 "def _run(self)" qualified "Worker._run" in Python:worker.py:class:Worker
+CALLS Python:use.py:function:a -> Python:worker.py:method:Worker.run type_inferred 0.83 module/symbol
+CALLS Python:use.py:function:b -> Python:worker.py:method:Worker.run type_inferred 0.82 module/symbol
+CALLS Python:use.py:function:c -> Python:worker.py:method:Worker._run type_inferred 0.85 module/symbol
+CALLS Python:use.py:method:Sub.go -> Python:worker.py:method:Worker.run type_inferred 0.82 module/symbol
+CALLS Python:worker.py:method:Worker.run -> Python:worker.py:method:Worker._run type_inferred 0.9 file/symbol
+CONSTRUCTS Python:use.py:function:c -> Python:worker.py:class:Worker import_resolved 0.86 module/symbol
+CONTAINS Python:use.py:class:Sub -> Python:use.py:method:Sub.go exact 1 file/symbol
+CONTAINS Python:worker.py:class:Worker -> Python:worker.py:method:Worker._run exact 1 file/symbol
+CONTAINS Python:worker.py:class:Worker -> Python:worker.py:method:Worker.run exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:class:Sub exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:a exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:b exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:c exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:method:Sub.go exact 1 file/symbol
+DEFINES file:worker.py -> Python:worker.py:class:Worker exact 1 file/symbol
+DEFINES file:worker.py -> Python:worker.py:method:Worker._run exact 1 file/symbol
+DEFINES file:worker.py -> Python:worker.py:method:Worker.run exact 1 file/symbol
+EXTENDS Python:use.py:class:Sub -> Python:worker.py:class:Worker name_only 0.85 module/symbol
+IMPORTS file:use.py -> external:import:worker.Worker name_only 0.8 external/external
+IMPORTS file:use.py -> file:worker.py import_resolved 0.88 module/file
+INHERITS Python:use.py:class:Sub -> Python:worker.py:class:Worker name_only 0.85 module/symbol
+PARAM_TYPE Python:use.py:function:a -> Python:worker.py:class:Worker import_resolved 0.85 module/symbol
+USES_TYPE Python:use.py:function:a -> Python:worker.py:class:Worker import_resolved 0.85 module/symbol
+records sha256 ef7c6c956652dff7ae77558dd4d8061f1ed1d210073af758627f0185ef581ce4

@@ -1,0 +1,34 @@
+stats files=5 parsed=5 symbols=8 relations=17 partial_failures=0 completeness=ok
+languages Python=semantic
+file "consumer.py" Python
+file "consumer2.py" Python
+file "other/__init__.py" Python
+file "other/workspace2.py" Python
+file "workspace.py" Python
+external external:import:workspace.Workspace import "workspace.Workspace"
+symbol Python:consumer.py:function:run 4-5 "def run()"
+symbol Python:consumer2.py:function:run2 4-5 "def run2()"
+symbol Python:other/workspace2.py:class:Workspace 1-4 "class Workspace"
+symbol Python:other/workspace2.py:method:Workspace.open 2-4 "def open(cls)" qualified "Workspace.open" in Python:other/workspace2.py:class:Workspace
+symbol Python:other/workspace2.py:class:Door 6-8 "class Door"
+symbol Python:other/workspace2.py:method:Door.open 7-8 "def open(self)" qualified "Door.open" in Python:other/workspace2.py:class:Door
+symbol Python:workspace.py:class:Workspace 1-4 "class Workspace"
+symbol Python:workspace.py:method:Workspace.open 2-4 "def open(cls)" qualified "Workspace.open" in Python:workspace.py:class:Workspace
+CALLS Python:consumer.py:function:run -> Python:workspace.py:method:Workspace.open type_inferred 0.82 module/symbol
+CALLS Python:consumer2.py:function:run2 -> Python:other/workspace2.py:method:Door.open import_resolved 0.84 module/symbol
+CALLS Python:consumer2.py:function:run2 -> Python:other/workspace2.py:method:Workspace.open import_resolved 0.84 module/symbol
+CONTAINS Python:other/workspace2.py:class:Door -> Python:other/workspace2.py:method:Door.open exact 1 file/symbol
+CONTAINS Python:other/workspace2.py:class:Workspace -> Python:other/workspace2.py:method:Workspace.open exact 1 file/symbol
+CONTAINS Python:workspace.py:class:Workspace -> Python:workspace.py:method:Workspace.open exact 1 file/symbol
+DEFINES file:consumer.py -> Python:consumer.py:function:run exact 1 file/symbol
+DEFINES file:consumer2.py -> Python:consumer2.py:function:run2 exact 1 file/symbol
+DEFINES file:other/workspace2.py -> Python:other/workspace2.py:class:Door exact 1 file/symbol
+DEFINES file:other/workspace2.py -> Python:other/workspace2.py:class:Workspace exact 1 file/symbol
+DEFINES file:other/workspace2.py -> Python:other/workspace2.py:method:Door.open exact 1 file/symbol
+DEFINES file:other/workspace2.py -> Python:other/workspace2.py:method:Workspace.open exact 1 file/symbol
+DEFINES file:workspace.py -> Python:workspace.py:class:Workspace exact 1 file/symbol
+DEFINES file:workspace.py -> Python:workspace.py:method:Workspace.open exact 1 file/symbol
+IMPORTS file:consumer.py -> external:import:workspace.Workspace name_only 0.8 external/external
+IMPORTS file:consumer.py -> file:workspace.py import_resolved 0.88 module/file
+IMPORTS file:consumer2.py -> file:other/workspace2.py import_resolved 0.88 module/file
+records sha256 f170c0b2563404ad49311b6f83722d9284a9490193b16f149060788dfde445f2

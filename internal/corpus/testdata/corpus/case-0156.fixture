@@ -1,0 +1,9 @@
+fixture-archive v1
+file "proj /a.py" 27
+def spacey():
+    return 1
+
+file "proj/a.py" 28
+def nospace():
+    return 1
+

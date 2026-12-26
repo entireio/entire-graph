@@ -1,0 +1,41 @@
+fixture-archive v1
+file "common/money.proto" 156
+syntax = "proto3";
+package shop.common;
+
+message Money {
+  string currency = 1;
+  int64 units = 2;
+}
+enum Status {
+  STATUS_UNKNOWN = 0;
+  STATUS_OK = 1;
+}
+
+file "orders.proto" 549
+syntax = "proto3";
+package shop.orders;
+
+import "common/money.proto";
+
+message Order {
+  message Line {
+    string sku = 1;
+    shop.common.Money price = 2;
+  }
+  repeated Line lines = 1;
+  shop.common.Money total = 2;
+  map<string, shop.common.Money> extras = 3;
+  oneof payment {
+    Card card = 4;
+    shop.common.Status status = 5;
+  }
+}
+message Card { string number = 1; }
+message GetOrderRequest { string id = 1; }
+
+service OrderService {
+  rpc GetOrder(GetOrderRequest) returns (Order);
+  rpc Watch(GetOrderRequest) returns (stream Order);
+}
+

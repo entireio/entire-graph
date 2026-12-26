@@ -1,0 +1,37 @@
+stats files=3 parsed=3 symbols=10 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "app/a.go" Go
+file "go.mod" Go Module
+file "pkg/t.go" Go
+symbol Go:app/a.go:type:L 5-5 "L struct{}"
+symbol Go:app/a.go:method:L.M 7-7 "func (l L) M()" qualified "L.M" in Go:app/a.go:type:L
+symbol Go:app/a.go:function:Same 9-11 "func Same()"
+symbol Go:app/a.go:function:Cross 13-15 "func Cross()"
+symbol Go:app/a.go:function:Ptr 17-19 "func Ptr()"
+symbol Go:app/a.go:function:Control 21-24 "func Control()"
+symbol Go Module:go.mod:module:ex.com/c 1-1 "module ex.com/c"
+symbol Go:pkg/t.go:type:T 3-3 "T struct{}"
+symbol Go:pkg/t.go:method:T.M 5-5 "func (t T) M()" qualified "T.M" in Go:pkg/t.go:type:T
+symbol Go:pkg/t.go:method:T.P 6-6 "func (t *T) P()" qualified "T.P" in Go:pkg/t.go:type:T
+CALLS Go:app/a.go:function:Control -> Go:pkg/t.go:method:T.M type_inferred 0.85 module/symbol
+CALLS Go:app/a.go:function:Cross -> Go:pkg/t.go:method:T.M type_inferred 0.77 module/symbol
+CALLS Go:app/a.go:function:Ptr -> Go:pkg/t.go:method:T.P type_inferred 0.77 module/symbol
+CALLS Go:app/a.go:function:Same -> Go:app/a.go:method:L.M type_inferred 0.77 file/symbol
+CONTAINS Go:app/a.go:type:L -> Go:app/a.go:method:L.M exact 1 file/symbol
+CONTAINS Go:pkg/t.go:type:T -> Go:pkg/t.go:method:T.M exact 1 file/symbol
+CONTAINS Go:pkg/t.go:type:T -> Go:pkg/t.go:method:T.P exact 1 file/symbol
+DEFINES file:app/a.go -> Go:app/a.go:function:Control exact 1 file/symbol
+DEFINES file:app/a.go -> Go:app/a.go:function:Cross exact 1 file/symbol
+DEFINES file:app/a.go -> Go:app/a.go:function:Ptr exact 1 file/symbol
+DEFINES file:app/a.go -> Go:app/a.go:function:Same exact 1 file/symbol
+DEFINES file:app/a.go -> Go:app/a.go:method:L.M exact 1 file/symbol
+DEFINES file:app/a.go -> Go:app/a.go:type:L exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex.com/c exact 1 file/symbol
+DEFINES file:pkg/t.go -> Go:pkg/t.go:method:T.M exact 1 file/symbol
+DEFINES file:pkg/t.go -> Go:pkg/t.go:method:T.P exact 1 file/symbol
+DEFINES file:pkg/t.go -> Go:pkg/t.go:type:T exact 1 file/symbol
+IMPORTS file:app/a.go -> file:pkg/t.go import_resolved 0.93 module/file
+USES_TYPE Go:app/a.go:method:L.M -> Go:app/a.go:type:L exact 0.85 file/symbol
+USES_TYPE Go:pkg/t.go:method:T.M -> Go:pkg/t.go:type:T exact 0.85 file/symbol
+USES_TYPE Go:pkg/t.go:method:T.P -> Go:pkg/t.go:type:T exact 0.85 file/symbol
+records sha256 bf666d4ef6c6a55cfc179de22491a3b0a3951dab80c9c57a92eb58272f79f72f

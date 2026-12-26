@@ -26,7 +26,9 @@ func graphAgentCommand(ctx context.Context, opts Options, args []string, install
 	noClaudeHook := new(bool)
 	statusline := new(bool)
 	noStatusline := new(bool)
+	dryRun := new(bool)
 	if install {
+		fs.BoolVar(dryRun, "dry-run", false, "List every path setup would create or change, and write nothing")
 		fs.BoolVar(noClaudeHook, "no-claude-hook", false, "Do not register the Claude Code SubagentStart hook")
 		fs.BoolVar(statusline, "statusline", false, "Install the Claude Code status line even when another settings scope defines one")
 		fs.BoolVar(noStatusline, "no-statusline", false, "Do not install the Claude Code status line")
@@ -44,12 +46,15 @@ func graphAgentCommand(ctx context.Context, opts Options, args []string, install
 	if err != nil {
 		return err
 	}
-	root, err := agentsetup.Context(*repo, opts.Env.RepoRoot)
+	root, skippedHome, err := agentsetup.ResolveRoot(*repo, opts.Env.RepoRoot)
 	if err != nil {
 		return err
 	}
 	render := func() (string, error) { return agentsetup.Preview(root, "graph", agentsetup.Options{Mode: mode}) }
 	if install {
+		if root == "" && skippedHome != "" {
+			return fmt.Errorf("the nearest repository is your home folder (%s), which setup never takes as the repository unless --repo names it; run setup inside a project, or supply --repo", skippedHome)
+		}
 		if root == "" {
 			return fmt.Errorf("outside a repository; supply --repo")
 		}
@@ -75,54 +80,109 @@ func graphAgentCommand(ctx context.Context, opts Options, args []string, install
 		// Reject malformed or unsafe settings before writing the guides. This is
 		// input preflight, not a multi-file transaction: a later I/O failure or
 		// concurrent settings change can leave installed guides without the hook.
+		// In a linked worktree Claude Code reads settings.local.json from the main checkout, so
+		// the hook and the status line are looked for, and written, there, unless the main
+		// checkout is the home folder (ClaudeLocalSettingsRoot).
+		settingsRoot := agentsetup.ClaudeLocalSettingsRoot(root)
+		// --dry-run runs this same sequence, every check and decision included, and each step
+		// records what it would write in plan instead of writing. It never asks about the status
+		// line: an undecided status line is reported, not planned.
+		var plan *setupPlan
+		dryRunOpts := opts
+		if *dryRun {
+			plan = &setupPlan{}
+			dryRunOpts.interactive = func() bool { return false }
+			dryRunOpts.Stdout = io.Discard
+		}
 		if !*noClaudeHook {
-			if err := agentsetup.CheckClaudeSubagentHook(root); err != nil {
+			if err := agentsetup.CheckClaudeSubagentHook(settingsRoot); err != nil {
 				return err
 			}
 		}
 		// InstallChanged rather than Install: the installer's own line-per-write
 		// output is replaced by one settled row per phase, composed here the way
 		// brain's setup composes its rows.
-		ui := newSetupUI(opts.Stdout)
+		ui := newSetupUI(dryRunOpts.Stdout)
 		ui.Intro("Entire Graph creates a map of your code that your coding agents query instead of grepping.")
 		// The status line is decided, and asked about, before anything is written.
-		statusLine, err := planStatusLine(ctx, opts, root, *statusline, *noStatusline)
+		statusLine, err := planStatusLine(ctx, dryRunOpts, root, settingsRoot, *statusline, *noStatusline)
 		if err != nil {
 			return err
 		}
-		changed, err := agentsetup.InstallChanged(root, render)
-		if err != nil {
+		var report agentsetup.InstallReport
+		if plan != nil {
+			var install agentsetup.Plan
+			if err := agentsetup.PlanInstall(root, render, &install); err != nil {
+				return err
+			}
+			plan.addFrom(root, install)
+		} else if report, err = agentsetup.InstallReported(root, render); err != nil {
 			return err
 		}
-		if len(changed) == 0 {
+		switch changed := report.Changed; {
+		case len(changed) == 0:
 			targets := strings.Join([]string{agentsetup.Path, "AGENTS.md", "CLAUDE.md"}, ", ")
 			ui.Row(setupMarkDone, "agent instructions", "already current ("+targets+")")
-		} else {
+		case report.GuideEditsOverwritten:
+			ui.Row(setupMarkWarn, "agent instructions", "written ("+strings.Join(changed, ", ")+"); overwrote edits in "+agentsetup.Path+
+				" (text this version of setup does not write: hand edits, or another version's guide). setup regenerates that file in full; keep your own instructions in AGENTS.md or CLAUDE.md outside the managed block")
+		default:
 			ui.Row(setupMarkDone, "agent instructions", "written ("+strings.Join(changed, ", ")+")")
+		}
+		// The note a linked worktree's settings rows carry: the file is the main checkout's.
+		mainCheckoutNote := ""
+		if settingsRoot != root {
+			mainCheckoutNote = "; the main checkout's file, which Claude Code reads in this linked worktree"
 		}
 		if *noClaudeHook {
 			ui.Row(setupMarkSkipped, "Claude hook", "skipped (--no-claude-hook)")
+		} else if plan != nil {
+			var hook agentsetup.Plan
+			if err := agentsetup.PlanClaudeSubagentHook(settingsRoot, &hook); err != nil {
+				return err
+			}
+			plan.addFrom(settingsRoot, hook)
 		} else {
-			path, created, hookChanged, err := agentsetup.InstallClaudeSubagentHookChanged(root)
+			path, created, hookChanged, err := agentsetup.InstallClaudeSubagentHookChanged(settingsRoot)
 			if err != nil {
 				return err
 			}
 			switch {
 			case !hookChanged:
-				ui.Row(setupMarkDone, "Claude hook", "unchanged "+path+" (Claude Code SubagentStart hook already present)")
+				ui.Row(setupMarkDone, "Claude hook", "unchanged "+path+" (Claude Code SubagentStart hook already present"+mainCheckoutNote+")")
 			case created:
-				ui.Row(setupMarkDone, "Claude hook", "wrote "+path+" (Claude Code SubagentStart hook; per-user, keep it untracked)")
+				ui.Row(setupMarkDone, "Claude hook", "wrote "+path+" (Claude Code SubagentStart hook; per-user, keep it untracked"+mainCheckoutNote+")")
 			default:
-				ui.Row(setupMarkDone, "Claude hook", "updated "+path+" (Claude Code SubagentStart hook; per-user, keep it untracked)")
+				ui.Row(setupMarkDone, "Claude hook", "updated "+path+" (Claude Code SubagentStart hook; per-user, keep it untracked"+mainCheckoutNote+")")
+			}
+			if problem := opts.claudeHookProblem(ctx, root); problem != "" {
+				ui.Row(setupMarkWarn, "Claude hook", problem)
 			}
 		}
 		if !statusLine.install {
 			ui.Row(statusLine.mark, "status line", statusLine.row)
-		} else if err := installStatusLine(ui, root, statusLine.foreign, statusLine.scopeErr, statusLine.force); err != nil {
+		} else if err := installStatusLine(ui, settingsRoot, statusLine.foreign, statusLine.scopeErr, statusLine.force, plan); err != nil {
 			return err
 		}
+		// The hook step or the status line step wrote or confirmed settings.local.json; keep it
+		// out of git unless something already does. A run that opted out of both leaves git
+		// alone. Failing is reported, never fatal: the hook and the status line work.
+		if *noClaudeHook && !statusLine.install {
+			ui.End()
+			return plan.report(opts.Stdout, statusLine)
+		}
+		settings := filepath.Join(settingsRoot, filepath.FromSlash(agentsetup.ClaudeLocalSettings))
+		if exclude, added, err := ignoreClaudeLocalSettingsPlanned(ctx, settingsRoot, plan, plan.has(settings)); plan != nil {
+			if err != nil {
+				plan.notes = append(plan.notes, "git ignore: could not check whether "+agentsetup.ClaudeLocalSettings+" is ignored ("+err.Error()+"); a real run reports this and goes on")
+			}
+		} else if err != nil {
+			ui.Row(setupMarkWarn, "git ignore", "could not keep "+agentsetup.ClaudeLocalSettings+" out of git ("+err.Error()+"); keep it untracked")
+		} else if added {
+			ui.Row(setupMarkDone, "git ignore", "added /"+agentsetup.ClaudeLocalSettings+" to "+exclude+" (nothing ignored it)")
+		}
 		ui.End()
-		return nil
+		return plan.report(opts.Stdout, statusLine)
 	}
 	guide, err := render()
 	if err != nil {
@@ -141,6 +201,9 @@ type statusLinePlan struct {
 	foreign  string
 	scopeErr error
 	force    bool
+	// undecided says no flag and no settings scope decided the step, so an interactive setup
+	// would ask.
+	undecided bool
 }
 
 // statusLinePrompt is the question an interactive setup asks. Only y or yes installs.
@@ -162,20 +225,20 @@ const statusLinePrompt = "Install the Claude Code status line (estimated graph t
 //
 // So settings.local.json is refused only when the status line is chosen, and a skip never writes:
 // a line installed earlier stays.
-func planStatusLine(ctx context.Context, opts Options, root string, force, skip bool) (statusLinePlan, error) {
+func planStatusLine(ctx context.Context, opts Options, root, settingsRoot string, force, skip bool) (statusLinePlan, error) {
 	switch {
 	case skip:
 		return statusLinePlan{mark: setupMarkSkipped, row: "skipped (--no-statusline)"}, nil
 	case force:
 		// settings.local.json is rewritten, so a malformed one is refused here. The shared and user
 		// files are only inspected.
-		if err := agentsetup.CheckClaudeStatusLine(root); err != nil {
+		if err := agentsetup.CheckClaudeStatusLine(settingsRoot); err != nil {
 			return statusLinePlan{}, err
 		}
-		active, kind, scopeErr := agentsetup.ActiveStatusLine(root, opts.userSettingsDir())
+		active, kind, scopeErr := agentsetup.ActiveStatusLineIn(root, settingsRoot, opts.userSettingsDir())
 		return statusLinePlan{install: true, foreign: foreignStatusLine(active, kind), scopeErr: scopeErr, force: true}, nil
 	}
-	active, kind, scopeErr := agentsetup.ActiveStatusLine(root, opts.userSettingsDir())
+	active, kind, scopeErr := agentsetup.ActiveStatusLineIn(root, settingsRoot, opts.userSettingsDir())
 	switch {
 	case scopeErr == nil && kind == agentsetup.StatusLineOurs:
 		return statusLinePlan{mark: setupMarkDone, row: "unchanged " + active + " (Claude Code status line already present)"}, nil
@@ -183,7 +246,7 @@ func planStatusLine(ctx context.Context, opts Options, root string, force, skip 
 		return statusLinePlan{mark: setupMarkSkipped, row: "kept the legacy status line script (" + active +
 			") — change its command to `" + agentsetup.StatusLineCommand + "`, or rerun with --statusline"}, nil
 	case !opts.isInteractive():
-		return statusLinePlan{mark: setupMarkSkipped, row: "skipped (pass --statusline to install it)"}, nil
+		return statusLinePlan{mark: setupMarkSkipped, row: "skipped (pass --statusline to install it)", undecided: active == "" && scopeErr == nil}, nil
 	case active != "" || scopeErr != nil:
 		// One that cannot be read, or a foreign line in any scope, is settled by installStatusLine
 		// without force, which writes nothing.
@@ -199,7 +262,7 @@ func planStatusLine(ctx context.Context, opts Options, root string, force, skip 
 	if !yes {
 		return statusLinePlan{mark: setupMarkSkipped, row: "skipped (not chosen)"}, nil
 	}
-	if err := agentsetup.CheckClaudeStatusLine(root); err != nil {
+	if err := agentsetup.CheckClaudeStatusLine(settingsRoot); err != nil {
 		return statusLinePlan{}, err
 	}
 	return statusLinePlan{install: true}, nil
@@ -257,9 +320,9 @@ func readYes(ctx context.Context, in io.Reader) (bool, error) {
 // scopeErr is ActiveStatusLine's failure to inspect the scope foreign then names. Without force the
 // step is skipped, since that scope may hold a line ours would hide; with force ours is installed
 // and the row says the scope went unchecked.
-func installStatusLine(ui *setupUI, root, foreign string, scopeErr error, force bool) error {
+func installStatusLine(ui *setupUI, settingsRoot, foreign string, scopeErr error, force bool, plan *setupPlan) error {
 	const title = "status line"
-	local := filepath.Join(root, filepath.FromSlash(agentsetup.ClaudeLocalSettings))
+	local := filepath.Join(settingsRoot, filepath.FromSlash(agentsetup.ClaudeLocalSettings))
 	if scopeErr != nil && !force {
 		ui.Row(setupMarkSkipped, title, "skipped (could not read "+foreign+": "+scopeErr.Error()+") — fix it, or rerun with --statusline")
 		return nil
@@ -272,7 +335,15 @@ func installStatusLine(ui *setupUI, root, foreign string, scopeErr error, force 
 		}
 		return nil
 	}
-	path, _, changed, foreignLocal, err := agentsetup.InstallClaudeStatusLineChanged(root)
+	if plan != nil {
+		var line agentsetup.Plan
+		if _, err := agentsetup.PlanClaudeStatusLine(settingsRoot, &line); err != nil {
+			return err
+		}
+		plan.addFrom(settingsRoot, line)
+		return nil
+	}
+	path, _, changed, foreignLocal, err := agentsetup.InstallClaudeStatusLineChanged(settingsRoot)
 	if err != nil {
 		return err
 	}

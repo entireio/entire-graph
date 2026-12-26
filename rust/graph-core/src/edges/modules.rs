@@ -144,6 +144,51 @@ pub(super) fn go_package(roots: &HashMap<&str, &str>, dir: &str) -> Option<Strin
     }
 }
 
+// Include both the line-based IMPORTS spelling and the expanded CALLS
+// bindings. A crate item can bind to its enclosing module, including
+// through a re-export. Tracking only the last path component misses that.
+pub(crate) fn rust_import_names(content: &[u8]) -> std::collections::BTreeSet<String> {
+    let text = String::from_utf8_lossy(content);
+    let mut specs = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        if let Some(c) = imports::rust_use_pattern().captures(line) {
+            specs.insert(c[1].trim().to_owned());
+        }
+    }
+    rust_bindings(&text, &mut |_, spec| {
+        specs.insert(spec.to_owned());
+    });
+    specs
+}
+
+pub(crate) fn rust_targets<'a>(inv: &'a Inventory) -> impl Fn(&str, &str) -> Option<&'a str> {
+    let registry = rust_modules::Registry::new(inv);
+    move |path, spec| {
+        registry
+            .resolve(path, spec)
+            .map(|i| inv.files[i].path.as_str())
+    }
+}
+
+// File IMPORTS edges use the first package member in inventory order,
+// preferring a non-test file. Cache validation must use exactly that choice.
+pub(crate) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
+    let roots = go_roots(inv);
+    let mut go = HashMap::new();
+    for (i, f) in inv.files.iter().enumerate() {
+        if f.path.ends_with(".go") {
+            if let Some(key) = go_package(&roots, directory(&f.path)) {
+                let key = crate::unicode::nfc(&key).into_owned();
+                let old = go.entry(key).or_insert(i);
+                if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
+                    *old = i;
+                }
+            }
+        }
+    }
+    go
+}
+
 // A selective inventory may omit a manifest while retaining sources whose
 // imports depend on it. The host supplies these as validated side inputs.
 // Iterate them only for configuration lookups, never as graph endpoints.
@@ -202,7 +247,7 @@ impl<'a> Modules<'a> {
             declared: HashMap::new(),
             pubspecs: HashMap::new(),
             inv,
-            go: HashMap::new(),
+            go: go_targets(inv),
             packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
             python_exports: HashMap::new(),
@@ -218,7 +263,6 @@ impl<'a> Modules<'a> {
             named_exports: HashMap::new(),
             local_exports: HashMap::new(),
         };
-        let roots = go_roots(inv);
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
             if f.language == "Python" && stem(&f.path).ends_with("/__init__") {
@@ -252,20 +296,32 @@ impl<'a> Modules<'a> {
                     }
                 }
             }
-            let dir = directory(&f.path);
-            if f.path.ends_with(".go") {
-                if let Some(key) = go_package(&roots, dir) {
-                    let old = this.go.entry(key).or_insert(i);
-                    if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
-                        *old = i;
-                    }
-                }
-            }
             if js(&f.language) {
                 let key = if matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
                     f.path.as_str()
                 } else {
                     stem(&f.path)
+                };
+                this.javascript.entry(key).or_insert(i);
+                if let Some(root) = key.strip_suffix("/index") {
+                    this.javascript.entry(root).or_insert(i);
+                }
+            }
+        }
+        // A committed symlink to a listed file resolves to that file, so an
+        // import through the link names the target. Links to anything else
+        // were never sent.
+        for (alias, target) in &inv.aliases {
+            let Some(i) = this.local.file(target) else {
+                continue;
+            };
+            this.local.push_file(alias, i);
+            let f = &inv.files[i];
+            if js(&f.language) {
+                let key = if matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
+                    alias.as_str()
+                } else {
+                    stem(alias)
                 };
                 this.javascript.entry(key).or_insert(i);
                 if let Some(root) = key.strip_suffix("/index") {
@@ -440,6 +496,72 @@ impl<'a> Modules<'a> {
             .copied()
     }
 
+    // Whether a JVM file in this repository declares the package.
+    pub fn jvm_package(&self, name: &str) -> bool {
+        self.packages_by_name.jvm_package(name)
+    }
+
+    // PHP searches the include path, then the including file's directory.
+    // Without a configured include path, try that directory, then the root.
+    // A ./ or ../ path is relative to the including file only.
+    fn php_include(&self, path: &str, spec: &str) -> Option<usize> {
+        let spec = spec.trim();
+        let lower = spec.to_ascii_lowercase();
+        if !spec.contains('/')
+            && ![".php", ".inc", ".phtml"]
+                .iter()
+                .any(|e| lower.ends_with(e))
+        {
+            return None;
+        }
+        if spec.contains("://") || spec.starts_with('/') {
+            return None;
+        }
+        let near = self.local.file(&clean(directory(path), spec));
+        if spec.starts_with("./") || spec.starts_with("../") {
+            return near;
+        }
+        near.or_else(|| self.local.file(&clean("", spec)))
+    }
+
+    // The file declaring a C# type, else the namespace of that name.
+    pub(super) fn csharp_type(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
+        self.csharp
+            .resolve_type(spec)
+            .or_else(|| self.csharp.resolve(spec))
+    }
+
+    // The local file of the Rust module that a whole path names, if any.
+    pub(super) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.rust.module(path, spec)
+    }
+
+    // Files a PHP source includes. Their functions are global once loaded.
+    // Includes are followed transitively, with cycle detection and a bound,
+    // so a namespaced function loaded through another file is not missed.
+    pub(super) fn php_included(&self, f: &File) -> Vec<usize> {
+        let mut found = vec![];
+        let mut seen = HashSet::new();
+        let mut queue = vec![(f.path.as_str(), f.content.as_slice())];
+        while let Some((path, content)) = queue.pop() {
+            if found.len() >= 256 {
+                break;
+            }
+            for spec in imports::php_includes(&String::from_utf8_lossy(content)) {
+                let Some(i) = self.php_include(path, &spec) else {
+                    continue;
+                };
+                let file = &self.inv.files[i];
+                if file.path != f.path && seen.insert(i) {
+                    found.push(i);
+                    queue.push((file.path.as_str(), file.content.as_slice()));
+                }
+            }
+        }
+        found.sort_unstable();
+        found
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
         let ext = extension(path);
         if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
@@ -460,6 +582,11 @@ impl<'a> Modules<'a> {
             return Some((i, 0.95, "relative import resolved to local file"));
         }
         let different = |&i: &usize| self.inv.files[i].path != path;
+        if ext == "php" {
+            if let Some(i) = self.php_include(path, spec).filter(different) {
+                return Some((i, 0.9, "PHP include resolved to local file"));
+            }
+        }
         match ext {
             "java" | "kt" | "kts" | "scala" | "sc" | "php" => self
                 .packages_by_name
@@ -487,7 +614,7 @@ impl<'a> Modules<'a> {
             }),
             "go" => self
                 .go
-                .get(spec.trim())
+                .get(crate::unicode::nfc(spec.trim()).as_ref())
                 .copied()
                 .filter(different)
                 .map(|i| (i, 0.93, "Go module import resolved through go.mod")),
@@ -561,6 +688,7 @@ impl<'a> Modules<'a> {
     fn scan_python_initializer(
         &self,
         i: usize,
+        sites: bool,
     ) -> (PythonExports, crate::syntax::python_scopes::Scopes) {
         let file = &self.inv.files[i];
         let mut exports = HashMap::new();
@@ -568,6 +696,7 @@ impl<'a> Modules<'a> {
         let scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
             &content,
             &file.symbols,
+            sites,
             |public, binding| {
                 // "from . import util" exposes the submodule itself.
                 if binding.is_some_and(|(member, module)| module == "." && public == member) {
@@ -587,11 +716,12 @@ impl<'a> Modules<'a> {
     // indexes (notably signatures) only need exports for queried packages.
     pub(super) fn python_initializers(
         &self,
+        sites: bool,
     ) -> HashMap<usize, crate::syntax::python_scopes::Scopes> {
         let mut initializers = HashMap::new();
         for (&i, slot) in &self.python_exports {
             slot.get_or_init(|| {
-                let (exports, scopes) = self.scan_python_initializer(i);
+                let (exports, scopes) = self.scan_python_initializer(i, sites);
                 initializers.insert(i, scopes);
                 exports
             });
@@ -603,7 +733,7 @@ impl<'a> Modules<'a> {
         Some(
             self.python_exports
                 .get(&i)?
-                .get_or_init(|| self.scan_python_initializer(i).0),
+                .get_or_init(|| self.scan_python_initializer(i, false).0),
         )
     }
 
@@ -722,9 +852,91 @@ fn python_exports_only_scan_requested_packages_outside_call_resolution() {
     assert!(modules.python_exports[&1].get().is_none());
 
     let calls = Modules::new(&inv);
-    assert_eq!(calls.python_initializers().len(), 2);
+    assert_eq!(calls.python_initializers(false).len(), 2);
     assert!(calls
         .python_exports
         .values()
         .all(|slot| slot.get().is_some()));
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use crate::model::*;
+
+    fn imports(aliases: &[(&str, &str)]) -> Vec<String> {
+        let mut inv = Inventory::default();
+        for (path, src) in [
+            (
+                "app.ts",
+                "import { target } from \"./pkg/link\";\nexport function use() { return target() }\n",
+            ),
+            ("src/real.ts", "export function target() { return 1 }\n"),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "TypeScript".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.aliases = aliases
+            .iter()
+            .map(|(link, target)| (link.to_string(), target.to_string()))
+            .collect();
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut out = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" {
+                out.push(r.to_id)
+            }
+        });
+        out
+    }
+
+    #[test]
+    fn symlink_alias_keeps_c_include_suffix_unambiguous() {
+        let mut inv = Inventory::default();
+        for (path, language, src) in [
+            ("src/include/foo.h", "C", "int foo(void);\n"),
+            (
+                "main.c",
+                "C",
+                "#include <include/foo.h>\nint main(void) { return foo(); }\n",
+            ),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.aliases
+            .insert("mirror/include/foo.h".into(), "src/include/foo.h".into());
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut out = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" {
+                out.push(r.to_id)
+            }
+        });
+        assert_eq!(out, ["file:src/include/foo.h"]);
+    }
+
+    #[test]
+    fn symlink_alias_resolves_import_to_target() {
+        assert_eq!(
+            imports(&[("pkg/link.ts", "src/real.ts")]),
+            ["file:src/real.ts"]
+        );
+        // Control: without the alias the import names no file.
+        assert_eq!(imports(&[]), ["external:import:./pkg/link"]);
+        // An alias to a file that was not sent resolves nothing.
+        assert_eq!(
+            imports(&[("pkg/link.ts", "src/missing.ts")]),
+            ["external:import:./pkg/link"]
+        );
+    }
 }

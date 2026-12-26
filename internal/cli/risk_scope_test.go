@@ -3,11 +3,14 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/entireio/entire-graph/internal/sem"
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 // runCLIInRepo runs one command against repo with a private cache.
@@ -23,7 +26,7 @@ func runCLIInRepo(t *testing.T, repo string, args ...string) (string, error) {
 
 func newRiskScopeRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
-	repo := t.TempDir()
+	repo := testenv.FixtureDir(t)
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
 	git(t, repo, "config", "user.email", "graph@example.com")
@@ -137,7 +140,7 @@ func TestRiskUnsupportedOnlyChangeNamesSkippedFiles(t *testing.T) {
 	repo := newRiskScopeRepo(t, map[string]string{"main.go": riskScopeGo})
 	commitRiskScopeChange(t, repo, map[string]string{"notes.txt": "hello\n"})
 	report := riskJSON(t, repo)
-	if want := "1 changed file was skipped because Entire Graph does not analyze it (see warnings)"; report.OverallRisk != riskNotAssessed || report.NotAssessedReason != want {
+	if want := "1 changed file was skipped because Entire Graph does not analyze it (listed as changed, not analysed)"; report.OverallRisk != riskNotAssessed || report.NotAssessedReason != want {
 		t.Fatalf("overall = %q, reason = %q; want not_assessed, %q", report.OverallRisk, report.NotAssessedReason, want)
 	}
 }
@@ -185,7 +188,6 @@ func TestParseRiskFlagsRange(t *testing.T) {
 		t.Fatalf("flags = %#v, err = %v", flags, err)
 	}
 	for _, args := range [][]string{
-		{"main...topic"},
 		{"main..topic", "--base", "x"},
 		{"--head", "x", "main..topic"},
 		{"a..b", "c..d"},
@@ -314,11 +316,12 @@ func TestRustTestCallersAreTestsInNeighborsAndImpact(t *testing.T) {
 
 // Under a byte budget neighbors switches to its compact form, which has no
 // "Test callers:" header, so each test caller carries a [test] mark and comes
-// after the production callers.
+// after the production callers. The budget is below the full form of the two
+// production callers alone (about 470 bytes), so --exclude-tests is compact too.
 func TestRustTestCallersAreMarkedInCompactNeighbors(t *testing.T) {
 	repo := newRiskScopeRepo(t, rustTestScopeFiles)
 	for _, mode := range [][]string{{"--head"}, {}} {
-		args := append([]string{"neighbors", "--symbol", "target", "--direction", "in", "--format", "agent", "--max-context-bytes", "600"}, mode...)
+		args := append([]string{"neighbors", "--symbol", "target", "--direction", "in", "--format", "agent", "--max-context-bytes", "400"}, mode...)
 		text, err := runCLIInRepo(t, repo, args...)
 		if err != nil {
 			t.Fatal(err)
@@ -505,5 +508,138 @@ func TestTestScopedSymbolIDsSeparatesTestSupport(t *testing.T) {
 	}
 	if !sem.IsTestSupportRelation(relations[0]) || sem.IsTestSupportRelation(relations[1]) || sem.IsTestSupportRelation(relations[2]) {
 		t.Fatal("IsTestSupportRelation must match only the support marker")
+	}
+}
+
+// rustTestScopeProfileFiles is rustTestScopeFiles with a setup helper in the
+// inline #[cfg(test)] module and, as the control, a function in a plain module
+// without #[cfg(test)].
+var rustTestScopeProfileFiles = func() map[string]string {
+	files := maps.Clone(rustTestScopeFiles)
+	files["src/lib.rs"] = strings.Replace(strings.Replace(files["src/lib.rs"], `#[cfg(test)]
+mod tests {
+    use super::*;
+`, `mod plain {
+    pub fn plain_caller() -> i32 {
+        super::target(5)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_helper() -> i32 {
+        target(4)
+    }
+`, 1), "assert_eq!(target(1), 2);", "assert_eq!(target(1), 2);\n        assert_eq!(setup_helper(), 5);", 1)
+	return files
+}()
+
+// Under --profile fast, as under full, a function in an inline #[cfg(test)]
+// module is test code: neighbors, impact and risk list the test under tests
+// and its helper as test support, never as production callers, and
+// --exclude-tests drops both. A function in a plain module stays a caller.
+func TestRustInlineTestsAreTestsInEveryProfile(t *testing.T) {
+	if !strings.Contains(rustTestScopeProfileFiles["src/lib.rs"], "fn setup_helper") || !strings.Contains(rustTestScopeProfileFiles["src/lib.rs"], "mod plain") {
+		t.Fatal("fixture was not extended")
+	}
+	repo := newRiskScopeRepo(t, rustTestScopeProfileFiles)
+	commitRiskScopeChange(t, repo, map[string]string{"src/lib.rs": strings.Replace(rustTestScopeProfileFiles["src/lib.rs"], "x + 1", "x + 1 + 0", 1)})
+	testCode := []string{"inline_test", "setup_helper", "file_test"}
+	for _, profile := range []string{"fast", "full"} {
+		for _, mode := range [][]string{{"--head"}, {}} {
+			label := fmt.Sprintf("%s %v", profile, mode)
+			args := func(extra ...string) []string {
+				return append(append(extra, "--profile", profile), mode...)
+			}
+			text, err := runCLIInRepo(t, repo, args("neighbors", "--symbol", "target", "--direction", "in", "--format", "agent")...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			production, tests, found := strings.Cut(text, "Test callers:")
+			if !found || !strings.Contains(production, "prod_caller") || !strings.Contains(production, "plain_caller") {
+				t.Fatalf("%s neighbors lost a production caller:\n%s", label, text)
+			}
+			for _, name := range testCode {
+				if strings.Contains(production, name) || !strings.Contains(tests, name) {
+					t.Fatalf("%s neighbors did not list %s as test code:\n%s", label, name, text)
+				}
+			}
+			text, err = runCLIInRepo(t, repo, args("neighbors", "--symbol", "target", "--direction", "in", "--format", "agent", "--exclude-tests")...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range testCode {
+				if strings.Contains(text, name) {
+					t.Fatalf("%s neighbors --exclude-tests kept %s:\n%s", label, name, text)
+				}
+			}
+			if !strings.Contains(text, "prod_caller") || !strings.Contains(text, "plain_caller") {
+				t.Fatalf("%s neighbors --exclude-tests lost a caller:\n%s", label, text)
+			}
+
+			out, err := runCLIInRepo(t, repo, args("impact", "--symbol", "target", "--format", "json")...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var response impactResponse
+			if err := json.Unmarshal([]byte(out), &response); err != nil {
+				t.Fatal(err)
+			}
+			// Tests count test code, the helper included.
+			if response.Callers.Tests != 3 || response.Callers.TestsDirect != 3 {
+				t.Fatalf("%s impact tests=%d tests_direct=%d, want 3 and 3", label, response.Callers.Tests, response.Callers.TestsDirect)
+			}
+			seen := map[string]bool{}
+			for _, entry := range response.Callers.Entries {
+				name := entry.Endpoint.Name
+				seen[name] = true
+				if want := slices.Contains(testCode, name); entry.Endpoint.Test != want {
+					t.Errorf("%s impact %s test = %v", label, name, entry.Endpoint.Test)
+				}
+				if want := name == "setup_helper"; entry.Endpoint.TestSupport != want {
+					t.Errorf("%s impact %s test_support = %v", label, name, entry.Endpoint.TestSupport)
+				}
+			}
+			for _, name := range append([]string{"prod_caller", "plain_caller"}, testCode...) {
+				if !seen[name] {
+					t.Errorf("%s impact lost %s: %#v", label, name, response.Callers.Entries)
+				}
+			}
+			text, err = runCLIInRepo(t, repo, args("impact", "--symbol", "target", "--exclude-tests")...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range testCode {
+				if strings.Contains(text, name) {
+					t.Fatalf("%s impact --exclude-tests kept %s:\n%s", label, name, text)
+				}
+			}
+			if !strings.Contains(text, "prod_caller") || !strings.Contains(text, "plain_caller") {
+				t.Fatalf("%s impact --exclude-tests lost a caller:\n%s", label, text)
+			}
+		}
+
+		report := riskJSON(t, repo, "--profile", profile)
+		if len(report.Entries) != 1 || report.Entries[0].Name != "target" {
+			t.Fatalf("%s risk entries = %#v", profile, report.Entries)
+		}
+		evidence := report.Entries[0].Evidence
+		callers := endpointNames(evidence.TopCallers)
+		if !slices.Contains(callers, "prod_caller") || !slices.Contains(callers, "plain_caller") {
+			t.Errorf("%s risk production callers = %q", profile, callers)
+		}
+		for _, name := range testCode {
+			if slices.Contains(callers, name) {
+				t.Errorf("%s risk counts %s as a production caller: %q", profile, name, callers)
+			}
+		}
+		if got := endpointNames(evidence.TopTestCallers); !slices.Equal(got, []string{"file_test", "inline_test", "setup_helper"}) || evidence.TestCallers != 3 {
+			t.Errorf("%s risk test callers = %q (%d)", profile, got, evidence.TestCallers)
+		}
+		if !slices.Equal(report.RecommendedTests, []string{"src/helpers_tests.rs", "src/lib.rs"}) {
+			t.Errorf("%s risk recommended tests = %q", profile, report.RecommendedTests)
+		}
 	}
 }

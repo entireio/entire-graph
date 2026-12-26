@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.py" 155
+def render(x):
+    return str(x)
+
+def run(fmt):
+    a = 1
+    b = 2
+    out = render(a) if fmt else None
+    return out
+
+def outer():
+    return run(True)
+

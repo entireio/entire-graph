@@ -1,0 +1,52 @@
+fixture-archive v1
+file "Cargo.toml" 55
+[workspace]
+members = ["storage","cache","ctl","mono"]
+
+file "cache/Cargo.toml" 43
+[package]
+name = "cache"
+version = "0.1.0"
+
+file "cache/src/lib.rs" 30
+pub fn connect() -> u32 { 2 }
+
+file "ctl/Cargo.toml" 99
+[package]
+name = "ctl"
+version = "0.1.0"
+[dependencies]
+internal-storage = { path = "../storage" }
+
+file "ctl/src/lib.rs" 51
+fn only_storage() { internal_storage::connect(); }
+
+file "ctl/src/two.rs" 59
+use internal_storage::connect;
+fn via_use() { connect(); }
+
+file "mono/Cargo.toml" 42
+[package]
+name = "mono"
+version = "0.1.0"
+
+file "mono/src/lib.rs" 58
+mod x;
+mod y;
+fn m() { x::open(); }
+fn n() { y::open(); }
+
+file "mono/src/x.rs" 17
+pub fn open() {}
+
+file "mono/src/y.rs" 17
+pub fn open() {}
+
+file "storage/Cargo.toml" 54
+[package]
+name = "internal-storage"
+version = "0.1.0"
+
+file "storage/src/lib.rs" 30
+pub fn connect() -> u32 { 1 }
+

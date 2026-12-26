@@ -1,0 +1,19 @@
+fixture-archive v1
+file "lib/core/settlement/derive.dart" 170
+part of 'settlement.dart';
+
+int deriveSettlements(List<int> xs) => _seed(xs.length);
+
+int _seed(int n) => n;
+
+class DeriveHelper {
+  Settlement make() => Settlement();
+}
+
+file "lib/core/settlement/settlement.dart" 86
+part 'derive.dart';
+
+class Settlement {
+  int total() => deriveSettlements([1, 2]);
+}
+

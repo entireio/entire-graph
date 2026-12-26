@@ -1,0 +1,25 @@
+fixture-archive v1
+file "src/App.tsx" 426
+import { Widget, Panel, Écran, _Under, $Dollar, Wrap } from "./Widget";
+import * as UI from "./Widget";
+export function A1() { return <Widget/>; }
+export function A2() { return <Panel></Panel>; }
+export function A3() { return <Écran/>; }
+export function A4() { return <_Under/>; }
+export function A5() { return <$Dollar/>; }
+export function A6() { return <Wrap><div/></Wrap>; }
+export function A7() { return <UI.Widget/>; }
+
+file "src/Widget.tsx" 355
+import React from "react";
+export function Widget() { return <div/>; }
+export class Panel extends React.Component { render() { return <span/>; } }
+export function Écran() { return null; }
+export function _Under() { return null; }
+export function $Dollar() { return null; }
+export function Wrap(props: any) { return <section>{props.children}</section>; }
+
+file "src/div.tsx" 81
+export function div() { return null; }
+export function Host() { return <div/>; }
+

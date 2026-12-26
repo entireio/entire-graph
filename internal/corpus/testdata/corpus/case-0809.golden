@@ -1,0 +1,25 @@
+stats files=2 parsed=2 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "k.lua" Lua
+file "m.lua" Lua
+symbol Lua:k.lua:function:alpha 1-1 "local function alpha()"
+symbol Lua:k.lua:function:beta 1-2 "local function beta()"
+symbol Lua:k.lua:function:gamma 2-3 "local function gamma()"
+symbol Lua:m.lua:function:xdump 1-1 "local function xdump()"
+symbol Lua:m.lua:function:dumpx 1-2 "local function dumpx()"
+symbol Lua:m.lua:function:calldumpx 2-3 "local function calldumpx()"
+CALLS Lua:k.lua:function:beta -> Lua:k.lua:function:alpha exact 0.92 file/symbol
+CALLS Lua:k.lua:function:gamma -> Lua:k.lua:function:beta exact 0.92 file/symbol
+CALLS Lua:m.lua:function:calldumpx -> Lua:m.lua:function:dumpx exact 0.92 file/symbol
+CALLS Lua:m.lua:function:dumpx -> Lua:m.lua:function:xdump exact 0.92 file/symbol
+DATA_FLOWS Lua:k.lua:function:alpha -> Lua:k.lua:function:beta exact 0.75 file/symbol
+DATA_FLOWS Lua:k.lua:function:beta -> Lua:k.lua:function:gamma exact 0.75 file/symbol
+DATA_FLOWS Lua:m.lua:function:dumpx -> Lua:m.lua:function:calldumpx exact 0.75 file/symbol
+DATA_FLOWS Lua:m.lua:function:xdump -> Lua:m.lua:function:dumpx exact 0.75 file/symbol
+DEFINES file:k.lua -> Lua:k.lua:function:alpha exact 1 file/symbol
+DEFINES file:k.lua -> Lua:k.lua:function:beta exact 1 file/symbol
+DEFINES file:k.lua -> Lua:k.lua:function:gamma exact 1 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:calldumpx exact 1 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:dumpx exact 1 file/symbol
+DEFINES file:m.lua -> Lua:m.lua:function:xdump exact 1 file/symbol
+records sha256 7dbd8ac558449923f5fd97d581542153ba6d565c21ac9f40dcba8bd16a9d75e1

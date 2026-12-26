@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "bidi.py" Python
+file "ev\x1b[31mil.py" Python
+symbol Python:bidi.py:function:access_level 1-2 "def access_level(user=\"admin� �# check� �\", esc=\"\x1b[31mRED\x1b[0m\x1b]0;title\a\")"
+symbol Python:bidi.py:function:use 4-5 "def use()"
+symbol Python:ev[31mil.py:function:in_evil 1-2 "def in_evil()"
+CALLS Python:bidi.py:function:use -> Python:bidi.py:function:access_level exact 0.92 file/symbol
+DATA_FLOWS Python:bidi.py:function:access_level -> Python:bidi.py:function:use exact 0.75 file/symbol
+DEFINES file:bidi.py -> Python:bidi.py:function:access_level exact 1 file/symbol
+DEFINES file:bidi.py -> Python:bidi.py:function:use exact 1 file/symbol
+DEFINES file:ev[31mil.py -> Python:ev[31mil.py:function:in_evil exact 1 file/symbol
+records sha256 268b7694db64fe618f4b9d095a66eb7637c90bd536367409f155843241af554b

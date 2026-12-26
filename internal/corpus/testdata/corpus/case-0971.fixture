@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.php" 270
+<?php
+class Cache { public static function warm() {} }
+class U {
+    public function a() { (void) Cache::warm(); }
+    public function b($x) { return (string) match ($x) { 1 => 'a', default => 'b' }; }
+    public function after() { Cache::warm(); }
+}
+function tail() {}
+
+file "ctl.php" 191
+<?php
+class Cache2 { public static function warm() {} }
+class U2 {
+    public function a() { Cache2::warm(); }
+    public function b($x) { return match ($x) { 1 => 'a', default => 'b' }; }
+}
+

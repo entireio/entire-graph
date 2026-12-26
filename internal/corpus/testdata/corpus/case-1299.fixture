@@ -1,0 +1,21 @@
+fixture-archive v1
+file "app/local.c" 52
+#include "local.h"
+int local_fn(void) { return 1; }
+
+file "app/local.h" 20
+int local_fn(void);
+
+file "app/main.c" 98
+#include "util/strutil.h"
+#include "local.h"
+int main(void) { return str_len("x") + local_fn(); }
+
+file "include/util/strutil.h" 41
+#pragma once
+int str_len(const char* s);
+
+file "src/util/strutil.c" 67
+#include "util/strutil.h"
+int str_len(const char* s) { return 0; }
+

@@ -1,0 +1,52 @@
+stats files=3 parsed=3 symbols=15 relations=29 partial_failures=2 completeness=unsafe
+languages C#=semantic
+failure E_PARSE_ERROR "A.cs"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 1 near \"public class A : B {\\n#else\\npublic class A {\\n#endif\\n    public void One() {}\\n    ...\""
+failure E_PARSE_ERROR "W.cs"  "tree-sitter syntax error nodes present: missing ; at line 3 column 43 near \"public void Write(System.Span<char> s)\""
+file "A.cs" C#
+file "R.cs" C#
+file "W.cs" C#
+symbol C#:A.cs:class:B 1-1 "public class B"
+symbol C#:A.cs:class:A 5-9 "public class A"
+symbol C#:A.cs:method:A.One 7-7 "public void One()" qualified "A.One" in C#:A.cs:class:A
+symbol C#:A.cs:method:A.Two 8-8 "public void Two()" qualified "A.Two" in C#:A.cs:class:A
+symbol C#:A.cs:class:After 10-10 "public class After"
+symbol C#:A.cs:method:After.Z 10-10 "public void Z()" qualified "After.Z" in C#:A.cs:class:After
+symbol C#:R.cs:class:R 1-9 "public class R"
+symbol C#:R.cs:method:R.InRegion 3-3 "public void InRegion()" qualified "R.InRegion" in C#:R.cs:class:R
+symbol C#:R.cs:method:R.AfterPragma 6-6 "public void AfterPragma()" qualified "R.AfterPragma" in C#:R.cs:class:R
+symbol C#:R.cs:method:R.N 8-8 "public void N()" qualified "R.N" in C#:R.cs:class:R
+symbol C#:W.cs:class:W 1-12 "public class W"
+symbol C#:W.cs:method:W.Write#sig:498432756408fe3a 3-3 "public void Write(System.Span<char> s)" qualified "W.Write" in C#:W.cs:class:W
+symbol C#:W.cs:method:W.Write#sig:f89a3bbd437c010d 5-9 "public void Write(string s) #endif" qualified "W.Write" in C#:W.cs:class:W
+symbol C#:W.cs:method:W.Helper 10-10 "public void Helper()" qualified "W.Helper" in C#:W.cs:class:W
+symbol C#:W.cs:method:W.Later 11-11 "public void Later()" qualified "W.Later" in C#:W.cs:class:W
+CALLS C#:A.cs:method:A.Two -> C#:A.cs:method:A.One exact 0.92 file/symbol
+CALLS C#:R.cs:method:R.AfterPragma -> C#:R.cs:method:R.InRegion exact 0.92 file/symbol
+CALLS C#:W.cs:method:W.Later -> C#:W.cs:method:W.Helper exact 0.92 file/symbol
+CALLS C#:W.cs:method:W.Write#sig:f89a3bbd437c010d -> C#:W.cs:method:W.Helper exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:After -> C#:A.cs:method:After.Z exact 1 file/symbol
+CONTAINS C#:A.cs:class:A -> C#:A.cs:method:A.One exact 1 file/symbol
+CONTAINS C#:A.cs:class:A -> C#:A.cs:method:A.Two exact 1 file/symbol
+CONTAINS C#:R.cs:class:R -> C#:R.cs:method:R.AfterPragma exact 1 file/symbol
+CONTAINS C#:R.cs:class:R -> C#:R.cs:method:R.InRegion exact 1 file/symbol
+CONTAINS C#:R.cs:class:R -> C#:R.cs:method:R.N exact 1 file/symbol
+CONTAINS C#:W.cs:class:W -> C#:W.cs:method:W.Helper exact 1 file/symbol
+CONTAINS C#:W.cs:class:W -> C#:W.cs:method:W.Later exact 1 file/symbol
+CONTAINS C#:W.cs:class:W -> C#:W.cs:method:W.Write#sig:498432756408fe3a exact 1 file/symbol
+CONTAINS C#:W.cs:class:W -> C#:W.cs:method:W.Write#sig:f89a3bbd437c010d exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:A exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:After exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:B exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:A.One exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:A.Two exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:After.Z exact 1 file/symbol
+DEFINES file:R.cs -> C#:R.cs:class:R exact 1 file/symbol
+DEFINES file:R.cs -> C#:R.cs:method:R.AfterPragma exact 1 file/symbol
+DEFINES file:R.cs -> C#:R.cs:method:R.InRegion exact 1 file/symbol
+DEFINES file:R.cs -> C#:R.cs:method:R.N exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:class:W exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:W.Helper exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:W.Later exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:W.Write#sig:498432756408fe3a exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:W.Write#sig:f89a3bbd437c010d exact 1 file/symbol
+records sha256 c1287ee4ce9c55c03da3c1b1a895af2ec566aa9eade17b364cb8accbd4e95852

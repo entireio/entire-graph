@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Markdown=semantic
+file "c.md" Markdown
+symbol Markdown:c.md:section:Real 1-9 "markdown heading Real"
+symbol Markdown:c.md:section:Next 6-8 "markdown heading Next" in Markdown:c.md:section:Real
+symbol Markdown:c.md:section:Last 9-9 "markdown heading Last" in Markdown:c.md:section:Real
+CONTAINS Markdown:c.md:section:Real -> Markdown:c.md:section:Last exact 1 file/symbol
+CONTAINS Markdown:c.md:section:Real -> Markdown:c.md:section:Next exact 1 file/symbol
+DEFINES file:c.md -> Markdown:c.md:section:Last exact 1 file/symbol
+DEFINES file:c.md -> Markdown:c.md:section:Next exact 1 file/symbol
+DEFINES file:c.md -> Markdown:c.md:section:Real exact 1 file/symbol
+records sha256 ff27c9fd102c646118cb86ff4b8d2a2b25f351437c869f1ee200d5e808d2be95

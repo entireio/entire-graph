@@ -1,0 +1,32 @@
+stats files=5 parsed=5 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic
+file "main.c" C
+file "util.c" C
+file "util.h" C
+file "w.cpp" C++
+file "w.hpp" C++
+symbol C:main.c:function:main 2-5 "int main(void)"
+symbol C:util.c:function:util_add 2-5 "int util_add(int a, int b)"
+symbol C:util.c:function:util_sub 6-9 "int util_sub(int a, int b)"
+symbol C:util.h:macro:UTIL_H 2-2 "#define UTIL_H"
+symbol C++:w.cpp:function:size 2-5 "int W::size() const"
+symbol C++:w.cpp:function:free_fn 6-9 "int free_fn(int x)"
+symbol C++:w.hpp:class:W 1-4 "class W"
+symbol C++:w.hpp:method:W.size#sig:090d1597095995f3 3-3 "int size() const" qualified "W.size" in C++:w.hpp:class:W
+CALLS C:main.c:function:main -> C:util.c:function:util_add name_only 0.68 workspace/symbol
+CALLS file:w.hpp -> C++:w.cpp:function:free_fn name_only 0.68 workspace/symbol
+CONTAINS C++:w.hpp:class:W -> C++:w.hpp:method:W.size#sig:090d1597095995f3 exact 1 file/symbol
+DATA_FLOWS C:util.c:function:util_add -> C:main.c:function:main name_only 0.68 workspace/symbol
+DEFINES file:main.c -> C:main.c:function:main exact 1 file/symbol
+DEFINES file:util.c -> C:util.c:function:util_add exact 1 file/symbol
+DEFINES file:util.c -> C:util.c:function:util_sub exact 1 file/symbol
+DEFINES file:util.h -> C:util.h:macro:UTIL_H exact 1 file/symbol
+DEFINES file:w.cpp -> C++:w.cpp:function:free_fn exact 1 file/symbol
+DEFINES file:w.cpp -> C++:w.cpp:function:size exact 1 file/symbol
+DEFINES file:w.hpp -> C++:w.hpp:class:W exact 1 file/symbol
+DEFINES file:w.hpp -> C++:w.hpp:method:W.size#sig:090d1597095995f3 exact 1 file/symbol
+IMPORTS file:main.c -> file:util.h import_resolved 0.95 module/file
+IMPORTS file:util.c -> file:util.h import_resolved 0.95 module/file
+IMPORTS file:w.cpp -> file:w.hpp import_resolved 0.95 module/file
+USES_TYPE C++:w.cpp:function:size -> C++:w.hpp:class:W name_only 0.75 module/symbol
+records sha256 396d2e10a01fcbd77451b016d9fa1fd92e29695262b62ab8862d2205e84be09d

@@ -1,0 +1,35 @@
+fixture-archive v1
+file "A.kt" 450
+package p
+
+annotation class Tag(val v: String)
+annotation class Other
+
+@Tag("x") @Other class Both {
+    fun go(): Int = helper()
+}
+
+@Tag("x") class OneArg {
+    fun go1(): Int = helper()
+}
+
+@Other class OneBare {
+    fun go2(): Int = helper()
+}
+
+@Other @Tag("x") class Swapped {
+    fun go3(): Int = helper()
+}
+
+@Tag("x")
+@Other
+class Multiline {
+    fun go4(): Int = helper()
+}
+
+class Plain {
+    fun go5(): Int = helper()
+}
+
+fun helper(): Int = 1
+

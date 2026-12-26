@@ -1,0 +1,28 @@
+fixture-archive v1
+file "a/bin/lib.py" 22
+def f():
+    return 1
+
+file "a/skills/x/run.py" 130
+import sys, os
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "../../bin"))
+import lib
+
+
+def go():
+    return lib.f()
+
+file "b/bin/lib.py" 22
+def f():
+    return 1
+
+file "b/skills/y/run.py" 147
+import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent.parent.parent / "bin"))
+import lib
+
+
+def go():
+    return lib.f()
+

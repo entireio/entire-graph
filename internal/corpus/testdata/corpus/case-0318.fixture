@@ -1,0 +1,7 @@
+fixture-archive v1
+file "t.ts" 200
+export interface User { id: string }
+export interface Result { ok: boolean }
+export class Svc { m(u: User): Result { return { ok: !!u }; } }
+export function f(u: User): Result { return { ok: !!u }; }
+

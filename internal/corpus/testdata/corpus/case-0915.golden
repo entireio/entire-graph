@@ -1,0 +1,19 @@
+stats files=3 parsed=3 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "foo.py" Python
+file "note.md" Markdown
+file "other.md" Markdown
+symbol Python:foo.py:class:Foo 1-3 "class Foo"
+symbol Python:foo.py:method:Foo.bar 2-3 "def bar(self)" qualified "Foo.bar" in Python:foo.py:class:Foo
+symbol Markdown:note.md:section:Title 5-9 "markdown heading Title"
+symbol Markdown:note.md:code_fence:code_fence_1_text 7-7 "markdown code fence text" in Markdown:note.md:section:Title
+symbol Markdown:other.md:section:Other 1-1 "markdown heading Other"
+CONTAINS Markdown:note.md:section:Title -> Markdown:note.md:code_fence:code_fence_1_text exact 1 file/symbol
+CONTAINS Python:foo.py:class:Foo -> Python:foo.py:method:Foo.bar exact 1 file/symbol
+DEFINES file:foo.py -> Python:foo.py:class:Foo exact 1 file/symbol
+DEFINES file:foo.py -> Python:foo.py:method:Foo.bar exact 1 file/symbol
+DEFINES file:note.md -> Markdown:note.md:code_fence:code_fence_1_text exact 1 file/symbol
+DEFINES file:note.md -> Markdown:note.md:section:Title exact 1 file/symbol
+DEFINES file:other.md -> Markdown:other.md:section:Other exact 1 file/symbol
+X-ENTIRE:REFERENCES Markdown:note.md:section:Title -> Markdown:other.md:section:Other exact 1 workspace/symbol
+records sha256 c26786c7c76494b1d6e12c9b7017538766b32f989be54535bdcc3bde3ec38ccd

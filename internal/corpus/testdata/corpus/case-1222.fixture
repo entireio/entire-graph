@@ -1,0 +1,8 @@
+fixture-archive v1
+file "api.d.ts" 43
+export declare function fetchIt(): number;
+
+file "main.ts" 77
+import { fetchIt } from './api';
+export function run() { return fetchIt(); }
+

@@ -1,0 +1,8 @@
+fixture-archive v1
+file "t.dart" 114
+class A {}
+typedef IntList = List<int>;
+typedef Cb = void Function(int);
+typedef Pair<T> = Map<T, T>;
+void f() {}
+

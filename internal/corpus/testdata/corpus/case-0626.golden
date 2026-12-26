@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages Erlang=semantic
+file "src/m.erl" Erlang
+symbol Erlang:src/m.erl:module:m 1-1 "-module(m)."
+symbol Erlang:src/m.erl:function:helper 4-4 "helper(X)"
+symbol Erlang:src/m.erl:function:loop 6-6 "loop()"
+symbol Erlang:src/m.erl:function:direct 8-8 "direct(L)"
+symbol Erlang:src/m.erl:function:run 10-12 "run(L)"
+CALLS Erlang:src/m.erl:function:direct -> Erlang:src/m.erl:function:helper exact 0.92 file/symbol
+DATA_FLOWS Erlang:src/m.erl:function:direct -> Erlang:src/m.erl:function:helper exact 0.7 file/symbol
+DEFINES file:src/m.erl -> Erlang:src/m.erl:function:direct exact 1 file/symbol
+DEFINES file:src/m.erl -> Erlang:src/m.erl:function:helper exact 1 file/symbol
+DEFINES file:src/m.erl -> Erlang:src/m.erl:function:loop exact 1 file/symbol
+DEFINES file:src/m.erl -> Erlang:src/m.erl:function:run exact 1 file/symbol
+DEFINES file:src/m.erl -> Erlang:src/m.erl:module:m exact 1 file/symbol
+records sha256 db53e71cbbc6a7de9f582ee9b0130b66ab180957ad21e8408952467b4ec7d689

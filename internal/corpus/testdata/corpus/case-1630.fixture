@@ -1,0 +1,33 @@
+fixture-archive v1
+file "consumer.py" 66
+from workspace import Workspace
+
+
+def run():
+    Workspace.open()
+
+file "consumer2.py" 73
+from other.workspace2 import Workspace as WS
+
+
+def run2():
+    WS.open()
+
+file "other/__init__.py" 0
+
+file "other/workspace2.py" 119
+class Workspace:
+    @classmethod
+    def open(cls):
+        return None
+
+class Door:
+    def open(self):
+        pass
+
+file "workspace.py" 74
+class Workspace:
+    @classmethod
+    def open(cls):
+        return cls()
+

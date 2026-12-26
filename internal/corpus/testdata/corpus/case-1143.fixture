@@ -1,0 +1,7 @@
+fixture-archive v1
+file "projA/a_file.py" 14
+def a(): pass
+
+file "projB/b_file.py" 14
+def b(): pass
+

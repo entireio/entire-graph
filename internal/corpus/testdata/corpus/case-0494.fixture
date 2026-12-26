@@ -1,0 +1,17 @@
+fixture-archive v1
+file "types.hpp" 194
+#ifndef TYPES_HPP
+#define TYPES_HPP
+namespace app {
+using Handle = int;
+typedef int Ticks, *TicksPtr;
+typedef int (*Fn)(int);
+template <class T> using Ptr = T*;
+struct Real { int v; };
+}
+#endif
+
+file "use.cpp" 82
+#include "types.hpp"
+struct Holder { app::Handle h; app::Ticks t; app::Real r; };
+

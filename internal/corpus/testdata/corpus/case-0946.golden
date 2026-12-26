@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+file "config/throttle.php" PHP
+symbol PHP:a.php:class:Throttle 2-2 "class Throttle"
+symbol PHP:a.php:class:RateLimiter 3-3 "class RateLimiter"
+symbol PHP:a.php:method:RateLimiter.limit 3-3 "public function limit()" qualified "RateLimiter.limit" in PHP:a.php:class:RateLimiter
+CONTAINS PHP:a.php:class:RateLimiter -> PHP:a.php:method:RateLimiter.limit exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:RateLimiter exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Throttle exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:RateLimiter.limit exact 1 file/symbol
+records sha256 6122491296c34c8a4dd0469c01b6d7983763a5332bb1576f44ccf1ec85cc250f

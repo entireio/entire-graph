@@ -1,0 +1,39 @@
+fixture-archive v1
+file "A.kt" 588
+package p
+
+annotation class Tag(val v: String)
+annotation class Other
+annotation class Third
+
+@Other @Third class TwoBare {
+    fun g1(): Int = helper()
+}
+
+@Tag("x") @Tag("y") data class TwoArgs(val a: Int) {
+    fun g2(): Int = helper()
+}
+
+@Other
+@Third
+class TwoBareLines {
+    fun g3(): Int = helper()
+}
+
+class Host {
+    @Other @Third fun g4(): Int = helper()
+    @Tag("x") @Other fun g5(): Int = helper()
+}
+
+@Other @Third fun top(): Int = helper()
+
+@Other @Third object Obj {
+    fun g6(): Int = helper()
+}
+
+@Other @Third interface Iface {
+    fun g7(): Int
+}
+
+fun helper(): Int = 1
+

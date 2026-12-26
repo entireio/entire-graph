@@ -1,0 +1,41 @@
+fixture-archive v1
+file "lib/demo.ex" 538
+defmodule Demo do
+  def plain(x) do
+    helper(x)
+  end
+
+  def guarded(x) when is_integer(x) do
+    helper(x)
+  end
+
+  defp gp(x) when is_binary(x) do
+    x
+  end
+
+  def helper(x) do
+    x
+  end
+
+  def kw(x), do: helper(x)
+  def kwg(x) when is_integer(x), do: helper(x)
+
+  defmacro trace(x) do
+    quote do: unquote(x)
+  end
+
+  defmacrop priv_macro(x) do
+    x
+  end
+
+  defguard is_even(v) when rem(v, 2) == 0
+  defguardp is_small(v) when v < 10
+
+  defdelegate start(x), to: Worker
+
+  def usemac(x) do
+    trace(x)
+    start(x)
+  end
+end
+

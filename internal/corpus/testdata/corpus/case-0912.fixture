@@ -1,0 +1,23 @@
+fixture-archive v1
+file "Locking.h" 48
+@protocol Locking <NSObject>
+- (void)lock;
+@end
+
+file "LockingImpl.h" 49
+@interface Locking : NSObject
++ (void)lock;
+@end
+
+file "LockingImpl.m" 69
+#import "LockingImpl.h"
+@implementation Locking
++ (void)lock {}
+@end
+
+file "Worker.m" 84
+#import "LockingImpl.h"
+@implementation Worker
+- (void)run { [Locking lock]; }
+@end
+

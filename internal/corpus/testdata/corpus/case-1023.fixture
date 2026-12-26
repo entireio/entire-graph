@@ -1,0 +1,21 @@
+fixture-archive v1
+file "pkg/__init__.py" 0
+
+file "pkg/mod.py" 41
+def f():
+    return 1
+
+class C:
+    pass
+
+file "use.py" 98
+import pkg.mod
+
+def a():
+    return pkg.mod.f()
+
+def e():
+    return pkg.mod.C()
+
+x = pkg.mod.f()
+

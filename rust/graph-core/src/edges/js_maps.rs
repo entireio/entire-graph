@@ -21,6 +21,9 @@ struct Config {
     exclude: Option<Globs>,
     // Configs in the extends chain whose content is not valid JSONC.
     unreadable: Vec<String>,
+    // Include and exclude patterns this config applies that were skipped
+    // over the limits, by the config that sets them and key.
+    skipped: Vec<(String, &'static str, usize)>,
 }
 
 #[derive(Default)]
@@ -353,8 +356,6 @@ fn targets<'c, 'a>(config: &'c Config, spec: &'a str) -> Option<(&'c str, &'c [S
 struct Loader<'a> {
     sources: HashMap<&'a str, &'a [u8]>,
     parsed: HashMap<String, Option<Result<Value, String>>>,
-    // Include and exclude patterns skipped over the limits, by config and key.
-    skipped: BTreeMap<(String, &'static str), usize>,
 }
 
 impl Loader<'_> {
@@ -391,6 +392,9 @@ impl Loader<'_> {
         // files, include and exclude are each inherited whole, relative to
         // the config that sets them.
         let (mut files, mut include, mut exclude) = (None, None, None);
+        // The effective outDir and declarationDir, as exclude patterns.
+        let (mut out_dir, mut declaration_dir) = (None, None);
+        let mut long_dirs = Vec::new();
         let mut no_files = false;
         while let Some(path) = stack.pop() {
             if !seen.insert(path.clone()) {
@@ -427,13 +431,31 @@ impl Loader<'_> {
                             kept.extend(pattern(dir, leaf_dir, s));
                         }
                         if skipped > 0 {
-                            self.skipped.insert((path.clone(), key), skipped);
+                            config.skipped.push((path.clone(), key, skipped));
                         }
                         kept
                     });
                 }
             }
             let opts = &cfg["compilerOptions"];
+            for (key, dir_option) in [
+                ("outDir", &mut out_dir),
+                ("declarationDir", &mut declaration_dir),
+            ] {
+                if dir_option.is_none() {
+                    // Over the length limit, it is set but never excluded.
+                    *dir_option = opts[key]
+                        .as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .map(|s| {
+                            if s.len() > MAX_PATTERN_BYTES {
+                                long_dirs.push((path.clone(), key, 1));
+                                return None;
+                            }
+                            pattern(dir, leaf_dir, s)
+                        });
+                }
+            }
             if config.conditions.is_none() {
                 config.conditions = opts["customConditions"].as_array().map(|values| {
                     values
@@ -478,8 +500,18 @@ impl Loader<'_> {
                 stack.push(path);
             }
         }
+        // Without an exclude anywhere in the chain, TypeScript excludes the
+        // effective outDir and declarationDir.
+        let exclude = exclude.unwrap_or_else(|| {
+            config.skipped.append(&mut long_dirs);
+            [out_dir, declaration_dir]
+                .into_iter()
+                .flatten()
+                .flatten()
+                .collect()
+        });
         config.include = globs(include.iter().flatten().map(String::as_str), false);
-        config.exclude = globs(exclude.iter().flatten().map(String::as_str), true);
+        config.exclude = globs(exclude.iter().map(String::as_str), true);
         // A solution-style config lists no files of its own, counting the
         // files and include it inherits, also when include is empty or holds
         // only invalid patterns; references are never inherited.
@@ -554,7 +586,6 @@ impl Maps {
         let mut loader = Loader {
             sources: HashMap::new(),
             parsed: HashMap::new(),
-            skipped: BTreeMap::new(),
         };
         for (path, content) in super::modules::manifest_sources(inv) {
             loader.sources.entry(path).or_insert(content);
@@ -587,13 +618,37 @@ impl Maps {
             .nearest
             .get("")
             .and_then(|root| self.configs.get_mut(root)?.conditions.take());
-        // Report an unreadable config once, and only when a source uses it.
+        // Report an unreadable config, or patterns skipped over the limits,
+        // once, and only when a source uses the config.
         let mut unreadable = BTreeSet::new();
+        let mut skipped = BTreeMap::new();
         for f in inv.files.iter().filter(|f| super::js_importer(&f.path)) {
             let mut seen = HashSet::new();
+            let mut limited = Vec::new();
             for config in self.chain(&f.path) {
                 unreadable.extend(config.unreadable.iter());
                 self.broken_references(config, &f.path, &mut seen, &mut unreadable);
+                limited.push(config);
+            }
+            // Skipped patterns may list sources outside their config's
+            // folder, so every project a solution in the chain references,
+            // also through nested solutions, counts.
+            let mut i = 0;
+            let mut referenced = HashSet::new();
+            while let Some(config) = limited.get(i).copied() {
+                i += 1;
+                for reference in config.references.iter().flatten() {
+                    if let Some(next) = self.configs.get(reference) {
+                        if referenced.insert(reference) {
+                            limited.push(next);
+                        }
+                    }
+                }
+            }
+            for config in limited {
+                for (path, key, n) in &config.skipped {
+                    skipped.insert((path.clone(), *key), *n);
+                }
             }
         }
         self.failures = unreadable
@@ -612,7 +667,7 @@ impl Maps {
             })
             .collect();
         self.failures
-            .extend(loader.skipped.into_iter().map(|((path, key), skipped)| Diagnostic {
+            .extend(skipped.into_iter().map(|((path, key), skipped)| Diagnostic {
                 code: "E_TSCONFIG_PATTERN_LIMIT".into(),
                 severity: "warning".into(),
                 file_path: path,
@@ -1584,6 +1639,7 @@ mod tests {
                 r#"{"files":[],"references":[{"path":"./tsconfig.app.json"}]}"#,
             ),
             ("tsconfig.app.json", app.as_str()),
+            ("pkg0/a.ts", ""),
         ]));
         let failures: Vec<_> = maps
             .failures
@@ -1603,5 +1659,212 @@ mod tests {
         assert_eq!(app("pkg255/a.ts").as_deref(), Some("app/x"));
         assert_eq!(app("pkg1/skip.ts"), None);
         assert_eq!(app("late/a.ts"), None);
+    }
+
+    // A config with skipped patterns is reported only when it governs a
+    // source, or a solution governing a source references it, since its
+    // skipped patterns might have listed that source.
+    #[test]
+    fn pattern_limits_are_reported_only_for_configs_in_use() {
+        let big = serde_json::json!({
+            "include": (0..=MAX_PATTERNS).map(|i| format!("p{i}")).collect::<Vec<_>>(),
+        })
+        .to_string();
+        let limited = |files: &[(&str, &str)]| -> Vec<String> {
+            Maps::new(&inventory(files))
+                .failures
+                .into_iter()
+                .map(|f| format!("{} {}", f.code, f.file_path))
+                .collect()
+        };
+        let root = ("tsconfig.json", r#"{"include":["src"]}"#);
+        let fixture = ("fixtures/big/tsconfig.json", big.as_str());
+        let want = ["E_TSCONFIG_PATTERN_LIMIT fixtures/big/tsconfig.json".to_owned()];
+        // Governing no source: not reported.
+        assert!(limited(&[root, fixture, ("src/a.ts", "")]).is_empty());
+        assert!(limited(&[root, fixture, ("fixtures/big/data.json", "")]).is_empty());
+        // Governing a source: reported, also for a base config it extends.
+        assert_eq!(
+            limited(&[root, fixture, ("fixtures/big/p0/a.ts", "")]),
+            want
+        );
+        assert_eq!(
+            limited(&[
+                root,
+                fixture,
+                (
+                    "fixtures/app/tsconfig.json",
+                    r#"{"extends":"../big/tsconfig.json"}"#
+                ),
+                ("fixtures/app/a.ts", ""),
+            ]),
+            want
+        );
+        // Referenced by a solution above a source it does not list: reported.
+        let solution = (
+            "fixtures/tsconfig.json",
+            r#"{"files":[],"references":[{"path":"./big"}]}"#,
+        );
+        assert_eq!(
+            limited(&[root, fixture, solution, ("fixtures/big/late/a.ts", "")]),
+            want
+        );
+        // Skipped patterns can reach outside the project's folder.
+        assert_eq!(
+            limited(&[root, fixture, solution, ("fixtures/other/a.ts", "")]),
+            want
+        );
+        let mut include: Vec<String> = (0..MAX_PATTERNS).map(|i| format!("p{i}")).collect();
+        include.push("../src".to_owned());
+        let app = serde_json::json!({"include": include}).to_string();
+        assert_eq!(
+            limited(&[
+                (
+                    "tsconfig.json",
+                    r#"{"files":[],"references":[{"path":"./config/tsconfig.app.json"}]}"#
+                ),
+                ("config/tsconfig.app.json", app.as_str()),
+                ("src/main.ts", ""),
+            ]),
+            ["E_TSCONFIG_PATTERN_LIMIT config/tsconfig.app.json".to_owned()]
+        );
+    }
+
+    // An outDir or declarationDir over the length limit is not excluded,
+    // and is reported only when no explicit exclude replaces it.
+    #[test]
+    fn long_out_dirs_are_skipped_and_reported() {
+        let long = format!("src/generated/{}", "a/".repeat(MAX_PATTERN_BYTES));
+        let gen =
+            r#"{"include":["src/generated"],"compilerOptions":{"paths":{"@x/*":["./gen/*"]}}}"#;
+        // (key, exclude, failures, alias seen from src/generated)
+        for (key, exclude, failures, want) in [
+            (
+                "outDir",
+                "",
+                vec!["E_TSCONFIG_PATTERN_LIMIT tsconfig.app.json 1 outDir"],
+                "src/lib/x",
+            ),
+            // The base's outDir is another option and still applies.
+            (
+                "declarationDir",
+                "",
+                vec!["E_TSCONFIG_PATTERN_LIMIT tsconfig.app.json 1 declarationDir"],
+                "gen/x",
+            ),
+            ("outDir", r#""exclude":[],"#, vec![], "src/lib/x"),
+        ] {
+            let app = format!(
+                r#"{{"extends":"./base.json","include":["src"],{exclude}"compilerOptions":{{"{key}":"{long}","paths":{{"@x/*":["./src/lib/*"]}}}}}}"#
+            );
+            let maps = Maps::new(&inventory(&[
+                (
+                    "tsconfig.json",
+                    r#"{"files":[],"references":[{"path":"./tsconfig.app.json"},{"path":"./tsconfig.gen.json"}]}"#,
+                ),
+                ("tsconfig.app.json", app.as_str()),
+                // The base's outDir does not replace a skipped outDir.
+                (
+                    "base.json",
+                    r#"{"compilerOptions":{"outDir":"src/generated"}}"#,
+                ),
+                ("tsconfig.gen.json", gen),
+                ("src/generated/main.ts", ""),
+            ]));
+            let got: Vec<_> = maps
+                .failures
+                .iter()
+                .map(|f| {
+                    let detail: Vec<_> = f.detail.split(' ').take(2).collect();
+                    format!("{} {} {}", f.code, f.file_path, detail.join(" "))
+                })
+                .collect();
+            assert_eq!(got, failures, "{key} {exclude}");
+            assert_eq!(
+                alias_target(&maps, "src/generated/main.ts", "@x/x").as_deref(),
+                Some(want),
+                "{key} {exclude}"
+            );
+        }
+    }
+
+    // With no exclude anywhere in its extends chain, a config excludes its
+    // effective outDir and declarationDir, so a sibling project keeps them.
+    #[test]
+    fn out_dirs_are_excluded_without_an_explicit_exclude() {
+        let gen = r#"{"include":["src/generated","src/types"],"compilerOptions":{"paths":{"@x/*":["./gen/*"]}}}"#;
+        let solution = r#"{"files":[],"references":[{"path":"./tsconfig.app.json"},{"path":"./tsconfig.gen.json"}]}"#;
+        let cases: &[(&str, &str, &str, &str)] = &[
+            // (app, base, generated source sees, types source sees)
+            (
+                r#"{"include":["src"],"compilerOptions":{"outDir":"src/generated","paths":{"@x/*":["./src/lib/*"]}}}"#,
+                "{}",
+                "gen/x",
+                "src/lib/x",
+            ),
+            (
+                r#"{"include":["src"],"compilerOptions":{"declarationDir":"./src/types","outDir":"src/generated","paths":{"@x/*":["./src/lib/*"]}}}"#,
+                "{}",
+                "gen/x",
+                "gen/x",
+            ),
+            // Inherited, relative to the config that sets it.
+            (
+                r#"{"extends":"./config/base.json","include":["src"],"compilerOptions":{"paths":{"@x/*":["./src/lib/*"]}}}"#,
+                r#"{"compilerOptions":{"outDir":"../src/generated"}}"#,
+                "gen/x",
+                "src/lib/x",
+            ),
+            (
+                r#"{"extends":"./config/base.json","include":["src"],"compilerOptions":{"paths":{"@x/*":["./src/lib/*"]}}}"#,
+                r#"{"compilerOptions":{"outDir":"${configDir}/src/generated"}}"#,
+                "gen/x",
+                "src/lib/x",
+            ),
+            // An explicit exclude, also an empty or inherited one, replaces it.
+            (
+                r#"{"include":["src"],"exclude":[],"compilerOptions":{"outDir":"src/generated","paths":{"@x/*":["./src/lib/*"]}}}"#,
+                "{}",
+                "src/lib/x",
+                "src/lib/x",
+            ),
+            (
+                r#"{"extends":"./config/base.json","include":["src"],"compilerOptions":{"outDir":"src/generated","paths":{"@x/*":["./src/lib/*"]}}}"#,
+                r#"{"exclude":["../tmp"]}"#,
+                "src/lib/x",
+                "src/lib/x",
+            ),
+            // An outDir outside the repository excludes nothing in it.
+            (
+                r#"{"include":["src"],"compilerOptions":{"outDir":"../dist","paths":{"@x/*":["./src/lib/*"]}}}"#,
+                "{}",
+                "src/lib/x",
+                "src/lib/x",
+            ),
+        ];
+        for &(app, base, generated, types) in cases {
+            let maps = Maps::new(&inventory(&[
+                ("tsconfig.json", solution),
+                ("tsconfig.app.json", app),
+                ("tsconfig.gen.json", gen),
+                ("config/base.json", base),
+            ]));
+            let sees = |path| alias_target(&maps, path, "@x/x");
+            assert_eq!(
+                sees("src/generated/main.ts").as_deref(),
+                Some(generated),
+                "{app} {base}"
+            );
+            assert_eq!(
+                sees("src/types/a.ts").as_deref(),
+                Some(types),
+                "{app} {base}"
+            );
+            assert_eq!(
+                sees("src/app.ts").as_deref(),
+                Some("src/lib/x"),
+                "{app} {base}"
+            );
+        }
     }
 }

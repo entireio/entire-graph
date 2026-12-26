@@ -1,0 +1,52 @@
+stats files=3 parsed=3 symbols=16 relations=28 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/App.tsx" TypeScript
+file "src/Widget.tsx" TypeScript
+file "src/div.tsx" TypeScript
+external external:import:react import "react"
+external external:type:Component type "Component"
+symbol TypeScript:src/App.tsx:function:A1 3-3 "function A1()"
+symbol TypeScript:src/App.tsx:function:A2 4-4 "function A2()"
+symbol TypeScript:src/App.tsx:function:A3 5-5 "function A3()"
+symbol TypeScript:src/App.tsx:function:A4 6-6 "function A4()"
+symbol TypeScript:src/App.tsx:function:A5 7-7 "function A5()"
+symbol TypeScript:src/App.tsx:function:A6 8-8 "function A6()"
+symbol TypeScript:src/App.tsx:function:A7 9-9 "function A7()"
+symbol TypeScript:src/Widget.tsx:function:Widget 2-2 "function Widget()"
+symbol TypeScript:src/Widget.tsx:class:Panel 3-3 "class Panel extends React.Component"
+symbol TypeScript:src/Widget.tsx:method:Panel.render 3-3 "render()" qualified "Panel.render" in TypeScript:src/Widget.tsx:class:Panel
+symbol TypeScript:src/Widget.tsx:function:Écran 4-4 "function Écran()"
+symbol TypeScript:src/Widget.tsx:function:_Under 5-5 "function _Under()"
+symbol TypeScript:src/Widget.tsx:function:$Dollar 6-6 "function $Dollar()"
+symbol TypeScript:src/Widget.tsx:function:Wrap 7-7 "function Wrap(props: any)"
+symbol TypeScript:src/div.tsx:function:div 1-1 "function div()"
+symbol TypeScript:src/div.tsx:function:Host 2-2 "function Host()"
+CALLS TypeScript:src/App.tsx:function:A1 -> TypeScript:src/Widget.tsx:function:Widget import_resolved 0.95 module/symbol
+CALLS TypeScript:src/App.tsx:function:A2 -> TypeScript:src/Widget.tsx:class:Panel import_resolved 0.95 module/symbol
+CALLS TypeScript:src/App.tsx:function:A3 -> TypeScript:src/Widget.tsx:function:Écran import_resolved 0.95 module/symbol
+CALLS TypeScript:src/App.tsx:function:A4 -> TypeScript:src/Widget.tsx:function:_Under import_resolved 0.95 module/symbol
+CALLS TypeScript:src/App.tsx:function:A5 -> TypeScript:src/Widget.tsx:function:$Dollar import_resolved 0.95 module/symbol
+CALLS TypeScript:src/App.tsx:function:A6 -> TypeScript:src/Widget.tsx:function:Wrap import_resolved 0.95 module/symbol
+CALLS TypeScript:src/App.tsx:function:A7 -> TypeScript:src/Widget.tsx:function:Widget import_resolved 0.95 module/symbol
+CONTAINS TypeScript:src/Widget.tsx:class:Panel -> TypeScript:src/Widget.tsx:method:Panel.render exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:A1 exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:A2 exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:A3 exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:A4 exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:A5 exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:A6 exact 1 file/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:A7 exact 1 file/symbol
+DEFINES file:src/Widget.tsx -> TypeScript:src/Widget.tsx:class:Panel exact 1 file/symbol
+DEFINES file:src/Widget.tsx -> TypeScript:src/Widget.tsx:function:$Dollar exact 1 file/symbol
+DEFINES file:src/Widget.tsx -> TypeScript:src/Widget.tsx:function:Widget exact 1 file/symbol
+DEFINES file:src/Widget.tsx -> TypeScript:src/Widget.tsx:function:Wrap exact 1 file/symbol
+DEFINES file:src/Widget.tsx -> TypeScript:src/Widget.tsx:function:_Under exact 1 file/symbol
+DEFINES file:src/Widget.tsx -> TypeScript:src/Widget.tsx:function:Écran exact 1 file/symbol
+DEFINES file:src/Widget.tsx -> TypeScript:src/Widget.tsx:method:Panel.render exact 1 file/symbol
+DEFINES file:src/div.tsx -> TypeScript:src/div.tsx:function:Host exact 1 file/symbol
+DEFINES file:src/div.tsx -> TypeScript:src/div.tsx:function:div exact 1 file/symbol
+EXTENDS TypeScript:src/Widget.tsx:class:Panel -> external:type:Component name_only 0.8 external/external
+IMPORTS file:src/App.tsx -> file:src/Widget.tsx import_resolved 0.95 module/file
+IMPORTS file:src/Widget.tsx -> external:import:react name_only 0.8 external/external
+INHERITS TypeScript:src/Widget.tsx:class:Panel -> external:type:Component name_only 0.8 external/external
+records sha256 3e633c2d3a93c54e5901ec528150c6d2f22dd3abc9af451b1df1e1eff92a9ad4

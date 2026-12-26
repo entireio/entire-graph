@@ -1,0 +1,13 @@
+fixture-archive v1
+file "A.cs" 396
+public class V {
+    int Twice() { return 2; }
+    int Log() { return 1; }
+    public int Sum => Twice();
+    public int Full { get { return Twice(); } set { Log(); } }
+    public int this[int i] { get { return Log(); } }
+    public static V operator +(V a, V b) { a.Log(); return a; }
+    public static implicit operator int(V a) { return a.Twice(); }
+    public int Ctl() { return Twice(); }
+}
+

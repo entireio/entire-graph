@@ -7,11 +7,11 @@ import (
 	"sync"
 )
 
-// The overlay supplies both files from the same native build. The index
-// installer may extract only the Go host.
+// The overlay supplies a compressed fallback and the digest of the original
+// executable. The index installer may extract only the Go host.
 //
-//go:embed standalone-graph.bin
-var bundledCore []byte
+//go:embed standalone-graph.bin.zst
+var bundledZstd []byte
 
 //go:embed standalone-graph.sha256
 var bundledDigest []byte
@@ -23,6 +23,6 @@ func init() {
 		if err != nil {
 			return "", err
 		}
-		return installBundledCore(sibling, bundledCore, bundledDigest)
+		return installBundledCore(sibling, bundledZstd, bundledDigest)
 	})
 }

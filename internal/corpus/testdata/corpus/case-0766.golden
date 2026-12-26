@@ -1,0 +1,39 @@
+stats files=4 parsed=4 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "svc/greeter.go" Go
+file "svc/run.go" Go
+file "svc/types.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:svc/greeter.go:type:Greeter 3-3 "Greeter struct{}"
+symbol Go:svc/greeter.go:method:Greeter.Greet 5-5 "func (g *Greeter) Greet()" qualified "Greeter.Greet" in Go:svc/greeter.go:type:Greeter
+symbol Go:svc/run.go:method:App.Run 3-3 "func (a *App) Run()" qualified "App.Run"
+symbol Go:svc/types.go:type:App 3-3 "App struct{ greeter *Greeter }"
+symbol Go:svc/types.go:field:App.greeter 3-3 "greeter *Greeter" qualified "App.greeter" in Go:svc/types.go:type:App
+symbol Go:svc/types.go:type:Other 5-5 "Other struct{ greeter *Decoy }"
+symbol Go:svc/types.go:field:Other.greeter 5-5 "greeter *Decoy" qualified "Other.greeter" in Go:svc/types.go:type:Other
+symbol Go:svc/types.go:type:Decoy 7-7 "Decoy struct{}"
+symbol Go:svc/types.go:method:Decoy.Greet 9-9 "func (d *Decoy) Greet()" qualified "Decoy.Greet" in Go:svc/types.go:type:Decoy
+CALLS Go:svc/run.go:method:App.Run -> Go:svc/greeter.go:method:Greeter.Greet type_inferred 0.77 module/symbol
+CONTAINS Go:svc/greeter.go:type:Greeter -> Go:svc/greeter.go:method:Greeter.Greet exact 1 file/symbol
+CONTAINS Go:svc/types.go:type:App -> Go:svc/run.go:method:App.Run exact 1 module/symbol
+CONTAINS Go:svc/types.go:type:App -> Go:svc/types.go:field:App.greeter exact 1 file/symbol
+CONTAINS Go:svc/types.go:type:Decoy -> Go:svc/types.go:method:Decoy.Greet exact 1 file/symbol
+CONTAINS Go:svc/types.go:type:Other -> Go:svc/types.go:field:Other.greeter exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:svc/greeter.go -> Go:svc/greeter.go:method:Greeter.Greet exact 1 file/symbol
+DEFINES file:svc/greeter.go -> Go:svc/greeter.go:type:Greeter exact 1 file/symbol
+DEFINES file:svc/run.go -> Go:svc/run.go:method:App.Run exact 1 file/symbol
+DEFINES file:svc/types.go -> Go:svc/types.go:field:App.greeter exact 1 file/symbol
+DEFINES file:svc/types.go -> Go:svc/types.go:field:Other.greeter exact 1 file/symbol
+DEFINES file:svc/types.go -> Go:svc/types.go:method:Decoy.Greet exact 1 file/symbol
+DEFINES file:svc/types.go -> Go:svc/types.go:type:App exact 1 file/symbol
+DEFINES file:svc/types.go -> Go:svc/types.go:type:Decoy exact 1 file/symbol
+DEFINES file:svc/types.go -> Go:svc/types.go:type:Other exact 1 file/symbol
+READS_FIELD Go:svc/run.go:method:App.Run -> Go:svc/types.go:field:App.greeter type_inferred 0.9 module/symbol
+USES_TYPE Go:svc/greeter.go:method:Greeter.Greet -> Go:svc/greeter.go:type:Greeter exact 0.85 file/symbol
+USES_TYPE Go:svc/run.go:method:App.Run -> Go:svc/types.go:type:App name_only 0.75 module/symbol
+USES_TYPE Go:svc/types.go:method:Decoy.Greet -> Go:svc/types.go:type:Decoy exact 0.85 file/symbol
+USES_TYPE Go:svc/types.go:type:App -> Go:svc/greeter.go:type:Greeter name_only 0.75 module/symbol
+USES_TYPE Go:svc/types.go:type:Other -> Go:svc/types.go:type:Decoy exact 0.85 file/symbol
+records sha256 39c1cd8ad77ea6afef82b2c45845484461377dd9ef8391b7657f5dcccd92a2c6

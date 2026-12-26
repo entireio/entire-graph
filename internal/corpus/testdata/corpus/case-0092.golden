@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Markdown=semantic
+file "a.md" Markdown
+file "b.markdown" Markdown
+symbol Markdown:a.md:section:Alpha 1-3 "markdown heading Alpha"
+symbol Markdown:a.md:section:Setup-alpha 2-3 "markdown heading Setup alpha" in Markdown:a.md:section:Alpha
+symbol Markdown:b.markdown:section:Beta 1-3 "markdown heading Beta"
+symbol Markdown:b.markdown:section:Setup-beta 2-3 "markdown heading Setup beta" in Markdown:b.markdown:section:Beta
+CONTAINS Markdown:a.md:section:Alpha -> Markdown:a.md:section:Setup-alpha exact 1 file/symbol
+CONTAINS Markdown:b.markdown:section:Beta -> Markdown:b.markdown:section:Setup-beta exact 1 file/symbol
+DEFINES file:a.md -> Markdown:a.md:section:Alpha exact 1 file/symbol
+DEFINES file:a.md -> Markdown:a.md:section:Setup-alpha exact 1 file/symbol
+DEFINES file:b.markdown -> Markdown:b.markdown:section:Beta exact 1 file/symbol
+DEFINES file:b.markdown -> Markdown:b.markdown:section:Setup-beta exact 1 file/symbol
+records sha256 90d03d3ef83f1f0526135111b00f62224cdc69a9e723711c737778c516c33daa

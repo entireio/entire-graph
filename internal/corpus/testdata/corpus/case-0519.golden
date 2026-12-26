@@ -1,0 +1,32 @@
+stats files=1 parsed=1 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:Widget 1-1 "public class Widget"
+symbol C#:A.cs:class:Box 2-2 "public class Box<T>"
+symbol C#:A.cs:class:Holder 3-8 "public class Holder"
+symbol C#:A.cs:field:Holder._factory 4-4 "_factory Box<Widget>" qualified "Holder._factory" in C#:A.cs:class:Holder
+symbol C#:A.cs:field:Holder.Prop 5-5 "Prop Box<Widget>" qualified "Holder.Prop" in C#:A.cs:class:Holder
+symbol C#:A.cs:method:Holder.Ret 6-6 "public Box<Widget> Ret()" qualified "Holder.Ret" in C#:A.cs:class:Holder
+symbol C#:A.cs:method:Holder.Par 7-7 "public void Par(Box<Widget> p)" qualified "Holder.Par" in C#:A.cs:class:Holder
+CONTAINS C#:A.cs:class:Holder -> C#:A.cs:field:Holder.Prop exact 1 file/symbol
+CONTAINS C#:A.cs:class:Holder -> C#:A.cs:field:Holder._factory exact 1 file/symbol
+CONTAINS C#:A.cs:class:Holder -> C#:A.cs:method:Holder.Par exact 1 file/symbol
+CONTAINS C#:A.cs:class:Holder -> C#:A.cs:method:Holder.Ret exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Box exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Holder exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Widget exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Holder.Prop exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Holder._factory exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Holder.Par exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Holder.Ret exact 1 file/symbol
+PARAM_TYPE C#:A.cs:method:Holder.Par -> C#:A.cs:class:Box exact 0.85 file/symbol
+PARAM_TYPE C#:A.cs:method:Holder.Par -> C#:A.cs:class:Widget exact 0.85 file/symbol
+RETURNS_TYPE C#:A.cs:method:Holder.Ret -> C#:A.cs:class:Box exact 0.85 file/symbol
+RETURNS_TYPE C#:A.cs:method:Holder.Ret -> C#:A.cs:class:Widget exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:Holder -> C#:A.cs:class:Box exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:Holder -> C#:A.cs:class:Widget exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:Holder.Par -> C#:A.cs:class:Box exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:Holder.Par -> C#:A.cs:class:Widget exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:Holder.Ret -> C#:A.cs:class:Box exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:Holder.Ret -> C#:A.cs:class:Widget exact 0.85 file/symbol
+records sha256 a6bebb283ce745351725c96bc0d13ed377fa90fa42525f5c645c6d32380f9c88

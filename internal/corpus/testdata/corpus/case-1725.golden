@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages Go=semantic JavaScript=semantic Python=semantic
+file "a.py" Python
+file "b.js" JavaScript
+file "c.go" Go
+symbol Python:a.py:function:野 1-2 "def 野()"
+symbol Python:a.py:function:field 4-5 "def field()"
+symbol Python:a.py:function:caller 7-8 "def caller()"
+symbol Python:a.py:function:計算する 10-11 "def 計算する()"
+symbol Python:a.py:function:caller2 13-14 "def caller2()"
+symbol JavaScript:b.js:function:野 1-1 "function 野()"
+symbol JavaScript:b.js:function:caller 2-2 "function caller()"
+symbol Go:c.go:function:野 3-3 "func 野() int"
+symbol Go:c.go:function:Caller 4-4 "func Caller() int"
+CALLS Go:c.go:function:Caller -> Go:c.go:function:野 exact 0.92 file/symbol
+CALLS JavaScript:b.js:function:caller -> JavaScript:b.js:function:野 exact 0.92 file/symbol
+CALLS Python:a.py:function:caller2 -> Python:a.py:function:計算する exact 0.92 file/symbol
+CALLS Python:a.py:function:caller -> Python:a.py:function:field exact 0.92 file/symbol
+CALLS Python:a.py:function:caller -> Python:a.py:function:野 exact 0.92 file/symbol
+DATA_FLOWS Go:c.go:function:野 -> Go:c.go:function:Caller exact 0.75 file/symbol
+DATA_FLOWS JavaScript:b.js:function:野 -> JavaScript:b.js:function:caller exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:計算する -> Python:a.py:function:caller2 exact 0.75 file/symbol
+DATA_FLOWS Python:a.py:function:野 -> Python:a.py:function:caller exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:caller exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:caller2 exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:field exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:計算する exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:野 exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:caller exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:野 exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:Caller exact 1 file/symbol
+DEFINES file:c.go -> Go:c.go:function:野 exact 1 file/symbol
+records sha256 5b3b9f52a3d753fe985b84c95a6050f9cb330acf17fb9d4da79f272011eb5abc

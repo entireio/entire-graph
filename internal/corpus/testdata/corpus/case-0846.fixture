@@ -1,0 +1,28 @@
+fixture-archive v1
+file "package.json" 59
+{"name":"root","private":true,"workspaces":["packages/*"]}
+
+file "packages/api/package.json" 96
+{"name":"@acme/api","dependencies":{"@acme/contracts":"workspace:*","@acme/ctl":"workspace:*"}}
+
+file "packages/api/src/main.ts" 186
+import { contract } from '@acme/contracts';
+import { sub } from '@acme/contracts/sub';
+import { ctlfn } from '@acme/ctl';
+export function main() { return contract() + sub() + ctlfn(); }
+
+file "packages/contracts/package.json" 135
+{"name":"@acme/contracts","exports":{".":{"import":"./dist/index.js","types":"./dist/index.d.ts"},"./sub":{"import":"./dist/sub.js"}}}
+
+file "packages/contracts/src/index.ts" 41
+export function contract() { return 1; }
+
+file "packages/contracts/src/sub.ts" 36
+export function sub() { return 1; }
+
+file "packages/ctl/package.json" 45
+{"name":"@acme/ctl","main":"./src/index.ts"}
+
+file "packages/ctl/src/index.ts" 38
+export function ctlfn() { return 1; }
+

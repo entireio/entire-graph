@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 	"github.com/entireio/entire-graph/internal/termsafe"
+	"golang.org/x/text/unicode/norm"
 )
 
 // EffectiveSearchTopK is the number of results a search with SearchOptions.TopK = topK is cut at.
@@ -115,6 +117,9 @@ type SearchOptions struct {
 	// It is a prefilter only: the snapshot loader serves that selection from a
 	// complete snapshot or refuses it (coldCompletePolicy.required).
 	coldCompleteEligible bool
+	// byteOrderMarksRecorded says the complete preindex loaded for this query
+	// recorded which files start with a byte-order mark.
+	byteOrderMarksRecorded bool
 	// coldCompleteUnavailable marks the second attempt of a search whose
 	// cold-complete selection the loader refused (errColdCompleteUnavailable): it
 	// selects with the bounded content scan and does not attempt the complete
@@ -130,6 +135,10 @@ type SearchOptions struct {
 	// mutation between a complete cache lookup and source preselection. It is
 	// deliberately unexported and nil in production.
 	afterPreindexLoad func()
+	// A read-only graph for repeated searches over one immutable test fixture.
+	// Only a full, uncached worktree selection can use it. Preselection, source
+	// reads, scoring and fitting still start from scratch on every call.
+	worktreeSnapshotForTest *ProviderSnapshot
 	// idfObserver is a deterministic test seam: it receives the idf statistics a search scored
 	// with, so a test can check the call-site wiring rather than only the helper. Per search, so
 	// concurrent tests cannot capture each other's calls. Unexported and nil in production.
@@ -139,6 +148,9 @@ type SearchOptions struct {
 	// selective query that is not an explicit --max-indexed-files bound.
 	// Unexported and zero in production.
 	defaultIndexedFilesForTest int
+	// Exercise Git's real index and grep on a small test corpus. Zero keeps
+	// the normal crossover point, including in the threshold integration test.
+	minGitGrepFilesForTest int
 	// BodyHeadRanks caps how deep the COMPLETE-BODY upgrade reaches, independently of the
 	// locator head. 0 means the built-in depth (searchEnclosureHeadRanks). It may only narrow
 	// the head, never widen it, so the growth allowance stays sized for the bodies it funds.
@@ -971,12 +983,15 @@ func RenderRepoIgnoreDisclosureFloor(report *RepoIgnoreReport) []byte {
 }
 
 type searchQuery struct {
-	raw         string
-	rawLower    string
-	constraints searchConstraints
-	terms       []string
-	termSet     map[string]bool
-	weights     map[string]float64
+	// generatedFiles holds paths whose opening comments carry a code
+	// generator's notice (FileRecord.Generated); classes by path cover the rest.
+	generatedFiles map[string]bool
+	raw            string
+	rawLower       string
+	constraints    searchConstraints
+	terms          []string
+	termSet        map[string]bool
+	weights        map[string]float64
 	// inferredAbbreviations require identifier boundaries even in substring scoring paths.
 	inferredAbbreviations map[string]bool
 	aliasTokens           map[string][]string
@@ -984,6 +999,9 @@ type searchQuery struct {
 	// wrote as explicit calls ("Type.method(...)") — a direct naming of the
 	// symbol the query is about.
 	dottedCallMentions []string
+	// searchNamedReading holds the words and files the query names outright
+	// (readSearchQuery, search_named.go).
+	searchNamedReading
 	// words holds only the terms the caller actually WROTE as words: the maximal
 	// alphanumeric runs of the raw query. It is deliberately not the term set —
 	// `terms` also contains camelCase/compound fragments and morphological variants
@@ -1024,6 +1042,11 @@ type searchCandidate struct {
 	// attachProseSectionUnits; it is what makes the prose unit of retrieval the SECTION rather than
 	// the file. Empty for code, and for prose whose file has no indexed symbols.
 	proseSection string
+	// neighborOf is the symbol ID of the exact-name match this candidate
+	// was raised beside (expandSameContainerNeighborCandidates) when the
+	// candidate itself matches no query term. capSearchNeighborsBelowSeeds
+	// keeps it below that match.
+	neighborOf string
 }
 
 type searchContentReadTracker struct {
@@ -1062,6 +1085,11 @@ func cachedContentReader(read contentReader) contentReader {
 }
 
 var searchWordPattern = regexp.MustCompile(`[[:alnum:]_./:+#-]+`)
+
+// searchQueryWordPattern reads the words of a query in any script: letters,
+// combining marks and digits of every script, with the identifier punctuation
+// of searchWordPattern. On ASCII text the two read the same words.
+var searchQueryWordPattern = regexp.MustCompile(`[\p{L}\p{M}\p{N}_./:+#-]+`)
 
 // Preserve complete Unicode source identifiers before splitting camel case.
 var searchSourceWordPattern = regexp.MustCompile(`[\p{L}\p{N}_./:+#-]+`)
@@ -1319,6 +1347,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		!options.coldCompleteUnavailable
 	preindexLoadLatency := time.Since(indexStarted) + options.priorIndexLatency
 	preselectStarted := time.Now()
+	options.byteOrderMarksRecorded = preindexBinding.byteOrderMarksRecorded
 	selection, err := preselectSearchFiles(
 		ctx, repo, q, sparseQuery, options, baseSnapshotOptions, preindexedSnapshot, preindexCacheHit,
 	)
@@ -1408,9 +1437,13 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 				partialFailures = []PartialFailure{}
 			}
 			completeness = cachedSnapshot.Header.Completeness
-			symbolsConsidered = len(cachedSnapshot.Symbols)
+			symbolsConsidered = len(rankedSymbols(cachedSnapshot.Symbols))
 			if preindexBinding.store != nil {
-				symbolsConsidered = cachedSnapshot.Header.Stats.Symbols
+				excluded, _, err := preindexBinding.store.excludedSymbols(ctx)
+				if err != nil {
+					return SearchResponse{}, err
+				}
+				symbolsConsidered = cachedSnapshot.Header.Stats.Symbols - len(excluded)
 			}
 		} else {
 			// No graph was built or loaded, so there is no file to weigh. State
@@ -1517,7 +1550,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		if options.overlay != nil {
 			snapshot, overlaid = options.overlay.buildOverlay(ctx, repo, providerVersion, options.CacheDir, snapshotOptions)
 		}
-		if !overlaid {
+		if options.worktreeSnapshotForTest != nil && options.Worktree && options.CacheDir == "" && len(onlyFiles) == 0 {
+			snapshot = *options.worktreeSnapshotForTest
+		} else if !overlaid {
 			snapshot, cacheHit, err = loadOrBuildSearchGraphSnapshot(ctx, repo, providerVersion, snapshotOptions, options.CacheDir, searchCacheDisabled)
 		}
 		if spool := snapshotOptions.indexSpool; spool != nil {
@@ -1571,16 +1606,22 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 		defer closeSource()
 	}
 	queryReads := &searchContentReadTracker{read: read}
-	read = cachedContentReader(queryReads.Read)
+	read = cachedContentReader(decodedContentReader(queryReads.Read))
 	// The repository-wide literal lookup two blocks share. It reuses the per-term posting lists
 	// preselection already built, so it adds no corpus pass; see search_needle.go for the three
 	// sources and why it answers nothing when none of them is exact.
 	needleIndex := &searchNeedleIndex{read: read, corpus: selection.allFiles, inferredAbbreviations: q.inferredAbbreviations}
 	needleIndex.termFiles, needleIndex.termFileTotals = selection.termPostings.snapshot()
 	if selection.gitGrepUsable {
-		needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
+		if selection.byteOrderMarkedKnown {
+			needleIndex.grep = newSearchNeedleGrepWithMarks(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles, selection.byteOrderMarked, selection.byteOrderUnrecorded)
+		} else {
+			needleIndex.grep = newSearchNeedleGrep(ctx, selection.repoRoot, selection.gitGrepTreeish, selection.ignores, selection.allFiles)
+		}
 	}
 
+	// Search ranks the graph without the kinds it never ranks.
+	snapshot.Symbols, snapshot.Relations = searchRankedView(snapshot.Symbols, snapshot.Relations)
 	symbolsByFile, err := searchSymbolGroups(ctx, snapshot.Symbols)
 	if err != nil {
 		return SearchResponse{}, err
@@ -1594,7 +1635,11 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	if graph != nil {
 		symbolsByID.lazy = graph
 		graph.groups = symbolsByFile
-		symbolCount = graph.store.symbolsTotal
+		excluded, _, err := graph.store.excludedSymbols(ctx)
+		if err != nil {
+			return SearchResponse{}, err
+		}
+		symbolCount = graph.store.symbolsTotal - len(excluded)
 		// Closed-set and literal sites may occur outside the ranked files.
 		needleIndex.read = func(path string) (string, bool) {
 			graph.files(path)
@@ -1604,6 +1649,12 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	fileLanguages := make(map[string]string, len(snapshot.Files))
 	for _, file := range snapshot.Files {
 		fileLanguages[file.Path] = file.Language
+		if file.Generated {
+			if q.generatedFiles == nil {
+				q.generatedFiles = make(map[string]bool)
+			}
+			q.generatedFiles[file.Path] = true
+		}
 	}
 
 	sparseDF := selection.sparseDF
@@ -1772,6 +1823,7 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 	// score that term overlap got right about the TEXT and wrong about the FIX SITE. See
 	// search_boilerplate.go.
 	applySearchBoilerplatePrior(candidates, q)
+	capSearchNeighborsBelowSeeds(candidates)
 	sortSearchCandidates(candidates)
 	candidates = collapseNearDuplicateCandidates(candidates)
 	if options.Ranking == "graph" {
@@ -1780,6 +1832,9 @@ func searchRepository(ctx context.Context, repo, providerVersion, query string, 
 			return SearchResponse{}, err
 		}
 	}
+	// After every reordering, so no later score mix undoes it.
+	liftNamedSearchCandidates(candidates, q)
+	sortSearchCandidates(candidates)
 	// The prose unit of retrieval is the SECTION, and which section a region belongs to is decided
 	// from the document's headings — not from whether the region happens to carry a symbol of its
 	// own, which is true only for regions that matched a heading LINE. See attachProseSectionUnits.
@@ -2332,6 +2387,19 @@ func searchDiagnosticsHeader(
 // index's content reader and therefore out of search blocks. Using the same matcher rather than
 // a second predicate keeps a caller's --include-file meaning the same thing on both routes.
 func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher, corpus []string) func(string) ([]string, bool) {
+	return newSearchNeedleGrepMarks(ctx, repoRoot, treeish, ignores, corpus, nil, corpus)
+}
+
+// newSearchNeedleGrepWithMarks is newSearchNeedleGrep for a corpus whose
+// byte-order-marked files the tree's snapshot already recorded: only the
+// unrecorded paths are scanned, usually none.
+func newSearchNeedleGrepWithMarks(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher, corpus, marked, unrecorded []string) func(string) ([]string, bool) {
+	return newSearchNeedleGrepMarks(ctx, repoRoot, treeish, ignores, corpus, marked, unrecorded)
+}
+
+// recorded are byte-order-marked files already known; scan are the corpus
+// paths still to be scanned for a mark.
+func newSearchNeedleGrepMarks(ctx context.Context, repoRoot, treeish string, ignores ignoreMatcher, corpus, recorded, scan []string) func(string) ([]string, bool) {
 	// Posting lists can answer without Git. Pay for at most one listing,
 	// and only if a needle actually needs the committed-tree grep.
 	exclude := sync.OnceValue(func() []string {
@@ -2354,8 +2422,36 @@ func newSearchNeedleGrep(ctx context.Context, repoRoot, treeish string, ignores 
 		}
 		return ignored
 	})
+	// A UTF-16 or UTF-32 source spells no needle in its bytes. Every corpus
+	// file holding a byte-order mark is a candidate too; callers read
+	// candidates decoded and count only real hits. One scan serves every
+	// needle, and it never lists the images and archives outside the corpus.
+	marked := sync.OnceValues(func() ([]string, error) {
+		if len(scan) == 0 {
+			return recorded, nil
+		}
+		if byteOrderMarkScanHook != nil {
+			byteOrderMarkScanHook()
+		}
+		var found []string
+		var err error
+		if treeish == "" {
+			found, err = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repoRoot, sourceByteOrderMarks, scan)
+		} else {
+			found, err = gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, repoRoot, treeish, sourceByteOrderMarks, scan)
+		}
+		return append(append([]string(nil), recorded...), found...), err
+	})
 	return func(pattern string) ([]string, bool) {
 		paths, grepErr := gitutil.GrepFixedStringPathsExcluding(ctx, repoRoot, treeish, pattern, exclude())
+		if grepErr == nil {
+			var more []string
+			if more, grepErr = marked(); grepErr == nil && len(more) > 0 {
+				paths = append(paths, more...)
+				sort.Strings(paths)
+				paths = dedupeSortedStrings(paths)
+			}
+		}
 		// nil ledger: these paths come from Git's whole-tree grep, not from the
 		// corpus listing, so what is dropped here was never disclosed as corpus.
 		return filterIgnoredPaths(paths, ignores, nil), grepErr == nil
@@ -2694,6 +2790,13 @@ type searchFileSelection struct {
 	// run against — empty means the working tree, which is what a worktree search indexes.
 	gitGrepUsable  bool
 	gitGrepTreeish string
+	// byteOrderMarked lists the corpus files the tree's snapshot recorded as
+	// starting with a byte-order mark, byteOrderUnrecorded the corpus paths it
+	// cannot vouch for (byteOrderMarkCoverage); byteOrderMarkedKnown says the
+	// snapshot recorded marks at all, so only the unrecorded paths are scanned.
+	byteOrderMarked      []string
+	byteOrderUnrecorded  []string
+	byteOrderMarkedKnown bool
 	// repoIgnored is the listing's disclosure of what the repository's own ignore
 	// rules removed, carried through so every response shape can report it.
 	repoIgnored *RepoIgnoreReport
@@ -2781,6 +2884,10 @@ func preselectSearchFiles(
 	exactFullPreindex := preindexCacheHit &&
 		preindexedSnapshot.Header.Tree == source.tree &&
 		preindexedSnapshot.Header.RepoKey == source.key
+	if exactFullPreindex && options.byteOrderMarksRecorded {
+		selection.byteOrderMarked, selection.byteOrderUnrecorded = byteOrderMarkCoverage(preindexedSnapshot, source.paths)
+		selection.byteOrderMarkedKnown = true
+	}
 	// A cold query that will build the complete snapshot of this tree anyway
 	// (loadOrBuildSearchSnapshotPersisting, on a corpus within the cold-complete
 	// bound) derives its view from the same complete graph a warm query does, so
@@ -2794,12 +2901,50 @@ func preselectSearchFiles(
 	if (exactFullPreindex || coldCompleteFollows) && !options.Worktree && !options.Deep && grepSafe {
 		var matches []string
 		var grepErr error
+		// A UTF-16 or UTF-32 source spells no term in its bytes, so its
+		// byte-order mark lists it for the scorer, which reads it decoded.
+		// The snapshot of this tree recorded those files when it was built;
+		// only a cold query, whose snapshot does not exist yet, scans for the
+		// marks. They are not UTF-8, which a case-folding grep refuses in a
+		// UTF-8 locale, so they get their own exact scan beside the term scan.
+		type markedScan struct {
+			paths []string
+			err   error
+		}
+		marked := make(chan markedScan, 1)
+		recorded, scanPaths := []string(nil), source.paths
+		if selection.byteOrderMarkedKnown {
+			recorded, scanPaths = selection.byteOrderMarked, selection.byteOrderUnrecorded
+		}
+		if len(scanPaths) == 0 {
+			marked <- markedScan{paths: recorded}
+		} else {
+			go func() {
+				if byteOrderMarkScanHook != nil {
+					byteOrderMarkScanHook()
+				}
+				paths, err := gitutil.GrepTreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, source.commit, sourceByteOrderMarks, scanPaths)
+				marked <- markedScan{append(append([]string(nil), recorded...), paths...), err}
+			}()
+		}
+		// Files that spell a term only with accents, which neither term scan
+		// can see (search_script.go); scanned beside them. Like the term
+		// scan it keeps a text file Git calls binary by attribute (-diff).
+		accented := make(chan markedScan, 1)
+		if searchQueryFoldsAccents(q) {
+			go func() {
+				paths, err := searchAccentedFiles(ctx, source.absRepo, source.commit, source.paths)
+				accented <- markedScan{paths, err}
+			}()
+		} else {
+			accented <- markedScan{}
+		}
 		// Only the plain fixed-string route below returns EVERY file containing a query term; the
 		// alias route selects by validated alias hits, a different term set, so it never claims
 		// exact corpus statistics.
 		matchesEveryTermFile := false
 		if len(q.inferredAbbreviations) > 0 {
-			validationRead := source.read
+			validationRead := decodedContentReader(source.read)
 			if limit := resolveMaxParseBytes(options.MaxParseBytes); limit > 0 && limit < defaultMaxParseBytes {
 				// Preindexed lexical results may exceed a caller-lowered parser
 				// limit. Validate conservative alias hits with the same bounded
@@ -2809,7 +2954,7 @@ func preselectSearchFiles(
 					return selection, err
 				}
 				defer closeRead()
-				validationRead = read
+				validationRead = decodedContentReader(read)
 			}
 			allowed := map[string]bool{}
 			for _, path := range source.paths {
@@ -2864,6 +3009,22 @@ func preselectSearchFiles(
 			matches, grepErr = gitutil.GrepTreePathsIncludingBinaryInFiles(ctx, source.absRepo, source.commit, grepPatterns, source.paths)
 			matchesEveryTermFile = true
 		}
+		if scan := <-marked; grepErr == nil {
+			grepErr = scan.err
+			matches = append(matches, scan.paths...)
+		}
+		if scan := <-accented; grepErr == nil {
+			grepErr = scan.err
+			if pending := searchAccentPending(scan.paths, matches); grepErr == nil && len(pending) > 0 {
+				if patterns, complete := searchAccentTolerantPatterns(q); complete {
+					var accentMatches []string
+					accentMatches, grepErr = gitutil.GrepPatternPathsInFiles(ctx, source.absRepo, source.commit, patterns, pending)
+					matches = append(matches, accentMatches...)
+				} else {
+					matches = append(matches, pending...)
+				}
+			}
+		}
 		if grepErr == nil {
 			// This branch deliberately keeps every matched file rather than
 			// honouring MaxIndexedFiles (see above), so the bridge gets its own
@@ -2873,6 +3034,10 @@ func preselectSearchFiles(
 			selection.sparseFiles = append([]string(nil), selection.files...)
 			selection.preselectionBackend = "git-tree-grep"
 			selection.coldCompleteRoute = !exactFullPreindex
+			// preselection_passes counts term scans. The byte-order-mark scan
+			// is not one, on any route: it reproduces what a warm query reads
+			// from the tree's snapshot, so cold and warm answers stay
+			// identical.
 			selection.preselectionPasses = 1
 			selection.preselectionFilesExamined = len(source.paths)
 			// Git scanned content but returned only paths, so the provider has no posting lists.
@@ -2902,7 +3067,7 @@ func preselectSearchFiles(
 	gitIndexPasses := 1
 	// Same reason as gitGrepUsable above: Git's working-tree grep would read tracked paths
 	// under a mount point the listing skipped.
-	if len(source.worktreeMounts) == 0 && shouldUseGitGrepPreselection(options.Worktree, len(source.paths)) {
+	if len(source.worktreeMounts) == 0 && shouldUseGitGrepPreselection(options, len(source.paths)) {
 		allowed := make(map[string]bool, len(source.paths))
 		for _, filePath := range source.paths {
 			allowed[filePath] = true
@@ -3046,6 +3211,65 @@ func preselectSearchFiles(
 				}
 			}
 		}
+		if grepErr == nil {
+			// Git's term scan cannot see the terms of a UTF-16 or UTF-32
+			// source, so a file with a byte-order mark is matched against
+			// every term on its decoded text.
+			// Not a term scan, so not a preselection pass (as on the
+			// committed-tree route).
+			if byteOrderMarkScanHook != nil {
+				byteOrderMarkScanHook()
+			}
+			// Git's term scan cannot fold accents either: a file that
+			// holds an accented Latin letter is matched against every term
+			// on its text, which the matcher folds (search_script.go).
+			if searchQueryFoldsAccents(q) {
+				var accented []string
+				accented, grepErr = searchAccentedFiles(ctx, source.absRepo, "", source.paths)
+				var pending []string
+				for _, filePath := range accented {
+					// A file the term scan sampled already has its evidence.
+					if allowed[filePath] && termMatches[filePath] == nil && !fullyScanned[filePath] {
+						pending = append(pending, filePath)
+					}
+				}
+				if patterns, complete := searchAccentTolerantPatterns(q); grepErr == nil && len(pending) > 0 && complete {
+					accented, grepErr = gitutil.GrepPatternPathsInFiles(ctx, source.absRepo, "", patterns, pending)
+				} else {
+					accented = pending
+				}
+				// Git confirmed a term in each, or, when the expressions
+				// were over budget, nothing was confirmed and every pending
+				// file is read; the matcher decides which terms it holds.
+				for _, filePath := range accented {
+					content, ok := source.read(filePath)
+					if grepErr != nil || !ok {
+						continue
+					}
+					selection.filesContentRead++
+					grepErr = record(gitutil.GrepMatch{Path: filePath, Text: decodeSourceText(content)})
+					fullyScanned[filePath] = true
+				}
+			}
+			var marked []string
+			if grepErr == nil {
+				marked, grepErr = gitutil.GrepWorktreePathsCaseSensitiveIncludingBinaryInFiles(ctx, source.absRepo, sourceByteOrderMarks, source.paths)
+			}
+			for _, filePath := range marked {
+				if grepErr != nil || !allowed[filePath] || fullyScanned[filePath] {
+					continue
+				}
+				content, ok := source.read(filePath)
+				if !ok {
+					continue
+				}
+				selection.filesContentRead++
+				if decoded := decodeSourceText(content); decoded != content {
+					grepErr = record(gitutil.GrepMatch{Path: filePath, Text: decoded})
+					fullyScanned[filePath] = true
+				}
+			}
+		}
 		tracked, trackedErr := gitutil.ListIndexFiles(ctx, source.absRepo)
 		if grepErr == nil && trackedErr == nil {
 			usedGitIndexPreselection = true
@@ -3132,6 +3356,7 @@ func preselectSearchFiles(
 			return searchFileCandidate{}, false
 		}
 		content, ok := source.read(filePath)
+		content = decodeSourceText(content)
 		contentReadMu.Lock()
 		if ok {
 			contentReads++
@@ -3813,8 +4038,12 @@ func scoreSearchPaths(
 	return files
 }
 
-func shouldUseGitGrepPreselection(worktree bool, fileCount int) bool {
-	return worktree && fileCount >= minGitGrepPreselectionFiles
+func shouldUseGitGrepPreselection(options SearchOptions, fileCount int) bool {
+	minFiles := minGitGrepPreselectionFiles
+	if options.minGitGrepFilesForTest > 0 {
+		minFiles = options.minGitGrepFilesForTest
+	}
+	return options.Worktree && fileCount >= minFiles
 }
 
 func searchPreselectionPatterns(q searchQuery) []string {
@@ -4873,6 +5102,9 @@ func searchQueryNameTermMatches(q searchQuery, name, term string) bool {
 		if searchNameTokenMatchesTerm(tokens, term) {
 			return true
 		}
+		if derived := searchDerivedTokenVariants(tokens); len(derived) > 0 && searchNameTokenMatchesTerm(derived, term) {
+			return true
+		}
 	}
 	return false
 }
@@ -4890,7 +5122,17 @@ func searchQueryTermMatches(q searchQuery, text, lower, term string) bool {
 		}
 		return false
 	}
-	return strings.Contains(lower, term)
+	if strings.Contains(lower, term) {
+		return true
+	}
+	// Decomposed text matches a term in composed form, and an accent-free
+	// term (`impot`) names accented text (`impôt`).
+	for _, view := range searchTextViews(lower) {
+		if strings.Contains(view, term) {
+			return true
+		}
+	}
+	return false
 }
 
 // Use the same inflection routes for retrieval and name coverage, including
@@ -4918,6 +5160,7 @@ func searchNameCoversQuery(result SearchResult, q searchQuery) bool {
 	}
 	matched, concepts := 0, 0
 	tokens := searchTokenVariants(name)
+	tokens = append(tokens, searchDerivedTokenVariants(tokens)...)
 	lowerName := strings.ToLower(name)
 	for _, term := range q.terms {
 		if q.inferredAbbreviations[term] {
@@ -5701,6 +5944,9 @@ func expandSameContainerNeighborCandidates(
 					continue
 				}
 				candidate.result.Signals = nil
+				if slices.Contains(seed.result.Signals, "exact-symbol") {
+					candidate.neighborOf = seed.result.SymbolID
+				}
 			}
 			// neighbor.StartLine is the meaningful focus point, but under a small
 			// options.MaxSnippetLines the emitted region above can be truncated to a window
@@ -5719,6 +5965,33 @@ func expandSameContainerNeighborCandidates(
 		out = out[:24]
 	}
 	return out
+}
+
+// capSearchNeighborsBelowSeeds keeps a neighbor that matches no query term
+// below the exact-name match it was raised beside. The neighbor's score is
+// derived from the match's score before the priors run, and a prior can
+// then lower the match (a one-line body reads as a reference declaration)
+// without lowering the neighbor, which would put a region the query does not
+// name above the one it names exactly.
+func capSearchNeighborsBelowSeeds(candidates []searchCandidate) {
+	var seeds map[string]float64
+	for index := range candidates {
+		if candidates[index].neighborOf == "" {
+			continue
+		}
+		if seeds == nil {
+			seeds = map[string]float64{}
+			for _, candidate := range candidates {
+				if id := candidate.result.SymbolID; id != "" && candidate.neighborOf == "" {
+					seeds[id] = max(seeds[id], candidate.score)
+				}
+			}
+		}
+		if seed, ok := seeds[candidates[index].neighborOf]; ok && candidates[index].score > 0.85*seed {
+			candidates[index].score = 0.85 * seed
+			candidates[index].baseScore = min(candidates[index].baseScore, candidates[index].score)
+		}
+	}
 }
 
 func sameContainerFlowSymbols(symbols []SymbolRecord, containerID string) []SymbolRecord {
@@ -6647,7 +6920,11 @@ func searchCompoundJoin(first, second string) (string, bool) {
 func buildSearchQuery(query string) searchQuery {
 	// Strip before anything reads the text, so terms, words and rawLower are all derived from
 	// the same URL-state-free query. SearchResponse.Query still echoes the caller's original.
-	query = stripSearchQueryURLState(query)
+	// One spelling of each letter: a voiced kana or an accented letter typed
+	// decomposed is the same word as its precomposed form. context reads
+	// task text through the same readSearchQuery.
+	reading := readSearchQuery(query)
+	query = reading.text
 	weights := map[string]float64{}
 	add := func(term string, weight float64) {
 		if len(term) < 2 || searchStopWords[term] {
@@ -6675,7 +6952,7 @@ func buildSearchQuery(query string) searchQuery {
 	// nothing — they are emphasis, not identifier structure — so fold the query before
 	// reading code-likeness out of it. A single-word query (`ENOENT`), any mixed-case query,
 	// and separator-bearing tokens (`MAX_SIZE` stays code-like after folding) are untouched.
-	rawTokens := searchWordPattern.FindAllString(query, -1)
+	rawTokens := append([]string(nil), reading.typedTokens...)
 	if searchQueryIsShouted(rawTokens) {
 		for index := range rawTokens {
 			rawTokens[index] = strings.ToLower(rawTokens[index])
@@ -6689,7 +6966,8 @@ func buildSearchQuery(query string) searchQuery {
 				identifierTokens[compacted] = true
 			}
 		}
-		for index, term := range searchTokenVariants(raw) {
+		variants := searchTokenVariants(raw)
+		for index, term := range variants {
 			weight := 1.0
 			if codeLike && index == 0 {
 				weight = codeLikeSearchWeight(raw)
@@ -6697,6 +6975,22 @@ func buildSearchQuery(query string) searchQuery {
 				weight = 1.1
 			}
 			add(term, weight)
+		}
+		if !asciiString(raw) {
+			// The ASCII fragments of a word outside ASCII stay terms, as they
+			// were when the query read ASCII words only: a source in a legacy
+			// encoding spells only those fragments in bytes Git can find.
+			for _, fragment := range searchWordPattern.FindAllString(raw, -1) {
+				for _, term := range searchTokenVariants(fragment) {
+					add(term, 1.0)
+				}
+			}
+			// A run of an unspaced script is also its segments. Accents are
+			// not folded here: a typed accent is a deliberate spelling, and
+			// only text is folded to meet an accent-free term.
+			for _, term := range searchUnspacedSegments(variants[0]) {
+				add(term, 1.0)
+			}
 		}
 	}
 	// Prose splits compounds that code writes as one identifier, and the split throws away the
@@ -6722,6 +7016,11 @@ func buildSearchQuery(query string) searchQuery {
 	for _, phrase := range constraints.Phrases {
 		for _, word := range phrase.Words {
 			add(word, 1.0)
+		}
+	}
+	if len(weights) == 0 {
+		for _, term := range searchOneLetterTerms(rawTokens) {
+			weights[term] = 1.0
 		}
 	}
 	originalTerms := make([]string, 0, len(weights))
@@ -6811,6 +7110,7 @@ func buildSearchQuery(query string) searchQuery {
 		matchableWords:        matchableQueryWords(wordSequence, termSet, nil),
 		identifierTokens:      identifierTokens,
 		dottedCallMentions:    dottedCallMentionsIn(query),
+		searchNamedReading:    searchNamedReading{typedTokens: rawTokens, namedFiles: reading.namedFiles, namedModules: reading.namedModules},
 	}
 }
 
@@ -7030,9 +7330,12 @@ func morphologicalSearchTerms(term string) []string {
 }
 
 func searchUnicodeTokenVariants(raw string) []string {
+	// Composed, as the query is (buildSearchQuery), so a name written with
+	// combining marks yields the same tokens as its precomposed spelling.
+	raw = norm.NFC.String(raw)
 	variants := []string{strings.ToLower(raw)}
 	for _, segment := range strings.FieldsFunc(raw, func(character rune) bool {
-		return !unicode.IsLetter(character) && !unicode.IsDigit(character)
+		return !unicode.IsLetter(character) && !unicode.IsDigit(character) && !unicode.IsMark(character)
 	}) {
 		variants = append(variants, strings.ToLower(segment))
 	}
@@ -7045,6 +7348,10 @@ func searchUnicodeTokenVariants(raw string) []string {
 		}
 	}
 	for i, r := range runes {
+		if unicode.IsMark(r) && len(current) > 0 {
+			current = append(current, r)
+			continue
+		}
 		if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
 			flush()
 			continue
@@ -7142,6 +7449,13 @@ func searchTermCounts(text string, q searchQuery) (map[string]int, int) {
 				counts[strings.Clone(token)]++
 			}
 		}
+		// Accent-free spellings and unspaced-script segments are evidence for
+		// a term, not more tokens in the region.
+		for _, token := range searchDerivedTokenVariants(wholeTokens) {
+			if q.termSet[token] && !q.inferredAbbreviations[token] {
+				counts[token]++
+			}
+		}
 		countSearchAliases(counts, q, wholeTokens)
 	}
 	return counts, length
@@ -7168,9 +7482,15 @@ func countSearchAliases(counts map[string]int, q searchQuery, tokens []string) {
 
 func textMatchesSearchQuery(q searchQuery, text string) bool {
 	lower := strings.ToLower(text)
+	views := append([]string{lower}, searchTextViews(lower)...)
 	for _, term := range q.terms {
-		if !q.inferredAbbreviations[term] && strings.Contains(lower, term) {
-			return true
+		if q.inferredAbbreviations[term] {
+			continue
+		}
+		for _, view := range views {
+			if strings.Contains(view, term) {
+				return true
+			}
 		}
 	}
 	if len(q.aliasTokens) > 0 {
@@ -7221,6 +7541,9 @@ func pathSearchScore(q searchQuery, filePath string) float64 {
 	lower := strings.ToLower(filepath.ToSlash(filePath))
 	base := strings.ToLower(filepath.Base(filePath))
 	score := 0.0
+	if searchQueryNamesPath(q, lower) {
+		score += searchNamedPathScore
+	}
 	for _, term := range q.terms {
 		weight := q.weights[term]
 		if !q.inferredAbbreviations[term] && weight != 1 && weight < 1.25 {
@@ -7351,6 +7674,13 @@ func searchDocumentationArtifactPath(lower string) bool {
 	return searchDocumentationClassPath(lower, filepath.Base(lower), dirs)
 }
 
+var searchGeneratedSuffixes = []string{
+	".g.dart", ".freezed.dart", ".gr.dart", ".mocks.dart",
+	".pb.go", ".pb.gw.go", "_pb2.py", "_pb2_grpc.py", ".pb.cc", ".pb.h",
+	".designer.cs", ".g.cs", ".g.i.cs",
+	".bundle.js", ".bundle.mjs", ".chunk.js", ".min.mjs", ".min.cjs", ".min.css",
+}
+
 func searchGeneratedArtifactPath(lower string) bool {
 	base := filepath.Base(lower)
 	// Amalgamated / single-header / concatenated build artifacts: a generated COPY of
@@ -7362,6 +7692,16 @@ func searchGeneratedArtifactPath(lower string) bool {
 		strings.Contains(lower, "amalgamat") || strings.Contains(lower, "/onefile/") ||
 		strings.Contains(lower, "/amalgamation/") {
 		return true
+	}
+	// Code generators name their output by a fixed suffix, such as Dart's
+	// build_runner `.g.dart` or a bundler's `.bundle.js`.
+	if base == "bundle.js" {
+		return true
+	}
+	for _, suffix := range searchGeneratedSuffixes {
+		if strings.HasSuffix(base, suffix) {
+			return true
+		}
 	}
 	return strings.Contains(lower, "/generated/") || strings.Contains(lower, "/dist/") ||
 		strings.Contains(lower, "/build/") || strings.Contains(lower, "/gen/") ||

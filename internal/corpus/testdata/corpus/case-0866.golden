@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages Java=semantic
+file "a/ATest.java" Java
+file "b/OnClickListener.java" Java
+file "c/ExternalImpl.java" Java
+symbol Java:a/ATest.java:class:ATest 2-8 "public class ATest"
+symbol Java:a/ATest.java:method:ATest.t 3-7 "void t()" qualified "ATest.t" in Java:a/ATest.java:class:ATest
+symbol Java:a/ATest.java:method:ATest.onClick 5-5 "public void onClick()" qualified "ATest.onClick" in Java:a/ATest.java:class:ATest
+symbol Java:b/OnClickListener.java:interface:OnClickListener 2-2 "public interface OnClickListener"
+symbol Java:b/OnClickListener.java:method:OnClickListener.onClick 2-2 "void onClick()" qualified "OnClickListener.onClick" in Java:b/OnClickListener.java:interface:OnClickListener
+symbol Java:c/ExternalImpl.java:class:ExternalImpl 2-2 "public class ExternalImpl implements OnClickListener"
+symbol Java:c/ExternalImpl.java:method:ExternalImpl.onClick 2-2 "public void onClick()" qualified "ExternalImpl.onClick" in Java:c/ExternalImpl.java:class:ExternalImpl
+CALLS Java:a/ATest.java:method:ATest.t -> Java:a/ATest.java:method:ATest.onClick exact 0.92 file/symbol
+CONSTRUCTS Java:a/ATest.java:method:ATest.t -> Java:b/OnClickListener.java:interface:OnClickListener import_resolved 0.86 module/symbol
+CONTAINS Java:a/ATest.java:class:ATest -> Java:a/ATest.java:method:ATest.onClick exact 1 file/symbol
+CONTAINS Java:a/ATest.java:class:ATest -> Java:a/ATest.java:method:ATest.t exact 1 file/symbol
+CONTAINS Java:b/OnClickListener.java:interface:OnClickListener -> Java:b/OnClickListener.java:method:OnClickListener.onClick exact 1 file/symbol
+CONTAINS Java:c/ExternalImpl.java:class:ExternalImpl -> Java:c/ExternalImpl.java:method:ExternalImpl.onClick exact 1 file/symbol
+DEFINES file:a/ATest.java -> Java:a/ATest.java:class:ATest exact 1 file/symbol
+DEFINES file:a/ATest.java -> Java:a/ATest.java:method:ATest.onClick exact 1 file/symbol
+DEFINES file:a/ATest.java -> Java:a/ATest.java:method:ATest.t exact 1 file/symbol
+DEFINES file:b/OnClickListener.java -> Java:b/OnClickListener.java:interface:OnClickListener exact 1 file/symbol
+DEFINES file:b/OnClickListener.java -> Java:b/OnClickListener.java:method:OnClickListener.onClick exact 1 file/symbol
+DEFINES file:c/ExternalImpl.java -> Java:c/ExternalImpl.java:class:ExternalImpl exact 1 file/symbol
+DEFINES file:c/ExternalImpl.java -> Java:c/ExternalImpl.java:method:ExternalImpl.onClick exact 1 file/symbol
+IMPLEMENTS Java:c/ExternalImpl.java:class:ExternalImpl -> Java:b/OnClickListener.java:interface:OnClickListener name_only 0.85 module/symbol
+OVERRIDES Java:c/ExternalImpl.java:method:ExternalImpl.onClick -> Java:b/OnClickListener.java:method:OnClickListener.onClick exact 0.85 module/symbol
+records sha256 bb592a0799765aecd9ce88575e51c16a21271d0b8cf543baee97b9b1b7a6b283

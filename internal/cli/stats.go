@@ -101,10 +101,11 @@ var graphLocateVerbs = map[string]bool{
 // rather than trusting this list to be maintained by hand.
 var graphVerbs = map[string]bool{
 	"query": true, "search": true, "context": true, "store": true, "neighbors": true, "impact": true, "diff": true, "commit": true,
-	"checkpoint": true, "analyze": true, "doctor": true, "capabilities": true,
+	"checkpoint": true, "analyze": true, "doctor": true, "cache": true, "capabilities": true,
 	"snapshot": true, "snapshot-query": true, "symbols": true, "edges": true, "index": true,
 	"stats": true, "statusline": true, "def": true, "explain": true, "health": true, "risk": true,
 	"agent-guide": true, "setup": true, "hook": true, "version": true, "help": true,
+	"file": true, "path": true, "entry-points": true, "relation-diff": true,
 }
 
 // semGraphVerbs are the `entire sem` subcommands that answer the same structural question the

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.php" 206
+<?php
+class B {
+    private function _x() { return 1; }
+    public function x() { return $this->_x(); }
+    public function y() { return $this->x(); }
+}
+function outside() { $b = new B(); return $b->x(); }
+

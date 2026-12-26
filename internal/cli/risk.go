@@ -45,26 +45,43 @@ type riskFlags struct {
 	Format      string
 	Profile     string
 	MaxEntities int
+	// MergeBase compares Head with the merge base of Base and Head: --merge-base or A...B.
+	MergeBase bool
+	// IgnoreFiles and IncludeFiles shape both the semantic diff and the graph
+	// snapshot the impact evidence is read from.
+	IgnoreFiles  []string
+	IncludeFiles []string
+	// FailOn and MaxDependents are the optional gate: the command still
+	// writes the whole report, then exits ExitThreshold when either is
+	// exceeded. FailOn is empty and MaxDependents negative when unset.
+	FailOn        riskLevel
+	MaxDependents int
 }
 
 // riskEvidence counts production callers only: a test that calls the changed
 // symbol is a way to verify the change, not something it can break, so tests
 // are counted and listed separately and never raise the risk level.
 type riskEvidence struct {
-	DirectCallers     int                `json:"direct_callers"`
-	TransitiveCallers int                `json:"transitive_callers"`
-	TestCallers       int                `json:"test_callers"`
-	TypeConsumers     int                `json:"type_consumers"`
-	Callees           int                `json:"callees"`
-	TopCallers        []neighborEndpoint `json:"top_callers"`
-	TopTestCallers    []neighborEndpoint `json:"top_test_callers,omitempty"`
+	DirectCallers     int `json:"direct_callers"`
+	TransitiveCallers int `json:"transitive_callers"`
+	TestCallers       int `json:"test_callers"`
+	TypeConsumers     int `json:"type_consumers"`
+	// IncomingTypeConsumers counts only the symbols that use the entity as a
+	// type. TypeConsumers is the whole type section, which also counts the
+	// types the entity itself uses.
+	IncomingTypeConsumers int                `json:"incoming_type_consumers"`
+	Callees               int                `json:"callees"`
+	TopCallers            []neighborEndpoint `json:"top_callers"`
+	TopTestCallers        []neighborEndpoint `json:"top_test_callers,omitempty"`
 }
 
 type riskEntry struct {
-	Name            string       `json:"name"`
-	Kind            string       `json:"kind"`
-	ChangeType      string       `json:"change_type"`
-	FilePath        string       `json:"file_path,omitempty"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	ChangeType string `json:"change_type"`
+	FilePath   string `json:"file_path,omitempty"`
+	// Generated marks an entity in a file diff labelled as generated code.
+	Generated       bool         `json:"generated,omitempty"`
 	StartLine       int          `json:"start_line,omitempty"`
 	DependentsCount int          `json:"dependents_count"`
 	Level           riskLevel    `json:"level"`
@@ -72,6 +89,9 @@ type riskEntry struct {
 	Tests           []string     `json:"affected_tests"`
 	Inference       string       `json:"inference"`
 	Limitations     []string     `json:"limitations,omitempty"`
+	// GraphResolved reports that Evidence was read from the graph for this
+	// entity, so its counts are measurements rather than zeros.
+	GraphResolved bool `json:"graph_resolved"`
 }
 
 type riskReport struct {
@@ -102,10 +122,12 @@ type riskReport struct {
 	PartialFailuresOmitted int                  `json:"partial_failures_omitted,omitempty"`
 	PartialFailureScope    string               `json:"partial_failure_scope,omitempty"`
 	Limitations            []string             `json:"limitations,omitempty"`
+	// Gate is present only when --fail-on or --max-dependents was given.
+	Gate *riskGate `json:"gate,omitempty"`
 }
 
 func parseRiskFlags(args []string) (riskFlags, error) {
-	flags := riskFlags{Base: "HEAD~1", Head: "HEAD", Format: "text", Profile: "full", MaxEntities: defaultRiskMaxEntities}
+	flags := riskFlags{Base: "HEAD~1", Head: "HEAD", Format: "text", Profile: "full", MaxEntities: defaultRiskMaxEntities, MaxDependents: -1}
 	baseSet, headSet, rangeSet := false, false, false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -162,6 +184,18 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 				return flags, err
 			}
 			flags.Profile = item
+		case "--ignore-file":
+			item, err := value()
+			if err != nil {
+				return flags, err
+			}
+			flags.IgnoreFiles = append(flags.IgnoreFiles, item)
+		case "--include-file":
+			item, err := value()
+			if err != nil {
+				return flags, err
+			}
+			flags.IncludeFiles = append(flags.IncludeFiles, item)
 		case "--max-entities":
 			item, err := value()
 			if err != nil {
@@ -172,17 +206,37 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 				return flags, fmt.Errorf("--max-entities requires a positive integer, got %q", item)
 			}
 			flags.MaxEntities = count
+		case "--fail-on":
+			item, err := value()
+			if err != nil {
+				return flags, err
+			}
+			level := riskLevel(item)
+			if level != riskLow && level != riskMedium && level != riskHigh {
+				return flags, fmt.Errorf("risk --fail-on must be low, medium or high, got %q", item)
+			}
+			flags.FailOn = level
+		case "--max-dependents":
+			item, err := value()
+			if err != nil {
+				return flags, err
+			}
+			count, parseErr := strconv.Atoi(item)
+			if parseErr != nil || count < 0 {
+				return flags, fmt.Errorf("--max-dependents requires a non-negative integer, got %q", item)
+			}
+			flags.MaxDependents = count
+		case "--merge-base":
+			flags.MergeBase = true
 		default:
-			base, head, isRange := strings.Cut(arg, "..")
-			if !isRange || strings.HasPrefix(arg, "-") {
+			base, head, mergeBase, isRange := splitRevisionRange(arg)
+			if !isRange {
 				return flags, fmt.Errorf("risk received unexpected argument %q", arg)
 			}
 			if rangeSet || baseSet || headSet {
 				return flags, errors.New("risk accepts one BASE..HEAD range, which cannot be combined with --base or --head")
 			}
-			if strings.HasPrefix(head, ".") {
-				return flags, fmt.Errorf("risk range %q: a three-dot range is not supported; pass --base $(git merge-base A B) --head B", arg)
-			}
+			flags.MergeBase = flags.MergeBase || mergeBase
 			if err := validateRevision("range base", base); err != nil {
 				return flags, err
 			}
@@ -195,11 +249,11 @@ func parseRiskFlags(args []string) (riskFlags, error) {
 	if rangeSet && (baseSet || headSet) {
 		return flags, errors.New("risk accepts one BASE..HEAD range, which cannot be combined with --base or --head")
 	}
-	if flags.Checkpoint != "" && (baseSet || headSet || rangeSet) {
-		return flags, errors.New("risk --checkpoint cannot be combined with --base, --head or a range")
+	if flags.Checkpoint != "" && (baseSet || headSet || rangeSet || flags.MergeBase) {
+		return flags, errors.New("risk --checkpoint cannot be combined with --base, --head, --merge-base or a range")
 	}
-	if flags.Format != "text" && flags.Format != "json" {
-		return flags, fmt.Errorf("risk --format must be text or json, got %q", flags.Format)
+	if flags.Format != "text" && flags.Format != "json" && flags.Format != "markdown" {
+		return flags, fmt.Errorf("risk --format must be text, json or markdown, got %q", flags.Format)
 	}
 	return flags, nil
 }
@@ -219,15 +273,30 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	}
 
 	var diff sem.Result
+	headLabel := flags.Head
 	if flags.Checkpoint != "" {
-		diff, err = sem.AnalyzeCheckpoint(ctx, repo, flags.Checkpoint)
+		diff, err = sem.AnalyzeCheckpointWithOptions(ctx, repo, flags.Checkpoint, sem.AnalyzeOptions{
+			IgnoreFiles:  flags.IgnoreFiles,
+			IncludeFiles: flags.IncludeFiles,
+		})
 	} else {
+		var compared comparison
+		compared, err = resolveComparison(ctx, repo, flags.Base, flags.Head, flags.MergeBase)
+		if err != nil {
+			return err
+		}
+		flags.Base, flags.Head, headLabel = compared.base, compared.head, compared.displayHead()
 		// Match the normal diff command's default budget. The report preserves
 		// the semantic diff's explicit budget warning rather than silently
 		// treating a partial result as a complete changeset.
 		diff, err = sem.AnalyzeGitRangeWithOptions(ctx, repo, flags.Base, flags.Head, nil, sem.AnalyzeOptions{
-			MaxDuration: time.Duration(defaultMaxSeconds) * time.Second,
+			MaxDuration:  time.Duration(defaultMaxSeconds) * time.Second,
+			IgnoreFiles:  flags.IgnoreFiles,
+			IncludeFiles: flags.IncludeFiles,
 		})
+		if err == nil && len(compared.notes) > 0 {
+			diff.Warnings = append(append([]sem.ProviderWarning(nil), compared.notes...), diff.Warnings...)
+		}
 	}
 	if err != nil {
 		return err
@@ -238,11 +307,12 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 	// the checkout's current committed tree.
 	snapshot, _, err := sem.LoadOrBuildProviderSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
 		NoNetwork: true, Worktree: false, Profile: profile,
-	}, resolveCacheDir("", opts.Env.PluginDataDir), false)
+		IgnoreFiles: flags.IgnoreFiles, IncludeFiles: flags.IncludeFiles,
+	}, resolveRepoCacheDir(ctx, repo, "", opts.Env.PluginDataDir), false)
 	if err != nil {
 		return err
 	}
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, false, opts.Stderr)
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, false, opts.Stderr, nil)
 	if closeSource != nil {
 		defer closeSource()
 	}
@@ -252,21 +322,29 @@ func runRisk(ctx context.Context, opts Options, args []string) error {
 		report.Checkpoint = flags.Checkpoint
 		report.Limitations = append(report.Limitations, "checkpoint impact evidence is resolved against the current committed checkout; verify it if the checkpoint commit is not checked out")
 	} else {
-		report.Base, report.Head = flags.Base, flags.Head
+		report.Base, report.Head = flags.Base, headLabel
 	}
 	if profile != sem.ProfileFull {
 		report.Limitations = append(report.Limitations, "the selected graph profile may omit relationship families; use --profile full for the most complete risk evidence")
 	}
+	gateErr := applyRiskGate(&report, flags)
+	var writeErr error
 	switch flags.Format {
 	case "json":
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(report)
+		writeErr = encoder.Encode(report)
 	case "text":
-		return writeRiskText(opts.Stdout, report)
+		writeErr = writeRiskText(opts.Stdout, report)
+	case "markdown":
+		writeErr = writeRiskMarkdown(opts.Stdout, report)
 	default:
-		return fmt.Errorf("risk --format must be text or json, got %q", flags.Format)
+		return fmt.Errorf("risk --format must be text, json or markdown, got %q", flags.Format)
 	}
+	if writeErr != nil {
+		return writeErr
+	}
+	return gateErr
 }
 
 // riskEvidenceMatchesHead prevents a range from being paired with graph data
@@ -294,6 +372,7 @@ type riskChangedEntity struct {
 	// has declarations but no resolved relations, so its risk is not assessed.
 	language   string
 	assessable bool
+	generated  bool
 }
 
 // riskChangeSeverity orders the entities that the per-entity impact analysis will
@@ -323,7 +402,7 @@ func riskChangeSeverity(change sem.EntityChange) int {
 		return 3
 	case "renamed":
 		return 2
-	case "body_changed":
+	case "body_changed", "decoration_changed":
 		return 1
 	default:
 		// "added", and anything a newer sem emits that this build does not rank.
@@ -342,6 +421,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 		semantic[language] = true
 	}
 	var changes []riskChangedEntity
+	generated := sem.GeneratedFiles(diff.Warnings)
 	for _, file := range diff.Files {
 		// An unknown language keeps the historical behaviour: assess it.
 		assessable := file.Language == "" || semantic[file.Language]
@@ -353,7 +433,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 			if path == "" {
 				path = change.OldPath
 			}
-			changes = append(changes, riskChangedEntity{change: change, path: path, language: file.Language, assessable: assessable})
+			changes = append(changes, riskChangedEntity{change: change, path: path, language: file.Language, assessable: assessable, generated: generated[file.Path]})
 		}
 	}
 	report.EntitiesChanged = len(changes)
@@ -418,7 +498,7 @@ func buildRiskReport(diff sem.Result, snapshot sem.ProviderSnapshot, flags riskF
 		report.OverallRisk = riskNotAssessed
 		// diff.Files holds only analyzed files; a skipped one is a warning.
 		if skipped := skippedRiskFiles(diff.Warnings); skipped > 0 {
-			report.NotAssessedReason = fmt.Sprintf("%d changed file%s %s skipped because Entire Graph does not analyze %s (see warnings)", skipped, plural(skipped), wasWere(skipped), itThem(skipped))
+			report.NotAssessedReason = fmt.Sprintf("%d changed file%s %s skipped because Entire Graph does not analyze %s (listed as changed, not analysed)", skipped, plural(skipped), wasWere(skipped), itThem(skipped))
 		} else {
 			report.NotAssessedReason = "no files changed between base and head"
 		}
@@ -453,7 +533,7 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 	if line == 0 {
 		line = change.BeforeStartLine
 	}
-	entry := riskEntry{Name: name, Kind: change.Kind, ChangeType: change.Type, FilePath: item.path, StartLine: line, DependentsCount: change.DependentsCount, Tests: []string{}}
+	entry := riskEntry{Name: name, Kind: change.Kind, ChangeType: change.Type, FilePath: item.path, Generated: item.generated, StartLine: line, DependentsCount: change.DependentsCount, Tests: []string{}}
 	if !item.assessable {
 		entry.Level = riskNotAssessed
 		entry.Inference = fmt.Sprintf("%s is inventory-only: the graph records its declarations but resolves no callers, so no risk was inferred.", item.language)
@@ -479,7 +559,7 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 	annotateImpactCallSites(&impact, readSource)
 	evidence := riskEvidence{
 		DirectCallers: impact.Callers.Direct - impact.Callers.TestsDirect, TransitiveCallers: impact.Callers.Transitive - (impact.Callers.Tests - impact.Callers.TestsDirect),
-		TestCallers: impact.Callers.Tests, TypeConsumers: impact.TypeConsumers.Total, Callees: impact.Callees.Total, TopCallers: []neighborEndpoint{},
+		TestCallers: impact.Callers.Tests, TypeConsumers: impact.TypeConsumers.Total, IncomingTypeConsumers: riskIncomingTypeConsumers(snapshot, impact.Focus.ID), Callees: impact.Callees.Total, TopCallers: []neighborEndpoint{},
 	}
 	for _, caller := range impact.Callers.Entries {
 		if endpointIsTest(caller.Endpoint) {
@@ -489,6 +569,7 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 		}
 	}
 	entry.Evidence = evidence
+	entry.GraphResolved = true
 	entry.Tests = collectAffectedTests(impact)
 	// The short-name dependent count cannot tell test code from production
 	// code. Discount the direct callers the graph resolved to tests, so a
@@ -501,6 +582,39 @@ func buildRiskEntry(snapshot sem.ProviderSnapshot, item riskChangedEntity, readS
 		entry.Limitations = append(entry.Limitations, impact.DegenerateReason)
 	}
 	return entry
+}
+
+// riskIncomingTypeConsumers counts the distinct production symbols that use
+// the focus as a type (USES_TYPE, PARAM_TYPE or RETURNS_TYPE pointing at it).
+// The impact section counts relations in both directions, so a function that
+// merely takes a type would count that type, and one consumer with three
+// type relations would count three times. A relation whose source is not a
+// known symbol is not counted, nor is test code: a conventional test path, or
+// a symbol that is test code or test support by scope (a helper in a Rust
+// #[cfg(test)] module, see sem.TestScopedSymbolIDs), which a path check
+// cannot see.
+func riskIncomingTypeConsumers(snapshot sem.ProviderSnapshot, focusID string) int {
+	sources := map[string]bool{}
+	for _, relation := range snapshot.Relations {
+		if relation.ToID == focusID && relation.FromID != focusID && impactTypeRelation(relation.Type) {
+			sources[relation.FromID] = true
+		}
+	}
+	if len(sources) == 0 {
+		return 0
+	}
+	scoped := sem.TestScopedSymbolIDs(snapshot.Relations)
+	count := 0
+	for _, symbol := range snapshot.Symbols {
+		if !sources[symbol.ID] {
+			continue
+		}
+		if _, test := scoped[symbol.ID]; test || endpointIsTest(endpointForSymbol(symbol)) {
+			continue
+		}
+		count++
+	}
+	return count
 }
 
 // riskFailureScope decides which of the snapshot's partial failures can affect
@@ -686,16 +800,22 @@ func riskInference(change sem.EntityChange, level riskLevel, evidence riskEviden
 	return fmt.Sprintf("%s change has no resolved graph callers or dependents → %s risk.", change.Type, strings.ToUpper(string(level)))
 }
 
-// skippedRiskFiles counts the changed files the diff skipped for having no
-// parser, which it reports as warnings rather than as files.
+// skippedRiskFiles counts the changed files the diff skipped, which it reports
+// as warnings rather than as files: those with no parser, and those outside the
+// graph index such as lockfiles, including the ones the diff counted without
+// naming. An inventory-only file was compared by declaration and is not counted.
 func skippedRiskFiles(warnings []sem.ProviderWarning) int {
 	paths := map[string]bool{}
 	for _, warning := range warnings {
-		if warning.Code == "W_UNSUPPORTED_FILE" && warning.FilePath != "" {
+		if warning.FilePath == "" {
+			continue
+		}
+		if warning.Code == "W_UNSUPPORTED_FILE" || (warning.Code == sem.ChangedNotAnalyzedCode && sem.IsFileSkipped(warning)) {
 			paths[warning.FilePath] = true
 		}
 	}
-	return len(paths)
+	_, unnamed := sem.ChangedNotAnalyzedOmitted(warnings)
+	return len(paths) + unnamed
 }
 
 func wasWere(count int) string {
@@ -746,6 +866,15 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	} else {
 		fmt.Fprintf(out, "Base: %s  Head: %s\n", report.Base, report.Head)
 	}
+	if gate := report.Gate; gate != nil {
+		fmt.Fprintf(out, "GATE: %s (%s)\n", gate.verdict(), gate.thresholds())
+		for _, reason := range gate.Reasons {
+			fmt.Fprintf(out, "  - %s\n", reason)
+		}
+		for _, note := range gate.Notes {
+			fmt.Fprintf(out, "  Note: %s\n", note)
+		}
+	}
 	writeRiskPartialFailures(out, report)
 	if len(report.Entries) == 0 {
 		fmt.Fprintln(out, "No semantic entity changes detected.")
@@ -753,7 +882,11 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	for _, entry := range report.Entries {
 		fmt.Fprintf(out, "\n%s %s  %s [%s]\n", riskIcon(entry.Level), riskLabel(entry.Level), entry.Name, entry.ChangeType)
 		if entry.FilePath != "" {
-			fmt.Fprintf(out, "  Evidence location: %s:%d (%s)\n", entry.FilePath, entry.StartLine, entry.Kind)
+			kind := entry.Kind
+			if entry.Generated {
+				kind += ", generated"
+			}
+			fmt.Fprintf(out, "  Evidence location: %s:%d (%s)\n", entry.FilePath, entry.StartLine, kind)
 		}
 		if entry.Level != riskNotAssessed {
 			fmt.Fprintln(out, "  Graph evidence:")
@@ -780,9 +913,23 @@ func writeRiskText(out io.Writer, report riskReport) error {
 	if len(report.RecommendedTests) > 0 {
 		fmt.Fprintln(out, "  Verify by running the relevant test files; recommendations are path-based, not coverage-based.")
 	}
-	if len(report.Warnings) > 0 {
+	listed, split := sem.SplitChangedNotAnalyzed(report.Warnings)
+	if len(listed) > 0 {
+		fmt.Fprintln(out, "\nCHANGED, NOT ANALYSED")
+		for _, warning := range listed {
+			fmt.Fprintf(out, "  %s: %s [%s]\n", warning.FilePath, sem.ChangedNotAnalyzedReason(warning), warning.Code)
+		}
+	}
+	var warnings []sem.ProviderWarning
+	for _, warning := range split {
+		// Generated files are labelled on their entries instead.
+		if warning.Code != sem.GeneratedFileCode {
+			warnings = append(warnings, warning)
+		}
+	}
+	if len(warnings) > 0 {
 		fmt.Fprintln(out, "\nWARNINGS")
-		for _, warning := range report.Warnings {
+		for _, warning := range warnings {
 			fmt.Fprintf(out, "  %s", warning.Code)
 			if warning.FilePath != "" {
 				fmt.Fprintf(out, " %s", warning.FilePath)
@@ -814,15 +961,24 @@ func writeRiskPartialFailures(out io.Writer, report riskReport) {
 		fmt.Fprintf(out, "PARTIAL FAILURES (%d file%s the graph could not fully read)\n", total, plural(total))
 	}
 	// A file the diff read with the same failure is named, with its
-	// diff-specific effect, under WARNINGS; do not name it twice.
-	named := map[[2]string]bool{}
+	// diff-specific effect, under WARNINGS or CHANGED, NOT ANALYSED; do not
+	// name it twice.
+	named := map[[2]string]string{}
 	for _, warning := range report.Warnings {
-		named[[2]string{warning.Code, filepath.ToSlash(warning.FilePath)}] = true
+		section := "WARNINGS"
+		if sem.IsChangedNotAnalyzed(warning) {
+			section = "CHANGED, NOT ANALYSED"
+		}
+		named[[2]string{warning.Code, filepath.ToSlash(warning.FilePath)}] = section
 	}
-	underWarnings := 0
+	underWarnings, underNotAnalyzed := 0, 0
 	for _, failure := range report.PartialFailures {
-		if failure.FilePath != "" && named[[2]string{failure.Code, filepath.ToSlash(failure.FilePath)}] {
-			underWarnings++
+		if section := named[[2]string{failure.Code, filepath.ToSlash(failure.FilePath)}]; failure.FilePath != "" && section != "" {
+			if section == "WARNINGS" {
+				underWarnings++
+			} else {
+				underNotAnalyzed++
+			}
 			continue
 		}
 		fmt.Fprintf(out, "  %s", failure.Code)
@@ -838,6 +994,9 @@ func writeRiskPartialFailures(out io.Writer, report riskReport) {
 	}
 	if underWarnings > 0 {
 		fmt.Fprintf(out, "  %d more listed under WARNINGS\n", underWarnings)
+	}
+	if underNotAnalyzed > 0 {
+		fmt.Fprintf(out, "  %d more listed under CHANGED, NOT ANALYSED\n", underNotAnalyzed)
 	}
 	if report.PartialFailuresOmitted > 0 {
 		fmt.Fprintf(out, "  ... and %d more not listed\n", report.PartialFailuresOmitted)

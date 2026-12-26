@@ -1,0 +1,7 @@
+fixture-archive v1
+file "s.sql" 201
+SET NOCOUNT ON;
+CREATE TABLE dbo.Customers (Id INT PRIMARY KEY);
+CREATE TABLE dbo.Orders (Id INT, CustomerId INT REFERENCES dbo.Customers(Id));
+CREATE VIEW dbo.OpenOrders AS SELECT Id FROM dbo.Orders;
+

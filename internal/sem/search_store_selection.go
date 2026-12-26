@@ -16,6 +16,10 @@ type searchSelectionStore struct {
 	rename         func(string) string
 	symbolsTotal   int
 	refreshHistory bool
+	// The IDs of symbols search never ranks, read once (see excludedSymbols).
+	excludedIDs    map[string]bool
+	excludedJSON   string
+	excludedLoaded bool
 }
 
 func openSearchSelectionStore(ctx context.Context, entry cacheEntry, absRepo, commit, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions) (preloadedCompleteSnapshot, bool) {
@@ -38,7 +42,7 @@ func openSearchSelectionStore(ctx context.Context, entry cacheEntry, absRepo, co
 	}
 	storedKey := cache.Snapshot.Header.RepoKey
 	counts, err := readSearchStoreRelationCounts(ctx, db, &cache)
-	if err != nil || readSearchStoreFiles(ctx, db, &cache) != nil {
+	if err != nil || readSearchStoreFiles(ctx, db, &cache) != nil || readSearchStoreGenerated(ctx, db, store.meta, &cache) != nil {
 		return miss()
 	}
 	// The binder needs every file to compute history and whole-graph stats.
@@ -57,7 +61,7 @@ func openSearchSelectionStore(ctx context.Context, entry cacheEntry, absRepo, co
 	if storedKey != repositoryKey {
 		reader.rename = localIDRewriter(storedKey, repositoryKey)
 	}
-	return preloadedCompleteSnapshot{snapshot: bound.Snapshot, store: reader}, true
+	return preloadedCompleteSnapshot{snapshot: bound.Snapshot, store: reader, byteOrderMarksRecorded: cache.ByteOrderMarksRecorded}, true
 }
 
 // Pass paths, never the (potentially much larger) set of IDs, as one bind.

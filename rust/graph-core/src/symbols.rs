@@ -122,7 +122,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             let digest = if lang == "Markdown" && e.kind == "section" {
                 hash(&normalize(&e.signature))
             } else {
-                hash(&e.signature)
+                hash(e.id_signature.as_deref().unwrap_or(&e.signature))
             };
             id.push_str(&digest);
             let ord = ordinals.entry(id.clone()).or_default();
@@ -137,7 +137,10 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         // when the parent and child occupy a single line.
         let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
-        if hdl {
+        // A manifest's dependency records sit beside its generic section
+        // and setting records. Neither contains the other.
+        let dependency = e.kind == crate::manifests::KIND;
+        if hdl && !dependency {
             while open
                 .last()
                 .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
@@ -146,7 +149,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             lexical = open.last().copied();
             open.push(i);
-        } else if e.start_line > 0 && e.end_line >= e.start_line {
+        } else if !dependency
+            && e.start_line > 0
+            && e.end_line >= e.start_line
+            && !(lang == "OCaml" && e.local)
+        {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -182,8 +189,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             // including literal dots preceding the compound extension.
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
-        } else if matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
+        } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
+            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
+            || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
             || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
+            || dependency
         {
             // Dots in these names are literal. Preserve lexical nesting.
             (lexical, e.name.as_str())
@@ -212,7 +222,19 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };
-            (owner, e.name.rsplit('.').next().unwrap())
+            let name = e.name.rsplit('.').next().unwrap();
+            // An Objective-C method is qualified by its full selector and
+            // named by its first part, so `moveLayout` finds every selector
+            // that starts with it.
+            let name = if lang == "Objective-C" && e.kind == "method" {
+                name.split(':')
+                    .next()
+                    .filter(|first| !first.is_empty())
+                    .unwrap_or(name)
+            } else {
+                name
+            };
+            (owner, name)
         };
         let container_id = owner
             .map(|j| {
@@ -236,7 +258,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         };
         if lang == "Pascal" {
             pascal_names.insert(e.name.to_lowercase(), i);
-        } else {
+        } else if !dependency {
             names.insert(&e.name, i);
         }
         out.push(Symbol {
@@ -253,7 +275,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             file_path: file_path.clone(),
             start_line: e.start_line,
             end_line: e.end_line,
-            signature: e.signature.clone(),
+            // Shown wherever the symbol is, so prompt-steering characters are
+            // neutralised; the ID digest above used the signature as written.
+            signature: crate::syntax::secrets::neutralize_controls(&e.signature).into_owned(),
             body_hash: e.body_hash.as_str().into(),
             language: language.clone(),
             container_id,
@@ -268,6 +292,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
             signature_types: e.signature_types.clone(),
         });
+    }
+    if file.language == "OCaml" {
+        // Keep local lets in the signature counts and ordinals above so
+        // surviving symbols retain their compound IDs. Never index them.
+        out.retain(|symbol| !symbol.local);
     }
     crate::boundaries::append(key, file, &mut out);
     out

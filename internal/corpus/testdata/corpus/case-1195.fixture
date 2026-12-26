@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.zig" 274
+fn helper() i32 { return 1; }
+const Color = enum {
+    red, green,
+    pub fn score(self: Color) i32 { return helper(); }
+};
+const St = struct {
+    x: i32,
+    pub fn score(self: St) i32 { return helper(); }
+};
+fn use(c: Color, s: St) i32 { return c.score() + s.score(); }
+

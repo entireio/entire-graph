@@ -1,0 +1,74 @@
+stats files=1 parsed=1 symbols=18 relations=52 partial_failures=0 completeness=ok
+languages C#=semantic
+file "d.cs" C#
+symbol C#:d.cs:interface:IRepo 2-2 "public interface IRepo"
+symbol C#:d.cs:field:IRepo.Count 2-2 "Count int" qualified "IRepo.Count" in C#:d.cs:interface:IRepo
+symbol C#:d.cs:method:IRepo.Save 2-2 "void Save()" qualified "IRepo.Save" in C#:d.cs:interface:IRepo
+symbol C#:d.cs:class:SqlRepo 3-3 "public class SqlRepo : IRepo"
+symbol C#:d.cs:field:SqlRepo.Count 3-3 "Count int" qualified "SqlRepo.Count" in C#:d.cs:class:SqlRepo
+symbol C#:d.cs:method:SqlRepo.Save 3-3 "public void Save()" qualified "SqlRepo.Save" in C#:d.cs:class:SqlRepo
+symbol C#:d.cs:class:MemRepo 4-4 "public class MemRepo : IRepo"
+symbol C#:d.cs:field:MemRepo.Count 4-4 "Count int" qualified "MemRepo.Count" in C#:d.cs:class:MemRepo
+symbol C#:d.cs:method:MemRepo.Save 4-4 "public void Save()" qualified "MemRepo.Save" in C#:d.cs:class:MemRepo
+symbol C#:d.cs:interface:ISolo 5-5 "public interface ISolo"
+symbol C#:d.cs:method:ISolo.Go 5-5 "void Go()" qualified "ISolo.Go" in C#:d.cs:interface:ISolo
+symbol C#:d.cs:class:OnlyOne 6-6 "public class OnlyOne : ISolo"
+symbol C#:d.cs:method:OnlyOne.Go 6-6 "public void Go()" qualified "OnlyOne.Go" in C#:d.cs:class:OnlyOne
+symbol C#:d.cs:class:Svc 7-11 "public class Svc"
+symbol C#:d.cs:field:Svc._repo 8-8 "_repo IRepo" qualified "Svc._repo" in C#:d.cs:class:Svc
+symbol C#:d.cs:field:Svc._solo 8-8 "_solo ISolo" qualified "Svc._solo" in C#:d.cs:class:Svc
+symbol C#:d.cs:method:Svc.Svc 9-9 "public Svc(IRepo repo, ISolo solo)" qualified "Svc.Svc" in C#:d.cs:class:Svc
+symbol C#:d.cs:method:Svc.Run 10-10 "public void Run(IRepo r, ISolo s)" qualified "Svc.Run" in C#:d.cs:class:Svc
+CALLS C#:d.cs:method:Svc.Run -> C#:d.cs:method:IRepo.Save type_inferred 0.83 file/symbol
+CALLS C#:d.cs:method:Svc.Run -> C#:d.cs:method:ISolo.Go type_inferred 0.83 file/symbol
+CALLS C#:d.cs:method:Svc.Run -> C#:d.cs:method:MemRepo.Save type_inferred 0.7 file/symbol
+CALLS C#:d.cs:method:Svc.Run -> C#:d.cs:method:OnlyOne.Go type_inferred 0.7 file/symbol
+CALLS C#:d.cs:method:Svc.Run -> C#:d.cs:method:SqlRepo.Save type_inferred 0.7 file/symbol
+CONTAINS C#:d.cs:class:MemRepo -> C#:d.cs:field:MemRepo.Count exact 1 file/symbol
+CONTAINS C#:d.cs:class:MemRepo -> C#:d.cs:method:MemRepo.Save exact 1 file/symbol
+CONTAINS C#:d.cs:class:OnlyOne -> C#:d.cs:method:OnlyOne.Go exact 1 file/symbol
+CONTAINS C#:d.cs:class:SqlRepo -> C#:d.cs:field:SqlRepo.Count exact 1 file/symbol
+CONTAINS C#:d.cs:class:SqlRepo -> C#:d.cs:method:SqlRepo.Save exact 1 file/symbol
+CONTAINS C#:d.cs:class:Svc -> C#:d.cs:field:Svc._repo exact 1 file/symbol
+CONTAINS C#:d.cs:class:Svc -> C#:d.cs:field:Svc._solo exact 1 file/symbol
+CONTAINS C#:d.cs:class:Svc -> C#:d.cs:method:Svc.Run exact 1 file/symbol
+CONTAINS C#:d.cs:class:Svc -> C#:d.cs:method:Svc.Svc exact 1 file/symbol
+CONTAINS C#:d.cs:interface:IRepo -> C#:d.cs:field:IRepo.Count exact 1 file/symbol
+CONTAINS C#:d.cs:interface:IRepo -> C#:d.cs:method:IRepo.Save exact 1 file/symbol
+CONTAINS C#:d.cs:interface:ISolo -> C#:d.cs:method:ISolo.Go exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:class:MemRepo exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:class:OnlyOne exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:class:SqlRepo exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:class:Svc exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:field:IRepo.Count exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:field:MemRepo.Count exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:field:SqlRepo.Count exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:field:Svc._repo exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:field:Svc._solo exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:interface:IRepo exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:interface:ISolo exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:method:IRepo.Save exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:method:ISolo.Go exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:method:MemRepo.Save exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:method:OnlyOne.Go exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:method:SqlRepo.Save exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:method:Svc.Run exact 1 file/symbol
+DEFINES file:d.cs -> C#:d.cs:method:Svc.Svc exact 1 file/symbol
+IMPLEMENTS C#:d.cs:class:MemRepo -> C#:d.cs:interface:IRepo exact 0.7 file/symbol
+IMPLEMENTS C#:d.cs:class:OnlyOne -> C#:d.cs:interface:ISolo exact 0.7 file/symbol
+IMPLEMENTS C#:d.cs:class:SqlRepo -> C#:d.cs:interface:IRepo exact 0.7 file/symbol
+OVERRIDES C#:d.cs:method:MemRepo.Save -> C#:d.cs:method:IRepo.Save exact 0.85 module/symbol
+OVERRIDES C#:d.cs:method:OnlyOne.Go -> C#:d.cs:method:ISolo.Go exact 0.85 module/symbol
+OVERRIDES C#:d.cs:method:SqlRepo.Save -> C#:d.cs:method:IRepo.Save exact 0.85 module/symbol
+PARAM_TYPE C#:d.cs:method:Svc.Run -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
+PARAM_TYPE C#:d.cs:method:Svc.Run -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
+PARAM_TYPE C#:d.cs:method:Svc.Svc -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
+PARAM_TYPE C#:d.cs:method:Svc.Svc -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
+READS_FIELD C#:d.cs:method:Svc.Run -> C#:d.cs:field:IRepo.Count type_inferred 0.83 file/symbol
+USES_TYPE C#:d.cs:class:Svc -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
+USES_TYPE C#:d.cs:class:Svc -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
+USES_TYPE C#:d.cs:method:Svc.Run -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
+USES_TYPE C#:d.cs:method:Svc.Run -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
+USES_TYPE C#:d.cs:method:Svc.Svc -> C#:d.cs:interface:IRepo import_resolved 0.85 module/symbol
+USES_TYPE C#:d.cs:method:Svc.Svc -> C#:d.cs:interface:ISolo import_resolved 0.85 module/symbol
+records sha256 7acde892355ae1376f6c07267ca102ba24388e939bb86d9d43beb5947e251271

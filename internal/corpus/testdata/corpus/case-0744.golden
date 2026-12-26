@@ -1,0 +1,39 @@
+stats files=4 parsed=4 symbols=11 relations=20 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "Ctl.swift" Swift
+file "Data.swift" Swift
+file "NSLock.swift" Swift
+file "Use.swift" Swift
+external external:import:Foundation import "Foundation"
+symbol Swift:Ctl.swift:struct:P 1-4 "struct P"
+symbol Swift:Ctl.swift:field:P.engine 2-2 "engine Engine" qualified "P.engine" in Swift:Ctl.swift:struct:P
+symbol Swift:Ctl.swift:method:P.go 3-3 "func go()" qualified "P.go" in Swift:Ctl.swift:struct:P
+symbol Swift:Data.swift:class:Data 1-3 "class Data"
+symbol Swift:Data.swift:method:Data.count 2-2 "func count() -> Int" qualified "Data.count" in Swift:Data.swift:class:Data
+symbol Swift:NSLock.swift:class:Engine 1-3 "class Engine"
+symbol Swift:NSLock.swift:method:Engine.play 2-2 "func play()" qualified "Engine.play" in Swift:NSLock.swift:class:Engine
+symbol Swift:Use.swift:struct:Holder 2-6 "struct Holder"
+symbol Swift:Use.swift:field:Holder.payload 3-3 "payload Foundation.Data" qualified "Holder.payload" in Swift:Use.swift:struct:Holder
+symbol Swift:Use.swift:field:Holder.lock 4-4 "lock NSLock" qualified "Holder.lock" in Swift:Use.swift:struct:Holder
+symbol Swift:Use.swift:method:Holder.size 5-5 "func size() -> Int" qualified "Holder.size" in Swift:Use.swift:struct:Holder
+CONTAINS Swift:Ctl.swift:struct:P -> Swift:Ctl.swift:field:P.engine exact 1 file/symbol
+CONTAINS Swift:Ctl.swift:struct:P -> Swift:Ctl.swift:method:P.go exact 1 file/symbol
+CONTAINS Swift:Data.swift:class:Data -> Swift:Data.swift:method:Data.count exact 1 file/symbol
+CONTAINS Swift:NSLock.swift:class:Engine -> Swift:NSLock.swift:method:Engine.play exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:Holder -> Swift:Use.swift:field:Holder.lock exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:Holder -> Swift:Use.swift:field:Holder.payload exact 1 file/symbol
+CONTAINS Swift:Use.swift:struct:Holder -> Swift:Use.swift:method:Holder.size exact 1 file/symbol
+DEFINES file:Ctl.swift -> Swift:Ctl.swift:field:P.engine exact 1 file/symbol
+DEFINES file:Ctl.swift -> Swift:Ctl.swift:method:P.go exact 1 file/symbol
+DEFINES file:Ctl.swift -> Swift:Ctl.swift:struct:P exact 1 file/symbol
+DEFINES file:Data.swift -> Swift:Data.swift:class:Data exact 1 file/symbol
+DEFINES file:Data.swift -> Swift:Data.swift:method:Data.count exact 1 file/symbol
+DEFINES file:NSLock.swift -> Swift:NSLock.swift:class:Engine exact 1 file/symbol
+DEFINES file:NSLock.swift -> Swift:NSLock.swift:method:Engine.play exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:field:Holder.lock exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:field:Holder.payload exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:method:Holder.size exact 1 file/symbol
+DEFINES file:Use.swift -> Swift:Use.swift:struct:Holder exact 1 file/symbol
+IMPORTS file:Use.swift -> external:import:Foundation name_only 0.8 external/external
+USES_TYPE Swift:Ctl.swift:struct:P -> Swift:NSLock.swift:class:Engine name_only 0.75 module/symbol
+records sha256 fdc2f041e9f64bc4a52069dcf5156e85fc1259add58502b292ec65fe44547f7f

@@ -1,0 +1,42 @@
+fixture-archive v1
+file ".env" 12
+API_KEY=abc
+
+file "Code.gs" 57
+function onOpen() { helperGs(); }
+function helperGs() {}
+
+file "Dockerfile" 24
+FROM alpine
+RUN echo hi
+
+file "Makefile" 14
+all:
+	echo hi
+
+file "src/api_key.rb" 24
+def api_key_lookup; end
+
+file "src/control.py" 83
+from credentials import load_credentials
+def main():
+    return load_credentials()
+
+file "src/credentials.py" 38
+def load_credentials():
+    return {}
+
+file "src/password_reset.js" 58
+export function resetPassword() { return tokenColorX(); }
+
+file "src/secret_manager.go" 35
+package src
+func RotateSecret() {}
+
+file "src/tokens.ts" 48
+export function tokenColor() { return "#fff"; }
+
+file "tokens.css" 53
+:root { --brand: #fff; }
+.a { color: var(--brand); }
+

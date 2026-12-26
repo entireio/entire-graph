@@ -1,0 +1,24 @@
+fixture-archive v1
+file "A.kt" 620
+package app
+class Svc { fun handle(): Int { return 1 } }
+class Other { fun handle(): Int { return 2 } }
+object Utils { fun util(): Int { return 2 } }
+fun makeOther(): Other { return Other() }
+class Builder { fun handle(): Int { return 3 } }
+class Host(val svc: Svc) {
+    fun handle(): Int { return 0 }
+    fun shadow(): Int {
+        val svc = makeOther()
+        return svc.handle()
+    }
+    fun lam(items: List<Other>): Int {
+        items.forEach { svc -> svc.handle() }
+        return 0
+    }
+    fun recv(): Builder {
+        return Builder().apply { handle() }
+    }
+    fun obj(): Int { return Utils.util() }
+}
+

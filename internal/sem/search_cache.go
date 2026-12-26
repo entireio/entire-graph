@@ -16,6 +16,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
@@ -86,7 +87,9 @@ import (
 // v58 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
 // marks every function in such a module as a test or test support, and limits
 // an inner #![cfg(test)] in an inline module to that module.
-const searchSnapshotCacheVersion = "search-snapshot-v58-" + IdentityRevision
+// v59 retires snapshots listed before submodules, symlinks and the built-in
+// directory rule were reported, and before a rule could re-include that directory.
+const searchSnapshotCacheVersion = "search-snapshot-v59-" + IdentityRevision
 
 type cachedSymbolByteRange struct {
 	Start int `json:"start"`
@@ -100,6 +103,8 @@ type cachedCPPSymbol struct {
 }
 
 type cachedSearchSnapshot struct {
+	encodeContext context.Context // Only set during explicit, verified publication.
+	publication   *storePublication
 	// Older entries without parser provenance remain usable for clean hits.
 	ParseMetadata   bool                       `json:"parse_metadata,omitempty"`
 	CPP             map[string]cachedCPPSymbol `json:"cpp,omitempty"`
@@ -119,7 +124,15 @@ type cachedSearchSnapshot struct {
 	// intentionally absent from the public wire format, but relation resolution
 	// consumes them. Preserve those internal fields so a complete preindex can
 	// derive an exact selective view without reparsing source files.
-	FileLines        map[string]int                   `json:"file_lines,omitempty"`
+	FileLines map[string]int `json:"file_lines,omitempty"`
+	// ByteOrderMarkedFiles are the IDs of files recorded as starting with a
+	// byte-order mark (FileRecord.ByteOrderMarked); ByteOrderMarksRecorded
+	// says the list is complete, so a warm query need not scan for them.
+	ByteOrderMarkedFiles   []string `json:"byte_order_marked_files,omitempty"`
+	ByteOrderMarksRecorded bool     `json:"byte_order_marks_recorded,omitempty"`
+	// GeneratedFiles lists the IDs of files whose opening comments carry a
+	// code generator's notice (FileRecord.Generated).
+	GeneratedFiles   []string                         `json:"generated_files,omitempty"`
 	LocalSymbolIDs   []string                         `json:"local_symbol_ids,omitempty"`
 	SymbolByteRanges map[string]cachedSymbolByteRange `json:"symbol_byte_ranges,omitempty"`
 	// A nested declaration may be visible in only part of its container.
@@ -209,6 +222,9 @@ type preloadedCompleteSnapshot struct {
 	// Only query may defer materializing the records until preselection.
 	// When set, snapshot contains the full header, files and fresh history.
 	store *searchSelectionStore
+	// byteOrderMarksRecorded says the cache recorded FileRecord.ByteOrderMarked
+	// for every file of snapshot, so search need not scan for the marks.
+	byteOrderMarksRecorded bool
 }
 
 func loadCachedCompleteSearchSnapshot(
@@ -298,9 +314,10 @@ func loadSearchPreindex(
 		return preloadedCompleteSnapshot{}, false, nil
 	}
 	return preloadedCompleteSnapshot{
-		snapshot:        cached.Snapshot,
-		generation:      generation,
-		generationKnown: generationErr == nil,
+		snapshot:               cached.Snapshot,
+		generation:             generation,
+		generationKnown:        generationErr == nil,
+		byteOrderMarksRecorded: cached.ByteOrderMarksRecorded,
 	}, true, nil
 }
 
@@ -800,15 +817,28 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
-	commit, tree, err := resolveCommittedHEAD(ctx, absRepo)
+	// Hashing the companion is independent of Git setup. Its once-only
+	// result (including any error) is consumed by both cache keys below.
+	digestDone := make(chan struct{})
+	go func(digest func() ([]byte, error)) { defer close(digestDone); _, _ = digest() }(options.engineDigest)
+	// Resolve HEAD, repository identity and both cache keys under one
+	// setup receipt. Source preparation still validates its own Git inputs.
+	setup, err := WithGitMetadataValidationForSetup(ctx, absRepo)
+	<-digestDone
+	if err != nil {
+		return ProviderSnapshot{}, false, err
+	}
+	commit, tree, err := resolveCommittedHEAD(setup, absRepo)
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("resolve committed HEAD for preindex: %w", err)
 	}
 	// A forced rebuild skips the query pipeline, which is where a use is
 	// otherwise noted; noting it here covers both, and the second is a no-op.
-	noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
-	repositoryKey := repoKey(ctx, absRepo)
-	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, ctx)
+	// It also sweeps stale staging files unconditionally (see noteIndexCacheVersionUse).
+	noteIndexCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+	repositoryKey := repoKey(setup, absRepo)
+	options.indexScope = cacheCheckoutScope(absRepo, setup)
+	key, err := searchSnapshotKey(absRepo, repositoryKey, providerVersion, tree, options, setup)
 	if err != nil {
 		return ProviderSnapshot{}, false, err
 	}
@@ -821,19 +851,55 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 	}
 	var snapshot ProviderSnapshot
 	var cacheHit bool
+	if options.IndexResolution != nil {
+		*options.IndexResolution = IndexResolutionStats{}
+	}
+	if options.IndexMisses != nil {
+		*options.IndexMisses = []IndexMiss{}
+	}
+	if options.IndexTimings != nil {
+		*options.IndexTimings = IndexTimings{}
+	}
+	options.extraction = newIndexExtraction(setup, cacheDir, absRepo, repositoryKey, providerVersion, options)
+	pub := newStorePublication(options)
+	if options.IndexStore != nil {
+		defer func() { *options.IndexStore = pub.stats }()
+	}
+	pub.stats.Mode = "skipped"
+	if !searchStoreEnabled() {
+		pub.stats.Mode = "disabled"
+	}
+	if options.IndexFilesReused != nil {
+		*options.IndexFilesReused = 0
+	}
 	// The load below writes nothing (persistBuilt is false), so a digest it
 	// hashes while checking the store sidecar still describes the entry when
 	// the hit's sidecar repair checks it again.
 	hitCtx := withEntryDigestMemo(ctx)
 	damage := &cacheDamageNote{}
-	if options.ForceRebuild {
-		// --force: rebuild from HEAD regardless of any cached entry. The fresh
-		// snapshot overwrites that entry below so later queries serve it.
-		snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
-	} else {
+	// Setup has already pinned a complete, non-derived entry. Use the
+	// same validating reader as queries without repeating HEAD and key discovery.
+	if !options.ForceRebuild {
 		options.cacheDamage = damage
-		// The complete entry is persisted below, verified, rather than best effort here.
-		snapshot, cacheHit, err = loadOrBuildSearchSnapshotPersisting(hitCtx, absRepo, providerVersion, options, cacheDir, false, nil, false)
+		if cached, ok := loadCachedSearchSnapshot(entry, absRepo, commit, repositoryKey, providerVersion, tree, options, hitCtx); ok && cached.DerivedFrom == "" {
+			snapshot, cacheHit = cached.Snapshot, true
+		}
+	}
+	if !cacheHit {
+		snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
+		// A damaged frame or a companion that does not implement reuse
+		// cannot prevent a normal index. Never retry cancellation.
+		if err != nil && ctx.Err() == nil && options.extraction != nil && options.extraction.reused > 0 {
+			damage.record(fmt.Errorf("cached extraction rejected: %w", err))
+			options.extraction = &indexExtraction{entry: options.extraction.entry, retry: true}
+			if options.IndexTimings != nil {
+				*options.IndexTimings = IndexTimings{}
+			}
+			if options.IndexMisses != nil {
+				*options.IndexMisses = []IndexMiss{}
+			}
+			snapshot, err = BuildProviderSnapshotWithOptions(ctx, absRepo, providerVersion, options)
+		}
 	}
 	if err != nil {
 		return ProviderSnapshot{}, false, err
@@ -861,7 +927,18 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		// start failing on, say, a full disk. The complete entry is durable and
 		// every lookup falls back to it. The failure is surfaced as a header
 		// warning instead, never dropped.
-		if err := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey); err != nil {
+		repairStart := time.Now()
+		if searchStoreEnabled() {
+			pub.stats.Mode = "cache_hit"
+		}
+		repairErr := repairSearchStoreSidecarForEntry(hitCtx, entry, tree, absRepo, repositoryKey, pub)
+		if repairErr != nil {
+			pub.stats = IndexStoreStats{Mode: "failed"}
+		}
+		if t := options.IndexTimings; t != nil {
+			t.StorePublication = time.Since(repairStart).Seconds() * 1000
+		}
+		if err := repairErr; err != nil {
 			if ctx.Err() != nil {
 				return ProviderSnapshot{}, false, ctx.Err()
 			}
@@ -874,26 +951,44 @@ func preindexProviderSnapshotWithPersistenceVerifier(
 		if symbols, relations, ok := readSearchSnapshotCounts(entry); !ok || symbols != stats.Symbols || relations != stats.Relations {
 			_ = writeSearchSnapshotCounts(entry, cachedSearchSnapshot{Snapshot: snapshot})
 		}
+		if options.IndexFilesReused != nil {
+			*options.IndexFilesReused = stats.Files
+		}
 		return snapshot, true, nil
 	}
-	if options.ForceRebuild {
-		// Match loadOrBuildSearchSnapshot's re-stamp: report the commit this call
-		// serves, not whatever HEAD happened to be mid-build on a same-tree race.
-		snapshot.Header.Commit = commit
+	if stats := options.IndexResolution; stats != nil {
+		*stats = IndexResolutionStats{FilesResolved: snapshot.Header.Stats.ParsedFiles, ResolutionFallback: true}
+		if options.extraction != nil && options.extraction.resolution != nil {
+			*stats = *options.extraction.resolution
+		}
 	}
+	if options.extraction != nil && options.IndexFilesReused != nil {
+		*options.IndexFilesReused = options.extraction.reused
+	}
+	// An empty commit can move HEAD without changing the validated tree.
+	snapshot.Header.Commit = commit
 	if partialFailuresRunDependent(snapshot.Header.PartialFailures) {
 		// The durable artifact `index` promises is this tree's answer, and a
 		// parse timeout is not part of it. Report the snapshot as built, leave
 		// any earlier entry in place, and say why nothing was stored.
 		return damage.annotate(withSnapshotNotCached(snapshot)), false, nil
 	}
+	serializeStart := time.Now()
 	cache := newCachedSearchSnapshot(providerVersion, commit, tree, options, snapshot, ctx)
-	storeErr, err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest)
+	cache.publication = pub
+	storeErr, err := persistVerifiedSearchSnapshot(ctx, entry, cache, readPersistedDigest, options.IndexTimings)
 	if err != nil {
 		return ProviderSnapshot{}, false, fmt.Errorf("persist preindex snapshot: %w", err)
 	}
+	if storeErr != nil {
+		pub.stats = IndexStoreStats{Mode: "failed"}
+	}
 	if storeErr != nil && ctx.Err() != nil {
 		return ProviderSnapshot{}, false, ctx.Err()
+	}
+	options.extraction.publish(snapshot.Header)
+	if t := options.IndexTimings; t != nil {
+		t.Serialization = time.Since(serializeStart).Seconds()*1000 - t.StorePublication
 	}
 	// A sidecar that could not be written does not fail the index, for the
 	// reason given on the hit path above; it is a header warning instead.
@@ -945,10 +1040,12 @@ func persistVerifiedSearchSnapshot(
 	entry cacheEntry,
 	cache cachedSearchSnapshot,
 	readPersistedDigest func(cacheEntry) (cacheDigest, error),
+	timings *IndexTimings,
 ) (storeErr, err error) {
 	if err := refuseTruncatedSnapshot(cache); err != nil {
 		return nil, err
 	}
+	cache.encodeContext = ctx
 	var verifyErr error
 	for attempt := 0; attempt < 2; attempt++ {
 		written, err := entry.writeDigest("snapshot", cache)
@@ -968,7 +1065,12 @@ func persistVerifiedSearchSnapshot(
 			// The explicit prebuild is exactly where a reader expects the
 			// sidecar to exist. Its failure does not fail the persist, as in
 			// writeSearchSnapshotAndStore; it is returned as storeErr.
-			return writeSearchStoreSidecar(ctx, entry, written.String(), &cache), nil
+			start := time.Now()
+			storeErr = writeSearchStoreSidecar(ctx, entry, written.String(), &cache)
+			if timings != nil {
+				timings.StorePublication = time.Since(start).Seconds() * 1000
+			}
+			return storeErr, nil
 		}
 	}
 	return nil, verifyErr
@@ -1023,9 +1125,19 @@ func newCachedSearchSnapshotFrom(providerVersion, commit, tree, derivedFrom stri
 	cache.Profile = options.Profile
 	cache.MaxParseBytes = options.MaxParseBytes
 	cache.Worktree = options.Worktree
-	cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
+	cache.RepoScope = options.indexScope
+	if cache.RepoScope == "" {
+		cache.RepoScope = cacheCheckoutScope(snapshot.Header.RepoRoot, contexts...)
+	}
 	cache.Snapshot = snapshot
+	cache.ByteOrderMarksRecorded = true
 	for _, file := range snapshot.Files {
+		if file.ByteOrderMarked {
+			cache.ByteOrderMarkedFiles = append(cache.ByteOrderMarkedFiles, file.ID)
+		}
+		if file.Generated {
+			cache.GeneratedFiles = append(cache.GeneratedFiles, file.ID)
+		}
 		if file.Lines == 0 {
 			continue
 		}
@@ -1113,9 +1225,20 @@ func (cache *cachedSearchSnapshot) addSymbolMetadata(symbol SymbolRecord) {
 }
 
 func restoreCachedSearchInternals(cache *cachedSearchSnapshot) {
+	marked := make(map[string]bool, len(cache.ByteOrderMarkedFiles))
+	for _, id := range cache.ByteOrderMarkedFiles {
+		marked[id] = true
+	}
+	generated := make(map[string]bool, len(cache.GeneratedFiles))
+	for _, id := range cache.GeneratedFiles {
+		generated[id] = true
+	}
 	for index := range cache.Snapshot.Files {
 		cache.Snapshot.Files[index].Lines = cache.FileLines[cache.Snapshot.Files[index].ID]
+		cache.Snapshot.Files[index].ByteOrderMarked = marked[cache.Snapshot.Files[index].ID]
+		cache.Snapshot.Files[index].Generated = generated[cache.Snapshot.Files[index].ID]
 	}
+
 	localIDs := make(map[string]bool, len(cache.LocalSymbolIDs))
 	for _, id := range cache.LocalSymbolIDs {
 		localIDs[id] = true
@@ -1291,14 +1414,8 @@ func deriveSelectiveSearchSnapshot(
 		symbolsByID, filesByID = recordIndexes(selective.Files, recordsByFile, shouldStop)
 	}
 	emitRelation := func(relation RelationRecord) {
-		if !spec.emits(relation.Type) {
+		if !spec.keeps(&relation) {
 			return
-		}
-		if spec.callResolution == "shallow" && !shallowRelationRetained(relation.Type, relation.Resolution) {
-			return
-		}
-		if !spec.includeEvidence {
-			relation.Evidence = nil
 		}
 		if relation.WarningCodes == nil {
 			relation.WarningCodes = []string{}
@@ -1529,6 +1646,9 @@ func searchSnapshotKeyForSchema(schemaVersion, absRepo, repositoryKey, providerV
 // can address the entry an earlier build wrote for the same tree.
 func searchSnapshotKeyForVersions(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, contexts ...context.Context) (string, error) {
 	return searchSnapshotKeyForScope(cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree, options, func() string {
+		if options.indexScope != "" {
+			return options.indexScope
+		}
 		return cacheCheckoutScope(absRepo, contexts...)
 	})
 }
@@ -2046,7 +2166,7 @@ func (note *cacheDamageNote) annotate(snapshot ProviderSnapshot) ProviderSnapsho
 	snapshot.Header.Warnings = append(warnings, ProviderWarning{
 		Code:                 CacheEntryRebuiltCode,
 		Severity:             "warning",
-		EffectOnCompleteness: "none: the cached snapshot for this tree could not be read, so it was rebuilt and this answer comes from the rebuild",
+		EffectOnCompleteness: "none: a cache entry could not be used, so this answer comes from a rebuild",
 		EffectScope:          DiagnosticEffectScope(CacheEntryRebuiltCode, ""),
 		Detail:               note.err.Error(),
 	})

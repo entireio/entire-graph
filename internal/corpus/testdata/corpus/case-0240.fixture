@@ -1,0 +1,10 @@
+fixture-archive v1
+file "typed.pyi" 32
+def stubbed(x: int) -> int: ...
+
+file "use.py" 59
+from typed import stubbed
+
+def go():
+    return stubbed(1)
+

@@ -1,0 +1,21 @@
+fixture-archive v1
+file "a.cs" 636
+using System.Collections.Generic;
+namespace N {
+  public delegate int Handler(string input);
+  public interface IThing { }
+  public class Widget { }
+  public class Holder {
+    private Dictionary<Widget, string> _registry;
+    private Widget _plain;
+    private Handler _h;
+    public Widget Prop { get; set; }
+    public void UsePlain(Widget w) { }
+    public void UseGeneric(List<Widget> ws) { }
+    public void UseDelegate(Handler h) { }
+    public Widget Ret() { return null; }
+    public List<Widget> RetGeneric() { return null; }
+    public void Local() { Widget w = new Widget(); var d = new Dictionary<Widget,string>(); }
+  }
+}
+

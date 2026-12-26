@@ -1,0 +1,44 @@
+stats files=4 parsed=4 symbols=10 relations=27 partial_failures=0 completeness=ok
+languages C++=semantic
+file "body.h" C++
+file "game.cpp" C++
+file "physics.cpp" C++
+file "physics.h" C++
+symbol C++:body.h:class:Body 2-5 "class Body"
+symbol C++:body.h:method:Body.tick#sig:7eb56777e0bdf2f0 4-4 "virtual void tick()" qualified "Body.tick" in C++:body.h:class:Body
+symbol C++:game.cpp:function:loop 2-8 "void loop(Physics* p, Physics& r)"
+symbol C++:physics.cpp:function:step 2-3 "void Physics::step(int dt)"
+symbol C++:physics.cpp:function:integrate 4-6 "void Physics::integrate()"
+symbol C++:physics.cpp:function:solve 7-8 "void Physics::solve()"
+symbol C++:physics.h:class:Physics 3-8 "class Physics : public Body"
+symbol C++:physics.h:method:Physics.step#sig:6baddcaa85c28737 5-5 "static void step(int dt)" qualified "Physics.step" in C++:physics.h:class:Physics
+symbol C++:physics.h:method:Physics.integrate#sig:697b8802704d27ec 6-6 "void integrate()" qualified "Physics.integrate" in C++:physics.h:class:Physics
+symbol C++:physics.h:method:Physics.solve#sig:f7b6c05266704b5c 7-7 "void solve()" qualified "Physics.solve" in C++:physics.h:class:Physics
+CALLS C++:game.cpp:function:loop -> C++:physics.cpp:function:integrate type_inferred 0.83 module/symbol
+CALLS C++:game.cpp:function:loop -> C++:physics.cpp:function:solve type_inferred 0.83 module/symbol
+CALLS C++:physics.cpp:function:integrate -> C++:physics.cpp:function:solve type_inferred 0.81 file/symbol
+CONTAINS C++:body.h:class:Body -> C++:body.h:method:Body.tick#sig:7eb56777e0bdf2f0 exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.integrate#sig:697b8802704d27ec exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.solve#sig:f7b6c05266704b5c exact 1 file/symbol
+CONTAINS C++:physics.h:class:Physics -> C++:physics.h:method:Physics.step#sig:6baddcaa85c28737 exact 1 file/symbol
+DEFINES file:body.h -> C++:body.h:class:Body exact 1 file/symbol
+DEFINES file:body.h -> C++:body.h:method:Body.tick#sig:7eb56777e0bdf2f0 exact 1 file/symbol
+DEFINES file:game.cpp -> C++:game.cpp:function:loop exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:integrate exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:solve exact 1 file/symbol
+DEFINES file:physics.cpp -> C++:physics.cpp:function:step exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:class:Physics exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.integrate#sig:697b8802704d27ec exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.solve#sig:f7b6c05266704b5c exact 1 file/symbol
+DEFINES file:physics.h -> C++:physics.h:method:Physics.step#sig:6baddcaa85c28737 exact 1 file/symbol
+EXTENDS C++:physics.h:class:Physics -> C++:body.h:class:Body name_only 0.85 module/symbol
+IMPORTS file:game.cpp -> file:physics.h import_resolved 0.95 module/file
+IMPORTS file:physics.cpp -> file:physics.h import_resolved 0.95 module/file
+IMPORTS file:physics.h -> file:body.h import_resolved 0.95 module/file
+INHERITS C++:physics.h:class:Physics -> C++:body.h:class:Body name_only 0.85 module/symbol
+PARAM_TYPE C++:game.cpp:function:loop -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+USES_TYPE C++:game.cpp:function:loop -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+USES_TYPE C++:physics.cpp:function:integrate -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+USES_TYPE C++:physics.cpp:function:solve -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+USES_TYPE C++:physics.cpp:function:step -> C++:physics.h:class:Physics name_only 0.75 module/symbol
+records sha256 598c86db35716bb6eb7a0cadf2bfd2219c2ccbf9ba992c5918aeee149d8c6fc5

@@ -51,6 +51,20 @@ than that after 24 hours without recorded use. Successful `graph store` and `gra
 reads may refresh `last-used.marker` in the version directory. They do not
 prune versions or modify the SQLite store.
 
+A committed `index` can start from its last compatible published store.
+Graph clones it on APFS or Linux filesystems supporting reflinks and
+copies it otherwise. The copy is private. Graph verifies it against the
+ordered row fingerprints and store checksum saved in one `.store-base`
+manifest per repository, engine and index variant. A single SQLite
+transaction on that copy updates metadata and replaces only changed
+records. Readers of the preceding publication see no writes to their file.
+
+A missing, damaged, evicted or incompatible base, a changed schema or
+engine, and `--force` all select a full write. Graph also writes the full
+store when spooling or when the fingerprint manifest would exceed 64 MiB.
+This optimization affects publication only. It never changes how the graph
+is resolved or whether the snapshot is usable without the SQLite store.
+
 The stable SQL surface consists of `brain_symbols_v1`, `brain_relations_v1`,
 `brain_files_v1`, `brain_reverse_relations_v1` and `brain_symbol_fts_v1`. These are
 views over Graph's tables, including typed JSON projections of provider records.
@@ -63,12 +77,28 @@ The file view exposes content_hash as git-blob:<blob> from the indexed file reco
 or an empty string when no blob is available. It never hashes the live working
 tree, which may differ from the committed source.
 
-The search-store cache format is v6. Graph rebuilds older stores. Version 6
-adds the internal `declaration_line` column so type cards can start at the
+The search-store cache format is v10. Graph rebuilds older stores. Version 10
+leaves gaps between private rowids so insertions preserve snapshot order
+without renumbering every later row. The public relation IDs remain dense. In
+`brain_relations_v1`, filters on `from_id` and `to_id` still use the endpoint
+indexes. The `id` column now computes the logical rank from the rowid and a
+lookup in a table of offsets. A query by `id` alone scans the relations,
+and `ORDER BY id` can require a temporary sort. For targeted lookups,
+filter by endpoint before inspecting IDs.
+
+Version 9 added Unicode NFD normalization before case folding for
+`name_fold` and `qname_fold`, so focused lookups match canonically
+equivalent spellings. Version 8 added JS lexical block bounds.
+Version 7 removed a redundant flow table. Version 6 added the internal `declaration_line` column so type cards can start at the
 declaration even when a symbol's source span includes Python decorators or
 C++ template heads. Version 4 added the views. Version 5 added the indexed
 symbol columns `name_fold`, `qname_fold` and `container_id` and the
 `relation_type_counts` meta key for focused `--head` lookups.
+The optional internal `byte_order_marked_files` meta key lists the files whose
+bytes start with a UTF-16 or UTF-32 byte-order mark, so a warm query need not
+scan for them. A store without it is still read; the query then scans.
+The optional internal `generated_files` meta key lists the IDs of files whose
+opening comments carry a code generator's notice, for search ranking.
 This does not change provider schema 1.x or symbol identity. Release this contract
 before the Brain consumer that retires its duplicate code graph.
 

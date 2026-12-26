@@ -1,0 +1,17 @@
+fixture-archive v1
+file "fake.ts" 37
+export function fake() { return 1; }
+
+file "main.ts" 257
+// import("./fake")
+const s = 'import("./fake")';
+const t = `text import("./fake") more`;
+const r = /import\("\.\/fake"\)/;
+export async function run() {
+  const m = await import("./real");
+  return m.real() + s.length + t.length + (r.test("x") ? 1 : 0);
+}
+
+file "real.ts" 37
+export function real() { return 1; }
+

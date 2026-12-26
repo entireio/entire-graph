@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=3 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+external external:import:dataclasses import "dataclasses"
+external external:import:dataclasses.dataclass import "dataclasses.dataclass"
+external external:symbol:dataclasses.dataclass symbol "dataclasses.dataclass"
+symbol Python:m.py:class:Debt 2-3 "class Debt"
+symbol Python:m.py:class:PlanState 4-7 "class PlanState"
+symbol Python:m.py:function:pay 9-11 "def pay(d: Debt) -> Debt"
+CALLS Python:m.py:class:PlanState -> external:symbol:dataclasses.dataclass import_external 0.78 external/external
+DEFINES file:m.py -> Python:m.py:class:Debt exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:PlanState exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:pay exact 1 file/symbol
+IMPORTS file:m.py -> external:import:dataclasses name_only 0.8 external/external
+IMPORTS file:m.py -> external:import:dataclasses.dataclass name_only 0.8 external/external
+PARAM_TYPE Python:m.py:function:pay -> Python:m.py:class:Debt exact 0.85 file/symbol
+RETURNS_TYPE Python:m.py:function:pay -> Python:m.py:class:Debt exact 0.85 file/symbol
+USES_TYPE Python:m.py:class:PlanState -> Python:m.py:class:Debt exact 0.85 file/symbol
+USES_TYPE Python:m.py:function:pay -> Python:m.py:class:Debt exact 0.85 file/symbol
+records sha256 ec220a989ce78019c14ad77b156488bfd2dc561f3f2c660f529edd282d0e2fe4

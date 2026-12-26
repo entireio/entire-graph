@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "A.scala" Scala
+symbol Scala:A.scala:function:run 6-6 "def run: A ="
+symbol Scala:A.scala:class:Use 8-8 "object Use"
+symbol Scala:A.scala:method:Use.pick 8-8 "def pick(): Color =" qualified "Use.pick" in Scala:A.scala:class:Use
+CONTAINS Scala:A.scala:class:Use -> Scala:A.scala:method:Use.pick exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:Use exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:function:run exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Use.pick exact 1 file/symbol
+records sha256 dabdf0c3f808c257391c167622b93d979398100d86a3430374d1e32fbf83079f

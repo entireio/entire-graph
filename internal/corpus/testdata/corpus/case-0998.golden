@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:render_territory 1-2 "def render_territory()"
+DEFINES file:a.py -> Python:a.py:function:render_territory exact 1 file/symbol
+records sha256 952ac58f44656d77e151facb7c151726617f019d16bc8eb069ec6ce4901de3ba

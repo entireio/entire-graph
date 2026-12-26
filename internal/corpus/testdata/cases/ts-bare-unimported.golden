@@ -1,0 +1,18 @@
+stats files=3 parsed=3 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "app/main.ts" TypeScript
+file "app/main2.js" JavaScript
+file "lib/arr.ts" TypeScript
+symbol TypeScript:app/main.ts:function:run 2-5 "function run()"
+symbol JavaScript:app/main2.js:function:runjs 2-5 "function runjs()"
+symbol TypeScript:lib/arr.ts:function:validate 1-1 "function validate(x: number)"
+symbol TypeScript:lib/arr.ts:function:used 2-2 "function used(x: number)"
+CALLS JavaScript:app/main2.js:function:runjs -> TypeScript:lib/arr.ts:function:used import_resolved 0.86 module/symbol
+CALLS TypeScript:app/main.ts:function:run -> TypeScript:lib/arr.ts:function:used import_resolved 0.86 module/symbol
+DEFINES file:app/main.ts -> TypeScript:app/main.ts:function:run exact 1 file/symbol
+DEFINES file:app/main2.js -> JavaScript:app/main2.js:function:runjs exact 1 file/symbol
+DEFINES file:lib/arr.ts -> TypeScript:lib/arr.ts:function:used exact 1 file/symbol
+DEFINES file:lib/arr.ts -> TypeScript:lib/arr.ts:function:validate exact 1 file/symbol
+IMPORTS file:app/main.ts -> file:lib/arr.ts import_resolved 0.95 module/file
+IMPORTS file:app/main2.js -> file:lib/arr.ts import_resolved 0.95 module/file
+records sha256 77843fc39931a3bd2ba347b504dc45c64d037c13b6f4fd9d1f7088b94fa4849c

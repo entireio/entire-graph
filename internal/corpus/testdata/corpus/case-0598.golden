@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=1 relations=9 partial_failures=0 completeness=ok
+languages Python=semantic
+file "e.py" Python
+external external:import:missing_local import "missing_local"
+external external:import:missing_local.gone import "missing_local.gone"
+external external:import:os import "os"
+external external:import:requests import "requests"
+external external:route:x route "x"
+external external:symbol:missing_local.gone symbol "missing_local.gone"
+external external:symbol:os.getcwd symbol "os.getcwd"
+external external:symbol:requests.get symbol "requests.get"
+symbol Python:e.py:function:f 4-8 "def f()"
+CALLS Python:e.py:function:f -> external:symbol:missing_local.gone import_external 0.78 external/external
+CALLS Python:e.py:function:f -> external:symbol:os.getcwd import_external 0.78 external/external
+CALLS Python:e.py:function:f -> external:symbol:requests.get import_external 0.78 external/external
+DEFINES file:e.py -> Python:e.py:function:f exact 1 file/symbol
+HTTP_CALLS Python:e.py:function:f -> external:route:x pattern 0.7 external/route
+IMPORTS file:e.py -> external:import:missing_local name_only 0.8 external/external
+IMPORTS file:e.py -> external:import:missing_local.gone name_only 0.8 external/external
+IMPORTS file:e.py -> external:import:os name_only 0.8 external/external
+IMPORTS file:e.py -> external:import:requests name_only 0.8 external/external
+records sha256 3f9ef945b725e4bc338946803da5ecc96ab0776d705c94f23f608cb86668e3ca

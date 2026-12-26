@@ -59,6 +59,18 @@ func ValidateToken(token string) bool { return token != "" }
 	}
 
 	second := run("8")
+	if first.FilesResolved != 1 || !first.ResolutionFallback || second.FilesResolved != 0 || second.ResolutionFallback {
+		t.Fatalf("resolution cold=%+v hit=%+v", first.IndexResolutionStats, second.IndexResolutionStats)
+	}
+	if len(first.FilesNotReused) != 1 || first.FilesNotReused[0].Path != "auth.go" || first.FilesNotReused[0].Reason == "" || len(second.FilesNotReused) != 0 {
+		t.Fatalf("unexpected misses cold=%v warm=%v", first.FilesNotReused, second.FilesNotReused)
+	}
+	if p := first.PhaseTimings; p.Extraction <= 0 || p.Resolution <= 0 || p.Serialization <= 0 || p.StorePublication <= 0 || p.Extraction+p.Resolution+p.Serialization+p.StorePublication > float64(first.IndexLatencyMS+1) {
+		t.Fatalf("bad phase timings %+v in %d ms", p, first.IndexLatencyMS)
+	}
+	if first.FilesReused != 0 || second.FilesReused != 1 {
+		t.Fatalf("cold/warm files reused = %d/%d", first.FilesReused, second.FilesReused)
+	}
 	if !second.IndexCacheHit {
 		t.Fatal("second index did not hit cache")
 	}

@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/b.py" Python
+file "src/lib/a.py" Python
+symbol Python:src/b.py:function:use 2-3 "def use()"
+symbol Python:src/lib/a.py:function:helper 1-2 "def helper()"
+CALLS Python:src/b.py:function:use -> Python:src/lib/a.py:function:helper import_resolved 0.86 module/symbol
+DATA_FLOWS Python:src/lib/a.py:function:helper -> Python:src/b.py:function:use import_resolved 0.75 module/symbol
+DEFINES file:src/b.py -> Python:src/b.py:function:use exact 1 file/symbol
+DEFINES file:src/lib/a.py -> Python:src/lib/a.py:function:helper exact 1 file/symbol
+IMPORTS file:src/b.py -> file:src/lib/a.py import_resolved 0.88 module/file
+records sha256 45146883b32076080dfa54884edea830d087d8c79d503372c7891da1fee0aaca

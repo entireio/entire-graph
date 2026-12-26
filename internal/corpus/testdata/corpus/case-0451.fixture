@@ -1,0 +1,9 @@
+fixture-archive v1
+file "Report.cs" 141
+namespace Demo {
+  public class Report {
+    public static Report Fault() { return new Report(); }
+    public int Size() { return 1; }
+  }
+}
+

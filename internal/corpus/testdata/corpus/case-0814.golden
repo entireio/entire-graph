@@ -1,0 +1,36 @@
+stats files=4 parsed=4 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "app/services/iface.go" Go
+file "app/services/impl.go" Go
+file "cmd/main.go" Go
+file "go.mod" Go Module
+symbol Go:app/services/iface.go:type:Service 3-5 "Service interface { Common() string }"
+symbol Go:app/services/iface.go:method:Service.Common 4-4 "Common() string" qualified "Service.Common" in Go:app/services/iface.go:type:Service
+symbol Go:app/services/iface.go:function:New 7-7 "func New() Service"
+symbol Go:app/services/impl.go:type:service 3-3 "service struct{}"
+symbol Go:app/services/impl.go:method:service.Common 5-5 "func (s *service) Common() string" qualified "service.Common" in Go:app/services/impl.go:type:service
+symbol Go:app/services/impl.go:function:helper 7-7 "func helper() string"
+symbol Go:cmd/main.go:function:run 5-7 "func run(s services.Service) string"
+symbol Go Module:go.mod:module:ex.com/s 1-1 "module ex.com/s"
+CALLS Go:app/services/impl.go:method:service.Common -> Go:app/services/impl.go:function:helper exact 0.92 file/symbol
+CALLS Go:cmd/main.go:function:run -> Go:app/services/iface.go:method:Service.Common type_inferred 0.85 module/symbol
+CALLS Go:cmd/main.go:function:run -> Go:app/services/impl.go:method:service.Common type_inferred 0.7 module/symbol
+CONTAINS Go:app/services/iface.go:type:Service -> Go:app/services/iface.go:method:Service.Common exact 1 file/symbol
+CONTAINS Go:app/services/impl.go:type:service -> Go:app/services/impl.go:method:service.Common exact 1 file/symbol
+DATA_FLOWS Go:app/services/impl.go:function:helper -> Go:app/services/impl.go:method:service.Common exact 0.75 file/symbol
+DEFINES file:app/services/iface.go -> Go:app/services/iface.go:function:New exact 1 file/symbol
+DEFINES file:app/services/iface.go -> Go:app/services/iface.go:method:Service.Common exact 1 file/symbol
+DEFINES file:app/services/iface.go -> Go:app/services/iface.go:type:Service exact 1 file/symbol
+DEFINES file:app/services/impl.go -> Go:app/services/impl.go:function:helper exact 1 file/symbol
+DEFINES file:app/services/impl.go -> Go:app/services/impl.go:method:service.Common exact 1 file/symbol
+DEFINES file:app/services/impl.go -> Go:app/services/impl.go:type:service exact 1 file/symbol
+DEFINES file:cmd/main.go -> Go:cmd/main.go:function:run exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex.com/s exact 1 file/symbol
+IMPLEMENTS Go:app/services/impl.go:type:service -> Go:app/services/iface.go:type:Service type_inferred 0.85 module/symbol
+IMPORTS file:cmd/main.go -> file:app/services/iface.go import_resolved 0.93 module/file
+PARAM_TYPE Go:cmd/main.go:function:run -> Go:app/services/iface.go:type:Service import_resolved 0.85 module/symbol
+RETURNS_TYPE Go:app/services/iface.go:function:New -> Go:app/services/iface.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:app/services/iface.go:function:New -> Go:app/services/iface.go:type:Service exact 0.85 file/symbol
+USES_TYPE Go:app/services/impl.go:method:service.Common -> Go:app/services/impl.go:type:service exact 0.85 file/symbol
+USES_TYPE Go:cmd/main.go:function:run -> Go:app/services/iface.go:type:Service import_resolved 0.85 module/symbol
+records sha256 3e66999f3b467896198217cd4080f2cb3c3fa7fea001576968eb480fde4a5acc

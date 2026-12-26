@@ -1,0 +1,9 @@
+fixture-archive v1
+file "Alias.scala" 97
+class Payload
+class Token
+trait Repo {
+  type Alias = List[Payload]
+  val direct: Token = null
+}
+

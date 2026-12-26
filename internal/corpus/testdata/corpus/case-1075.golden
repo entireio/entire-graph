@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "a.rb" Ruby
+symbol Ruby:a.rb:class:Billing 1-11 "class Billing"
+symbol Ruby:a.rb:method:Billing.charge 2-4 "def charge" qualified "Billing.charge" in Ruby:a.rb:class:Billing
+symbol Ruby:a.rb:method:Billing.validate 6-7 "def validate end" qualified "Billing.validate" in Ruby:a.rb:class:Billing
+symbol Ruby:a.rb:method:Billing.audit 9-10 "def self.audit end" qualified "Billing.audit" in Ruby:a.rb:class:Billing
+symbol Ruby:a.rb:class:Ctl 12-19 "class Ctl"
+symbol Ruby:a.rb:method:Ctl.charge 13-15 "def charge" qualified "Ctl.charge" in Ruby:a.rb:class:Ctl
+symbol Ruby:a.rb:method:Ctl.validate 17-18 "def validate end" qualified "Ctl.validate" in Ruby:a.rb:class:Ctl
+CALLS Ruby:a.rb:method:Billing.charge -> Ruby:a.rb:method:Billing.validate type_inferred 0.85 file/symbol
+CALLS Ruby:a.rb:method:Ctl.charge -> Ruby:a.rb:method:Ctl.validate type_inferred 0.85 file/symbol
+CONTAINS Ruby:a.rb:class:Billing -> Ruby:a.rb:method:Billing.audit exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Billing -> Ruby:a.rb:method:Billing.charge exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Billing -> Ruby:a.rb:method:Billing.validate exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Ctl -> Ruby:a.rb:method:Ctl.charge exact 1 file/symbol
+CONTAINS Ruby:a.rb:class:Ctl -> Ruby:a.rb:method:Ctl.validate exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Billing exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:class:Ctl exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Billing.audit exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Billing.charge exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Billing.validate exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Ctl.charge exact 1 file/symbol
+DEFINES file:a.rb -> Ruby:a.rb:method:Ctl.validate exact 1 file/symbol
+records sha256 90e927b8415eafb3159eed59b59ce2ead8ea78e56da5c4e902c931f85b54c9ab

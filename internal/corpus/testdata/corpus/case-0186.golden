@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "a.js" JavaScript
+file "b.ts" TypeScript
+symbol JavaScript:a.js:class:K 1-7 "class K"
+symbol JavaScript:a.js:method:K.direct 2-2 "direct()" qualified "K.direct" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.alias 3-3 "alias()" qualified "K.alias" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.cb 4-4 "cb()" qualified "K.cb" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.h 5-5 "h()" qualified "K.h" in JavaScript:a.js:class:K
+symbol JavaScript:a.js:method:K.g 6-6 "g()" qualified "K.g" in JavaScript:a.js:class:K
+symbol TypeScript:b.ts:class:T 1-5 "class T"
+symbol TypeScript:b.ts:method:T.direct 2-2 "direct(): void" qualified "T.direct" in TypeScript:b.ts:class:T
+symbol TypeScript:b.ts:method:T.alias 3-3 "alias(): void" qualified "T.alias" in TypeScript:b.ts:class:T
+symbol TypeScript:b.ts:method:T.h 4-4 "h(): void" qualified "T.h" in TypeScript:b.ts:class:T
+CALLS JavaScript:a.js:method:K.alias -> JavaScript:a.js:method:K.h type_inferred 0.9 file/symbol
+CALLS JavaScript:a.js:method:K.cb -> JavaScript:a.js:method:K.g type_inferred 0.85 file/symbol
+CALLS JavaScript:a.js:method:K.direct -> JavaScript:a.js:method:K.h type_inferred 0.9 file/symbol
+CALLS TypeScript:b.ts:method:T.alias -> TypeScript:b.ts:method:T.h type_inferred 0.9 file/symbol
+CALLS TypeScript:b.ts:method:T.direct -> TypeScript:b.ts:method:T.h type_inferred 0.9 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.alias exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.cb exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.direct exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.g exact 1 file/symbol
+CONTAINS JavaScript:a.js:class:K -> JavaScript:a.js:method:K.h exact 1 file/symbol
+CONTAINS TypeScript:b.ts:class:T -> TypeScript:b.ts:method:T.alias exact 1 file/symbol
+CONTAINS TypeScript:b.ts:class:T -> TypeScript:b.ts:method:T.direct exact 1 file/symbol
+CONTAINS TypeScript:b.ts:class:T -> TypeScript:b.ts:method:T.h exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:class:K exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.alias exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.cb exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.direct exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.g exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:K.h exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:class:T exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:method:T.alias exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:method:T.direct exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:method:T.h exact 1 file/symbol
+records sha256 1e05326f0241644fbdd727639a6b2d8cd3ca2d36381b32a99d04cbc09240b70b

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "k8s/deploy.yaml" 166
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 2
+  template:
+    spec:
+      containers:
+        - name: app
+          image: "nginx:1"
+

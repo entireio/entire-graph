@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+file "b.ts" TypeScript
+symbol TypeScript:a.ts:interface:A 2-2 "interface A"
+symbol TypeScript:a.ts:field:A.b 2-2 "b : B" qualified "A.b" in TypeScript:a.ts:interface:A
+symbol TypeScript:a.ts:function:fa 3-3 "function fa()"
+symbol TypeScript:b.ts:interface:B 3-3 "interface B"
+symbol TypeScript:b.ts:field:B.n 3-3 "n : number" qualified "B.n" in TypeScript:b.ts:interface:B
+symbol TypeScript:b.ts:function:fb 4-4 "function fb()"
+CALLS TypeScript:b.ts:function:fb -> TypeScript:a.ts:function:fa import_resolved 0.86 module/symbol
+CONTAINS TypeScript:a.ts:interface:A -> TypeScript:a.ts:field:A.b exact 1 file/symbol
+CONTAINS TypeScript:b.ts:interface:B -> TypeScript:b.ts:field:B.n exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:field:A.b exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:fa exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:interface:A exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:field:B.n exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:fb exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:interface:B exact 1 file/symbol
+IMPORTS file:a.ts -> file:b.ts import_resolved 0.95 module/file
+IMPORTS file:b.ts -> file:a.ts import_resolved 0.95 module/file
+USES_TYPE TypeScript:a.ts:interface:A -> TypeScript:b.ts:interface:B import_resolved 0.85 module/symbol
+records sha256 c2bd7f95d823092e86afa73e1a61e9fd9a24339e00ebcfadcc4b5c81438e5f8d

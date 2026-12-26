@@ -1,0 +1,24 @@
+stats files=4 parsed=4 symbols=4 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "call_alias.py" Python
+file "call_direct.py" Python
+file "other.py" Python
+file "util.py" Python
+external external:import:util.acquire_lock import "util.acquire_lock"
+symbol Python:call_alias.py:function:run2 3-4 "def run2()"
+symbol Python:call_direct.py:function:run 3-4 "def run()"
+symbol Python:other.py:function:acquire_lock 1-2 "def acquire_lock()"
+symbol Python:util.py:function:acquire_lock 1-2 "def acquire_lock()"
+CALLS Python:call_alias.py:function:run2 -> Python:util.py:function:acquire_lock import_resolved 0.86 module/symbol
+CALLS Python:call_direct.py:function:run -> Python:util.py:function:acquire_lock import_resolved 0.86 module/symbol
+DATA_FLOWS Python:util.py:function:acquire_lock -> Python:call_alias.py:function:run2 import_resolved 0.75 module/symbol
+DATA_FLOWS Python:util.py:function:acquire_lock -> Python:call_direct.py:function:run import_resolved 0.75 module/symbol
+DEFINES file:call_alias.py -> Python:call_alias.py:function:run2 exact 1 file/symbol
+DEFINES file:call_direct.py -> Python:call_direct.py:function:run exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:function:acquire_lock exact 1 file/symbol
+DEFINES file:util.py -> Python:util.py:function:acquire_lock exact 1 file/symbol
+IMPORTS file:call_alias.py -> external:import:util.acquire_lock name_only 0.8 external/external
+IMPORTS file:call_alias.py -> file:util.py import_resolved 0.88 module/file
+IMPORTS file:call_direct.py -> external:import:util.acquire_lock name_only 0.8 external/external
+IMPORTS file:call_direct.py -> file:util.py import_resolved 0.88 module/file
+records sha256 0a7246a6aed638ba6a534f23818e77f85432134aeab064a3e075ed4d6f99213f

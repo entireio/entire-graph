@@ -1,0 +1,21 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "main.go" 86
+package main
+
+import "context"
+
+func main() {
+	ctx := context.Background()
+	_ = ctx
+}
+
+file "other/x.go" 50
+package other
+
+func Background() int { return 1 }
+

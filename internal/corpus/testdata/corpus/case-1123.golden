@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages HCL=semantic
+file "main.tf" HCL
+external external:config:aws_instance.e config "aws_instance.e"
+external external:config:aws_instance.w config "aws_instance.w"
+external external:config:provider.aws config "provider.aws"
+symbol HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3 1-1 "provider \"aws\"" qualified "provider.aws"
+symbol HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3#2 2-5 "provider \"aws\"" qualified "provider.aws"
+symbol HCL:main.tf:block:resource.aws_instance.w 6-9 "resource \"aws_instance\" \"w\"" qualified "resource.aws_instance.w"
+symbol HCL:main.tf:block:resource.aws_instance.e 10-12 "resource \"aws_instance\" \"e\"" qualified "resource.aws_instance.e"
+CONFIGURES HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3#2 -> external:config:provider.aws pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3 -> external:config:provider.aws pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:resource.aws_instance.e -> external:config:aws_instance.e pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:resource.aws_instance.w -> external:config:aws_instance.w pattern 0.9 external/config
+DEFINES file:main.tf -> HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3 exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:provider.aws#sig:bc661125c09b1fd3#2 exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_instance.e exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_instance.w exact 1 file/symbol
+records sha256 edd14a2cf5dbd61a4956e15b449f5c4941a8fa6ba0e5e0758d500889bfe4a02c

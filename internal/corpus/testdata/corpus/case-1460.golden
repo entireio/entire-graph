@@ -1,0 +1,40 @@
+stats files=5 parsed=5 symbols=11 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "mathx/mathx.go" Go
+file "server/client.go" Go
+file "server/server.go" Go
+file "worker/worker.go" Go
+symbol Go Module:go.mod:module:example.com/app 1-1 "module example.com/app"
+symbol Go:mathx/mathx.go:function:max 3-8 "func max(a, b int) int"
+symbol Go:mathx/mathx.go:function:clean 10-10 "func clean(s int) string"
+symbol Go:mathx/mathx.go:function:Clamp 12-12 "func Clamp(v int) int"
+symbol Go:server/client.go:type:client 3-3 "client struct{}"
+symbol Go:server/client.go:function:newClient 5-5 "func newClient() *client"
+symbol Go:server/server.go:function:Start 3-6 "func Start()"
+symbol Go:worker/worker.go:type:client 3-3 "client struct{}"
+symbol Go:worker/worker.go:function:newClient 5-5 "func newClient() *client"
+symbol Go:worker/worker.go:function:Run 7-14 "func Run(items []int) int"
+symbol Go:worker/worker.go:function:sweepRow 16-18 "func sweepRow(s int, clean func(int) string) string"
+CALLS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.92 file/symbol
+CALLS Go:server/server.go:function:Start -> Go:server/client.go:function:newClient package 0.8 module/symbol
+CALLS Go:worker/worker.go:function:Run -> Go:worker/worker.go:function:newClient exact 0.92 file/symbol
+DATA_FLOWS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.7 file/symbol
+DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:mathx/mathx.go:function:Clamp exact 0.75 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/app exact 1 file/symbol
+DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:Clamp exact 1 file/symbol
+DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:clean exact 1 file/symbol
+DEFINES file:mathx/mathx.go -> Go:mathx/mathx.go:function:max exact 1 file/symbol
+DEFINES file:server/client.go -> Go:server/client.go:function:newClient exact 1 file/symbol
+DEFINES file:server/client.go -> Go:server/client.go:type:client exact 1 file/symbol
+DEFINES file:server/server.go -> Go:server/server.go:function:Start exact 1 file/symbol
+DEFINES file:worker/worker.go -> Go:worker/worker.go:function:Run exact 1 file/symbol
+DEFINES file:worker/worker.go -> Go:worker/worker.go:function:newClient exact 1 file/symbol
+DEFINES file:worker/worker.go -> Go:worker/worker.go:function:sweepRow exact 1 file/symbol
+DEFINES file:worker/worker.go -> Go:worker/worker.go:type:client exact 1 file/symbol
+RETURNS_TYPE Go:server/client.go:function:newClient -> Go:server/client.go:type:client exact 0.85 file/symbol
+RETURNS_TYPE Go:worker/worker.go:function:newClient -> Go:worker/worker.go:type:client exact 0.85 file/symbol
+SIMILAR_TO Go:server/client.go:function:newClient -> Go:worker/worker.go:function:newClient pattern 1 workspace/symbol
+USES_TYPE Go:server/client.go:function:newClient -> Go:server/client.go:type:client exact 0.85 file/symbol
+USES_TYPE Go:worker/worker.go:function:newClient -> Go:worker/worker.go:type:client exact 0.85 file/symbol
+records sha256 0326dccc4fc897d0f0a14538d6db4e0373de9e1a72ea4239f5e927dbc66a495d

@@ -1,0 +1,53 @@
+stats files=1 parsed=1 symbols=15 relations=31 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "app/src/main/java/com/x/MainActivity.kt" Kotlin
+external external:import:dagger.hilt.android.AndroidEntryPoint import "dagger.hilt.android.AndroidEntryPoint"
+external external:import:dagger.hilt.android.HiltAndroidApp import "dagger.hilt.android.HiltAndroidApp"
+external external:type:Application type "Application"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:class:MainActivity 6-9 "@AndroidEntryPoint class MainActivity : BaseActivity()"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:method:MainActivity.onCreate 8-8 "override fun onCreate()" qualified "MainActivity.onCreate" in Kotlin:app/src/main/java/com/x/MainActivity.kt:class:MainActivity
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:class:BaseActivity 11-13 "open class BaseActivity"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:method:BaseActivity.onCreate 12-12 "open fun onCreate()" qualified "BaseActivity.onCreate" in Kotlin:app/src/main/java/com/x/MainActivity.kt:class:BaseActivity
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:class:App 15-16 "@HiltAndroidApp class App : android.app.Application()"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:class:UserService 18-20 "class UserService"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:method:UserService.load 19-19 "fun load(): Int" qualified "UserService.load" in Kotlin:app/src/main/java/com/x/MainActivity.kt:class:UserService
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Shape 22-22 "abstract class Shape"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:method:Shape.area 22-22 "abstract fun area(): Int" qualified "Shape.area" in Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Shape
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Result 23-23 "sealed class Result"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:class:P 24-24 "data class P(val x: Int)"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:method:P.constructor 24-24 "(val x: Int)" qualified "P.constructor" in Kotlin:app/src/main/java/com/x/MainActivity.kt:class:P
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:field:P.x 24-24 "x Int" qualified "P.x" in Kotlin:app/src/main/java/com/x/MainActivity.kt:class:P
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Singleton 25-25 "object Singleton"
+symbol Kotlin:app/src/main/java/com/x/MainActivity.kt:method:Singleton.go 25-25 "fun go()" qualified "Singleton.go" in Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Singleton
+CALLS Kotlin:app/src/main/java/com/x/MainActivity.kt:method:MainActivity.onCreate -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:UserService.load type_inferred 0.8 file/symbol
+CONSTRUCTS Kotlin:app/src/main/java/com/x/MainActivity.kt:method:MainActivity.onCreate -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:UserService exact 0.92 file/symbol
+CONTAINS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:BaseActivity -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:BaseActivity.onCreate exact 1 file/symbol
+CONTAINS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:MainActivity -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:MainActivity.onCreate exact 1 file/symbol
+CONTAINS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:P -> Kotlin:app/src/main/java/com/x/MainActivity.kt:field:P.x exact 1 file/symbol
+CONTAINS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:P -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:P.constructor exact 1 file/symbol
+CONTAINS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Shape -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:Shape.area exact 1 file/symbol
+CONTAINS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Singleton -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:Singleton.go exact 1 file/symbol
+CONTAINS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:UserService -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:UserService.load exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:App exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:BaseActivity exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:MainActivity exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:P exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Result exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Shape exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:Singleton exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:UserService exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:field:P.x exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:BaseActivity.onCreate exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:MainActivity.onCreate exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:P.constructor exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:Shape.area exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:Singleton.go exact 1 file/symbol
+DEFINES file:app/src/main/java/com/x/MainActivity.kt -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:UserService.load exact 1 file/symbol
+EXTENDS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:App -> external:type:Application name_only 0.8 external/external
+EXTENDS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:MainActivity -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:BaseActivity exact 0.9 file/symbol
+IMPORTS file:app/src/main/java/com/x/MainActivity.kt -> external:import:dagger.hilt.android.AndroidEntryPoint name_only 0.8 external/external
+IMPORTS file:app/src/main/java/com/x/MainActivity.kt -> external:import:dagger.hilt.android.HiltAndroidApp name_only 0.8 external/external
+INHERITS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:App -> external:type:Application name_only 0.8 external/external
+INHERITS Kotlin:app/src/main/java/com/x/MainActivity.kt:class:MainActivity -> Kotlin:app/src/main/java/com/x/MainActivity.kt:class:BaseActivity exact 0.9 file/symbol
+OVERRIDES Kotlin:app/src/main/java/com/x/MainActivity.kt:method:MainActivity.onCreate -> Kotlin:app/src/main/java/com/x/MainActivity.kt:method:BaseActivity.onCreate exact 0.85 module/symbol
+records sha256 bb944c9d71390dd9d041175dde528c86b375da187b4720b009f5f11f03d37e16

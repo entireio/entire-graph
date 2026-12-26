@@ -1,0 +1,19 @@
+fixture-archive v1
+file "array.before" 22
+["not","an","object"]
+
+file "array/.claude/settings.local.json" 22
+["not","an","object"]
+
+file "array/a.py" 14
+def f(): pass
+
+file "malformed.before" 67
+{"permissions": {"allow": ["Bash(ls)"],}, // my comment
+ "hooks": {
+file "malformed/.claude/settings.local.json" 67
+{"permissions": {"allow": ["Bash(ls)"],}, // my comment
+ "hooks": {
+file "malformed/a.py" 14
+def f(): pass
+

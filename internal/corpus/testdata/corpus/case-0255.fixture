@@ -1,0 +1,16 @@
+fixture-archive v1
+file "Client.kt" 195
+class Config {
+    val url: String = ""
+}
+
+class HttpClient(private val config: Config) {
+    fun get(): String {
+        return config.url
+    }
+}
+
+class Body {
+    val cfg: Config = Config()
+}
+

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "zod.ts" 278
+export class ZodString {
+  _addCheck() { return 1; }
+  email() { return this._addCheck(); }
+}
+export class ZodNumber {
+  _addCheck() { return 2; }
+  positive() { return this._addCheck(); }
+  arrow = () => this._addCheck();
+}
+export class ZodDate {
+  _addCheck() { return 3; }
+}
+

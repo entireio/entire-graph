@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "__init__.py" Python
+file "core.py" Python
+file "jobs/__init__.py" Python
+file "jobs/run.py" Python
+external external:import:Company.Apps.Team.core import "Company.Apps.Team.core"
+external external:symbol:Company.Apps.Team.core.xyz symbol "Company.Apps.Team.core.xyz"
+symbol Python:core.py:function:xyz 1-2 "def xyz()"
+symbol Python:jobs/run.py:function:go 3-4 "def go()"
+CALLS Python:jobs/run.py:function:go -> external:symbol:Company.Apps.Team.core.xyz import_external 0.78 external/external
+DEFINES file:core.py -> Python:core.py:function:xyz exact 1 file/symbol
+DEFINES file:jobs/run.py -> Python:jobs/run.py:function:go exact 1 file/symbol
+IMPORTS file:jobs/run.py -> external:import:Company.Apps.Team.core name_only 0.8 external/external
+records sha256 4746911c71da5beb3e295464a50c92867a2e2c5e548973dce936486a13b01980

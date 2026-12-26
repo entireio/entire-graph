@@ -1,0 +1,19 @@
+fixture-archive v1
+file "A.cs" 93
+namespace N {
+public class Widget {}
+public class C {
+  void Copy(Widget a, Widget b) {}
+}
+}
+
+file "a.py" 164
+from pathlib import Path
+class Widget:
+    pass
+def two_params(a: Widget, b: Widget) -> Widget:
+    return a
+def twice():
+    two_params(1, 2)
+    two_params(3, 4)
+

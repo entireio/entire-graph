@@ -1,0 +1,31 @@
+stats files=2 parsed=2 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "g.lua" Lua
+file "h.lua" Lua
+symbol Lua:g.lua:function:_gsave 1-1 "function _gsave()"
+symbol Lua:g.lua:function:gsave 1-2 "function gsave()"
+symbol Lua:g.lua:function:callg 2-3 "function callg()"
+symbol Lua:h.lua:function:_dump 1-1 "local function _dump()"
+symbol Lua:h.lua:function:dump 1-2 "local function dump()"
+symbol Lua:h.lua:function:calldump 2-3 "local function calldump()"
+symbol Lua:h.lua:function:other 3-4 "local function other()"
+symbol Lua:h.lua:function:callother 4-5 "local function callother()"
+CALLS Lua:g.lua:function:callg -> Lua:g.lua:function:gsave exact 0.92 file/symbol
+CALLS Lua:g.lua:function:gsave -> Lua:g.lua:function:_gsave exact 0.92 file/symbol
+CALLS Lua:h.lua:function:calldump -> Lua:h.lua:function:dump exact 0.92 file/symbol
+CALLS Lua:h.lua:function:callother -> Lua:h.lua:function:other exact 0.92 file/symbol
+CALLS Lua:h.lua:function:dump -> Lua:h.lua:function:_dump exact 0.92 file/symbol
+DATA_FLOWS Lua:g.lua:function:_gsave -> Lua:g.lua:function:gsave exact 0.75 file/symbol
+DATA_FLOWS Lua:g.lua:function:gsave -> Lua:g.lua:function:callg exact 0.75 file/symbol
+DATA_FLOWS Lua:h.lua:function:_dump -> Lua:h.lua:function:dump exact 0.75 file/symbol
+DATA_FLOWS Lua:h.lua:function:dump -> Lua:h.lua:function:calldump exact 0.75 file/symbol
+DATA_FLOWS Lua:h.lua:function:other -> Lua:h.lua:function:callother exact 0.75 file/symbol
+DEFINES file:g.lua -> Lua:g.lua:function:_gsave exact 1 file/symbol
+DEFINES file:g.lua -> Lua:g.lua:function:callg exact 1 file/symbol
+DEFINES file:g.lua -> Lua:g.lua:function:gsave exact 1 file/symbol
+DEFINES file:h.lua -> Lua:h.lua:function:_dump exact 1 file/symbol
+DEFINES file:h.lua -> Lua:h.lua:function:calldump exact 1 file/symbol
+DEFINES file:h.lua -> Lua:h.lua:function:callother exact 1 file/symbol
+DEFINES file:h.lua -> Lua:h.lua:function:dump exact 1 file/symbol
+DEFINES file:h.lua -> Lua:h.lua:function:other exact 1 file/symbol
+records sha256 1ab08251edbd5ec4c19c064238f686e0fb8fcd604a3da3f5d8531649bd789bc9

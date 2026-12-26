@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "mod.py" Python
+symbol Python:app.py:function:top 3-4 "def top()"
+symbol Python:app.py:class:K 6-8 "class K"
+symbol Python:app.py:method:K.meth 7-8 "def meth(self)" qualified "K.meth" in Python:app.py:class:K
+symbol Python:app.py:function:outer 10-13 "def outer()"
+symbol Python:app.py:function:inner 11-12 "def inner()" in Python:app.py:function:outer
+symbol Python:mod.py:function:func 1-2 "def func()"
+CALLS Python:app.py:function:inner -> Python:mod.py:function:func import_resolved 0.84 module/symbol
+CALLS Python:app.py:function:top -> Python:mod.py:function:func import_resolved 0.84 module/symbol
+CALLS Python:app.py:method:K.meth -> Python:mod.py:function:func import_resolved 0.84 module/symbol
+CONTAINS Python:app.py:class:K -> Python:app.py:method:K.meth exact 1 file/symbol
+CONTAINS Python:app.py:function:outer -> Python:app.py:function:inner exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:class:K exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:inner exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:outer exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:top exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:method:K.meth exact 1 file/symbol
+DEFINES file:mod.py -> Python:mod.py:function:func exact 1 file/symbol
+IMPORTS file:app.py -> file:mod.py import_resolved 0.88 module/file
+records sha256 74c69d738d8b84b2b6e8644dcaa3b4aa31bd07161da136cecdb1a26ff4ebea5b

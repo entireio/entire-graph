@@ -1,0 +1,36 @@
+stats files=2 parsed=2 symbols=9 relations=22 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/demo/Impl.java" Java
+file "src/demo/Main.java" Java
+symbol Java:src/demo/Impl.java:class:Impl 2-6 "public class Impl"
+symbol Java:src/demo/Impl.java:field:Impl.n 3-3 "n int" qualified "Impl.n" in Java:src/demo/Impl.java:class:Impl
+symbol Java:src/demo/Impl.java:method:Impl.Impl 4-4 "public Impl(int n)" qualified "Impl.Impl" in Java:src/demo/Impl.java:class:Impl
+symbol Java:src/demo/Impl.java:method:Impl.get 5-5 "public int get()" qualified "Impl.get" in Java:src/demo/Impl.java:class:Impl
+symbol Java:src/demo/Main.java:class:Main 2-7 "public class Main"
+symbol Java:src/demo/Main.java:field:Main.field 3-3 "field Impl" qualified "Main.field" in Java:src/demo/Main.java:class:Main
+symbol Java:src/demo/Main.java:method:Main.make 4-4 "public static Impl make()" qualified "Main.make" in Java:src/demo/Main.java:class:Main
+symbol Java:src/demo/Main.java:method:Main.take 5-5 "public void take(Impl p)" qualified "Main.take" in Java:src/demo/Main.java:class:Main
+symbol Java:src/demo/Main.java:method:Main.local 6-6 "public void local()" qualified "Main.local" in Java:src/demo/Main.java:class:Main
+CONTAINS Java:src/demo/Impl.java:class:Impl -> Java:src/demo/Impl.java:field:Impl.n exact 1 file/symbol
+CONTAINS Java:src/demo/Impl.java:class:Impl -> Java:src/demo/Impl.java:method:Impl.Impl exact 1 file/symbol
+CONTAINS Java:src/demo/Impl.java:class:Impl -> Java:src/demo/Impl.java:method:Impl.get exact 1 file/symbol
+CONTAINS Java:src/demo/Main.java:class:Main -> Java:src/demo/Main.java:field:Main.field exact 1 file/symbol
+CONTAINS Java:src/demo/Main.java:class:Main -> Java:src/demo/Main.java:method:Main.local exact 1 file/symbol
+CONTAINS Java:src/demo/Main.java:class:Main -> Java:src/demo/Main.java:method:Main.make exact 1 file/symbol
+CONTAINS Java:src/demo/Main.java:class:Main -> Java:src/demo/Main.java:method:Main.take exact 1 file/symbol
+DEFINES file:src/demo/Impl.java -> Java:src/demo/Impl.java:class:Impl exact 1 file/symbol
+DEFINES file:src/demo/Impl.java -> Java:src/demo/Impl.java:field:Impl.n exact 1 file/symbol
+DEFINES file:src/demo/Impl.java -> Java:src/demo/Impl.java:method:Impl.Impl exact 1 file/symbol
+DEFINES file:src/demo/Impl.java -> Java:src/demo/Impl.java:method:Impl.get exact 1 file/symbol
+DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:class:Main exact 1 file/symbol
+DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:field:Main.field exact 1 file/symbol
+DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:method:Main.local exact 1 file/symbol
+DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:method:Main.make exact 1 file/symbol
+DEFINES file:src/demo/Main.java -> Java:src/demo/Main.java:method:Main.take exact 1 file/symbol
+PARAM_TYPE Java:src/demo/Main.java:method:Main.take -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
+RETURNS_TYPE Java:src/demo/Main.java:method:Main.make -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
+USES_TYPE Java:src/demo/Main.java:class:Main -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
+USES_TYPE Java:src/demo/Main.java:method:Main.make -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
+USES_TYPE Java:src/demo/Main.java:method:Main.take -> Java:src/demo/Impl.java:class:Impl import_resolved 0.85 module/symbol
+WRITES_FIELD Java:src/demo/Impl.java:method:Impl.Impl -> Java:src/demo/Impl.java:field:Impl.n type_inferred 0.9 file/symbol
+records sha256 df3e365cfaf24c87e065a0fdd82487ba41d57f7b61f6e9cdd4e682106347df3c

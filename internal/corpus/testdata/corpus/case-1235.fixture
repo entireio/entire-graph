@@ -1,0 +1,10 @@
+fixture-archive v1
+file "docs/adr/ADR-0011-routing.md" 39
+# ADR-0011 Routing
+We route by prefix.
+
+file "router.ts" 151
+// NOTE: see ADR-0011 for why prefix routing is used.
+// WHY: RFC 7231 requires idempotent GET.
+export function route(p: string): string { return p; }
+

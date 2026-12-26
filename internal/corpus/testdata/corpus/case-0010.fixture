@@ -1,0 +1,35 @@
+fixture-archive v1
+file "caller.php" 114
+<?php
+function run($x) {
+    return $x->get();
+}
+function run2() {
+    $m = new Model2();
+    return $m->get();
+}
+
+file "m1.php" 63
+<?php
+class Model1 {
+    public function get() { return 1; }
+}
+
+file "m2.php" 63
+<?php
+class Model2 {
+    public function get() { return 2; }
+}
+
+file "m3.php" 63
+<?php
+class Model3 {
+    public function get() { return 3; }
+}
+
+file "m4.php" 63
+<?php
+class Model4 {
+    public function get() { return 4; }
+}
+

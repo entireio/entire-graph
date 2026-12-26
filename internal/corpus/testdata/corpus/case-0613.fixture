@@ -1,0 +1,24 @@
+fixture-archive v1
+file "App/.venv/lib/v.py" 26
+def venvf():
+    return 1
+
+file "App/Program.cs" 72
+namespace App { public class Program { public static void Main() {} } }
+
+file "App/bin/Debug/App.deps.json" 3
+{}
+
+file "App/bin/Debug/Copy.cs" 40
+namespace B { public class BinCopy {} }
+
+file "App/build/Out.cs" 41
+namespace C { public class BuildOut {} }
+
+file "App/obj/Debug/GlobalUsings.g.cs" 63
+global using System;
+namespace Gen { public class GenInfo {} }
+
+file "App/obj/project.assets.json" 3
+{}
+

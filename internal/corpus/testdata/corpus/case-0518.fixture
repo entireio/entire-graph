@@ -1,0 +1,13 @@
+fixture-archive v1
+file "A.cs" 265
+public interface IBar { void Baz(); }
+public class Foo(IBar bar) {
+    public void Go() { bar.Baz(); }
+}
+public record Rec(IBar Dep);
+public class Ctl {
+    private readonly IBar _bar;
+    public Ctl(IBar bar) { _bar = bar; }
+    public void Go() { _bar.Baz(); }
+}
+

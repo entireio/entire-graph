@@ -1,0 +1,34 @@
+fixture-archive v1
+file "Cargo.toml" 55
+[workspace]
+members = ["crates/foo-bar", "crates/app"]
+
+file "crates/app/Cargo.toml" 90
+[package]
+name = "app"
+version = "0.1.0"
+[dependencies]
+foo-bar = { path = "../foo-bar" }
+
+file "crates/app/src/main.rs" 122
+use foo_bar::thing;
+use foo_bar::Gear;
+fn thing_local() {}
+pub fn main() {
+    thing();
+    let g = Gear;
+    g.turn();
+}
+
+file "crates/foo-bar/Cargo.toml" 45
+[package]
+name = "foo-bar"
+version = "0.1.0"
+
+file "crates/foo-bar/src/lib.rs" 75
+pub fn thing() {}
+pub struct Gear;
+impl Gear {
+    pub fn turn(&self) {}
+}
+

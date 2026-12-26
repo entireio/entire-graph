@@ -1,0 +1,4 @@
+fixture-archive v1
+file "v.sql" 49
+CREATE TABLE emp (id NUMBER, name VARCHAR2(50));
+

@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.dart" 97
+/*
+ * multi
+ * line
+ */
+
+class Widget1 {
+  void build() {}
+}
+
+// c
+typedef Cb = void Function();
+

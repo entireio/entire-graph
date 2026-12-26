@@ -48,7 +48,7 @@ func TestEverySearchSnapshotWriterRefusesARunDependentSnapshot(t *testing.T) {
 				func(cacheEntry) (cacheDigest, error) {
 					t.Fatal("a run-dependent snapshot must be refused before anything is written")
 					return cacheDigest{}, nil
-				})
+				}, nil)
 			return err
 		}},
 		{"writeSearchSnapshotCounts", func(entry cacheEntry) error {

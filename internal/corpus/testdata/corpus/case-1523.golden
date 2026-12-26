@@ -1,0 +1,105 @@
+stats files=3 parsed=3 symbols=24 relations=71 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/main/java/com/acme/store/Other.java" Java
+file "src/main/java/com/acme/store/Store.java" Java
+file "src/main/java/com/acme/svc/Svc.java" Java
+external external:import:com.acme.store.* import "com.acme.store.*"
+external external:import:java.util.List import "java.util.List"
+external external:type:AutoCloseable type "AutoCloseable"
+external external:type:Runnable type "Runnable"
+symbol Java:src/main/java/com/acme/store/Other.java:class:Other 2-2 "public class Other"
+symbol Java:src/main/java/com/acme/store/Other.java:method:Other.close 2-2 "public void close()" qualified "Other.close" in Java:src/main/java/com/acme/store/Other.java:class:Other
+symbol Java:src/main/java/com/acme/store/Other.java:method:Other.save 2-2 "public void save(String x)" qualified "Other.save" in Java:src/main/java/com/acme/store/Other.java:class:Other
+symbol Java:src/main/java/com/acme/store/Store.java:class:Store 2-6 "public class Store"
+symbol Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed 3-3 "public void save(String x)" qualified "Store.save" in Java:src/main/java/com/acme/store/Store.java:class:Store
+symbol Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:689ed34c3bcaad47 4-4 "public void save(String x, int n)" qualified "Store.save" in Java:src/main/java/com/acme/store/Store.java:class:Store
+symbol Java:src/main/java/com/acme/store/Store.java:method:Store.open 5-5 "public static Store open()" qualified "Store.open" in Java:src/main/java/com/acme/store/Store.java:class:Store
+symbol Java:src/main/java/com/acme/svc/Svc.java:class:Svc 6-22 "public class Svc implements AutoCloseable"
+symbol Java:src/main/java/com/acme/svc/Svc.java:field:Svc.store 7-7 "store Store" qualified "Svc.store" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:class:Dto 8-8 "public record Dto(int a)" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:enum:Mode 9-9 "public enum Mode implements Runnable" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Mode.run 9-9 "public void run()" qualified "Mode.run" in Java:src/main/java/com/acme/svc/Svc.java:enum:Mode
+symbol Java:src/main/java/com/acme/svc/Svc.java:annotation:Marker 10-10 "public @interface Marker" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:29e925d25482c1a7 11-11 "public Svc(Store store)" qualified "Svc.Svc" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:da318c8b8b285b26 12-12 "public Svc()" qualified "Svc.Svc" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put 13-13 "public void put(String x)" qualified "Svc.put" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put2 14-14 "public void put2(String x)" qualified "Svc.put2" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.decorate 15-15 "void decorate(String x)" qualified "Svc.decorate" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.render#sig:48ea42459de3127e 16-16 "void render(String s)" qualified "Svc.render" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b 17-17 "void render(String s, int n)" qualified "Svc.render" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.varargs 18-18 "void varargs(Store... ss)" qualified "Svc.varargs" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.twr 19-19 "void twr() throws Exception" qualified "Svc.twr" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.local 20-20 "void local()" qualified "Svc.local" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+symbol Java:src/main/java/com/acme/svc/Svc.java:method:Svc.close 21-21 "public void close()" qualified "Svc.close" in Java:src/main/java/com/acme/svc/Svc.java:class:Svc
+CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:da318c8b8b285b26 -> Java:src/main/java/com/acme/store/Store.java:method:Store.open import_resolved 0.86 module/symbol
+CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.local -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed type_inferred 0.85 module/symbol
+CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put2 -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed type_inferred 0.81 module/symbol
+CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed type_inferred 0.8 module/symbol
+CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.decorate exact 0.92 file/symbol
+CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.twr -> Java:src/main/java/com/acme/store/Other.java:method:Other.close type_inferred 0.85 module/symbol
+CALLS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.varargs -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed type_inferred 0.85 module/symbol
+CONSTRUCTS Java:src/main/java/com/acme/store/Store.java:method:Store.open -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.86 module/symbol
+CONSTRUCTS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.local -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.86 module/symbol
+CONSTRUCTS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.twr -> Java:src/main/java/com/acme/store/Other.java:class:Other import_resolved 0.86 module/symbol
+CONTAINS Java:src/main/java/com/acme/store/Other.java:class:Other -> Java:src/main/java/com/acme/store/Other.java:method:Other.close exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/store/Other.java:class:Other -> Java:src/main/java/com/acme/store/Other.java:method:Other.save exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/store/Store.java:class:Store -> Java:src/main/java/com/acme/store/Store.java:method:Store.open exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/store/Store.java:class:Store -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:689ed34c3bcaad47 exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/store/Store.java:class:Store -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:annotation:Marker exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:class:Dto exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:enum:Mode exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:field:Svc.store exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:29e925d25482c1a7 exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:da318c8b8b285b26 exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.close exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.decorate exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.local exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put2 exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.render#sig:48ea42459de3127e exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.twr exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.varargs exact 1 file/symbol
+CONTAINS Java:src/main/java/com/acme/svc/Svc.java:enum:Mode -> Java:src/main/java/com/acme/svc/Svc.java:method:Mode.run exact 1 file/symbol
+DATA_FLOWS Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.decorate exact 0.7 file/symbol
+DEFINES file:src/main/java/com/acme/store/Other.java -> Java:src/main/java/com/acme/store/Other.java:class:Other exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/store/Other.java -> Java:src/main/java/com/acme/store/Other.java:method:Other.close exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/store/Other.java -> Java:src/main/java/com/acme/store/Other.java:method:Other.save exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/store/Store.java -> Java:src/main/java/com/acme/store/Store.java:class:Store exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/store/Store.java -> Java:src/main/java/com/acme/store/Store.java:method:Store.open exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/store/Store.java -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:689ed34c3bcaad47 exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/store/Store.java -> Java:src/main/java/com/acme/store/Store.java:method:Store.save#sig:ca6af543e3a712ed exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:annotation:Marker exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:class:Dto exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:class:Svc exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:enum:Mode exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:field:Svc.store exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Mode.run exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:29e925d25482c1a7 exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:da318c8b8b285b26 exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.close exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.decorate exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.local exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put2 exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.render#sig:48ea42459de3127e exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.twr exact 1 file/symbol
+DEFINES file:src/main/java/com/acme/svc/Svc.java -> Java:src/main/java/com/acme/svc/Svc.java:method:Svc.varargs exact 1 file/symbol
+IMPLEMENTS Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> external:type:AutoCloseable name_only 0.8 external/external
+IMPLEMENTS Java:src/main/java/com/acme/svc/Svc.java:enum:Mode -> external:type:Runnable name_only 0.8 external/external
+IMPORTS file:src/main/java/com/acme/svc/Svc.java -> external:import:com.acme.store.* name_only 0.8 external/external
+IMPORTS file:src/main/java/com/acme/svc/Svc.java -> external:import:java.util.List name_only 0.8 external/external
+IMPORTS file:src/main/java/com/acme/svc/Svc.java -> file:src/main/java/com/acme/store/Store.java import_resolved 0.9 module/file
+PARAM_TYPE Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:29e925d25482c1a7 -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
+PARAM_TYPE Java:src/main/java/com/acme/svc/Svc.java:method:Svc.varargs -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
+READS_FIELD Java:src/main/java/com/acme/svc/Svc.java:method:Svc.put2 -> Java:src/main/java/com/acme/svc/Svc.java:field:Svc.store type_inferred 0.9 file/symbol
+RETURNS_TYPE Java:src/main/java/com/acme/store/Store.java:method:Store.open -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
+SIMILAR_TO Java:src/main/java/com/acme/store/Other.java:method:Other.close -> Java:src/main/java/com/acme/store/Other.java:method:Other.save pattern 1 workspace/symbol
+USES_TYPE Java:src/main/java/com/acme/store/Store.java:method:Store.open -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
+USES_TYPE Java:src/main/java/com/acme/svc/Svc.java:class:Svc -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
+USES_TYPE Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:29e925d25482c1a7 -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
+USES_TYPE Java:src/main/java/com/acme/svc/Svc.java:method:Svc.varargs -> Java:src/main/java/com/acme/store/Store.java:class:Store import_resolved 0.85 module/symbol
+WRITES_FIELD Java:src/main/java/com/acme/svc/Svc.java:method:Svc.Svc#sig:29e925d25482c1a7 -> Java:src/main/java/com/acme/svc/Svc.java:field:Svc.store type_inferred 0.9 file/symbol
+records sha256 83bcf9deaf55eac6900c9c88fd5cdd84ce9b2ed55dfaecff476161695666a096

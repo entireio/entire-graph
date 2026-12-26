@@ -1,0 +1,11 @@
+fixture-archive v1
+file "barrel.ts" 28
+export { fn } from "./mod";
+
+file "mod.ts" 35
+export function fn() { return 1; }
+
+file "use.ts" 68
+import { fn } from "./barrel";
+export function a() { return fn(); }
+

@@ -1,0 +1,42 @@
+stats files=3 parsed=3 symbols=9 relations=24 partial_failures=0 completeness=ok
+languages Groovy=semantic
+file "Calc.groovy" Groovy
+file "CalcSpec.groovy" Groovy
+file "build.gradle" Groovy
+external external:config:gradle:plugin:groovy config "gradle:plugin:groovy"
+external external:import:spock.lang.Specification import "spock.lang.Specification"
+external external:type:Specification type "Specification"
+symbol Groovy:Calc.groovy:class:Calc 2-5 "class Calc"
+symbol Groovy:Calc.groovy:method:Calc.add 3-3 "int add(int a, int b)" qualified "Calc.add" in Groovy:Calc.groovy:class:Calc
+symbol Groovy:Calc.groovy:method:Calc.twice 4-4 "int twice(int a)" qualified "Calc.twice" in Groovy:Calc.groovy:class:Calc
+symbol Groovy:CalcSpec.groovy:class:CalcSpec 3-15 "class CalcSpec extends Specification"
+symbol Groovy:CalcSpec.groovy:method:CalcSpec.adds two numbers 4-9 "def \"adds two numbers\"()" qualified "CalcSpec.adds two numbers" in Groovy:CalcSpec.groovy:class:CalcSpec
+symbol Groovy:CalcSpec.groovy:method:CalcSpec.doesn't overflow 10-13 "def \"doesn't overflow\"()" qualified "CalcSpec.doesn't overflow" in Groovy:CalcSpec.groovy:class:CalcSpec
+symbol Groovy:CalcSpec.groovy:method:CalcSpec.helper 14-14 "def helper()" qualified "CalcSpec.helper" in Groovy:CalcSpec.groovy:class:CalcSpec
+symbol Groovy:build.gradle:function:versionOf 2-2 "def versionOf(String n)"
+symbol Groovy:build.gradle:variable:hello 3-3 "hello task"
+CALLS Groovy:Calc.groovy:method:Calc.twice -> Groovy:Calc.groovy:method:Calc.add exact 0.92 file/symbol
+CALLS Groovy:CalcSpec.groovy:method:CalcSpec.adds two numbers -> Groovy:Calc.groovy:method:Calc.add type_inferred 0.85 module/symbol
+CALLS Groovy:CalcSpec.groovy:method:CalcSpec.doesn't overflow -> Groovy:CalcSpec.groovy:method:CalcSpec.helper exact 0.92 file/symbol
+CALLS Groovy:build.gradle:variable:hello -> Groovy:build.gradle:function:versionOf exact 0.92 file/symbol
+CONFIGURES file:build.gradle -> external:config:gradle:plugin:groovy pattern 0.9 external/config
+CONSTRUCTS Groovy:CalcSpec.groovy:method:CalcSpec.adds two numbers -> Groovy:Calc.groovy:class:Calc name_only 0.68 workspace/symbol
+CONTAINS Groovy:Calc.groovy:class:Calc -> Groovy:Calc.groovy:method:Calc.add exact 1 file/symbol
+CONTAINS Groovy:Calc.groovy:class:Calc -> Groovy:Calc.groovy:method:Calc.twice exact 1 file/symbol
+CONTAINS Groovy:CalcSpec.groovy:class:CalcSpec -> Groovy:CalcSpec.groovy:method:CalcSpec.adds two numbers exact 1 file/symbol
+CONTAINS Groovy:CalcSpec.groovy:class:CalcSpec -> Groovy:CalcSpec.groovy:method:CalcSpec.doesn't overflow exact 1 file/symbol
+CONTAINS Groovy:CalcSpec.groovy:class:CalcSpec -> Groovy:CalcSpec.groovy:method:CalcSpec.helper exact 1 file/symbol
+DATA_FLOWS Groovy:Calc.groovy:method:Calc.add -> Groovy:Calc.groovy:method:Calc.twice exact 0.75 file/symbol
+DEFINES file:Calc.groovy -> Groovy:Calc.groovy:class:Calc exact 1 file/symbol
+DEFINES file:Calc.groovy -> Groovy:Calc.groovy:method:Calc.add exact 1 file/symbol
+DEFINES file:Calc.groovy -> Groovy:Calc.groovy:method:Calc.twice exact 1 file/symbol
+DEFINES file:CalcSpec.groovy -> Groovy:CalcSpec.groovy:class:CalcSpec exact 1 file/symbol
+DEFINES file:CalcSpec.groovy -> Groovy:CalcSpec.groovy:method:CalcSpec.adds two numbers exact 1 file/symbol
+DEFINES file:CalcSpec.groovy -> Groovy:CalcSpec.groovy:method:CalcSpec.doesn't overflow exact 1 file/symbol
+DEFINES file:CalcSpec.groovy -> Groovy:CalcSpec.groovy:method:CalcSpec.helper exact 1 file/symbol
+DEFINES file:build.gradle -> Groovy:build.gradle:function:versionOf exact 1 file/symbol
+DEFINES file:build.gradle -> Groovy:build.gradle:variable:hello exact 1 file/symbol
+EXTENDS Groovy:CalcSpec.groovy:class:CalcSpec -> external:type:Specification name_only 0.8 external/external
+IMPORTS file:CalcSpec.groovy -> external:import:spock.lang.Specification name_only 0.8 external/external
+INHERITS Groovy:CalcSpec.groovy:class:CalcSpec -> external:type:Specification name_only 0.8 external/external
+records sha256 b2392e55e159289d35048d8c27bc3e2d51946dfc3360905e9f4615ec0a3f7fea

@@ -1,0 +1,7 @@
+fixture-archive v1
+file "gen/g.py.bak" 22
+def genfn(): return 1
+
+file "keep.py" 21
+def keep(): return 1
+

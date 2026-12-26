@@ -1,0 +1,114 @@
+stats files=10 parsed=10 symbols=30 relations=62 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "app/Cargo.toml" TOML
+file "app/src/main.rs" Rust
+file "app/src/ws.rs" Rust
+file "cache/Cargo.toml" TOML
+file "cache/src/lib.rs" Rust
+file "ctl/Cargo.toml" TOML
+file "ctl/src/lib.rs" Rust
+file "storage/Cargo.toml" TOML
+file "storage/src/lib.rs" Rust
+external external:config:toml/db config "toml/db"
+external external:config:toml/dependencies config "toml/dependencies"
+external external:config:toml/internal-storage config "toml/internal-storage"
+external external:config:toml/members config "toml/members"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:config:toml/workspace config "toml/workspace"
+external external:config:toml/wsdb config "toml/wsdb"
+symbol TOML:Cargo.toml:dependency:wsdb 4-4 "workspace.dependencies: wsdb (package internal-storage) path storage"
+symbol TOML:Cargo.toml:section:workspace 1-1 "section workspace"
+symbol TOML:Cargo.toml:setting:members 2-2 "setting members"
+symbol TOML:Cargo.toml:section:workspace.dependencies 3-3 "section workspace.dependencies" qualified "workspace.dependencies" in TOML:Cargo.toml:section:workspace
+symbol TOML:Cargo.toml:setting:wsdb 4-4 "setting wsdb"
+symbol TOML:app/Cargo.toml:dependency:db 5-5 "dependencies: db (package internal-storage) path ../storage"
+symbol TOML:app/Cargo.toml:dependency:wsdb 6-6 "dependencies: wsdb workspace"
+symbol TOML:app/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:app/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:app/Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:app/Cargo.toml:section:dependencies 4-4 "section dependencies"
+symbol TOML:app/Cargo.toml:setting:db 5-5 "setting db"
+symbol TOML:app/Cargo.toml:setting:wsdb.workspace 6-6 "setting wsdb.workspace" qualified "wsdb.workspace"
+symbol Rust:app/src/main.rs:function:renamed 2-2 "fn renamed()"
+symbol Rust:app/src/ws.rs:function:inherited 2-2 "fn inherited()"
+symbol TOML:cache/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:cache/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:cache/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:cache/src/lib.rs:function:connect 1-1 "pub fn connect() -> u32"
+symbol TOML:ctl/Cargo.toml:dependency:internal-storage 5-5 "dependencies: internal-storage path ../storage"
+symbol TOML:ctl/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:ctl/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:ctl/Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:ctl/Cargo.toml:section:dependencies 4-4 "section dependencies"
+symbol TOML:ctl/Cargo.toml:setting:internal-storage 5-5 "setting internal-storage"
+symbol Rust:ctl/src/lib.rs:function:control 2-2 "fn control()"
+symbol TOML:storage/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:storage/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:storage/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:storage/src/lib.rs:function:connect 1-1 "pub fn connect() -> u32"
+CALLS Rust:app/src/main.rs:function:renamed -> Rust:storage/src/lib.rs:function:connect import_resolved 0.86 module/symbol
+CALLS Rust:app/src/ws.rs:function:inherited -> Rust:storage/src/lib.rs:function:connect import_resolved 0.86 module/symbol
+CALLS Rust:ctl/src/lib.rs:function:control -> Rust:storage/src/lib.rs:function:connect import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:workspace.dependencies -> external:config:toml/dependencies pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:members -> external:config:toml/members pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:wsdb -> external:config:toml/wsdb pattern 0.7 external/config
+CONFIGURES TOML:app/Cargo.toml:section:dependencies -> external:config:toml/dependencies pattern 0.7 external/config
+CONFIGURES TOML:app/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:app/Cargo.toml:setting:db -> external:config:toml/db pattern 0.7 external/config
+CONFIGURES TOML:app/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:app/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:app/Cargo.toml:setting:wsdb.workspace -> external:config:toml/workspace pattern 0.7 external/config
+CONFIGURES TOML:cache/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:cache/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:cache/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:ctl/Cargo.toml:section:dependencies -> external:config:toml/dependencies pattern 0.7 external/config
+CONFIGURES TOML:ctl/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:ctl/Cargo.toml:setting:internal-storage -> external:config:toml/internal-storage pattern 0.7 external/config
+CONFIGURES TOML:ctl/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:ctl/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:storage/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:storage/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:storage/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS TOML:Cargo.toml:section:workspace -> TOML:Cargo.toml:section:workspace.dependencies exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:dependency:wsdb exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:workspace exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:workspace.dependencies exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:members exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:wsdb exact 1 file/symbol
+DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:dependency:db exact 1 file/symbol
+DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:dependency:wsdb exact 1 file/symbol
+DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:section:dependencies exact 1 file/symbol
+DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:setting:db exact 1 file/symbol
+DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:app/Cargo.toml -> TOML:app/Cargo.toml:setting:wsdb.workspace exact 1 file/symbol
+DEFINES file:app/src/main.rs -> Rust:app/src/main.rs:function:renamed exact 1 file/symbol
+DEFINES file:app/src/ws.rs -> Rust:app/src/ws.rs:function:inherited exact 1 file/symbol
+DEFINES file:cache/Cargo.toml -> TOML:cache/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:cache/Cargo.toml -> TOML:cache/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:cache/Cargo.toml -> TOML:cache/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:cache/src/lib.rs -> Rust:cache/src/lib.rs:function:connect exact 1 file/symbol
+DEFINES file:ctl/Cargo.toml -> TOML:ctl/Cargo.toml:dependency:internal-storage exact 1 file/symbol
+DEFINES file:ctl/Cargo.toml -> TOML:ctl/Cargo.toml:section:dependencies exact 1 file/symbol
+DEFINES file:ctl/Cargo.toml -> TOML:ctl/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:ctl/Cargo.toml -> TOML:ctl/Cargo.toml:setting:internal-storage exact 1 file/symbol
+DEFINES file:ctl/Cargo.toml -> TOML:ctl/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:ctl/Cargo.toml -> TOML:ctl/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:ctl/src/lib.rs -> Rust:ctl/src/lib.rs:function:control exact 1 file/symbol
+DEFINES file:storage/Cargo.toml -> TOML:storage/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:storage/Cargo.toml -> TOML:storage/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:storage/Cargo.toml -> TOML:storage/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:storage/src/lib.rs -> Rust:storage/src/lib.rs:function:connect exact 1 file/symbol
+IMPORTS file:app/src/main.rs -> TOML:app/Cargo.toml:dependency:db import_resolved 0.85 module/symbol
+IMPORTS file:app/src/main.rs -> file:storage/src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:app/src/ws.rs -> TOML:app/Cargo.toml:dependency:wsdb import_resolved 0.85 module/symbol
+IMPORTS file:app/src/ws.rs -> file:storage/src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:ctl/src/lib.rs -> TOML:ctl/Cargo.toml:dependency:internal-storage import_resolved 0.85 module/symbol
+IMPORTS file:ctl/src/lib.rs -> file:storage/src/lib.rs import_resolved 0.88 module/file
+SIMILAR_TO Rust:cache/src/lib.rs:function:connect -> Rust:storage/src/lib.rs:function:connect pattern 1 workspace/symbol
+records sha256 4a857faaf377895f59be298120a62b170c77a1bc9b2f09c7eea5d0e0ce588c45

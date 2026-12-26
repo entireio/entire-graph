@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=9 relations=22 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:interface:Bar 2-4 "interface Bar"
+symbol Kotlin:a.kt:method:Bar.go 3-3 "fun go()" qualified "Bar.go" in Kotlin:a.kt:interface:Bar
+symbol Kotlin:a.kt:class:Base 5-5 "open class Base"
+symbol Kotlin:a.kt:class:Impl 6-8 "class Impl : Bar"
+symbol Kotlin:a.kt:method:Impl.go 7-7 "override fun go()" qualified "Impl.go" in Kotlin:a.kt:class:Impl
+symbol Kotlin:a.kt:class:Foo 9-9 "class Foo(b: Bar) : Bar by b"
+symbol Kotlin:a.kt:method:Foo.constructor 9-9 "(b: Bar)" qualified "Foo.constructor" in Kotlin:a.kt:class:Foo
+symbol Kotlin:a.kt:class:Ctl 10-12 "class Ctl : Base(), Bar"
+symbol Kotlin:a.kt:method:Ctl.go 11-11 "override fun go()" qualified "Ctl.go" in Kotlin:a.kt:class:Ctl
+CONTAINS Kotlin:a.kt:class:Ctl -> Kotlin:a.kt:method:Ctl.go exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Foo -> Kotlin:a.kt:method:Foo.constructor exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Impl -> Kotlin:a.kt:method:Impl.go exact 1 file/symbol
+CONTAINS Kotlin:a.kt:interface:Bar -> Kotlin:a.kt:method:Bar.go exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Base exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Ctl exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Foo exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Impl exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:interface:Bar exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Bar.go exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Ctl.go exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Foo.constructor exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Impl.go exact 1 file/symbol
+EXTENDS Kotlin:a.kt:class:Ctl -> Kotlin:a.kt:class:Base exact 0.9 file/symbol
+IMPLEMENTS Kotlin:a.kt:class:Ctl -> Kotlin:a.kt:interface:Bar exact 0.9 file/symbol
+IMPLEMENTS Kotlin:a.kt:class:Foo -> Kotlin:a.kt:interface:Bar exact 0.9 file/symbol
+IMPLEMENTS Kotlin:a.kt:class:Impl -> Kotlin:a.kt:interface:Bar exact 0.9 file/symbol
+INHERITS Kotlin:a.kt:class:Ctl -> Kotlin:a.kt:class:Base exact 0.9 file/symbol
+OVERRIDES Kotlin:a.kt:method:Ctl.go -> Kotlin:a.kt:method:Bar.go exact 0.85 module/symbol
+OVERRIDES Kotlin:a.kt:method:Impl.go -> Kotlin:a.kt:method:Bar.go exact 0.85 module/symbol
+PARAM_TYPE Kotlin:a.kt:method:Foo.constructor -> Kotlin:a.kt:interface:Bar exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:Foo.constructor -> Kotlin:a.kt:interface:Bar exact 0.85 file/symbol
+records sha256 2db7d5385c26fd308164343d1f5216e60eda13d81ae82c48680e9beaf644decf

@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "v.sql" SQL
+symbol SQL:v.sql:table:emp 1-1 "CREATE TABLE emp (id NUMBER, name VARCHAR2(50))"
+DEFINES file:v.sql -> SQL:v.sql:table:emp exact 1 file/symbol
+records sha256 95d383f18d661e5d239cde185cfcad2d1cb4070b86cfb4307e10fbc5f1e4489c

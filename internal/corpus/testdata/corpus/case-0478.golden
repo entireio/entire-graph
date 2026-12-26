@@ -1,0 +1,23 @@
+stats files=3 parsed=3 symbols=4 relations=11 partial_failures=0 completeness=ok
+languages C++=semantic
+file "liba/include/liba/Bus.h" C++
+file "libb/src/ctl.cc" C++
+file "libb/src/user.cc" C++
+external external:import:chrono import "chrono"
+external external:import:functional import "functional"
+symbol C++:liba/include/liba/Bus.h:class:Bus 2-2 "class Bus"
+symbol C++:liba/include/liba/Bus.h:method:Bus.send#sig:410fc0a9ab3651cc 2-2 "void send()" qualified "Bus.send" in C++:liba/include/liba/Bus.h:class:Bus
+symbol C++:libb/src/ctl.cc:function:use2 2-2 "void use2()"
+symbol C++:libb/src/user.cc:function:use 4-4 "void use()"
+CALLS C++:libb/src/ctl.cc:function:use2 -> C++:liba/include/liba/Bus.h:method:Bus.send#sig:410fc0a9ab3651cc type_inferred 0.85 module/symbol
+CALLS C++:libb/src/user.cc:function:use -> C++:liba/include/liba/Bus.h:method:Bus.send#sig:410fc0a9ab3651cc type_inferred 0.85 module/symbol
+CONTAINS C++:liba/include/liba/Bus.h:class:Bus -> C++:liba/include/liba/Bus.h:method:Bus.send#sig:410fc0a9ab3651cc exact 1 file/symbol
+DEFINES file:liba/include/liba/Bus.h -> C++:liba/include/liba/Bus.h:class:Bus exact 1 file/symbol
+DEFINES file:liba/include/liba/Bus.h -> C++:liba/include/liba/Bus.h:method:Bus.send#sig:410fc0a9ab3651cc exact 1 file/symbol
+DEFINES file:libb/src/ctl.cc -> C++:libb/src/ctl.cc:function:use2 exact 1 file/symbol
+DEFINES file:libb/src/user.cc -> C++:libb/src/user.cc:function:use exact 1 file/symbol
+IMPORTS file:libb/src/ctl.cc -> file:liba/include/liba/Bus.h import_resolved 0.95 module/file
+IMPORTS file:libb/src/user.cc -> external:import:chrono name_only 0.8 external/external
+IMPORTS file:libb/src/user.cc -> external:import:functional name_only 0.8 external/external
+IMPORTS file:libb/src/user.cc -> file:liba/include/liba/Bus.h import_resolved 0.95 module/file
+records sha256 56b651f62fd0002150639bbc0b68fbecd2d5964a1c29ac54bdf17e4fc870f41e

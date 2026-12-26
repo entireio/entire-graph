@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=1 completeness=unsafe
+languages Objective-C=semantic
+failure E_PARSE_ERROR "Types.h"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 1 near \"typedef NS_ENUM(NSInteger, MYColor) {\\n    MYColorRed,\\n    MYColorGreen = 2,\\n};\\nt...\"; error ERROR at line 2 column 26 near \", MYColor\"; error ERROR at line 4 column 21 near \",\\n}\"; error ERROR at line 6 column 1 near \"typedef NS_OPTIONS(NSUInteger, MYFlags)\"; error ERROR at line 6 column 30 near \", MYFlags\""
+file "Painter.m" Objective-C
+file "Types.h" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Painter.m:class:Painter 2-4 "@implementation Painter - (void)paint:(MYColor)c { if (c == MYColorRed) { } } @end"
+symbol Objective-C:Painter.m:method:Painter.paint: 3-3 "- (void)paint:(MYColor)c" qualified "Painter.paint:" in Objective-C:Painter.m:class:Painter
+symbol Objective-C:Types.h:type:PlainKind 10-10 "typedef enum { PlainA, PlainB } PlainKind"
+symbol Objective-C:Types.h:class:Painter 11-13 "@interface Painter : NSObject - (void)paint:(MYColor)c; @end"
+CONTAINS Objective-C:Painter.m:class:Painter -> Objective-C:Painter.m:method:Painter.paint: exact 1 file/symbol
+DEFINES file:Painter.m -> Objective-C:Painter.m:class:Painter exact 1 file/symbol
+DEFINES file:Painter.m -> Objective-C:Painter.m:method:Painter.paint: exact 1 file/symbol
+DEFINES file:Types.h -> Objective-C:Types.h:class:Painter exact 1 file/symbol
+DEFINES file:Types.h -> Objective-C:Types.h:type:PlainKind exact 1 file/symbol
+EXTENDS Objective-C:Types.h:class:Painter -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Types.h:class:Painter -> external:type:NSObject name_only 0.8 external/external
+records sha256 dd7db347840c64ba8038de9ca0a665388fb14fb13ab5f9c591df44a33d7fe91b

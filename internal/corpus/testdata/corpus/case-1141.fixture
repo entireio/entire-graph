@@ -1,0 +1,10 @@
+fixture-archive v1
+file "s.sql" 231
+CREATE TABLE customers (id INT PRIMARY KEY);
+CREATE TABLE orders (
+  id INT PRIMARY KEY,
+  customer_id INT,
+  CONSTRAINT fk_c FOREIGN KEY (customer_id) REFERENCES customers (id)
+);
+CREATE VIEW open_orders AS SELECT id FROM orders;
+

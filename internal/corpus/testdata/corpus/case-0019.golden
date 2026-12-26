@@ -1,0 +1,41 @@
+stats files=1 parsed=1 symbols=11 relations=26 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:class:A 1-1 "class A"
+symbol Swift:a.swift:method:A.m 1-1 "func m()" qualified "A.m" in Swift:a.swift:class:A
+symbol Swift:a.swift:class:B 2-2 "class B: A"
+symbol Swift:a.swift:method:B.n 2-2 "func n()" qualified "B.n" in Swift:a.swift:class:B
+symbol Swift:a.swift:protocol:P 3-3 "protocol P"
+symbol Swift:a.swift:method:P.p 3-3 "func p()" qualified "P.p" in Swift:a.swift:protocol:P
+symbol Swift:a.swift:class:C 4-4 "class C: P"
+symbol Swift:a.swift:method:C.p 4-4 "func p()" qualified "C.p" in Swift:a.swift:class:C
+symbol Swift:a.swift:struct:S 5-5 "struct S: P"
+symbol Swift:a.swift:method:S.p 5-5 "func p()" qualified "S.p" in Swift:a.swift:struct:S
+symbol Swift:a.swift:function:use 6-6 "func use()"
+CALLS Swift:a.swift:function:use -> Swift:a.swift:method:A.m type_inferred 0.82 file/symbol
+CALLS Swift:a.swift:function:use -> Swift:a.swift:method:B.n type_inferred 0.85 file/symbol
+CALLS Swift:a.swift:method:B.n -> Swift:a.swift:method:A.m exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:function:use -> Swift:a.swift:class:B exact 0.92 file/symbol
+CONTAINS Swift:a.swift:class:A -> Swift:a.swift:method:A.m exact 1 file/symbol
+CONTAINS Swift:a.swift:class:B -> Swift:a.swift:method:B.n exact 1 file/symbol
+CONTAINS Swift:a.swift:class:C -> Swift:a.swift:method:C.p exact 1 file/symbol
+CONTAINS Swift:a.swift:protocol:P -> Swift:a.swift:method:P.p exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:S -> Swift:a.swift:method:S.p exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:A exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:B exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:C exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:use exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:A.m exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:B.n exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:C.p exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:P.p exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:S.p exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:protocol:P exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:S exact 1 file/symbol
+EXTENDS Swift:a.swift:class:B -> Swift:a.swift:class:A exact 0.9 file/symbol
+IMPLEMENTS Swift:a.swift:class:C -> Swift:a.swift:protocol:P exact 0.9 file/symbol
+IMPLEMENTS Swift:a.swift:struct:S -> Swift:a.swift:protocol:P exact 0.9 file/symbol
+INHERITS Swift:a.swift:class:B -> Swift:a.swift:class:A exact 0.9 file/symbol
+OVERRIDES Swift:a.swift:method:C.p -> Swift:a.swift:method:P.p exact 0.85 module/symbol
+OVERRIDES Swift:a.swift:method:S.p -> Swift:a.swift:method:P.p exact 0.85 module/symbol
+records sha256 10de480e7412bb14cce2078ffea49af18f63d5911d7b13f9124e7996b5bd6d8b

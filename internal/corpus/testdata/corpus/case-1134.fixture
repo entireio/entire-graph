@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.swift" 193
+enum Kind { case a, b }
+func label(kind: Kind, prefix: String) -> String {
+    switch kind {
+    case .a:
+        return prefix + "a"
+    case .b:
+        return prefix
+    }
+}
+func after() {}
+

@@ -1,0 +1,138 @@
+stats files=10 parsed=10 symbols=37 relations=76 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "crates/app/Cargo.toml" TOML
+file "crates/app/src/lib.rs" Rust
+file "crates/app/src/other.rs" Rust
+file "crates/app/src/parser.rs" Rust
+file "crates/app/src/parser/lex.rs" Rust
+file "crates/app/src/worker.rs" Rust
+file "crates/app/tests/int.rs" Rust
+file "crates/foo-bar/Cargo.toml" TOML
+file "crates/foo-bar/src/lib.rs" Rust
+external external:config:toml/dependencies config "toml/dependencies"
+external external:config:toml/fb2 config "toml/fb2"
+external external:config:toml/foo-bar config "toml/foo-bar"
+external external:config:toml/members config "toml/members"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:config:toml/workspace config "toml/workspace"
+external external:import:std::fmt import "std::fmt"
+external external:import:super::* import "super::*"
+external external:type:Debug type "Debug"
+external external:type:Display type "Display"
+symbol TOML:Cargo.toml:section:workspace 1-1 "section workspace"
+symbol TOML:Cargo.toml:setting:members 2-2 "setting members"
+symbol TOML:crates/app/Cargo.toml:dependency:foo-bar 5-5 "dependencies: foo-bar path ../foo-bar"
+symbol TOML:crates/app/Cargo.toml:dependency:fb2 6-6 "dependencies: fb2 (package foo-bar) path ../foo-bar"
+symbol TOML:crates/app/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:crates/app/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:crates/app/Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:crates/app/Cargo.toml:section:dependencies 4-4 "section dependencies"
+symbol TOML:crates/app/Cargo.toml:setting:foo-bar 5-5 "setting foo-bar"
+symbol TOML:crates/app/Cargo.toml:setting:fb2 6-6 "setting fb2"
+symbol Rust:crates/app/src/lib.rs:function:log_it 10-10 "pub fn log_it()"
+symbol Rust:crates/app/src/lib.rs:struct:Frame 12-12 "pub struct Frame"
+symbol Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 14-14 "fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result" qualified "Frame.fmt" in Rust:crates/app/src/lib.rs:struct:Frame
+symbol Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234#2 17-17 "fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result" qualified "Frame.fmt" in Rust:crates/app/src/lib.rs:struct:Frame
+symbol Rust:crates/app/src/lib.rs:struct:Cache 19-19 "pub struct Cache<T>"
+symbol Rust:crates/app/src/lib.rs:field:Cache.v 19-19 "v T" qualified "Cache.v" in Rust:crates/app/src/lib.rs:struct:Cache
+symbol Rust:crates/app/src/lib.rs:method:Cache.get 21-21 "pub fn get(&self)" qualified "Cache.get" in Rust:crates/app/src/lib.rs:struct:Cache
+symbol Rust:crates/app/src/lib.rs:method:Cache.make 22-22 "pub fn make() -> Self" qualified "Cache.make" in Rust:crates/app/src/lib.rs:struct:Cache
+symbol Rust:crates/app/src/lib.rs:method:Cache.two 23-23 "pub fn two(&self)" qualified "Cache.two" in Rust:crates/app/src/lib.rs:struct:Cache
+symbol Rust:crates/app/src/lib.rs:function:scoped 25-27 "pub fn scoped()"
+symbol Rust:crates/app/src/lib.rs:function:cross 28-31 "pub fn cross()"
+symbol Rust:crates/app/src/lib.rs:function:mac 32-35 "pub fn mac()"
+symbol Rust:crates/app/src/lib.rs:function:turbo 36-40 "pub fn turbo()"
+symbol Rust:crates/app/src/lib.rs:function:amb 41-43 "pub fn amb(fr: &Frame, f: &mut fmt::Formatter)"
+symbol Rust:crates/app/src/lib.rs:function:inmacro 44-46 "pub fn inmacro()"
+symbol Rust:crates/app/src/lib.rs:function:t 51-51 "fn t()"
+symbol Rust:crates/app/src/other.rs:function:run 1-1 "pub fn run()"
+symbol Rust:crates/app/src/parser.rs:function:parse 2-2 "pub fn parse()"
+symbol Rust:crates/app/src/parser/lex.rs:function:scan 1-1 "pub fn scan()"
+symbol Rust:crates/app/src/worker.rs:function:run 1-1 "pub fn run()"
+symbol Rust:crates/app/src/worker.rs:function:gen 2-2 "pub fn gen<T: Default>() -> T"
+symbol Rust:crates/app/tests/int.rs:function:it 3-3 "fn it()"
+symbol TOML:crates/foo-bar/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:crates/foo-bar/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:crates/foo-bar/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:crates/foo-bar/src/lib.rs:function:shared 1-1 "pub fn shared() -> u32"
+symbol Rust:crates/foo-bar/src/lib.rs:function:println 2-2 "pub fn println()"
+CALLS Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 type_inferred 0.83 file/symbol
+CALLS Rust:crates/app/src/lib.rs:function:cross -> Rust:crates/foo-bar/src/lib.rs:function:shared import_resolved 0.86 module/symbol
+CALLS Rust:crates/app/src/lib.rs:function:inmacro -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
+CALLS Rust:crates/app/src/lib.rs:function:scoped -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
+CALLS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:function:scoped exact 0.92 file/symbol
+CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.77 file/symbol
+CALLS Rust:crates/app/src/lib.rs:function:turbo -> Rust:crates/app/src/worker.rs:function:gen name_only 0.68 workspace/symbol
+CALLS Rust:crates/app/src/lib.rs:method:Cache.two -> Rust:crates/app/src/lib.rs:method:Cache.get type_inferred 0.9 file/symbol
+CALLS Rust:crates/app/src/parser.rs:function:parse -> Rust:crates/app/src/parser/lex.rs:function:scan import_resolved 0.86 module/symbol
+CALLS Rust:crates/app/tests/int.rs:function:it -> Rust:crates/app/src/worker.rs:function:run import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:members -> external:config:toml/members pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:section:dependencies -> external:config:toml/dependencies pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:setting:fb2 -> external:config:toml/fb2 pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:setting:foo-bar -> external:config:toml/foo-bar pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:crates/app/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONFIGURES TOML:crates/foo-bar/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:crates/foo-bar/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:crates/foo-bar/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:crates/app/src/lib.rs:struct:Cache -> Rust:crates/app/src/lib.rs:field:Cache.v exact 1 file/symbol
+CONTAINS Rust:crates/app/src/lib.rs:struct:Cache -> Rust:crates/app/src/lib.rs:method:Cache.get exact 1 file/symbol
+CONTAINS Rust:crates/app/src/lib.rs:struct:Cache -> Rust:crates/app/src/lib.rs:method:Cache.make exact 1 file/symbol
+CONTAINS Rust:crates/app/src/lib.rs:struct:Cache -> Rust:crates/app/src/lib.rs:method:Cache.two exact 1 file/symbol
+CONTAINS Rust:crates/app/src/lib.rs:struct:Frame -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 exact 1 file/symbol
+CONTAINS Rust:crates/app/src/lib.rs:struct:Frame -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234#2 exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:workspace exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:members exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:dependency:fb2 exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:dependency:foo-bar exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:section:dependencies exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:fb2 exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:foo-bar exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:crates/app/Cargo.toml -> TOML:crates/app/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:field:Cache.v exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:function:amb exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:function:cross exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:function:inmacro exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:function:log_it exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:function:mac exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:function:scoped exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:function:t exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:function:turbo exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:method:Cache.get exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:method:Cache.make exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:method:Cache.two exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234#2 exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:struct:Cache exact 1 file/symbol
+DEFINES file:crates/app/src/lib.rs -> Rust:crates/app/src/lib.rs:struct:Frame exact 1 file/symbol
+DEFINES file:crates/app/src/other.rs -> Rust:crates/app/src/other.rs:function:run exact 1 file/symbol
+DEFINES file:crates/app/src/parser.rs -> Rust:crates/app/src/parser.rs:function:parse exact 1 file/symbol
+DEFINES file:crates/app/src/parser/lex.rs -> Rust:crates/app/src/parser/lex.rs:function:scan exact 1 file/symbol
+DEFINES file:crates/app/src/worker.rs -> Rust:crates/app/src/worker.rs:function:gen exact 1 file/symbol
+DEFINES file:crates/app/src/worker.rs -> Rust:crates/app/src/worker.rs:function:run exact 1 file/symbol
+DEFINES file:crates/app/tests/int.rs -> Rust:crates/app/tests/int.rs:function:it exact 1 file/symbol
+DEFINES file:crates/foo-bar/Cargo.toml -> TOML:crates/foo-bar/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:crates/foo-bar/Cargo.toml -> TOML:crates/foo-bar/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:crates/foo-bar/Cargo.toml -> TOML:crates/foo-bar/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:crates/foo-bar/src/lib.rs -> Rust:crates/foo-bar/src/lib.rs:function:println exact 1 file/symbol
+DEFINES file:crates/foo-bar/src/lib.rs -> Rust:crates/foo-bar/src/lib.rs:function:shared exact 1 file/symbol
+IMPLEMENTS Rust:crates/app/src/lib.rs:struct:Frame -> external:type:Debug name_only 0.8 external/external
+IMPLEMENTS Rust:crates/app/src/lib.rs:struct:Frame -> external:type:Display name_only 0.8 external/external
+IMPORTS file:crates/app/src/lib.rs -> external:import:std::fmt name_only 0.8 external/external
+IMPORTS file:crates/app/src/lib.rs -> external:import:super::* name_only 0.8 external/external
+IMPORTS file:crates/app/src/lib.rs -> TOML:crates/app/Cargo.toml:dependency:foo-bar import_resolved 0.85 module/symbol
+IMPORTS file:crates/app/src/lib.rs -> file:crates/foo-bar/src/lib.rs import_resolved 0.88 module/file
+IMPORTS file:crates/app/tests/int.rs -> file:crates/app/src/worker.rs import_resolved 0.88 module/file
+PARAM_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:struct:Frame exact 0.85 file/symbol
+SIMILAR_TO Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234 -> Rust:crates/app/src/lib.rs:method:Frame.fmt#sig:8ca5a833036e2234#2 pattern 1 workspace/symbol
+TESTS Rust:crates/app/src/lib.rs:function:t -> Rust:crates/app/src/lib.rs:function:scoped exact 0.92 file/symbol
+TESTS Rust:crates/app/src/lib.rs:function:t -> file:crates/app/src/lib.rs exact 1 module/file
+USES_TYPE Rust:crates/app/src/lib.rs:function:amb -> Rust:crates/app/src/lib.rs:struct:Frame exact 0.85 file/symbol
+records sha256 6ddb9120282ebafb85cc1c93938ce5e093d9c0f2c16f44953a8bb9ccc5a83484

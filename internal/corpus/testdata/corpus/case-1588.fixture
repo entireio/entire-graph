@@ -1,0 +1,79 @@
+fixture-archive v1
+file "lib/main.rb" 105
+require_relative "shapes"
+def run
+  c = Circle.unit
+  c.describe
+  c.draw
+  c.radius
+  Circle.origin
+end
+
+file "lib/shapes.rb" 716
+module Drawable
+  def draw
+    render
+  end
+end
+module Loggable
+  def log(msg); puts msg; end
+end
+module Countable
+  def count_all; 0; end
+end
+class Base
+  def render
+    "base"
+  end
+end
+class Circle < Base
+  include Drawable
+  extend Countable
+  prepend Loggable
+  attr_accessor :radius
+  attr_reader :name
+  attr_writer :color
+
+  def initialize(r)
+    @radius = r
+  end
+
+  def self.unit
+    new(1)
+  end
+
+  class << self
+    def origin
+      unit
+    end
+  end
+
+  define_method(:area) do
+    helper * radius
+  end
+
+  def describe
+    area
+    secret
+    self.class.unit
+  end
+
+  private
+
+  def secret
+    helper
+  end
+
+  def helper
+    3
+  end
+
+  protected
+
+  def prot; end
+
+  public
+
+  def pub2; secret; end
+end
+

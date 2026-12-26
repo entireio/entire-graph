@@ -1,0 +1,23 @@
+fixture-archive v1
+file "repo.ts" 123
+export class Repo { findById(id: string) {} }
+export class Logger { log(m: string) {} }
+export class Node2 { insert() {} }
+
+file "svc.ts" 411
+import { Repo, Logger, Node2 } from './repo';
+export class Svc {
+  repo: Repo;
+  opt?: Repo;
+  maybe: Repo | undefined;
+  logger = new Logger();
+  #root: Node2;
+  constructor(private readonly pp: Repo) {}
+  a() { this.repo.findById('1'); }
+  b() { this.opt?.findById('1'); }
+  c() { this.maybe.findById('1'); }
+  d() { this.logger.log('x'); }
+  e() { this.#root.insert(); }
+  ctl() { this.pp.findById('1'); }
+}
+

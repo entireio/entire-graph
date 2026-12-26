@@ -1,0 +1,26 @@
+stats files=2 parsed=2 symbols=8 relations=13 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "app/controller.js" JavaScript
+file "web/helpers.js" JavaScript
+symbol JavaScript:app/controller.js:function:remove 2-4 "function remove(item)"
+symbol JavaScript:app/controller.js:function:each 5-7 "function each(list)"
+symbol JavaScript:app/controller.js:function:control 8-10 "function control()"
+symbol JavaScript:app/controller.js:function:register 11-11 "function register(x)"
+symbol JavaScript:app/controller.js:function:run 12-12 "function run(f)"
+symbol JavaScript:web/helpers.js:function:item 1-1 "function item()"
+symbol JavaScript:web/helpers.js:function:entry 2-2 "function entry()"
+symbol JavaScript:web/helpers.js:function:value 3-3 "function value()"
+CALLS JavaScript:app/controller.js:function:control -> JavaScript:web/helpers.js:function:value import_resolved 0.86 module/symbol
+CALLS JavaScript:app/controller.js:function:each -> JavaScript:app/controller.js:function:run exact 0.92 file/symbol
+CALLS JavaScript:app/controller.js:function:remove -> JavaScript:app/controller.js:function:register exact 0.92 file/symbol
+DATA_FLOWS JavaScript:app/controller.js:function:remove -> JavaScript:app/controller.js:function:register exact 0.7 file/symbol
+DEFINES file:app/controller.js -> JavaScript:app/controller.js:function:control exact 1 file/symbol
+DEFINES file:app/controller.js -> JavaScript:app/controller.js:function:each exact 1 file/symbol
+DEFINES file:app/controller.js -> JavaScript:app/controller.js:function:register exact 1 file/symbol
+DEFINES file:app/controller.js -> JavaScript:app/controller.js:function:remove exact 1 file/symbol
+DEFINES file:app/controller.js -> JavaScript:app/controller.js:function:run exact 1 file/symbol
+DEFINES file:web/helpers.js -> JavaScript:web/helpers.js:function:entry exact 1 file/symbol
+DEFINES file:web/helpers.js -> JavaScript:web/helpers.js:function:item exact 1 file/symbol
+DEFINES file:web/helpers.js -> JavaScript:web/helpers.js:function:value exact 1 file/symbol
+IMPORTS file:app/controller.js -> file:web/helpers.js import_resolved 0.95 module/file
+records sha256 22e0c91a61eabf40ebd2c7f6a2e71f7180434deee278b5f0c9ea9592cdd62bb1

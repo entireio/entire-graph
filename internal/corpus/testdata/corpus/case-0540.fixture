@@ -1,0 +1,7 @@
+fixture-archive v1
+file "A.cs" 226
+public class Effect { public void Stop() {} }
+public class Effect<T> : Effect { public void Start() {} }
+public class Tween<T> : Effect<T> {}
+public class U { public void Go(Effect e, Effect<int> g) { e.Stop(); g.Start(); } }
+

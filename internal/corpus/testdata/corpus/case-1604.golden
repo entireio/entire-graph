@@ -1,0 +1,36 @@
+stats files=1 parsed=1 symbols=10 relations=22 partial_failures=0 completeness=ok
+languages C#=semantic
+file "W.cs" C#
+symbol C#:W.cs:interface:IFoo 2-2 "public interface IFoo"
+symbol C#:W.cs:method:IFoo.Bar 2-2 "void Bar()" qualified "IFoo.Bar" in C#:W.cs:interface:IFoo
+symbol C#:W.cs:class:Widget 3-13 "public class Widget : IFoo"
+symbol C#:W.cs:method:Widget.Widget 5-5 "public Widget()" qualified "Widget.Widget" in C#:W.cs:class:Widget
+symbol C#:W.cs:method:Widget.Bar 7-7 "void IFoo.Bar()" qualified "Widget.Bar" in C#:W.cs:class:Widget
+symbol C#:W.cs:method:Widget.Setup 8-8 "void Setup()" qualified "Widget.Setup" in C#:W.cs:class:Widget
+symbol C#:W.cs:method:Widget.Outer 9-12 "public void Outer()" qualified "Widget.Outer" in C#:W.cs:class:Widget
+symbol C#:W.cs:type:Op 14-14 "public delegate int Op(int a)"
+symbol C#:W.cs:class:User 15-15 "public class User"
+symbol C#:W.cs:method:User.Go 15-15 "public void Go()" qualified "User.Go" in C#:W.cs:class:User
+CALLS C#:W.cs:method:User.Go -> C#:W.cs:method:Widget.Outer type_inferred 0.85 file/symbol
+CALLS C#:W.cs:method:Widget.Bar -> C#:W.cs:method:IFoo.Bar type_inferred 0.82 file/symbol
+CALLS C#:W.cs:method:Widget.Widget -> C#:W.cs:method:Widget.Setup exact 0.92 file/symbol
+CONSTRUCTS C#:W.cs:method:User.Go -> C#:W.cs:class:Widget import_resolved 0.86 module/symbol
+CONTAINS C#:W.cs:class:User -> C#:W.cs:method:User.Go exact 1 file/symbol
+CONTAINS C#:W.cs:class:Widget -> C#:W.cs:method:Widget.Bar exact 1 file/symbol
+CONTAINS C#:W.cs:class:Widget -> C#:W.cs:method:Widget.Outer exact 1 file/symbol
+CONTAINS C#:W.cs:class:Widget -> C#:W.cs:method:Widget.Setup exact 1 file/symbol
+CONTAINS C#:W.cs:class:Widget -> C#:W.cs:method:Widget.Widget exact 1 file/symbol
+CONTAINS C#:W.cs:interface:IFoo -> C#:W.cs:method:IFoo.Bar exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:class:User exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:class:Widget exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:interface:IFoo exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:IFoo.Bar exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:User.Go exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:Widget.Bar exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:Widget.Outer exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:Widget.Setup exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:method:Widget.Widget exact 1 file/symbol
+DEFINES file:W.cs -> C#:W.cs:type:Op exact 1 file/symbol
+IMPLEMENTS C#:W.cs:class:Widget -> C#:W.cs:interface:IFoo exact 0.7 file/symbol
+OVERRIDES C#:W.cs:method:Widget.Bar -> C#:W.cs:method:IFoo.Bar exact 0.85 module/symbol
+records sha256 24b05a4ed380ec175059c105aa4d0571c0679cc9f6c14d94f04131350eb4fd3a

@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "a.go" Go
+file "go.mod" Go Module
+symbol Go:a.go:type:Limit 3-3 "Limit int"
+symbol Go:a.go:variable:MaxRetries 5-5 "MaxRetries Limit = 3"
+symbol Go:a.go:variable:Default 7-7 "Default = Limit(1)"
+symbol Go:a.go:function:Use 9-9 "func Use() Limit"
+symbol Go Module:go.mod:module:example.com/demo 1-1 "module example.com/demo"
+CONSTRUCTS file:a.go -> Go:a.go:type:Limit exact 0.8 file/symbol
+DEFINES file:a.go -> Go:a.go:function:Use exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:Limit exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:variable:Default exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:variable:MaxRetries exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/demo exact 1 file/symbol
+READS_FIELD Go:a.go:function:Use -> Go:a.go:variable:MaxRetries exact 0.85 file/symbol
+RETURNS_TYPE Go:a.go:function:Use -> Go:a.go:type:Limit exact 0.85 file/symbol
+USES_TYPE Go:a.go:function:Use -> Go:a.go:type:Limit exact 0.85 file/symbol
+records sha256 6c4a19c242416f9a2cbc4188672b0dd43396650df5540488ea2cf7ab3c0032d8

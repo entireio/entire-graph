@@ -1,0 +1,17 @@
+fixture-archive v1
+file "app/alpha/hooks.py" 46
+"""Alpha hooks."""
+def handle():
+    return 1
+
+file "app/beta/hooks.py" 45
+"""Beta hooks."""
+def handle():
+    return 2
+
+file "app/main.py" 68
+from app.alpha.hooks import handle
+
+def main():
+    return handle()
+

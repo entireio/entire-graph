@@ -1,0 +1,23 @@
+fixture-archive v1
+file "home/.gitignore" 5
+*.py
+
+file "home/.graphignore" 8
+secret*
+
+file "home/plain/a.py" 22
+def f():
+    return 1
+
+file "home/plain/secret_x.py" 22
+def s():
+    return 1
+
+file "home/proj/a.py" 22
+def f():
+    return 1
+
+file "home/proj/secret_x.py" 22
+def s():
+    return 1
+

@@ -78,9 +78,16 @@ def graph_argv(env):
 COMPACT_HEADER = re.compile(r"^I:[a-z-]+/(?:\d+|-)(?: [QPT]:\d+)*$")
 COMPACT_DIAG = re.compile(r"^![ND](?: W\d+ F\d+ L\d+/\d+)?(?: I:[a-z-]+(?:/\d+)?)?(?: X\d+)?$")
 COMPACT_LOW = re.compile(r"^!LOW s=-?\d+(?:\.\d+)?$")
-# The run-warning line query prints after its answer: the codes sem.IsRunWarning covers
-# (internal/sem/search_store.go). It reports this run's store write, not repository content.
-RUN_WARNING = re.compile(r"^- warning (?:W_SEARCH_STORE_UNAVAILABLE|W_CACHE_ENTRY_REBUILT|W_SNAPSHOT_NOT_CACHED)$")
+# The run-warning lines printed after an answer: the codes sem.IsRunWarning covers
+# (internal/sem/search_store.go). They report this run's own work, not repository content.
+# W_QUOTED_SOURCE_REWRITTEN names the file it concerns after a colon and is dropped too.
+# W_HEAD_WORKTREE_DIFFERS and W_HEAD_DRIFT_UNCHECKED are run warnings too, but they carry a file
+# or a count and are kept on purpose: they tell the agent the injected code may be the committed
+# version rather than what is on disk.
+RUN_WARNING = re.compile(
+    r"^- warning (?:W_SEARCH_STORE_UNAVAILABLE|W_CACHE_ENTRY_REBUILT|W_SNAPSHOT_NOT_CACHED"
+    r"|W_QUOTED_SOURCE_REWRITTEN: [^\n]+)$"
+)
 
 
 def clean(answer):

@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:Svc 1-9 "public class Svc"
+symbol C#:A.cs:method:Svc.Fast 3-3 "public void Fast()" qualified "Svc.Fast" in C#:A.cs:class:Svc
+symbol C#:A.cs:method:Svc.Slow 5-5 "public void Slow()" qualified "Svc.Slow" in C#:A.cs:class:Svc
+symbol C#:A.cs:method:Svc.Helper 7-7 "public void Helper()" qualified "Svc.Helper" in C#:A.cs:class:Svc
+symbol C#:A.cs:method:Svc.After 8-8 "public void After()" qualified "Svc.After" in C#:A.cs:class:Svc
+CALLS C#:A.cs:method:Svc.After -> C#:A.cs:method:Svc.Fast exact 0.92 file/symbol
+CALLS C#:A.cs:method:Svc.Fast -> C#:A.cs:method:Svc.Helper exact 0.92 file/symbol
+CALLS C#:A.cs:method:Svc.Slow -> C#:A.cs:method:Svc.Helper exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:Svc -> C#:A.cs:method:Svc.After exact 1 file/symbol
+CONTAINS C#:A.cs:class:Svc -> C#:A.cs:method:Svc.Fast exact 1 file/symbol
+CONTAINS C#:A.cs:class:Svc -> C#:A.cs:method:Svc.Helper exact 1 file/symbol
+CONTAINS C#:A.cs:class:Svc -> C#:A.cs:method:Svc.Slow exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Svc exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Svc.After exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Svc.Fast exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Svc.Helper exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Svc.Slow exact 1 file/symbol
+records sha256 14b59f3eb68dc1eaf27d183b137061b4526a336d662b53478ec210eca664cc8e

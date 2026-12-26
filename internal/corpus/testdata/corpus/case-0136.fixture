@@ -1,0 +1,28 @@
+fixture-archive v1
+file "p1/.gitignore" 5
+gen/
+
+file "p1/.graphignore" 5
+src/
+
+file "p1/gen/out.py" 23
+def gen_p1(): return 1
+
+file "p1/src/keep.py" 24
+def keep_p1(): return 1
+
+file "p2/.graphignore" 5
+gen/
+
+file "p2/gen/out.py" 23
+def gen_p2(): return 1
+
+file "p2/src/keep.py" 24
+def keep_p2(): return 1
+
+file "p3/gen/out.py" 23
+def gen_p3(): return 1
+
+file "p3/src/keep.py" 24
+def keep_p3(): return 1
+

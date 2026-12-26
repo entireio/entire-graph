@@ -6,6 +6,9 @@ type Target = (usize, f64, &'static str);
 #[derive(Default)]
 pub(super) struct Packages {
     jvm: HashMap<String, Target>,
+    // Declared JVM packages. A file may declare more top-level types than
+    // its file name, so an unresolved class in such a package is not external.
+    jvm_packages: HashSet<String>,
     php: HashMap<String, Option<Target>>,
     // Retain the symbol as well as the file. One file can declare the same
     // short function name in two different namespaces.
@@ -105,6 +108,7 @@ impl Packages {
             if matches!(extension(&f.path), "java" | "kt" | "kts" | "scala" | "sc") {
                 let base = stem(&f.path).rsplit('/').next().unwrap();
                 let package = scopes.namespace(&f.path, 0);
+                this.jvm_packages.insert(package.to_owned());
                 let key = if package.is_empty() {
                     base.to_owned()
                 } else {
@@ -203,6 +207,10 @@ impl Packages {
     pub(super) fn php_function(&self, spec: &str) -> Option<(usize, usize)> {
         let name = imports::php_function_path(spec)?;
         *self.php_functions.get(&class_name(name))?
+    }
+
+    pub fn jvm_package(&self, name: &str) -> bool {
+        self.jvm_packages.contains(name)
     }
 
     pub fn resolve(&self, path: &str, spec: &str) -> Option<Target> {

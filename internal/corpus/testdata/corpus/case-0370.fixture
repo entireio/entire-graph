@@ -1,0 +1,10 @@
+fixture-archive v1
+file "t.bats" 98
+#!/usr/bin/env bats
+helper() { echo hi; }
+
+@test "says hi" {
+  run helper
+  [ "$status" -eq 0 ]
+}
+

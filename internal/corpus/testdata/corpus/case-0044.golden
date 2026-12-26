@@ -1,0 +1,128 @@
+stats files=6 parsed=6 symbols=33 relations=84 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic Julia=semantic Objective-C=semantic Scala=semantic
+file "A.h" Objective-C
+file "A.m" Objective-C
+file "a.jl" Julia
+file "c.c" C
+file "p.cpp" C++
+file "s.scala" Scala
+external external:import:vector import "vector"
+external external:type:NSObject type "NSObject"
+symbol Objective-C:A.h:interface:OcNamed 2-4 "@protocol OcNamed - (NSString *)name; @end"
+symbol Objective-C:A.h:class:OcBase 5-6 "@interface OcBase : NSObject @end"
+symbol Objective-C:A.h:class:OcArg 7-8 "@interface OcArg : NSObject @end"
+symbol Objective-C:A.h:class:OcImpl 9-12 "@interface OcImpl : OcBase <OcNamed> @property (nonatomic, strong) OcArg *arg; - (OcArg *)run:(OcArg *)a; @end"
+symbol Objective-C:A.m:class:OcBase 2-3 "@implementation OcBase @end"
+symbol Objective-C:A.m:class:OcArg 4-5 "@implementation OcArg @end"
+symbol Objective-C:A.m:class:OcImpl 6-9 "@implementation OcImpl - (NSString *)name { return @\"a\"; } - (OcArg *)run:(OcArg *)a { return a; } @end"
+symbol Objective-C:A.m:method:OcImpl.name 7-7 "- (NSString *)name" qualified "OcImpl.name" in Objective-C:A.m:class:OcImpl
+symbol Objective-C:A.m:method:OcImpl.run: 8-8 "- (OcArg *)run:(OcArg *)a" qualified "OcImpl.run:" in Objective-C:A.m:class:OcImpl
+symbol Julia:a.jl:type:JlShape 1-1 "abstract type JlShape end"
+symbol Julia:a.jl:struct:JlArg 2-4 "struct JlArg"
+symbol Julia:a.jl:struct:JlImpl 5-7 "struct JlImpl <: JlShape"
+symbol Julia:a.jl:function:jl_run 8-10 "function jl_run(a::JlArg)::JlImpl"
+symbol C:c.c:type:CRect 1-1 "typedef struct { int w; int h; } CRect"
+symbol C:c.c:field:CRect.h 1-1 "h int" qualified "CRect.h" in C:c.c:type:CRect
+symbol C:c.c:field:CRect.w 1-1 "w int" qualified "CRect.w" in C:c.c:type:CRect
+symbol C:c.c:function:c_make 2-2 "CRect *c_make(CRect *defaults)"
+symbol C++:p.cpp:class:CppBase 2-2 "class CppBase"
+symbol C++:p.cpp:method:CppBase.go 2-2 "virtual void go()" qualified "CppBase.go" in C++:p.cpp:class:CppBase
+symbol C++:p.cpp:class:CppArg 3-3 "class CppArg"
+symbol C++:p.cpp:class:CppBox 4-4 "class CppBox"
+symbol C++:p.cpp:class:CppImpl 5-10 "class CppImpl : public CppBase"
+symbol C++:p.cpp:field:CppImpl.field 7-7 "field CppArg" qualified "CppImpl.field" in C++:p.cpp:class:CppImpl
+symbol C++:p.cpp:method:CppImpl.go 8-8 "void go() override" qualified "CppImpl.go" in C++:p.cpp:class:CppImpl
+symbol C++:p.cpp:method:CppImpl.run 9-9 "CppBox<CppArg> run(const CppArg &a, CppArg *b)" qualified "CppImpl.run" in C++:p.cpp:class:CppImpl
+symbol Scala:s.scala:trait:ScNamed 2-2 "trait ScNamed"
+symbol Scala:s.scala:method:ScNamed.name 2-2 "def name: String" qualified "ScNamed.name" in Scala:s.scala:trait:ScNamed
+symbol Scala:s.scala:class:ScBase 3-3 "class ScBase"
+symbol Scala:s.scala:class:ScArg 4-4 "class ScArg"
+symbol Scala:s.scala:class:ScRet 5-5 "class ScRet"
+symbol Scala:s.scala:class:ScImpl 6-10 "class ScImpl extends ScBase with ScNamed"
+symbol Scala:s.scala:method:ScImpl.name 8-8 "def name: String =" qualified "ScImpl.name" in Scala:s.scala:class:ScImpl
+symbol Scala:s.scala:method:ScImpl.run 9-9 "def run(a: ScArg): ScRet =" qualified "ScImpl.run" in Scala:s.scala:class:ScImpl
+CONSTRUCTS C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppBox exact 0.92 file/symbol
+CONSTRUCTS Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlImpl exact 0.92 file/symbol
+CONTAINS C++:p.cpp:class:CppBase -> C++:p.cpp:method:CppBase.go exact 1 file/symbol
+CONTAINS C++:p.cpp:class:CppImpl -> C++:p.cpp:field:CppImpl.field exact 1 file/symbol
+CONTAINS C++:p.cpp:class:CppImpl -> C++:p.cpp:method:CppImpl.go exact 1 file/symbol
+CONTAINS C++:p.cpp:class:CppImpl -> C++:p.cpp:method:CppImpl.run exact 1 file/symbol
+CONTAINS C:c.c:type:CRect -> C:c.c:field:CRect.h exact 1 file/symbol
+CONTAINS C:c.c:type:CRect -> C:c.c:field:CRect.w exact 1 file/symbol
+CONTAINS Objective-C:A.m:class:OcImpl -> Objective-C:A.m:method:OcImpl.name exact 1 file/symbol
+CONTAINS Objective-C:A.m:class:OcImpl -> Objective-C:A.m:method:OcImpl.run: exact 1 file/symbol
+CONTAINS Scala:s.scala:class:ScImpl -> Scala:s.scala:method:ScImpl.name exact 1 file/symbol
+CONTAINS Scala:s.scala:class:ScImpl -> Scala:s.scala:method:ScImpl.run exact 1 file/symbol
+CONTAINS Scala:s.scala:trait:ScNamed -> Scala:s.scala:method:ScNamed.name exact 1 file/symbol
+DATA_FLOWS Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlImpl exact 0.7 file/symbol
+DATA_FLOWS Julia:a.jl:struct:JlImpl -> Julia:a.jl:function:jl_run exact 0.75 file/symbol
+DEFINES file:A.h -> Objective-C:A.h:class:OcArg exact 1 file/symbol
+DEFINES file:A.h -> Objective-C:A.h:class:OcBase exact 1 file/symbol
+DEFINES file:A.h -> Objective-C:A.h:class:OcImpl exact 1 file/symbol
+DEFINES file:A.h -> Objective-C:A.h:interface:OcNamed exact 1 file/symbol
+DEFINES file:A.m -> Objective-C:A.m:class:OcArg exact 1 file/symbol
+DEFINES file:A.m -> Objective-C:A.m:class:OcBase exact 1 file/symbol
+DEFINES file:A.m -> Objective-C:A.m:class:OcImpl exact 1 file/symbol
+DEFINES file:A.m -> Objective-C:A.m:method:OcImpl.name exact 1 file/symbol
+DEFINES file:A.m -> Objective-C:A.m:method:OcImpl.run: exact 1 file/symbol
+DEFINES file:a.jl -> Julia:a.jl:function:jl_run exact 1 file/symbol
+DEFINES file:a.jl -> Julia:a.jl:struct:JlArg exact 1 file/symbol
+DEFINES file:a.jl -> Julia:a.jl:struct:JlImpl exact 1 file/symbol
+DEFINES file:a.jl -> Julia:a.jl:type:JlShape exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:field:CRect.h exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:field:CRect.w exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:function:c_make exact 1 file/symbol
+DEFINES file:c.c -> C:c.c:type:CRect exact 1 file/symbol
+DEFINES file:p.cpp -> C++:p.cpp:class:CppArg exact 1 file/symbol
+DEFINES file:p.cpp -> C++:p.cpp:class:CppBase exact 1 file/symbol
+DEFINES file:p.cpp -> C++:p.cpp:class:CppBox exact 1 file/symbol
+DEFINES file:p.cpp -> C++:p.cpp:class:CppImpl exact 1 file/symbol
+DEFINES file:p.cpp -> C++:p.cpp:field:CppImpl.field exact 1 file/symbol
+DEFINES file:p.cpp -> C++:p.cpp:method:CppBase.go exact 1 file/symbol
+DEFINES file:p.cpp -> C++:p.cpp:method:CppImpl.go exact 1 file/symbol
+DEFINES file:p.cpp -> C++:p.cpp:method:CppImpl.run exact 1 file/symbol
+DEFINES file:s.scala -> Scala:s.scala:class:ScArg exact 1 file/symbol
+DEFINES file:s.scala -> Scala:s.scala:class:ScBase exact 1 file/symbol
+DEFINES file:s.scala -> Scala:s.scala:class:ScImpl exact 1 file/symbol
+DEFINES file:s.scala -> Scala:s.scala:class:ScRet exact 1 file/symbol
+DEFINES file:s.scala -> Scala:s.scala:method:ScImpl.name exact 1 file/symbol
+DEFINES file:s.scala -> Scala:s.scala:method:ScImpl.run exact 1 file/symbol
+DEFINES file:s.scala -> Scala:s.scala:method:ScNamed.name exact 1 file/symbol
+DEFINES file:s.scala -> Scala:s.scala:trait:ScNamed exact 1 file/symbol
+EXTENDS C++:p.cpp:class:CppImpl -> C++:p.cpp:class:CppBase exact 0.9 file/symbol
+EXTENDS Julia:a.jl:struct:JlImpl -> Julia:a.jl:type:JlShape exact 0.9 file/symbol
+EXTENDS Objective-C:A.h:class:OcArg -> external:type:NSObject name_only 0.8 external/external
+EXTENDS Objective-C:A.h:class:OcBase -> external:type:NSObject name_only 0.8 external/external
+EXTENDS Objective-C:A.h:class:OcImpl -> Objective-C:A.h:class:OcBase exact 0.9 file/symbol
+EXTENDS Scala:s.scala:class:ScImpl -> Scala:s.scala:class:ScBase exact 0.9 file/symbol
+IMPLEMENTS Objective-C:A.h:class:OcImpl -> Objective-C:A.h:interface:OcNamed exact 0.9 file/symbol
+IMPLEMENTS Scala:s.scala:class:ScImpl -> Scala:s.scala:trait:ScNamed exact 0.9 file/symbol
+IMPORTS file:p.cpp -> external:import:vector name_only 0.8 external/external
+INHERITS C++:p.cpp:class:CppImpl -> C++:p.cpp:class:CppBase exact 0.9 file/symbol
+INHERITS Julia:a.jl:struct:JlImpl -> Julia:a.jl:type:JlShape exact 0.9 file/symbol
+INHERITS Objective-C:A.h:class:OcArg -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:A.h:class:OcBase -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:A.h:class:OcImpl -> Objective-C:A.h:class:OcBase exact 0.9 file/symbol
+INHERITS Scala:s.scala:class:ScImpl -> Scala:s.scala:class:ScBase exact 0.9 file/symbol
+OVERRIDES C++:p.cpp:method:CppImpl.go -> C++:p.cpp:method:CppBase.go exact 0.85 module/symbol
+OVERRIDES Scala:s.scala:method:ScImpl.name -> Scala:s.scala:method:ScNamed.name exact 0.85 module/symbol
+PARAM_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppArg exact 0.85 file/symbol
+PARAM_TYPE C:c.c:function:c_make -> C:c.c:type:CRect exact 0.85 file/symbol
+PARAM_TYPE Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlArg exact 0.85 file/symbol
+PARAM_TYPE Objective-C:A.m:method:OcImpl.run: -> Objective-C:A.m:class:OcArg exact 0.85 file/symbol
+PARAM_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScArg exact 0.85 file/symbol
+RETURNS_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppArg exact 0.85 file/symbol
+RETURNS_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppBox exact 0.85 file/symbol
+RETURNS_TYPE C:c.c:function:c_make -> C:c.c:type:CRect exact 0.85 file/symbol
+RETURNS_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScRet exact 0.85 file/symbol
+USES_TYPE C++:p.cpp:class:CppImpl -> C++:p.cpp:class:CppArg exact 0.85 file/symbol
+USES_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppArg exact 0.85 file/symbol
+USES_TYPE C++:p.cpp:method:CppImpl.run -> C++:p.cpp:class:CppBox exact 0.85 file/symbol
+USES_TYPE C:c.c:function:c_make -> C:c.c:type:CRect exact 0.85 file/symbol
+USES_TYPE Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlArg exact 0.85 file/symbol
+USES_TYPE Julia:a.jl:function:jl_run -> Julia:a.jl:struct:JlImpl exact 0.85 file/symbol
+USES_TYPE Objective-C:A.m:method:OcImpl.run: -> Objective-C:A.m:class:OcArg exact 0.85 file/symbol
+USES_TYPE Scala:s.scala:class:ScImpl -> Scala:s.scala:class:ScArg exact 0.85 file/symbol
+USES_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScArg exact 0.85 file/symbol
+USES_TYPE Scala:s.scala:method:ScImpl.run -> Scala:s.scala:class:ScRet exact 0.85 file/symbol
+records sha256 127598b099af58a265fe5cd11dbdd6b607895fdda308f1bc4b633622b9d66d97

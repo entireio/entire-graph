@@ -1,0 +1,15 @@
+stats files=3 parsed=3 symbols=4 relations=5 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "fake.ts" TypeScript
+file "main.ts" TypeScript
+file "real.ts" TypeScript
+symbol TypeScript:fake.ts:function:fake 1-1 "function fake()"
+symbol TypeScript:main.ts:type:T 1-1 "type T = typeof import(\"./fake\")"
+symbol TypeScript:main.ts:function:run 2-2 "function run()"
+symbol TypeScript:real.ts:function:real 1-1 "function real()"
+DEFINES file:fake.ts -> TypeScript:fake.ts:function:fake exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:type:T exact 1 file/symbol
+DEFINES file:real.ts -> TypeScript:real.ts:function:real exact 1 file/symbol
+IMPORTS file:main.ts -> file:fake.ts import_resolved 0.95 module/file
+records sha256 6dde0af56edc60fb2ef7e835ddcf442ed9380f5fc1e9eee53ac5c1fc4b298261

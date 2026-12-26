@@ -1,0 +1,50 @@
+fixture-archive v1
+file "auth_module.py" 249
+from session_store import SessionStore
+from logger import Logger
+from token_cache import TokenCache
+
+class AuthModule:
+    def login(self, user):
+        Logger().info("login")
+        TokenCache().get(user)
+        return SessionStore().open(user)
+
+file "billing_db.py" 62
+class BillingDB:
+    def charge(self, user):
+        return 1
+
+file "logger.py" 398
+class Logger:
+    def info(self, m):
+        return m
+def leaf1():
+    return Logger().info('1')
+def leaf2():
+    return Logger().info('2')
+def leaf3():
+    return Logger().info('3')
+def leaf4():
+    return Logger().info('4')
+def leaf5():
+    return Logger().info('5')
+def leaf6():
+    return Logger().info('6')
+def leaf7():
+    return Logger().info('7')
+def leaf8():
+    return Logger().info('8')
+
+file "session_store.py" 120
+from billing_db import BillingDB
+
+class SessionStore:
+    def open(self, user):
+        return BillingDB().charge(user)
+
+file "token_cache.py" 63
+class TokenCache:
+    def get(self, user):
+        return None
+

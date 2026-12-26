@@ -1,0 +1,10 @@
+fixture-archive v1
+file "docs/decisions/0007-use-postgres.md" 43
+# ADR-0007: Use Postgres
+
+We use Postgres.
+
+file "src/db.ts" 65
+// See ADR-0007.
+export function connect(): number { return 1; }
+

@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages C++=semantic
+file "nested.h" C++
+symbol C++:nested.h:class:Outer 2-9 "class Outer"
+symbol C++:nested.h:class:Inner 4-7 "class Inner" in C++:nested.h:class:Outer
+symbol C++:nested.h:method:Inner.Method 6-6 "static void Method()" qualified "Inner.Method" in C++:nested.h:class:Inner
+symbol C++:nested.h:method:Outer.om 8-8 "void om()" qualified "Outer.om" in C++:nested.h:class:Outer
+CALLS C++:nested.h:method:Outer.om -> C++:nested.h:method:Inner.Method exact 0.92 file/symbol
+CONTAINS C++:nested.h:class:Inner -> C++:nested.h:method:Inner.Method exact 1 file/symbol
+CONTAINS C++:nested.h:class:Outer -> C++:nested.h:class:Inner exact 1 file/symbol
+CONTAINS C++:nested.h:class:Outer -> C++:nested.h:method:Outer.om exact 1 file/symbol
+DEFINES file:nested.h -> C++:nested.h:class:Inner exact 1 file/symbol
+DEFINES file:nested.h -> C++:nested.h:class:Outer exact 1 file/symbol
+DEFINES file:nested.h -> C++:nested.h:method:Inner.Method exact 1 file/symbol
+DEFINES file:nested.h -> C++:nested.h:method:Outer.om exact 1 file/symbol
+records sha256 706a981776b02b7ef9ca6694b10126f90eb31cd68708d9ecd4771d25415048a7

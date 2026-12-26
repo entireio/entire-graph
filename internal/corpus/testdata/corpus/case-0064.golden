@@ -1,0 +1,49 @@
+stats files=5 parsed=5 symbols=13 relations=28 partial_failures=0 completeness=ok
+languages C#=semantic Go=semantic Python=semantic TypeScript=semantic
+file "Bom.cs" C#
+file "bom.go" Go
+file "bom.py" Python
+file "bom.ts" TypeScript
+file "nobom.py" Python
+symbol C#:Bom.cs:class:Svc 1-1 "public class Svc"
+symbol C#:Bom.cs:method:Svc.Helper 1-1 "int Helper()" qualified "Svc.Helper" in C#:Bom.cs:class:Svc
+symbol C#:Bom.cs:method:Svc.Run 1-1 "public int Run()" qualified "Svc.Run" in C#:Bom.cs:class:Svc
+symbol Go:bom.go:function:A 3-3 "func A() int"
+symbol Go:bom.go:function:B 4-4 "func B() int"
+symbol Python:bom.py:class:Top 1-3 "class Top"
+symbol Python:bom.py:method:Top.run 2-3 "def run(self)" qualified "Top.run" in Python:bom.py:class:Top
+symbol Python:bom.py:function:helper 5-6 "def helper()"
+symbol TypeScript:bom.ts:function:tsA 1-1 "function tsA()"
+symbol TypeScript:bom.ts:function:tsB 2-2 "function tsB()"
+symbol Python:nobom.py:class:Top2 1-3 "class Top2"
+symbol Python:nobom.py:method:Top2.run 2-3 "def run(self)" qualified "Top2.run" in Python:nobom.py:class:Top2
+symbol Python:nobom.py:function:helper2 5-6 "def helper2()"
+CALLS C#:Bom.cs:method:Svc.Run -> C#:Bom.cs:method:Svc.Helper exact 0.92 file/symbol
+CALLS Go:bom.go:function:A -> Go:bom.go:function:B exact 0.92 file/symbol
+CALLS Python:bom.py:method:Top.run -> Python:bom.py:function:helper exact 0.92 file/symbol
+CALLS Python:nobom.py:method:Top2.run -> Python:nobom.py:function:helper2 exact 0.92 file/symbol
+CALLS TypeScript:bom.ts:function:tsA -> TypeScript:bom.ts:function:tsB exact 0.92 file/symbol
+CONTAINS C#:Bom.cs:class:Svc -> C#:Bom.cs:method:Svc.Helper exact 1 file/symbol
+CONTAINS C#:Bom.cs:class:Svc -> C#:Bom.cs:method:Svc.Run exact 1 file/symbol
+CONTAINS Python:bom.py:class:Top -> Python:bom.py:method:Top.run exact 1 file/symbol
+CONTAINS Python:nobom.py:class:Top2 -> Python:nobom.py:method:Top2.run exact 1 file/symbol
+DATA_FLOWS C#:Bom.cs:method:Svc.Helper -> C#:Bom.cs:method:Svc.Run exact 0.75 file/symbol
+DATA_FLOWS Go:bom.go:function:B -> Go:bom.go:function:A exact 0.75 file/symbol
+DATA_FLOWS Python:bom.py:function:helper -> Python:bom.py:method:Top.run exact 0.75 file/symbol
+DATA_FLOWS Python:nobom.py:function:helper2 -> Python:nobom.py:method:Top2.run exact 0.75 file/symbol
+DATA_FLOWS TypeScript:bom.ts:function:tsB -> TypeScript:bom.ts:function:tsA exact 0.75 file/symbol
+DEFINES file:Bom.cs -> C#:Bom.cs:class:Svc exact 1 file/symbol
+DEFINES file:Bom.cs -> C#:Bom.cs:method:Svc.Helper exact 1 file/symbol
+DEFINES file:Bom.cs -> C#:Bom.cs:method:Svc.Run exact 1 file/symbol
+DEFINES file:bom.go -> Go:bom.go:function:A exact 1 file/symbol
+DEFINES file:bom.go -> Go:bom.go:function:B exact 1 file/symbol
+DEFINES file:bom.py -> Python:bom.py:class:Top exact 1 file/symbol
+DEFINES file:bom.py -> Python:bom.py:function:helper exact 1 file/symbol
+DEFINES file:bom.py -> Python:bom.py:method:Top.run exact 1 file/symbol
+DEFINES file:bom.ts -> TypeScript:bom.ts:function:tsA exact 1 file/symbol
+DEFINES file:bom.ts -> TypeScript:bom.ts:function:tsB exact 1 file/symbol
+DEFINES file:nobom.py -> Python:nobom.py:class:Top2 exact 1 file/symbol
+DEFINES file:nobom.py -> Python:nobom.py:function:helper2 exact 1 file/symbol
+DEFINES file:nobom.py -> Python:nobom.py:method:Top2.run exact 1 file/symbol
+SIMILAR_TO C#:Bom.cs:method:Svc.Helper -> C#:Bom.cs:method:Svc.Run pattern 1 workspace/symbol
+records sha256 64cc785cf3bab733213a9b98b86f7b2634351c333a954a1e92f54fe1616c6ea0

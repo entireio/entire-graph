@@ -1,0 +1,11 @@
+fixture-archive v1
+file "Main.java" 170
+public class Main {
+    static class Base {
+        Base() {}
+        void ping() {}
+    }
+    void plain() { new Base(); }
+    void plainCall() { new Base().ping(); }
+}
+

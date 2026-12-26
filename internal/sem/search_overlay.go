@@ -110,7 +110,7 @@ func (p *verifiedWorktree) buildOverlay(ctx context.Context, repo, version, cach
 		}
 		switch f.Code {
 		case "E_MINIFIED", "E_FILE_TOO_LARGE": // reclassified from bytes
-		case "E_PARSE_ERROR", "E_UNSUPPORTED_LANGUAGE":
+		case "E_PARSE_ERROR", "E_TEMPLATE", "E_UNSUPPORTED_LANGUAGE":
 			// A Vue script may lack a parser yet still have an inventory
 			// record. Reuse its diagnostic if phase one reuses the record.
 			o.failures[f.FilePath] = append(o.failures[f.FilePath], f)

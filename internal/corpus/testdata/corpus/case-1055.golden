@@ -1,0 +1,32 @@
+stats files=4 parsed=4 symbols=6 relations=19 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/a.rs" Rust
+file "src/b.rs" Rust
+file "src/c.rs" Rust
+file "src/lib.rs" Rust
+symbol Rust:src/a.rs:struct:Vec 1-1 "pub struct Vec"
+symbol Rust:src/a.rs:struct:Option 2-2 "pub struct Option"
+symbol Rust:src/a.rs:struct:ClientId 3-3 "pub struct ClientId"
+symbol Rust:src/a.rs:method:Vec.new 4-4 "pub fn new() -> Vec" qualified "Vec.new" in Rust:src/a.rs:struct:Vec
+symbol Rust:src/b.rs:function:user 1-4 "pub fn user(x: Option<u8>, v: Vec<u8>) -> Vec<String>"
+symbol Rust:src/c.rs:function:mk 2-2 "pub fn mk(id: u32) -> ClientId"
+CONSTRUCTS Rust:src/c.rs:function:mk -> Rust:src/a.rs:struct:ClientId import_resolved 0.86 module/symbol
+CONTAINS Rust:src/a.rs:struct:Vec -> Rust:src/a.rs:method:Vec.new exact 1 file/symbol
+DATA_FLOWS Rust:src/c.rs:function:mk -> Rust:src/a.rs:struct:ClientId import_resolved 0.7 module/symbol
+DEFINES file:src/a.rs -> Rust:src/a.rs:method:Vec.new exact 1 file/symbol
+DEFINES file:src/a.rs -> Rust:src/a.rs:struct:ClientId exact 1 file/symbol
+DEFINES file:src/a.rs -> Rust:src/a.rs:struct:Option exact 1 file/symbol
+DEFINES file:src/a.rs -> Rust:src/a.rs:struct:Vec exact 1 file/symbol
+DEFINES file:src/b.rs -> Rust:src/b.rs:function:user exact 1 file/symbol
+DEFINES file:src/c.rs -> Rust:src/c.rs:function:mk exact 1 file/symbol
+IMPORTS file:src/c.rs -> file:src/a.rs import_resolved 0.88 module/file
+PARAM_TYPE Rust:src/b.rs:function:user -> Rust:src/a.rs:struct:Option name_only 0.75 module/symbol
+PARAM_TYPE Rust:src/b.rs:function:user -> Rust:src/a.rs:struct:Vec name_only 0.75 module/symbol
+RETURNS_TYPE Rust:src/a.rs:method:Vec.new -> Rust:src/a.rs:struct:Vec exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/b.rs:function:user -> Rust:src/a.rs:struct:Vec name_only 0.75 module/symbol
+RETURNS_TYPE Rust:src/c.rs:function:mk -> Rust:src/a.rs:struct:ClientId import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/a.rs:method:Vec.new -> Rust:src/a.rs:struct:Vec exact 0.85 file/symbol
+USES_TYPE Rust:src/b.rs:function:user -> Rust:src/a.rs:struct:Option name_only 0.75 module/symbol
+USES_TYPE Rust:src/b.rs:function:user -> Rust:src/a.rs:struct:Vec name_only 0.75 module/symbol
+USES_TYPE Rust:src/c.rs:function:mk -> Rust:src/a.rs:struct:ClientId import_resolved 0.85 module/symbol
+records sha256 0bb416bb57f73f57ec1a5ca9c6db32b4641f92063d0eaec6c41dc67b9e5befa1

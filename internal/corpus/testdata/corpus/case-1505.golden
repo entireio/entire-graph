@@ -1,0 +1,11 @@
+stats files=3 parsed=3 symbols=2 relations=2 partial_failures=1 completeness=unsafe
+languages Python=semantic
+failure E_PARSE_ERROR "le.py"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"d\\u0000e\\u0000f\\u0000 \\u0000s\\u0000i\\u0000x\\u0000t\\u0000e\\u0000e\\u0000n\\u0000(\\u0000)\\u0000:\\u0000\\n\\u0000 \\u0000 \\u0000 \\u0000 \\u0000r\\u0000e\\u0000t\\u0000u\\u0000r\\u0000n\\u0000 \\u00001\\u0000\\n\\u0000\"; error ERROR at line 1 column 2 near \"\\u0000e\\u0000f\\u0000 \\u0000s\\u0000i\\u0000x\\u0000t\\u0000e\\u0000e\\u0000n\\u0000\"; error ERROR at line 1 column 2 near \"\\u0000\"; error ERROR at line 1 column 4 near \"\\u0000\"; error ERROR at line 1 column 6 near \"\\u0000 \\u0000\""
+file "bom.py" Python
+file "c.py" Python
+file "le.py" Python
+symbol Python:bom.py:function:bom16 1-2 "def bom16()"
+symbol Python:c.py:function:control 1-2 "def control()"
+DEFINES file:bom.py -> Python:bom.py:function:bom16 exact 1 file/symbol
+DEFINES file:c.py -> Python:c.py:function:control exact 1 file/symbol
+records sha256 401fae41ae487f9a4f321d365c8ffee264b4a8002a85dd44a4ac8f0f4ba24d65

@@ -1,0 +1,26 @@
+fixture-archive v1
+file "const.php" 134
+<?php
+enum Suit: string {
+    const Wild = self::Spades;
+    case Spades = 'S';
+    public function label(): string { return 'x'; }
+}
+
+file "here.php" 297
+<?php
+enum Suit2: string {
+    case Spades = 'S';
+    public function label(): string {
+        return <<<TXT
+        hi {$this->value}
+        TXT;
+    }
+}
+class K {
+    public function a(): string { return <<<TXT
+    hi {$this->value}
+    TXT; }
+    public function b() { return $this->a(); }
+}
+

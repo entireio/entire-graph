@@ -1,0 +1,17 @@
+fixture-archive v1
+file "cjk.py" 194
+class 道具处理类:
+    def 初始化(self):
+        return 1
+
+    def 数据处理(self):
+        return self.初始化()
+
+
+def straße():
+    return 1
+
+
+def STRASSE():
+    return straße()
+

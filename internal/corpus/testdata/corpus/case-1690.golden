@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=9 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "stack.go" Go
+symbol Go Module:go.mod:module:example.com/g 1-1 "module example.com/g"
+symbol Go:stack.go:type:Stack 2-2 "Stack[T any] struct{ items []T }"
+symbol Go:stack.go:field:Stack.items 2-2 "items []T" qualified "Stack.items" in Go:stack.go:type:Stack
+symbol Go:stack.go:method:Stack.Push 3-3 "func (s *Stack[T]) Push(x T)" qualified "Stack.Push" in Go:stack.go:type:Stack
+symbol Go:stack.go:method:Stack.grow 4-4 "func (s *Stack[T]) grow()" qualified "Stack.grow" in Go:stack.go:type:Stack
+symbol Go:stack.go:type:Queue 5-5 "Queue[K comparable, V any] struct{}"
+symbol Go:stack.go:method:Queue.Push 6-6 "func (q *Queue[K, V]) Push(k K, v V)" qualified "Queue.Push" in Go:stack.go:type:Queue
+symbol Go:stack.go:function:NewStack 7-7 "func NewStack[T any]() *Stack[T]"
+symbol Go:stack.go:function:use 8-15 "func use()"
+CALLS Go:stack.go:function:use -> Go:stack.go:method:Queue.Push type_inferred 0.85 file/symbol
+CALLS Go:stack.go:function:use -> Go:stack.go:method:Stack.Push type_inferred 0.85 file/symbol
+CALLS Go:stack.go:method:Stack.Push -> Go:stack.go:method:Stack.grow type_inferred 0.85 file/symbol
+CONTAINS Go:stack.go:type:Queue -> Go:stack.go:method:Queue.Push exact 1 file/symbol
+CONTAINS Go:stack.go:type:Stack -> Go:stack.go:field:Stack.items exact 1 file/symbol
+CONTAINS Go:stack.go:type:Stack -> Go:stack.go:method:Stack.Push exact 1 file/symbol
+CONTAINS Go:stack.go:type:Stack -> Go:stack.go:method:Stack.grow exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/g exact 1 file/symbol
+DEFINES file:stack.go -> Go:stack.go:field:Stack.items exact 1 file/symbol
+DEFINES file:stack.go -> Go:stack.go:function:NewStack exact 1 file/symbol
+DEFINES file:stack.go -> Go:stack.go:function:use exact 1 file/symbol
+DEFINES file:stack.go -> Go:stack.go:method:Queue.Push exact 1 file/symbol
+DEFINES file:stack.go -> Go:stack.go:method:Stack.Push exact 1 file/symbol
+DEFINES file:stack.go -> Go:stack.go:method:Stack.grow exact 1 file/symbol
+DEFINES file:stack.go -> Go:stack.go:type:Queue exact 1 file/symbol
+DEFINES file:stack.go -> Go:stack.go:type:Stack exact 1 file/symbol
+RETURNS_TYPE Go:stack.go:function:NewStack -> Go:stack.go:type:Stack exact 0.85 file/symbol
+USES_TYPE Go:stack.go:function:NewStack -> Go:stack.go:type:Stack exact 0.85 file/symbol
+USES_TYPE Go:stack.go:method:Queue.Push -> Go:stack.go:type:Queue exact 0.85 file/symbol
+USES_TYPE Go:stack.go:method:Stack.Push -> Go:stack.go:type:Stack exact 0.85 file/symbol
+USES_TYPE Go:stack.go:method:Stack.grow -> Go:stack.go:type:Stack exact 0.85 file/symbol
+records sha256 246f66380a324913b08232eb87788dea1c19b3ecb1bc7de8a29d8ca462eb7ecc

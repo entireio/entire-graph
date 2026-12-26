@@ -1,0 +1,29 @@
+stats files=1 parsed=1 symbols=8 relations=17 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "m.jl" Julia
+symbol Julia:m.jl:type:Shape 1-1 "abstract type Shape end"
+symbol Julia:m.jl:struct:Circle 2-4 "struct Circle <: Shape"
+symbol Julia:m.jl:struct:Sq 5-7 "struct Sq"
+symbol Julia:m.jl:type:Round 8-8 "abstract type Round <: Shape end"
+symbol Julia:m.jl:function:area 10-10 "area(c)"
+symbol Julia:m.jl:function:plain 11-13 "function plain(cs)"
+symbol Julia:m.jl:function:bcast 14-16 "function bcast(cs)"
+symbol Julia:m.jl:function:mk 17-19 "function mk()"
+CALLS Julia:m.jl:function:plain -> Julia:m.jl:function:area exact 0.92 file/symbol
+CONSTRUCTS Julia:m.jl:function:mk -> Julia:m.jl:struct:Circle exact 0.92 file/symbol
+DATA_FLOWS Julia:m.jl:function:area -> Julia:m.jl:function:plain exact 0.75 file/symbol
+DATA_FLOWS Julia:m.jl:function:plain -> Julia:m.jl:function:area exact 0.7 file/symbol
+DATA_FLOWS Julia:m.jl:struct:Circle -> Julia:m.jl:function:mk exact 0.75 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:function:area exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:function:bcast exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:function:mk exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:function:plain exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:struct:Circle exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:struct:Sq exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:type:Round exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:type:Shape exact 1 file/symbol
+EXTENDS Julia:m.jl:struct:Circle -> Julia:m.jl:type:Shape exact 0.9 file/symbol
+EXTENDS Julia:m.jl:type:Round -> Julia:m.jl:type:Shape exact 0.9 file/symbol
+INHERITS Julia:m.jl:struct:Circle -> Julia:m.jl:type:Shape exact 0.9 file/symbol
+INHERITS Julia:m.jl:type:Round -> Julia:m.jl:type:Shape exact 0.9 file/symbol
+records sha256 7494e50ed433b011a65b81946d3f4b199acde765174e7022616a79767ce236f4

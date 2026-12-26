@@ -1,0 +1,11 @@
+fixture-archive v1
+file "job.py" 25
+def main():
+    return 1
+
+file "run_job.sh" 59
+#!/bin/sh
+helper() { echo hi; }
+helper
+exec python3 job.py
+

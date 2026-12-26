@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=6 relations=8 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "A.scala" Scala
+symbol Scala:A.scala:trait:Ordering2 2-2 "trait Ordering2[A]"
+symbol Scala:A.scala:trait:Show 3-3 "trait Show[A]"
+symbol Scala:A.scala:class:SortedBag 4-4 "class SortedBag[A: Ordering2](xs: List[A])"
+symbol Scala:A.scala:class:Pretty 5-5 "case class Pretty[A: Show](a: A)"
+symbol Scala:A.scala:class:M 6-6 "object M"
+symbol Scala:A.scala:method:M.sorted 6-6 "def sorted[A: Ordering2](xs: List[A]): List[A] =" qualified "M.sorted" in Scala:A.scala:class:M
+CONTAINS Scala:A.scala:class:M -> Scala:A.scala:method:M.sorted exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:M exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:Pretty exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:SortedBag exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:M.sorted exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Ordering2 exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Show exact 1 file/symbol
+USES_TYPE Scala:A.scala:method:M.sorted -> Scala:A.scala:trait:Ordering2 exact 0.85 file/symbol
+records sha256 2adc2759141528275b726154064d1d341ff43088a967c49be536252b4dc4b9a2

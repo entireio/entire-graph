@@ -4,11 +4,12 @@ pub(super) struct Base<'a> {
     from: &'a Symbol,
     to: Option<&'a Symbol>,
     name: String,
-    extends: bool,
+    /// `None` when no declaration settles EXTENDS or IMPLEMENTS.
+    extends: Option<bool>,
     confidence: f64,
 }
 
-pub(super) fn strip_generics(text: &str) -> String {
+pub(in crate::edges) fn strip_generics(text: &str) -> String {
     let mut depth = 0usize;
     text.chars()
         .filter(|ch| match ch {
@@ -38,10 +39,10 @@ pub(in crate::edges) fn has_bases(file: &File) -> bool {
         && file
             .symbols
             .iter()
-            .any(|s| is_type(s) && !bases(s).is_empty())
+            .any(|s| is_type(s) && !bases(s, &file.content).is_empty())
 }
 
-fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
+fn bases(symbol: &Symbol, content: &[u8]) -> Vec<(String, Option<bool>)> {
     let mut out = vec![];
     let lang = symbol.language.as_str();
     let mut add = |part: &str, extends: bool| {
@@ -53,17 +54,30 @@ fn bases(symbol: &Symbol) -> Vec<(String, bool)> {
             if re!(r"^[A-Za-z_][A-Za-z_0-9]*$").is_match(name) {
                 let interface = lang == "C#"
                     && name.starts_with('I')
-                    && name.as_bytes().get(1).is_some_and(u8::is_ascii_uppercase);
+                    && crate::unicode::capitalised(&name[1..]);
                 let spelling = item.trim().trim_end_matches('{').trim();
                 // Compare qualified names by component even when the source
                 // leaves whitespace around a dot, as in Java's Outer . Base.
                 let spelling = re!(r"\s*\.\s*").replace_all(spelling, ".").into_owned();
-                out.push((spelling, extends && !interface));
+                out.push((spelling, Some(extends && !interface)));
             }
         }
     };
     match lang {
-        "Java" | "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
+        // Java headers come from the shared reader, which ends each clause
+        // at `permits` and skips annotations, over the header as written.
+        "Java" => {
+            let header = java_header::java_header_source(content, symbol);
+            if let Some(class) = java_header::java_class_header(header)
+                .classes
+                .into_iter()
+                .next()
+            {
+                add(&class.extends.join(","), true);
+                add(&class.implements.join(","), false);
+            }
+        }
+        "Groovy" | "TypeScript" | "JavaScript" | "Vue" | "PHP" => {
             let signature = strip_generics(&symbol.signature);
             if let Some(c) = re!(r"(?is)\bextends\b(.*?)(?:\bimplements\b|$)").captures(&signature)
             {
@@ -130,7 +144,7 @@ fn interface_type(symbol: &Symbol) -> bool {
 /// Rust records trait implementations on impl blocks. Production resolves
 /// those after the declaration pass and uses them solely for inheritance
 /// relations and overrides, not for explicit receiver resolution.
-fn rust_bases(file: &File) -> Vec<(&Symbol, String, bool, f64)> {
+fn rust_bases(file: &File) -> Vec<(&Symbol, String, Option<bool>, f64)> {
     let source = String::from_utf8_lossy(&file.content);
     let mut types = HashMap::new();
     for s in file.symbols.iter().filter(|s| is_type(s)) {
@@ -142,7 +156,7 @@ fn rust_bases(file: &File) -> Vec<(&Symbol, String, bool, f64)> {
     {
         let name = last_segment(&c[1]);
         if let Some(&from) = types.get(&c[2]).filter(|_| !name.is_empty()) {
-            out.push((from, name.to_owned(), false, 0.9))
+            out.push((from, name.to_owned(), Some(false), 0.9))
         }
     }
     for c in re!(r"\btrait\s+([A-Za-z_]\w*)(?:<[^>]*>)?\s*:\s*([^{\n]+)").captures_iter(&source) {
@@ -151,7 +165,7 @@ fn rust_bases(file: &File) -> Vec<(&Symbol, String, bool, f64)> {
         };
         for name in strip_generics(&c[2]).split(',').map(last_segment) {
             if re!(r"^[A-Za-z_][A-Za-z_0-9]*$").is_match(name) {
-                out.push((from, name.to_owned(), true, 0.85));
+                out.push((from, name.to_owned(), Some(true), 0.85));
             }
         }
     }
@@ -164,7 +178,7 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
         let Some(tag)=re!(r"@return\s+([\\\w|]+)").captures(&c[1]) else{continue};
         for spelling in tag[1].split('|'){
             let ty = last_segment(spelling);
-            if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || matches!(ty.to_ascii_lowercase().as_str(),
+            if !crate::unicode::capitalised(ty) || matches!(ty.to_ascii_lowercase().as_str(),
                 "array"|"bool"|"boolean"|"callable"|"false"|"float"|"int"|"integer"|"iterable"|"mixed"|"never"|"null"|"object"|"resource"|"self"|"static"|"string"|"true"|"void"|"this"){continue}
             out.entry(c.get(2).unwrap().as_str()).or_insert_with(||spelling.into());
             break;
@@ -439,7 +453,7 @@ impl<'a> Index<'a> {
                 }
                 let confidence = if from.language == "C#" { 0.7 } else { 0.9 };
                 edges.extend(
-                    bases(from)
+                    bases(from, &file.content)
                         .into_iter()
                         .map(|(name, extends)| (from, name, extends, confidence)),
                 );
@@ -470,6 +484,24 @@ impl<'a> Index<'a> {
                 let mut leaf = last_segment(type_imports.lookup_name(file, Some(from), &spelling));
                 let root = spelling.split('.').next().unwrap();
                 let mut binding = bindings.and_then(|b| b.get(root));
+                let kotlin = from.language == "Kotlin";
+                // `import a.Marker as M` declares M as Marker, unless a type
+                // M nested in an enclosing declaration hides the import.
+                if kotlin
+                    && root == spelling
+                    && type_imports
+                        .kotlin_enclosing(
+                            file,
+                            from,
+                            root,
+                            types.get(root).into_iter().flatten().copied(),
+                        )
+                        .is_none()
+                {
+                    if let Some(imported) = type_imports.kotlin_imported_name(file, root) {
+                        leaf = imported;
+                    }
+                }
                 let mut local = None;
                 let mut imported = None;
                 if file.language == "Python" && (binding.is_some() || root != spelling) {
@@ -517,21 +549,47 @@ impl<'a> Index<'a> {
                 {
                     continue;
                 }
-                let to = choice.or_else(|| {
-                    candidates
-                        .clone()
-                        .find(|s| s.file_path == from.file_path)
-                        .or_else(|| candidates.into_iter().next())
-                });
-                let extends = extends
-                    && !(matches!(from.language.as_str(), "Swift" | "Kotlin" | "Scala")
-                        && !matches!(from.kind.as_str(), "interface" | "protocol" | "trait")
-                        && to.is_some_and(|t| {
-                            matches!(t.kind.as_str(), "protocol" | "interface" | "trait")
-                        }));
+                let visible = kotlin
+                    .then(|| type_imports.kotlin_type(file, from, &spelling, candidates.clone()))
+                    .flatten();
+                let mut to = match visible {
+                    Some(to) => to,
+                    None => choice.or_else(|| {
+                        candidates
+                            .clone()
+                            .find(|s| s.file_path == from.file_path)
+                            .or_else(|| candidates.clone().next())
+                    }),
+                };
+                let is_interface =
+                    |t: &Symbol| matches!(t.kind.as_str(), "protocol" | "interface" | "trait");
+                let interface = to.is_some_and(is_interface);
+                let extends = match extends {
+                    Some(extends) => Some(
+                        extends
+                            && !(matches!(from.language.as_str(), "Swift" | "Kotlin" | "Scala")
+                                && !matches!(
+                                    from.kind.as_str(),
+                                    "interface" | "protocol" | "trait"
+                                )
+                                && interface),
+                    ),
+                    // Only a declaration chosen by visibility, or a name that
+                    // every candidate declares the same way, decides the kind.
+                    None if visible.is_some() => to.map(|_| !interface),
+                    None => {
+                        let mut sorts = candidates.clone().map(is_interface);
+                        let first = sorts.next();
+                        let agreed = first.filter(|&sort| sorts.all(|s| s == sort));
+                        if agreed.is_none() {
+                            to = None;
+                        }
+                        agreed.map(|interface| !interface)
+                    }
+                };
                 if let Some(to) = to {
                     if from.language != "Rust" {
-                        if extends {
+                        if extends == Some(true) {
                             index.parent.entry(&from.id).or_insert(&to.id);
                         }
                         index.children.entry(&to.id).or_default().push(&from.id);
@@ -550,6 +608,7 @@ impl<'a> Index<'a> {
                 });
             }
         }
+        index.objc = super::objc::Methods::new(inv, &index.parent);
         index
     }
 
@@ -627,10 +686,11 @@ impl<'a> Index<'a> {
             .flatten()
         {
             let from = base.from;
-            let kinds: &[&str] = if base.extends {
-                &["EXTENDS", "INHERITS"]
-            } else {
-                &["IMPLEMENTS"]
+            let kinds: &[&str] = match base.extends {
+                Some(true) => &["EXTENDS", "INHERITS"],
+                Some(false) => &["IMPLEMENTS"],
+                // An unresolved supertype keeps only the kind-neutral relation.
+                None => &["INHERITS"],
             };
             let (id, kind, scope, confidence) = match base.to {
                 Some(s) if s.file_path == from.file_path => {
@@ -650,14 +710,20 @@ impl<'a> Index<'a> {
                     to_id: id.clone(),
                     kind: relation.into(),
                     confidence,
-                    reason: format!(
-                        "{relation} {}",
-                        if scope == "file" {
-                            "resolved to local type declaration"
-                        } else {
-                            "matched a type by name"
-                        }
-                    ),
+                    reason: if base.extends.is_none() {
+                        format!(
+                            "{relation} unresolved supertype: no declaration decides EXTENDS or IMPLEMENTS"
+                        )
+                    } else {
+                        format!(
+                            "{relation} {}",
+                            if scope == "file" {
+                                "resolved to local type declaration"
+                            } else {
+                                "matched a type by name"
+                            }
+                        )
+                    },
                     relation_scope: scope.into(),
                     resolution: if scope == "file" {
                         "exact"
@@ -668,6 +734,9 @@ impl<'a> Index<'a> {
                     target_kind: kind.into(),
                     ..Default::default()
                 };
+                if let Some(sites) = calls.sites {
+                    sites.base(&r, from, &base.name);
+                }
                 evidence(&mut r, from, "type_declaration", &base.name);
                 emit(r)
             }

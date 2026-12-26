@@ -1,0 +1,31 @@
+stats files=4 parsed=4 symbols=6 relations=17 partial_failures=0 completeness=ok
+languages Python=semantic TypeScript=semantic
+file "src/lib.py" Python
+file "src/lib.ts" TypeScript
+file "src/use.py" Python
+file "src/use.ts" TypeScript
+external external:import:lib.greet import "lib.greet"
+symbol Python:src/lib.py:function:greet 1-2 "def greet(name)"
+symbol TypeScript:src/lib.ts:function:greetTs 1-3 "function greetTs(name: string)"
+symbol Python:src/use.py:function:twice 3-6 "def twice()"
+symbol Python:src/use.py:function:once 8-9 "def once()"
+symbol TypeScript:src/use.ts:function:twiceTs 2-6 "function twiceTs()"
+symbol TypeScript:src/use.ts:function:onceTs 7-9 "function onceTs()"
+CALLS Python:src/use.py:function:once -> Python:src/lib.py:function:greet import_resolved 0.86 module/symbol
+CALLS Python:src/use.py:function:twice -> Python:src/lib.py:function:greet import_resolved 0.86 module/symbol
+CALLS TypeScript:src/use.ts:function:onceTs -> TypeScript:src/lib.ts:function:greetTs import_resolved 0.86 module/symbol
+CALLS TypeScript:src/use.ts:function:twiceTs -> TypeScript:src/lib.ts:function:greetTs import_resolved 0.86 module/symbol
+DATA_FLOWS Python:src/lib.py:function:greet -> Python:src/use.py:function:once import_resolved 0.75 module/symbol
+DATA_FLOWS Python:src/lib.py:function:greet -> Python:src/use.py:function:twice import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib.ts:function:greetTs -> TypeScript:src/use.ts:function:onceTs import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/lib.ts:function:greetTs -> TypeScript:src/use.ts:function:twiceTs import_resolved 0.75 module/symbol
+DEFINES file:src/lib.py -> Python:src/lib.py:function:greet exact 1 file/symbol
+DEFINES file:src/lib.ts -> TypeScript:src/lib.ts:function:greetTs exact 1 file/symbol
+DEFINES file:src/use.py -> Python:src/use.py:function:once exact 1 file/symbol
+DEFINES file:src/use.py -> Python:src/use.py:function:twice exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:onceTs exact 1 file/symbol
+DEFINES file:src/use.ts -> TypeScript:src/use.ts:function:twiceTs exact 1 file/symbol
+IMPORTS file:src/use.py -> external:import:lib.greet name_only 0.8 external/external
+IMPORTS file:src/use.py -> file:src/lib.py import_resolved 0.88 module/file
+IMPORTS file:src/use.ts -> file:src/lib.ts import_resolved 0.95 module/file
+records sha256 07f547d5bc13f0203b887f0061c1440ec1c21f6765a53b6783622a7d195cffc8

@@ -1,0 +1,46 @@
+stats files=1 parsed=1 symbols=15 relations=27 partial_failures=0 completeness=ok
+languages C=semantic
+file "a.c" C
+symbol C:a.c:struct:Point 1-1 "struct Point"
+symbol C:a.c:field:Point.x 1-1 "x int" qualified "Point.x" in C:a.c:struct:Point
+symbol C:a.c:field:Point.y 1-1 "y int" qualified "Point.y" in C:a.c:struct:Point
+symbol C:a.c:struct:Rect 2-2 "struct Rect"
+symbol C:a.c:field:Rect.origin 2-2 "origin struct Point" qualified "Rect.origin" in C:a.c:struct:Rect
+symbol C:a.c:field:Rect.w 2-2 "w int" qualified "Rect.w" in C:a.c:struct:Rect
+symbol C:a.c:union:U 3-3 "union U"
+symbol C:a.c:field:U.f 3-3 "f float" qualified "U.f" in C:a.c:union:U
+symbol C:a.c:field:U.i 3-3 "i int" qualified "U.i" in C:a.c:union:U
+symbol C:a.c:type:Node 4-4 "typedef struct Node { struct Node *next; struct Point p; } Node"
+symbol C:a.c:struct:Node 4-4 "struct Node"
+symbol C:a.c:field:Node.next 4-4 "*next struct Node" qualified "Node.next" in C:a.c:struct:Node
+symbol C:a.c:field:Node.p 4-4 "p struct Point" qualified "Node.p" in C:a.c:struct:Node
+symbol C:a.c:function:area 5-5 "int area(struct Rect r)"
+symbol C:a.c:function:mk 6-6 "struct Point mk(void)"
+CONTAINS C:a.c:struct:Node -> C:a.c:field:Node.next exact 1 file/symbol
+CONTAINS C:a.c:struct:Node -> C:a.c:field:Node.p exact 1 file/symbol
+CONTAINS C:a.c:struct:Point -> C:a.c:field:Point.x exact 1 file/symbol
+CONTAINS C:a.c:struct:Point -> C:a.c:field:Point.y exact 1 file/symbol
+CONTAINS C:a.c:struct:Rect -> C:a.c:field:Rect.origin exact 1 file/symbol
+CONTAINS C:a.c:struct:Rect -> C:a.c:field:Rect.w exact 1 file/symbol
+CONTAINS C:a.c:union:U -> C:a.c:field:U.f exact 1 file/symbol
+CONTAINS C:a.c:union:U -> C:a.c:field:U.i exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:Node.next exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:Node.p exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:Point.x exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:Point.y exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:Rect.origin exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:Rect.w exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:U.f exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:U.i exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:area exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:mk exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:struct:Node exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:struct:Point exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:struct:Rect exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:type:Node exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:union:U exact 1 file/symbol
+PARAM_TYPE C:a.c:function:area -> C:a.c:struct:Rect exact 0.85 file/symbol
+RETURNS_TYPE C:a.c:function:mk -> C:a.c:struct:Point exact 0.85 file/symbol
+USES_TYPE C:a.c:function:area -> C:a.c:struct:Rect exact 0.85 file/symbol
+USES_TYPE C:a.c:function:mk -> C:a.c:struct:Point exact 0.85 file/symbol
+records sha256 c3c669826f493991f0b73015d328e0353b6e0c7afa2a10cafc2ae794a643fbf0

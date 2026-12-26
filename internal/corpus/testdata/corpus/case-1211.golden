@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages YAML=semantic
+file "docker-compose.yml" YAML
+external external:config:compose/image/nginx config "compose/image/nginx"
+external external:config:compose/image/node config "compose/image/node"
+external external:config:compose/image/postgres config "compose/image/postgres"
+external external:config:compose/service/api config "compose/service/api"
+external external:config:compose/service/db config "compose/service/db"
+external external:config:compose/service/web config "compose/service/web"
+symbol YAML:docker-compose.yml:section:x-base 1-3 "section x-base"
+symbol YAML:docker-compose.yml:section:services 4-14 "section services"
+symbol YAML:docker-compose.yml:resource:compose.service.web 5-7 "docker compose service web" qualified "compose.service.web"
+symbol YAML:docker-compose.yml:resource:compose.service.api 8-11 "docker compose service api" qualified "compose.service.api"
+symbol YAML:docker-compose.yml:resource:compose.service.db 12-14 "docker compose service db" qualified "compose.service.db"
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.api -> external:config:compose/image/node pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.api -> external:config:compose/service/api pattern 0.9 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.db -> external:config:compose/image/postgres pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.db -> external:config:compose/service/db pattern 0.9 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.web -> external:config:compose/image/nginx pattern 0.82 external/config
+CONFIGURES YAML:docker-compose.yml:resource:compose.service.web -> external:config:compose/service/web pattern 0.9 external/config
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.api exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.db exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:resource:compose.service.web exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:services exact 1 file/symbol
+DEFINES file:docker-compose.yml -> YAML:docker-compose.yml:section:x-base exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:docker-compose.yml:resource:compose.service.api -> YAML:docker-compose.yml:resource:compose.service.db exact 0.9 file/symbol
+records sha256 e7bbc745eb5b770c1f972dc015766b27ad07ab3e86097474298575fd3f4395df

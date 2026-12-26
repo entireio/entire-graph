@@ -1,0 +1,24 @@
+fixture-archive v1
+file "a/Child.java" 278
+package a;
+import java.util.Map;
+public class Child extends Outer.BaseThing implements Outer.Batchable<Map<String, Object>>, Schedulable {
+    public Map<String, Object> commaGeneric() { return null; }
+    public java.util.List<Map<String, Integer>> nested() { return null; }
+}
+
+file "a/Outer.java" 108
+package a;
+public class Outer {
+    public static class BaseThing {}
+    public interface Batchable<T> {}
+}
+
+file "a/Plain.java" 70
+package a;
+public class Plain extends Child implements Schedulable {}
+
+file "a/Schedulable.java" 43
+package a;
+public interface Schedulable {}
+

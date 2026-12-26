@@ -1,0 +1,12 @@
+stats files=5 parsed=3 symbols=1 relations=1 partial_failures=2 completeness=degraded
+languages JSON=inventory-only JavaScript=semantic
+failure E_MINIFIED "src/logo.js"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "src/main.js"  "file appears minified/bundled (very long lines); not analyzed as source"
+file "src/logo.js" JavaScript
+file "src/main.js" JavaScript
+file "src/other.js" JavaScript
+file "src/short.js" JavaScript
+file "tsconfig.json" JSON
+symbol JavaScript:src/other.js:function:o 1-1 "function o()"
+DEFINES file:src/other.js -> JavaScript:src/other.js:function:o exact 1 file/symbol
+records sha256 c0dcf6793c7b3c027e0f144f0bf70abecf069707191c31604dca8e7045d9c7e1

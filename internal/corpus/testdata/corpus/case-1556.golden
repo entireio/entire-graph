@@ -1,0 +1,35 @@
+stats files=4 parsed=4 symbols=7 relations=20 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "src/Attr/Deprecated.php" PHP
+file "src/Attr/Plain.php" PHP
+file "src/Attr/Route.php" PHP
+file "src/Controller/Home.php" PHP
+external external:route:/home route "/home"
+symbol PHP:src/Attr/Deprecated.php:class:Deprecated 3-4 "#[\\Attribute] class Deprecated"
+symbol PHP:src/Attr/Plain.php:class:Plain 3-3 "class Plain"
+symbol PHP:src/Attr/Route.php:class:Route 3-4 "#[\\Attribute] class Route"
+symbol PHP:src/Attr/Route.php:method:Route.__construct 4-4 "public function __construct(public string $path)" qualified "Route.__construct" in PHP:src/Attr/Route.php:class:Route
+symbol PHP:src/Controller/Home.php:class:Home 7-12 "#[Deprecated] class Home"
+symbol PHP:src/Controller/Home.php:method:Home.index 9-10 "#[Route('/home')] public function index(): string" qualified "Home.index" in PHP:src/Controller/Home.php:class:Home
+symbol PHP:src/Controller/Home.php:method:Home.ctl 11-11 "public function ctl(): Plain" qualified "Home.ctl" in PHP:src/Controller/Home.php:class:Home
+CONSTRUCTS PHP:src/Controller/Home.php:method:Home.ctl -> PHP:src/Attr/Plain.php:class:Plain import_resolved 0.86 module/symbol
+CONTAINS PHP:src/Attr/Route.php:class:Route -> PHP:src/Attr/Route.php:method:Route.__construct exact 1 file/symbol
+CONTAINS PHP:src/Controller/Home.php:class:Home -> PHP:src/Controller/Home.php:method:Home.ctl exact 1 file/symbol
+CONTAINS PHP:src/Controller/Home.php:class:Home -> PHP:src/Controller/Home.php:method:Home.index exact 1 file/symbol
+DEFINES file:src/Attr/Deprecated.php -> PHP:src/Attr/Deprecated.php:class:Deprecated exact 1 file/symbol
+DEFINES file:src/Attr/Plain.php -> PHP:src/Attr/Plain.php:class:Plain exact 1 file/symbol
+DEFINES file:src/Attr/Route.php -> PHP:src/Attr/Route.php:class:Route exact 1 file/symbol
+DEFINES file:src/Attr/Route.php -> PHP:src/Attr/Route.php:method:Route.__construct exact 1 file/symbol
+DEFINES file:src/Controller/Home.php -> PHP:src/Controller/Home.php:class:Home exact 1 file/symbol
+DEFINES file:src/Controller/Home.php -> PHP:src/Controller/Home.php:method:Home.ctl exact 1 file/symbol
+DEFINES file:src/Controller/Home.php -> PHP:src/Controller/Home.php:method:Home.index exact 1 file/symbol
+HANDLES_ROUTE PHP:src/Controller/Home.php:method:Home.index -> external:route:/home pattern 0.7 external/route
+IMPORTS file:src/Controller/Home.php -> file:src/Attr/Deprecated.php import_resolved 0.87 module/file
+IMPORTS file:src/Controller/Home.php -> file:src/Attr/Plain.php import_resolved 0.87 module/file
+IMPORTS file:src/Controller/Home.php -> file:src/Attr/Route.php import_resolved 0.87 module/file
+RETURNS_TYPE PHP:src/Controller/Home.php:method:Home.ctl -> PHP:src/Attr/Plain.php:class:Plain import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Controller/Home.php:class:Home -> PHP:src/Attr/Deprecated.php:class:Deprecated import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Controller/Home.php:method:Home.ctl -> PHP:src/Attr/Plain.php:class:Plain import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Controller/Home.php:method:Home.index -> PHP:src/Attr/Route.php:class:Route import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Controller/Home.php:method:Home.index -> PHP:src/Controller/Home.php:class:Home import_resolved 0.85 module/symbol
+records sha256 63316ac3e3d239f63dba9ee9040a9faa29e6f5495d547c816248460bffffe509

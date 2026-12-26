@@ -1,0 +1,55 @@
+stats files=1 parsed=1 symbols=17 relations=34 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:struct:Helper 4-6 "struct Helper"
+symbol C++:a.cpp:method:Helper.build#sig:cf36064c41177a00 5-5 "int build()" qualified "Helper.build" in C++:a.cpp:struct:Helper
+symbol C++:a.cpp:class:TableCache 7-13 "class TableCache"
+symbol C++:a.cpp:method:TableCache.TableCache#sig:b8b2acfcafb51ef4 9-9 "TableCache(int entries)" qualified "TableCache.TableCache" in C++:a.cpp:class:TableCache
+symbol C++:a.cpp:method:TableCache.TableCache#sig:061dde654a99cc8f 10-10 "TableCache(int a, int b)" qualified "TableCache.TableCache" in C++:a.cpp:class:TableCache
+symbol C++:a.cpp:method:TableCache.body_ctl#sig:9c87514743a2e75b 11-11 "void body_ctl()" qualified "TableCache.body_ctl" in C++:a.cpp:class:TableCache
+symbol C++:a.cpp:field:TableCache.cache_ 12-12 "cache_ int" qualified "TableCache.cache_" in C++:a.cpp:class:TableCache
+symbol C++:a.cpp:function:TableCache#sig:ffe5137a57caa8bc 14-16 "TableCache::TableCache(int entries) : cache_(NewLRUCache(entries))"
+symbol C++:a.cpp:function:TableCache#sig:676b8c65d606899f 17-21 "TableCache::TableCache(int a, int b) try : cache_(make()) { } catch (...) { log_err(); }"
+symbol C++:a.cpp:function:body_ctl 22-24 "void TableCache::body_ctl()"
+symbol C++:a.cpp:class:InClass 25-30 "class InClass"
+symbol C++:a.cpp:method:InClass.InClass 27-28 "InClass(Helper& h) : v(h.build())" qualified "InClass.InClass" in C++:a.cpp:class:InClass
+symbol C++:a.cpp:field:InClass.v 29-29 "v int" qualified "InClass.v" in C++:a.cpp:class:InClass
+symbol C++:a.cpp:function:NewLRUCache 31-33 "int NewLRUCache(int n)"
+symbol C++:a.cpp:function:make 34-36 "int make()"
+symbol C++:a.cpp:function:log_err 37-38 "void log_err()"
+symbol C++:a.cpp:function:build 39-41 "int Helper::build()"
+CALLS C++:a.cpp:function:TableCache#sig:676b8c65d606899f -> C++:a.cpp:function:log_err exact 0.92 file/symbol
+CALLS C++:a.cpp:function:TableCache#sig:ffe5137a57caa8bc -> C++:a.cpp:function:NewLRUCache exact 0.92 file/symbol
+CALLS C++:a.cpp:function:body_ctl -> C++:a.cpp:function:NewLRUCache exact 0.92 file/symbol
+CALLS C++:a.cpp:method:InClass.InClass -> C++:a.cpp:function:build type_inferred 0.83 file/symbol
+CALLS file:a.cpp -> C++:a.cpp:function:NewLRUCache exact 0.8 file/symbol
+CALLS file:a.cpp -> C++:a.cpp:function:log_err exact 0.8 file/symbol
+CONTAINS C++:a.cpp:class:InClass -> C++:a.cpp:field:InClass.v exact 1 file/symbol
+CONTAINS C++:a.cpp:class:InClass -> C++:a.cpp:method:InClass.InClass exact 1 file/symbol
+CONTAINS C++:a.cpp:class:TableCache -> C++:a.cpp:field:TableCache.cache_ exact 1 file/symbol
+CONTAINS C++:a.cpp:class:TableCache -> C++:a.cpp:method:TableCache.TableCache#sig:061dde654a99cc8f exact 1 file/symbol
+CONTAINS C++:a.cpp:class:TableCache -> C++:a.cpp:method:TableCache.TableCache#sig:b8b2acfcafb51ef4 exact 1 file/symbol
+CONTAINS C++:a.cpp:class:TableCache -> C++:a.cpp:method:TableCache.body_ctl#sig:9c87514743a2e75b exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Helper -> C++:a.cpp:method:Helper.build#sig:cf36064c41177a00 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:InClass exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:TableCache exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:InClass.v exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:TableCache.cache_ exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:NewLRUCache exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:TableCache#sig:676b8c65d606899f exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:TableCache#sig:ffe5137a57caa8bc exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:body_ctl exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:build exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:log_err exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:make exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Helper.build#sig:cf36064c41177a00 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:InClass.InClass exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:TableCache.TableCache#sig:061dde654a99cc8f exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:TableCache.TableCache#sig:b8b2acfcafb51ef4 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:TableCache.body_ctl#sig:9c87514743a2e75b exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:Helper exact 1 file/symbol
+PARAM_TYPE C++:a.cpp:method:InClass.InClass -> C++:a.cpp:struct:Helper exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:function:body_ctl -> C++:a.cpp:class:TableCache exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:function:build -> C++:a.cpp:struct:Helper exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:method:InClass.InClass -> C++:a.cpp:struct:Helper exact 0.85 file/symbol
+records sha256 dbeb3462b32e0833b7447f6768a4d3d1b047abb827be539296c1e5b8265c43d1

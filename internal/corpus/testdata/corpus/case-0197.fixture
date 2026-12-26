@@ -1,0 +1,20 @@
+fixture-archive v1
+file "cmd/main.go" 71
+package main
+
+import "example.com/m/util"
+
+func main() { util.Help() }
+
+file "go.mod" 90
+// Deprecated: use other
+module example.com/m
+
+go 1.22
+require ( example.com/foo v1.2.3 )
+
+file "util/u.go" 43
+package util
+
+func Help() int { return 1 }
+

@@ -1,0 +1,47 @@
+stats files=3 parsed=3 symbols=12 relations=29 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+file "N.cs" C#
+file "O.cs" C#
+symbol C#:A.cs:class:Base 1-1 "public class Base"
+symbol C#:A.cs:method:Base.Ping 1-1 "public void Ping()" qualified "Base.Ping" in C#:A.cs:class:Base
+symbol C#:N.cs:class:X 1-1 "public class X"
+symbol C#:N.cs:method:X.X 1-1 "public X(int a)" qualified "X.X" in C#:N.cs:class:X
+symbol C#:N.cs:class:Fac 2-5 "public class Fac"
+symbol C#:N.cs:method:Fac.Make 3-3 "public X Make()" qualified "Fac.Make" in C#:N.cs:class:Fac
+symbol C#:N.cs:method:Fac.Take 4-4 "public void Take(X x)" qualified "Fac.Take" in C#:N.cs:class:Fac
+symbol C#:O.cs:class:Outer 2-5 "public class Outer"
+symbol C#:O.cs:class:Base 3-3 "public class Base" in C#:O.cs:class:Outer
+symbol C#:O.cs:method:Base.Ping 3-3 "public void Ping()" qualified "Base.Ping" in C#:O.cs:class:Base
+symbol C#:O.cs:class:Derived 4-4 "public class Derived : Base" in C#:O.cs:class:Outer
+symbol C#:O.cs:method:Derived.Go 4-4 "public void Go()" qualified "Derived.Go" in C#:O.cs:class:Derived
+CALLS C#:O.cs:method:Derived.Go -> C#:O.cs:method:Base.Ping exact 0.92 file/symbol
+CONSTRUCTS C#:N.cs:method:Fac.Make -> C#:N.cs:class:X exact 0.92 file/symbol
+CONSTRUCTS C#:N.cs:method:Fac.Take -> C#:N.cs:class:X exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:Base -> C#:A.cs:method:Base.Ping exact 1 file/symbol
+CONTAINS C#:N.cs:class:Fac -> C#:N.cs:method:Fac.Make exact 1 file/symbol
+CONTAINS C#:N.cs:class:Fac -> C#:N.cs:method:Fac.Take exact 1 file/symbol
+CONTAINS C#:N.cs:class:X -> C#:N.cs:method:X.X exact 1 file/symbol
+CONTAINS C#:O.cs:class:Base -> C#:O.cs:method:Base.Ping exact 1 file/symbol
+CONTAINS C#:O.cs:class:Derived -> C#:O.cs:method:Derived.Go exact 1 file/symbol
+CONTAINS C#:O.cs:class:Outer -> C#:O.cs:class:Base exact 1 file/symbol
+CONTAINS C#:O.cs:class:Outer -> C#:O.cs:class:Derived exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Base exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Base.Ping exact 1 file/symbol
+DEFINES file:N.cs -> C#:N.cs:class:Fac exact 1 file/symbol
+DEFINES file:N.cs -> C#:N.cs:class:X exact 1 file/symbol
+DEFINES file:N.cs -> C#:N.cs:method:Fac.Make exact 1 file/symbol
+DEFINES file:N.cs -> C#:N.cs:method:Fac.Take exact 1 file/symbol
+DEFINES file:N.cs -> C#:N.cs:method:X.X exact 1 file/symbol
+DEFINES file:O.cs -> C#:O.cs:class:Base exact 1 file/symbol
+DEFINES file:O.cs -> C#:O.cs:class:Derived exact 1 file/symbol
+DEFINES file:O.cs -> C#:O.cs:class:Outer exact 1 file/symbol
+DEFINES file:O.cs -> C#:O.cs:method:Base.Ping exact 1 file/symbol
+DEFINES file:O.cs -> C#:O.cs:method:Derived.Go exact 1 file/symbol
+EXTENDS C#:O.cs:class:Derived -> C#:O.cs:class:Base exact 0.7 file/symbol
+INHERITS C#:O.cs:class:Derived -> C#:O.cs:class:Base exact 0.7 file/symbol
+PARAM_TYPE C#:N.cs:method:Fac.Take -> C#:N.cs:class:X exact 0.85 file/symbol
+RETURNS_TYPE C#:N.cs:method:Fac.Make -> C#:N.cs:class:X exact 0.85 file/symbol
+USES_TYPE C#:N.cs:method:Fac.Make -> C#:N.cs:class:X exact 0.85 file/symbol
+USES_TYPE C#:N.cs:method:Fac.Take -> C#:N.cs:class:X exact 0.85 file/symbol
+records sha256 462f909451d964abae19f2e4a32f4d0e828ac58feaa06b19ecae2da013d24ca8

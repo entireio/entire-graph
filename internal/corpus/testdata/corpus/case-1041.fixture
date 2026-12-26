@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.rb" 61
+class Rec
+  def save
+    1
+  end
+  def go
+    save
+  end
+end
+

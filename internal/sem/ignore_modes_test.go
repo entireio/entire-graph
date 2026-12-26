@@ -181,8 +181,10 @@ func TestIgnoreIndexedAncestorPrecedence(t *testing.T) {
 		}
 	}
 	matcher.nested = rules.byDir
+	// pkg/.graphignore excludes lib/, so, as in Git, the deeper negation cannot
+	// re-include pkg/lib/keep.go.
 	for name, ignored := range map[string]bool{
-		"pkg/lib/keep.go": false, "pkg/lib/drop.go": true,
+		"pkg/lib/keep.go": true, "pkg/lib/drop.go": true,
 		"pkg/keep.go": false, "pkg2/keep.go": true, "pkg3/keep.go": true,
 	} {
 		if got := matcher.Ignored(name, false); got != ignored {

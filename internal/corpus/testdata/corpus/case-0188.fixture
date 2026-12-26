@@ -1,0 +1,13 @@
+fixture-archive v1
+file "lib/__init__.py" 0
+
+file "lib/util.py" 27
+def helper():
+    return 1
+
+file "src.py/inner.py" 62
+from lib.util import helper
+
+def inner():
+    return helper()
+

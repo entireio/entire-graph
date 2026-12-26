@@ -1,0 +1,32 @@
+stats files=8 parsed=8 symbols=5 relations=16 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "api.ts" TypeScript
+file "api2.ts" TypeScript
+file "base.ts" TypeScript
+file "bridge.ts" TypeScript
+file "use.ts" TypeScript
+file "use2.ts" TypeScript
+file "use3.ts" TypeScript
+file "use4.ts" TypeScript
+symbol TypeScript:base.ts:function:value 1-1 "function value()"
+symbol TypeScript:use.ts:function:go 2-2 "function go()"
+symbol TypeScript:use2.ts:function:go2 2-2 "function go2()"
+symbol TypeScript:use3.ts:function:go3 2-2 "function go3()"
+symbol TypeScript:use4.ts:function:go4 2-2 "function go4()"
+CALLS TypeScript:use2.ts:function:go2 -> TypeScript:base.ts:function:value import_resolved 0.86 module/symbol
+CALLS TypeScript:use4.ts:function:go4 -> TypeScript:base.ts:function:value import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:base.ts:function:value -> TypeScript:use2.ts:function:go2 import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:base.ts:function:value -> TypeScript:use4.ts:function:go4 import_resolved 0.75 module/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:function:value exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:go exact 1 file/symbol
+DEFINES file:use2.ts -> TypeScript:use2.ts:function:go2 exact 1 file/symbol
+DEFINES file:use3.ts -> TypeScript:use3.ts:function:go3 exact 1 file/symbol
+DEFINES file:use4.ts -> TypeScript:use4.ts:function:go4 exact 1 file/symbol
+IMPORTS file:api.ts -> file:bridge.ts import_resolved 0.95 module/file
+IMPORTS file:api2.ts -> file:base.ts import_resolved 0.95 module/file
+IMPORTS file:bridge.ts -> file:base.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:api.ts import_resolved 0.95 module/file
+IMPORTS file:use2.ts -> file:base.ts import_resolved 0.95 module/file
+IMPORTS file:use3.ts -> file:bridge.ts import_resolved 0.95 module/file
+IMPORTS file:use4.ts -> file:api2.ts import_resolved 0.95 module/file
+records sha256 53940ed659fe7458aa292d4c51bf05607fc9a24d8e5c4821a6bf0b1db2148468

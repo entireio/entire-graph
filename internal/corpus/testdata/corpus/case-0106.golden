@@ -1,0 +1,30 @@
+stats files=3 parsed=3 symbols=10 relations=14 partial_failures=0 completeness=ok
+languages Dart=semantic Go=semantic Java=semantic
+file "a.go" Go
+file "b.dart" Dart
+file "c.java" Java
+symbol Go:a.go:function:Frobnicate 4-4 "func Frobnicate() int"
+symbol Go:a.go:function:Other 6-6 "func Other() int"
+symbol Dart:b.dart:class:Quux 2-4 "class Quux"
+symbol Dart:b.dart:method:Quux.run 3-3 "void run()" qualified "Quux.run" in Dart:b.dart:class:Quux
+symbol Dart:b.dart:class:Plain 5-7 "class Plain"
+symbol Dart:b.dart:method:Plain.go 6-6 "void go()" qualified "Plain.go" in Dart:b.dart:class:Plain
+symbol Java:c.java:class:Wib 2-2 "class Wib"
+symbol Java:c.java:method:Wib.run 2-2 "void run()" qualified "Wib.run" in Java:c.java:class:Wib
+symbol Java:c.java:class:Plain2 3-3 "class Plain2"
+symbol Java:c.java:method:Plain2.go 3-3 "void go()" qualified "Plain2.go" in Java:c.java:class:Plain2
+CONTAINS Dart:b.dart:class:Plain -> Dart:b.dart:method:Plain.go exact 1 file/symbol
+CONTAINS Dart:b.dart:class:Quux -> Dart:b.dart:method:Quux.run exact 1 file/symbol
+CONTAINS Java:c.java:class:Plain2 -> Java:c.java:method:Plain2.go exact 1 file/symbol
+CONTAINS Java:c.java:class:Wib -> Java:c.java:method:Wib.run exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:Frobnicate exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:Other exact 1 file/symbol
+DEFINES file:b.dart -> Dart:b.dart:class:Plain exact 1 file/symbol
+DEFINES file:b.dart -> Dart:b.dart:class:Quux exact 1 file/symbol
+DEFINES file:b.dart -> Dart:b.dart:method:Plain.go exact 1 file/symbol
+DEFINES file:b.dart -> Dart:b.dart:method:Quux.run exact 1 file/symbol
+DEFINES file:c.java -> Java:c.java:class:Plain2 exact 1 file/symbol
+DEFINES file:c.java -> Java:c.java:class:Wib exact 1 file/symbol
+DEFINES file:c.java -> Java:c.java:method:Plain2.go exact 1 file/symbol
+DEFINES file:c.java -> Java:c.java:method:Wib.run exact 1 file/symbol
+records sha256 269ff055782ab75758ec5ddfe190c0bd9d5f323d65fdbbebcec56eb2853ab1be

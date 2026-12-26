@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=3 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "str.dart" Dart
+symbol Dart:str.dart:class:Real 7-12 "class Real"
+symbol Dart:str.dart:method:Real.build 8-11 "void build({ required String id, int retries = 3, })" qualified "Real.build" in Dart:str.dart:class:Real
+CONTAINS Dart:str.dart:class:Real -> Dart:str.dart:method:Real.build exact 1 file/symbol
+DEFINES file:str.dart -> Dart:str.dart:class:Real exact 1 file/symbol
+DEFINES file:str.dart -> Dart:str.dart:method:Real.build exact 1 file/symbol
+records sha256 a4bd81745ba94cb943f54cc308b0171164c73b0f2d50dca4fd3d989649147093

@@ -1,0 +1,31 @@
+stats files=4 parsed=4 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Aaa.cs" C#
+file "Base.cs" C#
+file "Other.cs" C#
+file "X.cs" C#
+symbol C#:Aaa.cs:class:Base 1-1 "public class Base"
+symbol C#:Aaa.cs:method:Base.Ping 1-1 "public void Ping()" qualified "Base.Ping" in C#:Aaa.cs:class:Base
+symbol C#:Base.cs:class:Base 1-1 "public class Base"
+symbol C#:Base.cs:method:Base.Ping 1-1 "public void Ping()" qualified "Base.Ping" in C#:Base.cs:class:Base
+symbol C#:Other.cs:class:Base 1-1 "public class Base"
+symbol C#:Other.cs:method:Base.Ping 1-1 "public void Ping()" qualified "Base.Ping" in C#:Other.cs:class:Base
+symbol C#:X.cs:class:X 2-4 "public class X : Base"
+symbol C#:X.cs:method:X.Go 3-3 "public void Go()" qualified "X.Go" in C#:X.cs:class:X
+CALLS C#:X.cs:method:X.Go -> C#:Base.cs:method:Base.Ping type_inferred 0.85 module/symbol
+CONSTRUCTS C#:X.cs:method:X.Go -> C#:Base.cs:class:Base import_resolved 0.86 module/symbol
+CONTAINS C#:Aaa.cs:class:Base -> C#:Aaa.cs:method:Base.Ping exact 1 file/symbol
+CONTAINS C#:Base.cs:class:Base -> C#:Base.cs:method:Base.Ping exact 1 file/symbol
+CONTAINS C#:Other.cs:class:Base -> C#:Other.cs:method:Base.Ping exact 1 file/symbol
+CONTAINS C#:X.cs:class:X -> C#:X.cs:method:X.Go exact 1 file/symbol
+DEFINES file:Aaa.cs -> C#:Aaa.cs:class:Base exact 1 file/symbol
+DEFINES file:Aaa.cs -> C#:Aaa.cs:method:Base.Ping exact 1 file/symbol
+DEFINES file:Base.cs -> C#:Base.cs:class:Base exact 1 file/symbol
+DEFINES file:Base.cs -> C#:Base.cs:method:Base.Ping exact 1 file/symbol
+DEFINES file:Other.cs -> C#:Other.cs:class:Base exact 1 file/symbol
+DEFINES file:Other.cs -> C#:Other.cs:method:Base.Ping exact 1 file/symbol
+DEFINES file:X.cs -> C#:X.cs:class:X exact 1 file/symbol
+DEFINES file:X.cs -> C#:X.cs:method:X.Go exact 1 file/symbol
+EXTENDS C#:X.cs:class:X -> C#:Base.cs:class:Base name_only 0.7 module/symbol
+INHERITS C#:X.cs:class:X -> C#:Base.cs:class:Base name_only 0.7 module/symbol
+records sha256 35571a6d3a9446466600ec6298f7e424378254bb9c75214d78b7ab1df517bfbf

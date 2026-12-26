@@ -1,0 +1,27 @@
+fixture-archive v1
+file "a.go" 104
+package ex
+
+type Base struct{ N int }
+
+func (b Base) Hello() int { return b.N }
+
+type (
+	Grp struct{}
+)
+
+file "b.go" 92
+package ex
+
+type Derived struct {
+	Base
+	g Grp
+}
+
+func Use(b Base) int { return b.Hello() }
+
+file "go.mod" 19
+module ex
+
+go 1.21
+

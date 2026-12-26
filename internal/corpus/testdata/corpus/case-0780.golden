@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages CSS=inventory-only TypeScript=semantic
+file "Card.css" CSS
+file "Card.tsx" TypeScript
+file "Other.tsx" TypeScript
+symbol CSS:Card.css:selector:card 1-1 "css selector .card"
+symbol TypeScript:Card.tsx:function:Card 2-2 "function Card()"
+symbol TypeScript:Other.tsx:function:Other 2-2 "function Other()"
+DEFINES file:Card.css -> CSS:Card.css:selector:card exact 1 file/symbol
+DEFINES file:Card.tsx -> TypeScript:Card.tsx:function:Card exact 1 file/symbol
+DEFINES file:Other.tsx -> TypeScript:Other.tsx:function:Other exact 1 file/symbol
+IMPORTS file:Card.tsx -> file:Card.css import_resolved 0.95 module/file
+IMPORTS file:Other.tsx -> file:Card.css import_resolved 0.95 module/file
+records sha256 ef26f2a7ae6ee5b731774c220983182baffcbe118153094aa52ab85cd9bf1637

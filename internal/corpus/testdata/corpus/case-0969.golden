@@ -1,0 +1,36 @@
+stats files=2 parsed=2 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "client.py" Python
+external external:import:client.Client import "client.Client"
+external external:import:typing import "typing"
+external external:import:typing.Optional import "typing.Optional"
+symbol Python:a.py:function:bare_union 4-5 "def bare_union(c: Client | None)"
+symbol Python:a.py:function:opt 7-8 "def opt(c: Optional[Client])"
+symbol Python:a.py:function:annlocal 10-12 "def annlocal()"
+symbol Python:a.py:function:withb 14-16 "def withb()"
+symbol Python:a.py:function:ctl 18-19 "def ctl(c: Client)"
+symbol Python:client.py:class:Client 1-3 "class Client"
+symbol Python:client.py:method:Client.send 2-3 "def send(self)" qualified "Client.send" in Python:client.py:class:Client
+CALLS Python:a.py:function:bare_union -> Python:client.py:method:Client.send type_inferred 0.83 module/symbol
+CALLS Python:a.py:function:ctl -> Python:client.py:method:Client.send type_inferred 0.83 module/symbol
+CONSTRUCTS Python:a.py:function:withb -> Python:client.py:class:Client import_resolved 0.86 module/symbol
+CONTAINS Python:client.py:class:Client -> Python:client.py:method:Client.send exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:annlocal exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:bare_union exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:ctl exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:opt exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:withb exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:class:Client exact 1 file/symbol
+DEFINES file:client.py -> Python:client.py:method:Client.send exact 1 file/symbol
+IMPORTS file:a.py -> external:import:client.Client name_only 0.8 external/external
+IMPORTS file:a.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:a.py -> external:import:typing.Optional name_only 0.8 external/external
+IMPORTS file:a.py -> file:client.py import_resolved 0.88 module/file
+PARAM_TYPE Python:a.py:function:bare_union -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE Python:a.py:function:ctl -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+PARAM_TYPE Python:a.py:function:opt -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:bare_union -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:ctl -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+USES_TYPE Python:a.py:function:opt -> Python:client.py:class:Client import_resolved 0.85 module/symbol
+records sha256 c720b119e45478f20a34323a4703a35b656300462d01d644f936935bf8c3830a

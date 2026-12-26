@@ -1,0 +1,13 @@
+fixture-archive v1
+file "handler.py" 81
+def request_handler(req):
+    return req
+
+
+def credential_store():
+    return {}
+
+file "other.py" 52
+def unrelated_parser(text):
+    return text.split()
+

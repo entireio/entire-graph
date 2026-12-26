@@ -1,0 +1,23 @@
+stats files=4 parsed=4 symbols=2 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/a.py" Python
+file "pkg/b.py" Python
+file "pkg/c.py" Python
+external external:import:typing import "typing"
+external external:import:typing.TYPE_CHECKING import "typing.TYPE_CHECKING"
+symbol Python:pkg/a.py:function:fa 3-4 "def fa()"
+symbol Python:pkg/b.py:function:fb 2-4 "def fb()"
+CALLS Python:pkg/a.py:function:fa -> Python:pkg/b.py:function:fb import_resolved 0.84 module/symbol
+DEFINES file:pkg/a.py -> Python:pkg/a.py:function:fa exact 1 file/symbol
+DEFINES file:pkg/b.py -> Python:pkg/b.py:function:fb exact 1 file/symbol
+IMPORTS file:pkg/a.py -> file:pkg/b.py import_resolved 0.95 module/file
+IMPORTS file:pkg/a.py -> file:pkg/c.py import_resolved 0.95 module/file
+IMPORTS file:pkg/b.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:pkg/b.py -> file:pkg/a.py import_resolved 0.88 module/file
+IMPORTS file:pkg/b.py -> file:pkg/c.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:pkg/c.py -> external:import:typing.TYPE_CHECKING name_only 0.8 external/external
+IMPORTS file:pkg/c.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c.py -> file:pkg/a.py import_resolved 0.88 module/file
+records sha256 ad9a0778c414a4333ce37ca3e2fa852045d06c41e775c46480f33083dfafd3cb

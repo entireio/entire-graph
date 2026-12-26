@@ -1,0 +1,43 @@
+stats files=3 parsed=3 symbols=11 relations=25 partial_failures=0 completeness=ok
+languages C++=semantic
+file "actions.h" C++
+file "client.h" C++
+file "main.cpp" C++
+external external:import:memory import "memory"
+symbol C++:actions.h:class:Actions 1-1 "class Actions"
+symbol C++:actions.h:method:Actions.Execute#sig:30cd3c1cc8df4b6a 1-1 "void Execute()" qualified "Actions.Execute" in C++:actions.h:class:Actions
+symbol C++:actions.h:class:Other 2-2 "class Other"
+symbol C++:actions.h:method:Other.Execute#sig:30cd3c1cc8df4b6a 2-2 "void Execute()" qualified "Other.Execute" in C++:actions.h:class:Other
+symbol C++:client.h:class:Client 3-3 "class Client"
+symbol C++:client.h:field:Client.actions 3-3 "* actions Actions" qualified "Client.actions" in C++:client.h:class:Client
+symbol C++:client.h:field:Client.owned 3-3 "owned std::unique_ptr<Actions>" qualified "Client.owned" in C++:client.h:class:Client
+symbol C++:client.h:field:Client.val 3-3 "val Actions" qualified "Client.val" in C++:client.h:class:Client
+symbol C++:main.cpp:function:Execute#sig:057c4e9ef1f38ac7 2-2 "void Actions::Execute()"
+symbol C++:main.cpp:function:Execute#sig:b7fd4c86c161d2f1 3-3 "void Other::Execute()"
+symbol C++:main.cpp:function:run 4-4 "void run(Client& client)"
+CALLS C++:main.cpp:function:run -> C++:main.cpp:function:Execute#sig:057c4e9ef1f38ac7 type_inferred 0.81 file/symbol
+CONTAINS C++:actions.h:class:Actions -> C++:actions.h:method:Actions.Execute#sig:30cd3c1cc8df4b6a exact 1 file/symbol
+CONTAINS C++:actions.h:class:Other -> C++:actions.h:method:Other.Execute#sig:30cd3c1cc8df4b6a exact 1 file/symbol
+CONTAINS C++:client.h:class:Client -> C++:client.h:field:Client.actions exact 1 file/symbol
+CONTAINS C++:client.h:class:Client -> C++:client.h:field:Client.owned exact 1 file/symbol
+CONTAINS C++:client.h:class:Client -> C++:client.h:field:Client.val exact 1 file/symbol
+DEFINES file:actions.h -> C++:actions.h:class:Actions exact 1 file/symbol
+DEFINES file:actions.h -> C++:actions.h:class:Other exact 1 file/symbol
+DEFINES file:actions.h -> C++:actions.h:method:Actions.Execute#sig:30cd3c1cc8df4b6a exact 1 file/symbol
+DEFINES file:actions.h -> C++:actions.h:method:Other.Execute#sig:30cd3c1cc8df4b6a exact 1 file/symbol
+DEFINES file:client.h -> C++:client.h:class:Client exact 1 file/symbol
+DEFINES file:client.h -> C++:client.h:field:Client.actions exact 1 file/symbol
+DEFINES file:client.h -> C++:client.h:field:Client.owned exact 1 file/symbol
+DEFINES file:client.h -> C++:client.h:field:Client.val exact 1 file/symbol
+DEFINES file:main.cpp -> C++:main.cpp:function:Execute#sig:057c4e9ef1f38ac7 exact 1 file/symbol
+DEFINES file:main.cpp -> C++:main.cpp:function:Execute#sig:b7fd4c86c161d2f1 exact 1 file/symbol
+DEFINES file:main.cpp -> C++:main.cpp:function:run exact 1 file/symbol
+IMPORTS file:client.h -> external:import:memory name_only 0.8 external/external
+IMPORTS file:client.h -> file:actions.h import_resolved 0.95 module/file
+IMPORTS file:main.cpp -> file:client.h import_resolved 0.95 module/file
+PARAM_TYPE C++:main.cpp:function:run -> C++:client.h:class:Client name_only 0.75 module/symbol
+USES_TYPE C++:client.h:class:Client -> C++:actions.h:class:Actions name_only 0.75 module/symbol
+USES_TYPE C++:main.cpp:function:Execute#sig:057c4e9ef1f38ac7 -> C++:actions.h:class:Actions name_only 0.75 module/symbol
+USES_TYPE C++:main.cpp:function:Execute#sig:b7fd4c86c161d2f1 -> C++:actions.h:class:Other name_only 0.75 module/symbol
+USES_TYPE C++:main.cpp:function:run -> C++:client.h:class:Client name_only 0.75 module/symbol
+records sha256 68b57cb2fa651a04f8fdcffbf44b07089913a37b382eed6ef969cf828e3310d7

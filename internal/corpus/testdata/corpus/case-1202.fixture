@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.zig" 255
+const Tag = enum { a, b };
+const Shape = union(enum) {
+    circle: f64,
+    rectangle: struct { w: f64, h: f64 },
+    point,
+    pub fn area(self: Shape) f64 { return 0; }
+};
+const U2 = union(Tag) { a: i32, b: f32 };
+const Raw = union { i: i32, f: f32 };
+

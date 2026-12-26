@@ -1,0 +1,10 @@
+fixture-archive v1
+file ".graphignore" 6
+skip/
+
+file "keep/a.ts" 39
+export function keepMe() { return 1; }
+
+file "skip/b.ts" 39
+export function skipMe() { return 2; }
+

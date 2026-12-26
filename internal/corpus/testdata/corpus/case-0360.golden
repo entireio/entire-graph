@@ -1,0 +1,28 @@
+stats files=4 parsed=4 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages Dart=semantic YAML=semantic
+file "lib/cell/cell_widget.dart" Dart
+file "lib/core/data/x.dart" Dart
+file "lib/features/y.dart" Dart
+file "pubspec.yaml" YAML
+external external:import:dart:async import "dart:async"
+external external:import:package:http/http.dart import "package:http/http.dart"
+symbol Dart:lib/cell/cell_widget.dart:class:CellWidget 1-3 "class CellWidget"
+symbol Dart:lib/cell/cell_widget.dart:method:CellWidget.value 2-2 "int value()" qualified "CellWidget.value" in Dart:lib/cell/cell_widget.dart:class:CellWidget
+symbol Dart:lib/core/data/x.dart:function:useAll 7-10 "int useAll()"
+symbol Dart:lib/features/y.dart:function:featureY 1-1 "int featureY()"
+symbol YAML:pubspec.yaml:section:environment 2-4 "section environment"
+CALLS Dart:lib/core/data/x.dart:function:useAll -> Dart:lib/cell/cell_widget.dart:method:CellWidget.value type_inferred 0.85 module/symbol
+CALLS Dart:lib/core/data/x.dart:function:useAll -> Dart:lib/features/y.dart:function:featureY import_resolved 0.9 module/symbol
+CONSTRUCTS Dart:lib/core/data/x.dart:function:useAll -> Dart:lib/cell/cell_widget.dart:class:CellWidget import_resolved 0.9 module/symbol
+CONTAINS Dart:lib/cell/cell_widget.dart:class:CellWidget -> Dart:lib/cell/cell_widget.dart:method:CellWidget.value exact 1 file/symbol
+DATA_FLOWS Dart:lib/features/y.dart:function:featureY -> Dart:lib/core/data/x.dart:function:useAll name_only 0.68 workspace/symbol
+DEFINES file:lib/cell/cell_widget.dart -> Dart:lib/cell/cell_widget.dart:class:CellWidget exact 1 file/symbol
+DEFINES file:lib/cell/cell_widget.dart -> Dart:lib/cell/cell_widget.dart:method:CellWidget.value exact 1 file/symbol
+DEFINES file:lib/core/data/x.dart -> Dart:lib/core/data/x.dart:function:useAll exact 1 file/symbol
+DEFINES file:lib/features/y.dart -> Dart:lib/features/y.dart:function:featureY exact 1 file/symbol
+DEFINES file:pubspec.yaml -> YAML:pubspec.yaml:section:environment exact 1 file/symbol
+IMPORTS file:lib/core/data/x.dart -> external:import:dart:async name_only 0.8 external/external
+IMPORTS file:lib/core/data/x.dart -> external:import:package:http/http.dart name_only 0.8 external/external
+IMPORTS file:lib/core/data/x.dart -> file:lib/cell/cell_widget.dart import_resolved 0.9 module/file
+IMPORTS file:lib/core/data/x.dart -> file:lib/features/y.dart import_resolved 0.9 module/file
+records sha256 a73c3825e17bd3d562414bf8560154923f0d677ac6e4ae6371b2cea179e5421d

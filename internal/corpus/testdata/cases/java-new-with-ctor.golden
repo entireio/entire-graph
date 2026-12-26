@@ -1,0 +1,46 @@
+stats files=4 parsed=4 symbols=13 relations=26 partial_failures=0 completeness=ok
+languages C#=semantic Java=semantic
+file "Plain.cs" C#
+file "Plain.java" Java
+file "Use.java" Java
+file "WithCtor.java" Java
+symbol C#:Plain.cs:class:PlainCs 1-3 "public class PlainCs"
+symbol C#:Plain.cs:method:PlainCs.V 2-2 "public int V()" qualified "PlainCs.V" in C#:Plain.cs:class:PlainCs
+symbol C#:Plain.cs:class:WithCtorCs 4-6 "public class WithCtorCs"
+symbol C#:Plain.cs:method:WithCtorCs.WithCtorCs 5-5 "public WithCtorCs(int x)" qualified "WithCtorCs.WithCtorCs" in C#:Plain.cs:class:WithCtorCs
+symbol C#:Plain.cs:class:UseCs 7-12 "public class UseCs"
+symbol C#:Plain.cs:method:UseCs.Go 8-11 "public void Go()" qualified "UseCs.Go" in C#:Plain.cs:class:UseCs
+symbol Java:Plain.java:class:Plain 1-5 "public class Plain"
+symbol Java:Plain.java:method:Plain.v 2-4 "public int v()" qualified "Plain.v" in Java:Plain.java:class:Plain
+symbol Java:Use.java:class:Use 1-11 "public class Use"
+symbol Java:Use.java:method:Use.go 2-7 "public void go()" qualified "Use.go" in Java:Use.java:class:Use
+symbol Java:Use.java:method:Use.foo 9-10 "void foo(WithCtor w)" qualified "Use.foo" in Java:Use.java:class:Use
+symbol Java:WithCtor.java:class:WithCtor 1-4 "public class WithCtor"
+symbol Java:WithCtor.java:method:WithCtor.WithCtor 2-3 "public WithCtor(int x)" qualified "WithCtor.WithCtor" in Java:WithCtor.java:class:WithCtor
+CALLS Java:Use.java:method:Use.go -> Java:Use.java:method:Use.foo exact 0.92 file/symbol
+CONSTRUCTS C#:Plain.cs:method:UseCs.Go -> C#:Plain.cs:class:PlainCs exact 0.92 file/symbol
+CONSTRUCTS C#:Plain.cs:method:UseCs.Go -> C#:Plain.cs:class:WithCtorCs exact 0.92 file/symbol
+CONSTRUCTS Java:Use.java:method:Use.go -> Java:Plain.java:class:Plain name_only 0.68 workspace/symbol
+CONTAINS C#:Plain.cs:class:PlainCs -> C#:Plain.cs:method:PlainCs.V exact 1 file/symbol
+CONTAINS C#:Plain.cs:class:UseCs -> C#:Plain.cs:method:UseCs.Go exact 1 file/symbol
+CONTAINS C#:Plain.cs:class:WithCtorCs -> C#:Plain.cs:method:WithCtorCs.WithCtorCs exact 1 file/symbol
+CONTAINS Java:Plain.java:class:Plain -> Java:Plain.java:method:Plain.v exact 1 file/symbol
+CONTAINS Java:Use.java:class:Use -> Java:Use.java:method:Use.foo exact 1 file/symbol
+CONTAINS Java:Use.java:class:Use -> Java:Use.java:method:Use.go exact 1 file/symbol
+CONTAINS Java:WithCtor.java:class:WithCtor -> Java:WithCtor.java:method:WithCtor.WithCtor exact 1 file/symbol
+DEFINES file:Plain.cs -> C#:Plain.cs:class:PlainCs exact 1 file/symbol
+DEFINES file:Plain.cs -> C#:Plain.cs:class:UseCs exact 1 file/symbol
+DEFINES file:Plain.cs -> C#:Plain.cs:class:WithCtorCs exact 1 file/symbol
+DEFINES file:Plain.cs -> C#:Plain.cs:method:PlainCs.V exact 1 file/symbol
+DEFINES file:Plain.cs -> C#:Plain.cs:method:UseCs.Go exact 1 file/symbol
+DEFINES file:Plain.cs -> C#:Plain.cs:method:WithCtorCs.WithCtorCs exact 1 file/symbol
+DEFINES file:Plain.java -> Java:Plain.java:class:Plain exact 1 file/symbol
+DEFINES file:Plain.java -> Java:Plain.java:method:Plain.v exact 1 file/symbol
+DEFINES file:Use.java -> Java:Use.java:class:Use exact 1 file/symbol
+DEFINES file:Use.java -> Java:Use.java:method:Use.foo exact 1 file/symbol
+DEFINES file:Use.java -> Java:Use.java:method:Use.go exact 1 file/symbol
+DEFINES file:WithCtor.java -> Java:WithCtor.java:class:WithCtor exact 1 file/symbol
+DEFINES file:WithCtor.java -> Java:WithCtor.java:method:WithCtor.WithCtor exact 1 file/symbol
+PARAM_TYPE Java:Use.java:method:Use.foo -> Java:WithCtor.java:class:WithCtor name_only 0.75 module/symbol
+USES_TYPE Java:Use.java:method:Use.foo -> Java:WithCtor.java:class:WithCtor name_only 0.75 module/symbol
+records sha256 901ece126ce4e68af3bb1b7bfc2eebb7aaa57224d4256dd1d5d114faa1b45d46

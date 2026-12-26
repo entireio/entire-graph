@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=3 relations=6 partial_failures=0 completeness=ok
+languages JSON=inventory-only JavaScript=semantic
+file "package.json" JSON
+file "src/app.js" JavaScript
+external external:import:react import "react"
+external external:symbol:react.createElement symbol "react.createElement"
+symbol JSON:package.json:dependency:react 1-1 "dependencies: react ^19.0.0"
+symbol JSON:package.json:dependency:left-pad 1-1 "devDependencies: left-pad 1.0.0"
+symbol JavaScript:src/app.js:function:App 2-2 "function App()"
+CALLS JavaScript:src/app.js:function:App -> external:symbol:react.createElement import_external 0.78 external/external
+DEFINES file:package.json -> JSON:package.json:dependency:left-pad exact 1 file/symbol
+DEFINES file:package.json -> JSON:package.json:dependency:react exact 1 file/symbol
+DEFINES file:src/app.js -> JavaScript:src/app.js:function:App exact 1 file/symbol
+IMPORTS file:src/app.js -> external:import:react name_only 0.8 external/external
+IMPORTS file:src/app.js -> JSON:package.json:dependency:react import_resolved 0.85 module/symbol
+records sha256 7586f1987c4487a21c2f8e72e349c5caed0086d392566ac4d62cf721fc48deae

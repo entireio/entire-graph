@@ -1,0 +1,72 @@
+stats files=6 parsed=6 symbols=16 relations=47 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "src/Foo.php" PHP
+file "src/Status.php" PHP
+file "src/Use1.php" PHP
+file "src/Use2.php" PHP
+file "src/Use3.php" PHP
+file "src/Use4.php" PHP
+symbol PHP:src/Foo.php:class:Foo 3-3 "class Foo"
+symbol PHP:src/Foo.php:variable:Foo.X 3-3 "X = 1" qualified "Foo.X" in PHP:src/Foo.php:class:Foo
+symbol PHP:src/Foo.php:method:Foo.make 3-3 "public static function make(): Foo" qualified "Foo.make" in PHP:src/Foo.php:class:Foo
+symbol PHP:src/Status.php:enum:Status 3-3 "enum Status"
+symbol PHP:src/Status.php:field:Status.A 3-3 "A" qualified "Status.A" in PHP:src/Status.php:enum:Status
+symbol PHP:src/Status.php:field:Status.B 3-3 "B" qualified "Status.B" in PHP:src/Status.php:enum:Status
+symbol PHP:src/Use1.php:class:Annot 4-4 "class Annot"
+symbol PHP:src/Use1.php:method:Annot.f 4-4 "public function f(Status $x): ?Status" qualified "Annot.f" in PHP:src/Use1.php:class:Annot
+symbol PHP:src/Use2.php:class:Ctor 4-4 "class Ctor"
+symbol PHP:src/Use2.php:method:Ctor.f 4-4 "public function f()" qualified "Ctor.f" in PHP:src/Use2.php:class:Ctor
+symbol PHP:src/Use3.php:class:Inst 4-4 "class Inst"
+symbol PHP:src/Use3.php:method:Inst.f 4-4 "public function f($x)" qualified "Inst.f" in PHP:src/Use3.php:class:Inst
+symbol PHP:src/Use4.php:class:Stat 5-5 "class Stat"
+symbol PHP:src/Use4.php:method:Stat.f 5-5 "public function f()" qualified "Stat.f" in PHP:src/Use4.php:class:Stat
+symbol PHP:src/Use4.php:method:Stat.g 5-5 "public function g()" qualified "Stat.g" in PHP:src/Use4.php:class:Stat
+symbol PHP:src/Use4.php:method:Stat.h 5-5 "public function h()" qualified "Stat.h" in PHP:src/Use4.php:class:Stat
+CALLS PHP:src/Use4.php:method:Stat.h -> PHP:src/Foo.php:method:Foo.make type_inferred 0.82 module/symbol
+CONSTRUCTS PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.86 module/symbol
+CONSTRUCTS PHP:src/Use2.php:method:Ctor.f -> PHP:src/Foo.php:class:Foo import_resolved 0.86 module/symbol
+CONTAINS PHP:src/Foo.php:class:Foo -> PHP:src/Foo.php:method:Foo.make exact 1 file/symbol
+CONTAINS PHP:src/Foo.php:class:Foo -> PHP:src/Foo.php:variable:Foo.X exact 1 file/symbol
+CONTAINS PHP:src/Status.php:enum:Status -> PHP:src/Status.php:field:Status.A exact 1 file/symbol
+CONTAINS PHP:src/Status.php:enum:Status -> PHP:src/Status.php:field:Status.B exact 1 file/symbol
+CONTAINS PHP:src/Use1.php:class:Annot -> PHP:src/Use1.php:method:Annot.f exact 1 file/symbol
+CONTAINS PHP:src/Use2.php:class:Ctor -> PHP:src/Use2.php:method:Ctor.f exact 1 file/symbol
+CONTAINS PHP:src/Use3.php:class:Inst -> PHP:src/Use3.php:method:Inst.f exact 1 file/symbol
+CONTAINS PHP:src/Use4.php:class:Stat -> PHP:src/Use4.php:method:Stat.f exact 1 file/symbol
+CONTAINS PHP:src/Use4.php:class:Stat -> PHP:src/Use4.php:method:Stat.g exact 1 file/symbol
+CONTAINS PHP:src/Use4.php:class:Stat -> PHP:src/Use4.php:method:Stat.h exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:class:Foo exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:method:Foo.make exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:variable:Foo.X exact 1 file/symbol
+DEFINES file:src/Status.php -> PHP:src/Status.php:enum:Status exact 1 file/symbol
+DEFINES file:src/Status.php -> PHP:src/Status.php:field:Status.A exact 1 file/symbol
+DEFINES file:src/Status.php -> PHP:src/Status.php:field:Status.B exact 1 file/symbol
+DEFINES file:src/Use1.php -> PHP:src/Use1.php:class:Annot exact 1 file/symbol
+DEFINES file:src/Use1.php -> PHP:src/Use1.php:method:Annot.f exact 1 file/symbol
+DEFINES file:src/Use2.php -> PHP:src/Use2.php:class:Ctor exact 1 file/symbol
+DEFINES file:src/Use2.php -> PHP:src/Use2.php:method:Ctor.f exact 1 file/symbol
+DEFINES file:src/Use3.php -> PHP:src/Use3.php:class:Inst exact 1 file/symbol
+DEFINES file:src/Use3.php -> PHP:src/Use3.php:method:Inst.f exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:class:Stat exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:Stat.f exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:Stat.g exact 1 file/symbol
+DEFINES file:src/Use4.php -> PHP:src/Use4.php:method:Stat.h exact 1 file/symbol
+IMPORTS file:src/Use1.php -> file:src/Status.php import_resolved 0.87 module/file
+IMPORTS file:src/Use2.php -> file:src/Foo.php import_resolved 0.87 module/file
+IMPORTS file:src/Use3.php -> file:src/Status.php import_resolved 0.87 module/file
+IMPORTS file:src/Use4.php -> file:src/Foo.php import_resolved 0.87 module/file
+IMPORTS file:src/Use4.php -> file:src/Status.php import_resolved 0.87 module/file
+PARAM_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+READS_FIELD PHP:src/Use4.php:method:Stat.g -> PHP:src/Foo.php:variable:Foo.X import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:src/Use4.php:method:Stat.f -> PHP:src/Use4.php:method:Stat.g pattern 1 workspace/symbol
+SIMILAR_TO PHP:src/Use4.php:method:Stat.f -> PHP:src/Use4.php:method:Stat.h pattern 1 workspace/symbol
+SIMILAR_TO PHP:src/Use4.php:method:Stat.g -> PHP:src/Use4.php:method:Stat.h pattern 1 workspace/symbol
+USES_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use1.php:class:Annot -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use1.php:method:Annot.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use3.php:method:Inst.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use4.php:method:Stat.f -> PHP:src/Status.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Use4.php:method:Stat.g -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+records sha256 a6aa8988fb657af088db04cc17bd1390f27231939d9fbc0f3b358849263a21d7

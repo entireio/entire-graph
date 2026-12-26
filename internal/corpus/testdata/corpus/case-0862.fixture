@@ -1,0 +1,14 @@
+fixture-archive v1
+file "A.java" 200
+package p;
+public class A {
+    @Override public String toString() { return ""; }
+    @Deprecated public void old() {}
+    @SuppressWarnings("x") public void sw() {}
+    @Mine public void mine() {}
+}
+
+file "Mine.java" 37
+package p;
+public @interface Mine {}
+

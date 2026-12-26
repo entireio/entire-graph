@@ -103,6 +103,21 @@ By default, Luau (`.luau`) uses the Lua grammar, ArkTS
 (`.metal`) use C++. The full profile reports syntax the host grammar rejects
 as a partial failure and keeps recovered symbols.
 
+Luau, also when written in a `.lua` file, and ArkTS have their own grammars,
+used only to find their syntax. When the host grammar rejects such a file and
+the dialect grammar accepts it, that syntax is rewritten in place first, and
+every location stays that of the original file. Luau types, generic lists and
+type aliases are erased; compound assignment, `continue`, `if` expressions and
+interpolated strings become Lua of the same length. An ArkTS `struct` is read
+as a class, ArkUI component blocks and attribute chains as statements, and
+`@interface` as an interface. Attribute calls such as `.width(...)` are erased,
+so they never become calls to a same-named function. `import lazy` binds as
+`import` does. Relation scans read the same rewritten text, so a call inside
+the braces of a Luau interpolated string is a call of its enclosing function,
+while the literal text around the braces never is. A file the dialect grammar also rejects keeps
+its partial failure. So does a valid file with a construct that cannot be
+rewritten, and its detail says the file is valid ArkTS or Luau.
+
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,
@@ -115,14 +130,19 @@ read as JSON with comments and trailing commas, follow relative `extends`
 chains, and expand a leading `${configDir}`. A solution config (`"files": []`
 with no `include`, an empty one, or only invalid patterns) defers to the project in its `references` whose `files`,
 `include` and `exclude` list the file, following a referenced solution config
-to the projects it references. A config a source depends on that
+to the projects it references. As in TypeScript, a config with no `exclude`
+in its `extends` chain excludes its effective `outDir` and `declarationDir`.
+A config a source depends on that
 cannot be parsed produces an `E_TSCONFIG_PARSE` partial failure naming it.
 That includes a referenced project in or above the file's folder, because
 whether it lists the file cannot be told; its aliases are not used. A
 reference to a missing file is skipped, as TypeScript builds the other
 references. A config applies at most 256 `include` and 256 `exclude`
-patterns, each at most 256 bytes long; the rest are skipped and reported as
-an `E_TSCONFIG_PATTERN_LIMIT` partial failure naming the config.
+patterns, each at most 256 bytes long, and excludes an implicit `outDir` or
+`declarationDir` only when it is at most 256 bytes long; the rest are
+skipped. They are reported as an `E_TSCONFIG_PATTERN_LIMIT` partial failure
+naming the config when that config governs a source, or when a solution
+config governing a source references it.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 
@@ -132,6 +152,39 @@ Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 (`E_UNSUPPORTED_LANGUAGE`) and preserves the component and template inventory.
 Imported components used as opening tags produce `CALLS` edges. The full
 profile includes `render_site` evidence with the tag and source line.
+
+With the default Rust engine, in the full profile, signature type edges
+(`USES_TYPE`, `PARAM_TYPE` and `RETURNS_TYPE`) skip names bound as type parameters of the declaration or of
+one enclosing it, in TypeScript, Java, C#, Go, Rust, Kotlin, Scala, C++, Swift
+and Python. This covers Go receiver type arguments such as `Queue[K, V]`,
+C++ `template` parameters and Python `TypeVar` names. Names hidden from a
+nested declaration still resolve: a Java static member, a type declared inside
+the declaration, a Python class's own member in its methods, a qualified
+`module.T` and a TypeScript `typeof T`. A name is the parameter only where the
+parameter is in scope: the base type of a Go receiver `Box[Box]`, a TypeScript
+variable annotation before a generic initializer, and a Python annotation
+before the `TypeVar` assignment name the real type. Go methods on generic
+types are named after the receiver type, such as `Queue.Push`. The frozen Go
+engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
+
+## OCaml local bindings
+
+The Rust engine resolves unqualified calls within lexical scope. Function
+and `fun` parameters, `match` patterns, local `let` patterns (including
+tuples) and `for` variables hide outer names only within their scope.
+For example, in `Some helper -> helper 3`, the call has no `CALLS` edge
+to an outer `helper`. Other arms can still call the outer function.
+
+Local `let ... in` bindings have no symbol or incoming `CALLS` edge, even
+when they define functions. In a nonrecursive `let`, the right-hand side
+can still call an earlier definition. For example, the call in
+`let solo x = solo x` resolves to the preceding `let solo x = x`.
+
+## Ruby constructor calls
+
+The Rust engine excludes method definition names from call scans, including
+methods in nested classes and modules. In the full profile, a resolved
+`Invoice.new` call targets the class’s `initialize` method.
 
 ## Overrides and interface calls
 
@@ -202,8 +255,8 @@ SOQL and metadata XML are outside the Apex analysis.
 
 ## Rust tests
 
-Rust tests often live in the file they test. In the full profile, the Rust
-engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and the
+Rust tests often live in the file they test. In the full and fast profiles,
+the Rust engine finds items under `#[cfg(test)]` or `#[cfg(all(test, ...))]`, and the
 module or block an inner `#![cfg(test)]` sits in (the whole file when it sits at
 the root). Every function declared in those items is test
 code, whatever it calls, and gets one `TESTS` edge to its own file. The edge's
@@ -214,9 +267,14 @@ a setup helper. Each resolved call from a test to code outside those items
 also gets a `TESTS` edge with `test_scope` evidence; name-only calls do not,
 and helpers get none. `neighbors`, `impact` and `risk` use the evidence to
 treat the function as test code: a test reached only through a helper is a
-test caller, and the helper is listed as a test helper, not a test to run. Files named `tests.rs`, `test.rs`, `*_tests.rs`
-or `*_test.rs` are tests by path. The fast and syntax-only profiles emit no
-`TESTS` edges, so they rely on file paths alone.
+test caller, and the helper is listed as a test helper, not a test to run.
+The fast profile keeps these test-scope `TESTS` edges, each with only its
+first evidence item, and emits no other `TESTS` edge or evidence, so its
+callers, tests and `--exclude-tests` match the full profile's for the calls it
+resolves. Its header still lists `TESTS` among the skipped families, because
+the family itself is not computed. The syntax-only profile resolves no calls
+and emits no `TESTS` edges. In every profile, files named `tests.rs`,
+`test.rs`, `*_tests.rs` or `*_test.rs` are tests by path.
 
 ## Markdown sections
 
@@ -230,8 +288,8 @@ The Go inventory emits ASCII heading names with one-line spans. The Rust
 engine retains Unicode and dots, follows CommonMark fence boundaries,
 and includes the full section and nested headings in each span. These
 differences can change Markdown `compound-v1` IDs, body hashes and `def`
-output for the same source. Rust also accepts `.mdx` alongside `.md` and
-`.markdown`.
+output for the same source. Rust also accepts `.mdx` and Quarto's `.qmd`
+alongside `.md` and `.markdown`.
 
 The full profile emits `X-ENTIRE:REFERENCES` from
 the innermost section to a linked heading or, for a link without a fragment,
@@ -249,7 +307,16 @@ The [Rust engine](rust-engine.md) recognizes `.ps1`, `.psm1` and `.psd1`
 files by default. The Go fallback skips these files.
 
 The Rust engine indexes functions (including filters), classes, methods
-and enums. Fast and full profiles resolve static dot-sourcing and
+and enums. A scope modifier (`script:`, `global:`, `local:` or
+`private:`, in any case) is not part of a function's name:
+`function script:Write-Log` is indexed as `Write-Log`, the signature keeps
+the modifier as written, and a call such as `script:Write-Log` resolves
+to it. The modifier still decides where the function is visible. On a
+call, `script:` and `global:` look the name up at file scope (`global:`
+only finds a function declared `global:`), and `local:` and `private:`
+look only in the current scope.
+Drive-qualified names such as `function:` keep their written name.
+Fast and full profiles resolve static dot-sourcing and
 `Import-Module` within the repository, including `$PSScriptRoot` paths.
 Graph assumes the working directory is the repository root throughout
 execution. Relative paths such as `./helpers.ps1` use this directory even
@@ -298,6 +365,33 @@ can use library extensions declared at file or contract scope. Full analysis
 adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
 `EMITS` for emitted events. Resolution uses source declarations and repository
 paths. External remappings, bytecode and ABI analysis are outside its scope.
+
+## Protocol Buffers imports and types
+
+With the default Rust engine, Protocol Buffers reads imports and type
+references from each file's syntax tree. An `import` reports its
+`external:import:` target and, when the path names exactly one workspace
+file, relative to the importing file or as an include path, `IMPORTS` to that
+file too. In the full profile, field types give `USES_TYPE`, and rpc request
+and response types `PARAM_TYPE` and `RETURNS_TYPE`, resolved through package
+and nested-message scopes in the file, its imports and their public imports.
+A reference becomes an edge only when exactly one declaration in exactly one
+file is reachable that way. When the file has an import that names no single
+workspace file, or reaches a public import that does not, only a fully
+qualified name with a leading dot gets an edge: the import could declare any
+other. Type names are read from their identifiers, leaving comments out; a
+name that is not a clean dotted name gets no edge. A limit acts on the one
+name: a declaration, scope or reference over 1024 bytes, or a reference
+nested more than 32 scopes deep, gets no edge and counts as skipped, and the
+rest of the file resolves as before. A file whose package is not a clean dotted name offers
+no targets and binds only leading-dot names. A file whose references times
+symbols are over 50 million, or whose import walk visits more than 4096
+files, gets no type edges. A file where a name was skipped for size, or a
+work budget ran out, reports one `E_PROTO_TYPE_BUDGET_EXCEEDED` partial
+failure; its imports still resolve.
+
+Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
+cross-file reference resolution here; that is left to follow-up work.
 
 ## Script languages
 
@@ -396,11 +490,98 @@ Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
 reported as partial failures. The scanner assumes no conditional symbols
 are defined and does not expand include files or evaluate compiler expressions.
 
+## Objective-C methods and messages
+
+The default Rust engine qualifies an Objective-C method by its class and full
+selector: `Cache.refresh` for a unary method and
+`Cache.moveLayout:intoGroupType:` for one with keyword parameters. The symbol's
+`name` is the selector's first part, so a lookup by `moveLayout` lists every
+selector that starts with it, while the qualified name picks one. The signature
+keeps the leading `+` of a class method or `-` of an instance method. A class
+method and an instance method with the same selector are separate symbols.
+
+In the full profile a message send binds by its receiver and full selector. A
+send to a class name, as in `[Cache refresh]`, binds to the class method. A send
+to a parameter or variable declared as a pointer to a class, as in
+`[cache refresh]` with `Cache *cache`, binds to that class's instance method. A
+send to `self` binds on the side of the enclosing method. Superclasses declared
+in the repository are searched when the class does not declare the selector.
+Parameters, locals, `@catch` parameters and fast-enumeration variables hide an
+outer name only where C scopes them. A method of a Swift class that
+Objective-C can see answers only its full selector, read from the Swift syntax tree: an explicit `@objc(name:parts:)`, or
+Swift's rule for an `@objc` method (`load(x:)` is `loadWithX:`, `run(_:other:)`
+is `run:other:`, `init(x:)` is `initWithX:`), on the side its `static` or `class`
+modifier gives. A member of an `@objcMembers` class counts as `@objc` unless it
+is private or `@nonobjc`, and a `throws` method gains an `error:` part, before
+a trailing closure or at the end (`AndReturnError:` without parameters). A
+Swift method without exposure, an `async` one without an explicit selector,
+and one with a first label that is, or follows a base name ending in, a
+preposition (where Swift's rule changes) get no edge.
+Any other receiver, such as `super`, an `id`, a nested message or a call, gets
+no edge, and so does a selector that several methods answer unless exactly one
+of them is in the caller's file. The legacy Go engine
+keeps its own naming.
+
+## Source encodings
+
+The default Rust engine parses UTF-8. Before parsing, it decodes two kinds of
+source file:
+
+- a file that starts with a UTF-16 or UTF-32 byte-order mark;
+- a file that is not UTF-8 and contains no NUL bytes, decoded as
+  Windows-1252.
+
+Either yields the symbols of its UTF-8 twin. Line numbers are unchanged, and
+the file record keeps the size and digest of the bytes on disk. A file whose
+well-formed multi-byte UTF-8 characters outnumber its invalid bytes is
+damaged UTF-8 and is parsed as UTF-8.
+
+A file whose byte-order mark its bytes contradict, such as UTF-16 with an odd
+length, produces an `E_UNSUPPORTED_ENCODING` partial failure naming the file,
+with a file record and no symbols. Other text that is neither UTF-8 nor
+decodable is parsed as it is, with a `W_UNDECODED_SOURCE` warning naming the
+file. That covers Shift-JIS, GBK, a byte Windows-1252 leaves unassigned, and
+UTF-16 without a byte-order mark. Its ASCII identifiers survive; other text
+may be lost.
+
+Source quoted by `query`, `def`, `neighbors` and `impact` is decoded by the
+same rule, and `query` ranks the decoded text. `ENTIRE_GRAPH_ENGINE=go` does
+not decode for parsing.
+
 ## Inventory-Only Languages
 
 The Rust engine records the module declaration in each `go.mod` file as
-a Go Module symbol. It does not extract dependencies from the manifest.
-The Go engine uses these files only to resolve imports.
+a Go Module symbol, and each `require` as a `dependency` symbol. The Go
+engine uses these files only to resolve imports.
+
+`package.json`, `Cargo.toml`, `pyproject.toml` and `pom.xml` stay
+inventory-only, but the Rust engine records each declared dependency in them
+as a `dependency` symbol. It links imports to those records, as described in
+[Package dependencies](commands.md#package-dependencies).
+
+The Rust engine also reads `Jenkinsfile` (and `*.jenkinsfile`) as Groovy,
+Google Apps Script `.gs` as JavaScript, `.phtml` as PHP, extensionless files
+with an `Rscript` shebang as R, and inventories `.vhd` as VHDL, `.lhs` as
+Literate Haskell, `.pks` and `.pkb` as PLSQL and `.bb` as BitBake. The legacy
+Go engine keeps its own routing for these names and shebangs.
+
+The Rust engine reads the source of shared extensions before choosing the
+language. Markers count only outside the other language's comments and
+strings. A `.m` file is MATLAB when it has MATLAB markers, such as a
+`function` or `classdef` line or a `%` comment, and no C preprocessor line,
+Objective-C directive or C comment; otherwise it is Objective-C. A `.fs` file
+is GLSL when it has a `#version` line. Without one, any F# declaration keeps
+it F#, and only GLSL markers or Forth colon definitions, backslash comments or
+stack comments select GLSL or Forth. A `.gs` file is GLSL with a `#version`
+line or GLSL declarations, Genie with an `[indent=N]` line or an `init` block,
+Gosu with a `uses` or `package` line, and JavaScript otherwise. A `.bb` file
+is a Babashka script, read as Clojure, when its shebang names `bb` or its first
+line opens a form (including a `#_` discard or `#?` reader conditional);
+otherwise it is BitBake. A `.vhd` file holding a NUL byte in
+its first 8,000 bytes is a Virtual Hard Disk image: it is listed under skipped
+paths, not as VHDL. MATLAB, GLSL, Forth, Genie and Gosu files selected this way
+are inventoried without parse failures. The legacy Go engine keeps the
+extension's language.
 
 - ABAP
 - ANTLR
@@ -417,6 +598,7 @@ The Go engine uses these files only to resolve imports.
 - Ballerina
 - BibTeX
 - Bicep
+- BitBake
 - Boo
 - Brainfuck
 - Bundler
@@ -447,8 +629,10 @@ The Go engine uses these files only to resolve imports.
 - GDB
 - GLSL
 - GameMaker Language
+- Genie
 - Git Ignore
 - Gnuplot
+- Gosu
 - Go Module
 - GraphQL
 - HTML
@@ -469,6 +653,7 @@ The Go engine uses these files only to resolve imports.
 - Lean
 - Less
 - Lisp
+- Literate Haskell
 - LiveScript
 - M4
 - MATLAB
@@ -484,6 +669,7 @@ The Go engine uses these files only to resolve imports.
 - Nu
 - Objective-C++
 - OpenSCAD
+- PLSQL
 - Patch
 - Pico-8
 - Pip Requirements

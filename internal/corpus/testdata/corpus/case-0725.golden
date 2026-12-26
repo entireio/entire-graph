@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages C#=semantic
+file "V.cs" C#
+symbol C#:V.cs:class:Enricher 1-1 "class Enricher"
+symbol C#:V.cs:class:VC 2-6 "class VC"
+symbol C#:V.cs:method:VC.Enrich 3-3 "void Enrich(params Enricher[] e)" qualified "VC.Enrich" in C#:V.cs:class:VC
+symbol C#:V.cs:method:VC.Arr 4-4 "void Arr(Enricher[] e)" qualified "VC.Arr" in C#:V.cs:class:VC
+symbol C#:V.cs:method:VC.One 5-5 "void One(Enricher p)" qualified "VC.One" in C#:V.cs:class:VC
+CONTAINS C#:V.cs:class:VC -> C#:V.cs:method:VC.Arr exact 1 file/symbol
+CONTAINS C#:V.cs:class:VC -> C#:V.cs:method:VC.Enrich exact 1 file/symbol
+CONTAINS C#:V.cs:class:VC -> C#:V.cs:method:VC.One exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:class:Enricher exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:class:VC exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:method:VC.Arr exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:method:VC.Enrich exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:method:VC.One exact 1 file/symbol
+PARAM_TYPE C#:V.cs:method:VC.Arr -> C#:V.cs:class:Enricher exact 0.85 file/symbol
+PARAM_TYPE C#:V.cs:method:VC.One -> C#:V.cs:class:Enricher exact 0.85 file/symbol
+USES_TYPE C#:V.cs:method:VC.Arr -> C#:V.cs:class:Enricher exact 0.85 file/symbol
+USES_TYPE C#:V.cs:method:VC.Enrich -> C#:V.cs:class:Enricher exact 0.85 file/symbol
+USES_TYPE C#:V.cs:method:VC.One -> C#:V.cs:class:Enricher exact 0.85 file/symbol
+records sha256 64e0fff1e1c7668790b8617eb710064173ac0bfd869f7a5120dd419f5976f285

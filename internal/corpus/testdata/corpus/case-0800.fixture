@@ -1,0 +1,25 @@
+fixture-archive v1
+file "Cargo.toml" 168
+[package]
+name = "mycrate"
+version = "0.1.0"
+
+[dependencies]
+serde = "1"
+tokio = { version = "1", features = ["full"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+file "package.json" 54
+{"name":"jsroot","dependencies":{"left-pad":"1.0.0"}}
+
+file "py/pyproject.toml" 74
+[project]
+name = "mypkg"
+version = "0.1.0"
+dependencies = ["requests>=2"]
+
+file "src/lib.rs" 16
+pub fn run() {}
+

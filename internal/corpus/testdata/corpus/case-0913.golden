@@ -1,0 +1,25 @@
+stats files=4 parsed=4 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Base+Extra.h" Objective-C
+file "Base+Extra.m" Objective-C
+file "Base.h" Objective-C
+file "Caller.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Base+Extra.h:class:Base 2-4 "@interface Base (Extra) + (void)useIt; @end"
+symbol Objective-C:Base+Extra.m:class:Base 2-4 "@implementation Base (Extra) + (void)useIt {} @end"
+symbol Objective-C:Base+Extra.m:method:Base.useIt 3-3 "+ (void)useIt" qualified "Base.useIt" in Objective-C:Base+Extra.m:class:Base
+symbol Objective-C:Base.h:class:Base 1-2 "@interface Base : NSObject @end"
+symbol Objective-C:Caller.m:class:Caller 2-4 "@implementation Caller - (void)go { [Base useIt]; } @end"
+symbol Objective-C:Caller.m:method:Caller.go 3-3 "- (void)go" qualified "Caller.go" in Objective-C:Caller.m:class:Caller
+CALLS Objective-C:Caller.m:method:Caller.go -> Objective-C:Base+Extra.m:method:Base.useIt type_inferred 0.82 module/symbol
+CONTAINS Objective-C:Base+Extra.m:class:Base -> Objective-C:Base+Extra.m:method:Base.useIt exact 1 file/symbol
+CONTAINS Objective-C:Caller.m:class:Caller -> Objective-C:Caller.m:method:Caller.go exact 1 file/symbol
+DEFINES file:Base+Extra.h -> Objective-C:Base+Extra.h:class:Base exact 1 file/symbol
+DEFINES file:Base+Extra.m -> Objective-C:Base+Extra.m:class:Base exact 1 file/symbol
+DEFINES file:Base+Extra.m -> Objective-C:Base+Extra.m:method:Base.useIt exact 1 file/symbol
+DEFINES file:Base.h -> Objective-C:Base.h:class:Base exact 1 file/symbol
+DEFINES file:Caller.m -> Objective-C:Caller.m:class:Caller exact 1 file/symbol
+DEFINES file:Caller.m -> Objective-C:Caller.m:method:Caller.go exact 1 file/symbol
+EXTENDS Objective-C:Base.h:class:Base -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Base.h:class:Base -> external:type:NSObject name_only 0.8 external/external
+records sha256 7773d37a11febb809b8372eecf5183917f7414398474292ae15b4fc3576bab79

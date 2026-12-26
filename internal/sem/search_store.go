@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 
@@ -46,7 +47,11 @@ import (
 // the type card; v5 stores lack it and are rebuilt.
 // v7 removes the redundant table of edges with one-sided flow evidence.
 // v8 adds the JS lexical block bounds used by selective call resolution.
-const searchStoreVersion = "search-store-sqlite-v8"
+// v9 folds name_fold and qname_fold in Unicode Normalization Form D, so the
+// focused lookup matches names as exact resolution does; v8 stores folded raw
+// names and are rebuilt.
+// v10 preserves dense relation IDs while allowing sparse private rowids.
+const searchStoreVersion = "search-store-sqlite-v10"
 
 // searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store
@@ -112,6 +117,7 @@ CREATE TABLE relations (
 	evidence_dropped INTEGER NOT NULL,
 	extra TEXT
 );
+CREATE TABLE relation_offsets (boundary INTEGER PRIMARY KEY, adjustment INTEGER NOT NULL);
 CREATE INDEX relations_from ON relations(from_id);
 CREATE INDEX relations_to ON relations(to_id);
 -- Versioned read-only projection for consumers. These views contain no copy
@@ -122,7 +128,10 @@ CREATE VIEW brain_symbols_v1 AS SELECT id, kind, name, qualified_name, file_path
  coalesce(json_extract(record,'$.signature'),'') signature,
  coalesce(json_extract(record,'$.language'),'') language,
  coalesce(json_extract(record,'$.stable_id_version'),'') stable_id_version FROM symbols;
-CREATE VIEW brain_relations_v1 AS SELECT rowid id, from_id, to_id, type, confidence, reason,
+CREATE VIEW brain_relations_v1 AS SELECT
+ (relations.rowid >> 36) + coalesce((SELECT adjustment FROM relation_offsets
+ WHERE boundary <= relations.rowid ORDER BY boundary DESC LIMIT 1), 0) id,
+ from_id, to_id, type, confidence, reason,
  coalesce(json_extract(extra,'$.warning_codes'),'[]') warning_codes FROM relations;
 CREATE VIEW brain_files_v1 AS SELECT path,
  coalesce(json_extract(record,'$.blob'),'') blob,
@@ -167,6 +176,7 @@ type searchStoreMeta struct {
 	ParseMetadata   bool    `json:"parse_metadata,omitempty"`
 	HasCPP          bool    `json:"has_cpp,omitempty"`
 	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
+	HasGenerated    bool    `json:"has_generated_files,omitempty"`
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
 	Commit          string  `json:"commit"`
@@ -178,8 +188,8 @@ type searchStoreMeta struct {
 	RepoScope       string  `json:"repo_scope,omitempty"`
 }
 
-// buildSearchStore writes cache as a sqlite store at path, which must not
-// exist (an empty file is fine — sqlite adopts it). entryDigest is the digest
+// buildSearchStore writes cache to an empty file or a validated private
+// clone of the preceding SQLite store. entryDigest is the digest
 // of the gz JSON entry this store mirrors; readers compare it against the
 // entry on disk, so a sidecar that survived a later entry rewrite reads as
 // absent rather than serving a stale snapshot. The build runs with journaling
@@ -191,7 +201,22 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		return err
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, searchStoreSchema); err != nil {
+	pub := cache.publication
+	incremental := pub != nil && pub.stats.Mode == "incremental"
+	if !incremental {
+		if _, err := db.ExecContext(ctx, searchStoreSchema); err != nil {
+			return err
+		}
+	} else {
+		var version string
+		if err := readSearchStoreMetaKey(ctx, db, "store_version", &version); err != nil {
+			return err
+		}
+		if version != searchStoreVersion {
+			return errors.New("incompatible base store")
+		}
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -205,7 +230,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		}
 	}()
 
-	putMeta, err := tx.PrepareContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?)`)
+	putMeta, err := tx.PrepareContext(ctx, `INSERT INTO meta(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value`)
 	if err != nil {
 		return err
 	}
@@ -214,6 +239,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		ParseMetadata:   cache.ParseMetadata,
 		HasCPP:          len(cache.CPP) > 0,
 		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
+		HasGenerated:    len(cache.GeneratedFiles) > 0,
 		CacheVersion:    cache.CacheVersion,
 		ProviderVersion: cache.ProviderVersion,
 		Commit:          cache.Commit,
@@ -229,9 +255,13 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		"entry_digest":  entryDigest,
 		"envelope":      meta,
 		"header":        cache.Snapshot.Header,
+		"graph_records": storeRecordCount(cache),
 	}
 	if meta.HasJSOwners {
 		metaValues["js_object_owners"] = cache.SymbolJSObjectOwners
+	}
+	if meta.HasGenerated {
+		metaValues["generated_files"] = cache.GeneratedFiles
 	}
 	if meta.HasCPP {
 		// Read only for complete loads so a focused lookup need not decode
@@ -241,21 +271,11 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	if stamp != nil {
 		metaValues["entry_stamp"] = stamp
 	}
-	for key, value := range metaValues {
-		encoded, err := json.Marshal(value)
-		if err != nil {
-			return err
-		}
-		if _, err := putMeta.ExecContext(ctx, key, string(encoded)); err != nil {
-			return err
-		}
-	}
-
-	putFile, err := tx.PrepareContext(ctx, `INSERT INTO files(path, lines, record) VALUES (?, ?, ?)`)
+	putFile, err := pub.table(ctx, tx, "files", `path, lines, record`)
 	if err != nil {
 		return err
 	}
-	defer putFile.Close()
+
 	for index := range cache.Snapshot.Files {
 		file := &cache.Snapshot.Files[index]
 		record, err := json.Marshal(file)
@@ -266,25 +286,33 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		// holds nonzero counts (see newCachedSearchSnapshot); the column
 		// mirrors that so restoreCachedSearchInternals reproduces records
 		// exactly.
-		if _, err := putFile.ExecContext(ctx, file.Path, cache.FileLines[file.ID], string(record)); err != nil {
+		if err := putFile.put(ctx, file.Path, cache.FileLines[file.ID], string(record)); err != nil {
 			return err
 		}
 	}
 
-	putExternal, err := tx.PrepareContext(ctx, `INSERT INTO externals(id, record) VALUES (?, ?)`)
+	if err := putFile.finish(ctx); err != nil {
+		return err
+	}
+
+	putExternal, err := pub.table(ctx, tx, "externals", `id, record`)
 	if err != nil {
 		return err
 	}
-	defer putExternal.Close()
+
 	for index := range cache.Snapshot.Externals {
 		external := &cache.Snapshot.Externals[index]
 		record, err := json.Marshal(external)
 		if err != nil {
 			return err
 		}
-		if _, err := putExternal.ExecContext(ctx, external.ID, string(record)); err != nil {
+		if err := putExternal.put(ctx, external.ID, string(record)); err != nil {
 			return err
 		}
+	}
+
+	if err := putExternal.finish(ctx); err != nil {
+		return err
 	}
 
 	local := make(map[string]bool, len(cache.LocalSymbolIDs))
@@ -299,20 +327,20 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	for _, id := range cache.SymbolParameterNamesKnownIDs {
 		paramKnown[id] = true
 	}
-	putSymbol, err := tx.PrepareContext(ctx, `INSERT INTO symbols(
+	putSymbol, err := pub.table(ctx, tx, "symbols", `
 		id, name, qualified_name, file_path, kind, local, bodyless, name_line,
 		declaration_line, byte_start, byte_end, js_block_start, js_block_end, param_names, param_names_known,
 		sig_param_types, sig_return_types, has_signature_types, record,
 		name_fold, qname_fold, container_id
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	`)
 	if err != nil {
 		return err
 	}
-	defer putSymbol.Close()
-	if err := cache.forEachIndexSymbol(ctx, func(symbol *SymbolRecord) error {
+
+	symbolValues := func(symbol *SymbolRecord) ([]any, error) {
 		record, err := json.Marshal(symbol)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var byteStart, byteEnd any
 		if byteRange, ok := cache.SymbolByteRanges[symbol.ID]; ok {
@@ -323,7 +351,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		if names, ok := cache.SymbolParameterNames[symbol.ID]; ok {
 			encoded, err := json.Marshal(names)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			paramNames = string(encoded)
 		}
@@ -333,29 +361,39 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 			sigParams, sigReturns = types.Params, types.Returns
 			hasSignatureTypes = true
 		}
-		_, err = putSymbol.ExecContext(ctx,
+		return []any{
 			symbol.ID, symbol.Name, symbol.QualifiedName, symbol.FilePath, symbol.Kind,
 			boolToInt(local[symbol.ID]), boolToInt(bodyless[symbol.ID]), cache.SymbolNameLines[symbol.ID],
 			cache.SymbolDeclarationLines[symbol.ID], byteStart, byteEnd, block[0], block[1], paramNames, boolToInt(paramKnown[symbol.ID]),
 			sigParams, sigReturns, boolToInt(hasSignatureTypes), string(record),
 			foldSymbolName(symbol.Name), foldSymbolName(symbol.QualifiedName), symbol.ContainerID,
-		)
+		}, nil
+	}
+	excludedIDs := []string{}
+	excluded := func(symbol *SymbolRecord) {
+		if searchExcludedKind(symbol.Kind) {
+			excludedIDs = append(excludedIDs, symbol.ID)
+		}
+	}
+	if err := writeStoreStream(ctx, putSymbol, cache.Snapshot.Symbols, cache.forEachIndexSymbol, symbolValues, excluded); err != nil {
 		return err
-	}); err != nil {
+	}
+	// Search reads these once per query instead of scanning symbols by kind.
+	metaValues[searchExcludedMetaKey] = excludedIDs
+	if err := putSymbol.finish(ctx); err != nil {
 		return err
 	}
 
-	putRelation, err := tx.PrepareContext(ctx, `INSERT INTO relations(
+	putRelation, err := pub.table(ctx, tx, "relations", `
 		from_id, to_id, type, confidence, reason, relation_scope, resolution,
 		target_kind, evidence_dropped, extra
-	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	`)
 	if err != nil {
 		return err
 	}
-	defer putRelation.Close()
+
 	relationTypeCounts := map[string]int{}
-	if err := cache.forEachIndexRelation(ctx, func(relation *RelationRecord) error {
-		relationTypeCounts[relation.Type]++
+	relationValues := func(relation *RelationRecord) ([]any, error) {
 		var extra any
 		if relation.Evidence != nil || relation.WarningCodes != nil {
 			encoded, err := json.Marshal(searchStoreRelationExtra{
@@ -363,33 +401,58 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 				WarningCodes: relation.WarningCodes,
 			})
 			if err != nil {
-				return err
+				return nil, err
 			}
 			extra = string(encoded)
 		}
-		_, err := putRelation.ExecContext(ctx,
+		return []any{
 			relation.FromID, relation.ToID, relation.Type, relation.Confidence,
 			relation.Reason, relation.RelationScope, relation.Resolution,
 			relation.TargetKind, relation.EvidenceDropped, extra,
-		)
-		return err
-	}); err != nil {
+		}, nil
+	}
+	if err := writeStoreStream(ctx, putRelation, cache.Snapshot.Relations, cache.forEachIndexRelation, relationValues, func(r *RelationRecord) { relationTypeCounts[r.Type]++ }); err != nil {
 		return err
 	}
-	// The per-type counts of exactly the rows inserted above. A focused load
-	// holds only part of the relations, yet must report the whole snapshot's
-	// Stats.Relations; reading these is O(1) where counting FILE_CHANGES_WITH
-	// rows in SQL would scan the whole relations table on every lookup.
-	encodedCounts, err := json.Marshal(relationTypeCounts)
-	if err != nil {
-		return err
-	}
-	if _, err := putMeta.ExecContext(ctx, "relation_type_counts", string(encodedCounts)); err != nil {
+	if err := putRelation.finish(ctx); err != nil {
 		return err
 	}
 
-	if _, err := tx.ExecContext(ctx, searchStoreFocusIndexes); err != nil {
-		return err
+	// The per-type counts of exactly the rows published above. A focused load
+	// holds only part of the relations, yet must report the whole snapshot's
+	// Stats.Relations; reading these is O(1) where counting FILE_CHANGES_WITH
+	// rows in SQL would scan the whole relations table on every lookup.
+	metaValues["relation_type_counts"] = relationTypeCounts
+	if cache.ByteOrderMarksRecorded {
+		marked := cache.ByteOrderMarkedFiles
+		if marked == nil {
+			marked = []string{}
+		}
+		metaValues[searchStoreByteOrderMarkedKey] = marked
+	}
+	if incremental {
+		keys, err := json.Marshal(slices.Collect(maps.Keys(metaValues)))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM meta WHERE key NOT IN (SELECT value FROM json_each(?))", string(keys)); err != nil {
+			return err
+		}
+	}
+	for key, value := range metaValues {
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return err
+		}
+		if _, err := putMeta.ExecContext(ctx, key, string(encoded)); err != nil {
+			return err
+		}
+	}
+
+	if !incremental {
+		if _, err := tx.ExecContext(ctx, searchStoreFocusIndexes); err != nil {
+			return err
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -482,6 +545,9 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 		return cachedSearchSnapshot{}, err
 	}
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
+		return cachedSearchSnapshot{}, err
+	}
+	if err := readSearchStoreGenerated(ctx, db, meta, &cache); err != nil {
 		return cachedSearchSnapshot{}, err
 	}
 
@@ -593,6 +659,15 @@ func readSearchStoreMetaKey(ctx context.Context, db *sql.DB, key string, value a
 	return json.Unmarshal([]byte(encoded), value)
 }
 
+// readSearchStoreGenerated restores FileRecord.Generated's source list; both
+// the full and the focused load read it.
+func readSearchStoreGenerated(ctx context.Context, db *sql.DB, meta searchStoreMeta, cache *cachedSearchSnapshot) error {
+	if !meta.HasGenerated {
+		return nil
+	}
+	return readSearchStoreMetaKey(ctx, db, "generated_files", &cache.GeneratedFiles)
+}
+
 type rowScanner func(dest ...any) error
 
 // The row decoders below are shared by the full load (loadSearchStore) and the
@@ -600,9 +675,28 @@ type rowScanner func(dest ...any) error
 // decoded byte for byte as the full snapshot's are. Each *Columns constant is
 // the column list its scanner reads, in order.
 
+// searchStoreByteOrderMarkedKey holds the JSON list of file IDs recorded as
+// starting with a byte-order mark. A store written without it leaves the marks
+// unknown, and search scans for them instead.
+const searchStoreByteOrderMarkedKey = "byte_order_marked_files"
+
 // readSearchStoreFiles appends every file row, in snapshot order, with its
-// line count restored into FileLines.
+// line count restored into FileLines and its byte-order-mark record.
 func readSearchStoreFiles(ctx context.Context, db *sql.DB, cache *cachedSearchSnapshot) error {
+	var encoded string
+	switch err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, searchStoreByteOrderMarkedKey).Scan(&encoded); {
+	case err == nil:
+		if err := json.Unmarshal([]byte(encoded), &cache.ByteOrderMarkedFiles); err != nil {
+			return err
+		}
+		if len(cache.ByteOrderMarkedFiles) == 0 {
+			// The cache entry omits an empty list; read it back the same way.
+			cache.ByteOrderMarkedFiles = nil
+		}
+		cache.ByteOrderMarksRecorded = true
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
 	return scanSearchStoreRows(ctx, db, `SELECT lines, record FROM files ORDER BY rowid`, func(scan rowScanner) error {
 		var record string
 		var lines int
@@ -875,13 +969,22 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 			_ = directory.Remove(temporaryName)
 		}
 	}()
-	if err := temporary.Close(); err != nil {
-		return err
-	}
+	pub := cache.publication
 	directoryPath := filepath.Join(entry.root, filepath.Dir(entry.relative))
 	temporaryPath := filepath.Join(directoryPath, temporaryName)
-	if err := buildSearchStore(ctx, temporaryPath, entryDigest, stampSearchEntry(entry, entryDigest), cache); err != nil {
+	var validation <-chan context.Context
+	if pub != nil && !pub.force && pub.marker != "" {
+		var wg sync.WaitGroup
+		validation = prepareStoreRetention(ctx, directory, cache.Snapshot.Header.RepoRoot, &wg)
+		defer wg.Wait()
+	}
+	stamp := stampSearchEntry(entry, entryDigest)
+	if err := pub.build(ctx, directory, temporary, temporaryName, temporaryPath, entryDigest, stamp, cache); err != nil {
 		return err
+	}
+	manifest := pub.stage(ctx, directory, store, temporaryName)
+	if manifest != "" {
+		defer directory.Remove(manifest)
 	}
 	if beforeSearchStorePublish != nil {
 		beforeSearchStorePublish()
@@ -890,21 +993,22 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 	// pass in another process can list, then remove, a name this rename has
 	// just replaced. Without the lock the store is still published; only the
 	// eviction is skipped (see search_store_retention.go).
-	retention, retain := newSearchStoreRetention(ctx, store, cache)
-	var lock *completeBuildLock
-	if retain {
-		lock = acquireSearchStoreRetentionLock(ctx, directory)
-	}
+	retention, lock := lockStorePublication(ctx, directory, directoryPath, temporaryName, store, cache, validation)
 	defer lock.release()
 	if err := directory.Rename(temporaryName, filepath.Base(store.relative)); err != nil {
 		return err
 	}
 	removeTemporary = false
 	succeeded = true
+	if manifest != "" {
+		// The manifest is a hint. Even if it races a different publication,
+		// readers verify the named store against its checksum before reuse.
+		_ = directory.Rename(manifest, pub.marker)
+	}
 	if afterSearchStorePublish != nil {
 		afterSearchStorePublish()
 	}
-	if lock != nil {
+	if lock != nil && retention.keep > 0 {
 		// Best effort, like the sidecar itself: the publish has succeeded, and a
 		// store that could not be trimmed now is trimmed by a later publish.
 		_, _ = evictSearchStoreSidecars(ctx, directory, directoryPath, retention)
@@ -930,7 +1034,7 @@ func publishSearchStore(ctx context.Context, entry, store cacheEntry, entryDiges
 // store against 51s without. The entry digest is the one that hit already
 // hashed, reused through the run's digest memo; a rebuild hashes the entry
 // afresh because it stamps the digest into the new sidecar.
-func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tree, repoRoot, repositoryKey string) error {
+func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tree, repoRoot, repositoryKey string, pub *storePublication) error {
 	if !searchStoreEnabled() {
 		return nil
 	}
@@ -951,6 +1055,9 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 		}
 		if readSearchStoreMetaKey(ctx, db, "header", &header) != nil {
 			return ""
+		}
+		if header.RepoKey == repositoryKey {
+			_ = readSearchStoreMetaKey(ctx, db, "graph_records", &pub.stats.Kept)
 		}
 		return header.RepoKey
 	}
@@ -974,6 +1081,7 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 		return err
 	}
 	if !sharedOK {
+		raw.publication = pub
 		if err := writeSearchStoreSidecar(ctx, entry, digest.String(), &raw); err != nil {
 			return err
 		}
@@ -992,6 +1100,7 @@ func repairSearchStoreSidecarForEntry(ctx context.Context, entry cacheEntry, tre
 	// Rebinding restores IDs but cannot recover private parser metadata
 	// that an older entry never stored. Keep it ineligible for overlays.
 	projected.ParseMetadata = raw.ParseMetadata
+	projected.publication = pub
 	return publishSearchStore(ctx, entry, projection, digest.String(), &projected)
 }
 
@@ -1007,14 +1116,38 @@ const SearchStoreUnavailableCode = "W_SEARCH_STORE_UNAVAILABLE"
 // store this run could not write while the graph it built is complete;
 // CacheEntryRebuiltCode, an unreadable cache entry this run rebuilt; and
 // SnapshotNotCachedCode, a snapshot `index` did not store because a parse
-// timeout belongs to the run. Renderers keep such a warning out of every coverage and
+// timeout belongs to the run; HeadWorktreeDiffersCode and
+// HeadDriftUncheckedCode, a file a `--head` answer quoted that differs in the
+// working tree, or a count of such files it could not compare; and
+// QuotedSourceRewrittenCode, a file whose quoted lines this run showed
+// rewritten. Renderers keep such a warning out of every coverage and
 // completeness count and print it after the answer instead: neighbors,
 // impact and query through writeRunWarningLines, def with its own lines,
 // and explain through its own text path. The prompt-context
 // hook's clean() (scripts/entire-graph-prompt-context.py) matches the same codes.
 func IsRunWarning(code string) bool {
-	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode
+	return code == SearchStoreUnavailableCode || code == CacheEntryRebuiltCode || code == SnapshotNotCachedCode ||
+		code == HeadWorktreeDiffersCode || code == HeadDriftUncheckedCode ||
+		code == QuotedSourceRewrittenCode
 }
+
+// HeadWorktreeDiffersCode is the run warning a `--head` answer carries for each
+// file it located or quoted whose working-tree content differs from the
+// committed tree it read. The graph is complete for that tree; the warning says
+// the code shown for that file is the committed version, not the one on disk.
+const HeadWorktreeDiffersCode = "W_HEAD_WORKTREE_DIFFERS"
+
+// HeadDriftUncheckedCode is the run warning a `--head` answer carries when its
+// drift check (HeadWorktreeDiffersCode) could not compare some of the answer's
+// files: past its file or byte bound, or unreadable. Detail gives the count.
+const HeadDriftUncheckedCode = "W_HEAD_DRIFT_UNCHECKED"
+
+// QuotedSourceRewrittenCode is the run warning def, neighbors and impact add
+// when source they quote was rewritten before it was shown: credential values
+// masked, bidi controls or chat-template tokens neutralised. The quoted lines
+// are then not the file's own bytes, which matters to a reader that copies one
+// as an edit anchor.
+const QuotedSourceRewrittenCode = "W_QUOTED_SOURCE_REWRITTEN"
 
 // withSearchStoreUnavailable is how every sidecar write site reports its
 // failure: snapshot with a SearchStoreUnavailableCode header warning appended,

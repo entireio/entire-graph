@@ -124,11 +124,15 @@ func EdgeProvenance(relationType, resolution string) string {
 // See docs/snapshot-format.md and the serialized contract tests in
 // edge_provenance_serialization_test.go. Go callers use EdgeProvenance directly.
 func (r RelationRecord) MarshalJSON() ([]byte, error) {
-	// The alias sheds the method set, so marshalling the embedded value does
-	// not recurse back into this function.
-	type alias RelationRecord
-	return json.Marshal(struct {
-		alias
-		Provenance string `json:"provenance"`
-	}{alias(r), EdgeProvenance(r.Type, r.Resolution)})
+	return json.Marshal(r.withProvenance())
+}
+
+type relationFields RelationRecord
+type serializedRelation struct {
+	relationFields
+	Provenance string `json:"provenance"`
+}
+
+func (r RelationRecord) withProvenance() serializedRelation {
+	return serializedRelation{relationFields(r), EdgeProvenance(r.Type, r.Resolution)}
 }

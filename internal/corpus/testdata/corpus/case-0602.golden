@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "js/k.js" JavaScript
+symbol JavaScript:js/k.js:function:keepjs 1-1 "function keepjs()"
+DEFINES file:js/k.js -> JavaScript:js/k.js:function:keepjs exact 1 file/symbol
+records sha256 06bf303d9b7922baa4efeffc12edd4acf1e938c3ea7e900550df260dd4244311

@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages PHP=semantic TypeScript=semantic
+file "a.php" PHP
+file "b.ts" TypeScript
+symbol PHP:a.php:trait:Logs 2-5 "trait Logs"
+symbol PHP:a.php:method:Logs.log 3-4 "public function log($m)" qualified "Logs.log" in PHP:a.php:trait:Logs
+symbol PHP:a.php:class:Svc 6-14 "class Svc"
+symbol PHP:a.php:method:Svc.own 8-9 "public function own()" qualified "Svc.own" in PHP:a.php:class:Svc
+symbol PHP:a.php:method:Svc.run 10-13 "public function run()" qualified "Svc.run" in PHP:a.php:class:Svc
+symbol PHP:a.php:function:helper_fn 15-16 "function helper_fn()"
+symbol PHP:a.php:function:nullsafe 17-19 "function nullsafe(?Svc $n)"
+symbol TypeScript:b.ts:function:helperFn 1-1 "function helperFn()"
+symbol TypeScript:b.ts:function:h 2-2 "h = (x: number) =>"
+symbol TypeScript:b.ts:function:g 3-3 "g = function ()"
+CALLS PHP:a.php:function:nullsafe -> PHP:a.php:method:Svc.own type_inferred 0.83 file/symbol
+CALLS PHP:a.php:method:Svc.run -> PHP:a.php:method:Logs.log type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:Svc.run -> PHP:a.php:method:Svc.own type_inferred 0.9 file/symbol
+CALLS TypeScript:b.ts:function:g -> TypeScript:b.ts:function:helperFn exact 0.92 file/symbol
+CALLS TypeScript:b.ts:function:h -> TypeScript:b.ts:function:helperFn exact 0.92 file/symbol
+CALLS file:a.php -> PHP:a.php:function:helper_fn exact 0.8 file/symbol
+CONTAINS PHP:a.php:class:Svc -> PHP:a.php:method:Svc.own exact 1 file/symbol
+CONTAINS PHP:a.php:class:Svc -> PHP:a.php:method:Svc.run exact 1 file/symbol
+CONTAINS PHP:a.php:trait:Logs -> PHP:a.php:method:Logs.log exact 1 file/symbol
+DATA_FLOWS TypeScript:b.ts:function:helperFn -> TypeScript:b.ts:function:g exact 0.75 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Svc exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:helper_fn exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:nullsafe exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Logs.log exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Svc.own exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Svc.run exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:Logs exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:g exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:h exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:helperFn exact 1 file/symbol
+INHERITS PHP:a.php:class:Svc -> PHP:a.php:trait:Logs exact 0.85 file/symbol
+PARAM_TYPE PHP:a.php:function:nullsafe -> PHP:a.php:class:Svc import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:function:nullsafe -> PHP:a.php:class:Svc import_resolved 0.85 module/symbol
+records sha256 8e9c2a62560c40e0adb6498b4b5a7e79881b03e2353ce98e5a25739d339d4368

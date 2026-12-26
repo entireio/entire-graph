@@ -1,0 +1,16 @@
+fixture-archive v1
+file "build.gradle.kts" 20
+val m = Mailer("k")
+
+file "src/Mailer.kt" 175
+package app
+class Mailer(val host: String) { fun send() {} }
+data class Msg(val t: String)
+object Factory { operator fun invoke(): Mailer = Mailer("x") }
+fun build(): Int = 1
+
+file "src/Use.kt" 131
+package app
+fun wire() { val m = Mailer(host = "smtp"); m.send(); build() }
+class Svc { val m = Mailer("a"); fun mk() = Msg("x") }
+

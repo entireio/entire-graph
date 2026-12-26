@@ -1,0 +1,36 @@
+stats files=4 parsed=4 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages Java=semantic
+file "a/Child.java" Java
+file "a/Outer.java" Java
+file "a/Plain.java" Java
+file "a/Schedulable.java" Java
+external external:import:java.util.Map import "java.util.Map"
+symbol Java:a/Child.java:class:Child 3-6 "public class Child extends Outer.BaseThing implements Outer.Batchable<Map<String, Object>>, Schedulable"
+symbol Java:a/Child.java:method:Child.commaGeneric 4-4 "public Map<String, Object> commaGeneric()" qualified "Child.commaGeneric" in Java:a/Child.java:class:Child
+symbol Java:a/Child.java:method:Child.nested 5-5 "public java.util.List<Map<String, Integer>> nested()" qualified "Child.nested" in Java:a/Child.java:class:Child
+symbol Java:a/Outer.java:class:Outer 2-5 "public class Outer"
+symbol Java:a/Outer.java:class:BaseThing 3-3 "public static class BaseThing" in Java:a/Outer.java:class:Outer
+symbol Java:a/Outer.java:interface:Batchable 4-4 "public interface Batchable<T>" in Java:a/Outer.java:class:Outer
+symbol Java:a/Plain.java:class:Plain 2-2 "public class Plain extends Child implements Schedulable"
+symbol Java:a/Schedulable.java:interface:Schedulable 2-2 "public interface Schedulable"
+CONTAINS Java:a/Child.java:class:Child -> Java:a/Child.java:method:Child.commaGeneric exact 1 file/symbol
+CONTAINS Java:a/Child.java:class:Child -> Java:a/Child.java:method:Child.nested exact 1 file/symbol
+CONTAINS Java:a/Outer.java:class:Outer -> Java:a/Outer.java:class:BaseThing exact 1 file/symbol
+CONTAINS Java:a/Outer.java:class:Outer -> Java:a/Outer.java:interface:Batchable exact 1 file/symbol
+DEFINES file:a/Child.java -> Java:a/Child.java:class:Child exact 1 file/symbol
+DEFINES file:a/Child.java -> Java:a/Child.java:method:Child.commaGeneric exact 1 file/symbol
+DEFINES file:a/Child.java -> Java:a/Child.java:method:Child.nested exact 1 file/symbol
+DEFINES file:a/Outer.java -> Java:a/Outer.java:class:BaseThing exact 1 file/symbol
+DEFINES file:a/Outer.java -> Java:a/Outer.java:class:Outer exact 1 file/symbol
+DEFINES file:a/Outer.java -> Java:a/Outer.java:interface:Batchable exact 1 file/symbol
+DEFINES file:a/Plain.java -> Java:a/Plain.java:class:Plain exact 1 file/symbol
+DEFINES file:a/Schedulable.java -> Java:a/Schedulable.java:interface:Schedulable exact 1 file/symbol
+EXTENDS Java:a/Child.java:class:Child -> Java:a/Outer.java:class:BaseThing name_only 0.85 module/symbol
+EXTENDS Java:a/Plain.java:class:Plain -> Java:a/Child.java:class:Child name_only 0.85 module/symbol
+IMPLEMENTS Java:a/Child.java:class:Child -> Java:a/Outer.java:interface:Batchable name_only 0.85 module/symbol
+IMPLEMENTS Java:a/Child.java:class:Child -> Java:a/Schedulable.java:interface:Schedulable name_only 0.85 module/symbol
+IMPLEMENTS Java:a/Plain.java:class:Plain -> Java:a/Schedulable.java:interface:Schedulable name_only 0.85 module/symbol
+IMPORTS file:a/Child.java -> external:import:java.util.Map name_only 0.8 external/external
+INHERITS Java:a/Child.java:class:Child -> Java:a/Outer.java:class:BaseThing name_only 0.85 module/symbol
+INHERITS Java:a/Plain.java:class:Plain -> Java:a/Child.java:class:Child name_only 0.85 module/symbol
+records sha256 4000d1a8f839ed1ad445ef7ac87452bc584cee39eb651712f3212942b332033c

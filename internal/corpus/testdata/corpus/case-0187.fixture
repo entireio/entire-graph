@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.js" 397
+class K {
+  a_self() { const self = this; self.h(); }
+  b_that() { const that = this; that.h(); }
+  c_this() { const _this = this; _this.h(); }
+  d_me() { const me = this; me.h(); }
+  e_vm() { var vm = this; vm.h(); }
+  f_s0() { const s0 = this; s0.h(); }
+  g_nested() { const self = this; setTimeout(function () { self.h(); }, 1); }
+  i_arrow() { setTimeout(() => { this.h(); }, 1); }
+  h() {}
+}
+

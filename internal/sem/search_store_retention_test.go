@@ -514,3 +514,28 @@ func TestSearchStoreRetentionKeepOverride(t *testing.T) {
 		t.Fatalf("retention off must evict nothing, got %v", got)
 	}
 }
+
+func TestStoreRetentionDiscardsEarlyValidation(t *testing.T) {
+	t.Setenv(searchStoreKeepEnv, "1")
+	path := t.TempDir()
+	dir, err := os.OpenRoot(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	var wg sync.WaitGroup
+	if prepareStoreRetention(t.Context(), dir, path, &wg) != nil {
+		t.Fatal("empty directory scheduled validation")
+	}
+	if err := os.WriteFile(filepath.Join(path, retentionTestKey(1)+".sqlite"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	result := prepareStoreRetention(t.Context(), dir, path, &wg)
+	if result == nil {
+		t.Fatal("expected validation")
+	}
+	wg.Wait()
+	if _, ok := <-result; ok {
+		t.Fatal("completed validation survived until a later Git operation")
+	}
+}

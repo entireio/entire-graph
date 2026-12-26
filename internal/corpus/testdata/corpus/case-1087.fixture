@@ -1,0 +1,13 @@
+fixture-archive v1
+file "Point.scala" 150
+package demo
+case class Point(x: Int) derives Show, Eq
+enum Color derives Eq { case Red, Green }
+class Plain(x: Int) extends Base { def id: Int = x }
+
+file "Show.scala" 126
+package demo
+trait Show[A] { def show(a: A): String }
+trait Eq[A] { def eqv(a: A, b: A): Boolean }
+trait Base { def id: Int }
+

@@ -13,7 +13,7 @@ fn rust_variant_prefix(prefix: &str) -> bool {
                 .rsplit(|ch: char| !ch.is_alphanumeric() && ch != '_')
                 .next()
         })
-        .is_some_and(|name| name.starts_with(char::is_uppercase))
+        .is_some_and(crate::unicode::capitalised)
 }
 
 pub(super) struct PhpProperties<'a> {
@@ -593,7 +593,8 @@ impl<'a> Calls<'a> {
         } else {
             from.container_id.as_str()
         };
-        let mut send = |container: &str, name: &str, detail: &str| {
+        let mut send = |container: &str, token: regex::Match<'_>, detail: &str| {
+            let name = token.as_str();
             let Some((to, _)) = idx.lookup(container, name) else {
                 return;
             };
@@ -610,6 +611,9 @@ impl<'a> Calls<'a> {
                 "type_inferred",
             );
             evidence(&mut r, from, "call_site", detail);
+            if let Some(output) = self.sites {
+                output.token(&r, name, offset + token.start());
+            }
             emit(r);
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
@@ -673,11 +677,11 @@ impl<'a> Calls<'a> {
                     .get(parent)
                     .is_some_and(|values| values.contains(&c[2]))
                 {
-                    send(parent, &c[3], c[0].trim_end_matches('('));
+                    send(parent, c.get(3).unwrap(), c[0].trim_end_matches('('));
                 } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
                     self.nearest(idx, field, extensions::field_type(field)?, None)
                 }) {
-                    send(&ty.id, &c[3], c[0].trim_end_matches('('));
+                    send(&ty.id, c.get(3).unwrap(), c[0].trim_end_matches('('));
                 }
             }
         }
@@ -706,7 +710,7 @@ impl<'a> Calls<'a> {
                     } else {
                         ty
                     };
-                    send(&ty.id, &c[2], c[0].trim_end_matches('('));
+                    send(&ty.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
                 }
             }
             "Objective-C" if block.contains("self.") => {
@@ -729,13 +733,13 @@ impl<'a> Calls<'a> {
                     if let Some(target) =
                         ty.and_then(|p| self.nearest(idx, from, &p[1], Some(&c[2])))
                     {
-                        send(&target.id, &c[2], &c[0]);
+                        send(&target.id, c.get(2).unwrap(), &c[0]);
                     }
                 }
             }
             "C++" if from.container_id.is_empty() && !owner.is_empty() => {
                 for c in re!(r"\bthis\s*->\s*(\w+)\s*\(").captures_iter(block) {
-                    send(owner, &c[1], c[0].trim_end_matches('('));
+                    send(owner, c.get(1).unwrap(), c[0].trim_end_matches('('));
                 }
             }
             "PHP" => {
@@ -769,13 +773,13 @@ impl<'a> Calls<'a> {
                         .lookup(class, &c[2])
                         .is_some_and(|(m, _)| idx.declared.late_static.contains(m.id.as_str()))
                     {
-                        send(class, &c[3], c[0].trim_end_matches('('));
+                        send(class, c.get(3).unwrap(), c[0].trim_end_matches('('));
                     }
                 }
                 for c in
                     re!(r"\bnew\s+static\s*\([^()]*\)\s*\)?\s*->\s*(\w+)\s*\(").captures_iter(block)
                 {
-                    send(owner, &c[1], c[0].trim_end_matches('('));
+                    send(owner, c.get(1).unwrap(), c[0].trim_end_matches('('));
                 }
             }
             "JavaScript" | "TypeScript" if block.contains("this") || block.contains("new") => {
@@ -877,7 +881,7 @@ impl<'a> Calls<'a> {
                             })
                     });
                     if let (Some(target), None) = (targets.next(), targets.next()) {
-                        send(&target.id, &c[2], c[0].trim_end_matches('('));
+                        send(&target.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
                     }
                     continue;
                 }
@@ -909,7 +913,7 @@ impl<'a> Calls<'a> {
                         }
                 });
                 if let (Some(target), None) = (targets.next(), targets.next()) {
-                    send(&target.id, &c[2], c[0].trim_end_matches('('));
+                    send(&target.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
                 }
             }
         }

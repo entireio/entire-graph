@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=5 relations=12 partial_failures=1 completeness=ok
+languages Python=semantic YAML=semantic
+failure E_TEMPLATE "templates/deploy.yaml"  "file holds template expressions ({{ }}) and is not YAML until rendered; not analyzed"
+file "a.py" Python
+file "plain/ok.yaml" YAML
+file "templates/deploy.yaml" YAML
+external external:config:kubernetes/apiVersion config "kubernetes/apiVersion"
+external external:config:kubernetes/configmap.ok config "kubernetes/configmap.ok"
+external external:config:kubernetes/kind config "kubernetes/kind"
+external external:config:kubernetes/metadata config "kubernetes/metadata"
+symbol Python:a.py:function:f 1-2 "def f()"
+symbol YAML:plain/ok.yaml:resource:ConfigMap.ok 1-5 "kubernetes resource ConfigMap.ok" qualified "ConfigMap.ok"
+symbol YAML:plain/ok.yaml:section:apiVersion 1-1 "section apiVersion" in YAML:plain/ok.yaml:resource:ConfigMap.ok
+symbol YAML:plain/ok.yaml:section:kind 2-2 "section kind" in YAML:plain/ok.yaml:resource:ConfigMap.ok
+symbol YAML:plain/ok.yaml:section:metadata 3-5 "section metadata" in YAML:plain/ok.yaml:resource:ConfigMap.ok
+CONFIGURES YAML:plain/ok.yaml:resource:ConfigMap.ok -> external:config:kubernetes/configmap.ok pattern 0.9 external/config
+CONFIGURES YAML:plain/ok.yaml:section:apiVersion -> external:config:kubernetes/apiVersion pattern 0.75 external/config
+CONFIGURES YAML:plain/ok.yaml:section:kind -> external:config:kubernetes/kind pattern 0.75 external/config
+CONFIGURES YAML:plain/ok.yaml:section:metadata -> external:config:kubernetes/metadata pattern 0.75 external/config
+CONTAINS YAML:plain/ok.yaml:resource:ConfigMap.ok -> YAML:plain/ok.yaml:section:apiVersion exact 1 file/symbol
+CONTAINS YAML:plain/ok.yaml:resource:ConfigMap.ok -> YAML:plain/ok.yaml:section:kind exact 1 file/symbol
+CONTAINS YAML:plain/ok.yaml:resource:ConfigMap.ok -> YAML:plain/ok.yaml:section:metadata exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:f exact 1 file/symbol
+DEFINES file:plain/ok.yaml -> YAML:plain/ok.yaml:resource:ConfigMap.ok exact 1 file/symbol
+DEFINES file:plain/ok.yaml -> YAML:plain/ok.yaml:section:apiVersion exact 1 file/symbol
+DEFINES file:plain/ok.yaml -> YAML:plain/ok.yaml:section:kind exact 1 file/symbol
+DEFINES file:plain/ok.yaml -> YAML:plain/ok.yaml:section:metadata exact 1 file/symbol
+records sha256 57a2c55d2a82c016c92323ba39e0289a5ab1c87ed354ecc911ae1a6331d9acc1

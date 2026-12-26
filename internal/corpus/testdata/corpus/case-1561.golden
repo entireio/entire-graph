@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "poc.php" PHP
+symbol PHP:poc.php:interface:Runnable 2-2 "interface Runnable"
+symbol PHP:poc.php:method:Runnable.run 2-2 "public function run(): int" qualified "Runnable.run" in PHP:poc.php:interface:Runnable
+symbol PHP:poc.php:class:Base 3-3 "class Base"
+symbol PHP:poc.php:function:make 4-8 "function make(): Runnable"
+symbol PHP:poc.php:method:run 6-6 "public function run(): int" in PHP:poc.php:function:make
+CONTAINS PHP:poc.php:function:make -> PHP:poc.php:method:run exact 1 file/symbol
+CONTAINS PHP:poc.php:interface:Runnable -> PHP:poc.php:method:Runnable.run exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:class:Base exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:function:make exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:interface:Runnable exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:method:Runnable.run exact 1 file/symbol
+DEFINES file:poc.php -> PHP:poc.php:method:run exact 1 file/symbol
+RETURNS_TYPE PHP:poc.php:function:make -> PHP:poc.php:interface:Runnable import_resolved 0.85 module/symbol
+USES_TYPE PHP:poc.php:function:make -> PHP:poc.php:interface:Runnable import_resolved 0.85 module/symbol
+records sha256 b8ae3a93bc500dd5cd92260cf77e8193265e50bb7edd97150e9873e80d255314

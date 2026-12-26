@@ -1,0 +1,8 @@
+fixture-archive v1
+file "G.java" 69
+class Box<T> {
+    T item;
+    T get() { return item; }
+}
+class T {}
+

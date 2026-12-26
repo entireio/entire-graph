@@ -1,0 +1,18 @@
+fixture-archive v1
+file "factory.js" 311
+function one() { return 1; }
+function two() { return 2; }
+class Registry {
+  buildRead() {
+    const api = {};
+    api.get = function () { return one(); };
+    return api;
+  }
+  buildWrite() {
+    const api = {};
+    api.get = function () { return two(); };
+    return api;
+  }
+}
+module.exports = { Registry };
+

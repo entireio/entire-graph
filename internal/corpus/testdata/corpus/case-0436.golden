@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "c.sql" SQL
+symbol SQL:c.sql:table:users 3-3 "CREATE TABLE users (id INTEGER PRIMARY KEY)"
+symbol SQL:c.sql:table:notes 4-8 "CREATE TABLE notes ( id INTEGER PRIMARY KEY, body TEXT DEFAULT 'REFERENCES users(id) CREATE TABLE fake (x INT)', \"references users\" INTEGER )"
+symbol SQL:c.sql:function:helper 9-9 "CREATE FUNCTION helper() RETURNS INTEGER AS $$ SELECT 1; $$ LANGUAGE sql"
+symbol SQL:c.sql:function:main_fn 10-15 "CREATE FUNCTION main_fn() RETURNS INTEGER AS $$"
+DEFINES file:c.sql -> SQL:c.sql:function:helper exact 1 file/symbol
+DEFINES file:c.sql -> SQL:c.sql:function:main_fn exact 1 file/symbol
+DEFINES file:c.sql -> SQL:c.sql:table:notes exact 1 file/symbol
+DEFINES file:c.sql -> SQL:c.sql:table:users exact 1 file/symbol
+records sha256 1f28a67a4472b861d970176520cb945033d921a33645e2158ca45bc61c6af9c5

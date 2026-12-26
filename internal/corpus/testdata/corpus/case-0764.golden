@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=5 relations=6 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "p/p.go" Go
+file "q/q.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:p/p.go:type:Thing 3-3 "Thing struct{}"
+symbol Go:p/p.go:method:Alias.M 11-11 "func (a Alias) M()" qualified "Alias.M"
+symbol Go:p/p.go:function:Use 13-13 "func Use(a Alias, id ID)"
+symbol Go:q/q.go:function:Take 5-5 "func Take(a p.Alias)"
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:Use exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Alias.M exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Thing exact 1 file/symbol
+DEFINES file:q/q.go -> Go:q/q.go:function:Take exact 1 file/symbol
+IMPORTS file:q/q.go -> file:p/p.go import_resolved 0.93 module/file
+records sha256 7ef63db3cfb2c2007ef4b898d4959b022c9d94dfcb4da74499253492a737369b

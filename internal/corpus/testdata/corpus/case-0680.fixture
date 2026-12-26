@@ -1,0 +1,16 @@
+fixture-archive v1
+file "routes/api.php" 288
+<?php
+use App\Svc;
+function helper() { return 1; }
+Route::get("/api/users", function () {
+    return helper();
+});
+$f = fn($x) => helper2($x);
+function helper2($x) { return $x; }
+class Ctl {
+  public function run() {
+    return array_map(function ($v) { return helper($v); }, [1]);
+  }
+}
+

@@ -1,0 +1,51 @@
+fixture-archive v1
+file "lib/chat_server/api.ex" 286
+defmodule ChatServer.Api do
+  alias ChatServer.Channels
+  alias ChatServer.Channels, as: Ch
+
+  def full(attrs) do
+    ChatServer.Channels.create_channel(attrs)
+  end
+
+  def aliased(attrs) do
+    Channels.create_channel(attrs)
+  end
+
+  def aliased_as do
+    Ch.list_channels()
+  end
+end
+
+file "lib/chat_server/channels.ex" 121
+defmodule ChatServer.Channels do
+  def create_channel(attrs) do
+    attrs
+  end
+
+  def list_channels do
+    []
+  end
+end
+
+file "lib/chat_server/other.ex" 73
+defmodule ChatServer.Other do
+  def create_channel(attrs), do: attrs
+end
+
+file "test/channels_test.exs" 288
+defmodule ChatServer.ChannelsTest do
+  use ExUnit.Case
+  alias ChatServer.Channels
+
+  describe "channels" do
+    test "creates a channel" do
+      assert Channels.create_channel(%{name: "a"})
+    end
+  end
+
+  test "lists" do
+    assert ChatServer.Channels.list_channels() == []
+  end
+end
+

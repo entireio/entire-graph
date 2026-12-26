@@ -1,0 +1,10 @@
+fixture-archive v1
+file "Index.ets" 128
+@Entry
+@Component
+struct Index {
+  @State n: number = 0
+  build() { Text('x') }
+}
+export function helper(): number { return 1 }
+

@@ -1,0 +1,17 @@
+fixture-archive v1
+file "pay.py" 328
+def обработать_платеж(сумма):
+    """Обработка платежа клиента"""
+    return сумма
+
+def handle_refund(amount):
+    """返金処理を行う 支払い"""
+    return amount
+
+def cafe_order():
+    """Commande de café crème"""
+    return 1
+
+def plain_ascii_payment():
+    return 2
+

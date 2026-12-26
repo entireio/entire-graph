@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Animal.h" Objective-C
+file "Animal.m" Objective-C
+file "main.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol Objective-C:Animal.h:class:Animal 2-5 "@interface Animal : NSObject - (void)speak; + (Animal *)make; @end"
+symbol Objective-C:Animal.m:class:Animal 2-8 "@implementation Animal - (void)speak { } + (Animal *)make { return [[Animal alloc] init]; } @end"
+symbol Objective-C:Animal.m:method:Animal.speak 3-4 "- (void)speak" qualified "Animal.speak" in Objective-C:Animal.m:class:Animal
+symbol Objective-C:Animal.m:method:Animal.make 5-7 "+ (Animal *)make" qualified "Animal.make" in Objective-C:Animal.m:class:Animal
+symbol Objective-C:Animal.m:function:helper 9-10 "void helper(void)"
+symbol Objective-C:main.m:function:main 2-7 "int main(void)"
+CALLS Objective-C:main.m:function:main -> Objective-C:Animal.m:function:helper name_only 0.68 workspace/symbol
+CALLS Objective-C:main.m:function:main -> Objective-C:Animal.m:method:Animal.make type_inferred 0.82 module/symbol
+CALLS Objective-C:main.m:function:main -> Objective-C:Animal.m:method:Animal.speak type_inferred 0.85 module/symbol
+CALLS file:Animal.h -> Objective-C:Animal.m:function:helper name_only 0.68 workspace/symbol
+CONTAINS Objective-C:Animal.m:class:Animal -> Objective-C:Animal.m:method:Animal.make exact 1 file/symbol
+CONTAINS Objective-C:Animal.m:class:Animal -> Objective-C:Animal.m:method:Animal.speak exact 1 file/symbol
+DEFINES file:Animal.h -> Objective-C:Animal.h:class:Animal exact 1 file/symbol
+DEFINES file:Animal.m -> Objective-C:Animal.m:class:Animal exact 1 file/symbol
+DEFINES file:Animal.m -> Objective-C:Animal.m:function:helper exact 1 file/symbol
+DEFINES file:Animal.m -> Objective-C:Animal.m:method:Animal.make exact 1 file/symbol
+DEFINES file:Animal.m -> Objective-C:Animal.m:method:Animal.speak exact 1 file/symbol
+DEFINES file:main.m -> Objective-C:main.m:function:main exact 1 file/symbol
+EXTENDS Objective-C:Animal.h:class:Animal -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:Animal.h:class:Animal -> external:type:NSObject name_only 0.8 external/external
+PARAM_TYPE Objective-C:Animal.m:method:Animal.make -> Objective-C:Animal.m:class:Animal exact 0.85 file/symbol
+USES_TYPE Objective-C:Animal.m:method:Animal.make -> Objective-C:Animal.m:class:Animal exact 0.85 file/symbol
+records sha256 b9d852ee1f6292450fb701ca22c7b6ff5916cd490fb968092d2a331e67ae14bc

@@ -23,6 +23,19 @@ pub(crate) struct NestedDefinition {
     pub(crate) body: std::ops::Range<usize>,
 }
 
+// One entry per owner and written spelling, with the index into Scopes::calls
+// (None for normal name resolution) and absolute identifier byte position.
+// Retain these only for a measured export. Class body scans use synthetic
+// source and cannot recover a position from the text passed to the scanner.
+type DirectSites = HashMap<String, HashMap<String, Vec<(Option<usize>, usize)>>>;
+
+#[derive(Default)]
+struct CallSites {
+    direct: DirectSites,
+    // Aligned with the resolved AttributeCall entries for each owner.
+    attributes: HashMap<String, Vec<usize>>,
+}
+
 #[derive(Default)]
 pub(crate) struct Scopes {
     pub(crate) malformed: bool,
@@ -41,6 +54,229 @@ pub(crate) struct Scopes {
     pub(crate) attribute_calls: HashMap<String, Vec<AttributeCall>>,
     calls: HashMap<String, HashMap<String, Vec<(String, String)>>>,
     generic: HashMap<String, HashMap<String, bool>>,
+    sites: Option<Box<CallSites>>,
+}
+
+/// A Python module's `from module import ...` statements and its literal
+/// `__all__`, found in the syntax tree so that any statement boundary
+/// counts.
+#[derive(Default)]
+pub(crate) struct ModuleImports {
+    /// Module text and either None for `*` or (original, local) pairs.
+    pub(crate) imports: Vec<(String, Option<Vec<(String, String)>>)>,
+    /// The names a module-level `__all__` lists, when every assignment to
+    /// it is a literal list or tuple of strings.
+    pub(crate) all: Option<Vec<String>>,
+}
+
+/// None means the parse failed or exceeded `timeout_us`.
+pub(crate) fn from_imports(source: &str, timeout_us: Option<u64>) -> Option<ModuleImports> {
+    #[cfg(test)]
+    FROM_IMPORT_PARSES.with(|n| n.set(n.get() + 1));
+    let mut parser = Parser::new(unsafe { tree_sitter_python() });
+    // Tree-sitter interprets zero as unlimited, even for an expired budget.
+    if let Some(micros) = timeout_us {
+        unsafe {
+            super::ts_parser_set_timeout_micros(parser.0, micros.max(1));
+        }
+    }
+    let tree = parser.parse(source.as_bytes())?;
+    let tree = super::reparse::recover(
+        &mut parser,
+        tree,
+        source.as_bytes(),
+        super::Language::Python,
+    );
+    let src = source.as_bytes();
+    let text = |n: Node| std::str::from_utf8(n.text(src)).unwrap_or("").to_owned();
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let mut out = ModuleImports::default();
+    // __all__ is read at module level only. Any form other than a literal
+    // list or tuple of plain strings leaves it unknown.
+    let mut all: Option<Vec<String>> = None;
+    let mut known = true;
+    for statement in root.children() {
+        let Some(assign) = statement
+            .children()
+            .into_iter()
+            .find(|c| matches!(c.ty(), b"assignment" | b"augmented_assignment"))
+        else {
+            continue;
+        };
+        if assign.field(b"left").map(|l| l.text(src)) != Some(b"__all__") {
+            continue;
+        }
+        let items = assign
+            .field(b"right")
+            .filter(|r| matches!(r.ty(), b"list" | b"tuple"))
+            .map(|r| r.children());
+        let names: Option<Vec<String>> = items.and_then(|items| {
+            items
+                .into_iter()
+                .filter(|item| item.ty() != b"comment")
+                .map(|item| {
+                    let parts = item.children();
+                    (item.ty() == b"string"
+                        && parts.iter().all(|p| {
+                            matches!(p.ty(), b"string_start" | b"string_content" | b"string_end")
+                        }))
+                    .then(|| {
+                        let prefix = parts
+                            .first()
+                            .map(|p| text(*p).trim_end_matches(['"', '\'']).to_ascii_lowercase())
+                            .unwrap_or_default();
+                        let body = parts
+                            .iter()
+                            .filter(|p| p.ty() == b"string_content")
+                            .map(|p| text(*p))
+                            .collect::<String>();
+                        // A bytes or formatted literal is not a plain name.
+                        if prefix.contains(['b', 'f', 't']) {
+                            None
+                        } else if prefix.contains('r') {
+                            Some(body)
+                        } else {
+                            unescape(&body)
+                        }
+                    })
+                    .flatten()
+                })
+                .collect()
+        });
+        match (names, assign.ty() == b"augmented_assignment") {
+            (Some(names), false) => all = Some(names),
+            (Some(names), true) => all.get_or_insert_with(Vec::new).extend(names),
+            (None, _) => known = false,
+        }
+    }
+    // Any other module-level use, such as __all__.append(...), __all__ +=
+    // a non-literal or del __all__[0], leaves the list unknown.
+    for statement in root.children() {
+        let literal = statement.children().into_iter().any(|c| {
+            matches!(c.ty(), b"assignment" | b"augmented_assignment")
+                && c.field(b"left").map(|l| l.text(src)) == Some(b"__all__")
+        });
+        if literal
+            || matches!(
+                statement.ty(),
+                b"function_definition" | b"class_definition" | b"decorated_definition"
+            )
+        {
+            continue;
+        }
+        let mut nodes = vec![statement];
+        while let Some(node) = nodes.pop() {
+            if node.ty() == b"identifier" && node.text(src) == b"__all__" {
+                known = false;
+                break;
+            }
+            nodes.extend(node.children());
+        }
+    }
+    out.all = all.filter(|_| known);
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        // An import inside a function or class body binds a local or class
+        // attribute, not a module attribute a star import can re-export.
+        if matches!(
+            node.ty(),
+            b"function_definition" | b"class_definition" | b"lambda"
+        ) {
+            continue;
+        }
+        if node.ty() != b"import_from_statement" {
+            stack.extend(node.children());
+            continue;
+        }
+        let Some(module) = node.field(b"module_name") else {
+            continue;
+        };
+        let mut names = Vec::new();
+        let mut star = false;
+        for item in node.children() {
+            if item.start() == module.start() {
+                continue;
+            }
+            match item.ty() {
+                b"wildcard_import" => star = true,
+                b"dotted_name" => names.push((text(item), text(item))),
+                b"aliased_import" => {
+                    if let (Some(name), Some(alias)) = (item.field(b"name"), item.field(b"alias")) {
+                        names.push((text(name), text(alias)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.imports.push((text(module), (!star).then_some(names)));
+    }
+    out.imports.sort();
+    Some(out)
+}
+
+/// Decode the escapes of a plain (not raw) Python string body. None for a
+/// named escape such as \N{...}, which needs the Unicode name table, or for
+/// an escape that yields no character.
+fn unescape(body: &str) -> Option<String> {
+    let mut out = String::with_capacity(body.len());
+    let mut chars = body.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        let Some(e) = chars.next() else {
+            out.push('\\');
+            break;
+        };
+        match e {
+            '\n' => {}
+            '\\' | '\'' | '"' => out.push(e),
+            'a' => out.push('\u{7}'),
+            'b' => out.push('\u{8}'),
+            'f' => out.push('\u{c}'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            't' => out.push('\t'),
+            'v' => out.push('\u{b}'),
+            'x' => out.push(hex(&mut chars, 2)?),
+            'u' => out.push(hex(&mut chars, 4)?),
+            'U' => out.push(hex(&mut chars, 8)?),
+            'N' => return None,
+            '0'..='7' => {
+                let mut value = e.to_digit(8)?;
+                for _ in 0..2 {
+                    match chars.peek().and_then(|d| d.to_digit(8)) {
+                        Some(d) => {
+                            value = value * 8 + d;
+                            chars.next();
+                        }
+                        None => break,
+                    }
+                }
+                out.push(char::from_u32(value)?);
+            }
+            other => {
+                out.push('\\');
+                out.push(other);
+            }
+        }
+    }
+    Some(out)
+}
+
+fn hex(chars: &mut std::iter::Peekable<std::str::Chars>, n: usize) -> Option<char> {
+    let digits: String = chars.by_ref().take(n).collect();
+    (digits.len() == n)
+        .then(|| u32::from_str_radix(&digits, 16).ok())
+        .flatten()
+        .and_then(char::from_u32)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Parses made by from_imports on this thread, for cache tests.
+    pub(crate) static FROM_IMPORT_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 // Do not let tree-sitter nodes escape the lifetime of the parsed tree.
@@ -248,12 +484,17 @@ pub(crate) fn annotations(
 
 impl Scopes {
     pub(crate) fn new(source: &str, symbols: &[Symbol]) -> Self {
-        Self::with_module_bindings(source, symbols, |_, _| {})
+        Self::new_with_sites(source, symbols, false)
+    }
+
+    pub(crate) fn new_with_sites(source: &str, symbols: &[Symbol], sites: bool) -> Self {
+        Self::with_module_bindings(source, symbols, sites, |_, _| {})
     }
 
     pub(crate) fn with_module_bindings(
         source: &str,
         symbols: &[Symbol],
+        sites: bool,
         mut visit: impl FnMut(&str, Option<(&str, &str)>),
     ) -> Self {
         walk(source, symbols, |mut walker, malformed, root| {
@@ -271,7 +512,8 @@ impl Scopes {
                 return state;
             }
             state.rebound_modules = std::mem::take(&mut walker.rebound_modules);
-            state.attribute_calls = walker.attribute_calls();
+            state.sites = sites.then(Box::default);
+            state.attribute_calls = walker.attribute_calls(state.sites.as_deref_mut());
             state.nested_bodies = std::mem::take(&mut walker.nested_bodies);
             // Package attribute lookup uses the final binding in the module
             // frame. A later assignment or declaration replaces an import.
@@ -322,7 +564,7 @@ impl Scopes {
                 };
                 let name = walker.text(lhs);
                 let ty = walker.text(ctor);
-                if ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase)
+                if crate::unicode::capitalised(ty)
                     && walker.frames[0]
                         .bindings
                         .get(name)
@@ -398,15 +640,34 @@ impl Scopes {
                     .or_default()
                     .entry((*name).to_owned())
                     .or_default() |= generic;
-                if let Some((target, module)) = binding {
+                let index = if let Some((target, module)) = binding {
                     let targets = state
                         .calls
                         .entry(owner.to_owned())
                         .or_default()
                         .entry((*name).to_owned())
                         .or_default();
-                    if !targets.iter().any(|(t, m)| t == target && m == module) {
-                        targets.push((target.to_owned(), module.to_owned()));
+                    Some(
+                        targets
+                            .iter()
+                            .position(|(t, m)| t == target && m == module)
+                            .unwrap_or_else(|| {
+                                targets.push((target.to_owned(), module.to_owned()));
+                                targets.len() - 1
+                            }),
+                    )
+                } else {
+                    None
+                };
+                if let Some(output) = &mut state.sites {
+                    if index.is_some() || generic {
+                        output
+                            .direct
+                            .entry(owner.to_owned())
+                            .or_default()
+                            .entry((*name).to_owned())
+                            .or_default()
+                            .push((index, *pos));
                     }
                 }
             }
@@ -456,6 +717,30 @@ impl Scopes {
             .get(from.map_or("", |s| s.id.as_str()))
             .and_then(|owner| owner.get(local))
             .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn attribute_site(&self, owner: &str, index: usize) -> Option<usize> {
+        self.sites
+            .as_ref()?
+            .attributes
+            .get(owner)?
+            .get(index)
+            .copied()
+    }
+
+    pub(crate) fn direct_sites(
+        &self,
+        from: Option<&Symbol>,
+        local: &str,
+        binding: Option<usize>,
+    ) -> impl Iterator<Item = usize> + '_ {
+        self.sites
+            .as_ref()
+            .and_then(|m| m.direct.get(from.map_or("", |s| s.id.as_str())))
+            .and_then(|names| names.get(local))
+            .into_iter()
+            .flatten()
+            .filter_map(move |&(target, pos)| (target == binding).then_some(pos))
     }
 }
 
@@ -796,7 +1081,10 @@ impl<'a> Walker<'a> {
 
     // Only one write per class and field can infer a type. Outside __init__
     // a constructor only types later calls in its own method.
-    fn attribute_calls(&self) -> HashMap<String, Vec<AttributeCall>> {
+    fn attribute_calls(
+        &self,
+        mut sites: Option<&mut CallSites>,
+    ) -> HashMap<String, Vec<AttributeCall>> {
         let mut types = HashMap::new();
         let mut calls = Vec::new();
         for (frame_id, frame) in self.frames.iter().enumerate() {
@@ -857,7 +1145,7 @@ impl<'a> Walker<'a> {
                             f.field(b"object").and_then(|o| self.self_field(o)),
                             f.field(b"attribute"),
                         ) {
-                            calls.push((from, field, self.text(method), n.start()));
+                            calls.push((from, field, method, n.start()));
                         }
                     }
                     continue;
@@ -949,11 +1237,18 @@ impl<'a> Walker<'a> {
                 if local.is_some_and(|(id, assigned_at)| id != &from.id || at < assigned_at) {
                     continue;
                 }
+                if let Some(sites) = sites.as_deref_mut() {
+                    sites
+                        .attributes
+                        .entry(from.id.clone())
+                        .or_default()
+                        .push(method.start());
+                }
                 out.entry(from.id.clone()).or_default().push(AttributeCall {
                     typ: (*typ).to_owned(),
                     module: (*module).to_owned(),
                     field: field.to_owned(),
-                    method: method.to_owned(),
+                    method: self.text(method).to_owned(),
                     same_method: local.is_some(),
                 });
             }
@@ -967,9 +1262,7 @@ impl<'a> Walker<'a> {
             .and_then(|r| r.field(b"function"))
             .filter(|t| {
                 t.ty() == b"identifier"
-                    && t.text(self.source.as_bytes())
-                        .first()
-                        .is_some_and(u8::is_ascii_uppercase)
+                    && crate::unicode::capitalised(t.text(self.source.as_bytes()))
             })
             // A capitalized parameter or rebound name is not evidence
             // for constructing the same-named class.
@@ -1290,6 +1583,54 @@ impl<'a> Walker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn synthetic_class_scan_keeps_original_decorator_and_body_positions() {
+        let source = "@factory\r\nclass Box:\r\n    # 🐍 factory()\r\n    value = factory()\r\n";
+        let class = Symbol {
+            id: "Box".into(),
+            name: "Box".into(),
+            kind: "class".into(),
+            source_start_byte: source.find("class").unwrap(),
+            start_line: 2,
+            end_line: 4,
+            ..Default::default()
+        };
+        let scopes = Scopes::new_with_sites(source, std::slice::from_ref(&class), true);
+        assert!(scopes.class_bodies.contains_key(&class.id));
+        let mut sites: Vec<_> = scopes.direct_sites(Some(&class), "factory", None).collect();
+        sites.sort_unstable();
+        assert_eq!(sites, [1, source.rfind("factory").unwrap()]);
+        assert!(scopes.direct_sites(None, "factory", None).next().is_none());
+    }
+
+    #[test]
+    fn direct_sites_follow_each_alias_binding_and_skip_non_calls() {
+        let source = concat!(
+            "from one import first as call\r\n",
+            "s = '🐍 call()'; call(); call()\r\n",
+            "from two import second as call\r\n",
+            "call() # call()\r\n",
+        );
+        let sites = Scopes::new_with_sites(source, &[], true);
+        let starts: Vec<_> = source.match_indices("call()").map(|(i, _)| i).collect();
+        for (binding, (member, _)) in sites.targets(None, "call").iter().enumerate() {
+            let expected = match member.as_str() {
+                "first" => &starts[1..3],
+                "second" => &starts[3..4],
+                _ => panic!("unexpected imported target {member}"),
+            };
+            assert_eq!(
+                sites
+                    .direct_sites(None, "call", Some(binding))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert_eq!(sites.targets(None, "call").len(), 2);
+        assert!(sites.direct_sites(None, "call", None).next().is_none());
+        assert!(Scopes::new(source, &[]).sites.is_none());
+    }
+
     #[test]
     fn parameter_blocks_workspace_fallback_but_declaration_is_not_a_call() {
         let source =

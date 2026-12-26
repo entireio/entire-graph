@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "z.py" Python
+symbol Python:z.py:function:z 1-1 "def z()"
+DEFINES file:z.py -> Python:z.py:function:z exact 1 file/symbol
+records sha256 74b21990d8dce11ac2c3dd898364123635e4ff2fa3e6e06d11d95b2896187252

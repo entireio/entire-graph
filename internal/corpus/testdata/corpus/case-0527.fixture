@@ -1,0 +1,19 @@
+fixture-archive v1
+file "A.cs" 246
+public class Config {
+    public string BeforeOne() { return "a"; }
+    public string Offender(string name) {
+        return $@"SELECT ""{name}""";
+    }
+    public string AfterOne() { return "b"; }
+    public string AfterTwo() { return "c"; }
+}
+
+file "B.cs" 145
+public class Ctl {
+    public string Ok(string name) {
+        return $@"SELECT ""{name}"" x";
+    }
+    public string After() { return "b"; }
+}
+

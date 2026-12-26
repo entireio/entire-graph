@@ -1,0 +1,36 @@
+fixture-archive v1
+file "src/app/Base.java" 61
+package app;
+public class Base {
+    protected Gateway gw;
+}
+
+file "src/app/Direct.java" 117
+package app;
+public class Direct {
+    private Gateway gw;
+    public void run() {
+        this.gw.charge();
+    }
+}
+
+file "src/app/Gateway.java" 66
+package app;
+public class Gateway {
+    public void charge() {}
+}
+
+file "src/app/Other.java" 64
+package app;
+public class Other {
+    public void charge() {}
+}
+
+file "src/app/Sub.java" 103
+package app;
+public class Sub extends Base {
+    public void run() {
+        this.gw.charge();
+    }
+}
+

@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "p.sql" SQL
+symbol SQL:p.sql:table:a 1-1 "CREATE TABLE a (id INT)"
+symbol SQL:p.sql:table:b 3-3 "CREATE TABLE b (id INT)"
+DEFINES file:p.sql -> SQL:p.sql:table:a exact 1 file/symbol
+DEFINES file:p.sql -> SQL:p.sql:table:b exact 1 file/symbol
+records sha256 489f4730e2f6ffd33c0fc6a05365e1a9ddab831cda3db0c18105d29d3b8540eb

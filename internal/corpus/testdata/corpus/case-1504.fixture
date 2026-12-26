@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a/m.py" 20
+def run(): return 1
+
+file "b/m.py" 20
+def run(): return 2
+
+file "main.py" 47
+from a.m import run
+def go():
+    return run()
+

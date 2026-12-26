@@ -1,0 +1,192 @@
+stats files=8 parsed=8 symbols=49 relations=125 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/audit.rs" Rust
+file "src/calls.rs" Rust
+file "src/draft.rs" Rust
+file "src/lib.rs" Rust
+file "src/observer.rs" Rust
+file "src/state.rs" Rust
+file "src/telemetry.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:std::collections::HashMap import "std::collections::HashMap"
+external external:import:std::sync::mpsc::Receiver import "std::sync::mpsc::Receiver"
+external external:import:std::sync::{Arc, Mutex} import "std::sync::{Arc, Mutex}"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/audit.rs:struct:Audit 1-1 "pub struct Audit"
+symbol Rust:src/audit.rs:method:Audit.run_started 3-3 "pub fn run_started(&mut self, n: u32)" qualified "Audit.run_started" in Rust:src/audit.rs:struct:Audit
+symbol Rust:src/audit.rs:method:Audit.get 4-4 "pub fn get(&self) -> u32" qualified "Audit.get" in Rust:src/audit.rs:struct:Audit
+symbol Rust:src/calls.rs:method:Session.c01_self_field 6-6 "fn c01_self_field(&mut self)" qualified "Session.c01_self_field"
+symbol Rust:src/calls.rs:function:c02_typed_param 8-8 "fn c02_typed_param(draft: &mut Draft)"
+symbol Rust:src/calls.rs:function:c03_param_field 9-9 "fn c03_param_field(state: &AppState)"
+symbol Rust:src/calls.rs:function:c04_guard 10-10 "fn c04_guard(state: &AppState)"
+symbol Rust:src/calls.rs:function:c05_ctor 11-11 "fn c05_ctor()"
+symbol Rust:src/calls.rs:function:c06_literal 12-12 "fn c06_literal()"
+symbol Rust:src/calls.rs:function:c07_annot 13-13 "fn c07_annot()"
+symbol Rust:src/calls.rs:function:c08_iflet 14-14 "fn c08_iflet(state: &mut AppState)"
+symbol Rust:src/calls.rs:function:c09_map 15-15 "fn c09_map(state: &mut AppState)"
+symbol Rust:src/calls.rs:function:c10_closure 16-16 "fn c10_closure()"
+symbol Rust:src/calls.rs:function:c11_letelse 17-17 "fn c11_letelse(h: u32)"
+symbol Rust:src/calls.rs:function:c12_return 18-18 "fn c12_return()"
+symbol Rust:src/calls.rs:struct:Pending 19-19 "struct Pending"
+symbol Rust:src/calls.rs:field:Pending.receiver 19-19 "receiver Receiver<Option<Draft>>" qualified "Pending.receiver" in Rust:src/calls.rs:struct:Pending
+symbol Rust:src/calls.rs:method:Pending.c13_match 21-21 "fn c13_match(self)" qualified "Pending.c13_match" in Rust:src/calls.rs:struct:Pending
+symbol Rust:src/calls.rs:function:c14_generic 23-23 "fn c14_generic<T: RunObserver>(o: &mut T, d: &mut dyn RunObserver)"
+symbol Rust:src/calls.rs:function:c15_unknown 24-24 "fn c15_unknown<U>(value: U)"
+symbol Rust:src/calls.rs:function:c16_external 25-25 "fn c16_external(client: reqwest::Client)"
+symbol Rust:src/calls.rs:function:c17_option_param 26-26 "fn c17_option_param(d: Option<&mut Draft>)"
+symbol Rust:src/calls.rs:function:c18_arc 27-27 "fn c18_arc(d: std::sync::Arc<std::sync::Mutex<Draft>>)"
+symbol Rust:src/draft.rs:struct:Draft 1-1 "pub struct Draft"
+symbol Rust:src/draft.rs:field:Draft.runs 1-1 "runs u32" qualified "Draft.runs" in Rust:src/draft.rs:struct:Draft
+symbol Rust:src/draft.rs:method:Draft.new 3-3 "pub fn new() -> Draft" qualified "Draft.new" in Rust:src/draft.rs:struct:Draft
+symbol Rust:src/draft.rs:method:Draft.run_started 4-4 "pub fn run_started(&mut self, n: u32)" qualified "Draft.run_started" in Rust:src/draft.rs:struct:Draft
+symbol Rust:src/draft.rs:function:prepare_draft 6-6 "pub fn prepare_draft(h: u32) -> Option<Draft>"
+symbol Rust:src/draft.rs:function:load_draft 7-7 "pub fn load_draft() -> Draft"
+symbol Rust:src/observer.rs:trait:RunObserver 1-1 "pub trait RunObserver"
+symbol Rust:src/observer.rs:method:RunObserver.observe 1-1 "fn observe(&mut self, n: u32)" qualified "RunObserver.observe" in Rust:src/observer.rs:trait:RunObserver
+symbol Rust:src/observer.rs:struct:A 2-2 "pub struct A"
+symbol Rust:src/observer.rs:struct:B 2-2 "pub struct B"
+symbol Rust:src/observer.rs:method:A.observe 3-3 "fn observe(&mut self, n: u32)" qualified "A.observe" in Rust:src/observer.rs:struct:A
+symbol Rust:src/observer.rs:method:B.observe 4-4 "fn observe(&mut self, n: u32)" qualified "B.observe" in Rust:src/observer.rs:struct:B
+symbol Rust:src/state.rs:struct:AppState 4-9 "pub struct AppState"
+symbol Rust:src/state.rs:field:AppState.draft 5-5 "draft Mutex<Draft>" qualified "AppState.draft" in Rust:src/state.rs:struct:AppState
+symbol Rust:src/state.rs:field:AppState.backup 6-6 "backup Option<Box<Draft>>" qualified "AppState.backup" in Rust:src/state.rs:struct:AppState
+symbol Rust:src/state.rs:field:AppState.drafts 7-7 "drafts HashMap<u32, Draft>" qualified "AppState.drafts" in Rust:src/state.rs:struct:AppState
+symbol Rust:src/state.rs:field:AppState.count 8-8 "count u32" qualified "AppState.count" in Rust:src/state.rs:struct:AppState
+symbol Rust:src/state.rs:struct:Session 10-10 "pub struct Session"
+symbol Rust:src/state.rs:field:Session.state 10-10 "state Arc<AppState>" qualified "Session.state" in Rust:src/state.rs:struct:Session
+symbol Rust:src/telemetry.rs:struct:Telemetry 1-1 "pub struct Telemetry"
+symbol Rust:src/telemetry.rs:method:Telemetry.new 3-3 "pub fn new() -> Telemetry" qualified "Telemetry.new" in Rust:src/telemetry.rs:struct:Telemetry
+symbol Rust:src/telemetry.rs:method:Telemetry.run_started 4-4 "pub fn run_started(&mut self, n: u32)" qualified "Telemetry.run_started" in Rust:src/telemetry.rs:struct:Telemetry
+CALLS Rust:src/calls.rs:function:c02_typed_param -> Rust:src/draft.rs:method:Draft.run_started type_inferred 0.83 module/symbol
+CALLS Rust:src/calls.rs:function:c05_ctor -> Rust:src/draft.rs:method:Draft.new import_resolved 0.86 module/symbol
+CALLS Rust:src/calls.rs:function:c05_ctor -> Rust:src/draft.rs:method:Draft.run_started type_inferred 0.77 module/symbol
+CALLS Rust:src/calls.rs:function:c06_literal -> Rust:src/draft.rs:method:Draft.run_started type_inferred 0.85 module/symbol
+CALLS Rust:src/calls.rs:function:c11_letelse -> Rust:src/draft.rs:function:prepare_draft import_resolved 0.86 module/symbol
+CALLS Rust:src/calls.rs:function:c12_return -> Rust:src/draft.rs:function:load_draft import_resolved 0.86 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/audit.rs:struct:Audit -> Rust:src/audit.rs:method:Audit.get exact 1 file/symbol
+CONTAINS Rust:src/audit.rs:struct:Audit -> Rust:src/audit.rs:method:Audit.run_started exact 1 file/symbol
+CONTAINS Rust:src/calls.rs:struct:Pending -> Rust:src/calls.rs:field:Pending.receiver exact 1 file/symbol
+CONTAINS Rust:src/calls.rs:struct:Pending -> Rust:src/calls.rs:method:Pending.c13_match exact 1 file/symbol
+CONTAINS Rust:src/draft.rs:struct:Draft -> Rust:src/draft.rs:field:Draft.runs exact 1 file/symbol
+CONTAINS Rust:src/draft.rs:struct:Draft -> Rust:src/draft.rs:method:Draft.new exact 1 file/symbol
+CONTAINS Rust:src/draft.rs:struct:Draft -> Rust:src/draft.rs:method:Draft.run_started exact 1 file/symbol
+CONTAINS Rust:src/observer.rs:struct:A -> Rust:src/observer.rs:method:A.observe exact 1 file/symbol
+CONTAINS Rust:src/observer.rs:struct:B -> Rust:src/observer.rs:method:B.observe exact 1 file/symbol
+CONTAINS Rust:src/observer.rs:trait:RunObserver -> Rust:src/observer.rs:method:RunObserver.observe exact 1 file/symbol
+CONTAINS Rust:src/state.rs:struct:AppState -> Rust:src/state.rs:field:AppState.backup exact 1 file/symbol
+CONTAINS Rust:src/state.rs:struct:AppState -> Rust:src/state.rs:field:AppState.count exact 1 file/symbol
+CONTAINS Rust:src/state.rs:struct:AppState -> Rust:src/state.rs:field:AppState.draft exact 1 file/symbol
+CONTAINS Rust:src/state.rs:struct:AppState -> Rust:src/state.rs:field:AppState.drafts exact 1 file/symbol
+CONTAINS Rust:src/state.rs:struct:Session -> Rust:src/calls.rs:method:Session.c01_self_field exact 1 module/symbol
+CONTAINS Rust:src/state.rs:struct:Session -> Rust:src/state.rs:field:Session.state exact 1 file/symbol
+CONTAINS Rust:src/telemetry.rs:struct:Telemetry -> Rust:src/telemetry.rs:method:Telemetry.new exact 1 file/symbol
+CONTAINS Rust:src/telemetry.rs:struct:Telemetry -> Rust:src/telemetry.rs:method:Telemetry.run_started exact 1 file/symbol
+DATA_FLOWS Rust:src/calls.rs:function:c11_letelse -> Rust:src/draft.rs:function:prepare_draft import_resolved 0.7 module/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/audit.rs -> Rust:src/audit.rs:method:Audit.get exact 1 file/symbol
+DEFINES file:src/audit.rs -> Rust:src/audit.rs:method:Audit.run_started exact 1 file/symbol
+DEFINES file:src/audit.rs -> Rust:src/audit.rs:struct:Audit exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:field:Pending.receiver exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c02_typed_param exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c03_param_field exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c04_guard exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c05_ctor exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c06_literal exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c07_annot exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c08_iflet exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c09_map exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c10_closure exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c11_letelse exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c12_return exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c14_generic exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c15_unknown exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c16_external exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c17_option_param exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:function:c18_arc exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:method:Pending.c13_match exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:method:Session.c01_self_field exact 1 file/symbol
+DEFINES file:src/calls.rs -> Rust:src/calls.rs:struct:Pending exact 1 file/symbol
+DEFINES file:src/draft.rs -> Rust:src/draft.rs:field:Draft.runs exact 1 file/symbol
+DEFINES file:src/draft.rs -> Rust:src/draft.rs:function:load_draft exact 1 file/symbol
+DEFINES file:src/draft.rs -> Rust:src/draft.rs:function:prepare_draft exact 1 file/symbol
+DEFINES file:src/draft.rs -> Rust:src/draft.rs:method:Draft.new exact 1 file/symbol
+DEFINES file:src/draft.rs -> Rust:src/draft.rs:method:Draft.run_started exact 1 file/symbol
+DEFINES file:src/draft.rs -> Rust:src/draft.rs:struct:Draft exact 1 file/symbol
+DEFINES file:src/observer.rs -> Rust:src/observer.rs:method:A.observe exact 1 file/symbol
+DEFINES file:src/observer.rs -> Rust:src/observer.rs:method:B.observe exact 1 file/symbol
+DEFINES file:src/observer.rs -> Rust:src/observer.rs:method:RunObserver.observe exact 1 file/symbol
+DEFINES file:src/observer.rs -> Rust:src/observer.rs:struct:A exact 1 file/symbol
+DEFINES file:src/observer.rs -> Rust:src/observer.rs:struct:B exact 1 file/symbol
+DEFINES file:src/observer.rs -> Rust:src/observer.rs:trait:RunObserver exact 1 file/symbol
+DEFINES file:src/state.rs -> Rust:src/state.rs:field:AppState.backup exact 1 file/symbol
+DEFINES file:src/state.rs -> Rust:src/state.rs:field:AppState.count exact 1 file/symbol
+DEFINES file:src/state.rs -> Rust:src/state.rs:field:AppState.draft exact 1 file/symbol
+DEFINES file:src/state.rs -> Rust:src/state.rs:field:AppState.drafts exact 1 file/symbol
+DEFINES file:src/state.rs -> Rust:src/state.rs:field:Session.state exact 1 file/symbol
+DEFINES file:src/state.rs -> Rust:src/state.rs:struct:AppState exact 1 file/symbol
+DEFINES file:src/state.rs -> Rust:src/state.rs:struct:Session exact 1 file/symbol
+DEFINES file:src/telemetry.rs -> Rust:src/telemetry.rs:method:Telemetry.new exact 1 file/symbol
+DEFINES file:src/telemetry.rs -> Rust:src/telemetry.rs:method:Telemetry.run_started exact 1 file/symbol
+DEFINES file:src/telemetry.rs -> Rust:src/telemetry.rs:struct:Telemetry exact 1 file/symbol
+IMPLEMENTS Rust:src/observer.rs:struct:A -> Rust:src/observer.rs:trait:RunObserver exact 0.9 file/symbol
+IMPLEMENTS Rust:src/observer.rs:struct:B -> Rust:src/observer.rs:trait:RunObserver exact 0.9 file/symbol
+IMPORTS file:src/calls.rs -> external:import:std::sync::mpsc::Receiver name_only 0.8 external/external
+IMPORTS file:src/calls.rs -> file:src/draft.rs import_resolved 0.88 module/file
+IMPORTS file:src/calls.rs -> file:src/observer.rs import_resolved 0.88 module/file
+IMPORTS file:src/calls.rs -> file:src/state.rs import_resolved 0.88 module/file
+IMPORTS file:src/state.rs -> external:import:std::collections::HashMap name_only 0.8 external/external
+IMPORTS file:src/state.rs -> external:import:std::sync::{Arc, Mutex} name_only 0.8 external/external
+IMPORTS file:src/state.rs -> file:src/draft.rs import_resolved 0.88 module/file
+OVERRIDES Rust:src/observer.rs:method:A.observe -> Rust:src/observer.rs:method:RunObserver.observe exact 0.85 module/symbol
+OVERRIDES Rust:src/observer.rs:method:B.observe -> Rust:src/observer.rs:method:RunObserver.observe exact 0.85 module/symbol
+PARAM_TYPE Rust:src/calls.rs:function:c02_typed_param -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/calls.rs:function:c03_param_field -> Rust:src/state.rs:struct:AppState import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/calls.rs:function:c04_guard -> Rust:src/state.rs:struct:AppState import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/calls.rs:function:c08_iflet -> Rust:src/state.rs:struct:AppState import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/calls.rs:function:c09_map -> Rust:src/state.rs:struct:AppState import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/calls.rs:function:c14_generic -> Rust:src/observer.rs:trait:RunObserver import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/calls.rs:function:c17_option_param -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:src/calls.rs:function:c18_arc -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+READS_FIELD Rust:src/calls.rs:function:c03_param_field -> Rust:src/state.rs:field:AppState.draft type_inferred 0.83 module/symbol
+READS_FIELD Rust:src/calls.rs:function:c04_guard -> Rust:src/state.rs:field:AppState.draft type_inferred 0.83 module/symbol
+READS_FIELD Rust:src/calls.rs:function:c08_iflet -> Rust:src/state.rs:field:AppState.backup type_inferred 0.83 module/symbol
+READS_FIELD Rust:src/calls.rs:function:c09_map -> Rust:src/state.rs:field:AppState.drafts type_inferred 0.83 module/symbol
+READS_FIELD Rust:src/calls.rs:method:Pending.c13_match -> Rust:src/calls.rs:field:Pending.receiver type_inferred 0.9 file/symbol
+READS_FIELD Rust:src/calls.rs:method:Session.c01_self_field -> Rust:src/state.rs:field:Session.state type_inferred 0.9 module/symbol
+RETURNS_TYPE Rust:src/draft.rs:function:load_draft -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/draft.rs:function:prepare_draft -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/draft.rs:method:Draft.new -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/telemetry.rs:method:Telemetry.new -> Rust:src/telemetry.rs:struct:Telemetry exact 0.85 file/symbol
+SIMILAR_TO Rust:src/audit.rs:method:Audit.run_started -> Rust:src/draft.rs:method:Draft.run_started pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/audit.rs:method:Audit.run_started -> Rust:src/telemetry.rs:method:Telemetry.run_started pattern 1 workspace/symbol
+SIMILAR_TO Rust:src/draft.rs:method:Draft.run_started -> Rust:src/telemetry.rs:method:Telemetry.run_started pattern 1 workspace/symbol
+USES_TYPE Rust:src/calls.rs:function:c02_typed_param -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:function:c03_param_field -> Rust:src/state.rs:struct:AppState import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:function:c04_guard -> Rust:src/state.rs:struct:AppState import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:function:c08_iflet -> Rust:src/state.rs:struct:AppState import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:function:c09_map -> Rust:src/state.rs:struct:AppState import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:function:c14_generic -> Rust:src/observer.rs:trait:RunObserver import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:function:c17_option_param -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:function:c18_arc -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/calls.rs:struct:Pending -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/draft.rs:function:load_draft -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
+USES_TYPE Rust:src/draft.rs:function:prepare_draft -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
+USES_TYPE Rust:src/draft.rs:method:Draft.new -> Rust:src/draft.rs:struct:Draft exact 0.85 file/symbol
+USES_TYPE Rust:src/state.rs:struct:AppState -> Rust:src/draft.rs:struct:Draft import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/state.rs:struct:Session -> Rust:src/state.rs:struct:AppState exact 0.85 file/symbol
+USES_TYPE Rust:src/telemetry.rs:method:Telemetry.new -> Rust:src/telemetry.rs:struct:Telemetry exact 0.85 file/symbol
+records sha256 97a0a19750443aac95dd41a201494873b612ed0c1974e1276e4a406d2bd5623f

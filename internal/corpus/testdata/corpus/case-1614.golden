@@ -1,0 +1,16 @@
+stats files=2 parsed=2 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Bash=semantic
+file "a.sh" Bash
+file "b.bash" Bash
+symbol Bash:a.sh:function:foo 2-2 "foo()"
+symbol Bash:a.sh:function:bar 3-3 "function bar"
+symbol Bash:b.bash:function:baz 1-1 "function baz()"
+symbol Bash:b.bash:function:qux 2-2 "qux()"
+CALLS Bash:a.sh:function:bar -> Bash:a.sh:function:foo exact 0.92 file/symbol
+CALLS Bash:b.bash:function:qux -> Bash:b.bash:function:baz exact 0.92 file/symbol
+CALLS file:a.sh -> Bash:a.sh:function:bar exact 0.92 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:bar exact 1 file/symbol
+DEFINES file:a.sh -> Bash:a.sh:function:foo exact 1 file/symbol
+DEFINES file:b.bash -> Bash:b.bash:function:baz exact 1 file/symbol
+DEFINES file:b.bash -> Bash:b.bash:function:qux exact 1 file/symbol
+records sha256 e835af503e8a8e68fc2cb510c81a252eea5826903f400e379fb494cccac9b3a3

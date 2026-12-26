@@ -1,0 +1,39 @@
+stats files=3 parsed=3 symbols=9 relations=24 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Main.java" Java
+file "other/Level.java" Java
+file "pkg/Status.java" Java
+symbol Java:Main.java:class:Main 2-6 "public class Main"
+symbol Java:Main.java:method:Main.viaLocal 3-3 "public void viaLocal()" qualified "Main.viaLocal" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.viaParam 4-4 "public void viaParam(Status s)" qualified "Main.viaParam" in Java:Main.java:class:Main
+symbol Java:Main.java:method:Main.viaStaticField 5-5 "public void viaStaticField()" qualified "Main.viaStaticField" in Java:Main.java:class:Main
+symbol Java:other/Level.java:class:Level 2-4 "public class Level"
+symbol Java:other/Level.java:method:Level.log 3-3 "public void log()" qualified "Level.log" in Java:other/Level.java:class:Level
+symbol Java:pkg/Status.java:class:Status 2-5 "public class Status"
+symbol Java:pkg/Status.java:field:Status.OK 3-3 "OK Status" qualified "Status.OK" in Java:pkg/Status.java:class:Status
+symbol Java:pkg/Status.java:method:Status.log 4-4 "public void log()" qualified "Status.log" in Java:pkg/Status.java:class:Status
+CALLS Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:method:Status.log type_inferred 0.85 module/symbol
+CALLS Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:method:Status.log type_inferred 0.83 module/symbol
+CALLS Java:Main.java:method:Main.viaStaticField -> Java:pkg/Status.java:method:Status.log type_inferred 0.81 module/symbol
+CONSTRUCTS Java:Main.java:method:Main.viaLocal -> Java:pkg/Status.java:class:Status import_resolved 0.86 module/symbol
+CONSTRUCTS Java:pkg/Status.java:field:Status.OK -> Java:pkg/Status.java:class:Status import_resolved 0.86 module/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.viaLocal exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.viaParam exact 1 file/symbol
+CONTAINS Java:Main.java:class:Main -> Java:Main.java:method:Main.viaStaticField exact 1 file/symbol
+CONTAINS Java:other/Level.java:class:Level -> Java:other/Level.java:method:Level.log exact 1 file/symbol
+CONTAINS Java:pkg/Status.java:class:Status -> Java:pkg/Status.java:field:Status.OK exact 1 file/symbol
+CONTAINS Java:pkg/Status.java:class:Status -> Java:pkg/Status.java:method:Status.log exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:class:Main exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.viaLocal exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.viaParam exact 1 file/symbol
+DEFINES file:Main.java -> Java:Main.java:method:Main.viaStaticField exact 1 file/symbol
+DEFINES file:other/Level.java -> Java:other/Level.java:class:Level exact 1 file/symbol
+DEFINES file:other/Level.java -> Java:other/Level.java:method:Level.log exact 1 file/symbol
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:class:Status exact 1 file/symbol
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:field:Status.OK exact 1 file/symbol
+DEFINES file:pkg/Status.java -> Java:pkg/Status.java:method:Status.log exact 1 file/symbol
+IMPORTS file:Main.java -> file:pkg/Status.java import_resolved 0.9 module/file
+PARAM_TYPE Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:class:Status import_resolved 0.85 module/symbol
+READS_FIELD Java:Main.java:method:Main.viaStaticField -> Java:pkg/Status.java:field:Status.OK import_resolved 0.85 module/symbol
+USES_TYPE Java:Main.java:method:Main.viaParam -> Java:pkg/Status.java:class:Status import_resolved 0.85 module/symbol
+records sha256 ebdbde55133b919f61e525736171ef00028b66f1e0cecb71c7c14d0dbdcdead5

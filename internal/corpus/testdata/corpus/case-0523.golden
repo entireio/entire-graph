@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=8 relations=20 partial_failures=0 completeness=ok
+languages C#=semantic
+file "IReport.cs" C#
+file "Report.cs" C#
+file "User.cs" C#
+symbol C#:IReport.cs:interface:IReport 1-1 "public interface IReport"
+symbol C#:IReport.cs:method:IReport.Build 1-1 "string Build()" qualified "IReport.Build" in C#:IReport.cs:interface:IReport
+symbol C#:Report.cs:class:Report 1-4 "public class Report : IReport"
+symbol C#:Report.cs:method:Report.Build 2-2 "public string Build()" qualified "Report.Build" in C#:Report.cs:class:Report
+symbol C#:Report.cs:method:Report.Format 3-3 "private string Format()" qualified "Report.Format" in C#:Report.cs:class:Report
+symbol C#:User.cs:class:User 1-4 "public class User"
+symbol C#:User.cs:field:User._r 2-2 "_r IReport" qualified "User._r" in C#:User.cs:class:User
+symbol C#:User.cs:method:User.Go 3-3 "public void Go()" qualified "User.Go" in C#:User.cs:class:User
+CALLS C#:Report.cs:method:Report.Build -> C#:Report.cs:method:Report.Format exact 0.92 file/symbol
+CALLS C#:User.cs:method:User.Go -> C#:IReport.cs:method:IReport.Build type_inferred 0.8 module/symbol
+CALLS C#:User.cs:method:User.Go -> C#:Report.cs:method:Report.Build type_inferred 0.7 module/symbol
+CONTAINS C#:IReport.cs:interface:IReport -> C#:IReport.cs:method:IReport.Build exact 1 file/symbol
+CONTAINS C#:Report.cs:class:Report -> C#:Report.cs:method:Report.Build exact 1 file/symbol
+CONTAINS C#:Report.cs:class:Report -> C#:Report.cs:method:Report.Format exact 1 file/symbol
+CONTAINS C#:User.cs:class:User -> C#:User.cs:field:User._r exact 1 file/symbol
+CONTAINS C#:User.cs:class:User -> C#:User.cs:method:User.Go exact 1 file/symbol
+DATA_FLOWS C#:Report.cs:method:Report.Format -> C#:Report.cs:method:Report.Build exact 0.75 file/symbol
+DEFINES file:IReport.cs -> C#:IReport.cs:interface:IReport exact 1 file/symbol
+DEFINES file:IReport.cs -> C#:IReport.cs:method:IReport.Build exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:class:Report exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:Report.Build exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:Report.Format exact 1 file/symbol
+DEFINES file:User.cs -> C#:User.cs:class:User exact 1 file/symbol
+DEFINES file:User.cs -> C#:User.cs:field:User._r exact 1 file/symbol
+DEFINES file:User.cs -> C#:User.cs:method:User.Go exact 1 file/symbol
+IMPLEMENTS C#:Report.cs:class:Report -> C#:IReport.cs:interface:IReport name_only 0.7 module/symbol
+OVERRIDES C#:Report.cs:method:Report.Build -> C#:IReport.cs:method:IReport.Build exact 0.85 module/symbol
+USES_TYPE C#:User.cs:class:User -> C#:IReport.cs:interface:IReport name_only 0.75 module/symbol
+records sha256 d883b2b1bbf1bf17ea4ac056270ade5f519951627b58b4b165159ce273073510

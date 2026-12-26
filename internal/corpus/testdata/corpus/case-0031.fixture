@@ -1,0 +1,29 @@
+fixture-archive v1
+file "src/app/core.clj" 420
+(ns app.core
+  (:require [app.util :as u]
+            app.other
+            [clojure.string :as str])
+  (:import (java.util Date)))
+(defn local [x] (* 2 x))
+(defn run [x]
+  (local (u/helper x)))
+(def quoted '(local 1 2))
+(comment (local 5))
+;; (local 9)
+(defrecord Sq [s] u/Shape (area [this] (* s s)) (perimeter [this] (* 4 s)))
+(defmulti speak :kind)
+(defmethod speak :dog [_] "woof")
+(defmacro twice [x] `(do ~x ~x))
+
+file "src/app/other.clj" 29
+(ns app.other)
+(defn o [] 1)
+
+file "src/app/util.clj" 97
+(ns app.util)
+(defn helper [x] (inc x))
+(defprotocol Shape
+  (area [this])
+  (perimeter [this]))
+

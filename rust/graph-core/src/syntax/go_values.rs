@@ -3,52 +3,59 @@
 use super::*;
 use std::collections::HashMap;
 
-pub(crate) struct Site<'a> {
-    pub(crate) text: &'a str,
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Site {
+    pub(crate) text: String,
     pub(crate) start: usize,
     pub(crate) end: usize,
-    pub(crate) receiver: Option<Receiver<'a>>,
+    pub(crate) receiver: Option<Receiver>,
 }
 
-pub(crate) struct Receiver<'a> {
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Receiver {
     pub(crate) offset: usize,
-    pub(crate) typ: &'a str,
-    pub(crate) field: Option<&'a str>,
-    pub(crate) method: &'a str,
+    pub(crate) typ: String,
+    pub(crate) field: Option<String>,
+    pub(crate) method: String,
 }
 
-pub(crate) fn scan<'a>(src: &'a str, mut emit: impl FnMut(Site<'a>)) {
+pub(crate) fn collect(src: &str) -> Option<Vec<Site>> {
+    let mut sites = Vec::new();
+    scan(src, |site, _| sites.push(site))?;
+    Some(sites)
+}
+
+pub(crate) fn scan(src: &str, mut emit: impl FnMut(Site, usize)) -> Option<()> {
     static VAR: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"(?:^|[;\n]|\*/)\s*var\b").unwrap());
     static ARG: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:[,(]|\*/|//[^\n]*\n)\s*[\pL_][\pL\p{Nd}_]*\s*(?:\.\s*[\pL_][\pL\p{Nd}_]*\s*)?\.\s*(?:/[*/]|[\pL_][\pL\p{Nd}_]*\s*(?:[,)]|/[*/]))").unwrap()
     });
     if !VAR.is_match(src) && !ARG.is_match(src) {
-        return;
+        return Some(());
     }
     let mut parser = Parser::new(unsafe { tree_sitter_go() });
-    let Some(tree) = parser.parse(src.as_bytes()) else {
-        return;
-    };
+    let tree = parser.parse(src.as_bytes())?;
     // A valid Go 1.26 new(expr) must not hide other references in the
     // file. Retry only the grammar gap already recognized during parsing.
     let tree = if unsafe { ts_tree_root_node(tree.0) }.has_error() {
-        let Some(retry) = go_gap::retry_new_expression(src.as_bytes()) else {
-            return;
-        };
-        retry
+        go_gap::retry_new_expression(src.as_bytes())?
     } else {
         tree
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
     let text = |n: Node| &src[n.start()..n.end()];
     let mut add = |n: Node, receiver| {
-        emit(Site {
-            text: text(n),
-            start: unsafe { ts_node_start_point(n).row } as usize + 1,
-            end: unsafe { ts_node_end_point(n).row } as usize + 1,
-            receiver,
-        })
+        let end = n.end();
+        emit(
+            Site {
+                text: src[n.start()..end].into(),
+                start: unsafe { ts_node_start_point(n).row } as usize + 1,
+                end: unsafe { ts_node_end_point(n).row } as usize + 1,
+                receiver,
+            },
+            end,
+        )
     };
     for decl in root.children() {
         if decl.ty() == b"var_declaration" {
@@ -207,12 +214,13 @@ pub(crate) fn scan<'a>(src: &'a str, mut emit: impl FnMut(Site<'a>)) {
                     arg,
                     Some(Receiver {
                         offset: decl.start(),
-                        typ,
-                        field,
-                        method: text(method),
+                        typ: typ.into(),
+                        field: field.map(String::from),
+                        method: text(method).into(),
                     }),
                 );
             }
         }
     }
+    Some(())
 }

@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "sub-src/index.ts" TypeScript
+file "super/main.ts" TypeScript
+file "super/path/to/submodule/index.ts" TypeScript
+symbol TypeScript:sub-src/index.ts:function:insideSubmodule 1-1 "function insideSubmodule(): number"
+symbol TypeScript:super/main.ts:function:parentFn 2-2 "function parentFn(): number"
+symbol TypeScript:super/path/to/submodule/index.ts:function:insideSubmodule 1-1 "function insideSubmodule(): number"
+CALLS TypeScript:super/main.ts:function:parentFn -> TypeScript:super/path/to/submodule/index.ts:function:insideSubmodule import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:super/path/to/submodule/index.ts:function:insideSubmodule -> TypeScript:super/main.ts:function:parentFn import_resolved 0.75 module/symbol
+DEFINES file:sub-src/index.ts -> TypeScript:sub-src/index.ts:function:insideSubmodule exact 1 file/symbol
+DEFINES file:super/main.ts -> TypeScript:super/main.ts:function:parentFn exact 1 file/symbol
+DEFINES file:super/path/to/submodule/index.ts -> TypeScript:super/path/to/submodule/index.ts:function:insideSubmodule exact 1 file/symbol
+IMPORTS file:super/main.ts -> file:super/path/to/submodule/index.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:sub-src/index.ts:function:insideSubmodule -> TypeScript:super/path/to/submodule/index.ts:function:insideSubmodule pattern 1 workspace/symbol
+records sha256 adc1a9e897d6dda60e357a834644562b96e2c9d6b657a1c0f61c27db4bcdbc4f

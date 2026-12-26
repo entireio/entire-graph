@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages Python=semantic
+file "base.py" Python
+file "child.py" Python
+file "other.py" Python
+external external:import:other.Base import "other.Base"
+symbol Python:base.py:class:Base 1-2 "class Base"
+symbol Python:child.py:class:Child 3-4 "class Child(Base)"
+symbol Python:other.py:class:Base 1-2 "class Base"
+DEFINES file:base.py -> Python:base.py:class:Base exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:class:Child exact 1 file/symbol
+DEFINES file:other.py -> Python:other.py:class:Base exact 1 file/symbol
+EXTENDS Python:child.py:class:Child -> Python:other.py:class:Base name_only 0.85 module/symbol
+IMPORTS file:child.py -> external:import:other.Base name_only 0.8 external/external
+IMPORTS file:child.py -> file:other.py import_resolved 0.88 module/file
+INHERITS Python:child.py:class:Child -> Python:other.py:class:Base name_only 0.85 module/symbol
+records sha256 b18e182f094361fe6399132765fcfbc26db2bdbc8de80cfb0b1abe36506ab37c

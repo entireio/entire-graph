@@ -1,7 +1,15 @@
 use super::*;
 use std::collections::BTreeSet;
 
+// Both IMPORTS and the incremental dependency planner use this spelling.
+pub(super) fn rust_use_pattern() -> &'static regex::Regex {
+    re!(r"^\s*use\s+([^;]+);")
+}
+
 pub type Bindings<'a> = HashMap<String, Binding<'a>>;
+// The binding of a Java file's `import static X.*;` classes. No identifier
+// spells this key, so it is read only for a call no other binding names.
+pub(super) const JAVA_STATIC_ON_DEMAND: &str = "import static *";
 #[derive(Default)]
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
@@ -35,6 +43,9 @@ pub struct Binding<'a> {
     pub(super) python_has_object: std::sync::OnceLock<bool>,
     pub(super) resolved: HashSet<&'a str>,
     pub(super) missing_alias: bool,
+    // Java `import static X.*;`: `raw` lists every X, and only a member of
+    // one of those classes is a target.
+    pub(super) java_on_demand: bool,
 }
 
 impl Binding<'_> {
@@ -76,9 +87,12 @@ impl Binding<'_> {
         }
         // A resolved module must not match unrelated declarations that
         // happen to share its basename or package directory.
+        // A resolved Java import names its class, never a package: a
+        // same-named member of another class in that package is a decoy.
         if self.missing_alias
             || (!self.resolved.is_empty()
-                && (js_importer(path) || matches!(extension(path), "py" | "pyi" | "php" | "rs")))
+                && (js_importer(path)
+                    || matches!(extension(path), "py" | "pyi" | "php" | "rs" | "java")))
         {
             return false;
         }
@@ -594,12 +608,17 @@ pub(super) fn declarations<'a>(
             });
         }
         _ if f.module_sites.is_some() => {
-            specs.extend(
-                f.module_sites
-                    .iter()
-                    .flat_map(|s| s.imports.iter())
-                    .map(|i| i.spec.clone()),
-            );
+            if let Some(sites) = &f.module_sites {
+                specs.extend(
+                    sites
+                        .imports
+                        .iter()
+                        .chain(&sites.exports)
+                        .map(|i| i.spec.clone())
+                        .chain(sites.parts.iter().cloned())
+                        .chain(sites.part_of.iter().cloned()),
+                );
+            }
         }
         "go" => {
             let mut in_block = false;
@@ -762,16 +781,17 @@ pub(super) fn declarations<'a>(
                     let require = c.name("require").is_some();
                     let tail = (require || c.name("namespace").is_some())
                         .then(|| &content[c.get(0).unwrap().end()..]);
+                    // The lexical scope walk reports a destructured name as a
+                    // local declaration at its pattern. Bind it there as well.
+                    let pattern = c.name("members").map(|m| m.start() - 1);
                     for item in c.get(1).unwrap().as_str().split(',') {
                         let (local, selected, named) =
                             loader_member(item, tail, require, &mut namespaces);
-                        bind_member(
-                            local,
-                            &c[2],
-                            selected,
-                            named,
-                            !require && tail.is_some() && selected.is_none(),
-                        );
+                        let module = !require && tail.is_some() && selected.is_none();
+                        bind_member(local, &c[2], selected, named, module);
+                        if let Some(pos) = pattern {
+                            pending.push((local, c[2].to_owned(), selected.unwrap_or(local), pos));
+                        }
                     }
                 }
             }
@@ -806,27 +826,64 @@ pub(super) fn declarations<'a>(
                     specs.insert(c[1].to_owned());
                 }
             }
-            let imported = re!(
-                r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?"
-            );
-            for c in imported.captures_iter(content) {
-                let module = &c[1];
+            for (module, alias) in kotlin_imports(content) {
                 if module.ends_with(".*") {
                     continue;
                 }
-                let local = c.get(2).map_or_else(
-                    || module.rsplit('.').next().unwrap(),
-                    |alias| alias.as_str(),
+                bind(
+                    alias.unwrap_or_else(|| module.rsplit('.').next().unwrap()),
+                    module,
                 );
-                bind(local, module);
             }
         }
         // emit_specs reads C# using directives together with their scoped targets.
         "cs" => {}
-        "java" | "swift" => specs.extend(modules.type_imports.specs(&f.path).cloned()),
+        "java" | "swift" => {
+            specs.extend(modules.type_imports.specs(&f.path).cloned());
+            if ext == "java" {
+                // A static import names the class that declares the member.
+                // The binding resolves through that class, so an external
+                // import never falls back to a same-named workspace method.
+                // A class this repository's package may declare in another
+                // file is not external: leave its call to the workspace match.
+                // `import static X.*;` binds every other name through X the
+                // same way, unless a class may be declared in another file.
+                let mut wildcard = Binding {
+                    java_on_demand: true,
+                    ..Default::default()
+                };
+                let mut known = true;
+                for import in java_header::java_class_header(content).static_imports {
+                    let class = import.class.as_str();
+                    let package = class.rsplit_once('.').map_or("", |p| p.0);
+                    let resolved = modules.resolve(&f.path, class);
+                    match import.member {
+                        Some(member) => {
+                            if resolved.is_some() || !modules.jvm_package(package) {
+                                bind(&member, class);
+                            }
+                        }
+                        None => {
+                            match resolved {
+                                Some((i, ..)) => {
+                                    modules.follow(i, class, 0, &mut wildcard.resolved)
+                                }
+                                None if !modules.jvm_package(package) => {}
+                                None => known = false,
+                            }
+                            wildcard.raw.push(class.to_owned());
+                        }
+                    }
+                }
+                if known && !wildcard.raw.is_empty() {
+                    bindings.insert(JAVA_STATIC_ON_DEMAND.to_owned(), wildcard);
+                }
+            }
+        }
         ext => {
             if ext == "php" {
                 specs.extend(modules.type_imports.specs(&f.path).cloned());
+                specs.extend(php_includes(content));
             }
             let re = match ext {
                 "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
@@ -842,12 +899,8 @@ pub(super) fn declarations<'a>(
                 }
                 "lua" | "luau" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
                 "ml" | "mli" => re!(r"^\s*open\s+([A-Za-z0-9_.]+)"),
-                "php" => {
-                    re!(r#"^\s*(?:include|require|include_once|require_once)\s+['"]?([^'";]+)"#)
-                }
-                "proto" => re!(r#"^\s*import\s+"([^"]+)""#),
                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
-                "rs" => re!(r"^\s*use\s+([^;]+);"),
+                "rs" => rust_use_pattern(),
                 _ => {
                     return (
                         bindings,
@@ -874,6 +927,161 @@ pub(super) fn declarations<'a>(
     )
 }
 
+// A PHP include names a file by a string literal, optionally after
+// __DIR__ or dirname(__FILE__). The directory form is relative to the
+// including file. Any other expression has no static target.
+pub(super) fn php_includes(content: &str) -> Vec<String> {
+    if !content.contains("include") && !content.contains("require") {
+        return vec![];
+    }
+    // Strings, comments, heredocs and text outside PHP tags are blank in
+    // the mask, at the same offsets: an include keyword there is text.
+    let masked = php_code(content);
+    // The operand is the whole path: a following `.` would concatenate.
+    re!(r#"(?i)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")"#)
+        .captures_iter(content)
+        .filter_map(|c| {
+            // Only a statement position: not a method, a comment or a string.
+            let start = c.get(0)?.start();
+            if masked.get(start..start + 7) != content.get(start..start + 7) {
+                return None;
+            }
+            // An include is an expression: it may follow `=`, `return`, `(`,
+            // `,` or `=>`. Only a member access, a declaration name or a
+            // variable sigil makes the keyword something else. Newlines do
+            // not end a PHP statement, so `$loader->` on the line before counts.
+            let statement = |before: &str| {
+                let before = before.trim_end();
+                let word = before
+                    .rsplit(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                    .next()
+                    .unwrap_or_default();
+                !(before.ends_with("->")
+                    || before.ends_with("::")
+                    || before.ends_with(['\\', '$'])
+                    || ["function", "fn", "const"]
+                        .iter()
+                        .any(|k| word.eq_ignore_ascii_case(k)))
+            };
+            if !statement(masked.get(..start)?) {
+                return None;
+            }
+            // What follows the literal, comments blanked: a `.` (after an
+            // optional closing parenthesis) continues the path expression.
+            let tail = masked.get(c.get(0)?.end()..)?.trim_start();
+            let tail = tail.strip_prefix(')').map_or(tail, str::trim_start);
+            if tail.starts_with('.') {
+                return None;
+            }
+            let path = c.get(2).or_else(|| c.get(3))?.as_str().trim();
+            if path.is_empty() {
+                return None;
+            }
+            if c.get(1).is_some() {
+                // `__DIR__ . 'x.php'` without a slash appends to the directory
+                // name itself (`app` + `x.php`), a sibling path this scan does
+                // not reconstruct: no edge rather than the wrong file.
+                let rest = path.strip_prefix('/')?;
+                return Some(format!("./{rest}"));
+            }
+            Some(path.to_owned())
+        })
+        .collect()
+}
+
+// Blank every byte that is not PHP code: text outside <?php ... ?>, string
+// literals (which may span lines), comments, and heredoc or nowdoc bodies.
+// Quotes and newlines stay, so offsets and line starts are preserved.
+pub(super) fn php_code(content: &str) -> String {
+    let b = content.as_bytes();
+    let mut out = b.to_vec();
+    let mut blank = |from: usize, to: usize| {
+        for byte in &mut out[from..to.min(b.len())] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    };
+    let (mut i, mut code) = (0, false);
+    while i < b.len() {
+        let rest = &b[i..];
+        if !code {
+            let tag = [&b"<?php"[..], b"<?="]
+                .into_iter()
+                .find(|t| rest.len() >= t.len() && rest[..t.len()].eq_ignore_ascii_case(t))
+                .map_or(if rest.starts_with(b"<?") { 2 } else { 0 }, <[u8]>::len);
+            if tag > 0 {
+                code = true;
+                i += tag;
+            } else {
+                blank(i, i + 1);
+                i += 1;
+            }
+            continue;
+        }
+        match rest {
+            [b'?', b'>', ..] => {
+                code = false;
+                i += 2;
+            }
+            [q @ (b'\'' | b'"' | b'`'), ..] => {
+                let mut j = i + 1;
+                while j < b.len() && b[j] != *q {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                blank(i + 1, j);
+                i = j + 1;
+            }
+            [b'/', b'*', ..] => {
+                let end = content[i + 2..]
+                    .find("*/")
+                    .map_or(b.len(), |e| i + 2 + e + 2);
+                blank(i, end);
+                i = end;
+            }
+            [b'/', b'/', ..] | [b'#', ..] if !rest.starts_with(b"#[") => {
+                let line = content[i..].find('\n').map_or(b.len(), |e| i + e);
+                let end = content[i..line].find("?>").map_or(line, |e| i + e);
+                blank(i, end);
+                i = end;
+            }
+            [b'<', b'<', b'<', ..] => {
+                let header = &content[i + 3..];
+                let label = header
+                    .trim_start_matches([' ', '\t'])
+                    .trim_start_matches(['\'', '"']);
+                let label: String = label
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                let body = content[i..].find('\n').map_or(b.len(), |e| i + e + 1);
+                if label.is_empty() {
+                    i += 3;
+                    continue;
+                }
+                // The body ends at a line whose first token is the label.
+                let mut end = b.len();
+                let mut at = body;
+                while at < b.len() {
+                    let line_end = content[at..].find('\n').map_or(b.len(), |e| at + e);
+                    let line = content[at..line_end].trim_start();
+                    if line.strip_prefix(label.as_str()).is_some_and(|after| {
+                        !after.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    }) {
+                        end = at + (content[at..line_end].len() - line.len()) + label.len();
+                        break;
+                    }
+                    at = line_end + 1;
+                }
+                blank(body, end);
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
 // PHP's namespace scanner expands groups into individual specs. Strip
 // the marker and local alias only for identity, keeping the spec as evidence.
 pub(super) fn php_function_path(spec: &str) -> Option<&str> {
@@ -883,6 +1091,14 @@ pub(super) fn php_function_path(spec: &str) -> Option<&str> {
     }
     let path = parts.next()?.trim_start_matches('\\');
     (!path.is_empty()).then_some(path)
+}
+
+/// Each Kotlin import directive as its path, star imports keeping their
+/// `.*`, and its `as` alias.
+pub(super) fn kotlin_imports(content: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
+    re!(r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?")
+        .captures_iter(content)
+        .map(|c| (c.get(1).unwrap().as_str(), c.get(2).map(|a| a.as_str())))
 }
 
 pub(super) fn emit_specs(
@@ -907,7 +1123,15 @@ pub(super) fn emit_specs(
             kind: "IMPORTS".into(),
             ..Default::default()
         };
-        if let Some((i, confidence, reason)) = modules.resolve(&f.path, target) {
+        // `using static T;` and `using A = T;` name a type before a namespace.
+        let named_type =
+            ext == "cs" && (spec.split_whitespace().next() == Some("static") || spec.contains('='));
+        let found = if named_type {
+            modules.csharp_type(target)
+        } else {
+            modules.resolve(&f.path, target)
+        };
+        if let Some((i, confidence, reason)) = found {
             r.to_id = modules.id(i).to_owned();
             r.confidence = confidence;
             r.reason = reason.into();
@@ -973,6 +1197,8 @@ pub(super) fn emit_specs(
                 "csharp_csproj_namespace_import"
             }
             "C# namespace import resolved through local namespace" => "csharp_namespace_import",
+            "C# type import resolved through local type declaration" => "csharp_type_import",
+            "PHP include resolved to local file" => "php_include",
             "PHP namespace import resolved through composer PSR-4 autoload" => {
                 "composer_psr4_import"
             }

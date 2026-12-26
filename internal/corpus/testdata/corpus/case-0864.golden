@@ -1,0 +1,32 @@
+stats files=2 parsed=2 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Java=semantic
+file "A.java" Java
+file "Z.java" Java
+symbol Java:A.java:class:A 2-6 "public class A"
+symbol Java:A.java:class:Adapter 3-3 "static class Adapter" in Java:A.java:class:A
+symbol Java:A.java:method:Adapter.fromZ 3-3 "void fromZ()" qualified "Adapter.fromZ" in Java:A.java:class:Adapter
+symbol Java:A.java:class:RecordAdapter 4-4 "static class RecordAdapter extends Adapter" in Java:A.java:class:A
+symbol Java:A.java:method:A.use 5-5 "void use(Adapter a)" qualified "A.use" in Java:A.java:class:A
+symbol Java:Z.java:class:Z 2-4 "public class Z"
+symbol Java:Z.java:class:Adapter 3-3 "static class Adapter" in Java:Z.java:class:Z
+symbol Java:Z.java:method:Adapter.fromA 3-3 "void fromA()" qualified "Adapter.fromA" in Java:Z.java:class:Adapter
+CALLS Java:A.java:method:A.use -> Java:A.java:method:Adapter.fromZ type_inferred 0.83 file/symbol
+CONTAINS Java:A.java:class:Adapter -> Java:A.java:method:Adapter.fromZ exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:class:Adapter exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:class:RecordAdapter exact 1 file/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.use exact 1 file/symbol
+CONTAINS Java:Z.java:class:Adapter -> Java:Z.java:method:Adapter.fromA exact 1 file/symbol
+CONTAINS Java:Z.java:class:Z -> Java:Z.java:class:Adapter exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:A exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:Adapter exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:RecordAdapter exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.use exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:Adapter.fromZ exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:class:Adapter exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:class:Z exact 1 file/symbol
+DEFINES file:Z.java -> Java:Z.java:method:Adapter.fromA exact 1 file/symbol
+EXTENDS Java:A.java:class:RecordAdapter -> Java:A.java:class:Adapter exact 0.9 file/symbol
+INHERITS Java:A.java:class:RecordAdapter -> Java:A.java:class:Adapter exact 0.9 file/symbol
+PARAM_TYPE Java:A.java:method:A.use -> Java:A.java:class:Adapter import_resolved 0.85 module/symbol
+USES_TYPE Java:A.java:method:A.use -> Java:A.java:class:Adapter import_resolved 0.85 module/symbol
+records sha256 8632acf1240b5401cb9afa4145d1fa4ab029320cd3f6b669a79f126c6caf55d5

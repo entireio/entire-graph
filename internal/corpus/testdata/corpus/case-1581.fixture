@@ -1,0 +1,26 @@
+fixture-archive v1
+file "backend/r.go" 84
+package backend
+
+func renderXLSX() {
+	sig := make(chan int, 1)
+	_ = sig
+	render()
+}
+
+file "frontend/c.ts" 81
+import { render } from "./h.test";
+export function caller() { return render(); }
+
+file "frontend/h.test.ts" 85
+export function make(x: number) { return x; }
+export function render() { return 1; }
+
+file "go.mod" 17
+module x
+go 1.21
+
+file "py/v.py" 32
+def view():
+    return render()
+

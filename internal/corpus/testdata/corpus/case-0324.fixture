@@ -1,0 +1,8 @@
+fixture-archive v1
+file "a.mts" 85
+import { helper } from "./b.mjs";
+export function run(): number { return helper(); }
+
+file "b.mts" 47
+export function helper(): number { return 1; }
+

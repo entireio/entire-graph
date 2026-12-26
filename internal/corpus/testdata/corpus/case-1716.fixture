@@ -1,0 +1,13 @@
+fixture-archive v1
+file "INDEX.md" 8
+# Index
+
+file "index.ts" 25
+export function idx() {}
+
+file "src/service.js" 28
+export function fromJs() {}
+
+file "src/service.ts" 28
+export function fromTs() {}
+

@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.swift" 209
+class Base {
+    func ping() {}
+    func save() {}
+}
+class Child: Base {
+    override func ping() { super.ping() }
+    func go() { self.save(); save() }
+}
+class Other {
+    func ping() {}
+    func save() {}
+}
+
