@@ -170,13 +170,13 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		if _, ok := graphVerbFromSegments(stage); ok {
 			prefix := dirPrefix
 			for i, arg := range cmd.Args {
-				// A variable or home directory in --repo leaves the root
-				// unknown instead of literal.
+				// A variable may expand to --repo, and a home directory in
+				// --repo is not literal: either leaves the root unknown.
 				repo, ok := strings.CutPrefix(arg, "--repo=")
 				if arg == "--repo" && i+1 < len(cmd.Args) {
 					repo, ok = cmd.Args[i+1], true
 				}
-				if ok && (strings.Contains(repo, "$") || strings.HasPrefix(repo, "~")) {
+				if strings.Contains(arg, "$") || ok && (strings.Contains(repo, "$") || strings.HasPrefix(repo, "~")) {
 					prefix += "pushd; "
 					break
 				}
@@ -232,8 +232,9 @@ func textFilters(pipe []sem.ShellStage) bool {
 				if arg != "" && arg[0] != '\'' && arg[0] != '"' && strings.ContainsAny(arg, "*?[{") {
 					return false
 				}
-				// A quoted or expanded word may still reach grep as an option.
-				if bare := strings.TrimLeft(arg, "\"'\\$"); bare != arg && (bare == "" || bare[0] == '-' || strings.ContainsRune(arg, '$')) {
+				// A quoted word may still reach grep as an option, and an
+				// expanded one may split into a file operand.
+				if bare := strings.TrimLeft(arg, "\"'\\"); strings.ContainsRune(arg, '$') || bare != arg && (bare == "" || bare[0] == '-') {
 					return false
 				}
 				switch {

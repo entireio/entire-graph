@@ -485,7 +485,7 @@ has only a completion record, its first observable call is at completion.
 A literal `cd sub; entire graph query --repo .` prices files under `sub`, as
 does a literal `workdir` on a wrapped `exec_command`. A dynamic directory such
 as `cd "$TARGET"` leaves later lookups unconfirmed. A `cd` inside a list,
-`pushd` or `popd` leaves the root of later lookups unknown, as does a variable or `~` in `--repo`, so their results contribute
+`pushd` or `popd` leaves the root of later lookups unknown, as does a variable in a lookup's words or `~` in `--repo`, so their results contribute
 no gross covered bytes.
 `pushd` and `popd` print the directory stack, so their batch output is
 unattributed.

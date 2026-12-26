@@ -225,10 +225,12 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"'sudo' grep -rn foo .", nil},
 		{"command -pv rg foo", nil},
 		{"entire graph query --repo=~/proj", []string{"pushd; entire graph query --repo=~/proj"}},
+		{"export Q=--repo=/other; entire graph query $Q --query x", []string{"pushd; entire graph query $Q --query x"}},
+		{"export Y=' /etc/passwd'; entire graph query --query x | grep a$Y", nil},
 		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire graph query --repo $R"}},
 		{"entire graph query --repo ~/proj", []string{"pushd; entire graph query --repo ~/proj"}},
 		// Allowed shapes.
-		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null"}},
+		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"pushd; FOO=1 entire graph query --query \"$Q\" 2>/dev/null"}},
 		{"cd sub && entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
 		{"echo start >&2; export A=1; true; : x && entire graph query", []string{"entire graph query"}},
 		{"entire graph query || true; rg x", []string{"entire graph query", "rg x"}},
@@ -254,6 +256,7 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 		"bash -c 'entire graph query --query x' > /tmp/out",
 		"echo noise >/dev/stdout; entire graph query --query x",
 		"pushd src; entire graph query --query x",
+		"entire graph query --query x >& out.txt",
 	} {
 		var batch codexBatch
 		batch.shellBatch(t.Context(), cmd, 0)

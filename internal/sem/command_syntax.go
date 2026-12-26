@@ -402,7 +402,7 @@ func stdoutRedirected(n *sitter.Node, src []byte) bool {
 			if redirect.Type() != "file_redirect" {
 				continue
 			}
-			descriptor, operator := "", ""
+			descriptor, operator, destination := "", "", ""
 			for j := 0; j < int(redirect.ChildCount()); j++ {
 				child := redirect.Child(j)
 				switch {
@@ -410,11 +410,18 @@ func stdoutRedirected(n *sitter.Node, src []byte) bool {
 					descriptor = child.Content(src)
 				case !child.IsNamed() && operator == "":
 					operator = child.Type()
+				case child.IsNamed():
+					destination = child.Content(src)
 				}
 			}
 			switch operator {
 			case "&>", "&>>":
 				return true
+			case ">&":
+				// >&word with a word other than a descriptor or - is &>word.
+				if (descriptor == "" || strings.TrimLeft(descriptor, "0") == "1") && destination != "-" && strings.Trim(destination, "0123456789") != "" {
+					return true
+				}
 			case ">", ">>", ">|":
 				if descriptor == "" || strings.TrimLeft(descriptor, "0") == "1" {
 					return true
