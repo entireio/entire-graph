@@ -29,16 +29,34 @@ impl Calls<'_> {
         let mut owner = site.owner.as_deref();
         if owner.is_none() {
             owner = from.and_then(scope).or(site.initializer_scope.as_deref());
-            while let Some(enclosing) = owner {
-                // A value here blocks fallback to outer functions, but a
-                // nearer member or namespace function wins first.
-                if facts.namespace_value(enclosing, name, site.at).is_some() {
-                    return None;
-                }
-                if native.clone().any(|s| scope(s) == Some(enclosing)) {
-                    break;
+            'lexical: while let Some(enclosing) = owner {
+                // Search the class and its bases before the enclosing
+                // namespace. A base's own namespace is not on this path.
+                let mut current = enclosing;
+                let mut remaining = facts.bases.len();
+                loop {
+                    if facts.namespace_value(current, name, site.at).is_some()
+                        || facts
+                            .fields
+                            .get(current)
+                            .is_some_and(|fields| fields.contains_key(name))
+                    {
+                        return None;
+                    }
+                    if native.clone().any(|s| scope(s) == Some(current)) {
+                        owner = Some(current);
+                        break 'lexical;
+                    }
+                    let Some(base) = facts.bases.get(current) else {
+                        break;
+                    };
+                    remaining = remaining.checked_sub(1)?;
+                    current = base.as_deref()?;
                 }
                 owner = enclosing.rsplit_once("::").map(|p| p.0);
+            }
+            if owner.is_none() && site.file_value {
+                return None;
             }
         }
         // An explicit leading :: with no owner selects file scope even

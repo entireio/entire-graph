@@ -14,19 +14,19 @@ struct Binding {
 // it hides the same name in an outer scope. A field with no known type
 // likewise hides a file-level object or function.
 #[derive(Default)]
-struct Names<'a> {
-    fields: HashMap<String, HashMap<String, Option<&'a str>>>,
+struct Names {
+    scopes: HashSet<String>,
     values: Vec<Binding>,
 }
 
-impl<'a> Names<'a> {
+impl Names {
     fn owner(&self, mut scope: &str, name: &str) -> String {
         if let Some(absolute) = name.strip_prefix("::") {
             return absolute.to_owned();
         }
         let first = name.split_once("::").map_or(name, |p| p.0);
         while !scope.is_empty() {
-            if self.fields.contains_key(&format!("{scope}::{first}")) {
+            if self.scopes.contains(&format!("{scope}::{first}")) {
                 return format!("{scope}::{name}");
             }
             scope = scope.rsplit_once("::").map_or("", |p| p.0);
@@ -34,8 +34,8 @@ impl<'a> Names<'a> {
         name.to_owned()
     }
 
-    fn enter(&mut self, scope: &str, n: Node, src: &'a [u8]) {
-        let fields = self.fields.entry(scope.to_owned()).or_default();
+    fn enter(&mut self, scope: &str, n: Node, src: &[u8], facts: &mut Facts) {
+        self.scopes.insert(scope.to_owned());
         // Member function bodies see the whole class, including later
         // fields. Keep these names for out-of-line definitions as well.
         let Some(body) = n
@@ -44,6 +44,27 @@ impl<'a> Names<'a> {
         else {
             return;
         };
+        if let Some(clause) = n
+            .children()
+            .into_iter()
+            .find(|c| c.ty() == b"base_class_clause")
+        {
+            // A base must already be defined. An alias, an unknown type
+            // or multiple bases cannot justify falling back to a free function.
+            let mut types = clause
+                .children()
+                .into_iter()
+                .filter(|c| !matches!(c.ty(), b"access_specifier" | b"comment"));
+            let parent = scope.rsplit_once("::").map_or("", |p| p.0);
+            let base = types
+                .next()
+                .filter(|t| matches!(t.ty(), b"type_identifier" | b"qualified_identifier"))
+                .filter(|_| types.next().is_none() && !clause.has_error())
+                .map(|t| self.owner(parent, text(t, src)))
+                .filter(|name| facts.fields.contains_key(name));
+            facts.bases.insert(scope.to_owned(), base);
+        }
+        let fields = facts.fields.entry(scope.to_owned()).or_default();
         for field in body
             .children()
             .into_iter()
@@ -51,7 +72,7 @@ impl<'a> Names<'a> {
         {
             for d in declarators(field) {
                 if let Some((name, false)) = binding(d, src, false) {
-                    fields.insert(name, declared_type(field, src));
+                    fields.insert(name, declared_type(field, src).map(str::to_owned));
                 }
             }
         }
@@ -207,7 +228,7 @@ fn bindings(
     global: bool,
     src: &[u8],
     scope: &str,
-    names: &mut Names<'_>,
+    names: &mut Names,
     facts: &mut Facts,
 ) {
     for d in declarators(n) {
@@ -269,7 +290,7 @@ fn method_bindings(
 fn call(
     n: Node,
     src: &[u8],
-    names: &Names<'_>,
+    names: &Names,
     facts: &Facts,
     scope: &str,
     initializer: bool,
@@ -285,13 +306,23 @@ fn call(
             .rev()
             .find(|v| v.name == name && v.visible.contains(&n.start()))
     };
-    let member = |name: &str| names.fields.get(scope)?.get(name).copied();
+    let member = |name: &str| Some(facts.fields.get(scope)?.get(name)?.as_deref());
+    let mut file_value = false;
     let (token, owner) = match callee.ty() {
         b"identifier" => {
             let name = text(callee, src);
-            if visible(name).is_some()
-                || member(name).is_some()
-                || facts.objc.binding(name, n.start()).is_some()
+            // A local wins immediately. Both trees can see the same file
+            // declaration, which only hides a target at file scope.
+            if let Some(value) = visible(name) {
+                if !value.global {
+                    return None;
+                }
+                file_value = true;
+            }
+            if facts
+                .objc
+                .binding(name, n.start())
+                .is_some_and(|(_, param)| param || !file_value)
             {
                 return None;
             }
@@ -364,6 +395,7 @@ fn call(
         at: token.start(),
         name: text(token, src).into(),
         owner,
+        file_value,
         initializer_scope: initializer.then(|| scope.to_owned()),
     })
 }
@@ -398,7 +430,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                     } else {
                         format!("{scope}::{name}").into()
                     };
-                    names.enter(&scope, n, src);
+                    names.enter(&scope, n, src, facts);
                 }
             }
             // A namespace can introduce a type without defining it. Stop
@@ -419,10 +451,7 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
                 if let Some(id) =
                     alias.filter(|t| matches!(t.ty(), b"type_identifier" | b"identifier"))
                 {
-                    names
-                        .fields
-                        .entry(format!("{scope}::{}", text(id, src)))
-                        .or_default();
+                    names.scopes.insert(format!("{scope}::{}", text(id, src)));
                 }
             }
             b"function_definition" => {

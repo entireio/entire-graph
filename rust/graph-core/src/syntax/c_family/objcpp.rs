@@ -18,6 +18,10 @@ pub(crate) struct Facts {
     // C++ symbol names omit the enclosing namespace. Keep the parsed owner
     // separate from the public names, including for out-of-line definitions.
     pub scopes: HashMap<usize, String>,
+    // Only class definitions have field maps. For a class with a base
+    // clause, None means the base cannot be identified unambiguously.
+    pub fields: HashMap<String, HashMap<String, Option<String>>>,
+    pub bases: HashMap<String, Option<String>>,
     // Namespace blocks can reopen. Unlike class fields, these values
     // become visible only at their point of declaration.
     namespace_values: HashMap<String, HashMap<String, NamespaceValue>>,
@@ -38,6 +42,7 @@ pub(crate) struct Call {
     pub at: usize,
     pub name: String,
     pub owner: Option<String>,
+    pub file_value: bool,
     // File-level initializers have no caller symbol to supply a lexical scope.
     pub initializer_scope: Option<String>,
 }

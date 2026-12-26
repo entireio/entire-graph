@@ -796,6 +796,90 @@ namespace other::sensors { int fallback() { return pick(4); } }
 }
 
 #[test]
+fn bare_calls_search_base_members_before_outer_functions() {
+    let src = r#"int pulse() { return 0; }
+struct Base { int pulse() { return 1; } };
+struct Meter : Base { int read() { return pulse(); } };
+struct Gauge : public Meter {
+    int sample();
+    int direct() { return ::pulse(); }
+};
+int Gauge::sample() { return pulse(); }
+struct Local : Base {
+    int read() { return pulse(); }
+    int pulse() { return 2; }
+};
+struct Empty {};
+struct Other : Empty { int read() { return pulse(); } };
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "Gauge.direct -> pulse",
+                "Local.read -> Local.pulse",
+                "Meter.read -> Base.pulse",
+                "Other.read -> pulse",
+                "sample -> Base.pulse"
+            ]
+        );
+    }
+}
+
+#[test]
+fn inherited_values_and_uncertain_bases_block_global_fallback() {
+    let src = r#"int pulse() { return 0; }
+struct Callback { int (*pulse)(); };
+struct Meter : Callback { int read() { return pulse(); } };
+struct Imported : Missing { int read() { return pulse(); } };
+struct First { int pulse() { return 1; } };
+struct Second { int pulse() { return 2; } };
+struct Both : First, Second { int read() { return pulse(); } };
+struct Own : Missing { int read() { return pulse(); } int pulse() { return 3; } };
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(calls(&inv), ["Own.read -> Own.pulse"]);
+    }
+}
+
+#[test]
+fn outer_values_hide_only_more_distant_callables() {
+    let src = r#"int pulse;
+struct Meter {
+    int pulse() { return 1; }
+    int read() { return pulse(); }
+    int indirect(int (*pulse)()) { return pulse(); }
+};
+struct Gauge : Meter { int sample() { return pulse(); } };
+namespace panel {
+    int pulse() { return 2; }
+    int measure() { return pulse(); }
+}
+"#;
+    for suffix in [
+        "",
+        "@implementation Panel\n- (int)value { return 3; }\n@end\n",
+    ] {
+        for full in [false, true] {
+            let inv = inventory(&format!("{src}{suffix}"), false, full);
+            assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+            assert_eq!(
+                calls(&inv),
+                [
+                    "Gauge.sample -> Meter.pulse",
+                    "Meter.read -> Meter.pulse",
+                    "measure -> pulse"
+                ]
+            );
+        }
+    }
+}
+
+#[test]
 fn callback_fields_hide_free_functions_throughout_the_class() {
     let field = "int (*signal)() = other;";
     for (before, after) in [(field, ""), ("", field)] {
