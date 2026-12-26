@@ -435,10 +435,11 @@ pub(crate) struct ModuleFacts {
     /// source module, and `*` for `export type * from`.
     pub type_exports: HashSet<String>,
     /// Each name a top-level function, class or variable declaration
-    /// binds, with the byte range of the value it declares: the function
-    /// or class declaration, or a variable's class, function or arrow
-    /// function initialiser. A class expression binds only the variable.
-    pub values: HashMap<String, Vec<std::ops::Range<usize>>>,
+    /// binds, with the byte position of the declared name and the byte
+    /// range of the value it declares: the function or class declaration,
+    /// or a variable's class, function or arrow function initialiser. A
+    /// class expression binds only the variable.
+    pub values: HashMap<String, Vec<(usize, std::ops::Range<usize>)>>,
     /// Whether an `export * from` statement re-exports another module's
     /// values; `export type * from` does not.
     pub value_star: bool,
@@ -602,19 +603,19 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
 }
 
 /// The names a top-level declaration binds to a function or class, with
-/// the byte range of that value. A variable binds only a class, function
-/// or arrow function initialiser; the name of a named class or function
-/// expression binds inside itself only.
+/// the position of the name and the byte range of that value. A variable
+/// binds only a class, function or arrow function initialiser; the name
+/// of a named class or function expression binds inside itself only.
 fn declared_values(
     decl: Node,
     src: &[u8],
-    values: &mut HashMap<String, Vec<std::ops::Range<usize>>>,
+    values: &mut HashMap<String, Vec<(usize, std::ops::Range<usize>)>>,
 ) {
     let mut bind = |name: Node, value: Node| {
         values
             .entry(text(src, name).to_owned())
             .or_default()
-            .push(value.start()..value.end());
+            .push((name.start(), value.start()..value.end()));
     };
     match decl.ty() {
         b"function_declaration"

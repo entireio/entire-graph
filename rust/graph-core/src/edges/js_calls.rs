@@ -23,12 +23,14 @@ fn top_level_values<'a>(
     file: &'a File,
     name: &str,
 ) -> Option<&'a Symbol> {
-    let ranges = aliases.with(&file.path, |facts| {
-        let ranges = facts.values.get(name)?;
-        ranges
+    // Visibility is decided where the name is declared: a named class or
+    // function expression's own name binds inside the value only.
+    let ranges: Vec<_> = aliases.with(&file.path, |facts| {
+        let values = facts.values.get(name)?;
+        values
             .iter()
-            .all(|r| facts.declaration_at(name, r.start) == Some(&facts.program))
-            .then(|| ranges.clone())
+            .all(|(at, _)| facts.declaration_at(name, *at) == Some(&facts.program))
+            .then(|| values.iter().map(|(_, r)| r.clone()).collect())
     })?;
     let candidates: Vec<_> = file
         .symbols
@@ -1849,27 +1851,50 @@ mod tests {
     #[test]
     fn a_named_class_expression_binds_only_its_variable() {
         // `A` binds the class; its own name `B` binds inside it only, and
-        // its base `C` stays the imported class.
+        // its base `C` stays the imported class. A class or function
+        // expression named like its variable is the variable's value; a
+        // function expression's other own name `H` binds inside it only.
         let named = "import { C } from \"./c\";\n\
             const A = class B extends C {};\n\
+            const Same = class Same {};\n\
+            const Fn = function Fn() { return 1; };\n\
+            const G = function H() { return 2; };\n\
             const ToA = A;\n\
             const ToB = B;\n\
             const ToC = C;\n\
+            const ToSame = Same;\n\
+            const ToFn = Fn;\n\
+            const ToH = H;\n\
             export function na() { return new ToA(); }\n\
             export function nb() { return new ToB(); }\n\
-            export function nc() { return new ToC(); }\n";
+            export function nc() { return new ToC(); }\n\
+            export function ns() { return new ToSame(); }\n\
+            export function nf() { return ToFn(); }\n\
+            export function nh() { return ToH(); }\n\
+            export class SubSame extends ToSame {}\n\
+            export class SubB extends ToB {}\n";
         let files = [("c.ts", "export class C {}\n"), ("named.ts", named)];
         for full in [true, false] {
             let rows = typed_in(&files, &["CALLS", "CONSTRUCTS"], full);
             assert_eq!(
                 leaving(&rows, "named.ts"),
                 [
+                    "CALLS named.ts:nf[function] -> named.ts:Fn[function] exact 0.9",
                     "CONSTRUCTS named.ts:na[function] -> named.ts:B[class] exact 0.9",
                     "CONSTRUCTS named.ts:nc[function] -> c.ts:C[class] import_resolved 0.86",
+                    "CONSTRUCTS named.ts:ns[function] -> named.ts:Same[class] exact 0.9",
                 ],
                 "full={full}"
             );
         }
+        assert_eq!(
+            leaving(&typed(&files, &["EXTENDS"]), "named.ts"),
+            [
+                "EXTENDS named.ts:B[class] -> c.ts:C[class] name_only 0.85",
+                "EXTENDS named.ts:SubB[class] -> external:type:ToB name_only 0.8",
+                "EXTENDS named.ts:SubSame[class] -> named.ts:Same[class] exact 0.9",
+            ]
+        );
     }
 
     #[test]
