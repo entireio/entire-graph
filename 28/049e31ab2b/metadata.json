@@ -1,0 +1,53 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "28049e31ab2b",
+  "strategy": "manual-commit",
+  "branch": "graph/3641-bash-script-dir-paths",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/syntax/module_sites.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/28/049e31ab2b/0/metadata.json",
+      "transcript": "/28/049e31ab2b/0/full.jsonl",
+      "compact_transcript": "/28/049e31ab2b/0/transcript.jsonl",
+      "content_hash": "/28/049e31ab2b/0/content_hash.txt",
+      "prompt": "/28/049e31ab2b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 51723,
+    "cache_read_tokens": 6680197,
+    "output_tokens": 32008,
+    "api_call_count": 36,
+    "subagent_tokens": {
+      "input_tokens": 8,
+      "cache_creation_tokens": 53565,
+      "cache_read_tokens": 105962,
+      "output_tokens": 19690,
+      "api_call_count": 4
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "415206d8dce5c3ca9595374f6ee5c0866f971b15"
+  ]
+}
