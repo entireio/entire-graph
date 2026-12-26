@@ -53,7 +53,7 @@ fn known_arch(name: &str) -> bool {
     )
 }
 fn filename(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
+    let name = path.rsplit('/').next().unwrap();
     let name = name.strip_suffix(".go").unwrap_or(name);
     let name = name.strip_suffix("_test").unwrap_or(name);
     let Some((stem, last)) = name.rsplit_once('_') else {

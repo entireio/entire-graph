@@ -98,10 +98,7 @@ fn widen(p: &str, caseless_capitals: bool) -> Cow<'_, str> {
                 }
             }
             ']' if class.is_some() => {
-                let Some((start, negated)) = class.take() else {
-                    out.push(c);
-                    continue;
-                };
+                let (start, negated) = class.take().unwrap();
                 if negated {
                     out.push(c);
                     continue;

@@ -167,6 +167,19 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## OCaml local bindings
+
+The Rust engine resolves unqualified calls within lexical scope. Function
+and `fun` parameters, `match` patterns, local `let` patterns (including
+tuples) and `for` variables hide outer names only within their scope.
+For example, in `Some helper -> helper 3`, the call has no `CALLS` edge
+to an outer `helper`. Other arms can still call the outer function.
+
+Local `let ... in` bindings have no symbol or incoming `CALLS` edge, even
+when they define functions. In a nonrecursive `let`, the right-hand side
+can still call an earlier definition. For example, the call in
+`let solo x = solo x` resolves to the preceding `let solo x = x`.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including
@@ -353,6 +366,33 @@ adds `INHERITS` for `is`, `USES_TYPE` for `using Library for Type`, and
 `EMITS` for emitted events. Resolution uses source declarations and repository
 paths. External remappings, bytecode and ABI analysis are outside its scope.
 
+## Protocol Buffers imports and types
+
+With the default Rust engine, Protocol Buffers reads imports and type
+references from each file's syntax tree. An `import` reports its
+`external:import:` target and, when the path names exactly one workspace
+file, relative to the importing file or as an include path, `IMPORTS` to that
+file too. In the full profile, field types give `USES_TYPE`, and rpc request
+and response types `PARAM_TYPE` and `RETURNS_TYPE`, resolved through package
+and nested-message scopes in the file, its imports and their public imports.
+A reference becomes an edge only when exactly one declaration in exactly one
+file is reachable that way. When the file has an import that names no single
+workspace file, or reaches a public import that does not, only a fully
+qualified name with a leading dot gets an edge: the import could declare any
+other. Type names are read from their identifiers, leaving comments out; a
+name that is not a clean dotted name gets no edge. A limit acts on the one
+name: a declaration, scope or reference over 1024 bytes, or a reference
+nested more than 32 scopes deep, gets no edge and counts as skipped, and the
+rest of the file resolves as before. A file whose package is not a clean dotted name offers
+no targets and binds only leading-dot names. A file whose references times
+symbols are over 50 million, or whose import walk visits more than 4096
+files, gets no type edges. A file where a name was skipped for size, or a
+work budget ran out, reports one `E_PROTO_TYPE_BUDGET_EXCEEDED` partial
+failure; its imports still resolve.
+
+Clojure, F#, Haskell and R keep the ordinary scans and gain no import or
+cross-file reference resolution here; that is left to follow-up work.
+
 ## Script languages
 
 The [Rust engine](rust-engine.md) provides semantic support for Common Lisp,
@@ -449,6 +489,38 @@ Delphi and Lazarus forms (`.dfm`, `.lfm`) reference their class via
 `USES_TYPE` and name their event handlers via `CALLS`. Binary forms are
 reported as partial failures. The scanner assumes no conditional symbols
 are defined and does not expand include files or evaluate compiler expressions.
+
+## Objective-C methods and messages
+
+The default Rust engine qualifies an Objective-C method by its class and full
+selector: `Cache.refresh` for a unary method and
+`Cache.moveLayout:intoGroupType:` for one with keyword parameters. The symbol's
+`name` is the selector's first part, so a lookup by `moveLayout` lists every
+selector that starts with it, while the qualified name picks one. The signature
+keeps the leading `+` of a class method or `-` of an instance method. A class
+method and an instance method with the same selector are separate symbols.
+
+In the full profile a message send binds by its receiver and full selector. A
+send to a class name, as in `[Cache refresh]`, binds to the class method. A send
+to a parameter or variable declared as a pointer to a class, as in
+`[cache refresh]` with `Cache *cache`, binds to that class's instance method. A
+send to `self` binds on the side of the enclosing method. Superclasses declared
+in the repository are searched when the class does not declare the selector.
+Parameters, locals, `@catch` parameters and fast-enumeration variables hide an
+outer name only where C scopes them. A method of a Swift class that
+Objective-C can see answers only its full selector, read from the Swift syntax tree: an explicit `@objc(name:parts:)`, or
+Swift's rule for an `@objc` method (`load(x:)` is `loadWithX:`, `run(_:other:)`
+is `run:other:`, `init(x:)` is `initWithX:`), on the side its `static` or `class`
+modifier gives. A member of an `@objcMembers` class counts as `@objc` unless it
+is private or `@nonobjc`, and a `throws` method gains an `error:` part, before
+a trailing closure or at the end (`AndReturnError:` without parameters). A
+Swift method without exposure, an `async` one without an explicit selector,
+and one with a first label that is, or follows a base name ending in, a
+preposition (where Swift's rule changes) get no edge.
+Any other receiver, such as `super`, an `id`, a nested message or a call, gets
+no edge, and so does a selector that several methods answer unless exactly one
+of them is in the caller's file. The legacy Go engine
+keeps its own naming.
 
 ## Source encodings
 

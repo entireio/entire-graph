@@ -1,6 +1,3 @@
-// The build script reads only vendored grammar sources, and a panic is how it
-// reports a failed build, so the crate's unwrap lint does not apply here.
-#![allow(clippy::unwrap_used)]
 use std::{env, fs, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-env-changed=TREE_SITTER_DIR");

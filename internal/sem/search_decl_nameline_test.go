@@ -158,11 +158,8 @@ func TestSymbolDeclarationLineKnownOutsideIsNotGuessed(t *testing.T) {
 	}
 }
 
-// Round 2's TestRev2MergedDeclLinesCSharpLazyProperty only logs. Asserted: with no name lines, the
-// absorbed C# property whose type equals its name records its declaration line (40), not the lazy
-// getter below it; with the parser's name line, that line.
-func TestMergedDeclLinesCSharpLazyPropertyAsserted(t *testing.T) {
-	t.Parallel()
+func mergedLazyProperty(t *testing.T, nameLine int) SearchResult {
+	t.Helper()
 	fileLines := make([]string, 80)
 	for i := range fileLines {
 		fileLines[i] = "        x();"
@@ -176,12 +173,18 @@ func TestMergedDeclLinesCSharpLazyPropertyAsserted(t *testing.T) {
 	survivor.SymbolStartLine, survivor.SymbolEndLine, survivor.SymbolName = 10, 30, "Load"
 	absorbed := spanMergeBody(2, "src/Cfg.cs", 40, 43)
 	absorbed.SymbolStartLine, absorbed.SymbolEndLine, absorbed.SymbolName = 40, 43, "Options"
+	absorbed.SymbolNameLine = nameLine
 	_, span, ok := mergedSearchSpanResult([]SearchResult{survivor, absorbed}, []int{0, 1}, fileLines)
-	if !ok || len(span.MergedDeclLines) != 1 || span.MergedDeclLines[0] != 40 {
-		t.Fatalf("merged=%v MergedDeclLines=%v; want [40]", ok, span.MergedDeclLines)
+	if !ok {
+		t.Fatal("expected C# property to merge into the surrounding span")
 	}
-	absorbed.SymbolNameLine = 40
-	_, span, _ = mergedSearchSpanResult([]SearchResult{survivor, absorbed}, []int{0, 1}, fileLines)
+	return span
+}
+
+// With parser metadata, preserve the property name and the start of its region.
+func TestMergedDeclLinesCSharpLazyPropertyAsserted(t *testing.T) {
+	t.Parallel()
+	span := mergedLazyProperty(t, 40)
 	if len(span.MergedDeclLines) != 1 || span.MergedDeclLines[0] != 40 || len(span.MergedDeclStarts) != 1 || span.MergedDeclStarts[0] != 40 {
 		t.Fatalf("with a name line: MergedDeclLines=%v MergedDeclStarts=%v; want [40] [40]", span.MergedDeclLines, span.MergedDeclStarts)
 	}

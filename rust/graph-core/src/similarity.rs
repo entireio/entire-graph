@@ -19,8 +19,7 @@ static COEFFICIENTS: LazyLock<[(u64, u64); 64]> = LazyLock::new(|| {
 });
 fn signature(block: &str) -> Option<[u64; 64]> {
     static TOKEN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*|[^ \t\r\n\x0cA-Za-z0-9_]")
-            .expect("static pattern")
+        regex::Regex::new(r"[A-Za-z_][A-Za-z0-9_]*|[^ \t\r\n\x0cA-Za-z0-9_]").unwrap()
     });
     let text = masked(block).to_lowercase();
     let mut shingles = HashSet::new();

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestCacheEngineRejectsPreviousRustRevision(t *testing.T) {
@@ -41,6 +42,11 @@ func TestCacheEngineTracksCompanionContents(t *testing.T) {
 		t.Helper()
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, []byte(contents), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		// Equal size and mtime must not hide an in-place replacement.
+		stamp := time.Unix(1_600_000_000, 0)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
 		t.Setenv("ENTIRE_GRAPH_RUST_BINARY", path)

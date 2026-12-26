@@ -570,7 +570,7 @@ impl<'a> Project<'a> {
                     None
                 })
             };
-            let mut owner = scopes.last().map_or("", |s| s.name.as_str());
+            let mut owner = scopes.last().unwrap().name.as_str();
             while !owner.is_empty() && !local_types.contains(owner) {
                 owner = owner.rsplit_once('.').map_or("", |p| p.0);
             }

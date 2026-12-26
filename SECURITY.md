@@ -21,10 +21,10 @@ outside what that document states is in scope.
 ## How the code is checked
 
 Every pull request runs the security workflow: `cargo deny` checks the Rust
-engine's dependencies for RustSec advisories, licences and sources, a Clippy
-lint denies `unwrap` in the engine's non-test code, and every GitHub Action is
-pinned to a commit SHA. The `unwrap` lint does not yet cover the `edges` and
-`syntax` modules, which still carry an `allow` in `rust/graph-core/src/lib.rs`.
+engine's dependencies for RustSec advisories, licences and sources, every
+GitHub Action is pinned to a commit SHA, and a lint fails on any `unwrap` or
+`expect` call in the engine's non-test code that is not on its allow-list
+(`rust/graph-core/unwrap-allowlist.txt`, a count per file that only shrinks).
 CodeQL analyzes the Go host and the Rust engine through the repository's
 default code scanning setup, a repository setting that this tree does not
 contain; GitHub rejects an advanced CodeQL workflow while that setup is on.

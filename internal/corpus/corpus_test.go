@@ -66,6 +66,7 @@ func runCorpusShard(t *testing.T, shard int) {
 	// Runs once every fixture subtest of this shard has finished.
 	t.Cleanup(func() { requireShardReplayed(t, replayed.Load(), assigned.Load()) })
 	fixtures := listFixtures(t)
+	calls := readCallCases(t, fixtures)
 	for i, name := range fixtures {
 		if i%corpusShards != shard {
 			continue
@@ -80,7 +81,7 @@ func runCorpusShard(t *testing.T, shard int) {
 					replayed.Add(1)
 				}
 			}()
-			runFixture(t, name)
+			runFixture(t, name, calls[name])
 		})
 	}
 }
@@ -208,8 +209,8 @@ func TestCorpusInventory(t *testing.T) {
 			t.Errorf("alias %s names %s, which is not a stored fixture", alias, target)
 		}
 	}
-	if total := len(fixtures) + len(aliases); total != 1813 {
-		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1813", len(fixtures), len(aliases), total)
+	if total := len(fixtures) + len(aliases); total != 1815 {
+		t.Fatalf("%d stored fixtures and %d aliases name %d fixtures, want the whole corpus of 1815", len(fixtures), len(aliases), total)
 	}
 }
 
@@ -279,7 +280,7 @@ func listFixtures(t *testing.T) []string {
 		case ".golden", ".gap":
 			others[rel] = name
 		default:
-			if rel != "README.md" && rel != "aliases.txt" {
+			if rel != "README.md" && rel != "aliases.txt" && rel != "calls.txt" {
 				return fmt.Errorf("unexpected file testdata/%s", rel)
 			}
 		}
@@ -301,7 +302,7 @@ func listFixtures(t *testing.T) []string {
 	return fixtures
 }
 
-func runFixture(t *testing.T, name string) {
+func runFixture(t *testing.T, name string, calls callCase) {
 	data, err := os.ReadFile(filepath.Join("testdata", filepath.FromSlash(name)+".fixture"))
 	if err != nil {
 		t.Fatal(err)
@@ -313,7 +314,7 @@ func runFixture(t *testing.T, name string) {
 	if runtime.GOOS == "windows" && !allWindowsSafe(files) {
 		t.Skip("Windows cannot create one of the fixture's file names")
 	}
-	got := buildFixture(t, files, plainPath(files))
+	got := buildFixtureWithCalls(t, files, plainPath(files), name, calls)
 
 	goldenPath := filepath.Join("testdata", filepath.FromSlash(name)+".golden")
 	if *update {
@@ -431,6 +432,11 @@ var untrackedSkippedDirs = map[string]bool{
 // snapshot through the chosen path and renders it.
 func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 	t.Helper()
+	return buildFixtureWithCalls(t, files, plain, "", callCase{})
+}
+
+func buildFixtureWithCalls(t *testing.T, files []corpus.File, plain bool, name string, calls callCase) string {
+	t.Helper()
 	// The directory name becomes the repository key; keep it fixed so output
 	// does not depend on the temporary directory.
 	dir := filepath.Join(t.TempDir(), "fixture")
@@ -447,7 +453,7 @@ func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 	// provider refuses as a whole.
 	snapshot, err := sem.BuildProviderSnapshotWithOptions(t.Context(), dir, "0.0.0-test", sem.ProviderSnapshotOptions{Worktree: plain})
 	if err != nil {
-		if !fixtureRefusal(err) {
+		if calls.want != nil || !fixtureRefusal(err) {
 			t.Fatalf("build failed for a reason that is not the fixture's own input, so there is no output to compare: %v", err)
 		}
 		return "error " + newCleaner(dir).quote(err.Error()) + "\n"
@@ -463,6 +469,7 @@ func buildFixture(t *testing.T, files []corpus.File, plain bool) string {
 		}
 		snapshot.Header.Warnings = kept
 	}
+	calls.check(t, name, snapshot)
 	return render(snapshot, newCleaner(dir))
 }
 

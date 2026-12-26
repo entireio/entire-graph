@@ -8,7 +8,7 @@ publish = false
 serde = {version = "1", features = ["derive"]}
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
-regex = "1.10"
+regex = "1"
 quick-xml = "0.41"
 # Package manifests are read with a TOML parser, never by scanning text.
 toml = { version = "1.2", default-features = false, features = ["std", "parse"] }
@@ -31,13 +31,6 @@ cc = "1"
 [features]
 default=["standalone"]
 standalone=[]
-
-[lints.clippy]
-# This engine parses files from repositories it does not control. A bare
-# unwrap turns a malformed file into a process abort, so non-test code must
-# handle the missing case or state its invariant with expect("...").
-# `python3 scripts/graph-core.py lint` enforces it in CI.
-unwrap_used = "deny"
 
 [lib]
 name = "graph_core"

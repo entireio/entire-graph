@@ -346,10 +346,7 @@ pub(crate) fn run() -> io::Result<()> {
         std::thread::scope(|scope| -> io::Result<_> {
             let task = scope.spawn(|| crate::incremental::prepare(&inv, raw));
             declarations(&inv, &mut out)?;
-            Ok(Some(
-                task.join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-            ))
+            Ok(Some(task.join().unwrap()))
         })?
     } else {
         declarations(&inv, &mut out)?;

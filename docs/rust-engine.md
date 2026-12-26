@@ -11,11 +11,15 @@ not search PATH or the repository for a worker. The CLI supplies source
 through private local pipes. No runtime downloads are needed.
 
 The Entire index installer extracts only the CLI from the archive.
-Release builds and `scripts/install-local.sh` embed the matching companion
-and its build digest. The status line and cache lookups use that digest
+Release builds and `scripts/install-local.sh` embed a Zstandard-compressed copy
+of the companion and the SHA-256 digest of the uncompressed executable.
+The status line and cache lookups use that digest
 without extracting the worker. Before execution, the CLI verifies the
 worker against it. If a sibling is absent or stale, the CLI writes a
 private `standalone-graph-<digest>` executable beside the installed CLI.
+It decompresses only on installation or repair, limits the decoder window
+and output length, and verifies the byte count and digest before publication.
+Each subsequent launch verifies the installed executable without unpacking it.
 It repairs corrupt private copies and leaves unrelated siblings intact.
 First installation of the private copy requires a writable directory with
 hard link support. For a read-only installation, unpack the full archive.
@@ -114,12 +118,30 @@ detector, which outlasts the 30-minute package limit on an 8-core machine.
 After changing Go code that shares state across goroutines, also run
 `mise run test:race`.
 
-The engine parses files it does not control, so `Cargo.toml` denies
-Clippy's `unwrap_used` in non-test code: handle the missing case, or
-state the invariant with `expect("...")`. `mise run lint:rust` (part of
-`check`) enforces it. The `edges` and `syntax` modules are not yet
-converted and carry an `allow` at their `mod` declarations in `lib.rs`.
-The security workflow also runs `cargo deny` against
+For a local edit, run a named regression, for example
+`mise run test:focus -- ./internal/sem TestCacheEngineTracksCompanionContents`.
+Go is the host for both engines. Many Go tests run the default Rust
+companion through real searches or corpus fixtures. Tests that exercise the
+frozen parser directly include `TestGoDeclarationsLostAgreesWithCleanParses`
+and the subprocess crash check `TestRAssignmentChainIsBoundedNotFatal`.
+Both stay in the full suite.
+
+On macOS and Linux the full mise Go tasks give the CLI and semantic test
+binaries a private, read-only copy of the companion. Each binary hashes its
+copy once during setup and removes it on exit. Explicit replacement paths
+still use content hashing. The setting `ENTIRE_GRAPH_TEST_PIN` is consumed
+only by test setup. On macOS the Git-heavy test packages also shorten the
+default system temporary path to reduce repeated filesystem checks. A custom
+`TMPDIR` is preserved.
+
+Engine code must not gain new `unwrap` or `expect` calls outside tests.
+`scripts/unwrap-allowlist.py check` compares the calls in
+`rust/graph-core/src` with `rust/graph-core/unwrap-allowlist.txt`, a count
+per file, and fails when a file has more calls than its entry or fewer.
+Handle the missing case in new code. After removing calls, run
+`python3 scripts/unwrap-allowlist.py update` so the list only shrinks.
+`mise run lint:rust` (part of `check`) and the security workflow run the
+check. The security workflow also runs `cargo deny` against
 `rust/graph-core/deny.toml` for advisories, licences and sources, and
 `scripts/cargo-deny-canary.py` proves the policy fails on a seeded
 advisory and a seeded licence.

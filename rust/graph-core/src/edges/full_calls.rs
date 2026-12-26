@@ -8,6 +8,7 @@ mod hierarchy;
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
 mod nominal;
+mod objc;
 mod python_calls;
 mod receivers;
 #[cfg(test)]
@@ -39,6 +40,7 @@ pub(super) struct Index<'a> {
     php_properties: HashMap<&'a str, HashMap<String, String>>,
     properties: HashMap<&'a str, HashMap<String, String>>,
     cpp_namespaces: HashMap<&'a str, Vec<(usize, String)>>,
+    objc: objc::Methods<'a>,
     // Kotlin class members and function-body bindings read from each file's
     // syntax tree, parsed once and only for files that are asked about.
     kotlin_facts:
@@ -207,6 +209,46 @@ impl Calls<'_> {
             },
             emit,
         );
+    }
+
+    /// Receiver calls outside every declaration, credited to the file. `top`
+    /// is the file's source with every declaration blanked in place, so its
+    /// offsets are file offsets. The scan runs as a caller with an empty id,
+    /// the key syntax scopes give the top level, and its edges leave from
+    /// the file like every other top-level call. `seen` holds the kinds and
+    /// targets the file already calls, which are not repeated.
+    pub(super) fn top_level_receivers(
+        &self,
+        index: &Index<'_>,
+        top: &str,
+        at: usize,
+        seen: &HashSet<(String, String)>,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        // `at` places the caller in the file, for the namespace and `use`
+        // scope a PHP section is resolved in.
+        let file = Symbol {
+            file_path: self.source.path.as_str().into(),
+            language: self.source.language.as_str().into(),
+            source_start_byte: at,
+            ..Default::default()
+        };
+        self.receivers(index, &file, top, 0, &mut |mut r| {
+            if !r.from_id.is_empty() {
+                return emit(r);
+            }
+            // Only calls: field and member accesses need a declaration.
+            if !matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS" | "ASYNC_CALLS")
+                || seen.contains(&(r.kind.clone(), r.to_id.clone()))
+            {
+                return;
+            }
+            r.from_id = self.source.id.clone();
+            let detail = r.evidence.first().map(|e| e.detail.clone());
+            r.evidence.clear();
+            self.call_site(&mut r, None, detail.as_deref().unwrap_or_default());
+            emit(r)
+        });
     }
 
     pub(super) fn call_site(&self, r: &mut Relation, from: Option<&Symbol>, name: &str) {
@@ -541,7 +583,8 @@ impl Calls<'_> {
         if ruby.is_some() {
             ruby::suffixes(block, &mut names);
         }
-        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
+        // Shell commands at the top level of a script are calls too.
+        if matches!(lang, "Bash" | "Zsh") {
             shell::scan(block, &mut names, tokens.as_mut());
         }
         let rust;
@@ -821,7 +864,7 @@ pub(super) fn async_calls(
         }
     }
     for (name, offsets) in names {
-        if name == from.name {
+        if name == from.name && !matches!(from.kind.as_str(), "test" | "task") {
             continue;
         }
         for mut r in targets(name, &offsets) {
@@ -840,7 +883,7 @@ pub(super) fn async_calls(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
+    fn inventory(files: &[(&str, &str)], full: bool) -> Inventory {
         let mut inv = Inventory {
             full,
             key: "local/unit".into(),
@@ -890,6 +933,11 @@ mod tests {
             f.symbols = crate::symbols::records(&inv.key, &f, parsed.entities);
             inv.files.push(f)
         }
+        inv
+    }
+
+    fn snapshot(files: &[(&str, &str)], full: bool) -> Vec<Relation> {
+        let inv = inventory(files, full);
         let mut rows = Vec::new();
         resolve(&inv, &mut |r| rows.push(r));
         rows
@@ -2611,11 +2659,236 @@ sub read_config {
     }
 
     #[test]
-    fn ocaml_reference_filter_only_applies_in_full_profile() {
+    fn ocaml_local_bindings_do_not_add_definition_candidates() {
+        let files = [
+            ("inside.ml", "let wrap () = let inner x = x in inner 1\n"),
+            ("outside.ml", "let inner x = x\n"),
+        ];
+        for full in [false, true] {
+            let inv = inventory(&files, full);
+            let candidates: Vec<_> = inv
+                .files
+                .iter()
+                .flat_map(|f| &f.symbols)
+                .filter(|s| s.name == "inner")
+                .map(|s| s.id.as_str())
+                .collect();
+            assert_eq!(candidates, ["local/unit:OCaml:outside.ml:function:inner"]);
+            assert!(!snapshot(&files, full).iter().any(|r| r.kind == "CALLS"));
+        }
+    }
+
+    #[test]
+    fn ocaml_only_unshadowed_calls_reach_the_file_binding() {
+        let control = "let helper x = x\nlet top () = helper 1\n";
+        let source = r#"let helper x = x
+let top () = helper 1
+let via_let () = let helper y = y + 1 in helper 2
+let via_match v = match v with | Some helper -> helper 3 | None -> 0
+let via_guard v = match v with | Some helper when helper 1 -> 1 | _ -> 0
+let via_fun () = List.iter (fun helper -> helper ()) []
+let via_param helper = helper 1
+let via_pair pair = let (helper, _) = pair in helper 1
+let via_for () = for helper = 0 to 1 do helper 1 done
+"#;
+        for full in [false, true] {
+            // Preserve the published ID even where a local used to collide.
+            for (text, id) in [
+                (control, "local/unit:OCaml:code.ml:function:helper"),
+                (
+                    source,
+                    "local/unit:OCaml:code.ml:function:helper#sig:3b4f3d86334b22d1",
+                ),
+            ] {
+                let inv = inventory(&[("code.ml", text)], full);
+                let helpers: Vec<_> = inv.files[0]
+                    .symbols
+                    .iter()
+                    .filter(|s| s.name == "helper")
+                    .map(|s| s.id.as_str())
+                    .collect();
+                assert_eq!(helpers, [id]);
+                let mut calls = Vec::new();
+                resolve(&inv, &mut |r| {
+                    if r.kind == "CALLS" {
+                        calls.push((r.from_id, r.to_id));
+                    }
+                });
+                assert_eq!(
+                    calls,
+                    [(
+                        "local/unit:OCaml:code.ml:function:top".to_owned(),
+                        id.to_owned()
+                    )],
+                    "full={full}"
+                );
+            }
+        }
+    }
+
+    fn assert_ocaml_calls_by_line(source: &str, expected: &[(usize, usize)]) {
+        for full in [false, true] {
+            let inv = inventory(&[("code.ml", source)], full);
+            let symbols = &inv.files[0].symbols;
+            let line = |id: &str| symbols.iter().find(|s| s.id == id).unwrap().start_line;
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((line(&r.from_id), line(&r.to_id)));
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(calls, expected, "full={full}");
+        }
+    }
+
+    #[test]
+    fn ocaml_nonrecursive_rebinding_uses_the_previous_definition() {
+        let source = r#"let solo x = x
+let solo x = solo x
+let later x = solo x
+let rec solo x = solo x
+let latest x = solo x
+let local () = let rec solo x = solo x in solo 1
+"#;
+        // The recursive definition hides its predecessors even in its own body.
+        assert_ocaml_calls_by_line(source, &[(2, 1), (3, 2), (5, 4)]);
+    }
+
+    #[test]
+    fn ocaml_method_can_call_its_enclosing_recursive_binding() {
+        let source = r#"let build n = n
+let rec build n =
+  object
+    method again = build (n + 1)
+  end
+"#;
+        assert_ocaml_calls_by_line(source, &[(4, 2)]);
+    }
+
+    #[test]
+    fn ocaml_method_cannot_call_its_enclosing_nonrecursive_binding() {
+        let source = r#"let build n =
+  object
+    method again = build (n + 1)
+  end
+"#;
+        assert_ocaml_calls_by_line(&format!("let build n = n\n{source}"), &[(4, 1)]);
+        assert_ocaml_calls_by_line(source, &[]);
+    }
+
+    #[test]
+    fn ocaml_same_line_method_and_enclosing_binding_own_distinct_calls() {
+        let source = r#"let build n = n
+let step n = n + 1
+let build n = let x = step n in object method again = build x end
+"#;
+        for full in [false, true] {
+            let inv = inventory(&[("code.ml", source)], full);
+            let endpoint = |id: &str| {
+                let s = inv.files[0].symbols.iter().find(|s| s.id == id).unwrap();
+                (s.name.as_str(), s.start_line)
+            };
+            let mut calls = Vec::new();
+            resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" {
+                    calls.push((endpoint(&r.from_id), endpoint(&r.to_id)));
+                }
+            });
+            calls.sort_unstable();
+            assert_eq!(
+                calls,
+                [(("again", 3), ("build", 1)), (("build", 3), ("step", 2))],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn ocaml_recursive_module_member_hides_the_outer_binding() {
+        assert_ocaml_calls_by_line(
+            "let build n = n\nmodule M = struct let rec build n = build (n - 1) end\n",
+            &[],
+        );
+    }
+
+    #[test]
+    fn ocaml_recursive_group_hides_earlier_bindings() {
+        let source = r#"let odd n = false
+let before n = odd n
+let rec even n = n = 0 || odd (n - 1)
+and odd n = n <> 0 && even (n - 1)
+let after n = even n
+"#;
+        // The group has a single symbol. Neither call targets the earlier odd.
+        assert_ocaml_calls_by_line(source, &[(2, 1), (5, 3)]);
+    }
+
+    #[test]
+    fn ocaml_bare_calls_ignore_module_members_and_respect_label_bindings() {
+        let source = r#"let helper x = x
+module M = struct
+  let helper x = x + 1
+end
+let top () = helper 1
+let label ~helper = helper 1
+let opt ?helper () = helper 1
+let alias ~helper:f = helper 1
+"#;
+        assert_ocaml_calls_by_line(source, &[(5, 1), (8, 1)]);
+    }
+
+    #[test]
+    fn ocaml_pattern_bindings_shadow_names_but_field_labels_do_not() {
+        let source = r#"let helper x = x
+let pun {helper} = helper 1
+let renamed {helper = other} = helper other
+let nested v = match v with | Some (_ as helper) -> helper 2 | None -> 0
+"#;
+        for full in [false, true] {
+            let files = [("code.ml", source)];
+            let inv = inventory(&files, full);
+            let mut names: Vec<_> = inv.files[0]
+                .symbols
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect();
+            names.sort_unstable();
+            assert_eq!(names, ["helper", "nested", "pun", "renamed"]);
+            let rows = snapshot(&files, full);
+            assert!(has_edge(&rows, "CALLS", ":renamed", ":helper"));
+            assert_eq!(rows.iter().filter(|r| r.kind == "CALLS").count(), 1);
+        }
+    }
+
+    #[test]
+    fn ocaml_shadowed_argument_does_not_hide_the_callee() {
+        let source = r#"let helper x = x
+let apply f = f 1
+let run helper = apply helper
+"#;
+        for full in [false, true] {
+            let rows = snapshot(&[("code.ml", source)], full);
+            assert!(has_edge(&rows, "CALLS", ":run", ":apply"));
+            assert_eq!(rows.iter().filter(|r| r.kind == "CALLS").count(), 1);
+        }
+    }
+
+    #[test]
+    fn ocaml_local_values_are_not_reference_targets() {
         let files = [(
             "code.ml",
             "let run x =\n  let value = 1 in\n  consume x value\n",
         )];
+        for full in [false, true] {
+            let rows = snapshot(&files, full);
+            assert!(!rows.iter().any(|r| r.kind == "CALLS"), "full={full}");
+        }
+    }
+
+    #[test]
+    fn ocaml_reference_filter_only_applies_in_full_profile() {
+        let files = [("code.ml", "let value = 1\nlet run x = consume x value\n")];
         for full in [false, true] {
             let rows = snapshot(&files, full);
             assert_eq!(

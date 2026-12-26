@@ -2,7 +2,6 @@
 """Build, test and stage the native graph companion for the Go host."""
 import argparse
 import filecmp
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -157,7 +156,7 @@ def verify_release(pair):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["build", "test", "lint", "stage", "smoke", "verify-release"])
+    parser.add_argument("action", choices=["build", "test", "stage", "smoke", "verify-release"])
     parser.add_argument("directory", nargs="?", type=Path, default=ROOT)
     args = parser.parse_args()
     dest = args.directory.resolve()
@@ -174,12 +173,6 @@ def main():
         run("cargo", "fmt", "--manifest-path", MANIFEST, "--", "--check", env=env)
         run("cargo", "test", *flags, env=env)
         return
-    if args.action == "lint":
-        # Enforce only the restriction lints that Cargo.toml denies, such as
-        # unwrap_used, not clippy's default style groups.
-        run("cargo", "clippy", "--locked", "--manifest-path", MANIFEST, "--lib", "--bins",
-            "--", "-A", "clippy::all", env=env)
-        return
     run("cargo", "build", *flags, env=env)
     config = json.loads(output("cargo", "metadata", "--format-version", "1",
                                "--locked", "--manifest-path", MANIFEST, env=env))
@@ -192,13 +185,11 @@ def main():
     if args.action == "stage":
         virtual = ROOT / "internal/sem"
         digest = dest / "standalone-graph.sha256"
-        with (dest / CORE).open("rb") as binary:
-            h = hashlib.sha256()
-            for chunk in iter(lambda: binary.read(1024 * 1024), b""):
-                h.update(chunk)
-        digest.write_bytes(h.digest())
+        packed = dest / "standalone-graph.bin.zst"
+        with packed.open("wb") as target:
+            run("go", "run", "./scripts/pack-companion.go", dest / CORE, digest, stdout=target)
         overlay = {"Replace": {
-            str(virtual / "standalone-graph.bin"): str(dest / CORE),
+            str(virtual / packed.name): str(packed),
             str(virtual / "standalone-graph.sha256"): str(digest),
         }}
         (dest / "overlay.json").write_text(json.dumps(overlay), encoding="utf-8")

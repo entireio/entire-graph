@@ -149,7 +149,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             lexical = open.last().copied();
             open.push(i);
-        } else if !dependency && e.start_line > 0 && e.end_line >= e.start_line {
+        } else if !dependency
+            && e.start_line > 0
+            && e.end_line >= e.start_line
+            && !(lang == "OCaml" && e.local)
+        {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -185,7 +189,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             // including literal dots preceding the compound extension.
             let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
             (lexical, view)
-        } else if (e.kind == "task" && crate::gradle::build(path))
+        } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
+            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
             || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
             || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
             || dependency
@@ -217,10 +222,19 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };
-            (
-                owner,
-                e.name.rsplit_once('.').map_or(e.name.as_str(), |p| p.1),
-            )
+            let name = e.name.rsplit('.').next().unwrap();
+            // An Objective-C method is qualified by its full selector and
+            // named by its first part, so `moveLayout` finds every selector
+            // that starts with it.
+            let name = if lang == "Objective-C" && e.kind == "method" {
+                name.split(':')
+                    .next()
+                    .filter(|first| !first.is_empty())
+                    .unwrap_or(name)
+            } else {
+                name
+            };
+            (owner, name)
         };
         let container_id = owner
             .map(|j| {
@@ -279,6 +293,11 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             signature_types: e.signature_types.clone(),
         });
     }
+    if file.language == "OCaml" {
+        // Keep local lets in the signature counts and ordinals above so
+        // surviving symbols retain their compound IDs. Never index them.
+        out.retain(|symbol| !symbol.local);
+    }
     crate::boundaries::append(key, file, &mut out);
     out
 }
@@ -292,7 +311,7 @@ fn directory(path: &str) -> &str {
 pub fn registration_aliases(inv: &mut Inventory) {
     use std::{collections::BTreeSet, sync::LazyLock};
     static HANDLER: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#""function"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)""#).expect("static pattern")
+        regex::Regex::new(r#""function"\s*:\s*"([A-Za-z_][A-Za-z0-9_]*)""#).unwrap()
     });
     let mut aliases = HashMap::<String, BTreeSet<String>>::new();
     for file in &inv.files {

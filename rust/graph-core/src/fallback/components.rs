@@ -223,11 +223,8 @@ fn template_end<'a>(
                     i += 2;
                     continue;
                 }
-                if let Some(name) = re!(r"^<([A-Za-z_$][\w$.:\-]*)[\s/>]")
-                    .captures(rest)
-                    .and_then(|m| m.get(1))
-                    .map(|g| g.as_str())
-                {
+                if let Some(m) = re!(r"^<([A-Za-z_$][\w$.:\-]*)[\s/>]").captures(rest) {
+                    let name = m.get(1).unwrap().as_str();
                     let attrs = &rest[1 + name.len()..];
                     // Attribute scanning collects no JSX tags, so this call
                     // cannot recurse further.
@@ -404,10 +401,13 @@ impl TemplateLocals {
     // Control blocks and element children both introduce scopes. Several
     // declarations may belong to the same branch or slot.
     fn leave_to(&mut self, depth: usize) {
-        while let Some((_, name)) = self.bindings.pop_if(|(level, _)| *level > depth) {
-            let Some(count) = self.active.get_mut(&name) else {
-                continue;
-            };
+        while self
+            .bindings
+            .last()
+            .is_some_and(|(level, _)| *level > depth)
+        {
+            let (_, name) = self.bindings.pop().unwrap();
+            let count = self.active.get_mut(&name).unwrap();
             *count -= 1;
             if *count == 0 {
                 self.active.remove(&name);
@@ -425,8 +425,7 @@ impl TemplateLocals {
             "#each" => {
                 re!(r"(?s)\s+as\s+((?:[\w$]+|\{.*\}|\[.*\])(?:\s*,\s*[\w$]+)?)\s*(?:\(.*\))?\s*$")
                     .captures(body)
-                    .and_then(|m| m.get(1))
-                    .map(|m| m.as_str())
+                    .map(|m| m.get(1).unwrap().as_str())
             }
             "#await" => re!(r"\s+(?:then|catch)\s+")
                 .find_iter(body)
@@ -465,7 +464,7 @@ impl TemplateLocals {
         }
         let mut pos = 0;
         while let Some(attr) = vue::attributes().captures_at(attrs, pos) {
-            pos = attr.get_match().end();
+            pos = attr.get(0).unwrap().end();
             let mut value = attr.iter().skip(2).flatten().next().map(|v| v.as_str());
             // Unquoted Svelte expressions can include whitespace, strings
             // and nested patterns. Consume them as a single attribute.

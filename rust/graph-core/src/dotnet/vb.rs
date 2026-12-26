@@ -456,9 +456,7 @@ impl Scope {
         params: &str,
         result: &str,
     ) {
-        let Some(&(from, _)) = stack.last() else {
-            return;
-        };
+        let from = stack.last().unwrap().0;
         let mut emit = |text: &str, kind| {
             let Some(prefix) =
                 re!(r"^(?:\([\s,]*\)\s*)*as\s+(?:<[^>]+>\s*)*(?:new\s+)?").find(text)
@@ -472,13 +470,13 @@ impl Scope {
             };
             // Don't read names from constructor arguments, default values
             // or the trailing Implements clause as additional type arguments.
-            let args = generic_args(&ty[head.get_match().end()..]).map_or("", |(args, _)| args);
+            let args = generic_args(&ty[head.get(0).unwrap().end()..]).map_or("", |(args, _)| args);
             for name in std::iter::once(head).chain(paths.captures_iter(args)) {
                 let name: String = name[1]
                     .chars()
                     .filter(|c| !c.is_whitespace() && !matches!(c, '[' | ']'))
                     .collect();
-                let first = name.split_once('.').map_or(name.as_str(), |p| p.0);
+                let first = name.split('.').next().unwrap();
                 if stack.iter().any(|(_, names)| names.contains(first)) {
                     continue;
                 }
@@ -717,12 +715,15 @@ pub(super) fn resolve<'a>(idx: &Index<'a>, edges: &mut Edges<'a>, text: &str) {
         for cap in re!(r"\b(new\s+)?([\p{L}_][\w.]*)(?:\s*\(|\s*$)").captures_iter(&code) {
             // A suffix such as GetValues().Clone() is not a bare call
             // to Clone in the current class.
-            if code[..cap.get_match().start()].trim_end().ends_with('.') {
+            if code[..cap.get(0).unwrap().start()]
+                .trim_end()
+                .ends_with('.')
+            {
                 continue;
             }
             let name = &cap[2];
             let construct = cap.get(1).is_some();
-            if construct && arrays.contains(&(cap.get_match().end() - 1)) {
+            if construct && arrays.contains(&(cap.get(0).unwrap().end() - 1)) {
                 continue;
             }
             if !construct

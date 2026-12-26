@@ -26,7 +26,7 @@ fn php_end(text: &str, mut pos: usize, close: &str) -> usize {
             re!(r#"^<<<[ \t]*["']?([A-Za-z_]\w*)["']?[ \t]*\r?\n"#).captures(tail)
         {
             let label = &open[1];
-            pos += open.get_match().end();
+            pos += open.get(0).unwrap().end();
             for line in text[pos..].split_inclusive('\n') {
                 let trimmed = line.trim_start();
                 if trimmed.strip_prefix(label).is_some_and(|rest| {
@@ -65,14 +65,12 @@ fn php_end(text: &str, mut pos: usize, close: &str) -> usize {
 // does not name a view. Blade-like text in PHP strings is inert.
 fn directive<'a>(s: &'a str, mut view: impl FnMut(&'a str)) -> usize {
     if let Some(d) = re!(r"^@(@?\w+)\s*\(").captures(s) {
-        let start = d.get_match().end();
+        let start = d.get(0).unwrap().end();
         if matches!(&d[1], "extends" | "include" | "component") {
             if let Some(name) =
                 re!(r#"^\s*(?:'([\w./-]+)'|"([\w./-]+)")\s*[,)]"#).captures(&s[start..])
             {
-                if let Some(name) = name.get(1).or(name.get(2)) {
-                    view(name.as_str());
-                }
+                view(name.get(1).or(name.get(2)).unwrap().as_str());
             }
         }
         return php_end(s, start, ")");
@@ -135,11 +133,8 @@ pub(super) fn scan<'a>(text: &'a str, mut visit: impl FnMut(usize, Site<'a>)) {
         } else if s.starts_with("<!--") {
             suppress_tags_until = vue::comment(text, pos);
             pos += 4;
-        } else if let Some(name) = re!(r"^<([A-Za-z][\w.-]*)(?:\s|/?>)")
-            .captures(s)
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str())
-        {
+        } else if let Some(open) = re!(r"^<([A-Za-z][\w.-]*)(?:\s|/?>)").captures(s) {
+            let name = open.get(1).unwrap().as_str();
             if let Some(component) = name.strip_prefix("x-") {
                 visit(pos, Site::Component(component));
             }

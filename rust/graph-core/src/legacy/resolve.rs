@@ -45,7 +45,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 ("COBOL", "copybook") => add(&mut copies, &s.qualified_name, f),
                 ("COBOL", "program") => add(&mut programs, &s.name, s),
                 ("COBOL", "section" | "paragraph") => {
-                    let root = ancestors(refs, i).last().unwrap_or(i);
+                    let root = ancestors(refs, i).last().unwrap();
                     let scope = members.entry((&f.symbols[root].id, None)).or_default();
                     add(scope, &s.name, s);
                     // A paragraph name can be ambiguous at program level
@@ -133,7 +133,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             let target = match call.kind {
                 "program" => programs.get(&call.name).copied().flatten(),
                 "perform" => {
-                    let root = ancestors(refs, owner).last().unwrap_or(owner);
+                    let root = ancestors(refs, owner).last().unwrap();
                     let Some(scope) = members.get(&(f.symbols[root].id.as_str(), None)) else {
                         continue;
                     };

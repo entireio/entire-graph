@@ -235,7 +235,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
     let mut not_routers = HashSet::new();
     let mut clients = HashSet::new();
     for c in re!(r"\bvar\s+([A-Za-z_]\w*)\s*(?:=\s*&?|\*)?http\.Client\b").captures_iter(src) {
-        clients.extend(c.get(1).map(|m| m.as_str()));
+        clients.insert(c.get(1).unwrap().as_str());
     }
     while let Some((n, mut end, mut depth)) = pending.pop() {
         routers.expire(n.start());
@@ -490,7 +490,7 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             || unknown.contains(recv)
             || chained.is_none()
                 && recv.contains('.')
-                && !fields.contains(recv.rsplit_once('.').map_or(recv, |p| p.1))
+                && !fields.contains(recv.rsplit('.').next().unwrap())
         {
             continue;
         }

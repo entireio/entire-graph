@@ -611,20 +611,26 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
     let (mut group, mut parent_group, mut artifact) = (String::new(), String::new(), String::new());
     // quick-xml reports each entity or character reference as its own event.
     // Join a run of text and references, as one text event carried it before,
-    // and handle the run at the next markup event.
-    let mut run: Option<String> = None;
+    // and handle the run at the next markup event. A run holding a reference
+    // that cannot be resolved is None: it rejects the document only where a
+    // path reads it, as unescaping that text did.
+    let mut run: Option<Option<String>> = None;
     loop {
         let before = usize::try_from(xml.buffer_position()).ok()?;
         let event = xml.read_event().ok()?;
         match &event {
             Event::Text(t) => {
-                run.get_or_insert_with(String::new)
-                    .push_str(&t.decode().ok()?);
+                if let Some(text) = run.get_or_insert_with(|| Some(String::new())) {
+                    text.push_str(&t.decode().ok()?);
+                }
                 continue;
             }
             Event::GeneralRef(r) => {
-                run.get_or_insert_with(String::new)
-                    .push_str(&general_ref(r)?);
+                let entry = run.get_or_insert_with(|| Some(String::new()));
+                match (entry.as_mut(), general_ref(r)) {
+                    (Some(text), Some(value)) => text.push_str(&value),
+                    _ => *entry = None,
+                }
                 continue;
             }
             _ => {}
@@ -632,17 +638,17 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
         if let Some(text) = run.take() {
             'text: {
                 if path == ["project", "parent", "relativePath"] {
-                    out.parent = Some(text.trim().to_owned());
+                    out.parent = Some(text.as_deref()?.trim().to_owned());
                     break 'text;
                 }
                 if path.len() == 3 && path[0] == "project" && path[1] == "properties" {
-                    let value = text.trim().to_owned();
+                    let value = text.as_deref()?.trim().to_owned();
                     out.properties.insert(path[2].clone(), value);
                     break 'text;
                 }
                 let own = |field: &str| path == ["project", field];
                 if own("groupId") || own("artifactId") || path == ["project", "parent", "groupId"] {
-                    let value = text.trim().to_owned();
+                    let value = text.as_deref()?.trim().to_owned();
                     match path.as_slice() {
                         [_, field] if field == "artifactId" => artifact = value,
                         [_, field] if field == "groupId" => group = value,
@@ -657,7 +663,7 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
                 if path.len() < 2 || path[path.len() - 2] != "dependency" {
                     break 'text;
                 }
-                let value = text.trim().to_owned();
+                let value = text.as_deref()?.trim().to_owned();
                 match field.as_str() {
                     "groupId" => d.group = value,
                     "artifactId" => d.name = value,

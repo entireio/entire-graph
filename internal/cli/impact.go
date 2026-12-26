@@ -164,6 +164,8 @@ type impactResponse struct {
 	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
 	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
 	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 }
 
 func runImpact(ctx context.Context, opts Options, args []string) error {
@@ -185,6 +187,7 @@ func runImpact(ctx context.Context, opts Options, args []string) error {
 	}
 	switch flags.Format {
 	case "json":
+		response.NextSteps = impactNextSteps(response, flags)
 		response.Warnings = response.quoted.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)

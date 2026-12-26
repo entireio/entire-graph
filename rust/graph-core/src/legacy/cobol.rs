@@ -64,11 +64,12 @@ fn logical_lines<'a>(lines: &[&'a str], mut fixed: bool) -> Vec<LogicalLine<'a>>
         if text.is_empty() {
             continue;
         }
-        if let Some(current) = result.last_mut().filter(|_| continuation) {
+        if continuation && !result.is_empty() {
             text = text.trim_start();
             if let Some(delimiter) = quote {
                 text = text.strip_prefix(delimiter).unwrap_or(text);
             }
+            let current = result.last_mut().unwrap();
             current.text.to_mut().push_str(text);
             current.end = i + 1;
         } else {
@@ -158,7 +159,7 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
     let mut procedure = false;
     let mut first = None;
     if path.to_ascii_lowercase().ends_with(".cpy") {
-        let name = path.rsplit('/').next().unwrap_or(path);
+        let name = path.rsplit('/').next().unwrap();
         if !lines.is_empty() {
             src.open("copybook", &name[..name.len() - 4], name, 1);
         }
@@ -196,7 +197,7 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
             }
         }
         let word = |i: usize| sentence.get(i).map_or("", |t| t.0);
-        let last_line = sentence.last().map_or(first_line, |t| t.1);
+        let last_line = sentence.last().unwrap().1;
         let end = logical[last_line].end;
         let signature = || {
             let parts = &logical[first_line..=last_line];

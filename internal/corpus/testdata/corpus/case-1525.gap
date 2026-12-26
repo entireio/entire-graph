@@ -6,4 +6,4 @@ overload.
 
 check: shows CALLS Java:Svc.java:method:Svc.put2 -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
 check: shows CALLS Java:Svc.java:method:Svc.param -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
-check: lacks CALLS Java:Svc.java:method:Svc.render#sig:48ea42459de3127e -> 
+check: lacks CALLS Java:Svc.java:method:Svc.render#sig:48ea42459de3127e -> Java:Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b

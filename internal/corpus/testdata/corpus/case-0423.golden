@@ -7,19 +7,19 @@ external external:type:NSObject type "NSObject"
 symbol Objective-C:Animal.h:class:Animal 2-5 "@interface Animal : NSObject - (void)speak; - (void)eat:(NSString *)food; @end"
 symbol Objective-C:Animal.m:class:Animal 2-9 "@implementation Animal - (void)speak { NSLog(@\"hi\"); } - (void)eat:(NSString *)food { [self speak]; } @end"
 symbol Objective-C:Animal.m:method:Animal.speak 3-5 "- (void)speak" qualified "Animal.speak" in Objective-C:Animal.m:class:Animal
-symbol Objective-C:Animal.m:method:Animal.eat 6-8 "- (void)eat:(NSString *)food" qualified "Animal.eat" in Objective-C:Animal.m:class:Animal
+symbol Objective-C:Animal.m:method:Animal.eat: 6-8 "- (void)eat:(NSString *)food" qualified "Animal.eat:" in Objective-C:Animal.m:class:Animal
 symbol Objective-C:Zoo.m:class:Zoo#sig:f6a2a63909ea0b69 2-4 "@interface Zoo : NSObject - (void)run; @end"
 symbol Objective-C:Zoo.m:class:Zoo#sig:53330fc2a17e13a7 5-11 "@implementation Zoo - (void)run { Animal *a = [[Animal alloc] init]; [a speak]; [a eat:@\"hay\"]; } @end"
 symbol Objective-C:Zoo.m:method:Zoo.run 6-10 "- (void)run" qualified "Zoo.run" in Objective-C:Zoo.m:class:Zoo#sig:53330fc2a17e13a7
-CALLS Objective-C:Animal.m:method:Animal.eat -> Objective-C:Animal.m:method:Animal.speak type_inferred 0.9 file/symbol
-CALLS Objective-C:Zoo.m:method:Zoo.run -> Objective-C:Animal.m:method:Animal.eat type_inferred 0.85 module/symbol
+CALLS Objective-C:Animal.m:method:Animal.eat: -> Objective-C:Animal.m:method:Animal.speak type_inferred 0.9 file/symbol
+CALLS Objective-C:Zoo.m:method:Zoo.run -> Objective-C:Animal.m:method:Animal.eat: type_inferred 0.85 module/symbol
 CALLS Objective-C:Zoo.m:method:Zoo.run -> Objective-C:Animal.m:method:Animal.speak type_inferred 0.85 module/symbol
-CONTAINS Objective-C:Animal.m:class:Animal -> Objective-C:Animal.m:method:Animal.eat exact 1 file/symbol
+CONTAINS Objective-C:Animal.m:class:Animal -> Objective-C:Animal.m:method:Animal.eat: exact 1 file/symbol
 CONTAINS Objective-C:Animal.m:class:Animal -> Objective-C:Animal.m:method:Animal.speak exact 1 file/symbol
 CONTAINS Objective-C:Zoo.m:class:Zoo#sig:53330fc2a17e13a7 -> Objective-C:Zoo.m:method:Zoo.run exact 1 file/symbol
 DEFINES file:Animal.h -> Objective-C:Animal.h:class:Animal exact 1 file/symbol
 DEFINES file:Animal.m -> Objective-C:Animal.m:class:Animal exact 1 file/symbol
-DEFINES file:Animal.m -> Objective-C:Animal.m:method:Animal.eat exact 1 file/symbol
+DEFINES file:Animal.m -> Objective-C:Animal.m:method:Animal.eat: exact 1 file/symbol
 DEFINES file:Animal.m -> Objective-C:Animal.m:method:Animal.speak exact 1 file/symbol
 DEFINES file:Zoo.m -> Objective-C:Zoo.m:class:Zoo#sig:53330fc2a17e13a7 exact 1 file/symbol
 DEFINES file:Zoo.m -> Objective-C:Zoo.m:class:Zoo#sig:f6a2a63909ea0b69 exact 1 file/symbol
@@ -28,4 +28,4 @@ EXTENDS Objective-C:Animal.h:class:Animal -> external:type:NSObject name_only 0.
 EXTENDS Objective-C:Zoo.m:class:Zoo#sig:f6a2a63909ea0b69 -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Animal.h:class:Animal -> external:type:NSObject name_only 0.8 external/external
 INHERITS Objective-C:Zoo.m:class:Zoo#sig:f6a2a63909ea0b69 -> external:type:NSObject name_only 0.8 external/external
-records sha256 62cb4bccdb8fba46a516c6b452455945082cdd39b03111b57578b7bf2a89a53f
+records sha256 cc25a3bf8ff500ede3f5e22326a6f7044e8d73d0dd31135cb88c2ccad9c5e3ef

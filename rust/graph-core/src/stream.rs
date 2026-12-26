@@ -7,7 +7,7 @@ use std::io::{self, Write};
 /// The identity revision the standalone stream header reports. It must equal
 /// IdentityRevision in internal/sem/provider.go;
 /// TestRustStreamIdentityRevisionMatchesProvider checks both.
-pub(crate) const IDENTITY_REVISION: &str = "58";
+pub(crate) const IDENTITY_REVISION: &str = "60";
 
 pub struct Stream<W> {
     out: W,
@@ -250,12 +250,7 @@ impl<W: Write> Stream<W> {
             }
         }
         for (id, source) in &records {
-            let Some((kind, value)) = id
-                .strip_prefix("external:")
-                .and_then(|rest| rest.split_once(':'))
-            else {
-                continue;
-            };
+            let (kind, value) = id["external:".len()..].split_once(':').unwrap();
             let mut row = External {
                 record_type: "external",
                 id,

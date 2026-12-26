@@ -85,11 +85,7 @@ pub(super) fn scan(path: &str, lines: &[&str], src: &mut Source) {
                     block|data|end|integer|real|complex|logical|character|double|precision|
                     recursive|pure|impure|elemental|external|dimension|abstract)$"
                 )
-                .is_match(
-                    statement
-                        .rsplit_once([';', ')'])
-                        .map_or(statement.as_str(), |p| p.1),
-                )
+                .is_match(statement.rsplit([';', ')']).next().unwrap())
             {
                 statement.push(' ');
             }
@@ -173,8 +169,8 @@ fn parse_statement(
         // END BLOCK DATA can also terminate a program unit.
         if !name.eq_ignore_ascii_case("data") || !src.blocks.is_empty() {
             if src.scope().is_some_and(|s| s.block.is_some()) {
-                let opening = src.blocks.pop().map(|(_, opening)| opening);
-                if !opening.is_some_and(|opening| name.eq_ignore_ascii_case(&opening)) {
+                let (_, opening) = src.blocks.pop().unwrap();
+                if !name.eq_ignore_ascii_case(&opening) {
                     src.error.get_or_insert(line);
                 }
             } else {
@@ -236,9 +232,7 @@ fn parse_statement(
                 for attr in declaration_fields(attrs).map(str::trim) {
                     let public = attr.eq_ignore_ascii_case("public");
                     if public || attr.eq_ignore_ascii_case("private") {
-                        let Some(&owner) = src.stack.last() else {
-                            continue;
-                        };
+                        let owner = *src.stack.last().unwrap();
                         src.refs
                             .access
                             .entry(owner)
@@ -536,8 +530,7 @@ fn declare_objects(
             }
             // Scan bounds, lengths and initializers, excluding the
             // declared name itself (work(width()) only calls width).
-            let declared = name.get(1).expect("group 1 is required by the pattern");
-            expression_calls(&field[declared.end()..], line, src);
+            expression_calls(&field[name.get(1).unwrap().end()..], line, src);
             if let Some(public) = visibility {
                 src.refs
                     .access
@@ -564,10 +557,8 @@ fn statement_calls(text: &str, line: usize, src: &mut Source) {
     if let Some(prefix) = re!(r"^if\s*\(").find(text) {
         text = selector_calls(&text[prefix.end() - 1..], line, src).trim_start();
     }
-    if let Some(name) = re!(r"^call\s+([a-z]\w*)")
-        .captures(text)
-        .and_then(|c| c.get(1))
-    {
+    if let Some(c) = re!(r"^call\s+([a-z]\w*)").captures(text) {
+        let name = c.get(1).unwrap();
         text = &text[name.end()..];
         if !text.trim_start().starts_with('%') {
             src.call("subroutine", name.as_str(), line);
@@ -588,10 +579,10 @@ fn expression_calls(text: &str, line: usize, src: &mut Source) {
     }
     let sections = section_selectors(text);
     for c in re!(r"\b([a-z]\w*)\s*(\()").captures_iter(text) {
-        let (Some(name), Some(paren)) = (c.get(1), c.get(2)) else {
-            continue;
-        };
-        if sections.contains(&paren.start()) || text[..name.start()].trim_end().ends_with('%') {
+        let name = c.get(1).unwrap();
+        if sections.contains(&c.get(2).unwrap().start())
+            || text[..name.start()].trim_end().ends_with('%')
+        {
             continue;
         }
         src.call("function", name.as_str(), line);

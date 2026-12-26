@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -404,9 +405,21 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 	case "explain":
 		budgeted = runExplain
 	case "neighbors":
-		budgeted = runNeighbors
+		budgeted = func(ctx context.Context, opts Options, flags []string) error {
+			return runPerSymbol(ctx, opts, flags, "neighbors", "json", runNeighbors)
+		}
 	case "impact":
-		budgeted = runImpact
+		budgeted = func(ctx context.Context, opts Options, flags []string) error {
+			return runPerSymbol(ctx, opts, flags, "impact", "text", runImpact)
+		}
+	case "file":
+		budgeted = runFileCard
+	case "path":
+		budgeted = runPath
+	case "entry-points":
+		budgeted = runEntryPoints
+	case "relation-diff":
+		budgeted = runRelationDiff
 	case "risk":
 		budgeted = runRisk
 	case "stats":
@@ -628,7 +641,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if mode != "snapshot" && mode != "symbols" && mode != "edges" {
 		return fmt.Errorf("unknown provider record mode %q", mode)
 	}
-	filterActive := flags.To != "" || flags.From != "" || len(flags.Relation) > 0
+	filterActive := flags.relationFilterActive()
 	compact := flags.Format == "compact-ndjson"
 	scip := flags.Format == "scip"
 	if flags.Format != "ndjson" && !compact && !scip {
@@ -641,7 +654,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return fmt.Errorf("--format %s is only valid for snapshot", flags.Format)
 	}
 	if (compact || scip) && filterActive {
-		return fmt.Errorf("--format %s requires a complete snapshot; remove --to/--from/--relation", flags.Format)
+		return fmt.Errorf("--format %s requires a complete snapshot; remove the relation filters (--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance)", flags.Format)
 	}
 	if scip && flags.Progress {
 		return errors.New("--format scip cannot be combined with --progress; stderr is reserved for the JSON omission note")
@@ -776,7 +789,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	}
 
 	if filterActive && mode == "symbols" {
-		return fmt.Errorf("--to/--from/--relation filter relations; use `edges` (not `symbols`)")
+		return fmt.Errorf("--to/--from/--relation/--min-confidence/--confidence-below/--resolution/--provenance filter relations; use `edges` (not `symbols`)")
 	}
 	streamSnapshot := opts.streamSnapshot
 	if streamSnapshot == nil {
@@ -1148,6 +1161,15 @@ type providerFlags struct {
 	To       string
 	From     string
 	Relation []string
+	// MinConfidence keeps relations whose confidence is at least the value,
+	// ConfidenceBelow those strictly below it; nil leaves either unbounded.
+	// Resolution and Provenance keep relations whose resolution (exact,
+	// import_resolved, name_only, ...) or derived provenance (EXTRACTED,
+	// INFERRED, AMBIGUOUS; sem.EdgeProvenance) is one of the values given.
+	MinConfidence   *float64
+	ConfidenceBelow *float64
+	Resolution      []string
+	Provenance      []string
 	// CacheDir/DisableCache control the committed-record cache. Empty CacheDir
 	// falls back to ENTIRE_PLUGIN_DATA_DIR; --no-cache disables it entirely.
 	CacheDir     string
@@ -1169,7 +1191,8 @@ func idMatches(id, sel string) bool {
 	return id == sel || strings.HasSuffix(id, ":"+sel)
 }
 
-// relationMatches applies the --to/--from/--relation predicate to one edge.
+// relationMatches applies the relation filters (--to, --from, --relation and the
+// confidence, resolution and provenance filters) to one edge.
 func relationMatches(r sem.RelationRecord, f providerFlags) bool {
 	if f.To != "" && !idMatches(r.ToID, f.To) {
 		return false
@@ -1177,20 +1200,38 @@ func relationMatches(r sem.RelationRecord, f providerFlags) bool {
 	if f.From != "" && !idMatches(r.FromID, f.From) {
 		return false
 	}
-	if len(f.Relation) > 0 {
-		t := strings.ToUpper(r.Type)
-		hit := false
-		for _, want := range f.Relation {
-			if t == want {
-				hit = true
-				break
-			}
-		}
-		if !hit {
-			return false
-		}
+	if len(f.Relation) > 0 && !slices.Contains(f.Relation, strings.ToUpper(r.Type)) {
+		return false
+	}
+	if f.MinConfidence != nil && r.Confidence < *f.MinConfidence {
+		return false
+	}
+	if f.ConfidenceBelow != nil && r.Confidence >= *f.ConfidenceBelow {
+		return false
+	}
+	if len(f.Resolution) > 0 && !slices.Contains(f.Resolution, strings.ToLower(r.Resolution)) {
+		return false
+	}
+	if len(f.Provenance) > 0 && !slices.Contains(f.Provenance, sem.EdgeProvenance(r.Type, r.Resolution)) {
+		return false
 	}
 	return true
+}
+
+// relationFilterActive reports whether any relation filter is set, which
+// limits the edges stream to the matching relations.
+func (f providerFlags) relationFilterActive() bool {
+	return f.To != "" || f.From != "" || len(f.Relation) > 0 || f.MinConfidence != nil ||
+		f.ConfidenceBelow != nil || len(f.Resolution) > 0 || len(f.Provenance) > 0
+}
+
+// parseConfidenceFlag reads a confidence bound between 0 and 1.
+func parseConfidenceFlag(name, raw string) (*float64, error) {
+	value, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(value) || value < 0 || value > 1 {
+		return nil, fmt.Errorf("%s requires a number from 0 to 1, got %q", name, raw)
+	}
+	return &value, nil
 }
 
 // parseProfile validates the --profile value. Empty defaults to full.
@@ -1282,6 +1323,41 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 			for _, part := range strings.Split(args[i], ",") {
 				if part = strings.ToUpper(strings.TrimSpace(part)); part != "" {
 					flags.Relation = append(flags.Relation, part)
+				}
+			}
+		case "--min-confidence", "--confidence-below":
+			name := args[i]
+			i++
+			if i >= len(args) {
+				return flags, nil, fmt.Errorf("%s requires a value", name)
+			}
+			bound, err := parseConfidenceFlag(name, args[i])
+			if err != nil {
+				return flags, nil, err
+			}
+			if name == "--min-confidence" {
+				flags.MinConfidence = bound
+			} else {
+				flags.ConfidenceBelow = bound
+			}
+		case "--resolution", "--provenance":
+			name := args[i]
+			i++
+			if i >= len(args) {
+				return flags, nil, fmt.Errorf("%s requires a value", name)
+			}
+			for _, part := range strings.Split(args[i], ",") {
+				part = strings.TrimSpace(part)
+				switch {
+				case part == "":
+				case name == "--resolution":
+					flags.Resolution = append(flags.Resolution, strings.ToLower(part))
+				default:
+					part = strings.ToUpper(part)
+					if part != sem.ProvenanceExtracted && part != sem.ProvenanceInferred && part != sem.ProvenanceAmbiguous {
+						return flags, nil, fmt.Errorf("--provenance must be EXTRACTED, INFERRED or AMBIGUOUS, got %q", part)
+					}
+					flags.Provenance = append(flags.Provenance, part)
 				}
 			}
 		default:

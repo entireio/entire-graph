@@ -51,7 +51,7 @@ fn tokens_with_mode(
             r"(?s)//[^\n]*|\{[^}]*(?:\}|$)|\(\*.*?(?:\*\)|$)|",
             r"'(?:''|[^'\r\n])*'?|[\pL_]\w*|:=|[^\s\x{feff}]"
         ))
-        .expect("static pattern")
+        .unwrap()
     });
     enum Guard {
         IfdefFpc,
@@ -73,8 +73,9 @@ fn tokens_with_mode(
         let pending = guard.take();
         if let Some(comment) = text.strip_prefix('{').or_else(|| text.strip_prefix("(*")) {
             let directive = comment
-                .split_once(|c: char| c != '$' && !c.is_ascii_alphabetic())
-                .map_or(comment, |p| p.0);
+                .split(|c: char| c != '$' && !c.is_ascii_alphabetic())
+                .next()
+                .unwrap();
             let close = if text.starts_with('{') { "}" } else { "*)" };
             let body = comment.strip_suffix(close).map(str::trim_end);
             let argument = body

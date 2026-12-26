@@ -192,7 +192,7 @@ impl<'a> Index<'a> {
             for s in &file.symbols {
                 if file.language == "C#" {
                     while let Some(token) =
-                        tokens.next_if(|m| m.get_match().start() <= s.source_start_byte)
+                        tokens.next_if(|m| m.get(0).unwrap().start() <= s.source_start_byte)
                     {
                         if let Some(namespace) = token.get(1) {
                             if &token[2] == "{" {

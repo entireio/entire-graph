@@ -79,25 +79,16 @@ impl Resolution {
 
 type Rows<'a> = Option<(&'a Resolution, MutexGuard<'a, Vec<Relation>>)>;
 pub(crate) fn rows(f: &File, pass: usize) -> Rows<'_> {
-    f.resolution.as_ref().map(|s| {
-        // The rows are plain data, so a panic elsewhere cannot leave them
-        // half-written in a way a later reader must avoid.
-        let rows = s.passes[pass]
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (s.as_ref(), rows)
-    })
+    f.resolution
+        .as_ref()
+        .map(|s| (s.as_ref(), s.passes[pass].lock().unwrap()))
 }
 
 pub(crate) fn replay(f: &File, rows: &mut Rows<'_>, emit: &mut dyn FnMut(Relation)) -> bool {
     if !reused(f) {
         return false;
     }
-    // Without captured rows the file is resolved as if it had changed.
-    let Some((_, mut rows)) = rows.take() else {
-        return false;
-    };
-    for mut r in rows.drain(..) {
+    for mut r in rows.take().unwrap().1.drain(..) {
         r.record_type = "relation";
         emit(r);
     }

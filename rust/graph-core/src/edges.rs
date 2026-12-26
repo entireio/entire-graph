@@ -85,6 +85,7 @@ mod modules;
 pub(crate) use modules::{go_targets, rust_import_names, rust_targets};
 mod python;
 mod python_modules;
+mod references;
 pub(crate) mod routes;
 mod ruby;
 pub(crate) mod scip;
@@ -189,6 +190,21 @@ fn edge_source(file: &File) -> std::borrow::Cow<'_, str> {
         text.extend(chunk.invalid().iter().map(|_| ' '));
     }
     text.into()
+}
+
+// The tree-read code of a file's top level (`receiver_code::read`) with the
+// declarations and the sites other passes consumed blanked as in `top`.
+fn top_level_receiver_code(f: &File, top: &str) -> Option<String> {
+    let mut code = crate::syntax::receiver_code::read(&f.path, &f.language, &f.content)?;
+    if code.len() != top.len() {
+        return None;
+    }
+    for (c, t) in code.iter_mut().zip(top.bytes()) {
+        if t == b' ' && !c.is_ascii_whitespace() {
+            *c = b' ';
+        }
+    }
+    String::from_utf8(code).ok()
 }
 
 fn is_type(s: &Symbol) -> bool {
@@ -668,6 +684,7 @@ pub(crate) fn resolve_masked_with_sites(
             python_imports: &python_imports,
             source: f,
             lexical: Default::default(),
+            objc: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -704,7 +721,7 @@ pub(crate) fn resolve_masked_with_sites(
             downstream(relation)
         };
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
-        let opens = (f.language == "OCaml").then(|| ocaml::opened(&source));
+        let ocaml_scope = (f.language == "OCaml").then(|| ocaml::scope(&source, &f.symbols));
         let mut top = direct.as_bytes().to_vec();
         let route_source = masks.get(&f.path).map(|ranges| {
             let mut masked = top.clone();
@@ -749,6 +766,7 @@ pub(crate) fn resolve_masked_with_sites(
                 || matches!(
                     f.language.as_str(),
                     "Julia"
+                        | "OCaml"
                         | "Dart"
                         | "C#"
                         | "C"
@@ -758,7 +776,10 @@ pub(crate) fn resolve_masked_with_sites(
                         | "PHP"
                         | "SQL"
                 )
-                || shared.contains(&index))
+                || shared.contains(&index)
+                // A block symbol can share its lines with file-level code.
+                || matches!(f.language.as_str(), "Ruby" | "Zig")
+                    && matches!(from.kind.as_str(), "task" | "test"))
                 && from.source_start_byte < from.source_end_byte
                 && from.source_end_byte <= source.len()
             {
@@ -800,7 +821,47 @@ pub(crate) fn resolve_masked_with_sites(
                 .as_deref()
                 .and_then(|s| s.get(range.clone()))
                 .unwrap_or(block);
-            let call_block = owner.as_deref().unwrap_or(executable);
+            // A named block's own calls: the body of a block nested in it (a
+            // task a task registers) runs only when that block runs, and a
+            // function or class declared in a class static block runs only
+            // when called. Its header stays with the enclosing block.
+            let static_block = js(&f.language) && from.kind == "block";
+            let nested: Vec<_> = if static_block
+                || matches!(f.language.as_str(), "Ruby" | "Zig")
+                    && matches!(from.kind.as_str(), "task" | "test")
+            {
+                f.symbols
+                    .iter()
+                    .filter(|s| {
+                        (static_block || matches!(s.kind.as_str(), "task" | "test"))
+                            && s.id != from.id
+                            && range.start <= s.source_start_byte
+                            && s.source_end_byte <= range.end
+                    })
+                    .map(|s| s.source_start_byte - range.start..s.source_end_byte - range.start)
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let own = |text: &str| -> Option<String> {
+                if nested.is_empty() {
+                    return None;
+                }
+                let mut bytes = text.as_bytes().to_vec();
+                for r in &nested {
+                    for c in bytes.get_mut(r.clone()).into_iter().flatten() {
+                        if *c != b'\n' {
+                            *c = b' ';
+                        }
+                    }
+                }
+                String::from_utf8(bytes).ok()
+            };
+            let own_executable = own(executable);
+            let call_block = owner
+                .as_deref()
+                .or(own_executable.as_deref())
+                .unwrap_or(executable);
             if f.language == "Erlang" {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     erlang::scan(from, block, &global, &erlang_modules, emit)
@@ -809,9 +870,9 @@ pub(crate) fn resolve_masked_with_sites(
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     imports.scan(from, block, &global, emit)
                 });
-            } else if let Some(opens) = &opens {
+            } else if let Some(scope) = &ocaml_scope {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
-                    ocaml::scan(from, block, &global, opens, inv.full, emit)
+                    ocaml::scan(from, executable, &global, scope, inv.full, emit)
                 });
             } else if f.language == "Python" && from.kind == "class" {
                 if let Some(body) = calls.py.as_ref().and_then(|s| s.class_bodies.get(&from.id)) {
@@ -834,8 +895,12 @@ pub(crate) fn resolve_masked_with_sites(
                 } else if scans(&f.language) {
                     // Module resolution masks consumed callees. Other languages
                     // use their syntax exclusions and Python owner ranges.
+                    let own_direct = f
+                        .module_sites
+                        .as_ref()
+                        .and_then(|_| own(&direct[range.clone()]));
                     let direct_block = if f.module_sites.is_some() {
-                        &direct[range.clone()]
+                        own_direct.as_deref().unwrap_or(&direct[range.clone()])
                     } else {
                         call_block
                     };
@@ -928,6 +993,9 @@ pub(crate) fn resolve_masked_with_sites(
                     } else {
                         call_block
                     };
+                    if f.language == "Objective-C" {
+                        calls.objc_messages(extra, from, range.clone(), emit);
+                    }
                     let owners = vue.owners(from);
                     if owners.is_empty() {
                         if f.language == "Vue" {
@@ -951,6 +1019,17 @@ pub(crate) fn resolve_masked_with_sites(
                 }
             }
         }
+        if let Some(scope) = &ocaml_scope {
+            // Each item is its own range, so a reference position is taken
+            // only from the item that made the call. Its code has the same
+            // exclusions as a function body, so a local binding shadows.
+            let code = filtered.as_deref().unwrap_or(&source);
+            for item in ocaml::top_level_items(f, &source) {
+                specialists::scan(f, item.clone(), sites, emit, |emit| {
+                    ocaml::scan_item(f, code, item, &global, scope, inv.full, emit)
+                });
+            }
+        }
         if matches!(f.language.as_str(), "Erlang" | "Haskell" | "OCaml") {
             if let Some((sites, sink)) = positions.zip(sink) {
                 sites.flush(sink);
@@ -958,25 +1037,33 @@ pub(crate) fn resolve_masked_with_sites(
             continue;
         }
         let mut top = String::from_utf8(top).unwrap();
-        if js(&f.language) {
-            let sig = re!(
+        // Declaration lines without a symbol to mask them. The receiver pass
+        // reads file offsets, so it always sees them blanked in place.
+        let stubs = if js(&f.language) {
+            Some(re!(
                 r"(?m)^[ \t\r]*(?:export\s+)?(?:(?:public|private|protected|readonly|static|abstract|override|declare|async)\s+)*[A-Za-z_$][A-Za-z0-9_$]*\s*(?:<[^>{}\n]*>)?\([^{};\n]*\)\s*:\s*[^{};\n]+;?\s*$"
-            );
-            top = if sites.is_some() {
-                sig.replace_all(&top, |m: &regex::Captures| " ".repeat(m[0].len()))
-                    .into_owned()
-            } else {
-                sig.replace_all(&top, "").into_owned()
-            };
+            ))
         } else if f.language == "Python" {
             // Ellipsis stubs have no symbol to mask their declaration line.
-            let stub = re!(
+            Some(re!(
                 r"(?m)^[ \t\r]*(?:async[ \t]+)?def[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*\([^{}\n]*\)[ \t]*(?:->[^:\n]+)?:[ \t]*\.\.\.[ \t\r]*$"
-            );
-            top = if sites.is_some() {
-                stub.replace_all(&top, |m: &regex::Captures| " ".repeat(m[0].len()))
+            ))
+        } else {
+            None
+        };
+        // Only Python stubs shorten `top` before the receiver pass reads it.
+        let mut receiver_top = None;
+        if let Some(stub) = stubs {
+            let blank = |top: &str| {
+                stub.replace_all(top, |m: &regex::Captures| " ".repeat(m[0].len()))
                     .into_owned()
+            };
+            top = if sites.is_some() {
+                blank(&top)
             } else {
+                if f.language == "Python" {
+                    receiver_top = Some(blank(&top));
+                }
                 stub.replace_all(&top, "").into_owned()
             };
         }
@@ -998,13 +1085,44 @@ pub(crate) fn resolve_masked_with_sites(
                     vue.calls(component.unwrap_or(&file_symbol), &top, bindings, emit);
                 }
             }
+            let mut seen = HashSet::new();
             calls.scan_profile(extra.as_ref(), None, &top, 0, &mut |mut r| {
                 if let Some(owner) = component.filter(|_| r.from_id == f.id) {
                     r.from_id = owner.id.clone();
                     vue_renders.merge(&mut r);
+                } else if r.from_id == f.id {
+                    seen.insert((r.kind.clone(), r.to_id.clone()));
                 }
                 emit(r)
             });
+            // Receiver calls outside every declaration, such as
+            // `Widget.tally` in a script, belong to the file. The syntax tree
+            // decides which of them are calls (see `receiver_code`); the
+            // shared receiver resolver decides their targets. JavaScript and
+            // its dialects resolve their top-level receivers above, and a
+            // language without a tree here gives none.
+            if let Some(extra) = extra.as_ref() {
+                let top = receiver_top.as_deref().unwrap_or(&top);
+                if let Some(code) = top_level_receiver_code(f, top) {
+                    // A PHP namespace section is read with its own scope.
+                    let sections = if f.language == "PHP" {
+                        crate::syntax::receiver_code::php_sections(&f.content)
+                    } else {
+                        vec![0..code.len()]
+                    };
+                    for section in sections {
+                        let mut text = code.clone().into_bytes();
+                        for (i, b) in text.iter_mut().enumerate() {
+                            if !section.contains(&i) && *b != b'\n' {
+                                *b = b' ';
+                            }
+                        }
+                        if let Ok(text) = String::from_utf8(text) {
+                            calls.top_level_receivers(extra, &text, section.start, &seen, emit);
+                        }
+                    }
+                }
+            }
             // Finish top-level calls (including Vue renders) before class edges.
             vue_renders.flush(emit);
         }
@@ -1053,6 +1171,9 @@ pub(crate) fn resolve_masked_with_sites(
         failures.extend(index.failures());
     }
     failures.extend(scope_failures.into_inner().into_values());
+    // After the ordinary scans: an edge they already emit keeps their row,
+    // and this pass adds only what they do not resolve.
+    failures.extend(references::resolve(inv, emit));
     failures
 }
 
@@ -1111,6 +1232,8 @@ struct Calls<'a> {
     scope_timeout: Option<&'a (u64, String)>,
     scope_failures: &'a std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
+    // Objective-C message facts of this source file, parsed on first use.
+    objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
 }
 
 impl Calls<'_> {
@@ -1201,7 +1324,8 @@ impl Calls<'_> {
                 names.insert(cap.get(1).unwrap().as_str(), false);
             }
         }
-        if from.is_some() && matches!(lang, "Bash" | "Zsh") {
+        // Shell commands at the top level of a script are calls too.
+        if matches!(lang, "Bash" | "Zsh") {
             shell::scan(block, &mut names, None);
         }
         if let Some(extra) = self
@@ -1950,3 +2074,5 @@ mod import_forms;
 
 #[cfg(test)]
 mod import_languages;
+#[cfg(test)]
+mod top_level_tests;

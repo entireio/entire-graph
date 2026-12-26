@@ -15,6 +15,8 @@ anchors and aliases all reach the same checks:
   every value that key takes in the job's matrix; an empty value means no
   container. Any other expression cannot be checked and fails.
 """
+import glob
+import os
 import re
 import sys
 
@@ -135,11 +137,26 @@ def check(path):
     return errors
 
 
+def paths(args):
+    """Each argument, with glob patterns expanded here: Windows cmd does not."""
+    for arg in args:
+        if any(c in arg for c in "*?["):
+            matched = sorted(glob.glob(arg))
+            if not matched:
+                yield arg  # reported as unreadable below
+            yield from matched
+        else:
+            yield arg
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit("usage: check-action-pins.py <workflow>...")
     errors = []
-    for path in sys.argv[1:]:
+    for path in paths(sys.argv[1:]):
+        if not os.path.isfile(path):
+            errors.append(f"{path}: no such file")
+            continue
         errors.extend(check(path))
     for error in errors:
         print(error, file=sys.stderr)

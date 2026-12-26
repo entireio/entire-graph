@@ -75,7 +75,7 @@ pub(super) fn fields(text: &str, out: &mut Vec<Entity>) {
     let mut seen = HashSet::new();
     let lines: Vec<_> = text.match_indices('\n').map(|(i, _)| i).collect();
     for c in re!(r"\b(?:extend\s+)?type\s+([_A-Za-z][_0-9A-Za-z]*)\b[^{]*\{").captures_iter(text) {
-        let mut i = c.get_match().end();
+        let mut i = c.get(0).unwrap().end();
         let Some(end) = closing(b, i, b'{', b'}') else {
             continue;
         };

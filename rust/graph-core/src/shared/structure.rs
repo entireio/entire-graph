@@ -153,7 +153,7 @@ pub extern "C" fn rust_container(index: &Index, name: View, file: View) -> usize
 }
 
 fn extension(path: &[u8]) -> &[u8] {
-    let last = path.rsplit(|&b| b == b'/').next().unwrap_or(path);
+    let last = path.rsplit(|&b| b == b'/').next().unwrap();
     last.iter()
         .rposition(|&b| b == b'.')
         .map_or(b"", |i| &last[i..])

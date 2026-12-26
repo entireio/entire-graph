@@ -203,14 +203,8 @@ fn batch(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let output = child
-        .stdout
-        .take()
-        .ok_or_else(|| io::Error::other("git cat-file stdout is not piped"))?;
-    let input = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("git cat-file stdin is not piped"))?;
+    let output = child.stdout.take().unwrap();
+    let input = child.stdin.take().unwrap();
     let result = std::thread::scope(|s| -> io::Result<()> {
         let tx = s.spawn(move || -> io::Result<()> {
             let mut writer = BufWriter::new(input);
@@ -610,7 +604,7 @@ pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
         .ok()?
         .lines()
         .enumerate()
-        .map(|(i, line)| (i + 1, line.split_once("//").map_or(line, |p| p.0).trim()))
+        .map(|(i, line)| (i + 1, line.split("//").next().unwrap().trim()))
         .filter(|(_, text)| !text.is_empty());
     let (mut line, declaration) = lines.find_map(|(i, text)| {
         text.strip_prefix("module")
@@ -734,7 +728,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
 // contents from Git. A credentials/ source package is not itself a store.
 fn credential(path: &str) -> bool {
     let path = path.to_lowercase();
-    let base = path.rsplit_once('/').map_or(path.as_str(), |p| p.1);
+    let base = path.rsplit('/').next().unwrap();
     if matches!(
         base,
         "credentials"
@@ -784,10 +778,8 @@ fn credential(path: &str) -> bool {
             )
             || (matches!(ext, "json" | "yml" | "yaml" | "ini" | "toml")
                 && (store
-                    || matches!(
-                        part.split_once('.').map_or(part, |p| p.0),
-                        "secrets" | "credentials"
-                    ) && part.matches('.').count() == 1))
+                    || matches!(part.split_once('.').unwrap().0, "secrets" | "credentials")
+                        && part.matches('.').count() == 1))
             || (store && matches!(ext, "cfg" | "conf" | "properties" | "txt" | "enc"))
         {
             return true;
@@ -1060,6 +1052,10 @@ mod tests {
         );
         assert_eq!(inv.manifests[path], data);
         assert!(languages::for_path("other.mod").is_none());
+        // Rake files are Ruby, so their task blocks are read (trail #3480).
+        for path in ["Rakefile", "lib/tasks/ops.rake", "Rakefile.rb"] {
+            assert_eq!(languages::for_path(path), Some("Ruby"), "{path}");
+        }
         let file = &inv.files[0];
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
         // The module, then its one required dependency.

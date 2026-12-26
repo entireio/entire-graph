@@ -233,7 +233,7 @@ fn depends_on(from: &Symbol, to: &Symbol, reason: &str, detail: &str) -> Relatio
 /// and gets no edge.
 pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     static REF: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+").expect("static pattern")
+        Regex::new(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)+").unwrap()
     });
     let mut files: Vec<_> = inv.files.iter().filter(|f| f.language == "HCL").collect();
     files.sort_unstable_by_key(|f| &f.path);
@@ -377,9 +377,8 @@ fn module_output<'a>(
     key: &str,
     text: &'a str,
 ) -> Option<(&'a str, &'a str)> {
-    static OUTPUT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:\[[^\]\n]*\])*\.([A-Za-z_][A-Za-z0-9_-]*)").expect("static pattern")
-    });
+    static OUTPUT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:\[[^\]\n]*\])*\.([A-Za-z_][A-Za-z0-9_-]*)").unwrap());
     let child = sources.get(target.id.as_str())?;
     let rest = text.strip_prefix(key)?;
     Some((child, OUTPUT.captures(rest)?.get(1)?.as_str()))

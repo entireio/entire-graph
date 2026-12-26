@@ -86,14 +86,14 @@ fn quoted_end(src: &[u8], mut i: usize, groovy: bool) -> usize {
 // them cannot open a block. Keep byte offsets into the original source.
 fn tokens<'a>(path: &str, src: &'a str) -> Vec<Token<'a>> {
     static TOKEN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"//[^\n]*|/\*|`[\w-]+`|[\w$]+|\S").expect("static pattern"));
+        LazyLock::new(|| Regex::new(r"//[^\n]*|/\*|`[\w-]+`|[\w$]+|\S").unwrap());
     // As in syntax/groovy.rs, distinguish slashy literals from division
     // using the preceding expression delimiter. Consume the entire literal
     // before looking for more tokens, even if it contains quotes or braces.
     static SLASHY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?s)^/(?:\\.|[^/\\])*(?:/|$)").expect("static pattern"));
+        LazyLock::new(|| Regex::new(r"(?s)^/(?:\\.|[^/\\])*(?:/|$)").unwrap());
     static DOLLAR_SLASHY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?s)^\$/(?:\$[$/]|.)*?(?:/\$|$)").expect("static pattern"));
+        LazyLock::new(|| Regex::new(r"(?s)^\$/(?:\$[$/]|.)*?(?:/\$|$)").unwrap());
     let groovy = path.ends_with(".gradle");
     let mut line = 1;
     let mut prev = 0;
@@ -666,7 +666,7 @@ pub fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         };
         let project = dir
             .strip_prefix(root)
-            .expect("root is dir or one of its ancestors")
+            .unwrap()
             .trim_start_matches('/')
             .replace('/', ":");
         // Including a nested project also includes its ancestors. Check

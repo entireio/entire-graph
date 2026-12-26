@@ -81,8 +81,9 @@ fn workflow(path: &str) -> bool {
 }
 fn compose(path: &str) -> bool {
     matches!(
-        path.rsplit_once('/')
-            .map_or(path, |p| p.1)
+        path.rsplit('/')
+            .next()
+            .unwrap()
             .to_ascii_lowercase()
             .as_str(),
         "compose.yml" | "compose.yaml" | "docker-compose.yml" | "docker-compose.yaml"
@@ -168,7 +169,7 @@ fn mask(src: &str) -> String {
             let key = prefix.trim();
             let key = key.strip_prefix("- ").unwrap_or(key).trim();
             if key.len() != unquote(key).len() {
-                let start = prefix.find(key).expect("key is a substring of prefix");
+                let start = prefix.find(key).unwrap();
                 out.push_str(&line[..start + 1]);
                 out.push_str("key");
                 out.push_str(&line[start + key.len() - 1..]);
@@ -295,8 +296,7 @@ fn entities(path: &str, src: &str) -> Vec<Entity> {
         return out;
     }
     if workflow(path) {
-        let file = path.rsplit('/').next().unwrap_or(path);
-        let base = file.rsplit_once('.').map_or(file, |p| p.0);
+        let base = path.rsplit('/').next().unwrap().rsplit_once('.').unwrap().0;
         let name = if matches!(base, "" | ".") {
             "workflow"
         } else {
@@ -467,23 +467,20 @@ fn external(
 }
 type Target = (String, f64, &'static str, &'static str);
 fn resource_configs(content: &str) -> Vec<Target> {
-    static IMAGE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?im)^\s*image:\s*["']?([^"'\s#]+)"#).expect("static pattern")
-    });
-    static ENV: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"^\s*-\s*name:\s*["']?([A-Za-z_][A-Za-z0-9_]*)"#).expect("static pattern")
-    });
+    static IMAGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?im)^\s*image:\s*["']?([^"'\s#]+)"#).unwrap());
+    static ENV: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^\s*-\s*name:\s*["']?([A-Za-z_][A-Za-z0-9_]*)"#).unwrap());
     static PORT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?im)^\s*(?:-\s*)?(?:containerPort|targetPort|nodePort|port):\s*["']?([0-9]+)"#,
         )
-        .expect("static pattern")
+        .unwrap()
     });
     let mut cfg = Vec::new();
     let images = IMAGE
         .captures_iter(content)
-        .filter_map(|c| c.get(1))
-        .map(|m| m.as_str())
+        .map(|c| c.get(1).unwrap().as_str())
         .collect::<BTreeSet<_>>();
     for v in images {
         cfg.push((
@@ -506,7 +503,7 @@ fn resource_configs(content: &str) -> Vec<Target> {
         }
         if level.is_some() {
             if let Some(c) = ENV.captures(line) {
-                env.extend(c.get(1).map(|m| m.as_str()));
+                env.insert(c.get(1).unwrap().as_str());
             }
         }
     }
@@ -520,8 +517,7 @@ fn resource_configs(content: &str) -> Vec<Target> {
     }
     let ports = PORT
         .captures_iter(content)
-        .filter_map(|c| c.get(1))
-        .map(|m| m.as_str())
+        .map(|c| c.get(1).unwrap().as_str())
         .collect::<BTreeSet<_>>();
     for v in ports {
         cfg.push((
