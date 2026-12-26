@@ -325,11 +325,15 @@ impl<'a> Index<'a> {
         let mut index = Self::default();
         index.cpp_externs(inv);
         let mut ambiguous = HashSet::new();
+        let without_const = std::cell::RefCell::new(HashSet::new());
         let mut aliases = js_calls::BaseFacts {
-            modules,
-            budget: inv.scope_timeout.as_ref(),
-            reported: scope_failures,
-            cache: facts,
+            aliases: js_calls::Aliases {
+                modules,
+                budget: inv.scope_timeout.as_ref(),
+                reported: scope_failures,
+                cache: facts,
+                without_const: &without_const,
+            },
             bindings: HashMap::new(),
         };
         let mut types: ByName<'a> = HashMap::new();
@@ -535,8 +539,11 @@ impl<'a> Index<'a> {
                             s.file_path == from.file_path && s.relation_start() == line
                         })
                 });
-                // `const Base = Other` names Other in an extends clause.
-                let aliased = aliases.base(file, from, &spelling, binding);
+                // A JavaScript or TypeScript class's `extends` value that
+                // leads to a class through an import or a const alias. A
+                // class it decides wins over the type-import choice below,
+                // even a blocked one.
+                let aliased = aliases.base(file, from, &spelling, extends == Some(true), binding);
                 let choice = if let Some((module, member)) = &imported {
                     type_imports.python_type(
                         modules,

@@ -155,8 +155,9 @@ an interface's `extends`, an `implements` clause and a type annotation keep
 naming the type of that name. Chains of such aliases are
 followed for at most eight steps; a longer chain, a cycle or an alias the
 importing file cannot see (one its module does not export under the
-imported name, exports only as a type, or one a nested binding of the same
-name hides) leads nowhere. A `const` initialised by a
+imported name, exports only as a type, one reached through a type-only
+import or re-export, or one a nested binding of the same name hides at the
+call, `new` expression or `extends` clause) leads nowhere. A `const` initialised by a
 call, a member access, a type assertion or any other expression is a value
 of its own, not an alias.
 

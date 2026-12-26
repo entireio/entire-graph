@@ -693,6 +693,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             objc: Default::default(),
+            alias_gate: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -1242,6 +1243,7 @@ struct Calls<'a> {
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    alias_gate: js_calls::AliasGate,
 }
 
 impl Calls<'_> {
@@ -1478,14 +1480,13 @@ impl Calls<'_> {
                 continue;
             }
             let bound = self.bindings.get(name);
-            let member = bound.and_then(|b| b.member.as_deref()).unwrap_or(name);
-            if let Some((to, c, reason, _, resolution)) = self.alias_edge(from, member, bound) {
+            let member = bound.and_then(|b| b.member.as_deref());
+            let local_name = name;
+            let name = member.unwrap_or(name);
+            if let Some((to, c, reason, _, resolution)) = self.alias_edge(from, name, bound) {
                 add(to, c, reason, resolution);
                 continue;
             }
-            let local_name = name;
-            let member = self.bindings.get(name).and_then(|b| b.member.as_deref());
-            let name = member.unwrap_or(name);
             let bound_targets = targets
                 .into_iter()
                 .flatten()
