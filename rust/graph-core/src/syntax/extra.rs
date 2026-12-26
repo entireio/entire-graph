@@ -775,8 +775,20 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             }
             continue;
         }
-        if lang == Language::OCaml && n.ty() == b"value_definition" && ctx.owner.is_some() {
-            if let Some(members) = ocaml_modules::recursive_members(n, n.parent(), src) {
+        let value_parent = if lang == Language::OCaml && n.ty() == b"value_definition" {
+            n.parent()
+        } else {
+            None
+        };
+        if value_parent.is_some_and(ocaml_modules::packed_structure) {
+            // Even a hidden row would count as a duplicate when assigning
+            // the enclosing module's symbol IDs. Still visit the body.
+            ctx.local = true;
+            stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+            continue;
+        }
+        if value_parent.is_some() && ctx.owner.is_some() {
+            if let Some(members) = ocaml_modules::recursive_members(n, value_parent, src) {
                 for member in members {
                     let row = out.emit(
                         member.binding,
@@ -891,9 +903,7 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 BODYLESS
             } else if lang == Language::OCaml {
                 // A let expression also occurs outside a named callable.
-                if n.ty() == b"value_definition"
-                    && n.parent().is_some_and(|p| p.ty() == b"let_expression")
-                {
+                if value_parent.is_some_and(|p| p.ty() == b"let_expression") {
                     LOCAL
                 } else {
                     0

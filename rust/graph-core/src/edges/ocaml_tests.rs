@@ -92,6 +92,40 @@ end
 }
 
 #[test]
+fn packed_recursive_bindings_do_not_shadow_the_enclosing_module() {
+    for group in [
+        "let rec entry n = if n = 0 then 0 else step (n - 1)\n    and step n = entry n",
+        "let rec step n = entry n\n    and entry n = if n = 0 then 0 else step (n - 1)",
+    ] {
+        let source = format!(
+            r#"module type S = sig val entry : int -> int end
+module Outer = struct
+  let step n = n + 1
+  let box = (module struct
+    {group}
+  end : S)
+  let use n = step n
+end
+"#
+        );
+        for full in [false, true] {
+            let (inv, rows) = populated(&[("packed.ml", &source)], full);
+            let symbols = &inv.files[0].symbols;
+            let line = |id: &str| symbols.iter().find(|s| s.id == id).unwrap().start_line;
+            let calls: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == "CALLS")
+                .map(|r| (line(&r.from_id), line(&r.to_id), r.resolution.as_str()))
+                .collect();
+            assert_eq!(calls, [(8, 3, "exact")], "full={full}, {group}");
+            assert!(!symbols.iter().any(|s| matches!(s.start_line, 5 | 6)));
+            let step = symbols.iter().find(|s| s.start_line == 3).unwrap();
+            assert_eq!(step.id, "local/unit:OCaml:packed.ml:method:Outer.step");
+        }
+    }
+}
+
+#[test]
 fn same_line_recursive_siblings_own_only_their_own_calls() {
     let source = r#"module Pair = struct
   let rec left n = right n and right n = if n = 0 then 0 else left (n - 1)

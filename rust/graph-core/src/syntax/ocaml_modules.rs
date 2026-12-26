@@ -261,6 +261,23 @@ impl Modules {
     }
 }
 
+/// A packed structure has no module declaration of its own. Its values
+/// bind inside the structure, never as members of the enclosing module.
+/// A type constraint or parentheses can wrap the structure being packed.
+pub(super) fn packed_structure(mut parent: Node) -> bool {
+    if parent.ty() != b"structure" {
+        return false;
+    }
+    while let Some(owner) = parent.parent() {
+        match owner.ty() {
+            b"package_expression" => return true,
+            b"parenthesized_module_expression" | b"typed_module_expression" => parent = owner,
+            _ => break,
+        }
+    }
+    false
+}
+
 /// One binding in a module's `let rec ... and ...` item. The keyword is a
 /// sibling of the binding in the tree, outside the binding's own span.
 pub(super) struct Member {

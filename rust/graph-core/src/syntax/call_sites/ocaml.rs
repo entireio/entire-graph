@@ -24,9 +24,9 @@ pub(in crate::syntax) fn opened_scope(n: Node) -> Option<Range<usize>> {
 /// binds in `e2`, a `let rec` group in the whole expression, a parameter in
 /// the body, a match or `try` case in that case, a `for` variable in the
 /// loop body. A `let` of the file or of a structure binds from the end of
-/// the item to the end of the structure; its value names are symbols, not
-/// local values. Only the first member of an unsplit recursive group is
-/// a symbol. Report the spans of split groups to the module resolver.
+/// the item to the end of the structure. Values of a packed anonymous
+/// structure are local, including every member of a recursive group.
+/// Report the spans of split groups to the module resolver.
 /// `parent` gives the node's parent, asked only for a binding form.
 pub(in crate::syntax) fn patterns(
     node: Node,
@@ -39,9 +39,10 @@ pub(in crate::syntax) fn patterns(
     match node.ty() {
         b"value_definition" => {
             let parent = parent();
-            let local = parent.filter(|p| p.ty() == b"let_expression");
+            let local = parent
+                .filter(|&p| p.ty() == b"let_expression" || ocaml_modules::packed_structure(p));
             let recursive = node.all_children().iter().any(|n| n.ty() == b"rec");
-            if recursive {
+            if recursive && local.is_none() {
                 if let Some(members) = ocaml_modules::recursive_members(node, parent, src) {
                     for member in members {
                         group(member.keyword.start(), node.start()..node.end());

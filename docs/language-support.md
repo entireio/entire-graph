@@ -224,7 +224,9 @@ another module with the same name does not supply the target.
 In a module's `let rec ... and ...` group of simple names, each binding
 has its own symbol and can call any sibling in the group, including one
 declared later. The scope of a parameter or local binding still takes
-precedence. File-level recursive groups retain a single symbol.
+precedence. Values in a packed anonymous module such as
+`(module struct ... end : S)` stay local to that structure. File-level
+recursive groups retain a single symbol.
 
 ## OCaml qualified calls
 
