@@ -2084,6 +2084,40 @@ func later():
         }
     }
 
+    // A receiver's declared class is the class its name meant where the
+    // receiver was declared: a later variable of that name does not hide
+    // it, an earlier one does.
+    #[test]
+    fn gdscript_declared_classes_bind_where_the_receiver_is_declared() {
+        let enemy = "class_name Enemy\nsignal hit\nfunc hurt():\n    pass\n";
+        let boss = r#"class_name Boss
+func later(e: Enemy): var Enemy = null; e.hurt()
+func later_lines(e: Enemy):
+    var Enemy = null
+    e.hurt()
+    e.hit.connect(on_hit)
+func before():
+    var Enemy = null
+    var e: Enemy
+    e.hurt()
+    e.hit.connect(on_two)
+func on_hit():
+    pass
+func on_two():
+    pass
+"#;
+        let sources = [("boss.gd", boss), ("enemy.gd", enemy)];
+        let call = |from: &str| (format!("Boss.{from}"), "Enemy.hurt".to_owned());
+        let calls = gd_calls(&sources);
+        assert!(calls.contains(&call("later")), "{calls:?}");
+        assert!(calls.contains(&call("later_lines")), "{calls:?}");
+        assert!(!calls.contains(&call("before")), "{calls:?}");
+        assert_eq!(
+            gd_listeners(&sources),
+            [("Boss.on_hit".to_owned(), "Enemy.hit".to_owned())]
+        );
+    }
+
     // Lambdas nest on one line up to the limit; one more stops the line
     // with a partial failure, and the rest of the file keeps its edges.
     #[test]

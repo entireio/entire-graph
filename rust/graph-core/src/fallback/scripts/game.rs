@@ -335,6 +335,16 @@ impl Vars {
             .find(|&i| self.records[i].name == name)
     }
 
+    // The innermost record of a name declared before record `before`: what
+    // the name meant where that record was declared.
+    fn find_before(&self, name: &str, before: usize) -> Option<usize> {
+        self.visible
+            .iter()
+            .rev()
+            .copied()
+            .find(|&i| i < before && self.records[i].name == name)
+    }
+
     fn assign(&mut self, class: usize, target: Target, value: Option<String>) {
         let local = match &target {
             Target::Name(name) => self.find(name),
@@ -986,8 +996,9 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
                     return;
                 };
                 // A class held in a script binding names that script; any
-                // other variable of the class's name hides the class.
-                match vars.find(&held).map(|c| vars.records[c].import) {
+                // other variable of the class's name declared before the
+                // receiver hides the class.
+                match vars.find_before(&held, i).map(|c| vars.records[c].import) {
                     Some(None) => return,
                     import => binding = import.flatten(),
                 }
@@ -1100,7 +1111,7 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
                 let Some(held) = r.class.as_ref().filter(|_| r.import.is_none()) else {
                     return;
                 };
-                match vars.find(held).map(|c| vars.records[c].import) {
+                match vars.find_before(held, i).map(|c| vars.records[c].import) {
                     Some(None) => return,
                     import => binding = import.flatten(),
                 }
