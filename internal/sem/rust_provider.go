@@ -378,8 +378,9 @@ const TSConfigParseCode = "E_TSCONFIG_PARSE"
 
 // RubySelfClassUnboundCode is the partial failure the Rust engine reports
 // once per run when a Ruby file was not read in full while another has a
-// self.class call: no such call in the repository gets an edge. It names the
-// first such file, but its effect is not confined to that file.
+// self.class call: no such call in the repository gets an edge. Its detail
+// names the first such file; it has no file path, so health counts and
+// selective views treat it as a record about the whole snapshot.
 const RubySelfClassUnboundCode = "E_RUBY_SELF_CLASS_UNBOUND"
 
 // TSConfigPatternLimitCode is the partial failure the Rust engine reports for

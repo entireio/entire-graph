@@ -36,7 +36,7 @@ this page lists a code no source emits, or when a Scope cell disagrees with
 | `E_REPO_IGNORE_COUNT_INCOMPLETE` | `snapshot` | The tree the repository's ignore rules excluded was larger than the bounded count, so the `repo_ignored` count is a lower bound. |
 | `E_REPO_IGNORE_GIT_UNAVAILABLE` | `snapshot` | Git could not list the checkout, so the ignore rules were applied by a filesystem walk and tracked files they removed are not counted. |
 | `E_REPO_IGNORE_UNREADABLE` | `snapshot` | Counting an excluded tree met something unreadable, so the `repo_ignored` count is a lower bound and names the paths responsible. |
-| `E_RUBY_SELF_CLASS_UNBOUND` | `snapshot` | A Ruby file, the one named, was not read in full (skipped, not UTF-8, a syntax error or a parse over its time budget) while another has a `self.class` call, so no Ruby `self.class` call in the repository gets an edge. Reported once per run. |
+| `E_RUBY_SELF_CLASS_UNBOUND` | `snapshot` | A Ruby file, the one its detail names, was not read in full (skipped, not UTF-8, a syntax error or a parse over its time budget) while another has a `self.class` call, so no Ruby `self.class` call in the repository gets an edge. Reported once per run. |
 | `E_TSCONFIG_PARSE` | `snapshot` | A `tsconfig.json` or `jsconfig.json` could not be parsed, so its path aliases are not used for resolution. |
 | `E_TSCONFIG_PATTERN_LIMIT` | `snapshot` | A tsconfig has more include or exclude patterns, or longer ones, than the limit; the rest were skipped, so file membership may be wrong. |
 | `E_UNSUPPORTED_ENCODING` | `file` | The file's bytes contradict its byte-order mark, so it has a file record and no symbols. |

@@ -343,19 +343,18 @@ fn arguments(call: Node) -> Vec<Node> {
 
 // What a call with these arguments does to its receiver, by the tables.
 // `send(:name, ...)` counts as the call it names; with a name that is not
-// literal it may do anything.
+// literal it may do anything. A chain of them is unwrapped in a loop.
 fn classify(method: &[u8], args: &[Node], src: &[u8], nest: Option<&Nesting>) -> Vec<Fact> {
+    let (mut name, mut args) = (method.to_vec(), args);
+    while matches!(&name[..], b"send" | b"public_send" | b"__send__") {
+        let Some(sent) = args.first().and_then(|a| literal_name(*a, src)) else {
+            return vec![Fact::Meta];
+        };
+        (name, args) = (sent.into_bytes(), &args[1..]);
+    }
+    let method = &name[..];
     if META.contains(&method) {
         return vec![Fact::Meta];
-    }
-    if matches!(method, b"send" | b"public_send" | b"__send__") {
-        return match args.split_first() {
-            Some((first, rest)) => match literal_name(*first, src) {
-                Some(name) => classify(name.as_bytes(), rest, src, nest),
-                None => vec![Fact::Meta],
-            },
-            None => vec![Fact::Meta],
-        };
     }
     if matches!(method, b"include" | b"extend" | b"prepend") {
         return args
@@ -990,6 +989,15 @@ mod tests {
             owned(src, "Api::Outer")[2],
             Fact::Mixin(Some(named(&["Api::Outer"], "Plain")))
         );
+    }
+
+    #[test]
+    fn a_long_send_chain_is_unwrapped_without_recursion() {
+        let chain = ":send, ".repeat(100_000);
+        let found = owned(&format!("class C\n  send({chain}:include, M)\nend\n"), "C");
+        assert_eq!(found[2..], [Fact::Mixin(Some(named(&["C"], "M")))]);
+        let found = owned(&format!("class C\n  send({chain}name)\nend\n"), "C");
+        assert_eq!(found[2..], [Fact::Meta, Fact::Macro("name".into())]);
     }
 
     #[test]

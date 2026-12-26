@@ -151,7 +151,8 @@ impl<'a> Classes<'a> {
     /// so unless all `ruby_files` of the inventory were read no class can
     /// be checked against the allow-list and nothing binds. When a file
     /// read has a `self.class` call, one failure names the first such
-    /// file, with a code whose effect is not confined to that file.
+    /// file in its detail. It has no file path, so consumers neither
+    /// count it against that file nor drop it from a view without it.
     pub(super) fn finish<'f>(
         &mut self,
         mut ruby_files: impl Iterator<Item = &'f File>,
@@ -165,7 +166,6 @@ impl<'a> Classes<'a> {
             failures.push(Diagnostic {
                 code: "E_RUBY_SELF_CLASS_UNBOUND".into(),
                 severity: "warning".into(),
-                file_path: unread.path.clone(),
                 language: "Ruby".into(),
                 effect_on_semantic_completeness:
                     "a Ruby file was not read in full; Ruby self.class calls get no edge".into(),
@@ -1291,7 +1291,7 @@ end
                 failure.language.as_str(),
                 failure.effect_scope.as_str()
             ),
-            ("E_RUBY_SELF_CLASS_UNBOUND", path, "Ruby", "snapshot"),
+            ("E_RUBY_SELF_CLASS_UNBOUND", "", "Ruby", "snapshot"),
             "{failure:?}"
         );
         assert!(

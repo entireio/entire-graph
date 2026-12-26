@@ -233,9 +233,9 @@ call in the repository unbound, since it may reopen or change any class: a
 file skipped as minified, too large or in an undecodable encoding, one that
 does not parse within the time budget, one with a syntax error, and one that
 is not valid UTF-8. When a file read has a `self.class` call, the run then
-reports one `E_RUBY_SELF_CLASS_UNBOUND` partial failure (effect scope
-`snapshot`), language `Ruby`, that names the first such file and says that
-`self.class` call binding is off for the repository. A class or module
+reports one `E_RUBY_SELF_CLASS_UNBOUND` partial failure without a file path
+(effect scope `snapshot`), language `Ruby`, whose detail names the first such
+file and says that `self.class` call binding is off for the repository. A class or module
 whose lexical path is longer than 1,024 bytes, has more than 64 segments, or
 is nested in 64 or more declarations cannot be placed, which leaves calls in
 every class of that name unbound.
