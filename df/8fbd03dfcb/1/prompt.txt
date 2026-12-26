@@ -1,0 +1,543 @@
+Your first line in both the first progress reply and final report must be exactly gpt-6.3-astra (launcher). The specified launcher model is authoritative. Use this model only. No subagents, delegation, further helpers, web search, other products, repositories, private data or outside examples. You are a single independent cold reviewer within the worker slot. Review only, no file edits in the checkout, no commits, no publishing, no comments, no findings to the server, no pushes, no merges, no approval or readiness, no changes to configuration, login, hooks, project or session bindings. Do not attach any session. Do not copy hook files. Use the configured sandbox and automatic approval review without bypass. Confirm your own Entire session ID and give it in your final report.
+
+Cold review project trail 3473 in gh/entireio, repository entire-graph. Read the current trail via installed CLI using --project gh/entireio after reading entire agent-help, entire agent-help trail and command --help. Scope is only the unrecognised file read avoidance group, no language resolver changes. Other intent groups will be separate changes. Your only task inputs are that trail and the diff following this request. Do not inspect the parent worker's reports, logs, conversation or other work. Review the intended change for concrete gaps in intent or tests, lost edges, text shortcuts, stale docs or comments, dead code and unexplained expectations. Include file and line, impact and a reproducible condition for each real finding. State remaining coverage limits. Report high confidence issues first, or explicitly report no findings.
+
+Read the repository guide and use installed command help as applicable. Use only this isolated worktree for source inspection. If you need to locate code beyond the diff, follow the repository's Brain brief then Graph workflow. Verify origin/main against GitHub with gh api and git fetch origin. Use only the corresponding prebuilt ~/.cache/graph-orch/main/<sha>/entire-graph with ENTIRE_GRAPH_RUST_BINARY pointing at the sibling standalone-graph. Query, def, neighbors --direction in, impact --depth all and context --task on committed source, drop --head when requiring local edits. Report wrong or empty answers and fall back only for that question. You may use a private scratch directory under /private/tmp for local cache and your own fixtures. No builds or suites, no timing, no full check. Do not modify any workspace source or create worktrees. Finish all your processes and exit when done.
+
+Diff to review follows.
+diff --git a/changelog.d/fixed/3473-empty-file-reads.md b/changelog.d/fixed/3473-empty-file-reads.md
+new file mode 100644
+index 000000000..98d122824
+--- /dev/null
++++ b/changelog.d/fixed/3473-empty-file-reads.md
+@@ -0,0 +1,2 @@
++Graph skips content reads for empty files with unrecognised names during
++indexing and skip reporting. These files still count in `skipped_paths`.
+diff --git a/docs/operations.md b/docs/operations.md
+index e850f647b..6663aeabd 100644
+--- a/docs/operations.md
++++ b/docs/operations.md
+@@ -595,6 +595,14 @@ file inside the repository is still reported, and with the Rust engine imports
+ through it resolve to that file. A failure to list the report is a
+ `W_SKIP_REPORT_UNAVAILABLE` warning rather than a failed command.
+ 
++When the listing identifies an empty file with an unrecognised name,
++indexing and skip reporting can rule out a script without opening the
++file or requesting its Git blob. The path still counts towards the file
++limit and the skip totals. Recognised empty sources keep their file records
++and unsupported source extensions keep their diagnostics. A nonempty file
++with an unfamiliar suffix can still be a script, so Graph checks its
++interpreter line even when the executable bit is clear.
++
+ The built-in directory rule yields to a rule that names the directory with a
+ literal name: an `--include-file` rule such as `vendor/`, or a directory
+ negation such as `!vendor/` in `--ignore-file`, `.graphignore` or a committed
+diff --git a/internal/gitutil/git.go b/internal/gitutil/git.go
+index 756cacc92..4e822b1d2 100644
+--- a/internal/gitutil/git.go
++++ b/internal/gitutil/git.go
+@@ -541,7 +541,7 @@ func readFileAtMost(name string, limit int) ([]byte, error) {
+ // ListFiles is deliberately left alone: its other caller enumerates paths for
+ // git log co-change, where a symlink costs nothing.
+ func ListRegularFiles(ctx context.Context, repo, rev string) ([]string, error) {
+-	files, _, err := ListTreeFiles(ctx, repo, rev)
++	files, _, err := ListTreeFiles(ctx, repo, rev, nil)
+ 	return files, err
+ }
+ 
+@@ -557,8 +557,9 @@ type TreeLink struct {
+ 
+ // ListTreeFiles lists the regular files of rev, as ListRegularFiles does, and
+ // separately the symlinks and submodules it leaves out, so a caller can report
+-// or resolve them instead of dropping them without a trace.
+-func ListTreeFiles(ctx context.Context, repo, rev string) ([]string, []TreeLink, error) {
++// or resolve them instead of dropping them without a trace. If empty is
++// non-nil it also records regular files known to be empty from the listing.
++func ListTreeFiles(ctx context.Context, repo, rev string, empty map[string]bool) ([]string, []TreeLink, error) {
+ 	if err := validateTreeish(rev); err != nil {
+ 		return nil, nil, err
+ 	}
+@@ -594,6 +595,16 @@ func ListTreeFiles(ctx context.Context, repo, rev string) ([]string, []TreeLink,
+ 			continue
+ 		}
+ 		files = append(files, path)
++		if empty != nil {
++			// The SHA-1 and SHA-256 IDs of Git's "blob 0\x00". Asking
++			// ls-tree for sizes would require consulting each object.
++			_, object, _ := strings.Cut(rest, " ")
++			switch object {
++			case "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
++				"473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813":
++				empty[path] = true
++			}
++		}
+ 	}
+ 	return files, links, nil
+ }
+diff --git a/internal/sem/provider.go b/internal/sem/provider.go
+index b313fcb5a..5df8b61ce 100644
+--- a/internal/sem/provider.go
++++ b/internal/sem/provider.go
+@@ -1510,6 +1510,7 @@ type sourceContext struct {
+ 	commit     string
+ 	tree       string
+ 	paths      []string
++	emptyFiles map[string]bool
+ 	read       contentReader
+ 	readPrefix prefixReader
+ 	oversize   oversizeReader
+@@ -2718,6 +2719,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
+ 		commit:      commit,
+ 		tree:        tree,
+ 		paths:       paths,
++		emptyFiles:  opened.emptyFiles,
+ 		read:        opened.read,
+ 		readPrefix:  opened.readPrefix,
+ 		oversize:    opened.oversize,
+@@ -14605,6 +14607,7 @@ type sourceOptions struct {
+ // listing-level warnings.
+ type openedSource struct {
+ 	paths      []string
++	emptyFiles map[string]bool // only paths the listing proved empty
+ 	read       contentReader
+ 	readPrefix prefixReader
+ 	oversize   oversizeReader
+@@ -14640,6 +14643,7 @@ type openedSource struct {
+ // sourceOptions.maxFiles, with a W_FILE_LIMIT warning when that truncates.
+ func openSource(ctx context.Context, repo, committedRevision string, options sourceOptions) (openedSource, error) {
+ 	maxReadBytes := int64(options.maxReadBytes)
++	emptyFiles := make(map[string]bool)
+ 	if committedRevision != "" {
+ 		var ignores ignoreMatcher
+ 		var err error
+@@ -14656,7 +14660,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
+ 		// Regular files only. A tracked symlink is a blob whose content is its
+ 		// target path, so listing one as source hands that path to a parser as
+ 		// if it were code; the worktree branch below already refuses them.
+-		paths, links, err := gitutil.ListTreeFiles(ctx, repo, committedRevision)
++		paths, links, err := gitutil.ListTreeFiles(ctx, repo, committedRevision, emptyFiles)
+ 		if err != nil {
+ 			return openedSource{}, err
+ 		}
+@@ -14822,6 +14826,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
+ 		}
+ 		return openedSource{
+ 			paths:       paths,
++			emptyFiles:  emptyFiles,
+ 			read:        read,
+ 			readPrefix:  readPrefix,
+ 			oversize:    oversize,
+@@ -14846,7 +14851,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
+ 	if options.trackRepoIgnored {
+ 		worktreeLedger = &repoIgnoreLedger{listingLimit: resolveMaxSourceFiles(options.maxFiles)}
+ 	}
+-	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, &ignores, len(options.includeFiles) > 0, worktreeLedger)
++	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, &ignores, len(options.includeFiles) > 0, worktreeLedger, emptyFiles)
+ 	if err != nil {
+ 		return openedSource{}, err
+ 	}
+@@ -14956,6 +14961,10 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
+ 		if info.Mode()&fs.ModeSymlink != 0 || !info.Mode().IsRegular() {
+ 			return "", false
+ 		}
++		// The plain directory walk can list a file without its size.
++		if info.Size() == 0 {
++			return "", true
++		}
+ 		file, err := root.Open(name)
+ 		if err != nil {
+ 			return readPrefixFallback(pinned, repo, path, limit)
+@@ -14975,6 +14984,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
+ 	}
+ 	return refuseWorktreeMountReads(openedSource{
+ 		paths:      paths,
++		emptyFiles: emptyFiles,
+ 		read:       read,
+ 		readPrefix: readPrefix,
+ 		oversize:   registry.lookup,
+@@ -21210,7 +21220,7 @@ func repositoryHasGitMetadata(repo string) bool {
+ type worktreeFilesLister func(context.Context, string) ([]string, error)
+ 
+ func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
+-	paths, warnings, _, err := worktreeSourceListing(ctx, repo, &ignores, hasIncludeFiles, ledger)
++	paths, warnings, _, err := worktreeSourceListing(ctx, repo, &ignores, hasIncludeFiles, ledger, nil)
+ 	return paths, warnings, err
+ }
+ 
+@@ -21218,8 +21228,8 @@ func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher
+ // skipped, repo-relative with forward slashes. A source that reads the working
+ // tree must refuse every path at or below one of them, because the listing's
+ // guarantee that nothing beneath a mount point is read depends on it.
+-func worktreeSourceListing(ctx context.Context, repo string, ignores *ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
+-	return worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, gitutil.ListWorktreeFiles)
++func worktreeSourceListing(ctx context.Context, repo string, ignores *ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger, empty map[string]bool) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
++	return worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, empty, gitutil.ListWorktreeFiles)
+ }
+ 
+ func worktreeSourceFilesWithLister(
+@@ -21230,7 +21240,7 @@ func worktreeSourceFilesWithLister(
+ 	ledger *repoIgnoreLedger,
+ 	listWorktreeFiles worktreeFilesLister,
+ ) ([]string, []ProviderWarning, error) {
+-	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, &ignores, hasIncludeFiles, ledger, listWorktreeFiles)
++	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, &ignores, hasIncludeFiles, ledger, nil, listWorktreeFiles)
+ 	return paths, warnings, err
+ }
+ 
+@@ -21240,6 +21250,7 @@ func worktreeSourceListingWithLister(
+ 	effective *ignoreMatcher,
+ 	hasIncludeFiles bool,
+ 	ledger *repoIgnoreLedger,
++	empty map[string]bool,
+ 	listWorktreeFiles worktreeFilesLister,
+ ) ([]string, []ProviderWarning, []string, error) {
+ 	ignores := *effective
+@@ -21410,6 +21421,9 @@ func worktreeSourceListingWithLister(
+ 			// whatever it looks like on this filesystem.
+ 		case info.Mode()&fs.ModeSymlink == 0 && info.Mode().IsRegular():
+ 			kinds[index] = listedPathRegular
++			if empty != nil && info.Size() == 0 {
++				empty[filepath.ToSlash(entry)] = true
++			}
+ 		}
+ 	}
+ 	gitDirs := newGitDirExcluder(ctx, repo)
+diff --git a/internal/sem/provider_parallel.go b/internal/sem/provider_parallel.go
+index 6fa0b399f..14c1ce3e1 100644
+--- a/internal/sem/provider_parallel.go
++++ b/internal/sem/provider_parallel.go
+@@ -82,16 +82,13 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
+ 	var routedLanguage languageSpec
+ 	var routedLanguageOK bool
+ 	var routedOversize *oversizeFile
+-	// Path-based routing first; files the path cannot classify (extensionless
+-	// executables like pyenv's libexec/* scripts) get one bounded prefix read
+-	// to route by shebang before being declared unsupported. Git blob reads
+-	// are all-or-nothing, so an oversized committed blob can never satisfy
+-	// that bounded prefix read directly; route it instead from the prefix
+-	// already captured for free while streaming its digest, when the source
+-	// kept one, so it does not fall through to "unsupported" purely because
+-	// of its size.
++	// Files the path cannot classify can still be scripts. A listed empty
++	// file has no shebang, but can still need an unsupported-language
++	// diagnostic. Keep it in the listing and skip only the probe.
++	// For oversized Git blobs, use the prefix captured while streaming
++	// the digest if the bounded prefix reader cannot supply one.
+ 	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
+-	if !pathKnown {
++	if !pathKnown && !sc.emptyFiles[path] {
+ 		if sc.readPrefix != nil {
+ 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
+ 				routedLanguage, routedLanguageOK = languageForShebangWithEngine(decodeSourcePrefix(prefix), forRust)
+@@ -105,18 +102,18 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
+ 				}
+ 			}
+ 		}
+-		if !routedLanguageOK {
+-			if hint := unsupportedLanguageHint(path); hint != "" {
+-				result.failures = append(result.failures, PartialFailure{
+-					Code:                 "E_UNSUPPORTED_LANGUAGE",
+-					Severity:             "warning",
+-					FilePath:             path,
+-					EffectOnCompleteness: "file omitted because no parser is available",
+-					Detail:               hint,
+-				})
+-			}
+-			return result
++	}
++	if !pathKnown && !routedLanguageOK {
++		if hint := unsupportedLanguageHint(path); hint != "" {
++			result.failures = append(result.failures, PartialFailure{
++				Code:                 "E_UNSUPPORTED_LANGUAGE",
++				Severity:             "warning",
++				FilePath:             path,
++				EffectOnCompleteness: "file omitted because no parser is available",
++				Detail:               hint,
++			})
+ 		}
++		return result
+ 	}
+ 
+ 	// Checked BEFORE the read, not by wrapping sc.read in cancellableReader. A
+diff --git a/internal/sem/search_worktree.go b/internal/sem/search_worktree.go
+index 0a7007611..590a85ee7 100644
+--- a/internal/sem/search_worktree.go
++++ b/internal/sem/search_worktree.go
+@@ -95,7 +95,7 @@ func compareWorktree(ctx context.Context, repo string, options ProviderSnapshotO
+ 		ledger := &repoIgnoreLedger{listingLimit: options.MaxFiles}
+ 		// A filesystem fallback cannot establish Git's complete include set.
+ 		gitListed := false
+-		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, &wt, len(options.IncludeFiles) > 0, ledger,
++		listed, warnings, mounts, err := worktreeSourceListingWithLister(ctx, abs, &wt, len(options.IncludeFiles) > 0, ledger, nil,
+ 			func(ctx context.Context, repo string) ([]string, error) {
+ 				paths, err := gitutil.ListWorktreeFiles(ctx, repo)
+ 				gitListed = err == nil
+@@ -380,7 +380,7 @@ func (c *blobComparison) stable() bool {
+ // checked out on this platform, including as a plain file when
+ // core.symlinks=false.
+ func worktreeLinksMatch(ctx context.Context, repo, tree string) bool {
+-	_, links, err := gitutil.ListTreeFiles(ctx, repo, tree)
++	_, links, err := gitutil.ListTreeFiles(ctx, repo, tree, nil)
+ 	if err != nil {
+ 		return false
+ 	}
+diff --git a/internal/sem/shebang_test.go b/internal/sem/shebang_test.go
+index 766702c00..e8059eaef 100644
+--- a/internal/sem/shebang_test.go
++++ b/internal/sem/shebang_test.go
+@@ -1,11 +1,92 @@
+ package sem
+ 
+ import (
++	"fmt"
+ 	"runtime"
+ 	"strings"
+ 	"testing"
+ )
+ 
++// Count at the provider boundary. Merely checking which records survive
++// would miss a prefix probe for every discarded file, twice on index.
++func TestEmptyUnknownFilesNeedNoReads(t *testing.T) {
++	repo := t.TempDir()
++	initRepo(t, repo)
++	const unknown = 64
++	for i := range unknown {
++		writeFile(t, repo, fmt.Sprintf("data/%02d.unmapped", i), "")
++	}
++	writeFile(t, repo, "empty", "")
++	writeFile(t, repo, "unsupported.for", "")
++	writeFile(t, repo, "empty.py", "")
++	writeFile(t, repo, "main.py", "def run():\n    return 1\n")
++	// An unfamiliar suffix and mode 0644 do not rule out a script.
++	const script = "#!/usr/bin/env python3\ndef tool():\n    return 2\n"
++	writeFile(t, repo, "tool.unmapped", script)
++	git(t, repo, "add", ".")
++	git(t, repo, "commit", "-m", "empty and routed files")
++	// The two views must each trust their own listing.
++	writeFile(t, repo, "tool.unmapped", "")
++	writeFile(t, repo, "empty", script)
++
++	for _, tc := range []struct {
++		name, scriptPath string
++		worktree         bool
++	}{
++		{"committed", "tool.unmapped", false},
++		{"worktree", "empty", true},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			sc, err := prepareSource(t.Context(), repo, ProviderSnapshotOptions{Worktree: tc.worktree})
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer sc.close()
++			if len(sc.paths) != unknown+5 {
++				t.Fatalf("listing lost paths: %v", sc.paths)
++			}
++			read, prefix := sc.read, sc.readPrefix
++			var reads, probes int
++			sc.read = func(path string) (string, bool) {
++				reads++
++				return read(path)
++			}
++			sc.readPrefix = func(path string, limit int) (string, bool) {
++				probes++
++				return prefix(path, limit)
++			}
++			for i, path := range sc.paths {
++				reads, probes = 0, 0
++				got := readProviderFile(t.Context(), sc, profileSpec{}, 1024, i, path, true)
++				switch path {
++				case "empty.py", "main.py", tc.scriptPath:
++					if got.file == nil || got.language != "Python" || reads != 1 || len(got.failures) != 0 {
++						t.Fatalf("%s: file=%v reads=%d failures=%v", path, got.file, reads, got.failures)
++					}
++					if path == tc.scriptPath && (probes != 1 || !shebangRouted(sc, path)) {
++						t.Fatal("script must be recognised by both snapshot and skip report")
++					}
++				default:
++					if got.file != nil || shebangRouted(sc, path) || reads != 0 || probes != 0 {
++						t.Fatalf("%s: file=%v reads=%d prefix probes=%d", path, got.file, reads, probes)
++					}
++					if path == "unsupported.for" {
++						if len(got.failures) != 1 || got.failures[0].Code != "E_UNSUPPORTED_LANGUAGE" {
++							t.Fatalf("unsupported file lost its diagnostic: %v", got.failures)
++						}
++					} else if len(got.failures) != 0 {
++						t.Fatalf("unexpected failure for %s: %v", path, got.failures)
++					}
++				}
++			}
++		})
++	}
++	report, err := CommittedSkipReport(t.Context(), repo, "", ProviderSnapshotOptions{}, nil)
++	if err != nil || report.Total != unknown+1 || report.ByReason[SkipUnrecognizedExtension] != unknown+1 {
++		t.Fatalf("skip report=%+v err=%v", report, err)
++	}
++}
++
+ func TestLanguageForShebang(t *testing.T) {
+ 	cases := []struct {
+ 		name    string
+diff --git a/internal/sem/skipped_paths.go b/internal/sem/skipped_paths.go
+index a3980cde9..759ba0b3c 100644
+--- a/internal/sem/skipped_paths.go
++++ b/internal/sem/skipped_paths.go
+@@ -383,6 +383,9 @@ func sharedScriptIndexed(sc sourceContext, path, language string) bool {
+ // shebangRouted reports whether the provider would route path by its #! line,
+ // as readProviderFile does for a file its name does not classify.
+ func shebangRouted(sc sourceContext, path string) bool {
++	if sc.emptyFiles[path] {
++		return false
++	}
+ 	if prefix, ok := sc.readPrefix(path, shebangSniffLimit); ok {
+ 		_, routed := languageForShebang(decodeSourcePrefix(prefix))
+ 		return routed
+diff --git a/rust/graph-core/src/inventory.rs b/rust/graph-core/src/inventory.rs
+index d1acdf841..1be54add2 100644
+--- a/rust/graph-core/src/inventory.rs
++++ b/rust/graph-core/src/inventory.rs
+@@ -141,6 +141,19 @@ struct Blob<'a> {
+     path: &'a str,
+     oid: &'a str,
+ }
++
++impl Blob<'_> {
++    // ls-tree already supplies the object ID. These are the SHA-1 and
++    // SHA-256 Git object IDs of "blob 0\0", respectively.
++    fn is_empty(&self) -> bool {
++        matches!(
++            self.oid,
++            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
++                | "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"
++        )
++    }
++}
++
+ struct Contents {
+     data: Vec<u8>,
+     size: usize,
+@@ -633,6 +646,37 @@ pub(crate) fn go_module(content: &[u8]) -> Option<(usize, &str)> {
+         .then_some((line, name))
+ }
+ 
++fn unsupported_extension(path: &str) -> Option<&str> {
++    let (_, ext) = path.rsplit_once('.')?;
++    matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp").then_some(ext)
++}
++
++fn manifest_input(path: &str) -> bool {
++    matches!(
++        path.rsplit('/').next(),
++        Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
++    )
++}
++
++fn source_requests<'a>(
++    paths: &'a [Blob<'a>],
++    rules: &vendor::Rules,
++    graph_ignore: &vendor::GraphIgnore,
++) -> Vec<&'a Blob<'a>> {
++    paths
++        .iter()
++        .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
++        // Only empty files can be ruled out as scripts from the listing.
++        // Read every input that can still produce a record or diagnostic.
++        .filter(|b| {
++            !b.is_empty()
++                || languages::for_path(b.path).is_some()
++                || unsupported_extension(b.path).is_some()
++                || manifest_input(b.path)
++        })
++        .collect()
++}
++
+ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
+     let Contents {
+         mut data,
+@@ -647,21 +691,14 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
+                 .and_then(|text| shebang(&text))
+         })
+     else {
+-        if let Some((_, ext)) = path.rsplit_once('.') {
+-            if matches!(ext.to_ascii_lowercase().as_str(), "for" | "fsharp") {
+-                inv.failures.push(failure(
+-                    path,
+-                    "E_UNSUPPORTED_LANGUAGE",
+-                    format!("unsupported source extension .{ext}"),
+-                ));
+-            }
++        if let Some(ext) = unsupported_extension(path) {
++            inv.failures.push(failure(
++                path,
++                "E_UNSUPPORTED_LANGUAGE",
++                format!("unsupported source extension .{ext}"),
++            ));
+         }
+-        if size <= LIMIT
+-            && matches!(
+-                path.rsplit('/').next(),
+-                Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
+-            )
+-        {
++        if size <= LIMIT && manifest_input(path) {
+             inv.manifests.insert(path.to_owned(), data);
+         }
+         return;
+@@ -858,10 +895,7 @@ pub fn load(root: &Path) -> io::Result<Inventory> {
+         rules.add(file, content.trim_start_matches('\u{feff}'));
+         Ok(())
+     })?;
+-    let selected: Vec<_> = paths
+-        .iter()
+-        .filter(|b| rules.keep(b.path) && graph_ignore.keep(b.path))
+-        .collect();
++    let selected = source_requests(&paths, &rules, &graph_ignore);
+     batch(&root, &selected, |path, blob| {
+         include(&mut inv, path, blob);
+         Ok(())
+@@ -944,6 +978,45 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn empty_unknown_files_need_no_batch_requests() {
++        let empty = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
++        let empty256 = format!("{:x}", Sha256::digest(b"blob 0\0"));
++        let entries = [
++            ("a.unknown", empty),
++            ("bin/empty", empty256.as_str()),
++            ("bin/tool.unknown", "nonempty"),
++            // A missing blob for recognised source must still fail the read.
++            ("empty.py", empty),
++            ("main.py", "nonempty"),
++        ]
++        .map(|(path, oid)| Blob { path, oid });
++        let requests = source_requests(&entries, &Default::default(), &Default::default());
++        let paths: Vec<_> = requests.iter().map(|b| b.path).collect();
++        assert_eq!(paths, ["bin/tool.unknown", "empty.py", "main.py"]);
++    }
++
++    #[test]
++    fn empty_files_keep_their_inventory_semantics() {
++        let repo = TestRepo::new();
++        repo.write("a.py", "");
++        repo.write("b.unmapped", "#!/usr/bin/env python3\ndef tool(): pass\n");
++        repo.write("c.unmapped", "");
++        repo.write("d.py", "def run(): pass\n");
++        repo.write("e.for", "");
++        repo.write("go.work", "");
++        repo.commit();
++        let inv = load(&repo.0).unwrap();
++        let files: Vec<_> = inv.files.iter().map(|f| f.path.as_str()).collect();
++        assert_eq!(files, ["a.py", "b.unmapped", "d.py"]);
++        assert_eq!(inv.files[0].bytes, 0);
++        assert_eq!(inv.files[1].language, "Python");
++        assert_eq!(inv.files[2].content, b"def run(): pass\n");
++        assert_eq!(inv.failures.len(), 1);
++        assert_eq!(inv.failures[0].code, "E_UNSUPPORTED_LANGUAGE");
++        assert!(inv.manifests["go.work"].is_empty());
++    }
++
+     #[test]
+     fn committed_ignore_modes_match_host() {
+         #[derive(serde::Deserialize)]
