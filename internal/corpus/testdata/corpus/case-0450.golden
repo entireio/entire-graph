@@ -1,10 +1,11 @@
-stats files=3 parsed=3 symbols=2 relations=2 partial_failures=0 completeness=ok
+stats files=3 parsed=3 symbols=2 relations=3 partial_failures=0 completeness=ok
 languages Bash=semantic Python=semantic
 file "runner.sh" Bash
 file "scripts/stage_one.py" Python
 file "scripts/stage_two.py" Python
 symbol Python:scripts/stage_one.py:function:main 1-2 "def main()"
 symbol Python:scripts/stage_two.py:function:main 1-2 "def main()"
+CALLS file:runner.sh -> file:scripts/stage_one.py import_resolved 0.9 module/file
 DEFINES file:scripts/stage_one.py -> Python:scripts/stage_one.py:function:main exact 1 file/symbol
 DEFINES file:scripts/stage_two.py -> Python:scripts/stage_two.py:function:main exact 1 file/symbol
-records sha256 a0403712214ce861f19d30c4d305c711235775b9a16e232e8f2656b19fb3a0fe
+records sha256 979909c3287c261c77b73441354f5f8cf4690d12c1413940e49714d8758daba4

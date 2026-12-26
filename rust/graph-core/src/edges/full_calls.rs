@@ -7,10 +7,14 @@ mod direct;
 mod hierarchy;
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
+#[cfg(test)]
+pub(in crate::edges) use scope_chain::parse_counter;
+pub(in crate::edges) use scope_chain::CsharpTrees;
 mod nominal;
 mod objc;
 mod python_calls;
 mod receivers;
+mod self_class;
 #[cfg(test)]
 mod sites_tests;
 pub(super) mod sql;
@@ -28,6 +32,7 @@ pub(super) struct Index<'a> {
     fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     parent: HashMap<&'a str, &'a str>,
     python_multiple_bases: HashSet<&'a str>,
+    ruby: self_class::Classes<'a>,
     children: HashMap<&'a str, Vec<&'a str>>,
     // Every resolved supertype, interfaces included, in declaration order.
     supers: HashMap<&'a str, Vec<&'a str>>,
@@ -178,14 +183,14 @@ impl Calls<'_> {
             self.java_qualified_constructors(owner, block, offset, index.is_some(), emit);
         }
         let Some(index) = index else {
-            return self.scan(from, block, emit);
+            return self.scan(from, block, offset, emit);
         };
         let lang = self.source.language.as_str();
         if from.is_none() && js(lang) {
             self.commonjs_top_level(index, block, emit);
         }
         if matches!(lang, "C" | "C++" | "Go") {
-            return self.scan(from, block, emit);
+            return self.scan(from, block, offset, emit);
         }
         let direct = |emit: &mut dyn FnMut(Relation)| {
             if lang == "Python" {
@@ -480,7 +485,14 @@ impl Calls<'_> {
             .then(|| modules::mask_codegen(block))
             .flatten();
         let ruby = (lang == "Ruby").then(|| ruby::mask(block));
-        let block = ruby.as_deref().or(template.as_deref()).unwrap_or(block);
+        let zig_mask = (lang == "Zig")
+            .then(|| self.zig_mask(block, offset))
+            .flatten();
+        let block = ruby
+            .as_deref()
+            .or(template.as_deref())
+            .or(zig_mask.as_deref())
+            .unwrap_or(block);
         let julia_mask = (lang == "Julia").then(|| julia::mask(block));
         let mut sites = matches!(lang, "Svelte" | "Astro").then(BTreeMap::new);
         let mut tokens = self.sites.map(|_| scip::Tokens::default());
@@ -504,12 +516,35 @@ impl Calls<'_> {
                 bare,
             )
         };
+        // A Zig call through a namespace path binds only to what the path
+        // names, never to a bare name of its last segment. Its edge comes
+        // first: the first edge to a target is the one kept.
+        let mut zig = vec![];
         call_forms::extend(
             lang,
             julia_mask.as_deref().unwrap_or(block),
             &mut names,
             tokens.as_mut(),
+            &mut |at| match (lang == "Zig")
+                .then(|| self.zig_call(offset + at))
+                .flatten()
+            {
+                None | Some(zig_paths::Named::Unknown) => true,
+                Some(zig_paths::Named::To(to)) => {
+                    zig.push((to, at));
+                    false
+                }
+                Some(_) => false,
+            },
         );
+        for (to, offsets) in zig_paths::targets(from, zig) {
+            let mut r = self.zig_relation(from, to);
+            self.call_site(&mut r, from, &to.name);
+            if let Some(output) = self.sites {
+                output.record_offsets(&r, &to.name, offset, offsets);
+            }
+            emit(r);
+        }
         if let Some(from) = from {
             self.restore_local_calls(from, &mut names);
             // Inside the scope of a Kotlin parameter or local named like a

@@ -1,3 +1,26 @@
+cases/csharp-nested-static-call C# resolves a static call through nested types segment by segment, also through a namespace, an alias, using static and global::, beside namesakes in another namespace, and a parameter named like the outer type still hides it
++ C#:Caller.cs:method:Caller.FooTop -> C#:Foo.cs:method:Foo.Top
++ C#:Caller.cs:method:Caller.FooInner -> C#:Foo.cs:method:Inner.Ping
+- C#:Caller.cs:method:Caller.FooInner -> C#:Bar.cs:method:Inner.Ping
++ C#:Caller.cs:method:Caller.BarInner -> C#:Bar.cs:method:Inner.Ping
+- C#:Caller.cs:method:Caller.BarInner -> C#:Foo.cs:method:Inner.Ping
++ C#:Caller.cs:method:Caller.OuterTop -> C#:Ns/Outer.cs:method:Outer.Top
++ C#:Caller.cs:method:Caller.OuterNested -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.FullNested -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.GlobalNested -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.OuterDeep -> C#:Ns/Outer.cs:method:Deep.Ping
+- C#:Caller.cs:method:Caller.OuterDeep -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.AliasTop -> C#:Ns/Outer.cs:method:Outer.Top
++ C#:Caller.cs:method:Caller.AliasNested -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.NestedAliasDeep -> C#:Ns/Outer.cs:method:Deep.Ping
++ C#:Caller.cs:method:Caller.ParameterHides -> C#:Ns/Outer.cs:method:Item.Ping
+- C#:Caller.cs:method:Caller.ParameterHides -> C#:Foo.cs:method:Inner.Ping
++ C#:Ns/Outer.cs:method:Outer.FromOuter -> C#:Ns/Outer.cs:method:Deep.Ping
++ C#:Static.cs:method:Static.StaticNested -> C#:Ns/Outer.cs:method:Nested.Ping type_inferred
++ C#:Static.cs:method:Static.StaticDeep -> C#:Ns/Outer.cs:method:Deep.Ping
+- C#:Static.cs:method:Static.StaticNested -> C#:Ns/Elsewhere.cs:method:Nested.Ping
+- C#:Static.cs:method:Static.StaticDeep -> C#:Ns/Elsewhere.cs:method:Deep.Ping
+
 cases/java-foreach-catch Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
 + Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go
 + Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report
@@ -53,6 +76,27 @@ cases/py-inherited-method Python finds an inherited method on a newly constructe
 cases/ruby-superclass Ruby resolves calls to inherited methods alongside mixed-in methods
 + Ruby:a.rb:method:Kid.run -> Ruby:a.rb:method:Base.go
 
+cases/ruby-self-class-method Ruby self.class in an instance method calls a class method of the class, a reopening or a known superclass
++ Ruby:client.rb:method:Client.fetch -> Ruby:client.rb:method:Client.limit type_inferred
++ Ruby:client.rb:method:Client.fetch_parens -> Ruby:client.rb:method:Client.limit type_inferred
++ Ruby:client.rb:method:Client.fetch_inherited -> Ruby:base.rb:method:Base.timeout type_inferred
++ Ruby:client.rb:method:Client.fetch_reopened -> Ruby:more.rb:method:Client.cap type_inferred
++ Ruby:client.rb:method:Client.hidden -> Ruby:client.rb:method:Client.limit type_inferred
++ Ruby:client.rb:method:Client.bare -> Ruby:client.rb:method:Client.limit
++ Ruby:client.rb:method:Client.again -> Ruby:client.rb:method:Client.limit
++ Ruby:client.rb:method:Client.outside -> Ruby:client.rb:method:Client.limit
+- Ruby:other.rb:method:Other.run -> Ruby:other.rb:method:Other.limit
+- Ruby:other.rb:method:Extended.run -> Ruby:base.rb:method:Base.timeout
+- Ruby:other.rb:method:Loose.run -> Ruby:base.rb:method:Base.timeout
+- Ruby:class_body_changes.rb:method:Redefined.run -> Ruby:class_body_changes.rb:method:Redefined.limit
+- Ruby:class_body_changes.rb:method:Macro.run -> Ruby:class_body_changes.rb:method:Macro.limit
+- Ruby:class_body_changes.rb:method:Cattr.run -> Ruby:class_body_changes.rb:method:Cattr.limit
+- Ruby:class_body_changes.rb:method:WithHook.run -> Ruby:class_body_changes.rb:method:WithHook.limit
+- Ruby:class_body_changes.rb:method:Early.run -> Ruby:class_body_changes.rb:method:Early.limit
++ Ruby:class_body_changes.rb:method:Client.run -> Ruby:class_body_changes.rb:method:Client.limit type_inferred
+- Ruby:hooks.rb:method:Prepended.run -> Ruby:hooks.rb:method:Prepended.limit
+- Ruby:hooks.rb:method:Quiet.run -> Ruby:hooks.rb:method:Quiet.limit
+
 cases/swift Swift resolves Self and stored-property receivers to the declared type
 + Swift:Sources/Demo/Engine.swift:method:Engine.b_selfPrefix -> Swift:Sources/Demo/Engine.swift:method:Engine.staticTarget
 + Swift:Sources/Demo/Engine.swift:method:Caller.e_storedProperty -> Swift:Sources/Demo/Engine.swift:method:Engine.target
@@ -77,6 +121,66 @@ cases/ts-static-block A TypeScript static block calls the imported boot function
 + TypeScript:c.ts:block:C.static -> TypeScript:h.ts:function:boot
 - TypeScript:c.ts:class:C -> TypeScript:h.ts:function:boot
 + TypeScript:c.ts:field:C.x -> TypeScript:h.ts:function:mk
+
+cases/zig-nested-type-lookup A Zig nested type name binds from the innermost enclosing container outwards, a path through a container binds to that container's member, and a Swift control keeps its nested types apart
++ Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2
+- Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
++ Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
+- Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2
++ Zig:nested.zig:method:Deep.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3
++ Zig:nested.zig:method:C.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c
++ Swift:control.swift:method:Left.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e
++ Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2
+- Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4
+- Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c
++ Swift:control.swift:method:Right.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2
+
+cases/zig-path-scopes A Zig name is looked up from the innermost enclosing scope outwards, so a container's own Inner hides a file-level import alias of that name, a call through a generic type path keeps the general rules, and @This() in an anonymous container never names an enclosing named type
++ Zig:shadowfile.zig:method:B.make -> Zig:shadowfile.zig:method:Inner.init exact
+- Zig:shadowfile.zig:method:B.make -> Zig:helper.zig:function:init
++ Zig:shadowfile.zig:function:top -> Zig:helper.zig:function:init import_resolved
+- Zig:shadowfile.zig:function:top -> Zig:shadowfile.zig:method:Inner.init
++ Zig:shadowstd.zig:method:B.make -> Zig:shadowstd.zig:method:Inner.init exact
++ Zig:gen.zig:function:b -> Zig:gen.zig:method:Inner.init exact
++ Zig:gen.zig:function:b2 -> Zig:gen.zig:method:Inner.init exact
++ Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Inner.start exact
++ Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Wrap.Gen exact
+- Zig:this.zig:method:Outer.run -> Zig:this.zig:method:Outer.helper
++ Zig:this.zig:method:Named.use -> Zig:this.zig:method:Named.tool exact
+
+cases/zig-qualified-calls A Zig call through a path binds only to what the path names, never to a same-file namesake of its last name, also through a usingnamespace and a container declared in a function body, a call through a variable member keeps the general rules, and a Lua control keeps its calls
+- Zig:main.zig:function:qualified -> Zig:main.zig:function:eql
+- Zig:main.zig:function:qualified -> Zig:main.zig:function:init
+- Zig:main.zig:function:qualified -> Zig:main.zig:method:ArenaAllocator.init
++ Zig:main.zig:function:bare -> Zig:main.zig:function:eql
++ Zig:main.zig:function:imported -> Zig:util.zig:function:eql
+- Zig:main.zig:function:imported -> Zig:main.zig:function:eql
++ Zig:main.zig:function:imported -> Zig:box.zig:function:open
++ Zig:main.zig:function:imported -> Zig:lib/sub.zig:function:run
++ Zig:main.zig:function:local -> Zig:main.zig:function:helper
++ Zig:main.zig:function:local -> Zig:main.zig:function:init
++ Zig:main.zig:function:local -> Zig:main.zig:method:Inner.init
++ Zig:main.zig:method:A.make -> Zig:main.zig:method:Inner.init
+- Zig:main.zig:method:A.make -> Zig:main.zig:function:init
++ Zig:local.zig:function:outer -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289#2
+- Zig:local.zig:function:outer -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289
+- Zig:local.zig:function:outer -> Zig:local.zig:function:lf
+- Zig:local.zig:function:lacks -> Zig:local.zig:function:lf
++ Zig:local.zig:function:siblings -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289
++ Zig:local.zig:function:siblings -> Zig:local.zig:method:K.lf#sig:91a86baa05fd1289#2
+- Zig:local.zig:function:siblings -> Zig:local.zig:function:lf
+- Zig:local.zig:function:before -> Zig:local.zig:method:N.lf
+- Zig:local.zig:function:before -> Zig:local.zig:function:lf
++ Zig:local.zig:function:beforeOuter -> Zig:local.zig:method:L.lf#sig:91a86baa05fd1289
+- Zig:local.zig:function:declaresOnly -> Zig:local.zig:function:lf
++ Zig:using.zig:function:viaImport -> Zig:plugin.zig:function:plugged
++ Zig:using.zig:function:viaContainer -> Zig:using.zig:method:Base.based
++ Zig:using.zig:function:viaAlias -> Zig:using.zig:method:Base.based
++ Zig:using.zig:function:viaTwoLevels -> Zig:using.zig:method:Base.based
+- Zig:using.zig:function:viaPackage -> Zig:using.zig:function:zap
+- Zig:using.zig:function:viaMissing -> Zig:using.zig:function:nothere
++ Zig:answers.zig:function:viaValue -> Zig:answers.zig:method:Cache.clear
++ Lua:control.lua:function:run -> Lua:control.lua:function:eql
 
 corpus/case-0038 Clojure resolves a qualified helper through its namespace alias
 + Clojure:src/app/core.clj:function:run -> Clojure:src/app/b.clj:function:helper

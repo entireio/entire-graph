@@ -596,6 +596,7 @@ impl<'p, 'a> Pass<'p, 'a> {
                     Some(&whole),
                     false,
                     ok,
+                    true,
                 );
             }
             let path = self.f.path.clone();
@@ -646,6 +647,7 @@ impl<'p, 'a> Pass<'p, 'a> {
             qualified.as_deref(),
             false,
             ok,
+            true,
         )
     }
 
