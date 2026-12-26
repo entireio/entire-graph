@@ -142,6 +142,21 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"set -e; (rg x; entire graph query); cat y", []string{"rg x"}},
 		{"set -e; { rg x | head; }; entire graph query", []string{"rg x"}},
 		{"set -e; ! rg x; rg y || true; entire graph query", []string{"rg x", "rg y", "entire graph query"}},
+		{"set -e; cd repo && rg TODO; entire graph query", nil},
+		{"set -e; rg x && rg y; entire graph query", []string{"rg x"}},
+		{"set -e; files=$(rg -l TODO); entire graph query", []string{"rg -l TODO"}},
+		{"set -e; export files=$(rg -l TODO); entire graph query", []string{"rg -l TODO", "entire graph query"}},
+		{"set -e; if [ -d sub ]; then cd sub; fi; entire graph query", nil},
+		{"set -e; for f in a b; do rg x $f; done; entire graph query", nil},
+		{"if [ -d sub ]; then cd sub; fi; entire graph query", []string{"entire graph query"}},
+		{"set -e; { false; }; entire graph query", nil},
+		{"{ exit 1; }; entire graph query", nil},
+		{"set -e; cd sub || exit 1; entire graph query", nil},
+		{"set -e; rg -q x f || false; entire graph query", []string{"rg -q x f"}},
+		{"cd sub || exit 1; entire graph query", nil},
+		{"if [ ! -d sub ]; then exit 1; fi; entire graph query", nil},
+		{"(rg x; exit 0); entire graph query", []string{"rg x", "entire graph query"}},
+		{"rg x || (exit 1); entire graph query", []string{"rg x", "entire graph query"}},
 	}
 	for _, tt := range cases {
 		var batch codexBatch

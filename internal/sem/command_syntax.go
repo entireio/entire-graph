@@ -67,6 +67,14 @@ type ShellStage struct {
 	// Heredoc feeds the command a here-document.
 	Heredoc     bool
 	Conditional bool // right side of a short-circuit list, execution unconfirmed
+	// Unvisited is a branch or loop whose commands the walk does not visit.
+	Unvisited bool
+	// Subshell runs the stage in a subshell of the script, where exit ends
+	// only that subshell: a ( … ) group, a pipeline or a substitution.
+	Subshell bool
+	// Exits reports an exit or return in an unvisited stage that would end
+	// the script itself rather than a subshell.
+	Exits bool
 }
 
 // WalkShellStages visits pipeline heads and flags conditional branches.
@@ -81,14 +89,26 @@ func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) 
 			case "pipeline":
 				return false
 			case "list":
-				visit(ShellStage{Source: n.Content(src), Conditional: true, Start: n.StartByte(), End: n.EndByte()})
+				// Only the last command of the whole list can stop the script.
+				stage := ShellStage{Source: n.Content(src), Conditional: true, Exits: exits(n, src), Start: n.StartByte(), End: parent.EndByte()}
+				if n.NextNamedSibling() == nil {
+					stage.Fallible, stage.Subshell = unguarded(parent)
+				}
+				visit(stage)
 				return false
 			}
 		}
 		switch n.Type() {
-		case "list", "if_statement", "case_statement", "for_statement", "while_statement", "c_style_for_statement":
+		case "list":
 			ambiguous = true
-			return n.Type() == "list"
+			return true
+		case "if_statement", "case_statement", "for_statement", "while_statement", "c_style_for_statement":
+			// A command in a body that ran may still stop the script.
+			ambiguous = true
+			stage := ShellStage{Source: n.Content(src), Unvisited: true, Exits: exits(n, src), Start: n.StartByte(), End: n.EndByte()}
+			stage.Fallible, stage.Subshell = unguarded(n)
+			visit(stage)
+			return false
 		case "redirected_statement", "negated_command":
 			return true
 		case "command_substitution":
@@ -124,7 +144,7 @@ func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) 
 				}
 			}
 			stage.Start, stage.End = n.StartByte(), unit.EndByte()
-			stage.Fallible = unguarded(unit)
+			stage.Fallible, stage.Subshell = unguarded(unit)
 			return visit(stage)
 		}
 		return false
@@ -134,20 +154,53 @@ func WalkShellStages(ctx context.Context, script string, visit func(ShellStage) 
 
 // unguarded reports whether a failing statement stops the script under
 // errexit: every enclosing node up to the script is a group, a subshell, a
-// redirect or the head of a pipeline. Lists, negations, substitutions and
-// assignments test or capture the status instead.
-func unguarded(n *sitter.Node) bool {
+// redirect, the head of a pipeline or the substitution of a bare assignment.
+// Lists, negations, commands and declarations test or replace the status.
+// It also reports whether the way up passes through a subshell.
+func unguarded(n *sitter.Node) (ok, subshell bool) {
 	for up := n.Parent(); up != nil; n, up = up, up.Parent() {
 		switch up.Type() {
 		case "program":
-			return true
-		case "subshell", "compound_statement", "redirected_statement":
+			return true, subshell
+		case "compound_statement", "redirected_statement":
+		case "subshell":
+			subshell = true
 		case "pipeline":
 			if up.NamedChild(0).StartByte() != n.StartByte() {
-				return false
+				return false, subshell
 			}
+			subshell = true
+		case "command_substitution":
+			for up.Parent() != nil && up.Parent().Type() == "string" {
+				up = up.Parent()
+			}
+			if up.Parent() == nil || up.Parent().Type() != "variable_assignment" {
+				return false, subshell
+			}
+			up, subshell = up.Parent(), true
 		default:
-			return false
+			return false, subshell
+		}
+	}
+	return false, subshell
+}
+
+// exits reports an exit or return command under n outside any subshell,
+// pipeline, substitution or function body, where it would end the script.
+func exits(n *sitter.Node, src []byte) bool {
+	switch n.Type() {
+	case "subshell", "pipeline", "command_substitution", "function_definition":
+		return false
+	case "command":
+		if name := n.ChildByFieldName("name"); name != nil {
+			word := name.Content(src)
+			return word == "exit" || word == "return"
+		}
+		return false
+	}
+	for i := 0; i < int(n.NamedChildCount()); i++ {
+		if exits(n.NamedChild(i), src) {
+			return true
 		}
 	}
 	return false

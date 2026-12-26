@@ -108,6 +108,21 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			return false
 		}
 		stage := cmd.Source
+		if !unconfirmed && cmd.Fallible && (cmd.Conditional || cmd.Unvisited) {
+			// The last command of a list, or one in a branch or loop body,
+			// may fail under errexit or exit, and stop the script without
+			// being counted itself.
+			switch shellCommandWord(stage) {
+			case "set", "true", ":":
+				unconfirmed = cmd.Exits && !cmd.Subshell
+			default:
+				unconfirmed = errexit || (cmd.Exits && !cmd.Subshell)
+			}
+			unconfirmedFrom = cmd.End
+		}
+		if cmd.Unvisited {
+			return false
+		}
 		if cmd.Conditional || (unconfirmed && cmd.Start >= unconfirmedFrom) {
 			// Keep unsplit output visible without assuming that the shell
 			// took a short-circuit branch or continued after a fallible
@@ -124,12 +139,20 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		words := shellArgWords(stage)
 		// Under pipefail a failing pipeline head also stops the script, so
 		// treat it as fallible too rather than assume it succeeded.
-		if errexit && !unconfirmed && cmd.Fallible && len(words) != 0 {
+		if !unconfirmed && cmd.Fallible && len(words) != 0 {
+			// A top-level exit or false under errexit stops the scan below.
+			// Nested in a group or subshell, it may end the script instead.
 			switch words[0] {
-			case "set", "true", ":", "false", "exit", "return":
+			case "set", "true", ":":
+			case "exit", "return":
+				// In a subshell, exit ends only that subshell.
+				unconfirmed = !cmd.TopLevel && (errexit || !cmd.Subshell)
+			case "false":
+				unconfirmed = errexit && !cmd.TopLevel
 			default:
-				unconfirmed, unconfirmedFrom = true, cmd.End
+				unconfirmed = errexit
 			}
+			unconfirmedFrom = cmd.End
 		}
 		word := shellCommandWord(cmd.Command)
 		if writingShellStage(word, cmd.Command, cmd.StdoutRedirected, cmd.Heredoc) {

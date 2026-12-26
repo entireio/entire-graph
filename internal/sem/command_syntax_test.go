@@ -24,7 +24,7 @@ func TestWalkShellStages(t *testing.T) {
 	})
 	want := []ShellStage{
 		{Source: "cd sub", Outer: "cd sub", Command: "cd sub", End: 6},
-		{Source: "rg x", Conditional: true, Start: 10, End: 14},
+		{Source: "rg x", Conditional: true, Fallible: true, Start: 10, End: 14},
 		{Source: "cat $(entire graph query)", Outer: "cat _", Command: "cat $(entire graph query)", PipelineHead: true, Fallible: true, Start: 16, End: 48},
 		{Source: "entire graph query", Outer: "entire graph query", Command: "entire graph query", Start: 22, End: 40},
 	}

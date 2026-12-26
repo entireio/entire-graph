@@ -442,11 +442,15 @@ It counts separate unconditional commands in a batch and examines the leading
 stage of each pipeline. Writes, uncalled function bodies, loops, conditional
 branches and dynamically constructed commands can be absent from the counts.
 The scanner stops at simple top-level exits and an explicit `false` under
-`set -e`. After `set -e`, any later command other than `set`, `true`, `:`,
-`false`, `exit` or `return` that no `&&`, `||` or `!` guards might fail and
-end the script, also inside a group, a subshell or at the head of a pipeline.
-Every command after it, at any depth, is unconfirmed, as in a conditional
-batch: `set -euo pipefail; cd repo; entire graph query | head` counts no call.
+`set -e`. After `set -e`, a command other than `set`, `true` or `:` might fail
+and end the script when it is not tested: not before `&&` or `||`, not after
+`!`, not in a declaration such as `export x=$(cmd)` and not in a condition.
+This includes the last command of a list, a bare `x=$(cmd)`, a command in a
+group, a subshell, a branch or loop body, and the head of a pipeline. An
+`exit` or `return` in a list, group, branch or loop body may end the script
+without `set -e` too, unless it runs in a subshell. Every command
+after it, at any depth, is unconfirmed, as in a conditional batch:
+`set -euo pipefail; cd repo; entire graph query | head` counts no call.
 If such a command could print, the delivered output is unattributed, so
 `set -e; entire graph query; echo note` prices nothing as the lookup's result.
 It cannot

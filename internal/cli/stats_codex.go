@@ -98,11 +98,13 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 	// An older rollout of a session that is active in the window can hold
 	// its pre-window usage baseline or the original IDs of replayed calls.
 	// The session prune and the window exclude its records from the counts.
-	if len(files) > 0 && len(pruned) > 0 {
-		active := make(map[string]bool, len(files))
-		for _, file := range files {
+	active := map[string]bool{}
+	for _, file := range files {
+		if file.codex {
 			active[file.session] = true
 		}
+	}
+	if len(active) > 0 && len(pruned) > 0 {
 		kept := pruned[:0]
 		for _, file := range pruned {
 			cwd, ok := identifyCodex(&file)
