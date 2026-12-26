@@ -451,7 +451,8 @@ impl<'a> ScriptClasses<'a, '_> {
     // `project.godot` above the file. Only an enabled singleton (`*`) has a
     // global name; a scene, a missing script or a path that leaves the
     // project gives none. A class that GDScript code could name the same
-    // way, a member of the calling class or an alias hides the singleton.
+    // way, a member the calling class declares or inherits from a parent
+    // script, or an alias hides the singleton.
     fn autoload(&self, name: &str, scan: &Scan, from: &str, scope: &str) -> Option<&'a Symbol> {
         if self.projects.is_empty()
             || name.is_empty()
