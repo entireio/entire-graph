@@ -14,7 +14,9 @@ func TestWrappedShellScripts(t *testing.T) {
 	got, ambiguous := WrappedShellScripts(t.Context(), js)
 	// The function declaration, the computed initialiser and the branch are
 	// not top-level statements of the allowed shapes; a literal initialiser is.
-	if !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Unattributed: true}, {Script: "cat foo", Unattributed: true}}) {
+	// The calls in the function body and the branch may run: they are
+	// reported unattributed, after the others.
+	if !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Unattributed: true}, {Script: "cat foo", Unattributed: true}, {Script: "rg hidden", Unattributed: true}, {Script: "cat bad", Unattributed: true}}) {
 		t.Errorf("scripts: %+v", got)
 	}
 }

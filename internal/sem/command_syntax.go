@@ -643,6 +643,7 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 	outputs, stops, declared := 0, false, map[string]bool{}
 	// Calls that end after stopFrom may not have run.
 	stopFrom, ends := uint32(len(script)+1), []uint32{}
+	var hidden []WrappedScript
 	commandSyntax(ctx, script, javascript.GetLanguage(), func(n *sitter.Node, src []byte) bool {
 		if parent := n.Parent(); parent != nil && parent.Type() == "program" {
 			switch n.Type() {
@@ -710,12 +711,34 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 			}
 			return true
 		}
+		hidden = append(hidden, hiddenCalls(ctx, n, src)...)
 		return false
 	})
 	for i := range scripts {
 		scripts[i].Unattributed = stops || ends[i] > stopFrom
 	}
-	return scripts, ambiguous
+	return append(scripts, hidden...), ambiguous
+}
+
+// hiddenCalls are the literal commands under a node the walk does not enter,
+// such as a branch or a function body. They may run, so they are reported
+// unattributed instead of dropped.
+func hiddenCalls(ctx context.Context, n *sitter.Node, src []byte) (calls []WrappedScript) {
+	walkCommandSyntax(ctx, n, src, func(m *sitter.Node, src []byte) bool {
+		fn, args := m.ChildByFieldName("function"), m.ChildByFieldName("arguments")
+		if m.Type() != "call_expression" || fn == nil || args == nil {
+			return true
+		}
+		switch fn.Content(src) {
+		case "tools.exec_command", "functions.exec_command", "exec_command":
+			if cmd, ok := wrappedCommand(args, src); ok {
+				cmd.Unattributed = true
+				calls = append(calls, cmd)
+			}
+		}
+		return true
+	})
+	return calls
 }
 
 // wrapperNames are the names a wrapper's calls and displays go through, and

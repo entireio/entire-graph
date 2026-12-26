@@ -641,6 +641,20 @@ func TestStatsCodexSeparateExecutionIDs(t *testing.T) {
 	}
 }
 
+// A lookup only in a branch is a possible call: its output is reported
+// unattributed, never dropped.
+func TestStatsCodexBranchOnlyWrapper(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTranscript(t, dir, "wrapper.jsonl", codexHeader("s", "/repo"),
+		fmt.Sprintf(`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"wrapped","input":%q}}`, `if (true) text(await tools.exec_command({cmd:'entire graph query'}))`),
+		`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"wrapped","output":{"type":"text","text":"f.go:3"}}}`)
+	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
+	if r.Sessions != 1 || r.GraphCalls != 0 || r.UnconfirmedBatches != 1 || r.UnattributedReturnedBytes != 6 {
+		t.Fatalf("branch-only wrapper: %+v", r)
+	}
+}
+
 func TestStatsCodexMixedProducers(t *testing.T) {
 	t.Parallel()
 	for name, script := range map[string]string{
