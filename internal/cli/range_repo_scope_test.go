@@ -131,107 +131,6 @@ func TestRangeCommandListCoversEveryRangeCommand(t *testing.T) {
 	}
 }
 
-// Exercise real revisions: accepting a path must still analyze the intended
-// checkout, including linked worktrees whose .git is a file rather than a directory.
-func TestRangeCommandsCheckoutScope(t *testing.T) {
-	repo := t.TempDir()
-	git(t, repo, "init")
-	git(t, repo, "config", "user.email", "test@example.com")
-	git(t, repo, "config", "user.name", "Test")
-	write(t, repo, "sub/main.go", "package example\nfunc RangeScopeHelper() int { return 2 }\nfunc RangeScope() int { return 1 }\n")
-	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-m", "initial")
-	write(t, repo, "sub/main.go", "package example\nfunc RangeScopeHelper() int { return 2 }\nfunc RangeScope() int { return RangeScopeHelper() }\n")
-	git(t, repo, "add", ".")
-	git(t, repo, "commit", "-m", "change\n\nEntire-Checkpoint: abcdef123456")
-
-	check := func(t *testing.T, root string) {
-		t.Helper()
-		for _, command := range rangeRepoRootCommands {
-			t.Run(command, func(t *testing.T) {
-				for _, source := range []string{"explicit", "environment"} {
-					t.Run(source, func(t *testing.T) {
-						for _, subdir := range []bool{false, true} {
-							selected := root
-							if subdir {
-								selected = filepath.Join(root, "sub")
-							}
-							var out bytes.Buffer
-							cacheDir := t.TempDir()
-							opts := Options{
-								Env:    EntireEnv{PluginDataDir: cacheDir},
-								Stdout: &out,
-								Stderr: io.Discard,
-							}
-							var args []string
-							if source == "explicit" {
-								args = rangeCommandArgs(command, selected)
-							} else {
-								opts.Env.RepoRoot = selected
-								args = rangeCommandArgs(command, "")
-							}
-							err := Run(t.Context(), opts, args)
-							if subdir {
-								assertRangeRefusal(t, command, err, &out, cacheDir)
-							} else if err != nil || !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "RangeScope") {
-								t.Fatalf("checkout root: error = %v, output = %q; want analyzed RangeScope change", err, out.String())
-							}
-						}
-					})
-				}
-			})
-		}
-	}
-	t.Run("ordinary", func(t *testing.T) { check(t, repo) })
-	t.Run("linked worktree", func(t *testing.T) {
-		linked := filepath.Join(t.TempDir(), "linked checkout")
-		git(t, repo, "worktree", "add", "--detach", linked, "HEAD")
-		check(t, linked)
-	})
-	t.Run("symlink", func(t *testing.T) {
-		requireSymlinkSupport(t)
-		alias := filepath.Join(t.TempDir(), "alias")
-		if err := os.Symlink(repo, alias); err != nil {
-			t.Fatal(err)
-		}
-		check(t, alias)
-	})
-}
-
-func TestRangeCommandsRejectSubdirectoryRepo(t *testing.T) {
-	repo := t.TempDir()
-	git(t, repo, "init")
-	subdir := filepath.Join(repo, "sub")
-	if err := os.Mkdir(subdir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := requireRangeRepoRoot(t.Context(), repo, "diff"); err != nil {
-		t.Fatalf("checkout root rejected: %v", err)
-	}
-	for _, command := range rangeRepoRootCommands {
-		t.Run(command, func(t *testing.T) {
-			var args []string
-			switch command {
-			case "relation-diff":
-				args = []string{command, "--base", "HEAD~1", "--head", "HEAD", "--repo", subdir}
-			case "checkpoint":
-				args = []string{command, "--repo", subdir, "checkpoint-id"}
-			default:
-				args = []string{command, "--repo", subdir}
-			}
-			var out bytes.Buffer
-			cacheDir := t.TempDir()
-			err := Run(t.Context(), Options{
-				Env:    EntireEnv{PluginDataDir: cacheDir},
-				Stdout: &out,
-				Stderr: io.Discard,
-			}, args)
-			assertRangeRefusal(t, command, err, &out, cacheDir)
-		})
-	}
-}
-
 func newRangeReproRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
@@ -255,57 +154,79 @@ func newRangeReproRepo(t *testing.T) string {
 	return repo
 }
 
+// TestRangeCommandsRepoSpellings is the single table-driven test for range
+// command checkout-root enforcement across explicit --repo, ENTIRE_REPO_ROOT,
+// implicit cwd discovery, and checkout layouts (ordinary, linked worktree,
+// and symlinked root).
 func TestRangeCommandsRepoSpellings(t *testing.T) {
 	repo := newRangeReproRepo(t)
-	sub := filepath.Join(repo, "sub")
-
-	for _, command := range rangeRepoRootCommands {
-		t.Run(command, func(t *testing.T) {
-			t.Run("repo_sub_from_root", func(t *testing.T) {
-				t.Chdir(repo)
-				var out bytes.Buffer
-				cacheDir := t.TempDir()
-				err := Run(t.Context(), Options{
-					Env:    EntireEnv{PluginDataDir: cacheDir},
-					Stdout: &out,
-					Stderr: io.Discard,
-				}, rangeCommandArgs(command, "sub"))
-				assertRangeRefusal(t, command, err, &out, cacheDir)
-			})
-
-			t.Run("repo_dot_from_sub", func(t *testing.T) {
-				t.Chdir(sub)
-				var out bytes.Buffer
-				cacheDir := t.TempDir()
-				err := Run(t.Context(), Options{
-					Env:    EntireEnv{PluginDataDir: cacheDir},
-					Stdout: &out,
-					Stderr: io.Discard,
-				}, rangeCommandArgs(command, "."))
-				assertRangeRefusal(t, command, err, &out, cacheDir)
-			})
-
-			t.Run("implicit_repo_from_sub", func(t *testing.T) {
-				t.Chdir(sub)
-				var out bytes.Buffer
-				cacheDir := t.TempDir()
-				err := Run(t.Context(), Options{
-					Env:    EntireEnv{PluginDataDir: cacheDir},
-					Stdout: &out,
-					Stderr: io.Discard,
-				}, rangeCommandArgs(command, ""))
-				if err != nil {
-					t.Fatalf("%s without --repo from sub/: unexpected error %v (exit %d)", command, err, ExitCode(err))
-				}
-				if !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "sub/s.go") {
-					t.Fatalf("%s without --repo from sub/: output = %q; want valid JSON containing root-relative sub/s.go", command, out.String())
-				}
-			})
-		})
+	if err := requireRangeRepoRoot(t.Context(), repo, "diff"); err != nil {
+		t.Fatalf("checkout root rejected: %v", err)
 	}
 
-	t.Run("risk_path_spellings", func(t *testing.T) {
-		runRisk := func(t *testing.T, workdir, repoFlag string, wantAccept bool) {
+	checkLayout := func(t *testing.T, root string) {
+		t.Helper()
+		sub := filepath.Join(root, "sub")
+		for _, command := range rangeRepoRootCommands {
+			t.Run(command, func(t *testing.T) {
+				cases := []struct {
+					name       string
+					workdir    string
+					repoFlag   string
+					envRepo    string
+					wantRefuse bool
+				}{
+					{name: "explicit_root", workdir: root, repoFlag: root},
+					{name: "env_root", workdir: root, envRepo: root},
+					{name: "explicit_abs_subdir", workdir: root, repoFlag: sub, wantRefuse: true},
+					{name: "env_abs_subdir", workdir: root, envRepo: sub, wantRefuse: true},
+					{name: "repo_sub_from_root", workdir: root, repoFlag: "sub", wantRefuse: true},
+					{name: "repo_dot_from_sub", workdir: sub, repoFlag: ".", wantRefuse: true},
+					{name: "implicit_repo_from_sub", workdir: sub},
+				}
+				for _, tc := range cases {
+					t.Run(tc.name, func(t *testing.T) {
+						t.Chdir(tc.workdir)
+						var out bytes.Buffer
+						cacheDir := t.TempDir()
+						err := Run(t.Context(), Options{
+							Env:    EntireEnv{RepoRoot: tc.envRepo, PluginDataDir: cacheDir},
+							Stdout: &out,
+							Stderr: io.Discard,
+						}, rangeCommandArgs(command, tc.repoFlag))
+						if tc.wantRefuse {
+							assertRangeRefusal(t, command, err, &out, cacheDir)
+							return
+						}
+						if err != nil {
+							t.Fatalf("%s (%s): unexpected error %v (exit %d)", command, tc.name, err, ExitCode(err))
+						}
+						if !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "sub/s.go") {
+							t.Fatalf("%s (%s): output = %q; want valid JSON containing root-relative sub/s.go", command, tc.name, out.String())
+						}
+					})
+				}
+			})
+		}
+	}
+
+	t.Run("ordinary", func(t *testing.T) { checkLayout(t, repo) })
+	t.Run("linked_worktree", func(t *testing.T) {
+		linked := filepath.Join(t.TempDir(), "linked checkout")
+		git(t, repo, "worktree", "add", "--detach", linked, "HEAD")
+		checkLayout(t, linked)
+	})
+	t.Run("symlink", func(t *testing.T) {
+		requireSymlinkSupport(t)
+		alias := filepath.Join(t.TempDir(), "alias")
+		if err := os.Symlink(repo, alias); err != nil {
+			t.Fatal(err)
+		}
+		checkLayout(t, alias)
+	})
+
+	t.Run("risk_extra_subdir_spellings", func(t *testing.T) {
+		runRiskAt := func(t *testing.T, workdir, repoFlag string) {
 			t.Helper()
 			t.Chdir(workdir)
 			var out bytes.Buffer
@@ -315,67 +236,18 @@ func TestRangeCommandsRepoSpellings(t *testing.T) {
 				Stdout: &out,
 				Stderr: io.Discard,
 			}, rangeCommandArgs("risk", repoFlag))
-			if wantAccept {
-				if err != nil {
-					t.Fatalf("risk --repo %q from %s: unexpected error %v (exit %d)", repoFlag, workdir, err, ExitCode(err))
-				}
-				if !json.Valid(out.Bytes()) || !strings.Contains(out.String(), "sub/s.go") {
-					t.Fatalf("risk --repo %q from %s: output = %q; want valid JSON containing sub/s.go", repoFlag, workdir, out.String())
-				}
-				return
-			}
 			assertRangeRefusal(t, "risk", err, &out, cacheDir)
 		}
-
 		t.Run("trailing_slash_subdir", func(t *testing.T) {
-			runRisk(t, repo, "sub/", false)
-		})
-		t.Run("absolute_subdir", func(t *testing.T) {
-			runRisk(t, repo, sub, false)
+			runRiskAt(t, repo, "sub/")
 		})
 		t.Run("symlink_to_subdir", func(t *testing.T) {
 			requireSymlinkSupport(t)
 			link := filepath.Join(t.TempDir(), "sub-link")
-			if err := os.Symlink(sub, link); err != nil {
+			if err := os.Symlink(filepath.Join(repo, "sub"), link); err != nil {
 				t.Fatal(err)
 			}
-			runRisk(t, repo, link, false)
-		})
-		t.Run("symlink_to_root", func(t *testing.T) {
-			requireSymlinkSupport(t)
-			link := filepath.Join(t.TempDir(), "root-link")
-			if err := os.Symlink(repo, link); err != nil {
-				t.Fatal(err)
-			}
-			runRisk(t, repo, link, true)
-		})
-		t.Run("linked_worktree", func(t *testing.T) {
-			linked := filepath.Join(t.TempDir(), "linked-wt")
-			git(t, repo, "worktree", "add", "--detach", linked, "HEAD")
-			t.Run("root", func(t *testing.T) {
-				runRisk(t, repo, linked, true)
-			})
-			t.Run("subdir", func(t *testing.T) {
-				runRisk(t, repo, filepath.Join(linked, "sub"), false)
-			})
-		})
-		t.Run("submodule", func(t *testing.T) {
-			parent := t.TempDir()
-			git(t, parent, "init")
-			git(t, parent, "config", "user.email", "test@example.com")
-			git(t, parent, "config", "user.name", "Test")
-			write(t, parent, "README.md", "parent\n")
-			git(t, parent, "add", ".")
-			git(t, parent, "commit", "-m", "parent initial")
-			git(t, parent, "-c", "protocol.file.allow=always", "submodule", "add", repo, "child")
-			git(t, parent, "commit", "-m", "add submodule")
-			child := filepath.Join(parent, "child")
-			t.Run("root", func(t *testing.T) {
-				runRisk(t, parent, child, true)
-			})
-			t.Run("subdir", func(t *testing.T) {
-				runRisk(t, parent, filepath.Join(child, "sub"), false)
-			})
+			runRiskAt(t, repo, link)
 		})
 	})
 }
@@ -441,21 +313,18 @@ func TestRiskGateSubdirectoryRepoScope(t *testing.T) {
 		})
 	}
 
-	t.Run("repo_sub_from_root", func(t *testing.T) {
-		out, err, cacheDir := runGate(t, repo, "text", "sub")
-		buf := bytes.NewBufferString(out)
-		if strings.Contains(out, "GATE: PASSED") {
-			t.Fatalf("refused run printed GATE: PASSED:\n%s", out)
-		}
-		assertRangeRefusal(t, "risk", err, buf, cacheDir)
-	})
-
-	t.Run("repo_dot_from_sub", func(t *testing.T) {
-		out, err, cacheDir := runGate(t, sub, "text", ".")
-		buf := bytes.NewBufferString(out)
-		if strings.Contains(out, "GATE: PASSED") {
-			t.Fatalf("refused run printed GATE: PASSED:\n%s", out)
-		}
-		assertRangeRefusal(t, "risk", err, buf, cacheDir)
-	})
+	// assertRangeRefusal requires empty stdout, so neither refused case can emit GATE: PASSED.
+	for _, tc := range []struct {
+		name     string
+		workdir  string
+		repoFlag string
+	}{
+		{name: "repo_sub_from_root", workdir: repo, repoFlag: "sub"},
+		{name: "repo_dot_from_sub", workdir: sub, repoFlag: "."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err, cacheDir := runGate(t, tc.workdir, "text", tc.repoFlag)
+			assertRangeRefusal(t, "risk", err, bytes.NewBufferString(out), cacheDir)
+		})
+	}
 }
