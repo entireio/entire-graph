@@ -1,0 +1,16 @@
+fixture-archive v1
+file "lib/shadow.dart" 96
+void helper() {}
+
+void outer() {
+  void helper() {}
+  helper();
+}
+
+void other() {
+  helper();
+}
+
+file "pubspec.yaml" 10
+name: app
+
