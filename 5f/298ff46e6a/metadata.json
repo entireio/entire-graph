@@ -2,7 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "5f298ff46e6a",
   "strategy": "manual-commit",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": null,
   "sessions": [
     {
@@ -11,14 +11,21 @@
       "compact_transcript": "/5f/298ff46e6a/0/transcript.jsonl",
       "content_hash": "/5f/298ff46e6a/0/content_hash.txt",
       "prompt": "/5f/298ff46e6a/0/prompt.txt"
+    },
+    {
+      "metadata": "/5f/298ff46e6a/1/metadata.json",
+      "transcript": "/5f/298ff46e6a/1/full.jsonl",
+      "compact_transcript": "/5f/298ff46e6a/1/transcript.jsonl",
+      "content_hash": "/5f/298ff46e6a/1/content_hash.txt",
+      "prompt": "/5f/298ff46e6a/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 58,
-    "cache_creation_tokens": 51946,
-    "cache_read_tokens": 1421852,
-    "output_tokens": 8661,
-    "api_call_count": 28
+    "input_tokens": 118,
+    "cache_creation_tokens": 136456,
+    "cache_read_tokens": 3583142,
+    "output_tokens": 23954,
+    "api_call_count": 58
   },
   "redaction": {
     "replacements": 0,
@@ -39,5 +46,6 @@
       "sha": "a8afe68dcd4b7e0cb1ac2b08c7bf5c7b57289131",
       "repo": "gh/entireio/entire-graph"
     }
-  ]
+  ],
+  "has_review": true
 }
