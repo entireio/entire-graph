@@ -109,7 +109,10 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		stage := cmd.Source
 		// A wrapper such as time, env or sudo may print, move or not run
 		// the command it wraps.
-		if !cmd.Attributed || commandPrefixes[cmd.Name] || !textFilters(cmd.Pipe) {
+		// The text classifiers below must read the command the shell runs:
+		// a quoted or optional name, or one they skip, is not counted.
+		if !cmd.Attributed || commandPrefixes[cmd.Name] || cmd.Name != shellCommandWord(cmd.Command) ||
+			strings.HasPrefix(cmd.Name, "-") || !textFilters(cmd.Pipe) {
 			// The command may not have run, or not as written. Keep the
 			// output visible without counting a call or pricing a result.
 			words := strings.Join(append([]string{cmd.Name}, cmd.Args...), " ")
@@ -165,7 +168,20 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		}
 		reader := true
 		if _, ok := graphVerbFromSegments(stage); ok {
-			b.commands = append(b.commands, dirPrefix+stage)
+			prefix := dirPrefix
+			for i, arg := range cmd.Args {
+				// A variable or home directory in --repo leaves the root
+				// unknown instead of literal.
+				repo, ok := strings.CutPrefix(arg, "--repo=")
+				if arg == "--repo" && i+1 < len(cmd.Args) {
+					repo, ok = cmd.Args[i+1], true
+				}
+				if ok && (strings.Contains(repo, "$") || strings.HasPrefix(repo, "~")) {
+					prefix += "pushd; "
+					break
+				}
+			}
+			b.commands = append(b.commands, prefix+stage)
 		} else if bashExploreCommands[shellCommandWord(stage)] {
 			b.commands = append(b.commands, stage)
 		} else {

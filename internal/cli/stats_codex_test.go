@@ -221,6 +221,12 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"exec entire graph query --query x", nil},
 		{"eval 'entire graph query'", nil},
 		{"ls; bash -c 'entire graph query --query x'", nil},
+		{"'X=1' grep -rn foo .", nil},
+		{"'sudo' grep -rn foo .", nil},
+		{"command -pv rg foo", nil},
+		{"entire graph query --repo=~/proj", []string{"pushd; entire graph query --repo=~/proj"}},
+		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire graph query --repo $R"}},
+		{"entire graph query --repo ~/proj", []string{"pushd; entire graph query --repo ~/proj"}},
 		// Allowed shapes.
 		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null"}},
 		{"cd sub && entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
