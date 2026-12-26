@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "614370a47098",
   "strategy": "manual-commit",
-  "branch": "codex/3516-header-parsing-rust-tests",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "internal/sem/identity_revision_test.go",
     "internal/sem/provider.go",
@@ -17,22 +16,28 @@
       "compact_transcript": "/61/4370a47098/0/transcript.jsonl",
       "content_hash": "/61/4370a47098/0/content_hash.txt",
       "prompt": "/61/4370a47098/0/prompt.txt"
+    },
+    {
+      "metadata": "/61/4370a47098/1/metadata.json",
+      "transcript": "/61/4370a47098/1/full.jsonl",
+      "compact_transcript": "/61/4370a47098/1/transcript.jsonl",
+      "content_hash": "/61/4370a47098/1/content_hash.txt",
+      "prompt": "/61/4370a47098/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 14,
-    "cache_creation_tokens": 12076,
-    "cache_read_tokens": 1739802,
-    "output_tokens": 7279,
-    "api_call_count": 7,
+    "input_tokens": 102,
+    "cache_creation_tokens": 118005,
+    "cache_read_tokens": 5341449,
+    "output_tokens": 36984,
+    "api_call_count": 51,
     "subagent_tokens": {
       "input_tokens": 46,
       "cache_creation_tokens": 93044,
       "cache_read_tokens": 1416690,
       "output_tokens": 21384,
       "api_call_count": 23
-    },
-    "subagent_tokens_complete": true
+    }
   },
   "redaction": {
     "replacements": 20,
@@ -50,5 +55,6 @@
   },
   "written_by_commits": [
     "e0e901882c1ca4fb345528f51b0d0e2c97e46d62"
-  ]
+  ],
+  "has_review": true
 }
