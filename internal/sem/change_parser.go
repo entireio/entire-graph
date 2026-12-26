@@ -204,7 +204,8 @@ type changeParseResponse struct {
 	}
 }
 
-// The companion can refine shared .v, .pp, .m, .fs, .gs and .bb suffixes after reading the source.
+// The companion can refine shared .v, .pp, .m, .fs, .gs and .bb suffixes after reading the source,
+// and a .h header sent as C to Objective-C when the C grammar rejects it.
 func rustRefinedLanguage(path, requested, replied string) bool {
 	if replied == requested {
 		return true
@@ -223,6 +224,8 @@ func rustRefinedLanguage(path, requested, replied string) bool {
 		return ext == ".gs" && (replied == "GLSL" || replied == "Gosu" || replied == "Genie")
 	case "BitBake":
 		return ext == ".bb" && replied == "Clojure"
+	case "C":
+		return ext == ".h" && replied == "Objective-C"
 	default:
 		return false
 	}

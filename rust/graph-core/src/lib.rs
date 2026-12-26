@@ -92,7 +92,7 @@ fn parse_declarations(
         (parsed, Some(view))
     } else if full && matches!(f.language.as_str(), "C" | "C++") {
         syntax::c_family::classify(f);
-        (syntax::c_family::parse(f), None)
+        (syntax::c_family::parse_refined(f), None)
     } else {
         (parse(f), None)
     }
