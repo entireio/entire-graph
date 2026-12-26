@@ -1,0 +1,62 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "98ab853b567d",
+  "strategy": "manual-commit",
+  "branch": "graph/3641-bash-script-dir-paths",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3641-bash-own-directory-scripts.md",
+    "docs/language-support.md",
+    "internal/corpus/testdata/cases/bash-own-directory-scripts.fixture",
+    "internal/corpus/testdata/cases/bash-own-directory-scripts.golden",
+    "internal/corpus/testdata/corpus/case-0374.golden",
+    "internal/corpus/testdata/corpus/case-0445.golden",
+    "internal/corpus/testdata/corpus/case-0450.golden",
+    "internal/corpus/testdata/corpus/case-0663.golden",
+    "internal/corpus/testdata/corpus/case-0750.golden",
+    "rust/graph-core/src/edges/imports.rs",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/syntax/module_sites.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/98/ab853b567d/0/metadata.json",
+      "transcript": "/98/ab853b567d/0/full.jsonl",
+      "compact_transcript": "/98/ab853b567d/0/transcript.jsonl",
+      "content_hash": "/98/ab853b567d/0/content_hash.txt",
+      "prompt": "/98/ab853b567d/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 62,
+    "cache_creation_tokens": 42460,
+    "cache_read_tokens": 6258915,
+    "output_tokens": 22533,
+    "api_call_count": 31,
+    "subagent_tokens": {
+      "input_tokens": 78,
+      "cache_creation_tokens": 106784,
+      "cache_read_tokens": 2798188,
+      "output_tokens": 35793,
+      "api_call_count": 39
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "6585b9242961cde778752bd71c96a706304d4fc8"
+  ]
+}
