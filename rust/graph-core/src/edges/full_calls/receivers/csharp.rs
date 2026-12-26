@@ -55,6 +55,10 @@
 //! member. An explicit interface implementation is never found by a simple
 //! name.
 //!
+//! A member declared under `#if`, `#elif` or `#else` is in only some builds:
+//! a lookup that meets one there cannot tell what the name is, as for a
+//! value, and gives no edge.
+//!
 //! `csharp_accessible` alone decides whether a declaration takes part in a
 //! lookup: one the caller cannot access, a `file` type of another file
 //! included, neither binds, nor hides, nor makes a lookup ambiguous.
@@ -1119,7 +1123,12 @@ impl<'a> Calls<'a> {
                     Want::Types => false,
                     Want::Statics => m.is_static && !m.extension,
                 };
-                if m.nested && m.arity > 0 {
+                if m.conditional && (m.nested || value) && accessible(m.access) {
+                    // Only some builds hold it: what the name is cannot be
+                    // read. A member this lookup does not ask for hides
+                    // nothing, as without the directive.
+                    return Some(Member::Value);
+                } else if m.nested && m.arity > 0 {
                     // A generic namesake: the path would be uncertain.
                     return Some(Member::Value);
                 } else if m.nested {
@@ -1372,6 +1381,69 @@ mod tests {
         let edges = calls(&sources);
         assert!(targets(&edges, "T.Nested1").is_empty(), "{edges:?}");
         assert!(targets(&edges, "T.Deep").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_member_under_a_conditional_directive_hides_a_type_path() {
+        // Some builds hold the property Foo or the event Bar, which hides
+        // the type of that name: no type-path edge is given. The call
+        // through the property is still typed from its declaration.
+        let sources = [
+            (
+                "Lib.cs",
+                "namespace Lib { public class Foo { public class Inner { public static void Ping() {} } } }",
+            ),
+            (
+                "S.cs",
+                "public static class S { public class Bar { public static void Invoke() {} } }",
+            ),
+            (
+                "U.cs",
+                "using Lib;\nusing static S;\n\
+                 public class U {\n\
+                 #if DEBUG\n\
+                 Item Foo { get; set; }\n\
+                 #endif\n\
+                 void Call() { Foo.Inner.Ping(); }\n\
+                 }\n\
+                 public class E {\n\
+                 #if DEBUG\n\
+                 #else\n\
+                 event System.Action Bar;\n\
+                 #endif\n\
+                 void Raise() { Bar.Invoke(); }\n\
+                 }\n\
+                 public class T { void Call() { Foo.Inner.Ping(); Bar.Invoke(); } }\n\
+                 public class Item { public Item Inner; public void Ping() {} }",
+            ),
+        ];
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "U.Call"), ["U.cs:Item.Ping"]);
+        assert!(targets(&edges, "E.Raise").is_empty(), "{edges:?}");
+        // A conditional field hides nothing from a base list, which finds
+        // types only, nor through `using static`, which brings no instance
+        // member.
+        let lookups = [
+            sources[0],
+            (
+                "S.cs",
+                "public class S {\n#if DEBUG\npublic int Foo;\n#endif\n}",
+            ),
+            (
+                "U.cs",
+                "using Lib;\nusing static S;\n\
+                 public class Outer {\n#if DEBUG\nint Foo;\n#endif\n\
+                 public class D : Foo { void Call() { Inner.Ping(); } }\n}\n\
+                 public class V { void Call() { Foo.Inner.Ping(); } }",
+            ),
+        ];
+        let others = calls(&lookups);
+        assert_eq!(targets(&others, "D.Call"), ["Lib.cs:Inner.Ping"]);
+        assert_eq!(targets(&others, "V.Call"), ["Lib.cs:Inner.Ping"]);
+        // Without such a member the paths bind.
+        let mut t = targets(&edges, "T.Call");
+        t.sort();
+        assert_eq!(t, ["Lib.cs:Inner.Ping", "S.cs:Bar.Invoke"]);
     }
 
     #[test]

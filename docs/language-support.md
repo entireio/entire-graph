@@ -200,7 +200,8 @@ Each later segment must be a type nested in the one before.
 - A value named like the first segment hides the type: a local, parameter,
   field, property, method, event, constant or enum member, also one inherited
   from a base or brought in by `using static`, and the implicit `value` of a
-  `set`, `init`, `add` or `remove` accessor.
+  `set`, `init`, `add` or `remove` accessor. So does any member declared
+  under `#if`, `#elif` or `#else`, which only some builds hold: no edge.
 - A base is the type its full written path names (`A.Base`, not every type
   named `Base`). A library base is assumed to hide nothing; a repository base
   the lookup cannot settle gives no edge. An interface a class or a struct

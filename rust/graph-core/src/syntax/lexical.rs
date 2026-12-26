@@ -83,6 +83,9 @@ pub(crate) struct Declared {
     pub(crate) explicit: bool,
     /// How many type parameters a nested type declares.
     pub(crate) arity: usize,
+    /// Whether it is declared under `#if`, `#elif` or `#else`, so only
+    /// some builds hold it.
+    pub(crate) conditional: bool,
 }
 
 /// The accessibility of a C# member or nested type, as its modifiers
@@ -516,12 +519,30 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
             } else {
                 Access::Private
             };
-            let members = n
+            // The members, each with whether it sits under a conditional
+            // directive.
+            let mut listed = Vec::new();
+            let mut pending: Vec<(Node, bool)> = n
                 .children()
                 .into_iter()
                 .filter(|c| c.ty() == b"declaration_list")
                 .flat_map(|list| list.children())
-                .flat_map(|member| {
+                .map(|member| (member, false))
+                .collect();
+            pending.reverse();
+            while let Some((member, conditional)) = pending.pop() {
+                if matches!(
+                    member.ty(),
+                    b"preproc_if" | b"preproc_elif" | b"preproc_else"
+                ) {
+                    pending.extend(member.children().into_iter().rev().map(|c| (c, true)));
+                } else {
+                    listed.push((member, conditional));
+                }
+            }
+            let members = listed
+                .into_iter()
+                .flat_map(|(member, conditional)| {
                     let access = csharp_access(member).unwrap_or(default);
                     let is_static =
                         csharp_modifiers(member).any(|m| m == b"static" || m == b"const");
@@ -552,6 +573,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, source: &str) {
                             extension,
                             explicit,
                             arity,
+                            conditional,
                         })
                 })
                 .collect();
