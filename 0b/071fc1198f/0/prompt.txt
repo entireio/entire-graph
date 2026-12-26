@@ -1,0 +1,8 @@
+<task-notification>
+<task-id>b7u00xod2</task-id>
+<tool-use-id>toolu_01Kq1K8Yr7fa9BNeUtkhoyU4</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/a90ed390-eddf-426a-a1f5-cce550e0bcc2/tasks/b7u00xod2.output</output-file>
+<status>killed</status>
+<summary>Background command "Scan CI history for failed or slow Windows jobs" was stopped after reaching its background time limit</summary>
+<note>If the work in progress still needs it, start it again with `run_in_background` and a longer `timeout`. If it already had the longest `timeout` allowed, do not restart it. Either way, report that it was stopped. The user can raise the longest `timeout` allowed with BASH_MAX_TIMEOUT_MS in Claude Code's environment or settings; exporting it in a shell command has no effect.</note>
+</task-notification>
