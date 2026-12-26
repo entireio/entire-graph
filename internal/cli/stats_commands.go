@@ -190,6 +190,14 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		}
 		reader := true
 		if _, ok := graphVerbFromSegments(stage); ok {
+			for _, arg := range cmd.Args {
+				// An unquoted glob that matches nothing, or a leading =, stops
+				// zsh before the lookup runs.
+				if arg[0] != '\'' && arg[0] != '"' && (arg[0] == '=' || strings.ContainsAny(arg, "*?[")) {
+					b.conditional, b.ambiguous = true, true
+					return false
+				}
+			}
 			prefix := dirPrefix
 			for i, arg := range cmd.Args {
 				// A variable may expand to --repo, and a home directory in

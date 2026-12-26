@@ -322,7 +322,16 @@ func plainWord(n *sitter.Node, src []byte) bool {
 	switch n.Type() {
 	case "heredoc_redirect":
 		// A redirect inside it would hide where the output goes.
-		if hasChildType(n, "file_redirect") || hasChildType(n, "herestring_redirect") || !heredocEnds(n, src) {
+		// Words or redirects after its start would hide arguments or where
+		// the output goes.
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			switch n.NamedChild(i).Type() {
+			case "heredoc_start", "heredoc_body", "heredoc_end":
+			default:
+				return false
+			}
+		}
+		if !heredocEnds(n, src) {
 			return false
 		}
 	case "file_redirect":

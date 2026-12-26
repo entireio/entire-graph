@@ -462,7 +462,9 @@ backslash; a command joined inside a
 here-document redirect; a glob or brace word in a filter or a `cd` target; a word after a redirect or a brace or glob in its target; a command that
 spans lines;
 a nested shell started with options other than `-c` or `-lc`, or whose
-script the outer shell expands; a wrapper such
+script the outer shell expands; words after a here-document start; an
+unquoted glob character or a leading `=` in a graph lookup's words, which
+can stop zsh before it runs; a wrapper such
 as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the command, or a quoted
 command name; a pipe into
 any other filter; any other command before
