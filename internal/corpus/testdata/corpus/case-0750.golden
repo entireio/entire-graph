@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=3 relations=7 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=3 relations=8 partial_failures=0 completeness=ok
 languages Bash=semantic
 file "bin/lib/x.sh" Bash
 file "bin/lib/z.sh" Bash
@@ -9,9 +9,10 @@ symbol Bash:bin/lib/z.sh:function:zfn 1-1 "zfn()"
 symbol Bash:lib/y.sh:function:yfn 1-1 "yfn()"
 CALLS file:bin/run.sh -> Bash:bin/lib/x.sh:function:xfn name_only 0.68 workspace/symbol
 CALLS file:bin/run.sh -> Bash:bin/lib/z.sh:function:zfn import_resolved 0.9 module/symbol
-CALLS file:bin/run.sh -> Bash:lib/y.sh:function:yfn name_only 0.68 workspace/symbol
+CALLS file:bin/run.sh -> Bash:lib/y.sh:function:yfn import_resolved 0.9 module/symbol
 DEFINES file:bin/lib/x.sh -> Bash:bin/lib/x.sh:function:xfn exact 1 file/symbol
 DEFINES file:bin/lib/z.sh -> Bash:bin/lib/z.sh:function:zfn exact 1 file/symbol
 DEFINES file:lib/y.sh -> Bash:lib/y.sh:function:yfn exact 1 file/symbol
 IMPORTS file:bin/run.sh -> file:bin/lib/z.sh import_resolved 0.9 module/file
-records sha256 5d2a84f77fe5d9189efb1d62ad71d7ca2c56b16fc2d0517f68e7ea87339ff110
+IMPORTS file:bin/run.sh -> file:lib/y.sh import_resolved 0.9 module/file
+records sha256 ed8d347a4fc688563de1c271e542a01cd98eedc0751cf41815fcfd3369a5ef89

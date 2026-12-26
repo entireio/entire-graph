@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=1 relations=6 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=1 relations=7 partial_failures=0 completeness=ok
 languages Bash=semantic
 file "a.sh" Bash
 file "b.sh" Bash
@@ -9,7 +9,8 @@ symbol Bash:a.sh:function:f 6-9 "f()"
 CALLS Bash:a.sh:function:f -> file:b.sh import_resolved 0.9 module/file
 CALLS Bash:a.sh:function:f -> file:c.sh import_resolved 0.9 module/file
 CALLS file:a.sh -> file:b.sh import_resolved 0.9 module/file
+CALLS file:a.sh -> file:c.sh import_resolved 0.9 module/file
 CALLS file:a.sh -> file:gen.sh import_resolved 0.9 module/file
 CALLS file:a.sh -> file:plain.sh import_resolved 0.9 module/file
 DEFINES file:a.sh -> Bash:a.sh:function:f exact 1 file/symbol
-records sha256 35fe8ebd5f152276b956a1cecd80097aaa219c43e55682a009f03e538d508f79
+records sha256 57aee1b4a2d1a12ac6fd70aec4e542fb65f73e913ae1daf17470140f29e70c58

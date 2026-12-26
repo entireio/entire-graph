@@ -226,15 +226,26 @@ A path built from the script's own directory resolves beside the script and
 nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and
 `"${SCRIPT_DIR}/b.sh"` after `here=$(dirname "$0")` or
 `SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"`. This holds for
-commands, `source` and `.`, and interpreter arguments. A variable counts as the
-script's directory only if every assignment visible where it is read stores
-that directory, and one of them comes first; a `local` assignment is visible
-only in its function. Any other variable, or a path to a file that does not
-exist there, gives no edge.
+commands, `source` and `.`, and interpreter arguments. Its evidence reads
+`$(dirname "$0")/b.sh` whichever spelling the script used.
 
-`python`, `python3`, `node`, `ruby`, `bash` and `sh` followed by a script path
-are a `CALLS` edge to that file when it exists in the interpreter's language
-(Python, JavaScript, Ruby or Bash).
+A variable counts as the script's directory only if no write that reaches
+the read stores anything else, and a directory write comes first: earlier in
+the same function or at the top level, or anywhere at the top level for a
+read inside a function, which is assumed to run after the top-level
+assignments. A write in a subshell, a pipeline stage or a command
+substitution stays there; a `local` one (also when declared apart from its
+assignment) stays in its function; a prefix such as `here=... cmd` sets
+nothing; a write in another function is not known to have run. Any other
+variable, or a path to a file that does not exist there, gives no edge. In a
+file that is itself sourced, `$0` names the script that sourced it, so
+`BASH_SOURCE` is the exact form there.
+
+`python`, `python2`, `python3`, `node`, `nodejs`, `ruby`, `bash` and `sh`
+followed by a script path as their first argument are a `CALLS` edge to that
+file when it exists in the interpreter's language (Python, JavaScript, Ruby
+or Bash). An option before the path, as in `python3 -u tool.py`, gives no
+edge.
 
 ## Verilog and SystemVerilog
 

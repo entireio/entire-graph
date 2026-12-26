@@ -1,4 +1,4 @@
-stats files=6 parsed=6 symbols=2 relations=7 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=2 relations=9 partial_failures=0 completeness=ok
 languages Bash=semantic
 file "dn.sh" Bash
 file "helpers.sh" Bash
@@ -9,10 +9,12 @@ file "var.sh" Bash
 symbol Bash:lib.sh:function:libfn 2-2 "libfn()"
 symbol Bash:main.sh:function:run_all 4-10 "run_all()"
 CALLS Bash:main.sh:function:run_all -> Bash:lib.sh:function:libfn import_resolved 0.9 module/symbol
+CALLS Bash:main.sh:function:run_all -> file:dn.sh import_resolved 0.9 module/file
 CALLS Bash:main.sh:function:run_all -> file:helpers.sh import_resolved 0.9 module/file
 CALLS Bash:main.sh:function:run_all -> file:other.sh import_resolved 0.9 module/file
+CALLS Bash:main.sh:function:run_all -> file:var.sh import_resolved 0.9 module/file
 CALLS file:main.sh -> Bash:main.sh:function:run_all exact 0.92 file/symbol
 DEFINES file:lib.sh -> Bash:lib.sh:function:libfn exact 1 file/symbol
 DEFINES file:main.sh -> Bash:main.sh:function:run_all exact 1 file/symbol
 IMPORTS file:main.sh -> file:lib.sh import_resolved 0.9 module/file
-records sha256 bfb95d36afe7e5d98737ec2de296f195bfc37fee13c10abfacafa2606e8664e8
+records sha256 c7b43aae774350290db399db90f47feaafd7fa0c481e67d6532b15dbd9519214

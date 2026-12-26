@@ -724,6 +724,21 @@ mod tests {
                 "run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n",
                 &[("CALLS", "scripts/b.sh")],
             ),
+            (
+                "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" && pwd)\"\nsource \"${SCRIPT_DIR}/c.sh\"\n",
+                &[("IMPORTS", "scripts/c.sh")],
+            ),
+            (". \"$(dirname \"$0\")/c.sh\"\n", &[("IMPORTS", "scripts/c.sh")]),
+            // A `local` declared apart from its assignment.
+            (
+                "f() { local here; here=$(dirname \"$0\"); \"$here/b.sh\"; }\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // A subshell's own read sees its write; the shell after it does not.
+            (
+                "(here=$(dirname \"$0\"); \"$here/b.sh\")\n\"$here/c.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
             // `export` keeps the value the variable has.
             (
                 "here=$(dirname \"$0\")\nexport here\n\"$here/b.sh\"\n",
@@ -731,6 +746,17 @@ mod tests {
             ),
             // Any other variable, or one that is not the directory everywhere.
             ("here=$(dirname \"$0\")\nread -r here\n\"$here/b.sh\"\n", &[]),
+            // Writes that never reach the shell that reads them.
+            ("here=$(dirname \"$0\") ./setup.sh\n\"$here/b.sh\"\n", &[]),
+            ("echo | here=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
+            ("x=$(here=$(dirname \"$0\"))\n\"$here/b.sh\"\n", &[]),
+            ("init() { here=$(dirname \"$0\"); }\n\"$here/b.sh\"\n", &[]),
+            (
+                "f() { local here; here=$(dirname \"$0\"); }\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            // A length or an operator is not the script's path.
+            ("here=$(dirname \"${#0}\")\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nfor here in a; do \"$here/b.sh\"; done\n", &[]),
             ("other=/tmp\n\"$other/b.sh\"\n\"$HOME/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nhere=/tmp\n\"$here/b.sh\"\n", &[]),
@@ -765,7 +791,10 @@ mod tests {
                     .filter(|e| {
                         let inside = e.from_id == caller.id
                             || caller.symbols.iter().any(|s| s.id == e.from_id);
-                        inside && e.kind != "DEFINES" && e.to_id.starts_with("file:")
+                        // External imports too: a missing file must leave none.
+                        let target =
+                            e.to_id.starts_with("file:") || e.to_id.starts_with("external:import:");
+                        inside && e.kind != "DEFINES" && target
                     })
                     .map(|e| (e.kind.as_str(), e.to_id.as_str()))
                     .collect();

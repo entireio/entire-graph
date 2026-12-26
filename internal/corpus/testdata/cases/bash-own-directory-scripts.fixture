@@ -25,7 +25,7 @@ bash "$here/b.sh"
 file "scripts/lib.sh" 17
 ping() { true; }
 
-file "scripts/negatives.sh" 146
+file "scripts/negatives.sh" 281
 here=$(dirname "$0")
 other=/tmp
 "$other/b.sh"
@@ -34,15 +34,35 @@ other=/tmp
 source "$here/missing.sh"
 "$here/root-only.sh"
 python3 missing.py
+(inner=$(dirname "$0"))
+"$inner/b.sh"
+prefix=$(dirname "$0") ./setup.sh
+"$prefix/b.sh"
+init() { later=$(dirname "$0"); }
+"$later/b.sh"
 
 file "scripts/script-dir.sh" 92
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
 "${SCRIPT_DIR}/b.sh"
 
+file "scripts/source-dot.sh" 27
+. "$(dirname "$0")/lib.sh"
+
+file "scripts/source-forms.sh" 74
+SCRIPT_DIR="$(dirname "${BASH_SOURCE[0]}")"
+source "${SCRIPT_DIR}/lib.sh"
+
 file "scripts/source.sh" 74
 here=$(cd "$(dirname "$0")" && pwd)
 source "$here/lib.sh"
 run() { ping; }
+
+file "scripts/split-local.sh" 77
+main() {
+  local here
+  here=$(cd "$(dirname "$0")" && pwd)
+  "$here/b.sh"
+}
 
 file "scripts/task.rb" 12
 puts "task"
