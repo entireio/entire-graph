@@ -733,6 +733,110 @@ int use() {{ Motor m; return m.run() + Motor::count(); }}
 }
 
 #[test]
+fn lambda_init_captures_hide_free_functions() {
+    let src = r#"int pulse() { return 1; }
+int ring() { return 2; }
+int other() { return 3; }
+int assign() {
+    auto f = [pulse = &other] { return pulse(); };
+    return f();
+}
+int direct() {
+    auto f = [pulse(&other)] { return pulse(); };
+    return f();
+}
+int braced() {
+    auto f = [pulse{&other}] { return pulse(); };
+    return f();
+}
+int references(int (*cb)()) {
+    auto a = [=, &pulse = cb] { return pulse(); };
+    auto b = [&pulse(cb)] { return pulse(); };
+    auto c = [&pulse{cb}] { return pulse(); };
+    return a() + b() + c();
+}
+int multiple() {
+    auto f = [&, pulse /*name*/ = &other, ring(&other)] { return pulse() + ring(); };
+    return f();
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert!(calls(&inv).is_empty(), "{:?}", calls(&inv));
+    }
+}
+
+#[test]
+fn lambda_capture_scope_excludes_initializers_and_following_calls() {
+    let src = r#"int pulse() { return 1; }
+int other() { return 2; }
+using Callback = int (*)();
+Callback pick() { return &other; }
+int nested() {
+    auto f = [pulse = &other] { return [=] { return pulse(); }(); };
+    return f();
+}
+int explicitGlobal() {
+    auto f = [pulse = &other] { return ::pulse(); };
+    return f();
+}
+int after() {
+    auto f = [pulse = &other] { return 1; };
+    return pulse();
+}
+int sibling() {
+    auto f = [pulse = &other, n = pulse()] { return n; };
+    return f();
+}
+int factory() {
+    auto f = [pulse(pick())] { return pulse(); };
+    return f();
+}
+int plain() {
+    auto f = [=] { return pulse(); };
+    return f();
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        assert_eq!(
+            calls(&inv),
+            [
+                "after -> pulse",
+                "explicitGlobal -> pulse",
+                "factory -> pick",
+                "plain -> pulse",
+                "sibling -> pulse",
+            ]
+        );
+    }
+}
+
+#[test]
+fn simple_lambda_captures_preserve_receivers_and_hide_callback_packs() {
+    let src = r#"int pulse() { return 1; }
+int value(int (*pulse)()) { return [pulse] { return pulse(); }(); }
+int reference(int (*pulse)()) { return [&pulse] { return pulse(); }(); }
+struct Meter { int read() const { return 1; } };
+int typed(Meter meter) { return [meter] { return meter.read(); }(); }
+template<typename... T> int pack(T... pulse) {
+    auto f = [pulse...] { return (pulse() + ...); };
+    auto g = [&pulse...] { return (pulse() + ...); };
+    return f() + g();
+}
+"#;
+    for full in [false, true] {
+        let inv = inventory(src, false, full);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        // The resolver sees the typed receiver in both modes. The public
+        // fast profile filters inferred calls after this step.
+        assert_eq!(calls(&inv), ["typed -> Meter.read"]);
+    }
+}
+
+#[test]
 fn while_and_switch_bindings_shadow_free_functions_only_within_the_statement() {
     let src = r#"int pulse() { return 1; }
 int afterWhile(int value) {

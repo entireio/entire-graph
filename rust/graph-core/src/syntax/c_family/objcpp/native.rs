@@ -407,6 +407,67 @@ fn call(
     })
 }
 
+// The C++ grammar represents [x = init], [x(init)] and [x{init}] as
+// expressions. Only the initializer is evaluated in the enclosing scope.
+// In particular, the apparent call to x in the second form is a declaration.
+fn lambda_capture(mut n: Node) -> Option<(Node, Option<Node>)> {
+    let without_reference = |node: Node| match node.ty() {
+        b"pointer_expression" if node.field(b"operator")?.ty() == b"&" => node.field(b"argument"),
+        _ => Some(node),
+    };
+    if n.ty() == b"parameter_pack_expansion" {
+        n = n.field(b"pattern")?;
+    }
+    n = without_reference(n)?;
+    let (name, init) = match n.ty() {
+        b"identifier" => (n, None),
+        b"assignment_expression" if n.field(b"operator")?.ty() == b"=" => (
+            without_reference(n.field(b"left")?)?,
+            Some(n.field(b"right")?),
+        ),
+        b"call_expression" => (n.field(b"function")?, Some(n.field(b"arguments")?)),
+        b"compound_literal_expression" => (n.field(b"type")?, Some(n.field(b"value")?)),
+        _ => return None,
+    };
+    matches!(name.ty(), b"identifier" | b"type_identifier").then_some((name, init))
+}
+
+fn lambda_children(n: Node, src: &[u8], values: &mut Vec<Binding>) -> Vec<Node> {
+    let (Some(captures), Some(body)) = (n.field(b"captures"), n.field(b"body")) else {
+        return n.children();
+    };
+    let mut children = Vec::new();
+    for capture in captures.children() {
+        let Some((id, init)) = lambda_capture(capture) else {
+            children.push(capture);
+            continue;
+        };
+        let name = text(id, src);
+        if let Some(expr) = init {
+            children.push(expr);
+        } else if values
+            .iter()
+            .rev()
+            .any(|v| !v.global && v.name == name && v.visible.contains(&capture.start()))
+        {
+            // A simple capture retains the enclosing local's receiver type.
+            continue;
+        }
+        values.push(Binding {
+            name: name.into(),
+            ty: None,
+            visible: body.start()..body.end(),
+            global: false,
+        });
+    }
+    children.extend(
+        n.children()
+            .into_iter()
+            .filter(|c| c.ty() != b"lambda_capture_specifier"),
+    );
+    children
+}
+
 pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &mut Facts) {
     let source = String::from_utf8_lossy(src);
     let mut names = Names::default();
@@ -546,8 +607,13 @@ pub(super) fn native_calls(root: Node, src: &[u8], embedded: &Embedded, facts: &
             }
             _ => {}
         }
-        stack.extend(
+        let children = if n.ty() == b"lambda_expression" {
+            lambda_children(n, src, &mut names.values)
+        } else {
             n.children()
+        };
+        stack.extend(
+            children
                 .into_iter()
                 .rev()
                 .map(|c| (c, end, scope.clone(), initializer, global)),
