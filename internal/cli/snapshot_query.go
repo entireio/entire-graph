@@ -65,12 +65,7 @@ func runSnapshotQuery(opts Options, args []string) error {
 			}
 		}
 	}
-	result := index.Query(sem.CompactSnapshotQuery{Symbol: flags.Symbol, FromID: flags.From})
-	if len(relations) > 0 {
-		result.Relations = slices.DeleteFunc(result.Relations, func(relation sem.RelationRecord) bool {
-			return !slices.Contains(relations, strings.ToUpper(relation.Type))
-		})
-	}
+	result := index.Query(sem.CompactSnapshotQuery{Symbol: flags.Symbol, FromID: flags.From, Relations: relations})
 	encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 	encoder.SetEscapeHTML(false)
 	for _, symbol := range result.Symbols {
