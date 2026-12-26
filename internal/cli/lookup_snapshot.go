@@ -119,7 +119,9 @@ func neighborLookupFocus(flags neighborFlags, repo string) lookupFocus {
 			Kind:  kind,
 		},
 		resolvesExactly: func(snapshot sem.ProviderSnapshot) bool {
-			return symbolResolvesExactly(snapshot, flags.Symbol, flags.File, flags.Line, flags.Kind)
+			// An exact hit outside --in must still fall back to the full
+			// inventory for fuzzy matches inside the directory.
+			return symbolResolvesExactly(flags.scopedSnapshot(snapshot), flags.Symbol, flags.File, flags.Line, flags.Kind)
 		},
 	}
 }
