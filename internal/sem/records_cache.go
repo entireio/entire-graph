@@ -194,7 +194,7 @@ func providerRecordsKeyForVersions(cacheVersion, schemaVersion, absRepo, reposit
 		ctx = contexts[0]
 	}
 	if tree != "" {
-		if err := writeLanguageRevisionsKey(ctx, hash, absRepo, tree); err != nil {
+		if err := writeLanguageRevisionsKey(ctx, hash, absRepo, tree, false); err != nil {
 			return "", err
 		}
 	}
@@ -432,11 +432,10 @@ func restampProviderRecordsIdentityRevision(records []byte, from, to string) ([]
 	if oldField == nil || newField == nil || bytes.Count(records[:end], oldField) != 1 {
 		return nil, false
 	}
-	// bytes.Replace returns a new slice, so appending the rest of the stream
-	// to it leaves records untouched and lets append size the result: no
-	// length sum is computed by hand.
 	header := bytes.Replace(records[:end], oldField, newField, 1)
-	return append(header, records[end:]...), true
+	restamped := make([]byte, 0, len(header)+len(records)-end)
+	restamped = append(restamped, header...)
+	return append(restamped, records[end:]...), true
 }
 
 // restampProviderRecordsRepoRoot rewrites the header line's repo_root from the
@@ -469,11 +468,10 @@ func restampProviderRecordsRepoRoot(records []byte, from, to string) ([]byte, bo
 	if oldField == nil || newField == nil || bytes.Count(records[:end], oldField) != 1 {
 		return nil, false
 	}
-	// bytes.Replace returns a new slice, so appending the rest of the stream
-	// to it leaves records untouched and lets append size the result: no
-	// length sum is computed by hand.
 	header := bytes.Replace(records[:end], oldField, newField, 1)
-	return append(header, records[end:]...), true
+	restamped := make([]byte, 0, len(header)+len(records)-end)
+	restamped = append(restamped, header...)
+	return append(restamped, records[end:]...), true
 }
 
 func providerRecordsRepoRootField(root string) []byte {

@@ -8,8 +8,9 @@ name: release scoping
 # (tools/releasescoping). Every part of that chain fails safe, by keying on
 # the binary again, so nothing else notices a regression in it.
 #
-# mise is not installed here: run_task.py runs the task as mise.toml defines
-# it, which is what `mise run test:release-scoping` runs locally.
+# The workflows here do not install mise, so the last step runs the test the
+# way `mise run test:release-scoping` (mise.toml) runs it locally, as
+# merge-base-compare.yml does for its comparison; keep the two in step.
 on:
   pull_request:
     paths: &paths
@@ -23,12 +24,14 @@ on:
       - internal/sem/cache_policy.go
       - internal/sem/head_indexed.go
       - internal/sem/identity_keys.go
+      - internal/sem/provider.go
       - internal/sem/index_extraction.go
       - internal/sem/records_cache.go
       - internal/sem/rust_engine*.go
       - internal/sem/search_cache.go
       - mise.toml
       - rust/graph-core/build.rs
+      - rust/graph-core/src/identity.rs
       - rust/graph-core/Cargo.*
       - scripts/create-nightly-tag.sh
       - scripts/graph-core.py
@@ -68,6 +71,7 @@ jobs:
         run: /usr/bin/python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
       - name: Release builds keep what a revision bump does not cover
         env:
+          ENTIRE_GRAPH_RELEASE_SCOPING: "1"
           ENTIRE_GRAPH_RELEASE_SCOPING_PYTHON: /usr/bin/python3
           ENTIRE_GRAPH_RELEASE_SCOPING_DIR: ${{ runner.temp }}/release-scoping
-        run: python3 -I -B tools/releasescoping/run_task.py test:release-scoping
+        run: go test -count=1 -v -timeout 120m ./tools/releasescoping

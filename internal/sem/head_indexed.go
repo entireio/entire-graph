@@ -37,8 +37,8 @@ type IndexEntry struct{ Root, Relative string }
 // HEAD's entries are the committed-tree search cache entries under each of headIndexedProfiles,
 // with the repository's default policy inputs (its .graphignore, no explicit ignore or include
 // files). Any one of them existing means HEAD is indexed. Deriving them resolves the remote
-// URLs and the checkout scope through git, and any failure among them is an error rather than a
-// fallback key term; checking them (AnyIndexEntryExists) runs no git, which is what lets the status
+// URLs, the checkout scope and the languages of each tree through git, and any failure among them
+// is an error rather than a fallback key term; checking them (AnyIndexEntryExists) runs no git, which is what lets the status
 // line keep the entries and re-check them every render.
 //
 // An empty cacheDir has no entries. An empty commit or tree, or metadata git may not be run on, is
@@ -77,9 +77,10 @@ func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, comm
 		for _, profile := range headIndexedProfiles {
 			options := policy
 			options.Profile = profile
-			// searchSnapshotKey's terms, with the strict scope in place of cacheCheckoutScope.
+			// searchSnapshotKey's terms, with the strict scope in place of cacheCheckoutScope, and
+			// strict about the tree's languages: a tree that cannot be listed is an error.
 			key, err := searchSnapshotKeyForScope(ctx, searchSnapshotCacheVersion(), SchemaVersion, absRepo, repositoryKey,
-				providerVersion, tree, options, func() string { return scope })
+				providerVersion, tree, options, func() string { return scope }, true)
 			if err != nil {
 				return nil, err
 			}
@@ -104,7 +105,12 @@ func HeadIndexEntries(ctx context.Context, repo, providerVersion, cacheDir, comm
 	if walkErr != nil {
 		return head, nil, walkErr, nil
 	}
+	child := tree
 	for _, ancestor := range chain[1:] {
+		// Each ancestor's language set comes from its child's and one tree comparison, so the
+		// render lists HEAD's tree once rather than every tree of the walk.
+		deriveTreeKeyLanguages(ctx, absRepo, child, ancestor.Tree)
+		child = ancestor.Tree
 		entries, err := entriesFor(ancestor.Tree)
 		if err != nil {
 			// HEAD's entries were derived the same way, so this is the walk's failure alone.

@@ -176,7 +176,7 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 	if !r.parsed || r.file == nil {
 		return declarationFrames{}, false
 	}
-	revision := languageIdentityRevision(r.language)
+	revision := fileIdentityRevision(r.language)
 	key := c.inputKey(r, revision)
 	c.keys[r.path] = key
 	path := rustWirePath(r.path)
@@ -194,7 +194,7 @@ func (c *indexExtraction) lookup(r providerFileResult) (declarationFrames, bool)
 		c.misses[r.path] = "language identity revision changed"
 	case d.Input != key:
 		c.misses[r.path] = "content or language changed"
-	case d.Revision != languageIdentityRevision(d.Language):
+	case d.Revision != fileIdentityRevision(d.Language):
 		// The companion read this file as another language, whose
 		// revision changed since.
 		c.misses[r.path] = "language identity revision changed"
@@ -224,13 +224,6 @@ func (c *indexExtraction) inputKey(r providerFileResult, revision string) string
 	return cacheDigest(h.Sum(nil)).String()
 }
 
-// languageIdentityRevision is the identity revision term of a file read as
-// language (see fileIdentityRevision), empty for a language the core revision
-// alone covers.
-func languageIdentityRevision(language string) string {
-	return fileIdentityRevision(language)
-}
-
 func (c *indexExtraction) exclude(path, reason string) {
 	if key, ok := c.keys[path]; ok {
 		c.next[rustWirePath(path)] = declarationFrames{Input: key, Excluded: reason}
@@ -243,7 +236,7 @@ func (c *indexExtraction) capture(r providerFileResult, rows *bytes.Buffer) {
 		return
 	}
 	key := c.keys[r.path]
-	d := declarationFrames{Input: key, Language: r.language, Revision: languageIdentityRevision(r.language), Rows: rows.Bytes()}
+	d := declarationFrames{Input: key, Language: r.language, Revision: fileIdentityRevision(r.language), Rows: rows.Bytes()}
 	d.Digest = d.checksum(key)
 	c.next[rustWirePath(r.path)] = d
 	c.size += len(d.Rows)

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -21,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -83,10 +85,9 @@ var (
 // extraction across the upgrade; in a mixed repository only that language's
 // files, and the files whose extractor embeds it (a component's script), are
 // extracted again; a core bump extracts everything again. A nightly of the
-// same source as a release, tagged as the nightly workflow tags it, is a
-// release too. A build of the same source stamped as the workflow stamps a
-// branch build shares nothing with any release, because it keys on its
-// binary.
+// same source as a release, tagged as the nightly workflow tags it, and a
+// build of the same source stamped as the workflow stamps a branch build
+// share nothing with any release, because each keys on its binary.
 func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
 	if os.Getenv(enableVariable) != "1" {
 		t.Skipf("builds the Rust engine four times as a release, which takes tens of minutes; set %s=1 (mise run test:release-scoping)", enableVariable)
@@ -129,9 +130,9 @@ func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
 		hosts[b.name] = buildRelease(t, source, work, target, b.name, b.bumps, workflow.tag(t, b.tag))
 	}
 	// The sources of "typescript" and "python" again, stamped as a nightly and
-	// as a branch build. Their engines are already built.
-	hosts["typescript-nightly"] = releaseHost(t, filepath.Join(work, "typescript", "src"), filepath.Join(work, "typescript-nightly"), target, workflow.tag(t, nightly))
-	hosts["python-ci"] = releaseHost(t, filepath.Join(work, "python", "src"), filepath.Join(work, "python-ci"), target, workflow.branch(t, "main"))
+	// as a branch build, each bundling the same engine as that release.
+	hosts["typescript-nightly"] = rehost(t, work, target, hosts, "typescript", "typescript-nightly", workflow.tag(t, nightly))
+	hosts["python-ci"] = rehost(t, work, target, hosts, "python", "python-ci", workflow.branch(t, "main"))
 
 	cacheDir := filepath.Join(work, "cache")
 	_ = os.RemoveAll(cacheDir)
@@ -191,10 +192,11 @@ func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
 	expect("typescript", goOnly, goOnlyFiles, true, nil)
 	expect("typescript", mixed, mixedFiles, false, map[string]string{"util.ts": revisionMoved, "App.vue": revisionMoved})
 
-	// A nightly of the same source is a release: another version, so the
-	// snapshots are rebuilt, but every file's extraction is reused.
-	expect("typescript-nightly", goOnly, goOnlyFiles, false, map[string]string{})
-	expect("typescript-nightly", mixed, mixedFiles, false, map[string]string{})
+	// A nightly of the same source as "typescript" keys on its binary, as
+	// every build of main does (isReleaseVersion), so it shares nothing with
+	// any release, though its engine and revisions match "typescript".
+	expect("typescript-nightly", goOnly, goOnlyFiles, false, every(goOnlyFiles, noPack))
+	expect("typescript-nightly", mixed, mixedFiles, false, every(mixedFiles, noPack))
 
 	// A branch build of the "python" source keys on its binary, so it shares
 	// nothing with any release, though its revisions match "python".
@@ -375,6 +377,40 @@ func buildRelease(t *testing.T, source, work, target, name string, bumps []strin
 		bumpRevision(t, filepath.Join(src, "internal", "identity", "revisions", filepath.FromSlash(bump)))
 	}
 	return releaseHost(t, src, dir, target, version)
+}
+
+// rehost builds the source of the release from again as name, stamped with
+// version, and checks that it bundles the very companion that release does.
+// The engines share one Cargo target, which still holds the last build's
+// engine, and the copied revision files are older than that build, so
+// Cargo would bundle the last engine unchanged: their mtimes are moved to now
+// first, which reruns the build script and rebuilds from from's revisions.
+func rehost(t *testing.T, work, target string, hosts map[string]string, from, name, version string) string {
+	t.Helper()
+	src := filepath.Join(work, from, "src")
+	now := time.Now()
+	err := filepath.WalkDir(filepath.Join(src, "internal", "identity", "revisions"), func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chtimes(path, now, now)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := releaseHost(t, src, filepath.Join(work, name), target, version)
+	companion := func(host string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(filepath.Dir(host), "standalone-graph"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	if !bytes.Equal(companion(host), companion(hosts[from])) {
+		t.Fatalf("%s does not bundle the companion of %s", name, from)
+	}
+	return host
 }
 
 // releaseHost builds the release archive of src stamped with version, with

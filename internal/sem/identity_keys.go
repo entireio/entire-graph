@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"sync"
 
@@ -92,10 +93,68 @@ func keyShebangLanguages() []string {
 }
 
 // keyLanguagesByTree memoizes the language set of a tree. A tree id names its
-// content, so the set never changes for a given build.
-var keyLanguagesByTree sync.Map // tree -> map[string]bool
+// content, so the set never changes for a given build. keyLanguageCountsByTree
+// keeps the counts the set was read from, so a tree compared with one already
+// counted (an ancestor, see deriveTreeKeyLanguages) needs no listing of its own.
+var (
+	keyLanguagesByTree      sync.Map // tree -> map[string]bool
+	keyLanguageCountsByTree sync.Map // tree -> keyLanguageCounts
+)
 
-// treeKeyLanguages returns the languages the tree's paths can hold.
+// keyLanguageCounts counts, for each language, the paths of a tree that put
+// it in the key set, and the paths no engine routes. The set is the languages
+// counted at least once, plus the shebang languages when a path is unrouted.
+type keyLanguageCounts struct {
+	languages map[string]int
+	unrouted  int
+}
+
+// add counts path's languages delta times (+1 for a path the tree holds, -1
+// for one it no longer holds): every language either engine routes path to,
+// each language its content can move it to, and each language those embed.
+func (c keyLanguageCounts) add(path string, delta int) keyLanguageCounts {
+	routed := false
+	for _, router := range []func() bool{func() bool { return true }, func() bool { return false }} {
+		if spec, ok := languageForPathWithEngine(path, router); ok {
+			routed = true
+			for _, language := range append([]string{spec.language}, keyContentLanguages[spec.language]...) {
+				c.languages[language] += delta
+				for _, embedded := range keyEmbeddedLanguages[language] {
+					c.languages[embedded] += delta
+				}
+			}
+		}
+	}
+	if !routed {
+		c.unrouted += delta
+	}
+	return c
+}
+
+func (c keyLanguageCounts) set() map[string]bool {
+	languages := map[string]bool{}
+	for language, count := range c.languages {
+		if count > 0 {
+			languages[language] = true
+		}
+	}
+	if c.unrouted > 0 {
+		for _, language := range keyShebangLanguages() {
+			addKeyLanguage(languages, language)
+		}
+	}
+	return languages
+}
+
+func storeTreeKeyLanguages(tree string, counts keyLanguageCounts) map[string]bool {
+	languages := counts.set()
+	keyLanguageCountsByTree.Store(tree, counts)
+	keyLanguagesByTree.Store(tree, languages)
+	return languages
+}
+
+// treeKeyLanguages returns the languages the tree's paths can hold. It lists
+// the tree once per process; a failed listing is returned and not memoized.
 func treeKeyLanguages(ctx context.Context, absRepo, tree string) (map[string]bool, error) {
 	if tree == "" {
 		return nil, errors.New("tree languages need a tree")
@@ -106,53 +165,83 @@ func treeKeyLanguages(ctx context.Context, absRepo, tree string) (map[string]boo
 	if !gitMetadataSafeForSubprocessContext(ctx, absRepo) {
 		return nil, errors.New("list tree languages: repository metadata is not safe for a Git subprocess")
 	}
-	languages := map[string]bool{}
-	unrouted := false
-	rust := func() bool { return true }
-	frozen := func() bool { return false }
+	counts := keyLanguageCounts{languages: map[string]int{}}
 	err := gitutil.VisitTreePaths(ctx, absRepo, tree, func(path string) {
-		routed := false
-		for _, router := range []func() bool{rust, frozen} {
-			if spec, ok := languageForPathWithEngine(path, router); ok {
-				routed = true
-				addKeyLanguage(languages, spec.language)
-				for _, other := range keyContentLanguages[spec.language] {
-					addKeyLanguage(languages, other)
-				}
-			}
-		}
-		if !routed {
-			unrouted = true
-		}
+		counts = counts.add(path, 1)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list tree languages: %w", err)
 	}
-	if unrouted {
-		for _, language := range keyShebangLanguages() {
-			addKeyLanguage(languages, language)
-		}
+	return storeTreeKeyLanguages(tree, counts), nil
+}
+
+// deriveTreeKeyLanguages memoizes tree's language set from that of from, a
+// tree already counted in this process, by applying the paths one comparison
+// of the two trees reports changed, instead of listing tree. The set is the one
+// treeKeyLanguages would list. HeadIndexEntries keys HEAD and up to
+// MaxStoreContextAncestorDistance first-parent ancestors, each close to the
+// next, so it lists HEAD once and compares each ancestor with its child. When
+// from is not counted or the comparison fails, nothing is stored and
+// treeKeyLanguages lists tree as usual, reporting any failure of its own.
+func deriveTreeKeyLanguages(ctx context.Context, absRepo, from, tree string) {
+	if _, ok := keyLanguagesByTree.Load(tree); ok {
+		return
 	}
-	keyLanguagesByTree.Store(tree, languages)
-	return languages, nil
+	cached, ok := keyLanguageCountsByTree.Load(from)
+	if !ok || !gitMetadataSafeForSubprocessContext(ctx, absRepo) {
+		return
+	}
+	base := cached.(keyLanguageCounts)
+	counts := keyLanguageCounts{languages: make(map[string]int, len(base.languages)), unrouted: base.unrouted}
+	for language, count := range base.languages {
+		counts.languages[language] = count
+	}
+	err := gitutil.VisitTreeBlobChanges(ctx, absRepo, from, tree, func(path string, inFrom, inTree bool) {
+		if inFrom {
+			counts = counts.add(path, -1)
+		}
+		if inTree {
+			counts = counts.add(path, 1)
+		}
+	})
+	if err != nil {
+		return
+	}
+	storeTreeKeyLanguages(tree, counts)
 }
 
 // writeLanguageRevisionsKey writes the cache key term: each language of the
-// tree that has its own identity revision, with that revision. When the tree
-// cannot be listed (Git refused, or metadata unsafe to run it on), the term
-// holds every language with a revision of its own: a superset is always
-// correct, it only moves the entry on any bump. Such a failure is not
-// memoized, so a later key for the same tree lists it again.
-func writeLanguageRevisionsKey(ctx context.Context, hash interface{ Write([]byte) (int, error) }, absRepo, tree string) error {
+// tree that has its own identity revision, with that revision.
+//
+// When the tree cannot be listed (Git refused, or metadata unsafe to run it
+// on), a strict caller gets the error: HeadIndexEntries must derive exactly
+// the key a reader and writer use, or report that it cannot. Every other
+// caller is a reader or writer of the entry, and for it the term then holds
+// every language with a revision of its own. That is safe: a superset only
+// moves the entry on any bump, so it is never served across one, and a reader
+// keyed the same way finds only an entry written that way. No set is
+// memoized, so refuseUncoveredLanguages has nothing to check such an entry
+// against and needs nothing, and a later key for the tree lists it again.
+func writeLanguageRevisionsKey(ctx context.Context, hash io.Writer, absRepo, tree string, strict bool) error {
 	languages, err := treeKeyLanguages(ctx, absRepo, tree)
 	if err != nil {
-		languages = map[string]bool{}
-		for language := range identity.Current().Languages {
-			languages[language] = true
+		if strict {
+			return err
 		}
+		languages = allRevisionedLanguages()
 	}
 	writeCacheKeyString(hash, "language-revisions", languageRevisionsDigest(languages))
 	return nil
+}
+
+// allRevisionedLanguages is every language with an identity revision of its
+// own: the key set of a tree that could not be listed.
+func allRevisionedLanguages() map[string]bool {
+	languages := map[string]bool{}
+	for language := range identity.Current().Languages {
+		languages[language] = true
+	}
+	return languages
 }
 
 func languageRevisionsDigest(languages map[string]bool) string {

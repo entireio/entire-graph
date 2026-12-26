@@ -91,9 +91,7 @@ func TestJSXBareAmpersandParses(t *testing.T) {
 			requireJSXAmpersandRouteParses(t, route.path, route.prefix+tc.src, tc.names)
 		}
 	}
-	if IdentityRevision() == "10" {
-		t.Fatal("the bare-ampersand correction must invalidate revision-10 cached records")
-	}
+	requireCoreRevisionPast(t, "10", "the bare-ampersand correction")
 }
 
 // requireJSXAmpersandRouteParses checks one fixture on one route: the raw parse

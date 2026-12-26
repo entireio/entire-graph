@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -24,15 +25,31 @@ func TestParserIdentityRevisionsSnapshotAndCaches(t *testing.T) {
 	}
 }
 
+// requireCoreRevisionPast checks that a cache written by a build before a
+// correction can never be served by this one. Those builds had one global
+// identity revision, previous, which named every cache directory. The core
+// revision continues that counter and names every cache directory now
+// (TestParserIdentityRevisionsSnapshotAndCaches), so it must be a decimal
+// counter (a non-decimal previous revision can then never recur) above every
+// decimal one. Setting core back to or below previous breaks this.
+func requireCoreRevisionPast(t *testing.T, previous, correction string) {
+	t.Helper()
+	core, err := strconv.Atoi(identity.Core())
+	if err != nil {
+		t.Fatalf("core revision %q is not a decimal counter: %v", identity.Core(), err)
+	}
+	if before, err := strconv.Atoi(previous); err == nil && core <= before {
+		t.Fatalf("%s was cached under global revision %d; core revision %d would serve it", correction, before, core)
+	}
+}
+
 func TestDefaultExportIdentityCorrectionIsRevisioned(t *testing.T) {
 	entities := javascriptDefaultExportEntities("helper.js", "export default classifier => classifier()\n")
 	symbols := entitySymbols("local/example", "helper.js", "JavaScript", entities)
 	if len(symbols) != 1 || symbols[0].ID != "local/example:JavaScript:helper.js:function:helper" {
 		t.Fatalf("corrected default export symbols = %+v", symbols)
 	}
-	if IdentityRevision() == "js-ts-callable-scope-1" {
-		t.Fatal("default export identity correction must invalidate the previous parser revision")
-	}
+	requireCoreRevisionPast(t, "js-ts-callable-scope-1", "default export identity correction")
 }
 
 // Issue #199: qualifying a Python nested callable by the enclosing CALLABLE
@@ -60,9 +77,7 @@ func TestPythonNestedCallableCorrectionIsRevisioned(t *testing.T) {
 	if !corrected {
 		t.Fatalf("corrected Python nested callable missing; symbols = %s", symbolIDs(symbols))
 	}
-	if IdentityRevision() == "2" {
-		t.Fatal("Python nested-callable correction must invalidate the previous parser revision")
-	}
+	requireCoreRevisionPast(t, "2", "Python nested-callable correction")
 }
 
 // Issue #259: the same argument for Swift, Kotlin, Rust and PHP. The Python
@@ -123,9 +138,7 @@ func TestRemainingNestedCallableCorrectionsAreRevisioned(t *testing.T) {
 			}
 		})
 	}
-	if IdentityRevision() == "3" {
-		t.Fatal("the Swift/Kotlin/Rust/PHP nested-callable corrections must invalidate revision 3")
-	}
+	requireCoreRevisionPast(t, "3", "Swift/Kotlin/Rust/PHP nested-callable corrections")
 }
 
 // Fence tracking removes phantom sections (headings inside fences) and phantom
@@ -151,9 +164,7 @@ func TestMarkdownFenceCorrectionIsRevisioned(t *testing.T) {
 		"code_fence:code_fence_2_python@6",
 		"section:kept:-a-fence-that-never-closes-is-not-a-fence@12",
 	)
-	if IdentityRevision() == "14" {
-		t.Fatal("Markdown fence correction must invalidate the previous parser revision")
-	}
+	requireCoreRevisionPast(t, "14", "Markdown fence correction")
 }
 
 // A fence closes only on a run at least as long as the one that opened it, so a

@@ -12,7 +12,6 @@ func TestIsReleaseVersion(t *testing.T) {
 	for version, want := range map[string]bool{
 		"v0.6.1":                                true,
 		"v1.0.0":                                true,
-		"v0.6.1-nightly.202612250610.6b8702750": true,
 		"v2.3.4-rc.1":                           true,
 		"":                                      false,
 		"dev":                                   false,
@@ -26,6 +25,7 @@ func TestIsReleaseVersion(t *testing.T) {
 		"v0.6.1+build":                          false,
 		"v0.6.1-dirty":                          false,
 		"v0.6.1-3-gc10e1c5c7":                   false,
+		"v0.6.1-nightly.202612250610.6b8702750": false,
 		"v0.6.1-nightly.202612250610.6b8702750-423-gc10e1c5c7":       false,
 		"v0.6.1-nightly.202612250610.6b8702750-423-gc10e1c5c7-dirty": false,
 		"c10e1c5c7": false,

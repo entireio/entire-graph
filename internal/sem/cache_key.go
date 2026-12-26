@@ -55,6 +55,20 @@ func writeCacheKeyString(writer io.Writer, tag, value string) {
 // entry. A change to how the host stores what the engine wrote (an extraction
 // frame's layout, a snapshot's encoding) bumps that cache's layout version,
 // which names its directory. See releaseEngine for what counts as a release.
+//
+// Why a release leaves the companion's bytes out: with them in the key, every
+// release would discard every cache, and a bump of one language could not
+// keep the other languages' caches for any real build. The accepted cost is
+// that a release whose engine output for a language changed without a bump of
+// that language or of core serves users who upgrade the previous release's
+// entries for that language's files. What guards the rule today: the
+// merge-base comparison on every pull request (merge-base compare, mise run
+// compare:merge-base) lists every corpus record a change adds, removes or
+// alters, so reviewers see an output change and require the bump; nightlies
+// and every other build of main key on their binary (isReleaseVersion), so
+// only a release depends on the rule; and release scoping
+// (tools/releasescoping) proves with real release builds that the keys move
+// as stated.
 func writeCacheEngine(writer io.Writer, digest func() ([]byte, error)) error {
 	if digest == nil {
 		digest = cacheEngineDigest
@@ -93,12 +107,19 @@ func releaseEngine() bool {
 }
 
 // isReleaseVersion reports whether version is one the release workflow stamps
-// from a tag: v<major>.<minor>.<patch>, optionally followed by a pre-release
-// of dot-separated alphanumeric identifiers (v0.6.1-nightly.202612250610.6b8702750).
+// from a release tag: v<major>.<minor>.<patch>, optionally followed by a
+// pre-release of dot-separated alphanumeric identifiers (v2.3.4-rc.1).
 // Everything else is a development version: "dev" (unstamped), v0.0.0-ci (a
-// CI build of a branch), and what git describe gives off a tag
+// CI build of a branch), what git describe gives off a tag
 // (<tag>-<n>-g<commit>, with -dirty for local edits), which the hyphens in it
-// rule out.
+// rule out, and a nightly (v0.6.1-nightly.202612250610.6b8702750).
+//
+// A nightly is built by the same release workflow, but the nightly workflow
+// tags whatever main holds each day, and main takes engine changes most days,
+// most of them without a revision bump. The rule in
+// writeCacheEngine binds releases, which are cut deliberately; a nightly keys
+// on its companion's bytes like any other build of main, so a day's engine
+// change is never served the previous day's caches.
 func isReleaseVersion(version string) bool {
 	rest, ok := strings.CutPrefix(version, "v")
 	if !ok {
@@ -121,7 +142,11 @@ func isReleaseVersion(version string) bool {
 		// git describe --dirty at a tag, with local edits.
 		return false
 	}
-	for _, identifier := range strings.Split(pre, ".") {
+	identifiers := strings.Split(pre, ".")
+	if identifiers[0] == "nightly" {
+		return false
+	}
+	for _, identifier := range identifiers {
 		if identifier == "" || strings.IndexFunc(identifier, func(r rune) bool {
 			return !('0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z')
 		}) >= 0 {

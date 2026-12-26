@@ -227,7 +227,7 @@ func refresh(o options) error {
 	if existing.Note != "" {
 		fmt.Printf("note: %s\n", existing.Note)
 	}
-	fmt.Println("next: if parse results change, bump the revision of each affected language in internal/identity/revisions/languages (core when shared), as AGENTS.md says,, and run scripts/gen-notices.sh")
+	fmt.Println("next: if parse results change, bump the revision of each affected language in internal/identity/revisions/languages (core when shared), as AGENTS.md says, and run scripts/gen-notices.sh")
 	return nil
 }
 

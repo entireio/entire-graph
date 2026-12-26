@@ -1658,13 +1658,15 @@ func searchSnapshotKeyForVersions(cacheVersion, schemaVersion, absRepo, reposito
 			return options.indexScope
 		}
 		return cacheCheckoutScope(absRepo, contexts...)
-	})
+	}, false)
 }
 
 // searchSnapshotKeyForScope is the key itself. scope supplies the repository-scope term at the
 // point the key hashes it: cacheCheckoutScope for every reader and writer, and an already strictly
 // derived term for HeadIndexEntries, which must not key on cacheCheckoutScope's path: fallback.
-func searchSnapshotKeyForScope(ctx context.Context, cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, scope func() string) (string, error) {
+// strict is set by HeadIndexEntries alone, for the same reason: a tree whose languages cannot be
+// listed is then an error rather than the every-language term (writeLanguageRevisionsKey).
+func searchSnapshotKeyForScope(ctx context.Context, cacheVersion, schemaVersion, absRepo, repositoryKey, providerVersion, tree string, options ProviderSnapshotOptions, scope func() string, strict bool) (string, error) {
 	if options.Worktree {
 		return "", errors.New("working-tree snapshots cannot have persistent cache keys")
 	}
@@ -1701,7 +1703,7 @@ func searchSnapshotKeyForScope(ctx context.Context, cacheVersion, schemaVersion,
 	// extraction pack's namespace is this key without a tree; it must not
 	// carry them, since each file's frames are keyed by their own language.
 	if tree != "" {
-		if err := writeLanguageRevisionsKey(ctx, hash, absRepo, tree); err != nil {
+		if err := writeLanguageRevisionsKey(ctx, hash, absRepo, tree, strict); err != nil {
 			return "", err
 		}
 	}

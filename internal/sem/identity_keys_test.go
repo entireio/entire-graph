@@ -1,8 +1,10 @@
 package sem
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -397,4 +399,158 @@ func TestRestampProviderRecordsIdentityRevision(t *testing.T) {
 	if _, ok := restampProviderRecordsIdentityRevision([]byte("{\"identity_revision\":\"1-a\"}"), "1-a", "2-b"); ok {
 		t.Fatal("a stream without a header line was restamped")
 	}
+}
+
+// missingTestTree is a well-formed tree id no test repository holds, so
+// listing it fails.
+var missingTestTree = strings.Repeat("ab", 20)
+
+// HeadIndexEntries must derive exactly the keys readers and writers use, or
+// fail: a tree whose languages cannot be listed is an error, never the
+// every-language term a reader or writer would fall back to, which the status
+// line would keep as "not indexed" under an unchanged key.
+func TestHeadIndexEntriesRefusesATreeItCannotList(t *testing.T) {
+	repo := identityTestRepo(t, map[string]string{"app.go": identityTestGo})
+	commit, tree := ancestorTestRev(t, repo, "HEAD"), ancestorTestRev(t, repo, "HEAD^{tree}")
+	cacheDir := t.TempDir()
+	// Control: the listed tree yields entries.
+	if head, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, tree, 0); err != nil || len(head) == 0 {
+		t.Fatalf("control: HeadIndexEntries = %v, %v", head, err)
+	}
+	head, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, missingTestTree, 0)
+	if err == nil {
+		t.Fatalf("HeadIndexEntries keyed a tree it could not list: %v", head)
+	}
+	if _, memoized := keyLanguagesByTree.Load(missingTestTree); memoized {
+		t.Fatal("a failed listing was memoized")
+	}
+}
+
+// A reader or writer keys a tree it cannot list with every revisioned
+// language. That key is the same for the writer and every later reader, it
+// moves on a bump of any language, and with no language set memoized the
+// store-time check has nothing to refuse.
+func TestUnlistedTreeKeysEveryRevisionedLanguage(t *testing.T) {
+	repo := identityTestRepo(t, map[string]string{"app.go": identityTestGo})
+	options := ProviderSnapshotOptions{Profile: ProfileFull}
+	key := func() string {
+		t.Helper()
+		key, err := searchSnapshotKey(repo, "local/fixture", "identity-test", missingTestTree, options, t.Context())
+		if err != nil {
+			t.Fatalf("a reader or writer could not key an unlisted tree: %v", err)
+		}
+		return key
+	}
+	written, read := key(), key()
+	if written != read {
+		t.Fatalf("writer key %s, reader key %s", written, read)
+	}
+	records := func() string {
+		t.Helper()
+		key, err := providerRecordsKeyForSchema(SchemaVersion, repo, "local/fixture", "identity-test", "commit", missingTestTree, "full", options, t.Context())
+		if err != nil {
+			t.Fatalf("provider records could not key an unlisted tree: %v", err)
+		}
+		return key
+	}
+	if records() != records() {
+		t.Fatal("provider records keys of an unlisted tree differ")
+	}
+
+	// The term is the every-language one; the strict path refuses instead.
+	var got, want strings.Builder
+	if err := writeLanguageRevisionsKey(t.Context(), &got, repo, missingTestTree, false); err != nil {
+		t.Fatal(err)
+	}
+	writeCacheKeyString(&want, "language-revisions", languageRevisionsDigest(allRevisionedLanguages()))
+	if got.String() != want.String() {
+		t.Fatal("an unlisted tree is not keyed with every revisioned language")
+	}
+	if err := writeLanguageRevisionsKey(t.Context(), &strings.Builder{}, repo, missingTestTree, true); err == nil {
+		t.Fatal("the strict term keyed an unlisted tree")
+	}
+
+	// Any bump moves it.
+	restore := identity.SetForTest(bumped("Python"))
+	moved := key()
+	restore()
+	if moved == written {
+		t.Fatal("a Python bump kept the key of an unlisted tree")
+	}
+
+	if _, memoized := keyLanguagesByTree.Load(missingTestTree); memoized {
+		t.Fatal("a failed listing was memoized")
+	}
+	if err := refuseUncoveredLanguages(missingTestTree, slices.Sorted(maps.Keys(allRevisionedLanguages()))); err != nil {
+		t.Fatalf("an entry keyed with every language was refused: %v", err)
+	}
+}
+
+// HeadIndexEntries lists HEAD's tree and derives each ancestor's language set
+// from its child's through one tree comparison. Each derived set, and so each
+// ancestor's entries, must be what listing that ancestor gives: files added,
+// removed and moved, a file no engine routes (shebang languages), a language
+// that embeds others, and a submodule link, which no listing counts.
+func TestAncestorLanguagesDeriveFromTheChildsListing(t *testing.T) {
+	repo := identityTestRepo(t, map[string]string{"app.go": identityTestGo, "README.md": "# Notes\n"})
+	write(t, repo, "app.py", identityTestPython)
+	write(t, repo, "App.vue", "<template><p>{{ n }}</p></template>\n<script setup lang=\"ts\">\nconst n = 1\n</script>\n")
+	ancestorTestCommit(t, repo, "python and a component")
+	if err := os.Remove(filepath.Join(repo, "app.go")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, repo, "tool", "#!/usr/bin/env python3\nprint(1)\n")
+	write(t, repo, "util.ts", "export const total = (a: number) => a\n")
+	ancestorTestCommit(t, repo, "drop Go, add a script and TypeScript")
+	if err := os.Rename(filepath.Join(repo, "app.py"), filepath.Join(repo, "lib.rb")); err != nil {
+		t.Fatal(err)
+	}
+	git(t, repo, "add", "-A")
+	git(t, repo, "update-index", "--add", "--cacheinfo", "160000,"+ancestorTestRev(t, repo, "HEAD")+",vendor/sub")
+	git(t, repo, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "move a file, add a submodule link")
+
+	commit, tree := ancestorTestRev(t, repo, "HEAD"), ancestorTestRev(t, repo, "HEAD^{tree}")
+	cacheDir := t.TempDir()
+	head, behind, walkErr, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, commit, tree, 3)
+	if err != nil || walkErr != nil {
+		t.Fatalf("HeadIndexEntries: %v, %v", err, walkErr)
+	}
+	if len(behind) != 3 {
+		t.Fatalf("%d ancestors keyed, want 3", len(behind))
+	}
+	for distance := 1; distance <= 3; distance++ {
+		rev := "HEAD~" + string(rune('0'+distance))
+		ancestor := ancestorTestRev(t, repo, rev+"^{tree}")
+		derived, ok := keyLanguagesByTree.Load(ancestor)
+		if !ok {
+			t.Fatalf("%s: no language set derived", rev)
+		}
+		keyLanguagesByTree.Delete(ancestor)
+		keyLanguageCountsByTree.Delete(ancestor)
+		listed, err := treeKeyLanguages(t.Context(), repo, ancestor)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := slices.Sorted(maps.Keys(derived.(map[string]bool))), slices.Sorted(maps.Keys(listed)); strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("%s: derived languages %v, listing gives %v", rev, got, want)
+		}
+		entries, _, _, err := HeadIndexEntries(t.Context(), repo, "identity-test", cacheDir, ancestorTestRev(t, repo, rev), ancestor, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(indexEntryPaths(entries), ",") != strings.Join(indexEntryPaths(behind[distance-1]), ",") {
+			t.Fatalf("%s: entries %v, listing gives %v", rev, behind[distance-1], entries)
+		}
+	}
+	if len(head) == 0 {
+		t.Fatal("no entries for HEAD")
+	}
+}
+
+func indexEntryPaths(entries []IndexEntry) []string {
+	paths := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		paths = append(paths, entry.Relative)
+	}
+	return paths
 }
