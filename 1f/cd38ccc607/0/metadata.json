@@ -1,0 +1,52 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "1fcd38ccc607",
+  "session_id": "00b7d739-127d-4dda-ba54-ecc34b85c22f",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T11:21:13.009254Z",
+  "branch": "graph/3642-ocaml-qualified-same-file",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3642-ocaml-qualified-same-file.md",
+    "docs/language-support.md",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/ocaml.rs",
+    "rust/graph-core/src/edges/ocaml_tests.rs",
+    "rust/graph-core/src/syntax/call_sites/ocaml.rs",
+    "rust/graph-core/src/syntax/module_sites.rs",
+    "rust/graph-core/src/syntax/ocaml_modules.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "6cf42f1b34a9",
+  "previous_checkpoint_id": "",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 127,
+    "cache_creation_tokens": 218217,
+    "cache_read_tokens": 9409395,
+    "output_tokens": 87833,
+    "api_call_count": 64
+  },
+  "session_token_usage": {
+    "input_tokens": 127,
+    "cache_creation_tokens": 218217,
+    "cache_read_tokens": 9409395,
+    "output_tokens": 87833,
+    "api_call_count": 64
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
