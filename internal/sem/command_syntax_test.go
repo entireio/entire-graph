@@ -103,6 +103,8 @@ func TestWalkShellStagesExcludedConstructs(t *testing.T) {
 		"cd $(pwd); rg x",
 		"rg $(cat pattern)",
 		"rg ${X:-y}",
+		": \"${X:?}\"; rg x",
+		"rg x <<'EOF' && ls\nEOF",
 		"rg $((1+1))",
 		"! rg x",
 		"true || rg x",

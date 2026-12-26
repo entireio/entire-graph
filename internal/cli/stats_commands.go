@@ -137,6 +137,9 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			return true
 		}
 		if nested := shellScriptArg(words); nested != "" && depth < maxSubstitutionDepth {
+			if cmd.StdoutRedirected {
+				b.ambiguous = true
+			}
 			b.shellBatchIn(ctx, nested, depth+1, dirPrefix)
 			return false
 		}
@@ -149,8 +152,8 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			reader = false
 		}
 		// A counted command whose output went to a file delivered no
-		// bytes of its result.
-		if (reader && cmd.StdoutRedirected) || (!reader && !cmd.StdoutRedirected && !silentShellCommand(word)) {
+		// bytes of its result, and any other command may have printed.
+		if (reader && cmd.StdoutRedirected) || (!reader && !silentShellCommand(word)) {
 			b.ambiguous = true
 		}
 		return reader
@@ -159,15 +162,58 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 }
 
 // textFilters reports later pipeline stages that only reshape the text of
-// the stage before them: read and search commands that write nothing.
+// the stage before them: head or tail with a count, and grep with plain
+// options and one pattern. A filter that may read a file, run a command or
+// write is not one.
 func textFilters(pipe []sem.ShellStage) bool {
 	for _, stage := range pipe {
-		word := stage.Name
-		if !bashExploreCommands[word] || word == "find" || stage.StdoutRedirected || writingShellStage(word, stage.Command, false, stage.Heredoc) {
+		if stage.StdoutRedirected || stage.Heredoc {
+			return false
+		}
+		switch stage.Name {
+		case "head", "tail":
+			for i, arg := range stage.Args {
+				value := i > 0 && (stage.Args[i-1] == "-n" || stage.Args[i-1] == "-c")
+				switch {
+				case arg == "-n" || arg == "-c":
+				case value:
+					if !digits(strings.TrimPrefix(arg, "+")) {
+						return false
+					}
+				case strings.HasPrefix(arg, "-n") || strings.HasPrefix(arg, "-c"):
+					if !digits(strings.TrimPrefix(arg[2:], "+")) {
+						return false
+					}
+				case !strings.HasPrefix(arg, "-") || !digits(arg[1:]):
+					return false
+				}
+			}
+		case "grep", "egrep", "fgrep":
+			patterns := 0
+			for _, arg := range stage.Args {
+				switch {
+				case len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
+					if strings.Trim(arg[1:], "iEFvnwxcoqshHz") != "" {
+						return false
+					}
+				case strings.HasPrefix(arg, "--"):
+					return false
+				default:
+					patterns++
+				}
+			}
+			if patterns != 1 {
+				return false
+			}
+		default:
 			return false
 		}
 	}
 	return true
+}
+
+func digits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }
 
 // Builtins that print nothing on their own leave the batch output attributable.

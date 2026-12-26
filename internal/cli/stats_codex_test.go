@@ -187,6 +187,15 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"die() { exit 1; }; entire graph query --query Q", nil},
 		{"entire graph query | xargs cat", nil},
 		{"entire graph query | sed -i s/a/b/ f", nil},
+		{": \"${REPO:?}\"; entire graph query --repo .", nil},
+		{"entire graph query --query x <<'EOF' && ls\nEOF", nil},
+		{"cat <<'EOF' && entire graph query\nEOF", nil},
+		{"entire graph query | cat - README.md", nil},
+		{"entire graph query | grep foo other.go", nil},
+		{"entire graph query | head other.go", nil},
+		{"entire graph query | head 5", nil},
+		{"entire graph query | grep -r foo", nil},
+		{"entire graph query | tail -n +3 | grep -in foo | head -n5", []string{"entire graph query"}},
 		// Allowed shapes.
 		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null"}},
 		{"cd sub && entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
@@ -200,11 +209,26 @@ func TestStatsCodexCommands(t *testing.T) {
 			t.Errorf("%q got %#v want %#v", tt.cmd, got, tt.want)
 		}
 		// A lookup outside the allowed shapes is unattributed, never dropped.
-		if tt.want == nil && strings.Contains(tt.cmd, "entire graph") && !strings.HasPrefix(tt.cmd, "cat <<") && !batch.conditional {
+		if tt.want == nil && strings.Contains(tt.cmd, "entire graph") && !strings.HasPrefix(tt.cmd, "cat <<'END'") && !batch.conditional {
 			t.Errorf("%q: lookup neither counted nor unconfirmed", tt.cmd)
 		}
 	}
 
+}
+
+// Output a lookup did not deliver alone is never priced as its result.
+func TestStatsCodexShellOutputNotPriced(t *testing.T) {
+	t.Parallel()
+	for _, cmd := range []string{
+		"bash -c 'entire graph query --query x' > /tmp/out",
+		"echo noise >/dev/stdout; entire graph query --query x",
+	} {
+		var batch codexBatch
+		batch.shellBatch(t.Context(), cmd, 0)
+		if len(batch.commands) != 1 || !batch.ambiguous {
+			t.Errorf("%q: commands %q ambiguous %v", cmd, batch.commands, batch.ambiguous)
+		}
+	}
 }
 
 func TestStatsCodexDiscoveryReplayCache(t *testing.T) {

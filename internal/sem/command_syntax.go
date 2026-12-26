@@ -237,22 +237,41 @@ func simpleStage(n *sitter.Node, src []byte) (ShellStage, bool) {
 	return stages[0], true
 }
 
-// plainWords accepts literals, simple variables and redirects, and nothing
-// that runs or computes: no substitution, arithmetic or parameter operator.
-func plainWords(n *sitter.Node) bool {
+// plainWords accepts a command with its own redirects made of literals,
+// simple variables and redirects only: nothing that runs or computes, no
+// substitution, arithmetic, parameter operator or command joined inside a
+// here-document redirect.
+func plainWords(statement *sitter.Node) bool {
+	for i := 0; i < int(statement.NamedChildCount()); i++ {
+		child := statement.NamedChild(i)
+		if statement.Type() == "redirected_statement" && child.Type() == "command" && child.StartByte() == statement.StartByte() {
+			if !plainWords(child) {
+				return false
+			}
+		} else if !plainWord(child) {
+			return false
+		}
+	}
+	return true
+}
+
+func plainWord(n *sitter.Node) bool {
 	switch n.Type() {
 	case "expansion":
-		return n.NamedChildCount() == 1 && strings.HasSuffix(n.NamedChild(0).Type(), "variable_name")
-	case "pipeline", "redirected_statement", "command", "command_name", "word", "number",
-		"raw_string", "string", "string_content", "ansi_c_string", "concatenation",
-		"simple_expansion", "variable_name", "special_variable_name", "variable_assignment",
-		"file_redirect", "file_descriptor", "heredoc_redirect", "heredoc_start",
-		"heredoc_body", "heredoc_content", "heredoc_end", "herestring_redirect":
+		// Only ${NAME}: an operator such as ${NAME:?} can stop the shell.
+		name := n.NamedChild(0)
+		return n.NamedChildCount() == 1 && strings.HasSuffix(name.Type(), "variable_name") &&
+			n.EndByte()-n.StartByte() == name.EndByte()-name.StartByte()+3
+	case "command_name", "word", "number", "raw_string", "string", "string_content",
+		"ansi_c_string", "concatenation", "simple_expansion", "variable_name",
+		"special_variable_name", "variable_assignment", "file_redirect", "file_descriptor",
+		"heredoc_redirect", "heredoc_start", "heredoc_body", "heredoc_content", "heredoc_end",
+		"herestring_redirect":
 	default:
 		return false
 	}
 	for i := 0; i < int(n.NamedChildCount()); i++ {
-		if !plainWords(n.NamedChild(i)) {
+		if !plainWord(n.NamedChild(i)) {
 			return false
 		}
 	}

@@ -442,8 +442,8 @@ It does not model what the shell does. Attribution is an allow-list of shapes,
 decided from the parsed command: a graph lookup or exploration command is
 counted, and its output priced, only when it is a simple command of literal
 words and simple variables such as `$X` or `${X}`, with its own environment
-assignments and redirects, optionally piped into read or search filters such
-as `head` or `grep`. It must be reached at the top level of the script through
+assignments and redirects, optionally piped into `head` or `tail` with a count
+or `grep` with plain options and one pattern. It must be reached at the top level of the script through
 nothing but statements separated by `;` or newlines and `&&` or `||` lists.
 Every other member of such a list must be one of `cd`, `pushd`, `popd`,
 `echo` or `printf` with a redirect, `true` or `:`, and the members before the
@@ -455,8 +455,9 @@ function definition, `set`, `trap`, `exec`, `eval`, `source` or `.`, `exit`,
 `return`, `alias`, `shopt` or a coprocess anywhere in the script; a branch,
 loop, `case`, group, subshell, background job, negation, command or process
 substitution around the command; an expansion other than a literal or a simple
-variable in its words; any other command before it; and a script that does not
-parse. So `die() { exit 1; }; entire graph query` and `set -e; entire graph
+variable in its words, such as `${X:?}`; a command joined inside a
+here-document redirect; a pipe into any other filter; any other command before
+it; and a script that does not parse. So `die() { exit 1; }; entire graph query` and `set -e; entire graph
 query` count no call, while `cd sub && entire graph query` and
 `entire graph query --query Q | head` do. When no command of a batch is
 confirmed, stats records an `unconfirmed_batches` entry and adds the output to
@@ -469,7 +470,8 @@ query`, from unconfirmed to counted.
 Redirects are read from the parsed command, so a here-document body is data. A
 command whose standard output goes to a file is counted, but the delivered
 output is unattributed because none of it is that command's result. If any
-other command could print, the delivered output is unattributed too.
+other command could print, including `echo` or `printf`, the delivered output
+is unattributed too.
 A batch occupies one follow-up slot. The window starts after the final
 delivery, excluding already-issued calls, waits and polls. When a Codex item
 has only a completion record, its first observable call is at completion.
