@@ -1,0 +1,9 @@
+fixture-archive v1
+file "macro.h" 130
+#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)
+DECL(make, void, void *, int *);
+static int next(void) { return 1; }
+
+file "sample.h" 40
+static id value(void) { return @"ok"; }
+
