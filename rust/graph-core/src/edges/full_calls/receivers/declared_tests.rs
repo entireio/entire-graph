@@ -502,6 +502,228 @@ fn generic_unknown(){ Maker::get::<Baz>().hit(); }
     );
 }
 
+/// The Rust CALLS edges from `from` functions, each target spelled by its
+/// qualified name, file and line, so that namesakes stay apart.
+fn rust_calls(sources: &[(&str, &[u8])]) -> Vec<(String, String)> {
+    let files = sources
+        .iter()
+        .map(|&(path, text)| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: "Rust".into(),
+            content: text.to_vec(),
+            ..Default::default()
+        })
+        .collect();
+    let mut inv = Inventory {
+        files,
+        full: true,
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.as_str(), s))
+        .collect::<HashMap<_, _>>();
+    let mut edges = Vec::new();
+    let mut seen = HashSet::new();
+    crate::edges::resolve(&inv, &mut |r| {
+        if r.kind == "CALLS" && seen.insert(crate::edge_key(&r)) {
+            let (Some(from), Some(to)) = (
+                symbols.get(r.from_id.as_str()),
+                symbols.get(r.to_id.as_str()),
+            ) else {
+                return;
+            };
+            edges.push((
+                from.qualified_name.clone(),
+                format!("{}@{}:{}", to.qualified_name, to.file_path, to.start_line),
+            ));
+        }
+    });
+    edges.sort();
+    edges
+}
+
+fn calls_from(edges: &[(String, String)], from: &str) -> Vec<String> {
+    edges
+        .iter()
+        .filter(|(f, _)| f == from)
+        .map(|(_, to)| to.clone())
+        .collect()
+}
+
+#[test]
+fn rust_qualified_receivers_bind_the_type_their_path_names() {
+    let lib = br#"
+mod x;
+mod y;
+pub mod a {
+ pub struct Dup {}
+ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+}
+pub mod b {
+ pub struct Dup {}
+ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+}
+pub struct Foo {}
+impl Foo {
+ pub fn to_b() -> b::Dup { b::Dup {} }
+ pub fn to_a() -> crate::a::Dup { a::Dup {} }
+}
+pub struct Gear {}
+impl Gear { pub fn new() -> Gear { Gear {} } pub fn go(&self) {} }
+mod m {
+ pub struct Gear {}
+ impl Gear { pub fn new() -> Gear { Gear {} } pub fn go(&self) {} }
+}
+use m::Gear as Cog;
+pub fn dup_make_b() { b::Dup::make().go(); }
+pub fn dup_make_a() { a::Dup::make().go(); }
+pub fn dup_literal_b() { b::Dup {}.go(); }
+pub fn returned_b() { Foo::to_b().go(); }
+pub fn returned_a() { Foo::to_a().go(); }
+pub fn outer_gear() { Gear::new().go(); }
+pub fn local_gear() {
+ struct Gear {}
+ impl Gear { fn new() -> Gear { Gear {} } fn go(&self) {} }
+ Gear::new().go();
+}
+pub fn aliased() { Cog::new().go(); }
+pub fn cross_y() { crate::y::Dup::make().go(); }
+pub fn cross_x() { x::Dup {}.go(); }
+pub fn bare_unknown() { Dup::make().go(); }
+"#;
+    let x = br#"
+pub struct Dup {}
+impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+"#;
+    let y = br#"
+pub struct Dup {}
+impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib), ("src/x.rs", x), ("src/y.rs", y)]);
+    let go = |from: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".go@"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(go("dup_make_b"), ["Dup.go@src/lib.rs:10"]);
+    assert_eq!(go("dup_make_a"), ["Dup.go@src/lib.rs:6"]);
+    assert_eq!(go("dup_literal_b"), ["Dup.go@src/lib.rs:10"]);
+    assert_eq!(go("returned_b"), ["Dup.go@src/lib.rs:10"]);
+    assert_eq!(go("returned_a"), ["Dup.go@src/lib.rs:6"]);
+    assert_eq!(go("outer_gear"), ["Gear.go@src/lib.rs:18"]);
+    assert_eq!(go("local_gear"), ["Gear.go@src/lib.rs:32"]);
+    assert_eq!(go("aliased"), ["Gear.go@src/lib.rs:21"]);
+    assert_eq!(go("cross_y"), ["Dup.go@src/y.rs:3"]);
+    assert_eq!(go("cross_x"), ["Dup.go@src/x.rs:3"]);
+    // No `Dup` is visible at the crate root and four are declared.
+    assert_eq!(go("bare_unknown"), Vec::<String>::new());
+}
+
+#[test]
+fn rust_tokens_a_macro_does_not_evaluate_are_no_calls() {
+    let lib = br#"
+pub struct Foo {}
+impl Foo { pub fn new() -> Self { Foo {} } pub fn bar(&self) {} }
+pub struct Holder {}
+impl Holder { pub fn make() -> Holder { Holder {} } pub fn hold(&self) {} }
+pub struct Baz {}
+impl Baz { pub fn new() -> Self { Baz {} } pub fn bar(&self) {} }
+impl Foo { pub fn strself(&self) -> &'static str { stringify!(Self::new().bar()) } }
+pub fn stringify_make() -> &'static str { stringify!(Holder::make().hold()) }
+pub fn custom_ignored() { macro_rules! drop_all { ($($t:tt)*) => {}; } drop_all!(Holder::make().hold()); }
+pub fn macro_rules_def() { macro_rules! m { () => { Holder::make().hold() }; } }
+macro_rules! swap { ($a:ident :: $f:ident () . $m:ident ()) => { Baz::$f().$m() }; }
+pub fn m_swap() { swap!(Foo::new().bar()); }
+pub fn printed() { println!("{}", Holder::make().hold()); }
+pub fn asserted() { assert_eq!(Foo::new().bar(), ()); }
+"#;
+    let shadow = br#"
+pub struct Holder {}
+impl Holder { pub fn make() -> Holder { Holder {} } pub fn hold(&self) {} }
+macro_rules! println { ($($t:tt)*) => {}; }
+pub fn shadowed() { println!("{}", Holder::make().hold()); }
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib), ("src/shadow.rs", shadow)]);
+    for from in [
+        "Foo.strself",
+        "stringify_make",
+        "custom_ignored",
+        "macro_rules_def",
+        "m_swap",
+        "shadowed",
+    ] {
+        let wrong = calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".bar@") || to.contains(".hold@"))
+            .collect::<Vec<_>>();
+        assert!(wrong.is_empty(), "{from}: {wrong:?}");
+    }
+    assert!(calls_from(&edges, "printed").contains(&"Holder.hold@src/lib.rs:5".to_owned()));
+    assert!(calls_from(&edges, "asserted").contains(&"Foo.bar@src/lib.rs:3".to_owned()));
+}
+
+#[test]
+fn rust_chain_edges_respect_type_parameters_futures_and_later_hops() {
+    let lib = br#"
+pub struct T {}
+impl T { pub fn make() -> T { T {} } pub fn bar(&self) {} }
+pub struct Output {}
+impl Output { pub fn bar(&self) {} }
+pub trait Make { type Output; fn make() -> Self::Output; }
+impl<T: Default> Make for Vec<T> { type Output = T; fn make() -> T { T::default() } }
+pub struct Foo {}
+impl Foo {
+ pub fn build() -> Foo { Foo {} }
+ pub async fn fut() -> Foo { Foo {} }
+ pub fn child(&self) -> Child { Child {} }
+ pub fn bar(&self) {}
+}
+pub struct Child {}
+impl Child { pub fn leaf(&self) {} }
+pub fn param<T: Make>() { T::make().bar(); }
+pub fn assoc<U: Make>() -> U::Output { todo!() }
+pub fn future() { Foo::fut().bar(); }
+pub fn hops() { Foo::build().child().leaf(); }
+"#;
+    let mut invalid = b"// \xff\xfe\n".to_vec();
+    invalid.extend_from_slice(
+        br#"pub struct Drift {}
+impl Drift { pub fn make() -> Drift { Drift {} } pub fn bar(&self) {} pub fn other(&self) {} }
+pub fn drifted() { Drift::make().bar(); }
+"#,
+    );
+    let edges = rust_calls(&[("src/lib.rs", lib), ("src/drift.rs", &invalid)]);
+    assert!(!calls_from(&edges, "param")
+        .iter()
+        .any(|to| to.contains(".bar@")));
+    assert!(!calls_from(&edges, "future")
+        .iter()
+        .any(|to| to.contains(".bar@")));
+    let hops = calls_from(&edges, "hops");
+    assert!(
+        hops.contains(&"Foo.child@src/lib.rs:12".to_owned()),
+        "{hops:?}"
+    );
+    assert!(
+        hops.contains(&"Child.leaf@src/lib.rs:16".to_owned()),
+        "{hops:?}"
+    );
+    // Offsets read from a lossy copy of the source do not match the
+    // original bytes: the tree's edge is dropped, never moved.
+    let drifted = calls_from(&edges, "drifted");
+    assert!(
+        !drifted.iter().any(|to| to.contains(".other@")),
+        "{drifted:?}"
+    );
+}
+
 #[test]
 fn cpp_references_and_out_of_line_members() {
     check(

@@ -1724,10 +1724,17 @@ impl<'a> Calls<'a> {
                     continue;
                 }
                 // The syntax tree resolves a Rust call on a literal or an
-                // associated call's result, and withholds an unknown type.
+                // associated call's result, and withholds an unknown type;
+                // the later hops of a longer chain stay here. Tokens a macro
+                // does not evaluate hold no call.
                 if from.language == "Rust"
-                    && c.get(2)
-                        .is_some_and(|m| self.rust_chain_at(offset + m.start()))
+                    && (depth == 0
+                        && c.get(2)
+                            .is_some_and(|m| self.rust_chain_at(offset + m.start()))
+                        || [c.get(0), c.get(depth + 2)]
+                            .into_iter()
+                            .flatten()
+                            .any(|m| self.rust_unread_at(offset + m.start())))
                 {
                     continue;
                 }

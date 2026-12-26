@@ -542,8 +542,52 @@ impl<'a> Calls<'a> {
             Returns::SelfType => Some(owner),
             // Resolved where the function is declared: its file may import
             // the type under a name the caller's file does not.
-            Returns::Named(ty) => self.nearest(idx, declared, ty, None),
+            Returns::Named(ty) => self.rust_type(&declared.file_path, ty),
             Returns::Unknown => None,
+        }
+    }
+
+    /// The type symbol a Rust type path written in `file` names. A type of
+    /// another file is found by its module path in the crate, or else as
+    /// the one Rust type of that name outside `file`; when several remain,
+    /// none.
+    fn rust_type(
+        &self,
+        file: &str,
+        ty: &crate::syntax::rust_receivers::TypeRef,
+    ) -> Option<&'a Symbol> {
+        use crate::syntax::rust_receivers::TypeRef;
+        fn one<'s>(mut found: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
+            match (found.next(), found.next()) {
+                (Some(ty), None) => Some(ty),
+                _ => None,
+            }
+        }
+        match ty {
+            TypeRef::Here { name, end } => one(self
+                .named(name)
+                .filter(|s| is_type(s) && s.file_path == file && s.source_end_byte == *end)),
+            TypeRef::Elsewhere { name, module } => {
+                let others = self
+                    .named(name)
+                    .filter(|s| is_type(s) && s.language == "Rust" && s.file_path != file);
+                if let Some((krate, path)) = module {
+                    let mut exact = others.clone().filter(|s| {
+                        self.rust_facts(&s.file_path).is_some_and(|facts| {
+                            facts
+                                .module_of(s.source_end_byte)
+                                .is_some_and(|(k, p)| k == krate && &p == path)
+                        })
+                    });
+                    match (exact.next(), exact.next()) {
+                        (Some(ty), None) => return Some(ty),
+                        (Some(_), Some(_)) => return None,
+                        // Re-exported, or declared under a path attribute.
+                        _ => {}
+                    }
+                }
+                one(others)
+            }
         }
     }
 
@@ -556,6 +600,14 @@ impl<'a> Calls<'a> {
                 .binary_search_by_key(&at, |c| c.method.start)
                 .is_ok()
         })
+    }
+
+    /// Whether file offset `at` lies in Rust tokens that are not evaluated
+    /// where they are written: the arguments of a macro outside the
+    /// standard evaluating ones, a `macro_rules!` body or an attribute.
+    pub(super) fn rust_unread_at(&self, at: usize) -> bool {
+        self.rust_facts(&self.source.path)
+            .is_some_and(|facts| facts.unread_at(at))
     }
 
     /// The method calls in `from` on a value built in the same expression:
@@ -582,9 +634,15 @@ impl<'a> Calls<'a> {
             .iter()
             .take_while(|c| c.method.end <= offset + block.len())
         {
+            // The tree read a lossy copy of the source. The name must be at
+            // the same offset in the original bytes, so a drifted offset
+            // only drops the call.
             let (Some(name), Some(detail)) = (text(&c.method), text(&c.call)) else {
                 continue;
             };
+            if name != c.name {
+                continue;
+            }
             let at = c.method.start - offset;
             // The block masks what this symbol's scan must not read, such as
             // the bodies of other symbols, and a function nested in this one
@@ -596,14 +654,10 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let ty = if c.self_type {
-                self.named(&c.ty)
-                    .find(|s| s.id == from.container_id)
-                    .or_else(|| self.nearest(idx, from, &c.ty, None))
-            } else {
-                self.nearest(idx, from, &c.ty, None)
-            };
-            let Some(ty) = ty else {
+            let Some(ty) =
+                c.ty.as_ref()
+                    .and_then(|ty| self.rust_type(&self.source.path, ty))
+            else {
                 continue;
             };
             let ty = match &c.built {

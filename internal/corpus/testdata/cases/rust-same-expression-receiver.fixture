@@ -5,6 +5,37 @@ name = "shapes"
 version = "0.1.0"
 edition = "2021"
 
+file "src/generic.rs" 349
+use crate::Make;
+
+pub struct T {}
+
+impl T {
+    pub fn create() -> T {
+        T {}
+    }
+
+    pub fn poke(&self) {}
+}
+
+pub fn param<T: Make + Default>() {
+    T::create().poke();
+}
+
+pub struct Fut {}
+
+impl Fut {
+    pub async fn start() -> Fut {
+        Fut {}
+    }
+
+    pub fn poll_it(&self) {}
+}
+
+pub fn future() {
+    Fut::start().poll_it();
+}
+
 file "src/item.rs" 234
 use crate::other::Other;
 
@@ -24,9 +55,13 @@ impl Item {
     pub fn only_item(&self) {}
 }
 
-file "src/lib.rs" 1762
+file "src/lib.rs" 1816
+mod generic;
 mod item;
+pub mod macros;
+mod modules;
 mod other;
+mod shadow;
 
 use crate::item::Item;
 
@@ -155,10 +190,158 @@ pub fn unit_return() {
     Maker::unit().bar();
 }
 
+file "src/macros.rs" 606
+pub struct Holder {}
+
+impl Holder {
+    pub fn make() -> Holder {
+        Holder {}
+    }
+
+    pub fn hold(&self) {}
+
+    pub fn strself(&self) -> &'static str {
+        stringify!(Self::make().hold())
+    }
+}
+
+pub fn stringify_make() -> &'static str {
+    stringify!(Holder::make().hold())
+}
+
+pub fn custom_ignored() {
+    macro_rules! drop_all {
+        ($($t:tt)*) => {};
+    }
+    drop_all!(Holder::make().hold());
+}
+
+pub fn macro_rules_def() {
+    macro_rules! m {
+        () => {
+            Holder::make().hold()
+        };
+    }
+}
+
+pub fn printed() {
+    println!("{:?}", Holder::make().hold());
+}
+
+file "src/modules.rs" 1186
+pub mod a {
+    pub struct Dup {}
+
+    impl Dup {
+        pub fn make() -> Self {
+            Dup {}
+        }
+
+        pub fn go(&self) {}
+    }
+}
+
+pub mod b {
+    pub struct Dup {}
+
+    impl Dup {
+        pub fn make() -> Self {
+            Dup {}
+        }
+
+        pub fn go(&self) {}
+    }
+}
+
+pub struct Conv {}
+
+impl Conv {
+    pub fn to_b() -> b::Dup {
+        b::Dup {}
+    }
+}
+
+pub fn dup_make_b() {
+    b::Dup::make().go();
+}
+
+pub fn dup_make_a() {
+    a::Dup::make().go();
+}
+
+pub fn dup_literal_b() {
+    b::Dup {}.go();
+}
+
+pub fn returned_b() {
+    Conv::to_b().go();
+}
+
+pub fn bare_unknown() {
+    Dup::make().go();
+}
+
+pub struct Gear {}
+
+impl Gear {
+    pub fn new() -> Gear {
+        Gear {}
+    }
+
+    pub fn turn(&self) {}
+}
+
+pub mod m {
+    pub struct Gear {}
+
+    impl Gear {
+        pub fn new() -> Gear {
+            Gear {}
+        }
+
+        pub fn turn(&self) {}
+    }
+}
+
+use m::Gear as Cog;
+
+pub fn outer_gear() {
+    Gear::new().turn();
+}
+
+pub fn local_gear() {
+    struct Gear {}
+
+    impl Gear {
+        fn new() -> Gear {
+            Gear {}
+        }
+
+        fn turn(&self) {}
+    }
+
+    Gear::new().turn();
+}
+
+pub fn aliased() {
+    Cog::new().turn();
+}
+
 file "src/other.rs" 68
 pub struct Other {}
 
 impl Other {
     pub fn only_other(&self) {}
+}
+
+file "src/shadow.rs" 144
+use crate::macros::Holder;
+
+macro_rules! println {
+    ($($t:tt)*) => {};
+}
+
+pub fn shadowed() {
+    println!("{:?}", Holder::make().hold());
 }
 

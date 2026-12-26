@@ -1,5 +1,3 @@
-cases/rust-same-expression-receiver full relation CALLS Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Output.bar # trail 3637: Maker::make() returns the associated type Self::Output, which names no type; the returned-receiver pass bound make by name and read it as Output
-cases/rust-same-expression-receiver full relation CALLS Rust:src/lib.rs:method:Foo.nested -> Rust:src/lib.rs:method:Baz.bar # trail 3637: the call is made inside fn inner nested in Foo.nested, which keeps its own edge; the enclosing function does not make it
 # Intended removals for the merge-base comparison (tools/mergebasecompare).
 #
 # The merge-base comparison fails when a symbol or relation that the merge
@@ -12,3 +10,14 @@ cases/rust-same-expression-receiver full relation CALLS Rust:src/lib.rs:method:F
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+cases/rust-same-expression-receiver full relation CALLS Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Output.bar # trail 3637: Maker::make() returns the associated type Self::Output, which names no type; the returned-receiver pass bound make by name and read it as Output
+cases/rust-same-expression-receiver full relation CALLS Rust:src/lib.rs:method:Foo.nested -> Rust:src/lib.rs:method:Baz.bar # trail 3637: the call is made inside fn inner nested in Foo.nested, which keeps its own edge; the enclosing function does not make it
+cases/rust-same-expression-receiver full relation CALLS Rust:src/generic.rs:function:future -> Rust:src/generic.rs:method:Fut.poll_it # trail 3637: Fut::start is an async fn, so the call yields a future, not a Fut
+cases/rust-same-expression-receiver full relation CALLS Rust:src/generic.rs:function:param -> Rust:src/generic.rs:method:T.poke # trail 3637: T is the function's type parameter, not the struct T of the module
+cases/rust-same-expression-receiver full relation CALLS Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold # trail 3637: a macro_rules! macro that discards its tokens; they are never evaluated
+cases/rust-same-expression-receiver full relation CALLS Rust:src/macros.rs:function:macro_rules_def -> Rust:src/macros.rs:method:Holder.hold # trail 3637: the body of a macro_rules! definition that is never invoked
+cases/rust-same-expression-receiver full relation CALLS Rust:src/macros.rs:function:stringify_make -> Rust:src/macros.rs:method:Holder.hold # trail 3637: stringify! turns its tokens into a string and never evaluates them
+cases/rust-same-expression-receiver full relation CALLS Rust:src/macros.rs:method:Holder.strself -> Rust:src/macros.rs:method:Holder.hold # trail 3637: stringify! turns its tokens into a string and never evaluates them
+cases/rust-same-expression-receiver full relation CALLS Rust:src/modules.rs:function:dup_literal_b -> "Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb" # trail 3637: b::Dup {} builds the Dup of module b, not the one of module a
+cases/rust-same-expression-receiver full relation CALLS Rust:src/modules.rs:function:local_gear -> "Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0" # trail 3637: the Gear declared in the function's block shadows the module's Gear
+cases/rust-same-expression-receiver full relation CALLS Rust:src/modules.rs:function:returned_b -> "Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb" # trail 3637: Conv::to_b returns b::Dup, not the Dup of module a

@@ -190,20 +190,41 @@ methods in nested classes and modules. In the full profile, a resolved
 
 In the full profile, a Rust method call whose receiver is a struct literal or
 an associated function's result, such as `Foo {}.bar()`, `Foo::new().bar()`
-or `Item::make().only_item()`, links to the method of the receiver's type,
-also inside a macro's arguments (`println!("{}", Foo::new().bar())`). `Self`
-names the type of the enclosing `impl`, and parentheses and references around
-the receiver (`(&Baz::new()).bar()`) are seen through.
+or `Item::make().only_item()`, links to the method of the receiver's type.
+`Self` names the type of the enclosing `impl`, and parentheses and references
+around the receiver (`(&Baz::new()).bar()`) are seen through.
+
+A type written as a path resolves through the whole path from the scope where
+it is written: the inline modules and blocks of the file, `self::`, `super::`,
+`crate::` and the `use` declarations in scope, aliases included
+(`use m::Gear as Cog`). A type declared in a block shadows one of the same
+name outside it. A path into another file of the crate names a module by its
+file (`src/a/b.rs` or `src/a/b/mod.rs` is the module `a::b`). When the path
+cannot be followed, the call links only if the repository declares one Rust
+type of that name outside the file; when more than one remains possible, it
+gets no edge. A type parameter, a type alias or a name declared twice (as
+under `#[cfg]`) gives no edge.
 
 The associated function must be declared in the repository. Its result has
-the type its declaration names: the last segment of the return type's path,
-without type arguments (`Wrapper` for `-> Wrapper<Item>`, `Item` for
-`-> &crate::m::Item`), resolved where the function is declared, so the type
-may be imported there and not at the call. A function with no return type,
-or one returning `impl Trait`, an associated type such as `Self::Output` or a
+the type its declaration names, without type arguments (`Wrapper` for
+`-> Wrapper<Item>`, `Item` for `-> &crate::m::Item`), resolved the same way
+where the function is declared, so the type may be imported there and not at
+the call. A function with no return type, an `async fn`, or one returning
+`impl Trait`, an associated type such as `Self::Output` or `T::Output`, or a
 type parameter, gives the call no edge, and so does `Self` in a trait or in a
 function item nested in a body. Such a call inside a nested function item is
 attributed to that item only, not to the function around it.
+
+Inside a macro invocation, call chains are read only in the arguments of the
+standard macros that evaluate them as expressions: the printing and
+formatting family (`print!`, `println!`, `eprint!`, `eprintln!`, `format!`,
+`format_args!`, `write!`, `writeln!`), the assertion family (`assert!`,
+`assert_eq!`, `assert_ne!` and their `debug_` forms), `dbg!`, `vec!`, the
+scrutinee of `matches!`, the messages of `panic!`, `todo!`, `unimplemented!`
+and `unreachable!`, and `try!`. The tokens of any other macro (`stringify!`,
+`concat!`, a custom macro), of a `macro_rules!` body and of attributes give no
+call-chain edge, nor does a standard name that the file redefines or imports
+from elsewhere.
 
 ## Overrides and interface calls
 
