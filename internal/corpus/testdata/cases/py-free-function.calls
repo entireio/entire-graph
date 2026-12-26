@@ -1,0 +1,5 @@
+Python class method and cls calls select the method despite a homonymous free function
+- Python:use.py:function:a -> Python:svc.py:function:variables_manquantes
++ Python:svc.py:method:SearchIndexService.inner -> Python:svc.py:method:SearchIndexService.variables_manquantes
++ Python:use.py:function:a -> Python:svc.py:method:SearchIndexService.variables_manquantes
++ Python:use.py:function:b -> Python:svc.py:method:SearchIndexService.stat

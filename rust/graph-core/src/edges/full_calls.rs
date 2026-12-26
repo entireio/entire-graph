@@ -7,10 +7,14 @@ mod direct;
 mod hierarchy;
 mod scope_chain;
 pub(super) use hierarchy::{has_bases, strip_generics};
+#[cfg(test)]
+pub(in crate::edges) use scope_chain::parse_counter;
+pub(in crate::edges) use scope_chain::CsharpTrees;
 mod nominal;
 mod objc;
 mod python_calls;
 mod receivers;
+mod self_class;
 #[cfg(test)]
 mod sites_tests;
 pub(super) mod sql;
@@ -28,6 +32,7 @@ pub(super) struct Index<'a> {
     fields: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
     parent: HashMap<&'a str, &'a str>,
     python_multiple_bases: HashSet<&'a str>,
+    ruby: self_class::Classes<'a>,
     children: HashMap<&'a str, Vec<&'a str>>,
     // Every resolved supertype, interfaces included, in declaration order.
     supers: HashMap<&'a str, Vec<&'a str>>,

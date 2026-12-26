@@ -1,0 +1,2 @@
+TypeScript resolves destructured exports through module imports
++ TypeScript:page.ts:function:page -> TypeScript:auth.ts:variable:auth

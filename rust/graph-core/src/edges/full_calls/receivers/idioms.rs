@@ -84,6 +84,7 @@ impl Calls<'_> {
         block: &str,
         emit: &mut dyn FnMut(Relation),
     ) {
+        self.ruby_class_calls(idx, from, emit);
         let mut locals = HashSet::new();
         for re in [
             re!(r"\b([a-z_]\w*)\s*(?:\|\||&&|<<|[+\-*/%])?=(?:[^=~>]|$)"),

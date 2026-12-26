@@ -1,0 +1,3 @@
+Elixir retains exclamation marks and question marks in local function calls
++ Elixir:lib/foo.ex:method:Foo.caller -> Elixir:lib/foo.ex:method:Foo.get!
++ Elixir:lib/foo.ex:method:Foo.caller -> Elixir:lib/foo.ex:method:Foo.valid?

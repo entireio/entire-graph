@@ -1,0 +1,28 @@
+A Zig method call on a parameter, a local, a field or a value reached through a pointer or an optional binds to the method of the receiver's declared type, also a whole file imported as a type, a local initialised from a call takes that function's return type, two types with a method of the same name stay apart, a receiver of no known type gets no edge, and a Go control keeps its typed receivers
++ Zig:lexer.zig:function:byParam -> Zig:lexer.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:function:byParam -> Zig:lexer.zig:method:Buffer.deinit type_inferred
+- Zig:lexer.zig:function:byParam -> Zig:other.zig:method:Lexer.deinit
++ Zig:lexer.zig:function:byLocals -> Zig:lexer.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:function:byLocals -> Zig:lexer.zig:method:Buffer.deinit type_inferred
++ Zig:lexer.zig:method:Parser.close -> Zig:lexer.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:method:Parser.close -> Zig:lexer.zig:method:Buffer.deinit type_inferred
++ Zig:lexer.zig:method:Parser.close -> Zig:other.zig:method:Lexer.deinit type_inferred
++ Zig:lexer.zig:function:byImported -> Zig:other.zig:method:Lexer.deinit type_inferred
+- Zig:lexer.zig:function:byImported -> Zig:lexer.zig:method:Lexer.deinit
+- Zig:lexer.zig:function:byLocals -> Zig:other.zig:method:Lexer.deinit
++ Zig:lexer.zig:function:byOptional -> Zig:lexer.zig:method:Lexer.deinit type_inferred
+- Zig:lexer.zig:function:byOptional -> Zig:other.zig:method:Lexer.deinit
++ Zig:user.zig:function:viaFile -> Zig:Tok.zig:function:deinit type_inferred
++ Zig:user.zig:function:viaType -> Zig:lexer.zig:method:Lexer.deinit type_inferred
+- Zig:user.zig:function:viaType -> Zig:Tok.zig:function:deinit
+- Zig:lexer.zig:function:byParam -> Zig:Tok.zig:function:deinit
++ Zig:Tok.zig:function:own -> Zig:lexer.zig:method:Lexer.deinit type_inferred
+- Zig:Tok.zig:function:own -> Zig:other.zig:method:Lexer.deinit
++ Zig:lexer.zig:method:Lexer.reset -> Zig:lexer.zig:method:Lexer.deinit type_inferred
+- Zig:lexer.zig:method:Lexer.reset -> Zig:Tok.zig:function:deinit
+- Zig:lexer.zig:function:unknown -> Zig:lexer.zig:method:Lexer.deinit
+- Zig:lexer.zig:function:unknown -> Zig:other.zig:method:Lexer.deinit
+- Zig:lexer.zig:function:unknown -> Zig:lexer.zig:method:Buffer.deinit
+- Zig:lexer.zig:function:missing -> Zig:other.zig:method:Lexer.flush
++ Go:control.go:function:use -> Go:control.go:method:Lexer.Close type_inferred
++ Go:control.go:function:use -> Go:control.go:method:Buffer.Close type_inferred

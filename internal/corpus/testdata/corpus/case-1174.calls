@@ -1,0 +1,3 @@
+JavaScript treats a template tag as a call
++ JavaScript:q.js:function:tagged -> JavaScript:q.js:function:tag
++ JavaScript:q.js:function:ctl -> JavaScript:q.js:function:tag

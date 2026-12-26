@@ -1,0 +1,4 @@
+PHP attributes shadowed service calls to the anonymous method
++ PHP:Use.php:function:Outer.anon.go -> PHP:Svc.php:method:B.run
+- PHP:Use.php:method:Outer.anon -> PHP:Svc.php:method:A.run
++ PHP:Use.php:method:Outer.plainProp -> PHP:Svc.php:method:A.run

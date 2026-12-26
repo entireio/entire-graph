@@ -1,0 +1,3 @@
+Elixir grouped aliases expose each named module
++ Elixir:lib/brace.ex:method:Brace.call -> Elixir:lib/foo/bar.ex:method:Foo.Bar.run
++ Elixir:lib/brace.ex:method:Brace.call -> Elixir:lib/foo/baz.ex:method:Foo.Baz.go

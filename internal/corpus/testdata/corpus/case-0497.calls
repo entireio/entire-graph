@@ -1,0 +1,4 @@
+C++ lambda shadowing leaves ordinary calls in the same function resolvable
+- C++:a.cpp:function:caller -> C++:a.cpp:function:process
++ C++:a.cpp:function:caller -> C++:a.cpp:function:real exact
++ C++:a.cpp:function:control -> C++:a.cpp:function:process

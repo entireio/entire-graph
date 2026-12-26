@@ -1,0 +1,2 @@
+Rust standard-library functions exclude same-named local methods
+- Rust:src/main.rs:function:ext -> Rust:src/fs.rs:function:read
