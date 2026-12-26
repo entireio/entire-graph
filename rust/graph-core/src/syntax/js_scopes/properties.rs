@@ -73,6 +73,7 @@ pub(super) struct Properties<'a> {
     bodies: HashMap<usize, usize>,
     members: HashMap<usize, Owner>,
     types: HashMap<(Owner, &'a str), Option<PropertyType>>,
+    initializers: Vec<(Owner, &'a str, usize)>,
     own_names: Vec<(Owner, &'a str)>,
     annotations: HashMap<(Owner, &'a str), Option<PropertyType>>,
     unpacked: HashMap<&'a str, HashMap<Span, (usize, Owner)>>,
@@ -171,7 +172,8 @@ fn declared(src: &[u8], node: Node) -> Option<PropertyType> {
 }
 
 impl<'a> Properties<'a> {
-    fn record(&mut self, owner: Owner, name: &'a str, ty: Option<PropertyType>) {
+    fn record(&mut self, owner: Owner, name: &'a str, pos: usize, ty: Option<PropertyType>) {
+        self.initializers.push((owner, name, pos));
         self.types
             .entry((owner, name))
             .and_modify(|old| {
@@ -188,7 +190,7 @@ impl<'a> Properties<'a> {
             // declared field type, even when its RHS is not a constructor.
             self.annotations.insert((owner, name), declared(src, node));
         } else if node.field(b"value").is_some() {
-            self.record(owner, name, declared(src, node));
+            self.record(owner, name, node.start(), declared(src, node));
         } else {
             self.own_names.push((owner, name));
         }
@@ -232,8 +234,11 @@ impl<'a> Properties<'a> {
                 if n.ty() != b"method_definition" {
                     self.field(owner, key, src, n);
                 } else if key != "constructor" || owner.is_static {
-                    // Methods and get/set accessors also hide a base member.
-                    self.own_names.push((owner, key));
+                    // Static methods/accessors hide inherited class members.
+                    // A base instance field wins over a prototype member.
+                    if owner.is_static {
+                        self.own_names.push((owner, key));
+                    }
                 } else {
                     if let Some(params) = n.field(b"parameters") {
                         for param in params.children() {
@@ -304,6 +309,7 @@ impl<'a> Properties<'a> {
                     self.record(
                         owner,
                         name,
+                        n.start(),
                         parent.field(b"right").and_then(|v| constructed(src, v)),
                     );
                 } else if parent.ty() == b"member_expression" {
@@ -314,14 +320,37 @@ impl<'a> Properties<'a> {
         }
     }
 
-    pub(super) fn finish(mut self, hidden: &[(&str, Span, Option<usize>)]) -> PropertyFacts {
-        // Reuse lexical bindings for shorthand `const { repo } = this`.
+    pub(super) fn finish(
+        mut self,
+        bindings: impl Iterator<Item = (&'a str, Span)>,
+    ) -> PropertyFacts {
+        if self.uses.is_empty() && self.candidates.is_empty() {
+            return PropertyFacts::default();
+        }
+        // Both destructuring and initializer lookup use the lexical walk's
+        // binding spans. A local constructor or factory cannot be looked
+        // up by its module-level spelling in another method.
         let mut spans = HashMap::<_, Vec<_>>::new();
-        if !self.candidates.is_empty() {
-            for &(name, span, _) in hidden {
-                if self.unpacked.contains_key(name) {
-                    spans.entry(name).or_default().push(span);
+        for (name, span) in bindings {
+            if span.0 >= 0 {
+                spans.entry(name).or_default().push(span);
+            }
+        }
+        for (owner, name, pos) in self.initializers {
+            let Some(ty) = self.types.get_mut(&(owner, name)) else {
+                continue;
+            };
+            let root = match ty.as_ref() {
+                Some(PropertyType::Named(path) | PropertyType::Factory(path)) => {
+                    path.split('.').next().unwrap()
                 }
+                _ => continue,
+            };
+            if spans
+                .get(root)
+                .is_some_and(|locals| locals.iter().any(|s| s.contains(pos)))
+            {
+                *ty = None;
             }
         }
         for (pos, name) in self.candidates {

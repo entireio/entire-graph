@@ -518,3 +518,35 @@ class Child extends Base {
     }
     assert_calls(&calls, "Child.instance", &["Repo.save"]);
 }
+
+#[test]
+fn initializer_shadowing_and_instance_field_precedence() {
+    let calls = calls_full(&[(
+        "svc.js",
+        r#"
+class Repo { save() {} }
+class Other { save() {} }
+class Base { repo = new Repo(); }
+class Child extends Base {
+    get repo() { return new Other(); }
+    run() { this.repo.save(); }
+}
+class Parameter {
+    constructor(Repo) { this.repo = new Repo(); }
+    run() { this.repo.save(); }
+}
+class Local {
+    constructor() { const Repo = Other; this.repo = new Repo(); }
+    run() { this.repo.save(); }
+}
+class Unrelated {
+    constructor() { { const Repo = Other; } this.repo = new Repo(); }
+    run() { this.repo.save(); }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Child.run", &["Repo.save"]);
+    assert_calls(&calls, "Parameter.run", &[]);
+    assert_calls(&calls, "Local.run", &[]);
+    assert_calls(&calls, "Unrelated.run", &["Repo.save"]);
+}

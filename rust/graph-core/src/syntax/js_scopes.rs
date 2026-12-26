@@ -1412,7 +1412,12 @@ impl<'a> LexicalScopes<'a> {
             namespaces,
             initializers,
             dynamic_this,
-            property_types: properties.finish(&hidden),
+            property_types: properties.finish(
+                hidden
+                    .iter()
+                    .map(|&(name, span, _)| (name, span))
+                    .chain(declarations.iter().map(|&(name, _, span, _)| (name, span))),
+            ),
             hidden,
             declarations,
             template_refs,
