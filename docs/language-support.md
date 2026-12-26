@@ -235,9 +235,13 @@ once `?`, `.unwrap()` or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
 `let x = Foo::open().unwrap();`) and no type before. A value bound
 with `let x = Foo::make();` and then called (`x.bar()`) takes the type the
 chained call `Foo::make().bar()` binds, its receiver's path and return type
-resolved the same way, and none when that return type cannot be told. When
-the syntax tree cannot tell which type the path names, the binding keeps the
-type found by name, as before. Such a call
+resolved the same way, and none when that return type cannot be told; a
+function the type does not declare, such as a derived `default()`, gives the
+type itself. When the syntax tree does not read the value as such a call or
+literal, or cannot tell which type its path names (a type parameter, a type
+alias, a crate no package of the repository is, or a name two glob imports
+may supply), the binding keeps the type found by name, as before; only the
+chained call then gets no edge. Such a call
 inside a nested function item is attributed to that item only, not to the
 function around it.
 
