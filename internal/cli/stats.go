@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -370,7 +371,7 @@ func runStats(ctx context.Context, opts Options, args []string) error {
 	if window > 0 {
 		cutoff = time.Now().Add(-window)
 	}
-	files, codexRoot, err := statsTranscripts(flags, &report, cutoff)
+	files, pruned, codexRoot, err := statsTranscripts(flags, &report, cutoff)
 	if codexRoot != nil {
 		defer codexRoot.Close()
 	}
@@ -380,6 +381,7 @@ func runStats(ctx context.Context, opts Options, args []string) error {
 	if report.SessionsDirFound {
 		collector := newStatsCollector()
 		collector.cache = openStatsCache(statsCacheDir(flags, opts.Env), sessionsDir, opts.Version, files)
+		collector.pruned = pruned
 		collector.run(ctx, files, cutoff)
 		if err := ctx.Err(); err != nil {
 			return err
@@ -1135,6 +1137,9 @@ type statsCollector struct {
 	// resume, when not nil, parses a transcript of statsCacheMinTranscriptBytes or more from its
 	// checkpoint (the status line's); nil parses every file in full (`stats`).
 	resume *transcriptResume
+	// pruned are candidates skipped by the mtime prune before discovery. They are
+	// not parsed, but their memo entries stay live.
+	pruned []transcriptFile
 }
 
 func newStatsCollector() *statsCollector {
@@ -1163,7 +1168,7 @@ func (c *statsCollector) session(key string) *sessionAcc {
 // from the transcript that owns it.
 func (c *statsCollector) run(ctx context.Context, files []transcriptFile, cutoff time.Time) {
 	c.considered = len(files)
-	c.cache.retain(files)
+	c.cache.retain(append(slices.Clip(files), c.pruned...))
 	bySession := make(map[string][]transcriptFile)
 	for _, file := range files {
 		bySession[file.session] = append(bySession[file.session], file)

@@ -17,14 +17,17 @@ import (
 
 // Only the stats command probes Codex metadata. The Claude status line never
 // walks a Codex home or opens unrelated transcripts.
-func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time) ([]transcriptFile, *os.Root, error) {
-	var files []transcriptFile
+// statsTranscripts also returns the Codex rollouts skipped only because their
+// mtime precedes the cutoff. Their headers are never read, but their memo
+// entries must survive a narrow window for a later wider one.
+func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time) ([]transcriptFile, []transcriptFile, *os.Root, error) {
+	var files, pruned []transcriptFile
 	explicit := flags.SessionsDir != "" || flags.Transcript != ""
 	if report.SessionsDirFound {
 		var err error
 		files, err = listTranscriptFiles(report.SessionsDir, flags.Transcript != "")
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
 	if explicit {
@@ -32,33 +35,33 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 			// Group Codex rollouts by the ID in the header, not the filename.
 			identifyCodex(&files[i])
 			if flags.Transcript != "" && files[i].path == flags.Transcript && files[i].codex {
-				return files[i : i+1], nil, nil // Codex subagents have their own session IDs.
+				return files[i : i+1], nil, nil, nil // Codex subagents have their own session IDs.
 			}
 		}
-		return files, nil, nil
+		return files, nil, nil, nil
 	}
 	home := os.Getenv("CODEX_HOME")
 	if home == "" {
 		user, err := os.UserHomeDir()
 		if err != nil {
-			return files, nil, nil
+			return files, nil, nil, nil
 		}
 		home = filepath.Join(user, ".codex")
 	}
 	if remoteVolume(home) || report.RepoRoot == "" || remoteVolume(report.RepoRoot) {
-		return files, nil, nil
+		return files, nil, nil, nil
 	}
 	dir, err := filepath.Abs(filepath.Join(home, "sessions"))
 	if err != nil || remoteVolume(dir) {
-		return files, nil, nil
+		return files, nil, nil, nil
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeIrregular != 0 {
-		return files, nil, nil
+		return files, nil, nil, nil
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return files, nil, nil
+		return files, nil, nil, nil
 	}
 	repo := filepath.Clean(report.RepoRoot)
 	canonical, err := filepath.EvalSymlinks(repo)
@@ -72,11 +75,15 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 			return nil
 		}
 		info, err := entry.Info()
-		if err != nil || !info.Mode().IsRegular() || (!cutoff.IsZero() && info.ModTime().Before(cutoff)) {
+		if err != nil || !info.Mode().IsRegular() {
 			return nil
 		}
 		name := filepath.FromSlash(path)
 		file := transcriptFile{root: root, path: name, identity: filepath.Join(dir, name), size: info.Size(), modTime: info.ModTime()}
+		if !cutoff.IsZero() && info.ModTime().Before(cutoff) {
+			pruned = append(pruned, file)
+			return nil
+		}
 		cwd, ok := identifyCodex(&file)
 		if !ok || !(codexCheckout(repo, cwd) || (repo != canonical && codexCheckout(canonical, cwd))) {
 			return nil
@@ -88,7 +95,7 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 		}
 		return nil
 	})
-	return files, root, nil
+	return files, pruned, root, nil
 }
 
 // Reject unrelated paths lexically before touching the filesystem. A nested

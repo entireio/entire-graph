@@ -411,6 +411,18 @@ func TestStatsCodexDivergingReplays(t *testing.T) {
 	}
 }
 
+func TestStatsCodexDroppedLookupLeavesOutputUnattributed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	writeTranscript(t, dir, "dropped.jsonl", codexHeader("s", "/repo"),
+		codexExec("a", "set -e; rg x; entire graph query"), codexOutput("a", "hit\nx.go:1"),
+		codexExec("b", "rg y && entire graph impact"), codexOutput("b", "y.go:2"))
+	r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
+	if r.ExplorationCalls != 2 || r.GraphCalls != 0 || r.ExplorationReturnedBytes != 0 || r.AmbiguousCalls != 2 || r.UnattributedReturnedBytes != 16 || r.UnconfirmedBatches != 0 {
+		t.Fatalf("dropped lookup: %+v", r)
+	}
+}
+
 func TestStatsCodexConditionalAndWorkingDirectory(t *testing.T) {
 	t.Parallel()
 	repo, dir := t.TempDir(), t.TempDir()
@@ -494,6 +506,32 @@ func TestStatsCodexPruneBeforeDiscovery(t *testing.T) {
 	}
 	if got := deliverySummary(r); strings.Contains(got, "0 ambiguous") || strings.Contains(got, "0 partial") {
 		t.Fatalf("printed empty counters: %s", got)
+	}
+}
+
+func TestStatsCodexNarrowWindowKeepsPrunedMemo(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("CODEX_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	dir := filepath.Join(home, "sessions")
+	writeTranscript(t, dir, "old.jsonl", codexHeader("old", repo), codexExec("o", "entire graph query"))
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "old.jsonl"), old, old); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < statsCacheMinTranscripts; i++ {
+		writeTranscript(t, dir, fmt.Sprintf("new-%d.jsonl", i), codexHeader(fmt.Sprint(i), repo))
+	}
+	cache := t.TempDir()
+	all := []string{"--repo", repo, "--since", "all", "--format", "json", "--cache-dir", cache}
+	if cold := runStatsJSON(t, all...); cold.Transcripts != statsCacheMinTranscripts+1 {
+		t.Fatalf("cold: %+v", cold)
+	}
+	if narrow := runStatsJSON(t, "--repo", repo, "--since", "1d", "--format", "json", "--cache-dir", cache); narrow.TranscriptsConsidered != statsCacheMinTranscripts {
+		t.Fatalf("narrow: %+v", narrow)
+	}
+	if warm := runStatsJSON(t, all...); warm.TranscriptsFromCache != statsCacheMinTranscripts+1 {
+		t.Fatalf("narrow window evicted pruned summaries: %+v", warm)
 	}
 }
 

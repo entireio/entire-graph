@@ -102,9 +102,10 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		if cmd.Conditional || (cmd.TopLevel && unconfirmed) {
 			// Keep unsplit output visible without assuming that the shell
 			// took a short-circuit branch or continued after a fallible
-			// command under errexit.
+			// command under errexit. The output may hold the dropped
+			// stage's answer, so no kept command may claim all of it.
 			if _, ok := graphVerbFromCommand(stage); ok || isExploringShellCommand(stage) {
-				b.conditional = true
+				b.conditional, b.ambiguous = true, true
 			}
 			return false
 		}
