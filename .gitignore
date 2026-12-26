@@ -16,3 +16,4 @@ __pycache__/
 /standalone-graph
 /standalone-graph.exe
 /entire-graph.exe
+.entire/worktrees/
