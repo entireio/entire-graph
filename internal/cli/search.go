@@ -66,6 +66,7 @@ type searchFlags struct {
 	// VerifyExplain is appended to the emitted VERIFY line as `... 2>&1 | <cmd>`.
 	VerifyExplain         string
 	Repo                  string
+	In                    sem.DirectoryScope
 	Query                 string
 	Format                string
 	Profile               string
@@ -200,7 +201,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	// ZERO-TOLL DELIVERY. When the caller has already computed this session's payload and handed it
 	// to the agent inside context the session pays for anyway, this call must cost nothing: echo
 	// those bytes and return, before the profile, the repo, the cache and the index are touched.
-	if path := strings.TrimSpace(opts.Env.PresearchPath); path != "" && flags.Ranking != "graph" {
+	if path := strings.TrimSpace(opts.Env.PresearchPath); path != "" && flags.Ranking != "graph" && flags.In == "" {
 		return echoPresearchPayload(opts.Stdout, path)
 	}
 	// The echo is decided before any INDEXING work: a replayed payload must not pay for an index
@@ -216,9 +217,9 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	// Opaque pre-rendered payloads cannot be reranked. Keep the experiment
-	// independent of the current ranking's replay state in both directions.
-	if flags.Ranking == "graph" {
+	// Opaque pre-rendered payloads cannot be reranked or scoped to a directory.
+	// Neither read nor replace an unscoped session's answer for these requests.
+	if flags.Ranking == "graph" || flags.In != "" {
 		session = nil
 	}
 	profile, err := parseProfile(flags.Profile)
@@ -354,6 +355,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		flags.MaxContextBytes = 0
 	}
 	response, err := sem.SearchRepository(ctx, repo, opts.Version, flags.Query, sem.SearchOptions{
+		In:                flags.In,
 		Ranking:           flags.Ranking,
 		RankingComponents: flags.Format == "json",
 		Worktree:          flags.Worktree,
@@ -446,7 +448,7 @@ func runSearch(ctx context.Context, opts Options, args []string) error {
 		// A one-word query that found nothing may name a symbol in a file the
 		// graph skips. Like the warnings, this sits outside the answer.
 		if query := strings.TrimSpace(flags.Query); len(response.Results) == 0 && query != "" && !strings.ContainsAny(query, " \t\n") {
-			mentions, total := skippedMentions(ctx, repo, flags.IgnoreFiles, flags.IncludeFiles, profile, response.PartialFailures, query)
+			mentions, total := skippedMentionsIn(ctx, repo, flags.IgnoreFiles, flags.IncludeFiles, profile, response.PartialFailures, query, flags.In)
 			writeSkippedMentions(opts.Stdout, query, mentions, total)
 		}
 	}
@@ -3377,6 +3379,12 @@ func parseSearchFlags(args []string) (searchFlags, []string, error) {
 				return flags, nil, err
 			}
 			flags.Repo, i = value, next
+		case "--in":
+			dir, next, err := directoryScopeFlag(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
+			flags.In, i = dir, next
 		case "--query":
 			value, next, err := searchFlagValue(args, i)
 			if err != nil {

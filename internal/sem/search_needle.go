@@ -6,20 +6,19 @@ import (
 	"sync"
 )
 
-// Repository-wide literal lookup, without a second corpus pass
-// ============================================================
+// Literal lookup across the search scope
+// ======================================
 //
-// Two blocks need the same primitive: "where else in this repository does this exact string
-// occur, and what symbol encloses each occurrence" — the same question `grep` answers, which is
-// the call agents rate highest and which search cannot fold in without paying for a second scan
-// of the corpus.
+// Literal clusters and closed sets both need the locations of an exact string
+// and the symbol enclosing each occurrence. With --in, only files under the
+// selected directory contribute to either block.
 //
-// It is not paid for twice. Preselection ALREADY matches every discovered file against every
-// query term (search.go, scoreFile), so the per-term posting list is a by-product of work the
+// When preselection matches every file in scope against every query term
+// (search.go, scoreFile), the per-term posting list is a by-product of work the
 // search has already done; all that is added is the line numbers, read from at most
 // searchNeedleMaxReads files. A needle is only ever looked up through a query term it CONTAINS,
 // so the posting list for that term is a superset of the needle's own occurrences and the
-// repository-wide total is exact rather than sampled.
+// total covers the entire search scope.
 //
 // Three sources, in order of cost, and NONE of them is a repository walk:
 //
@@ -32,7 +31,7 @@ import (
 //     is exactly the case where preselection also skipped its content pass.
 //
 // When none of the three can answer, the answer is NOTHING. A block built on a partial view of
-// the repository would state a total it cannot know, and a wrong total is worse than no block:
+// the search scope would state a total it cannot know, and a wrong total is worse than no block:
 // "4 hits" that is really 40 tells an agent it has seen the whole picture.
 const (
 	// searchNeedlePostingCap is how many paths per query term preselection remembers. Past it the
@@ -65,7 +64,7 @@ type searchNeedleHit struct {
 
 // searchTermPostings is the per-term path index preselection fills in as it scans. It is written
 // from the preselection worker pool, so every mutation takes the lock; the lists are capped so a
-// term that matches the whole repository cannot grow it without bound.
+// term that matches the whole scope cannot grow it without bound.
 type searchTermPostings struct {
 	mu     sync.Mutex
 	files  map[string][]string
@@ -119,6 +118,7 @@ func (postings *searchTermPostings) snapshot() (map[string][]string, map[string]
 // searchNeedleIndex answers "where does this exact string occur" from whichever of the three
 // sources above this search actually has.
 type searchNeedleIndex struct {
+	dir            DirectoryScope
 	read           contentReader
 	termFiles      map[string][]string
 	termFileTotals map[string]int
@@ -197,16 +197,15 @@ func (index *searchNeedleIndex) candidatePathsFromPostings(needle string) ([]str
 	return best, best != nil
 }
 
-// searchNeedleScan is what one lookup found: the sampled hits plus the exact repository-wide counts.
+// searchNeedleScan holds the sampled hits and exact counts across the search scope.
 type searchNeedleScan struct {
 	hits []searchNeedleHit
 	// matchingPaths is every file behind the exact aggregate counts, not only
 	// files whose occurrences fit in hits. It becomes replay provenance when a
 	// literal cluster exposes those aggregate counts.
 	matchingPaths []string
-	// occurrences and files are the EXACT repository totals, not the sample's size. A caller that
-	// cannot have them exactly must emit nothing; the whole value of the block is that the count is
-	// the repository's count.
+	// occurrences and files count all matches in the search scope. Callers
+	// must omit the block if the scan cannot establish those totals.
 	occurrences int
 	files       int
 	// complete is false when the read budget ran out before every candidate file was checked.
