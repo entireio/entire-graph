@@ -224,6 +224,18 @@ func TestRangeCommandsRepoSpellings(t *testing.T) {
 		}
 		checkLayout(t, alias)
 	})
+	t.Run("submodule", func(t *testing.T) {
+		parent := t.TempDir()
+		git(t, parent, "init")
+		git(t, parent, "config", "user.email", "test@example.com")
+		git(t, parent, "config", "user.name", "Test")
+		write(t, parent, "README.md", "parent\n")
+		git(t, parent, "add", ".")
+		git(t, parent, "commit", "-m", "parent initial")
+		git(t, parent, "-c", "protocol.file.allow=always", "submodule", "add", repo, "child")
+		git(t, parent, "commit", "-m", "add submodule")
+		checkLayout(t, filepath.Join(parent, "child"))
+	})
 
 	t.Run("risk_extra_subdir_spellings", func(t *testing.T) {
 		runRiskAt := func(t *testing.T, workdir, repoFlag string) {
