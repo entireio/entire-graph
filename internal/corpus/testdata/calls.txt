@@ -1,4 +1,4 @@
-cases/gdscript-typed-receivers GDScript binds calls on typed and constructed receivers and super calls to the class's method, inherited ones included; an untyped or reassigned receiver gives no edge
+cases/gdscript-typed-receivers GDScript binds calls on typed and constructed receivers and super calls to the class's method, inherited ones included, connects signals to their handlers and resolves enabled autoload singletons to their script; an untyped or reassigned receiver, a lambda handler, a disabled or scene autoload and a shadowing local give no edge
 + GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 + GDScript:scripts/boss.gd:function:Boss.built -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 + GDScript:scripts/boss.gd:function:Boss.ping -> GDScript:scripts/enemy.gd:function:Enemy.ping
@@ -6,6 +6,17 @@ cases/gdscript-typed-receivers GDScript binds calls on typed and constructed rec
 + GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 - GDScript:scripts/boss.gd:function:Boss.untyped -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 - GDScript:scripts/boss.gd:function:Boss.reassigned -> GDScript:scripts/enemy.gd:function:Enemy.hurt
++ GDScript:scripts/arena.gd:function:Arena._ready -> GDScript:scripts/game_state.gd:function:game_state.save
+- GDScript:scripts/arena.gd:function:Arena.disabled -> GDScript:scripts/game_state.gd:function:game_state.save
+- GDScript:scripts/arena.gd:function:Arena.scene -> GDScript:scripts/game_state.gd:function:game_state.save
+- GDScript:scripts/arena.gd:function:Arena.shadowed -> GDScript:scripts/game_state.gd:function:game_state.save
++ LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_round_over -> GDScript:scripts/arena.gd:signal:Arena.round_over
++ LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_two -> GDScript:scripts/arena.gd:signal:Arena.round_over
++ LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_hit -> GDScript:scripts/enemy.gd:signal:Enemy.hit
++ LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_saved -> GDScript:scripts/game_state.gd:signal:game_state.saved
++ LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_callable -> GDScript:scripts/arena.gd:signal:Arena.round_over
+- LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_untyped -> GDScript:scripts/enemy.gd:signal:Enemy.hit
+- LISTENS_ON GDScript:scripts/arena.gd:function:Arena.on_lambda -> GDScript:scripts/arena.gd:signal:Arena.round_over
 
 cases/java-foreach-catch Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
 + Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go

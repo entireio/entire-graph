@@ -368,6 +368,62 @@ func TestIndexResolutionAcrossCommits(t *testing.T) {
 	}
 }
 
+// A project file is configuration, not source: an autoload in it binds
+// GDScript calls without a parsed file changing. Editing it must re-resolve,
+// so the incremental index equals a forced rebuild at every step.
+func TestIndexResolutionFollowsGodotProjectFile(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	repo, dir := cacheTestRepo(t), t.TempDir()
+	write(t, repo, "game/main.gd", "extends Node\nfunc run():\n\tGameState.save()\n")
+	write(t, repo, "game/state.gd", "extends Node\nfunc save():\n\tpass\n")
+	write(t, repo, "game/other.gd", "extends Node\nfunc save():\n\tpass\n")
+	autoload := func(entry string) {
+		write(t, repo, "game/project.godot", "config_version=5\n\n[autoload]\n\n"+entry+"\n")
+	}
+	step := func(msg, target string) {
+		t.Helper()
+		ancestorTestCommit(t, repo, msg)
+		fresh := t.TempDir()
+		for _, force := range []bool{false, true} {
+			cache := dir
+			if force {
+				cache = fresh
+			}
+			var stats IndexResolutionStats
+			opts := ProviderSnapshotOptions{Profile: ProfileFull, ForceRebuild: force, IndexResolution: &stats}
+			snapshot, hit, err := PreindexProviderSnapshot(t.Context(), repo, "resolution", opts, cache)
+			if err != nil || hit {
+				t.Fatalf("%s: force=%t hit=%t err=%v", msg, force, hit, err)
+			}
+			if !stats.ResolutionFallback {
+				t.Fatalf("%s: force=%t stats=%+v", msg, force, stats)
+			}
+			var got []string
+			for _, r := range snapshot.Relations {
+				if r.Type == "CALLS" && strings.Contains(r.FromID, ":game/main.gd:") {
+					got = append(got, r.ToID)
+				}
+			}
+			if len(got) > 1 || (target == "") != (len(got) == 0) || target != "" && !strings.Contains(got[0], ":"+target+":") {
+				t.Fatalf("%s: force=%t calls from main.gd %v, want %q", msg, force, got, target)
+			}
+		}
+		compareIndexWithForce(t, dir, fresh)
+	}
+	autoload(`GameState="*res://state.gd"`)
+	step("base", "game/state.gd")
+	autoload(`GameState="*res://other.gd"`)
+	step("autoload retargeted", "game/other.gd")
+	autoload(`GameState="res://other.gd"`)
+	step("singleton disabled", "")
+	// A comment keeps the tree distinct from the base commit's.
+	autoload("; enabled again\n" + `GameState="*res://state.gd"`)
+	step("singleton enabled", "game/state.gd")
+	git(t, repo, "rm", "-q", "game/project.godot")
+	step("project file removed", "")
+}
+
 func TestIndexResolutionMissingFragment(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	repo, dir := cacheTestRepo(t), t.TempDir()

@@ -505,7 +505,7 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send func(string, string) error) error {
 	read := cancellableReader(ctx, sc.read)
 	selected := make(map[string]bool)
-	var goPaths, rustPaths, dartPaths, jsPaths []string
+	var goPaths, rustPaths, dartPaths, godotPaths, jsPaths []string
 	for _, r := range p.pending {
 		if r.file == nil {
 			continue
@@ -520,11 +520,13 @@ func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send fun
 			rustPaths = append(rustPaths, r.path)
 		case "Dart":
 			dartPaths = append(dartPaths, r.path)
+		case "GDScript":
+			godotPaths = append(godotPaths, r.path)
 		}
 		switch filepath.Ext(r.path) {
 		case ".json", ".toml", ".xml", ".kts", ".gradle", ".cfg", ".yaml":
 			selected[r.path] = true
 		}
 	}
-	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, jsPaths, selected, read, send)
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, godotPaths, jsPaths, selected, read, send)
 }

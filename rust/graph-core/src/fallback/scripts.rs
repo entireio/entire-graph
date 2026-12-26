@@ -85,6 +85,18 @@ struct Reference {
     class: Option<String>,
 }
 
+// A GDScript signal connected to a method of the connecting object.
+struct Connection {
+    caller: usize,
+    line: usize,
+    // A receiver that is no local, which may name an autoload singleton.
+    receiver: Option<String>,
+    // The class of a typed local receiver, which declares the signal.
+    class: Option<String>,
+    signal: String,
+    handler: String,
+}
+
 #[derive(Default)]
 struct Scan {
     defs: Vec<Declaration>,
@@ -97,6 +109,9 @@ struct Scan {
     // A GDScript file that declares `class_name`, so its classes have
     // global names rather than the file stem.
     class_name: bool,
+    connections: Vec<Connection>,
+    // GDScript members by qualified name, which hide global names.
+    members: HashSet<String>,
     error: Option<String>,
 }
 
@@ -348,6 +363,10 @@ struct ScriptClasses<'a, 'm> {
     parents: &'m HashMap<(&'a str, &'a str), String>,
     // Files that declare `class_name`, whose classes have global names.
     named: &'m HashSet<&'a str>,
+    // Declared signals by name.
+    signals: &'m HashMap<&'a str, Vec<&'a Symbol>>,
+    // Autoload singletons by project file, then by name.
+    projects: &'m HashMap<&'a str, HashMap<String, String>>,
 }
 
 impl<'a> ScriptClasses<'a, '_> {
@@ -389,12 +408,26 @@ impl<'a> ScriptClasses<'a, '_> {
 
     // A method of a class, inherited from the nearest parent that declares
     // it. A missing parent, a cycle or a tie gives no target.
-    fn method(&self, mut class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
+    fn method(&self, class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
         let options = self.index.get(&("GDScript", name.to_owned()))?;
+        self.member(class, options, "function")
+    }
+
+    // A signal of a class or of its nearest parent that declares it.
+    fn signal(&self, class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
+        self.member(class, self.signals.get(name)?, "signal")
+    }
+
+    fn member(
+        &self,
+        mut class: &'a Symbol,
+        options: &[&'a Symbol],
+        kind: &str,
+    ) -> Option<&'a Symbol> {
         let mut seen = HashSet::new();
         while seen.insert(class.id.as_str()) {
             let mut methods = options.iter().filter(|s| {
-                s.kind == "function"
+                s.kind == kind
                     && s.file_path == class.file_path
                     && s.qualified_name.rsplit_once('.').map_or("", |p| p.0) == class.qualified_name
             });
@@ -408,6 +441,61 @@ impl<'a> ScriptClasses<'a, '_> {
             class = self.class(parent, &class.file_path, scope)?;
         }
         None
+    }
+
+    // The script class of an autoload singleton named in the nearest
+    // `project.godot` above the file. Only an enabled singleton (`*`) has a
+    // global name; a scene, a missing script or a path that leaves the
+    // project gives none. A class that GDScript code could name the same
+    // way, a member of the calling class or an alias hides the singleton.
+    fn autoload(&self, name: &str, scan: &Scan, from: &str, scope: &str) -> Option<&'a Symbol> {
+        if name.is_empty() || name.contains('.') || matches!(name, "self" | "super") {
+            return None;
+        }
+        let mut outer = Some(scope).filter(|s| !s.is_empty());
+        while let Some(prefix) = outer {
+            let member = format!("{prefix}.{name}");
+            if scan.members.contains(&member) || scan.aliases.contains_key(&member) {
+                return None;
+            }
+            outer = prefix.rsplit_once('.').map(|p| p.0);
+        }
+        let classes = self.index.get(&("GDScript", name.to_owned()));
+        if classes.is_some_and(|options| {
+            options.iter().any(|s| {
+                s.kind == "class"
+                    && (s.qualified_name == name && self.named.contains(s.file_path.as_str())
+                        || s.file_path == from && s.qualified_name.ends_with(&format!(".{name}")))
+            })
+        }) {
+            return None;
+        }
+        let mut dir = from.rsplit_once('/').map_or("", |p| p.0);
+        let project = loop {
+            let project = if dir.is_empty() {
+                "project.godot".to_owned()
+            } else {
+                format!("{dir}/project.godot")
+            };
+            if self.projects.contains_key(project.as_str()) {
+                break project;
+            }
+            if dir.is_empty() {
+                return None;
+            }
+            dir = dir.rsplit_once('/').map_or("", |p| p.0);
+        };
+        let path = self.projects[project.as_str()]
+            .get(name)?
+            .strip_prefix('*')?
+            .strip_prefix("res://")?;
+        if !path.ends_with(".gd") || path.split('/').any(|p| p == "..") {
+            return None;
+        }
+        let f = self.files.get(import_path(&project, path)?.as_str())?;
+        f.symbols
+            .first()
+            .filter(|s| f.language == "GDScript" && !f.skip && s.kind == "class")
     }
 }
 
@@ -430,6 +518,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     // A GDScript class, by file and qualified name, to its parent as written.
     let mut gd_parents = HashMap::<(&str, &str), String>::new();
     let mut gd_named = HashSet::new();
+    let mut gd_signals = HashMap::<&str, Vec<&Symbol>>::new();
     for file in scripts() {
         if file.language == "GDScript" {
             let path = file.path.as_str();
@@ -445,6 +534,9 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
             if parsed.class_name {
                 gd_named.insert(path);
+            }
+            for s in file.symbols.iter().filter(|s| s.kind == "signal") {
+                gd_signals.entry(s.name.as_str()).or_default().push(s);
             }
             scans.insert(path, parsed);
         } else if file.language == "Robot Framework" {
@@ -487,11 +579,26 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
+    // The project file is configuration: it reaches the engine with the
+    // manifests, which key cached resolution, so an edit re-resolves.
+    let gd_projects: HashMap<_, _> = inv
+        .manifests
+        .iter()
+        .filter(|(path, _)| path.rsplit('/').next() == Some("project.godot"))
+        .map(|(path, data)| {
+            (
+                path.as_str(),
+                game::autoloads(&String::from_utf8_lossy(data)),
+            )
+        })
+        .collect();
     let gd = ScriptClasses {
         files: &files,
         index: &index,
         parents: &gd_parents,
         named: &gd_named,
+        signals: &gd_signals,
+        projects: &gd_projects,
     };
     for file in scripts() {
         let lang = file.language.as_str();
@@ -520,10 +627,11 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             imported,
             local: &local,
         };
+        // GDScript parents were collected before resolution.
         let parents: HashMap<_, _> = scan
             .references
             .iter()
-            .filter(|r| r.parent)
+            .filter(|r| r.parent && lang != "GDScript")
             .filter_map(|r| {
                 file.symbols
                     .get(r.caller)
@@ -567,7 +675,13 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             } else {
                 from.qualified_name.rsplit_once('.').map_or("", |p| p.0)
             };
-            let parent = parents.get(caller_owner).copied();
+            let parent = if lang == "GDScript" {
+                gd_parents
+                    .get(&(file.path.as_str(), caller_owner))
+                    .map(String::as_str)
+            } else {
+                parents.get(caller_owner).copied()
+            };
             let alias = if lang == "GDScript" && !owner.is_empty() {
                 r.binding
                     .map(|idx| &scan.imports[idx].0)
@@ -609,6 +723,13 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                             &file.path,
                             caller_owner,
                         )
+                        .or_else(|| {
+                            // An autoload singleton calls its script's method.
+                            if alias.is_some() {
+                                return None;
+                            }
+                            gd.autoload(owner, &scan, &file.path, caller_owner)
+                        })
                         .and_then(|class| gd.method(class, name))
                     })
             };
@@ -679,6 +800,61 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
             emit(edge);
         }
+        // A connected handler listens on the signal: the signal of the
+        // caller's own class, of a typed receiver's class or of an autoload
+        // singleton, and a method of the caller's own class.
+        for c in scan.connections.iter().filter(|_| inv.full) {
+            let Some(from) = file.symbols.get(c.caller) else {
+                continue;
+            };
+            let caller_owner = from.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            let own = file
+                .symbols
+                .iter()
+                .find(|s| s.kind == "class" && s.qualified_name == caller_owner);
+            let emitter = if let Some(class) = &c.class {
+                match scan.aliases.get(&format!("{caller_owner}.{class}")) {
+                    Some(path) => gd.class(path, &file.path, caller_owner),
+                    None => gd.class(class, &file.path, caller_owner),
+                }
+            } else if let Some(receiver) = &c.receiver {
+                gd.autoload(receiver, &scan, &file.path, caller_owner)
+            } else {
+                own
+            };
+            let Some(signal) = emitter.and_then(|class| gd.signal(class, &c.signal)) else {
+                continue;
+            };
+            let Some(handler) = own.and_then(|class| gd.method(class, &c.handler)) else {
+                continue;
+            };
+            let (relation_scope, resolution, confidence) = if handler.file_path == signal.file_path
+            {
+                ("file", "exact", 0.95)
+            } else {
+                ("workspace", "name_only", 0.7)
+            };
+            emit(Relation {
+                record_type: "relation",
+                from_id: handler.id.clone(),
+                to_id: signal.id.clone(),
+                kind: "LISTENS_ON".into(),
+                confidence,
+                reason: "GDScript signal connected to a method".into(),
+                relation_scope: relation_scope.into(),
+                resolution: resolution.into(),
+                target_kind: "symbol".into(),
+                provenance: "EXTRACTED".into(),
+                evidence: vec![Evidence::new(
+                    "signal_connection",
+                    &file.path,
+                    c.line,
+                    c.line,
+                    &format!("{}.connect", c.signal),
+                )],
+                ..Default::default()
+            });
+        }
     }
 }
 
@@ -717,6 +893,11 @@ mod tests {
             ..Default::default()
         };
         for &(path, source) in sources {
+            if path.ends_with("project.godot") {
+                inv.manifests
+                    .insert(path.into(), source.as_bytes().to_vec());
+                continue;
+            }
             let parsed = parse(path, language, source.as_bytes());
             assert!(parsed.failures.is_empty(), "{:?}", parsed.failures);
             let mut f = File {
@@ -1291,6 +1472,135 @@ func f(t: Timer, e: E):
                 ("Boss.f".into(), "Boss.Helper.go".into()),
             ]
         );
+    }
+
+    fn gd_listeners(sources: &[(&str, &str)]) -> Vec<(String, String)> {
+        edges("GDScript", sources)
+            .into_iter()
+            .filter(|e| e.1 == "LISTENS_ON")
+            .map(|e| (e.0, e.2))
+            .collect()
+    }
+
+    #[test]
+    fn gdscript_connected_handlers_listen_on_declared_signals() {
+        let enemy = "class_name Enemy\nsignal died\nfunc hurt():\n    pass\n";
+        let base = "class_name Base\nsignal hit\nsignal two\n";
+        let main = r#"class_name Main
+extends Base
+signal own
+func _ready(enemy: Enemy, untyped, name_var):
+    hit.connect(on_hit)
+    connect("two", on_two)
+    self.own.connect(self.on_own)
+    enemy.died.connect(on_died)
+    own.connect(Callable(self, "on_callable"))
+    connect(&"own", self, "on_old")
+    enemy.connect("died", on_two)
+    untyped.died.connect(on_died)
+    own.connect(func(): pass)
+    own.connect(Callable(self, name_var))
+    connect(name_var, on_two)
+    own.connect(on_missing)
+    missing.connect(on_hit)
+    own.connect(on_hit.bind(1))
+    $Node.own.connect(on_hit)
+    var cb = on_hit
+    own.connect(cb)
+func on_hit():
+    pass
+func on_two():
+    pass
+func on_own():
+    pass
+func on_died():
+    pass
+func on_callable():
+    pass
+func on_old():
+    pass
+"#;
+        let listen = |handler: &str, signal: &str| (format!("Main.{handler}"), signal.to_owned());
+        assert_eq!(
+            gd_listeners(&[("main.gd", main), ("base.gd", base), ("enemy.gd", enemy)]),
+            [
+                listen("on_hit", "Base.hit"),
+                listen("on_two", "Base.two"),
+                listen("on_own", "Main.own"),
+                listen("on_died", "Enemy.died"),
+                listen("on_callable", "Main.own"),
+                listen("on_old", "Main.own"),
+                listen("on_two", "Enemy.died"),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_autoloads_resolve_to_their_script() {
+        let project = r#"config_version=5
+
+[application]
+config/name="Game"
+GameState="*res://plain.gd"
+
+[autoload]
+
+GameState="*res://game_state.gd"
+Plain="res://plain.gd"
+Hud="*res://ui/hud.tscn"
+Missing="*res://missing.gd"
+Twice="*res://game_state.gd"
+Twice="*res://plain.gd"
+Named="*res://plain.gd"
+Member="*res://game_state.gd"
+Outside="*res://../game_state.gd"
+"#;
+        let state = "extends Node\nsignal changed\nfunc save():\n    pass\n";
+        let main = r#"extends Node
+var Member = null
+func run():
+    GameState.save()
+    Plain.save()
+    Hud.save()
+    Missing.save()
+    Twice.save()
+    Named.save()
+    Member.save()
+    GameState.changed.connect(on_changed)
+func shadowed():
+    var GameState = make()
+    GameState.save()
+func parameter(GameState):
+    GameState.save()
+func on_changed():
+    pass
+"#;
+        let sources = [
+            ("project.godot", project),
+            ("game_state.gd", state),
+            ("plain.gd", "func save():\n    pass\n"),
+            ("named.gd", "class_name Named\nfunc other():\n    pass\n"),
+            ("scripts/main.gd", main),
+            (
+                "sub/project.godot",
+                "[autoload]\nGameState=\"*res://state.gd\"\n",
+            ),
+            ("sub/state.gd", "func save():\n    pass\n"),
+            ("sub/deep/user.gd", "func go():\n    GameState.save()\n"),
+        ];
+        assert_eq!(
+            gd_calls(&sources),
+            [
+                ("main.run".into(), "game_state.save".into()),
+                ("user.go".into(), "state.save".into()),
+            ]
+        );
+        assert_eq!(
+            gd_listeners(&sources),
+            [("main.on_changed".into(), "game_state.changed".into())]
+        );
+        // Without a project file no name is an autoload.
+        assert_eq!(gd_calls(&sources[1..5]), []);
     }
 
     #[test]

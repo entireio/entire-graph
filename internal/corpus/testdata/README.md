@@ -81,7 +81,9 @@ the whole corpus.
 `calls.txt` describes the intended behavior of each listed fixture. Each
 block begins with a fixture name and its description. A `+` requires the
 specified caller and callee, a `-` forbids that pair, and an optional final
-word requires a particular resolution. The replay checks the live relations
+word requires a particular resolution. A line names a `CALLS` relation
+unless its first word after the sign is another relation type, as in
+`+ LISTENS_ON <handler> -> <signal>`. The replay checks the live relations
 and their endpoints before recording or comparing a golden. Even a forbidden
 call needs its local caller and target. A missing symbol needs its own
 matching gap check. Both checks use the same snapshot as the golden.

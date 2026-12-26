@@ -659,7 +659,7 @@ fn include(inv: &mut Inventory, path: &str, blob: Contents) {
         if size <= LIMIT
             && matches!(
                 path.rsplit('/').next(),
-                Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg")
+                Some("go.work" | "Cargo.toml" | "go.sum" | "setup.cfg" | "project.godot")
             )
         {
             inv.manifests.insert(path.to_owned(), data);

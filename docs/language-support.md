@@ -419,7 +419,25 @@ with a plain `=` is assigned again). `super.name()` starts at the parent
 script, and a method the class does not declare is looked up in its parents.
 Classes are found as inner classes of the same script, by `class_name` or by
 script path; a script without `class_name` cannot be named, and an untyped
-receiver gives no edge. Godot scene files are outside this parser's scope.
+receiver gives no edge.
+
+The full profile records a connected signal as `LISTENS_ON` from the handler
+method to the signal declaration: `hit.connect(on_hit)`,
+`connect("hit", on_hit)`, the older `connect("hit", self, "on_hit")`, and
+`Callable(self, "on_hit")` as the handler. The signal is declared by the
+script or a parent, by the class of a typed receiver (`enemy.hit.connect`), or
+by an autoload singleton; the handler is a method of the connecting script or
+a parent. A lambda, a bound or computed callable, or a signal or method name
+that is not a literal gives no edge.
+
+An autoload singleton resolves to its script: `GameState.save()` binds to
+`save` of the script that `[autoload]` in the nearest `project.godot` above the
+calling script declares as `GameState="*res://game_state.gd"`, with the path
+relative to that project file. Each project file applies to its own subtree.
+Only enabled entries (`*`) are global names. A scene entry, a missing script,
+a local, parameter or member of the same name, or a class that code can name
+the same way gives no edge. Editing `project.godot` re-resolves the scripts.
+Godot scene files are outside this parser's scope.
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported
