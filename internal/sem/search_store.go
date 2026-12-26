@@ -51,7 +51,9 @@ import (
 // focused lookup matches names as exact resolution does; v8 stores folded raw
 // names and are rebuilt.
 // v10 preserves dense relation IDs while allowing sparse private rowids.
-const searchStoreVersion = "search-store-sqlite-v10"
+// v11 preserves provider order on a complete round trip. Selective readers
+// never need to decode the permutation.
+const searchStoreVersion = "search-store-sqlite-v11"
 
 // searchStoreEnv gates automatic sidecar writes and reads. It is ON
 // unless the operator opts out: the focused lookup reads depend on the store
@@ -177,6 +179,7 @@ type searchStoreMeta struct {
 	HasCPP          bool    `json:"has_cpp,omitempty"`
 	HasJSOwners     bool    `json:"has_js_object_owners,omitempty"`
 	HasGenerated    bool    `json:"has_generated_files,omitempty"`
+	HasStreamOrder  bool    `json:"has_stream_order,omitempty"`
 	CacheVersion    string  `json:"cache_version"`
 	ProviderVersion string  `json:"provider_version"`
 	Commit          string  `json:"commit"`
@@ -240,6 +243,7 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 		HasCPP:          len(cache.CPP) > 0,
 		HasJSOwners:     len(cache.SymbolJSObjectOwners) > 0,
 		HasGenerated:    len(cache.GeneratedFiles) > 0,
+		HasStreamOrder:  len(cache.StreamOrder) > 0,
 		CacheVersion:    cache.CacheVersion,
 		ProviderVersion: cache.ProviderVersion,
 		Commit:          cache.Commit,
@@ -262,6 +266,9 @@ func buildSearchStore(ctx context.Context, path, entryDigest string, stamp *sear
 	}
 	if meta.HasGenerated {
 		metaValues["generated_files"] = cache.GeneratedFiles
+	}
+	if meta.HasStreamOrder {
+		metaValues["stream_order"] = cache.StreamOrder
 	}
 	if meta.HasCPP {
 		// Read only for complete loads so a focused lookup need not decode
@@ -527,6 +534,11 @@ func readSearchStore(ctx context.Context, path, wantEntryDigest string, summary 
 		return cachedSearchSnapshot{}, err
 	}
 	cache.applySearchStoreMeta(meta)
+	if summary == nil && meta.HasStreamOrder {
+		if err := readSearchStoreMetaKey(ctx, db, "stream_order", &cache.StreamOrder); err != nil {
+			return cachedSearchSnapshot{}, err
+		}
+	}
 	if summary == nil && meta.HasJSOwners {
 		if err := readSearchStoreMetaKey(ctx, db, "js_object_owners", &cache.SymbolJSObjectOwners); err != nil {
 			return cachedSearchSnapshot{}, err

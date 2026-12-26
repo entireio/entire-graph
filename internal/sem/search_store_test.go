@@ -33,11 +33,15 @@ func TestSearchStoreRoundTripsSnapshot(t *testing.T) {
 	write("scope.js", "export function use() { if (flag) { function local() {} } }")
 	write("lib.ts", "export function load(path: string): string;\nexport function load(path: string, mode: string): string;\nexport function load(path: string, mode?: string): string { return path; }\n")
 
-	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "store-test", ProviderSnapshotOptions{Worktree: true})
+	var order []int
+	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), dir, "store-test", ProviderSnapshotOptions{Worktree: true, streamOrder: &order})
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache := newCachedSearchSnapshot("store-test", "commit-a", "tree-a", ProviderSnapshotOptions{}, snapshot, t.Context())
+	if len(order) == 0 || len(order) != len(snapshot.Relations) {
+		t.Fatal("fixture did not capture a provider stream permutation")
+	}
+	cache := newCachedSearchSnapshot("store-test", "commit-a", "tree-a", ProviderSnapshotOptions{streamOrder: &order}, snapshot, t.Context())
 
 	// Reference: the gz JSON container production serves today.
 	entry, err := newCacheEntry(t.TempDir(), "search", "test-v1", validTestCacheKey(t))
@@ -98,6 +102,7 @@ func diffSearchStoreCaches(t *testing.T, g, w cachedSearchSnapshot) string {
 	check("signature types", g.SymbolSignatureTypes, w.SymbolSignatureTypes)
 	check("local ids", g.LocalSymbolIDs, w.LocalSymbolIDs)
 	check("bodyless ids", g.BodylessSymbolIDs, w.BodylessSymbolIDs)
+	check("provider stream order", g.StreamOrder, w.StreamOrder)
 	return report
 }
 

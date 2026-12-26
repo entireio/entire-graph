@@ -31,6 +31,44 @@ func TestDefaultBuildCompilesStreamingCacheEncoder(t *testing.T) {
 		"cache writes would hold the whole encoding in memory and the streaming test is vacuous (toolchain %s)", runtime.Version())
 }
 
+func TestIndexStreamRejectsDamagedOrderBeforeOutput(t *testing.T) {
+	repo := aliasGrepFixture(t, map[string]string{
+		"a.go": "package p\nfunc First() { Second() }\n",
+		"b.go": "package p\nfunc Second() {}\n",
+	})
+	ctx, dir := t.Context(), t.TempDir()
+	const version = "order-test"
+	opts := ProviderSnapshotOptions{Profile: ProfileFull}
+	header, hit, err := PreindexProviderSummary(ctx, repo, version, opts, dir)
+	if err != nil || hit || header.Stats.Relations < 2 {
+		t.Fatalf("expected a fresh index with multiple edges: %+v, hit=%v err=%v", header.Stats, hit, err)
+	}
+	tx, err := BeginProviderRecordsCache(ctx, repo, version, header.Commit, header.Tree, "edges", dir, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An output error is final. A fallback here would emit a second header.
+	seen := 0
+	hit, err = tx.ReplayIndex(func(any) error { seen++; return io.ErrClosedPipe })
+	if !hit || !errors.Is(err, io.ErrClosedPipe) || seen != 1 {
+		t.Fatalf("write error: hit=%v err=%v records=%d", hit, err, seen)
+	}
+	preloaded, ok, err := loadCachedCompleteSearchSnapshotBinding(ctx, repo, version, opts, dir)
+	if err != nil || !ok {
+		t.Fatalf("load: ok=%v err=%v", ok, err)
+	}
+	path := filepath.Join(dir, preloaded.entry.relative)
+	rewriteCachedJSON(t, path, func(row map[string]any) {
+		order := row["stream_order"].([]any)
+		order[0] = order[1]
+	})
+	seen = 0
+	hit, err = tx.ReplayIndex(func(any) error { seen++; return nil })
+	if hit || err != nil || seen != 0 {
+		t.Fatalf("invalid permutation: hit=%v err=%v records=%d", hit, err, seen)
+	}
+}
+
 // cacheEntry.write used json.Encoder, which marshals the whole value into one buffer before
 // writing. Persisting a large snapshot therefore held the snapshot plus its entire uncompressed
 // encoding. The write must stream: allocation during a write has to stay far below the size of
@@ -314,7 +352,10 @@ func TestPreindexPersistedEntryEquivalentToLegacyEncoding(t *testing.T) {
 		var legacy bytes.Buffer
 		encoder := json.NewEncoder(&legacy)
 		encoder.SetEscapeHTML(false)
-		if err := encoder.Encode(newCachedSearchSnapshot("test-version", snapshot.Header.Commit, snapshot.Header.Tree, ProviderSnapshotOptions{Profile: profile}, snapshot)); err != nil {
+		// The public snapshot is sorted and by itself carries no stream
+		// permutation. Feed both encoders the same private order metadata.
+		options := ProviderSnapshotOptions{Profile: profile, streamOrder: &cached.StreamOrder}
+		if err := encoder.Encode(newCachedSearchSnapshot("test-version", snapshot.Header.Commit, snapshot.Header.Tree, options, snapshot)); err != nil {
 			t.Fatal(err)
 		}
 		if !bytes.Equal(stored, legacy.Bytes()) {

@@ -67,7 +67,9 @@ func newIndexExtraction(ctx context.Context, dir, repo, key string, opts Provide
 	// No provider version either: the frames are the engine's output, which
 	// the engine term and the revisions identify (see writeCacheEngine), so a
 	// release upgrade keeps the frames of every language whose revision held.
-	namespace, err := searchSnapshotKey(repo, key, "", "", opts, ctx)
+	// Preserve the original namespace across search-only format changes.
+	// extractionVersion governs changes to the frames themselves.
+	namespace, err := searchSnapshotKeyForVersions("search-snapshot-v60-"+identity.Core(), SchemaVersion, repo, key, "", "", opts, ctx)
 	if err != nil {
 		return nil
 	}

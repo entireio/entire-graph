@@ -98,14 +98,19 @@ through the same writable namespace.
   Working-tree queries can reuse verified entries. The associated SQLite
   [store](store-contract.md) serves read-only `store` and `context` requests.
 - The **provider records cache** backs the bulk streams (`snapshot`,
-  `symbols`, `edges`). It is committed-tree only; `--worktree` streams always
-  bypass it.
+  `symbols`, `edges`). If the requested stream is missing, Graph can emit
+  its records from a complete committed search snapshot built by `index`.
+  It restores provider order and refreshes the commit and history before
+  emission. This works for native and compact NDJSON. SCIP needs additional
+  reference positions and builds directly. `--worktree` and `--no-cache`
+  streams bypass both caches.
 
 Targeted `edges --to/--from/--relation` requests honor `--cache-dir` and reuse the
 same unfiltered `edges` entry. A hit filters its records without changing the
 matching output bytes. An unreadable entry or a record that cannot be decoded
-causes a rebuild before any cached prefix is printed; a successful bounded
-capture replaces the damaged entry. `--no-cache` bypasses both reads and writes.
+falls back to a matching complete index or a fresh build before any cached
+prefix is printed. A successful bounded capture of a fresh build replaces
+the damaged entry.
 
 ### What a cache entry is keyed on
 
@@ -154,6 +159,14 @@ hits refresh co-change relations from at most 256 local commits so a different
 available history cannot supply stale edges. A failed or canceled refresh is a
 miss, rather than a reported hit with silently removed history relations.
 
+On a complete index hit, `query --head` can select and rank files from a
+private [text index](trust-and-security.md#what-it-writes). Per-file
+filters rule out impossible matches. The matcher checks the remaining
+text, including comments and literals, before counting a hit. The same
+index supplies identifier uses and context blocks. A missing or damaged
+index falls back to the regular source readers. The text index works
+with the SQLite store enabled or disabled.
+
 On a complete SQLite store hit, `query --head` reads the file inventory and
 selects candidate files before loading their symbols. Narrow selections use
 the relation endpoint index. Broad selections scan relations in order and
@@ -161,8 +174,8 @@ decode evidence only for retained edges. This keeps memory use sensitive to
 how much of the repository matches. With `--index-all-files`, a compatible
 store loads symbols in batches and follows relations on demand. Older stores,
 checkout identity rewrites and failed batch reads can require the full
-snapshot. Existing v5 stores work without rebuilding. Newly written stores
-add an index on `symbols.file_path`.
+snapshot. The search cache format is now v61. The first build creates
+a new entry and store. Unchanged per-file extraction packs remain usable.
 
 A cold `query --head --index-all-files` can also use this batched path
 when the complete build spills to disk and publishes a usable SQLite
@@ -208,6 +221,33 @@ profile, cache directory, ordered ignore/include inputs and unchanged
 for `--profile full --head --format agent --max-context-bytes 4096`, so its
 queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
+
+To verify prewarming on generated files, pass the path to the built CLI.
+On a filesystem that updates access timestamps, add `--check-reads` to
+check the returned paths against actual worktree and Git blob reads.
+The probe calibrates both kinds of read in a disposable repository.
+
+```sh
+python3 scripts/benchmark-warm-index.py --binary ./entire-graph --check-reads
+```
+
+For measurements, use an otherwise idle machine and a release build of
+the companion. Keep the file-access probe separate from these runs.
+
+```sh
+python3 scripts/benchmark-warm-index.py --binary ./entire-graph --measure --runs 9
+```
+
+The script creates separate repositories of 1,000, 3,000 and 10,000 Go
+files. Each has one named function, its caller and independent functions
+in the remaining files. It builds one full-profile index per repository,
+checks the three exports and warms each lookup once. Each round starts
+fresh CLI processes for `query`, `def`, `neighbors` and `impact` with
+`--head --profile full --format json`. The query searches for
+`FindQuartzSpindle` with `--top-k 8 --max-context-bytes 4096`.
+The script checks the answers and cache hits outside each measurement.
+It prints raw wall-clock samples and medians as JSON and exits nonzero
+if the 3,000-file query median reaches 0.8 seconds.
 
 On a new tree, the native indexer can reuse declarations from the previous
 index across commits and branches. A local pack under `extraction/v3-<core identity revision>`
@@ -349,6 +389,9 @@ require a full snapshot in memory during repair.
 - JSON output from `query`, `impact`, and `neighbors` includes cache fields.
 - `query --format text` and `explain`: no cache state is reported.
 - `def`: JSON field only.
+- `edges`, `symbols` and NDJSON `snapshot` with `--progress` report
+  `phase=cache-hit source=index` or `phase=cache-hit source=records`
+  on stderr. The record stream on stdout is unchanged.
 
 ### Size, staging files and pruning
 

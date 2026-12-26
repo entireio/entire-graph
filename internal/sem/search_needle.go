@@ -127,8 +127,9 @@ type searchNeedleIndex struct {
 	corpus                []string
 	// grep, when non-nil, lists the files containing a fixed string case-sensitively. It is the
 	// Git route, and it reports ok=false when Git could not answer.
-	grep  func(pattern string) ([]string, bool)
-	reads int
+	grep     func(pattern string) ([]string, bool)
+	possible func(path, lower string) bool
+	reads    int
 }
 
 // candidatePaths returns a superset of the files that can contain the needle, or ok=false when no
@@ -223,9 +224,16 @@ func (index *searchNeedleIndex) locate(needle string, paths []string, perFile, m
 	if index == nil || needle == "" || len(paths) == 0 {
 		return scan
 	}
+	lower := strings.ToLower(needle)
 	for _, filePath := range paths {
 		if index.reads >= searchNeedleMaxReads {
 			return scan
+		}
+		if index.possible != nil && !index.possible(filePath, lower) {
+			// Preserve the same candidate budget and completeness as an
+			// exhaustive scan, without hydrating a known non-match.
+			index.reads++
+			continue
 		}
 		content, ok := index.read(filePath)
 		index.reads++

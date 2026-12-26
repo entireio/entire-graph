@@ -675,6 +675,11 @@ type ProviderSnapshotOptions struct {
 	// indexSpool is supplied by summary-only index calls and exhaustive
 	// committed queries. Public snapshot APIs always return full records.
 	indexSpool *indexSpool
+	// Complete search entries retain the permutation back to provider order.
+	// Ordinary snapshot callers only need the sorted records.
+	streamOrder *[]int
+	// Populated only while building a complete committed search entry.
+	searchText *searchTextWriter
 	// cachePolicy is an immutable, bounded capture of external ignore inputs.
 	// Cache pipelines set it once and carry it through keying and construction.
 	cachePolicy *capturedIgnorePolicy
@@ -1303,6 +1308,7 @@ type oversizeReader func(path string) (oversizeFile, bool)
 // file content itself.
 type sourceContext struct {
 	extraction *indexExtraction
+	searchText *searchTextWriter
 	overlay    *bodyOverlay
 	absRepo    string
 	key        string
@@ -1419,6 +1425,10 @@ func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion
 		if err := options.indexSpool.finish(summary.Stats); err != nil {
 			return ProviderSnapshot{}, err
 		}
+	} else if options.streamOrder != nil {
+		order := initialStreamOrder(len(snapshot.Relations))
+		sort.Sort(indexedRelations{snapshot.Relations, order})
+		*options.streamOrder = order
 	} else {
 		sortSnapshotRelations(snapshot.Relations)
 	}
@@ -1731,6 +1741,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if sc.close != nil {
 		defer sc.close()
 	}
+	sc.searchText = options.searchText
 	if options.overlay != nil {
 		if !options.Worktree || !options.overlay.bind(&sc, engine) {
 			return errInvalidOverlay
@@ -1879,6 +1890,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// polled before every reduction: reducing one more result means emitting a
 	// whole file's symbol list into the caller's sink after it was cancelled.
 	reduceFile := func(result providerFileResult) error {
+		if core == nil && sc.searchText != nil {
+			sc.searchText.add(sc, result)
+		}
 		if sc.overlay != nil && !sc.overlay.accept(result) {
 			return errInvalidOverlay
 		}
