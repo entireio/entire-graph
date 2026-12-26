@@ -801,6 +801,9 @@ type IndexTimings struct {
 }
 
 type ProviderSnapshotOptions struct {
+	// Workers limits parallel file parsing. Zero prefers physical cores.
+	// Scheduling never changes cache identity.
+	Workers      int
 	IndexTimings *IndexTimings
 	IndexStore   *IndexStoreStats
 	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
@@ -1901,12 +1904,11 @@ func appendFailureClause(existing, incoming string) string {
 // relation dedup key set and a bounded buffer for pending DATA_FLOWS edges.
 // Larger frontiers spill to private temporary storage until the scan ends.
 func StreamSnapshot(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, emit func(record any) error) error {
-	return streamSnapshotWithWorkerCount(ctx, repo, providerVersion, options, defaultProviderWorkerCount(), emit)
+	return streamSnapshotWithWorkerCount(ctx, repo, providerVersion, options, snapshotWorkerCount(options.Workers), emit)
 }
 
 // streamSnapshotWithWorkerCount is the private deterministic parallelism seam
-// used by tests to compare one-worker output with bounded parallel output. The
-// public provider always uses defaultProviderWorkerCount.
+// used by tests to compare one-worker output with bounded parallel output.
 func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion string, options ProviderSnapshotOptions, workers int, emit func(record any) error) error {
 	started := time.Now()
 	engine, err := rustEnginePath()
@@ -1989,7 +1991,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		spec.flowBufferBudget = *options.flowBufferBudget
 	}
 	maxParseBytes := resolveMaxParseBytes(options.MaxParseBytes)
-	workers = providerWorkersForBudget(workers, maxParseBytes, membudget.Growth())
+	if engine == "" {
+		// The frozen Go engine keeps its historical bound.
+		workers = boundedProviderWorkerCount(workers)
+	}
+	workers = min(max(1, len(sc.paths)), providerWorkersForBudget(workers, maxParseBytes, membudget.Growth()))
 	if err := emit(leanHeader(sc, providerVersion, spec)); err != nil {
 		return err
 	}
@@ -2658,7 +2664,7 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	}
 	indexReaders := 0
 	if options.extraction != nil {
-		indexReaders = providerWorkersForBudget(defaultProviderWorkerCount(), resolveMaxParseBytes(options.MaxParseBytes), membudget.Growth())
+		indexReaders = providerWorkersForBudget(boundedProviderWorkerCount(snapshotWorkerCount(options.Workers)), resolveMaxParseBytes(options.MaxParseBytes), membudget.Growth())
 	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
 		indexReaders:     indexReaders,

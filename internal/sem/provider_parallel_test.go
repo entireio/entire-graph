@@ -3,6 +3,7 @@ package sem
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +34,29 @@ func UseThing() string { return NewThing("ok").Value }
 	writeFile(t, repo, "big.ts", "export function huge() { return 1 }\n"+string(bytes.Repeat([]byte("// generated payload\n"), 80)))
 	writeFile(t, repo, "unsupported.for", "subroutine unsupported\nend subroutine unsupported\n")
 	return repo
+}
+
+func TestSnapshotWorkerCount(t *testing.T) {
+	for _, tc := range []struct{ requested, procs, logical, physical, want int }{
+		{0, 32, 32, 16, 16},
+		{0, 32, 32, 0, 32},
+		{0, 4, 32, 16, 4},
+		{0, 64, 32, 0, 32},
+		{24, 32, 32, 16, 24},
+		{48, 64, 32, 16, 32},
+		{32, 8, 32, 16, 8},
+		{1, 32, 32, 16, 1},
+	} {
+		got := chooseWorkers(tc.requested, tc.procs, tc.logical, func() int {
+			if tc.requested > 0 {
+				t.Fatal("explicit worker count probed topology")
+			}
+			return tc.physical
+		})
+		if got != tc.want {
+			t.Errorf("%+v: got %d workers", tc, got)
+		}
+	}
 }
 
 func TestProviderWorkerCountCapsGOMAXPROCSAtEight(t *testing.T) {
@@ -422,6 +446,104 @@ func TestProviderWorkersForBudget(t *testing.T) {
 	}{{0, 8}, {1, 1}, {12 * defaultMaxParseBytes, 3}, {32 * defaultMaxParseBytes, 8}, {1 << 50, 8}} {
 		if got := providerWorkersForBudget(8, defaultMaxParseBytes, tc.growth); got != tc.want {
 			t.Fatalf("growth %d: got %d workers, want %d", tc.growth, got, tc.want)
+		}
+	}
+}
+
+func TestProviderFilePipelineIsolatesPanic(t *testing.T) {
+	paths := []string{"before.ts", "bad.ts", "after.ts"}
+	for _, workers := range []int{1, 3} {
+		var seen []string
+		err := runProviderFilePipeline(t.Context(), nil, paths, workers,
+			func(_ context.Context, i int, path string) providerFileResult {
+				sc := sourceContext{key: "test", read: func(path string) (string, bool) {
+					if path == "bad.ts" {
+						panic("bad input")
+					}
+					return "export function f() {}", true
+				}}
+				return readProviderFile(t.Context(), sc, profileSpec{}, 512, i, path, true)
+			},
+			func(r providerFileResult) error {
+				if r.index != len(seen) {
+					t.Fatalf("unexpected result order: %d", r.index)
+				}
+				seen = append(seen, r.path)
+				if r.index == 1 {
+					if r.parsed || len(r.failures) != 1 || r.failures[0].FilePath != r.path || r.failures[0].Code != "E_PARSE_ERROR" {
+						t.Fatalf("bad failure result: %+v", r)
+					}
+					failure := r.failures[0]
+					if r.file == nil || r.file.Path != r.path || r.file.ID != fileID("test", r.path) || r.file.Language != "TypeScript" ||
+						failure.Language != r.file.Language || failure.EffectScope != EffectScopeFile || failure.Detail != "file worker panicked: bad input" {
+						t.Fatalf("incomplete file or diagnostic: %+v %+v", r.file, failure)
+					}
+				} else if !r.parsed || len(r.failures) != 0 {
+					t.Fatalf("lost adjacent file: %+v", r)
+				}
+				return nil
+			})
+		if err != nil || !reflect.DeepEqual(seen, paths) {
+			t.Fatalf("%d workers: got %v, %v", workers, seen, err)
+		}
+	}
+}
+
+// TestSnapshotHashMatchesSingleWorkerAcrossRuns checks that the parallel
+// parse folds results in file order: every run at any worker count hashes
+// like the single-worker snapshot, including oversized-file failures.
+func TestSnapshotHashMatchesSingleWorkerAcrossRuns(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q")
+	for i := range 512 {
+		body := "export function f() {}\n"
+		if i == 1 || i == 2 {
+			body = "export function increment(value: number) { return value + 1 }\n"
+		}
+		if i%3 == 0 {
+			body += "// " + string(bytes.Repeat([]byte("large"), 100)) + "\n"
+		}
+		writeFile(t, repo, fmt.Sprintf("src/rate%03d.ts", i), body)
+	}
+	git(t, repo, "add", ".")
+	git(t, repo, "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+	run := func(profile Profile, workers int) [sha256.Size]byte {
+		var out bytes.Buffer
+		enc := json.NewEncoder(&out)
+		// Bypass the host CPU cap. The companion still limits parsers to
+		// the runner's CPUs. Library tests run without the memory controller.
+		opts := ProviderSnapshotOptions{MaxParseBytes: 128, Profile: profile}
+		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, func(row any) error {
+			if summary, ok := row.(SnapshotSummary); ok {
+				if summary.Stats.Files != 512 || len(summary.PartialFailures) != 171 {
+					t.Fatalf("%d workers: unexpected counts %+v", workers, summary.Stats)
+				}
+				for _, failure := range summary.PartialFailures {
+					if failure.Code != "E_FILE_TOO_LARGE" {
+						t.Fatalf("unexpected failure %+v", failure)
+					}
+				}
+			}
+			return enc.Encode(row)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if profile == ProfileFull && !bytes.Contains(out.Bytes(), []byte(`"SIMILAR_TO"`)) {
+			t.Fatal("full profile did not exercise similarity resolution")
+		}
+		return sha256.Sum256(out.Bytes())
+	}
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		serial := run(profile, 1)
+		runs := 1
+		if profile == ProfileFull {
+			runs = 10
+		}
+		for i := range runs {
+			workers := []int{8, 2, 3, 4}[i%4]
+			if got := run(profile, workers); got != serial {
+				t.Fatalf("%s run %d with %d workers: snapshot hash %x, single worker %x", profile, i+1, workers, got, serial)
+			}
 		}
 	}
 }

@@ -303,6 +303,15 @@ requires `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` to cache lookups. Cache
 locations, key inputs, and prewarming are documented in
 [operations](docs/operations.md#cache).
 
+The native parser defaults to one worker per physical core. If the system
+cannot report physical cores, it uses the available logical CPUs. To use
+more or fewer workers, run `entire graph index --workers 4` or set
+`ENTIRE_GRAPH_WORKERS=4`. The flag overrides the environment variable.
+Logical CPU availability, `GOMAXPROCS`, and memory headroom still apply.
+Both settings accept positive integers and apply to `index`, `health`, `snapshot`,
+`symbols`, and `edges`. Changing the limit preserves file order and reuses
+the same cache entries. See the [worker benchmark](docs/benchmarks.md#parallel-file-parsing).
+
 ## Indexing health
 
 ```sh

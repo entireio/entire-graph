@@ -47,7 +47,7 @@ type commandArgSpec struct {
 
 var (
 	policyFlags       = []string{"--ignore-file", "--include-file"}
-	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
+	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--workers", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
 	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head", "--ignore-file", "--include-file"}
 )
 
@@ -65,12 +65,12 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"index": {
-		values:     []string{"--repo", "--profile", "--cache-dir", "--report", "--ignore-file", "--include-file", "--format"},
+		values:     []string{"--repo", "--profile", "--workers", "--cache-dir", "--report", "--ignore-file", "--include-file", "--format"},
 		repeatable: policyFlags,
 		json:       jsonViaFormat,
 	},
 	"health": {
-		values:     []string{"--repo", "--profile", "--cache-dir", "--format", "--ignore-file", "--include-file"},
+		values:     []string{"--repo", "--profile", "--workers", "--cache-dir", "--format", "--ignore-file", "--include-file"},
 		repeatable: policyFlags,
 		json:       jsonViaBoth,
 	},

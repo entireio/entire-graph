@@ -66,24 +66,50 @@ pub(crate) fn capture_sketches(f: &File, state: &mut crate::incremental::Resolut
 
 // A provider request can give up ownership after the other resolvers finish.
 // Move just the eligible IDs into the sketch table and drop each file as we go.
-pub(crate) fn resolve_owned(mut files: Vec<File>, emit: &mut dyn FnMut(Relation)) {
+pub(crate) fn resolve_owned(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
+    let mut files = std::mem::take(&mut inv.files);
     files.retain(|f| !f.symbols.is_empty());
     files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    // Sketch independently, then assign ordinals in path and symbol order.
+    // Pair selection and its global budget must not depend on the schedule.
     let mut ids = Vec::new();
     let mut signatures = Vec::new();
-    for f in files {
-        if let Some(state) = f.resolution.as_ref().filter(|s| !s.overflowed()) {
-            for (id, values) in &state.sketches {
-                ids.push(id.clone());
-                signatures.push(values.as_slice().try_into().expect("validated sketch"));
-            }
-            continue;
-        }
-        sketch(&f.content, f.symbols, |s, sig| {
-            ids.push(s.id);
-            signatures.push(sig);
-        });
+    if files.is_empty() {
+        return;
     }
+    crate::map_files(
+        inv.workers.min(files.len()),
+        |send| files.into_iter().for_each(send),
+        |f| {
+            // Reuse validated sketches captured by an earlier build.
+            if let Some(state) = f.resolution.as_ref().filter(|s| !s.overflowed()) {
+                return state
+                    .sketches
+                    .iter()
+                    .map(|(id, values)| {
+                        let sig: [u64; 64] =
+                            values.as_slice().try_into().expect("validated sketch");
+                        (id.clone(), sig)
+                    })
+                    .collect();
+            }
+            let mut out = Vec::new();
+            sketch(&f.content, std::mem::take(&mut f.symbols), |s, sig| {
+                out.push((s.id, sig))
+            });
+            out
+        },
+        |mut f, sketches| {
+            // Only a worker panic marks a file with symbols as skipped here.
+            if f.skip {
+                inv.failures.append(&mut f.failures);
+            }
+            for (id, sig) in sketches {
+                ids.push(id);
+                signatures.push(sig);
+            }
+        },
+    );
     emit_pairs(&ids, &signatures, emit);
 }
 
@@ -232,7 +258,8 @@ mod tests {
         rows.clear();
         resolve(&inv, &mut |r| rows.push(r));
         let mut owned = Vec::new();
-        resolve_owned(inv.files, &mut |r| owned.push(r));
+        inv.workers = 4;
+        resolve_owned(&mut inv, &mut |r| owned.push(r));
         assert_eq!(rows.len(), 3);
         assert_eq!(
             serde_json::to_vec(&rows).unwrap(),

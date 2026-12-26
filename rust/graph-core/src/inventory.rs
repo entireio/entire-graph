@@ -12,7 +12,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-const LIMIT: usize = 4 * 1024 * 1024;
+pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
 // Keep the inventory bounds aligned with internal/sem/ignore.go.
 const MAX_NESTED_IGNORE_FILES: usize = 512;
 const MAX_IGNORE_FILE_BYTES: usize = 1 << 20;

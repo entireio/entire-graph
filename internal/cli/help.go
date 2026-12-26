@@ -46,6 +46,8 @@ type flagDoc struct {
 	desc string
 }
 
+var workersFlagDoc = flagDoc{name: "--workers", arg: "n", desc: "Set parser workers (default: physical cores, subject to CPU and memory limits). Overrides " + envWorkers}
+
 type argDoc struct {
 	name string // e.g. "<checkpoint-id>"
 	desc string
@@ -79,6 +81,7 @@ var commandDocs = []commandDoc{
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 			{name: "--json", desc: "Emit structured health JSON instead of text"},
+			workersFlagDoc,
 			{name: "--refresh", desc: "Rebuild even when a matching index exists"},
 			{name: "--strict", desc: "Exit 4 when any file failed to analyze or health is not ok; the report is still printed"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Index profile"},
@@ -147,13 +150,14 @@ var commandDocs = []commandDoc{
 		name:    "index",
 		group:   groupSetup,
 		summary: "Build/warm a committed-tree cache variant for matching queries",
-		usage:   []string{"entire graph index --repo . [--head] [--force] [--strict] [--profile syntax-only|fast|full] [--cache-dir path] [--report GRAPH_REPORT.md] [--format text|json|auto]"},
+		usage:   []string{"entire graph index --repo . [--head] [--force] [--strict] [--workers n] [--profile syntax-only|fast|full] [--cache-dir path] [--report GRAPH_REPORT.md] [--format text|json|auto]"},
 		long: "Prebuilds a durable, complete committed-tree snapshot. Later --head searches/neighbors can reuse it when caching is enabled and they resolve the same cache directory, profile, and ordered ignore/include inputs, with unchanged input-file contents and .graphignore. index defaults to full while query defaults to fast, so a default index does not warm a default query --head. Re-running index refreshes that cache variant: an unchanged tree hits, while a changed tree rebuilds. Pass --force to rebuild and overwrite the entry even when the tree is unchanged.\n\n" +
 			"At a terminal it draws a live progress bar on stderr (only when it actually builds — a cache hit returns instantly) and prints a readable summary; piped or with --format json it emits the schema-versioned JSON summary that agents and CI consume. --report writes a human-readable GRAPH_REPORT.md rendered from the snapshot, so the same tree always renders the same bytes. The cache defaults to the platform per-user cache dir (macOS ~/Library/Caches/entire-graph; XDG_CACHE_HOME or ~/.cache elsewhere); --cache-dir and ENTIRE_PLUGIN_DATA_DIR override it.\n\n" +
 			"A repo-root .graphignore (gitignore syntax) is honored by every graph command, on top of .gitignore. It must be UTF-8 text (a UTF-16 or other non-UTF-8 file is an error), and its rules match non-ASCII names in either Unicode normal form. Use it for tracked-but-vendored/generated sources — e.g. tree-sitter parser.c blobs — that otherwise surface as E_FILE_TOO_LARGE/E_PARSE_ERROR partial failures and a \"degraded\" completeness. Oversized/minified skips also no longer count toward \"degraded\" on their own.",
 		flags: []flagDoc{
 			{name: "--repo", arg: "path", desc: "Repository to index (default: current repo)"},
 			{name: "--head", desc: "Accepted for symmetry with the query commands; index is always HEAD-only, so this is a no-op"},
+			workersFlagDoc,
 			{name: "--force", desc: "Rebuild from scratch and overwrite the cache even if the tree is unchanged"},
 			{name: "--strict", desc: "Exit 4 when any file failed to analyze or health is not ok; the partial graph is still cached and reported"},
 			{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth; full favors call-graph correctness"},
@@ -677,6 +681,7 @@ var graphLookupFlagDocs = []flagDoc{
 var providerFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson", def: "ndjson", desc: "Required output format"},
+	workersFlagDoc,
 	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
 	{name: "--progress", desc: "Emit progress events to stderr (not available with scip)"},
 	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
@@ -689,6 +694,7 @@ var providerFlagDocs = []flagDoc{
 var snapshotFlagDocs = []flagDoc{
 	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
 	{name: "--format", arg: "ndjson|compact-ndjson|scip", def: "ndjson", desc: "Output format; compact and scip require a complete snapshot"},
+	workersFlagDoc,
 	{name: "--worktree", desc: "Stream working-tree bytes directly, bypassing the stream cache"},
 	{name: "--progress", desc: "Emit progress events to stderr"},
 	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},

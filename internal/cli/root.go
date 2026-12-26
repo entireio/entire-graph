@@ -635,6 +635,10 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 	if err != nil {
 		return err
 	}
+	flags.Workers, err = opts.Env.resolveWorkers(flags.Workers)
+	if err != nil {
+		return err
+	}
 	if len(rest) != 0 {
 		return unexpectedArgumentsError(mode, opts.Version, rest)
 	}
@@ -699,6 +703,7 @@ func runProviderRecords(ctx context.Context, opts Options, args []string, mode s
 		return err
 	}
 	options := sem.ProviderSnapshotOptions{
+		Workers:      flags.Workers,
 		NoNetwork:    flags.NoNetwork,
 		Worktree:     flags.Worktree,
 		IgnoreFiles:  flags.IgnoreFiles,
@@ -1144,6 +1149,7 @@ type commonFlags struct {
 }
 
 type providerFlags struct {
+	Workers      int
 	Repo         string
 	Format       string
 	Profile      string
@@ -1248,11 +1254,41 @@ func parseProfile(value string) (sem.Profile, error) {
 	}
 }
 
+func workerFlagValue(args []string, index int) (int, int, error) {
+	value, next, err := searchFlagValue(args, index)
+	if err != nil {
+		return 0, index, err
+	}
+	workers, err := parseWorkers("--workers", value)
+	return workers, next, err
+}
+
+func parseWorkers(source, value string) (int, error) {
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 1 {
+		return 0, fmt.Errorf("%s requires a positive integer, got %q", source, value)
+	}
+	return n, nil
+}
+
+func (env EntireEnv) resolveWorkers(flag int) (int, error) {
+	if flag == 0 && env.Workers != "" {
+		return parseWorkers(envWorkers, env.Workers)
+	}
+	return flag, nil
+}
+
 func parseProviderFlags(args []string) (providerFlags, []string, error) {
 	flags := providerFlags{Format: "ndjson"}
 	var rest []string
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
+		case "--workers":
+			var err error
+			flags.Workers, i, err = workerFlagValue(args, i)
+			if err != nil {
+				return flags, nil, err
+			}
 		case "--repo":
 			i++
 			if i >= len(args) {

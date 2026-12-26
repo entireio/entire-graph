@@ -16,7 +16,7 @@ runs:
       id: core
       with:
         path: dist/core
-        key: graph-core-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('rust/graph-core/Cargo.*', 'rust/graph-core/build.rs', 'rust/graph-core/src/**', 'internal/sem/grammars/**', 'internal/sem/zsh/**', 'go.mod', 'go.sum', 'scripts/graph-core.py', '.github/actions/graph-core/action.yml') }}
+        key: graph-core-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.version }}-${{ hashFiles('rust/graph-core/Cargo.*', 'rust/graph-core/build.rs', 'rust/graph-core/src/**', 'rust/graph-core/*.c', 'internal/physicalcpu/*.c', 'internal/sem/grammars/**', 'internal/sem/zsh/**', 'go.mod', 'go.sum', 'scripts/graph-core.py', '.github/actions/graph-core/action.yml') }}
     - if: steps.core.outputs.cache-hit != 'true'
       shell: bash
       run: python scripts/graph-core.py build dist/core

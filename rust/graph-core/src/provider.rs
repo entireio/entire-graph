@@ -180,151 +180,151 @@ pub(crate) fn run() -> io::Result<()> {
     };
     let mut raw = sha2::Sha256::default();
     let mut cached = Vec::new();
-    loop {
-        line.clear();
-        input.read_line(&mut line)?;
-        let Some(src): Option<Source> = serde_json::from_str(&line)? else {
-            break;
-        };
-        let mut content = vec![0; src.size];
-        std::io::Read::read_exact(&mut input, &mut content)?;
-        if src.id.is_empty() {
-            inv.manifests.insert(src.path, content);
-        } else {
-            // Cached declarations were parsed from the same decoding, so
-            // their byte offsets still match the decoded source.
-            if req.capture_resolution
-                && (src.skip || !crate::incremental::supports_language(&src.language))
-            {
-                crate::incremental::raw_input(&mut raw, &src.path, &content);
-            }
-            let mut failures = Vec::new();
-            if !src.skip {
-                match crate::encoding::decode(&content) {
-                    Ok(None) => {}
-                    Ok(Some(text)) => content = text,
-                    Err(problem) if problem.marked => {
-                        failures.push(crate::encoding::diagnostic(&src.path, problem))
-                    }
-                    Err(problem) => inv
-                        .warnings
-                        .push(crate::encoding::diagnostic(&src.path, problem)),
-                }
-            }
-            let undecodable = !failures.is_empty();
-            let mut symbols = Vec::new();
-            let mut declaration_frame = Vec::new();
-            if let Some(count) = src.cached {
-                if !undecodable {
-                    cached.push(inv.files.len());
-                }
-                for _ in 0..count {
-                    if src.resolution_size > 0 {
-                        input.read_until(b'\n', &mut declaration_frame)?;
-                        continue;
-                    }
-                    line.clear();
-                    input.read_line(&mut line)?;
-                    let row: Cached = serde_json::from_str(&line)?;
-                    if !undecodable {
-                        symbols.push(row.restore());
-                    }
-                }
-            }
-            let mut resolution_frame = Vec::new();
-            if src.resolution_size > 0 {
-                if !req.capture_resolution
-                    || !inv.full
-                    || src.cached.is_none()
-                    || src.skip
-                    || undecodable
-                {
-                    return Err(io::Error::other("unexpected resolution frame"));
-                }
-                input.read_until(b'\n', &mut resolution_frame)?;
-                if resolution_frame.len().checked_sub(1) != Some(src.resolution_size) {
-                    return Err(io::Error::other("invalid resolution frame"));
-                }
-            }
-            // Preserve frame order through the file response. An unclassified
-            // ambiguous extension has no public file or resolver entry.
-            // For skipped .inc files the host sends the minified source or
-            // the bounded prefix retained when streaming an oversized blob.
-            let unclassified = if src.cached.is_some() || undecodable {
-                false
-            } else if src.language == "Pascal" {
-                crate::pascal::unrelated_include(&src.path, &content)
-            } else {
-                !src.skip
-                    && ((src.language == "Apex"
-                        && crate::syntax::apex::unrelated_class(&src.path, &content))
-                        || crate::fallback::scripts::unclassified(
-                            &src.path,
-                            &src.language,
-                            &content,
-                        ))
-            };
-            let language = if unclassified {
-                String::new()
-            } else if src.skip || src.cached.is_some() {
-                src.language
-            } else {
-                crate::inventory::classify_content(&src.path, &src.language, &content).to_owned()
-            };
-            inv.files.push(File {
-                declaration_frame,
-                resolution_frame,
-                facts: (req.capture_facts && inv.full && !src.skip)
-                    .then(|| src.facts.unwrap_or_default()),
-                symbols,
-                id: src.id,
-                path: src.path,
-                language,
-                record_type: "file",
-                bytes: src.size,
-                content,
-                skip: unclassified || undecodable || (src.skip && src.cached.is_none()),
-                cached: src.cached.is_some() && !undecodable,
-                failures,
-                ..Default::default()
-            });
-        }
-    }
-    crate::populate_for_provider(
+    let full = inv.full;
+    let mut manifests = std::collections::BTreeMap::new();
+    let mut encoding_warnings = Vec::new();
+    // Parse each file while the host is still sending the next ones.
+    crate::populate_stream(
         &mut inv,
-        req.workers.clamp(1, 8),
+        req.workers.clamp(1, crate::available_workers()),
         syntax_only,
         req.scip_sites,
-    );
+        |send| -> io::Result<()> {
+            let mut index = 0;
+            loop {
+                line.clear();
+                input.read_line(&mut line)?;
+                let Some(src): Option<Source> = serde_json::from_str(&line)? else {
+                    break;
+                };
+                let mut content = vec![0; src.size];
+                std::io::Read::read_exact(&mut input, &mut content)?;
+                if src.id.is_empty() {
+                    manifests.insert(src.path, content);
+                    continue;
+                }
+                // Cached declarations were parsed from the same decoding, so
+                // their byte offsets still match the decoded source.
+                if req.capture_resolution
+                    && (src.skip || !crate::incremental::supports_language(&src.language))
+                {
+                    crate::incremental::raw_input(&mut raw, &src.path, &content);
+                }
+                let mut failures = Vec::new();
+                if !src.skip {
+                    match crate::encoding::decode(&content) {
+                        Ok(None) => {}
+                        Ok(Some(text)) => content = text,
+                        Err(problem) if problem.marked => {
+                            failures.push(crate::encoding::diagnostic(&src.path, problem))
+                        }
+                        Err(problem) => {
+                            encoding_warnings.push(crate::encoding::diagnostic(&src.path, problem))
+                        }
+                    }
+                }
+                let undecodable = !failures.is_empty();
+                let mut symbols = Vec::new();
+                let mut declaration_frame = Vec::new();
+                if let Some(count) = src.cached {
+                    if !undecodable {
+                        cached.push(index);
+                    }
+                    for _ in 0..count {
+                        if src.resolution_size > 0 {
+                            input.read_until(b'\n', &mut declaration_frame)?;
+                            continue;
+                        }
+                        line.clear();
+                        input.read_line(&mut line)?;
+                        let row: Cached = serde_json::from_str(&line)?;
+                        if !undecodable {
+                            symbols.push(row.restore());
+                        }
+                    }
+                }
+                let mut resolution_frame = Vec::new();
+                if src.resolution_size > 0 {
+                    if !req.capture_resolution
+                        || !full
+                        || src.cached.is_none()
+                        || src.skip
+                        || undecodable
+                    {
+                        return Err(io::Error::other("unexpected resolution frame"));
+                    }
+                    input.read_until(b'\n', &mut resolution_frame)?;
+                    if resolution_frame.len().checked_sub(1) != Some(src.resolution_size) {
+                        return Err(io::Error::other("invalid resolution frame"));
+                    }
+                }
+                // Preserve frame order through the file response. An unclassified
+                // ambiguous extension has no public file or resolver entry.
+                // For skipped .inc files the host sends the minified source or
+                // the bounded prefix retained when streaming an oversized blob.
+                let unclassified = if src.cached.is_some() || undecodable {
+                    false
+                } else if src.language == "Pascal" {
+                    crate::pascal::unrelated_include(&src.path, &content)
+                } else {
+                    !src.skip
+                        && ((src.language == "Apex"
+                            && crate::syntax::apex::unrelated_class(&src.path, &content))
+                            || crate::fallback::scripts::unclassified(
+                                &src.path,
+                                &src.language,
+                                &content,
+                            ))
+                };
+                let language = if unclassified {
+                    String::new()
+                } else if src.skip || src.cached.is_some() {
+                    src.language
+                } else {
+                    crate::inventory::classify_content(&src.path, &src.language, &content)
+                        .to_owned()
+                };
+                index += 1;
+                send(File {
+                    declaration_frame,
+                    resolution_frame,
+                    facts: (req.capture_facts && full && !src.skip)
+                        .then(|| src.facts.unwrap_or_default()),
+                    symbols,
+                    id: src.id,
+                    path: src.path,
+                    language,
+                    record_type: "file",
+                    bytes: src.size,
+                    content,
+                    skip: unclassified || undecodable || (src.skip && src.cached.is_none()),
+                    cached: src.cached.is_some() && !undecodable,
+                    failures,
+                    ..Default::default()
+                });
+            }
+            Ok(())
+        },
+    )?;
+    inv.manifests = manifests;
+    // Decoding warnings precede parse warnings, as when files were read first.
+    inv.warnings.splice(0..0, encoding_warnings);
     // The resolver needs source views and scripts even when the entity
     // parser was skipped. Diagnostics for cached parses stay with the host.
     for &index in &cached {
         let f = &mut inv.files[index];
+        if f.skip {
+            // A worker panic already replaced the file with its failure.
+            inv.failures.append(&mut f.failures);
+            continue;
+        }
         if !f.cached {
             return Err(io::Error::other("invalid cached declarations"));
         }
-        // The host caches declarations, but command nodes belong to the source view.
-        if !syntax_only && f.language == "PowerShell" {
-            f.powershell = crate::parse(f).powershell;
+        if let Some(err) = crate::process_guarded(f, |f| restore_cached(f, syntax_only).err()) {
+            return Err(err);
         }
-        if f.language == "Vue" {
-            crate::apply_vue_view(f, syntax_only);
-        } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
-            crate::fallback::components::view(f).apply(f);
-        }
-        if !syntax_only {
-            if matches!(f.language.as_str(), "COBOL" | "Fortran") {
-                f.legacy = Some(crate::legacy::cached_references(f)?);
-            } else if f.language == "Solidity" {
-                // Import bindings and call sites are private to the AST walk,
-                // outside the provider's cached declaration metadata.
-                let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
-                f.solidity = parsed.solidity;
-                if f.solidity.is_none() {
-                    f.failures.extend(parsed.failures);
-                }
-            }
-            crate::syntax::js_scopes::check_truncation(f);
+        if !syntax_only || f.skip {
             inv.failures.append(&mut f.failures);
         }
     }
@@ -423,9 +423,7 @@ pub(crate) fn run() -> io::Result<()> {
                 }
             }
             // The provider only needs diagnostics after similarity.
-            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut |r| {
-                stream.relation(r)
-            });
+            crate::similarity::resolve_owned(&mut inv, &mut |r| stream.relation(r));
         }
     }
     stream.status?;
@@ -510,4 +508,31 @@ impl<W: Write> Records<W> {
             self.send(r);
         }
     }
+}
+
+fn restore_cached(f: &mut File, syntax_only: bool) -> io::Result<()> {
+    // The host caches declarations, but command nodes belong to the source view.
+    if !syntax_only && f.language == "PowerShell" {
+        f.powershell = crate::parse(f).powershell;
+    }
+    if f.language == "Vue" {
+        crate::apply_vue_view(f, syntax_only);
+    } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
+        crate::fallback::components::view(f).apply(f);
+    }
+    if !syntax_only {
+        if matches!(f.language.as_str(), "COBOL" | "Fortran") {
+            f.legacy = Some(crate::legacy::cached_references(f)?);
+        } else if f.language == "Solidity" {
+            // Import bindings and call sites are private to the AST walk,
+            // outside the provider's cached declaration metadata.
+            let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
+            f.solidity = parsed.solidity;
+            if f.solidity.is_none() {
+                f.failures.extend(parsed.failures);
+            }
+        }
+        crate::syntax::js_scopes::check_truncation(f);
+    }
+    Ok(())
 }

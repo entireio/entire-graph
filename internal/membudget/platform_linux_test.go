@@ -1,6 +1,8 @@
 package membudget
 
 import (
+	"encoding/json"
+	"os"
 	"testing"
 	"testing/fstest"
 )
@@ -86,5 +88,41 @@ func TestLinuxUnavailable(t *testing.T) {
 		if got := linuxSample(root, 4096); got != (systemSample{}) {
 			t.Fatalf("unexpected sample for %q: %+v", raw, got)
 		}
+	}
+}
+
+// The standalone companion's C probe (rust/graph-core/worker_memory.c) must
+// reach the same headroom from the same files. Its Rust test reads this
+// table too, so the two rules cannot drift apart. A null headroom means
+// there is no estimate.
+func TestLinuxHeadroomTable(t *testing.T) {
+	data, err := os.ReadFile("testdata/linux_headroom.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []struct {
+		Name     string
+		Files    map[string]string
+		Headroom *int64
+	}
+	if err := json.Unmarshal(data, &rows); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		t.Run(row.Name, func(t *testing.T) {
+			root := fstest.MapFS{}
+			for name, text := range row.Files {
+				root[name] = &fstest.MapFile{Data: []byte(text)}
+			}
+			s := linuxSample(root, 4096)
+			switch {
+			case row.Headroom == nil && s.capacity > 0:
+				t.Fatalf("got headroom %d, want none", s.available)
+			case row.Headroom != nil && s.capacity <= 0:
+				t.Fatalf("got no headroom, want %d", *row.Headroom)
+			case row.Headroom != nil && s.available != *row.Headroom:
+				t.Fatalf("got headroom %d, want %d", s.available, *row.Headroom)
+			}
+		})
 	}
 }

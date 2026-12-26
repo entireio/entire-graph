@@ -6,6 +6,7 @@ import (
 )
 
 const (
+	envWorkers       = "ENTIRE_GRAPH_WORKERS"
 	envCLIVersion    = "ENTIRE_CLI_VERSION"
 	envRepoRoot      = "ENTIRE_REPO_ROOT"
 	envPluginDataDir = "ENTIRE_PLUGIN_DATA_DIR"
@@ -77,6 +78,7 @@ func resolveCacheDir(flagValue, pluginDataDir string) string {
 // EntireEnv captures environment variables supplied by Entire when it dispatches
 // an external plugin command.
 type EntireEnv struct {
+	Workers       string
 	CLIVersion    string
 	RepoRoot      string
 	PluginDataDir string
@@ -102,6 +104,7 @@ func EnvFromOS() EntireEnv {
 		presearch = os.Getenv(envPresearchAlias)
 	}
 	return EntireEnv{
+		Workers:         os.Getenv(envWorkers),
 		CLIVersion:      os.Getenv(envCLIVersion),
 		RepoRoot:        os.Getenv(envRepoRoot),
 		PluginDataDir:   os.Getenv(envPluginDataDir),
