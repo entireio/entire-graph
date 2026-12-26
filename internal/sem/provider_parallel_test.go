@@ -510,8 +510,8 @@ func TestSnapshotHashMatchesSingleWorkerAcrossRuns(t *testing.T) {
 	run := func(profile Profile, workers int) [sha256.Size]byte {
 		var out bytes.Buffer
 		enc := json.NewEncoder(&out)
-		// Bypass the host CPU cap so one-core runners still schedule
-		// several parsers. Library tests run without the memory controller.
+		// Bypass the host CPU cap. The companion still limits parsers to
+		// the runner's CPUs. Library tests run without the memory controller.
 		opts := ProviderSnapshotOptions{MaxParseBytes: 128, Profile: profile}
 		if err := streamSnapshotWithWorkerCount(t.Context(), repo, "test", opts, workers, func(row any) error {
 			if summary, ok := row.(SnapshotSummary); ok {

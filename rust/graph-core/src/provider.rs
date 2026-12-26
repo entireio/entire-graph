@@ -324,7 +324,9 @@ pub(crate) fn run() -> io::Result<()> {
         if let Some(err) = crate::process_guarded(f, |f| restore_cached(f, syntax_only).err()) {
             return Err(err);
         }
-        inv.failures.append(&mut f.failures);
+        if !syntax_only || f.skip {
+            inv.failures.append(&mut f.failures);
+        }
     }
     crate::symbols::registration_aliases(&mut inv);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());

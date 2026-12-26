@@ -201,7 +201,10 @@ fn populate_stream<R>(
 ) -> R {
     let key = &inv.key;
     let full = inv.full;
-    inv.workers = workers.max(1);
+    let workers = workers.max(1);
+    // Parsing uses every requested worker. Later resolver stages keep their
+    // historical bound, since only parse memory is budgeted per worker.
+    inv.workers = workers.min(8);
     // The Tree-sitter parse budget is a clock, not a count of work. On macOS
     // that clock is the CPU time of the whole process, so files parsed side
     // by side spend each other's budget, and elsewhere a loaded machine does
@@ -211,11 +214,11 @@ fn populate_stream<R>(
     // even alone costs a whole budget on one thread, so at most
     // RETRY_ALONE_LIMIT files are retried, in file order; any others keep the
     // timeout from their grouped parse.
-    let grouped = inv.workers > 1;
+    let grouped = workers > 1;
     let mut retry = Vec::new();
     let mut warnings = Vec::new();
     let result = map_files(
-        inv.workers,
+        workers,
         read,
         |f| {
             if f.cached {
