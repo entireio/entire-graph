@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "4ed1058db6eb",
   "strategy": "manual-commit",
-  "branch": "graph/3637-rust-same-expression-receiver",
-  "checkpoints_count": 2,
+  "checkpoints_count": 3,
   "files_touched": [
     "tools/mergebasecompare/intended-removals.txt"
   ],
@@ -14,14 +13,21 @@
       "compact_transcript": "/4e/d1058db6eb/0/transcript.jsonl",
       "content_hash": "/4e/d1058db6eb/0/content_hash.txt",
       "prompt": "/4e/d1058db6eb/0/prompt.txt"
+    },
+    {
+      "metadata": "/4e/d1058db6eb/1/metadata.json",
+      "transcript": "/4e/d1058db6eb/1/full.jsonl",
+      "compact_transcript": "/4e/d1058db6eb/1/transcript.jsonl",
+      "content_hash": "/4e/d1058db6eb/1/content_hash.txt",
+      "prompt": "/4e/d1058db6eb/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 14,
-    "cache_creation_tokens": 7668,
-    "cache_read_tokens": 1998631,
-    "output_tokens": 4409,
-    "api_call_count": 7
+    "input_tokens": 116,
+    "cache_creation_tokens": 116520,
+    "cache_read_tokens": 6387067,
+    "output_tokens": 36295,
+    "api_call_count": 58
   },
   "redaction": {
     "replacements": 2,
@@ -39,5 +45,6 @@
   },
   "written_by_commits": [
     "46c98afec3c09eb7708e90fed8e868f2a31e431f"
-  ]
+  ],
+  "has_review": true
 }
