@@ -618,8 +618,8 @@ pub(super) fn masked(src: &[u8]) -> Vec<u8> {
 }
 
 // A header the C grammar rejects is Objective-C when the Objective-C grammar
-// reads an Objective-C expression in it without error: a message, a block or
-// an @ literal. Comments and strings are leaves of that tree, so lookalikes
+// reads Objective-C in it without error: a message, a block, a block pointer
+// or an @ literal. Comments and strings are leaves of that tree, so lookalikes
 // inside them do not count, and a header C accepts is never reparsed.
 fn objective_c_expressions(src: &[u8]) -> bool {
     let mut parser = Parser::new(unsafe { tree_sitter_objc() });
@@ -639,6 +639,8 @@ fn objective_c_expressions(src: &[u8]) -> bool {
             | b"selector_expression"
             | b"encode_expression"
             | b"available_expression"
+            | b"block_pointer_declarator"
+            | b"abstract_block_pointer_declarator"
                 if !n.has_error() =>
             {
                 return true
@@ -715,11 +717,11 @@ pub(crate) fn parse(file: &File) -> Parsed {
         let types = macros::type_arguments(root, &masked, grammar, directives);
         if !types.is_empty() {
             macros::apply(&mut masked, &types);
-            let Some(retried) = parser.parse(&masked) else {
-                return timeout(parsed);
-            };
-            tree = retried;
-            root = unsafe { ts_tree_root_node(tree.0) };
+            // A retry that runs out of time keeps the first tree.
+            if let Some(retried) = parser.parse(&masked) {
+                tree = retried;
+                root = unsafe { ts_tree_root_node(tree.0) };
+            }
         }
     }
     if !cpp {
@@ -798,6 +800,18 @@ mod tests {
     }
 
     #[test]
+    fn header_block_pointers_are_objective_c() {
+        for src in [
+            "typedef void (^Completion)(int);\n",
+            "void run(void (^done)(int));\n",
+        ] {
+            let (f, parsed) = header(src);
+            assert_eq!(f.language, "Objective-C", "{src}");
+            assert!(parsed.failures.is_empty(), "{src}: {parsed:?}");
+        }
+    }
+
+    #[test]
     fn header_objective_c_lookalikes_keep_c_and_cpp() {
         for (src, expected) in [
             ("/*\n[Widget new] @\"ok\" ^{ }\n*/\n// @[x]\nint n;", "C"),
@@ -806,9 +820,10 @@ mod tests {
                 "int foo(int n, int array[static n]) { return n ^ (array[0]); }",
                 "C",
             ),
-            ("typedef void (^handler)(int);", "C"),
-            // A C header with an unrelated error and a lookalike in a comment.
-            ("/* [Widget new] */ int broken( ;", "C"),
+            // C rejects these, so the probe runs and finds only lookalikes.
+            ("/* [Widget new] ^{ } */ int broken( ;", "C"),
+            ("char *s = \"@\\\"x\\\" [A b] ^{ }\"; int broken( ;", "C"),
+            ("// @[x] @YES\nint broken( ;", "C"),
             ("namespace A { /* [Foo bar] */ class Widget {}; }", "C++"),
             ("extern \"C\" { int f(void); }", "C++"),
         ] {
@@ -862,9 +877,23 @@ mod tests {
                 );
             }
         }
-        // A function-like macro whose body declares nothing is left alone.
-        let other = "#define CALL(f, ...) f(__VA_ARGS__)\nCALL(run, void *);\n";
-        assert!(!raw("C", other).failures.is_empty());
+        // A function-like macro whose body declares nothing, a macro defined
+        // only in `#if 0`, and an empty argument before a malformed name are
+        // left to the grammar.
+        for (language, other) in [
+            ("C", "#define CALL(f, ...) f(__VA_ARGS__)\nCALL(run, void *);\n"),
+            ("C++", "#define CALL(f, x) f(x)\nint g() { CALL(run, void *); }\n"),
+            (
+                "C",
+                "#if 0\n#define DECL(n, ...) static int (*n)(__VA_ARGS__)\n#endif\nDECL(bad *, int *);\n",
+            ),
+            (
+                "C",
+                "#define D(attr, name, ...) attr int (*name)(__VA_ARGS__)\nD(, p *, int *);\n",
+            ),
+        ] {
+            assert!(!raw(language, other).failures.is_empty(), "{other}");
+        }
     }
 
     #[test]

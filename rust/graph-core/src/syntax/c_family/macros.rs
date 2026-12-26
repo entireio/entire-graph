@@ -71,6 +71,16 @@ fn tokens(root: Node, src: &[u8], grammar: *const c_void, directives: bool, out:
             _ => {}
         }
         let conditional = ty.starts_with(b"preproc_if") || ty.starts_with(b"preproc_el");
+        // Nothing in an `#if 0` block is defined; its #else branch is a sibling.
+        if ty == b"preproc_if"
+            && n.field(b"condition")
+                .is_some_and(|c| c.text(src).trim_ascii() == b"0")
+        {
+            if let Some(alternative) = n.field(b"alternative") {
+                stack.push(alternative);
+            }
+            continue;
+        }
         if ty.starts_with(b"preproc_") && !conditional {
             continue;
         }
@@ -121,11 +131,15 @@ fn declared_parameter(def: Node, value: Node, src: &[u8], grammar: *const c_void
         return None;
     }
     let mut n = declaration.field(b"declarator")?;
+    // In C++ `f(x);` declares `x` inside parentheses alone. A declaration
+    // macro's name sits under a pointer, function, array or initializer.
+    let mut declares = false;
     for _ in 0..LIMIT {
         if n.ty() == b"identifier" {
             let name = n.text(&snippet);
-            return params.iter().position(|p| *p == name);
+            return params.iter().position(|p| *p == name).filter(|_| declares);
         }
+        declares |= n.ty() != b"parenthesized_declarator";
         n = n.field(b"declarator").or_else(|| {
             n.children()
                 .into_iter()
@@ -172,7 +186,10 @@ pub(in crate::syntax) fn type_arguments(
     let mut all = Vec::new();
     let (directive_root, directive_src) = directives.unwrap_or((root, src));
     tokens(directive_root, directive_src, grammar, true, &mut all);
-    if all.is_empty() {
+    if !all
+        .iter()
+        .any(|t| matches!(t, Token::Define(_, _, Some(_))))
+    {
         return Vec::new();
     }
     tokens(root, src, grammar, false, &mut all);
@@ -197,6 +214,7 @@ pub(in crate::syntax) fn type_arguments(
                 if let Some(&binding) = active.get(&src[name.clone()]).filter(|_| open) {
                     let (args, end) = arguments(&all, i + 2, src);
                     for (index, arg) in args.into_iter().enumerate() {
+                        let Some(arg) = arg else { continue };
                         if index != binding
                             && src[arg.clone()].contains(&b'*')
                             && pointer_type(&src[arg.clone()], grammar)
@@ -215,8 +233,9 @@ pub(in crate::syntax) fn type_arguments(
 }
 
 // Top-level arguments of a call whose "(" precedes `start`, and the index
-// after its ")". An unbalanced call yields no arguments.
-fn arguments(all: &[Token], start: usize, src: &[u8]) -> (Vec<Range<usize>>, usize) {
+// after its ")". An empty argument keeps its position as None, and an
+// unbalanced call yields no arguments.
+fn arguments(all: &[Token], start: usize, src: &[u8]) -> (Vec<Option<Range<usize>>>, usize) {
     let mut args = Vec::new();
     let mut depth = 0usize;
     let mut current: Option<Range<usize>> = None;
@@ -227,12 +246,14 @@ fn arguments(all: &[Token], start: usize, src: &[u8]) -> (Vec<Range<usize>>, usi
         match &src[r.clone()] {
             b"(" | b"[" | b"{" => depth += 1,
             b")" if depth == 0 => {
-                args.extend(current);
+                if current.is_some() || !args.is_empty() {
+                    args.push(current);
+                }
                 return (args, i + 1);
             }
             b")" | b"]" | b"}" => depth = depth.saturating_sub(1),
             b"," if depth == 0 => {
-                args.extend(current.take());
+                args.push(current.take());
                 continue;
             }
             b";" => return (Vec::new(), i),
