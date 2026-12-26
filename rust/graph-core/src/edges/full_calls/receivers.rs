@@ -870,9 +870,18 @@ impl<'a> Calls<'a> {
                 } else {
                     // A nested type `using static` imports is hidden by any
                     // value of its name, as an event is in `Foo.Invoke()`.
-                    let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
+                    // The tree is read only where such a directive applies.
                     let at = offset + raw.start();
-                    nested = self.csharp_static_nested(from, scopes.as_deref(), raw.as_str(), at);
+                    if self
+                        .type_imports
+                        .csharp_static_types(&from.file_path, at)
+                        .next()
+                        .is_some()
+                    {
+                        let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
+                        nested =
+                            self.csharp_static_nested(from, scopes.as_deref(), raw.as_str(), at);
+                    }
                     self.qualified_receiver(&stripped, raw)
                 }
             } else {
