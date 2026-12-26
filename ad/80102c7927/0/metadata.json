@@ -1,0 +1,50 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "ad80102c7927",
+  "session_id": "912789ca-e87b-40f4-8796-093f24239b24",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T10:04:32.161905Z",
+  "branch": "codex/3516-header-parsing-rust-tests",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/provider.go",
+    "internal/sem/testdata/rust-multilang-relations.ndjson.golden",
+    "rust/graph-core/src/stream.rs"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "turn_id": "179500afdfb3",
+  "previous_checkpoint_id": "950f88eb50d1",
+  "checkpoint_transcript_start": 380,
+  "transcript_lines_at_start": 380,
+  "compact_transcript_start": 51,
+  "token_usage": {
+    "input_tokens": 4,
+    "cache_creation_tokens": 1160,
+    "cache_read_tokens": 279713,
+    "output_tokens": 1188,
+    "api_call_count": 2
+  },
+  "session_token_usage": {
+    "input_tokens": 101,
+    "cache_creation_tokens": 128241,
+    "cache_read_tokens": 5089863,
+    "output_tokens": 42463,
+    "api_call_count": 51
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
