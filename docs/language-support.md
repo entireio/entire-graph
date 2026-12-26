@@ -225,11 +225,16 @@ class body and its methods, a metaprogramming call on any other receiver
 that is not a constant counts as one on `self`, since it may be `self` under
 another name: a local variable assigned from `self`, `itself`, a block
 parameter of `then`, or the result of `send` with a computed name. In the
-body, any other call on a receiver that may be the class, such as an
-instance variable, a chain of calls starting from `self` or from no
-receiver, or a parameter of a block given to a call that mentions `self`
-(`Hooks.each(self) { |k| k.has_many :items }`), counts as a call on the
-class by the rule for the body.
+body, any other call on a value that may be the class or hold it counts as
+a call on the class by the rule for the body: a value with `self`, an
+instance, class or global variable, or a parameter of a block given such a
+value anywhere in it, as in `[@me].first.has_many :items`,
+`Wrap.new(self).has_many :items` or `Hooks.each(self) { |k| k.has_many :items }`.
+Text, symbols and numbers are values of their own, so a constant list such
+as `%w[a b].freeze` changes nothing. A call on a constant in the body or in
+top-level code, such as `C.has_many :items`, counts as a call on that
+constant's class by the same rule, and a constant assigned such a value in
+the body, as in `ME = self`, counts as metaprogramming on the class.
 
 The repository's superclasses above the defining class, reopenings of
 `Object`, `BasicObject`, `Kernel`, `Module` and `Class`, and top-level code

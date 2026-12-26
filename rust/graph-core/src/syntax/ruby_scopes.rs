@@ -70,6 +70,9 @@ const NAMING: &[&[u8]] = &[
 const PATH_BYTES: usize = 1024;
 const DEPTH: usize = 64;
 
+/// The most nodes `tainted` reads of one value.
+const TAINT_NODES: usize = 4096;
+
 /// The lexical paths of the enclosing declarations, innermost first and
 /// without the top level. Each declaration adds one link to the list of
 /// the one around it, and every fact and constant inside shares it, so no
@@ -313,39 +316,31 @@ fn is_self(node: Node) -> bool {
     unwrapped(node).is_some_and(|n| n.ty() == b"self")
 }
 
-// Whether a receiver `is_self` does not accept may still be `self`: a
-// chain of calls starting from `self`, from no receiver or from a variable,
-// or a parameter of a block that may yield `self`. A constant or a literal
-// is not, unless it holds `self`, which `mentions_self` sees.
-fn may_be_self(node: Node, locals: &Locals, src: &[u8]) -> bool {
-    let mut part = node;
-    loop {
-        let Some(n) = unwrapped(part) else {
-            return true;
-        };
-        part = match n.ty() {
-            b"self" | b"instance_variable" | b"class_variable" | b"global_variable" => return true,
-            b"identifier" => return locals.frame(n.text(src)).map_or(true, |f| f.yields_self),
-            b"call" => match n.field(b"receiver") {
-                Some(r) => r,
-                None => return true,
-            },
-            _ => return mentions_self(n),
-        };
-    }
-}
-
-// Whether `self` occurs anywhere in a node, as in `[self]`. Past 256 nodes
-// it counts as present, so a long chain costs no more per call.
-fn mentions_self(node: Node) -> bool {
+// Whether a value may be `self`, or hold it: anywhere inside it, `self`,
+// an instance, class or global variable, or a parameter of a block that
+// may be given `self`, as in `[@me].first` or `Wrap.new(self)`. Text,
+// symbols and numbers are values of their own and are not entered, so a
+// constant list of any length is plain. A bare name that is no parameter
+// is not counted: in a class body it is a call on the class already. Past
+// `TAINT_NODES` nodes the value counts as one that may be `self`.
+fn tainted(node: Node, locals: &Locals, src: &[u8]) -> bool {
     let mut todo = vec![node];
     let mut seen = 0;
     while let Some(n) = todo.pop() {
         seen += 1;
-        if n.ty() == b"self" || seen > 256 {
+        if seen > TAINT_NODES {
             return true;
         }
-        todo.extend(n.children());
+        match n.ty() {
+            b"self" | b"instance_variable" | b"class_variable" | b"global_variable" => return true,
+            b"identifier" if locals.frame(n.text(src)).is_some_and(|f| f.yields_self) => {
+                return true
+            }
+            b"string" | b"string_array" | b"symbol_array" | b"simple_symbol"
+            | b"delimited_symbol" | b"integer" | b"float" | b"rational" | b"complex"
+            | b"character" | b"regex" | b"heredoc_body" | b"comment" => {}
+            _ => todo.extend(n.children()),
+        }
     }
     false
 }
@@ -767,6 +762,14 @@ pub(crate) fn facts(
                         } else {
                             assigned.insert(path);
                         }
+                        // `ME = self` in the body names the class anew.
+                        let value = n.field(b"right");
+                        if on_class(at.role)
+                            && !main
+                            && value.is_some_and(|v| tainted(v, &at.locals, src))
+                        {
+                            add(&mut out, Fact::Meta);
+                        }
                     }
                 }
                 if let Some(left) = left {
@@ -839,15 +842,24 @@ pub(crate) fn facts(
                 if !known && !facts.is_empty() {
                     facts = vec![Fact::Meta];
                 }
-                // Any other call in the body on what may be the class, such
-                // as `[self].each { |k| k.has_many :x }`, counts as one on it.
-                let maybe = receiver.is_some_and(|r| may_be_self(r, &at.locals, src));
-                if !known && facts.is_empty() && on_class(at.role) && maybe {
+                // In the body, any other call on what may be the class, such
+                // as `[@me].first.has_many :x`, counts as a call on it, and a
+                // call on a constant as a call on that constant, which may
+                // name the class.
+                let body = on_class(at.role);
+                let maybe =
+                    body && receiver.is_some_and(|r| !is_self(r) && tainted(r, &at.locals, src));
+                let constant = matches!(&target, Some(Ok(o)) if matches!(**o, Owner::Constant(_)));
+                if body && facts.is_empty() && ((!known && maybe) || (known && constant)) {
                     facts.push(Fact::Macro(String::from_utf8_lossy(method).into_owned()));
                 }
-                // A block given to this call may be passed `self`.
-                inner.yields_self = receiver.map_or(true, |r| is_self(r) || maybe)
-                    || arguments(n).into_iter().any(mentions_self);
+                // A block given to this call in the body may be passed
+                // `self`.
+                inner.yields_self = body
+                    && (receiver.map_or(true, |r| is_self(r) || maybe)
+                        || arguments(n)
+                            .into_iter()
+                            .any(|a| tainted(a, &at.locals, src)));
                 // `private` in `class << self`, bare or on `self`, hides
                 // class methods.
                 if receiver.map_or(true, is_self)
@@ -1034,6 +1046,20 @@ mod tests {
                 "{name} in {facts:?}"
             );
         }
+        assert!(!facts.contains(&Fact::Meta), "{facts:?}");
+        // A call on a constant in the body is one on that constant, and a
+        // constant assigned `self` names the class anew.
+        let src = "class C\n  C.has_many :items\n  ME = self\nend\n";
+        let found = parsed(src).facts;
+        let on_c = (
+            Owner::Constant(named(&["C"], "C")),
+            Fact::Macro("has_many".into()),
+        );
+        assert!(
+            found.iter().any(|(o, f)| (&**o, f) == (&on_c.0, &on_c.1)),
+            "{found:?}"
+        );
+        assert!(owned(src, "C").contains(&Fact::Meta));
     }
 
     #[test]
@@ -1118,9 +1144,16 @@ mod tests {
                 (top.clone(), Fact::Mixin(Some(named(&[], "M")))),
                 (top.clone(), Fact::Meta),
                 (top.clone(), Fact::Mixin(Some(named(&[], "N")))),
+                // Top-level calls on it, which may run code that changes it.
+                (top.clone(), Fact::Macro("new".into())),
+                (top.clone(), Fact::Macro("limit".into())),
                 (top, Fact::Singleton("limit".into(), None)),
                 (Owner::Path("Api".into()), Fact::Module),
                 (Owner::Constant(named(&["Api"], "C")), Fact::Meta),
+                (
+                    Owner::Constant(named(&["Api"], "C")),
+                    Fact::Macro("singleton_class".into()),
+                ),
             ]
         );
     }

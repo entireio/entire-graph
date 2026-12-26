@@ -1152,6 +1152,13 @@ end
             "  Hooks.each(self) { |k| k.has_many :items }",
             "  @me.has_many :items",
             "  Hooks.each([self]) { |k| k.has_many :items }",
+            "  Hooks.each(@me) { |k| k.has_many :items }",
+            "  @all = [self]\n  @all[0].has_many :items",
+            "  (@me || Other).has_many :items",
+            "  Hooks.for(self).each { |k| k.has_many :items }",
+            "  Wrap.new(self).has_many :items",
+            "  C.has_many :items",
+            "  ME = self",
         ] {
             assert_eq!(
                 found(&c(body, "self.class.limit")),
@@ -1180,9 +1187,16 @@ end
                 "{run}"
             );
         }
+        let codes: Vec<String> = (0..400).map(|i| format!("c{i}")).collect();
+        let countries = format!("  COUNTRIES = %w[{}].freeze", codes.join(" "));
+        let pairs: Vec<String> = (0..400).map(|i| format!("\"k{i}\" => {i}")).collect();
+        let table = format!("  TABLE = {{ {} }}.freeze", pairs.join(", "));
         for body in [
             "  (self).attr_reader :size",
             "  (self).private :run",
+            "  KEYS = %w[a b].map { |k| k.upcase }.freeze\n  Hooks.each(1) { |k| k.strip }",
+            &countries,
+            &table,
             &initialize("Logger.new.info(:x)\n    items.each { |i| i.strip }"),
         ] {
             assert_eq!(found(&c(body, "self.class.limit")), ["C.limit:7"], "{body}");
