@@ -712,3 +712,120 @@ end
 "#;
     assert_calls(&[("main.ml", source)], &[]);
 }
+
+#[test]
+fn a_binding_of_the_enclosing_module_after_an_open_shadows_it() {
+    let source = r#"module Square = struct
+  let make s = s
+end
+module User = struct
+  open Square
+  let make x = x + 1
+  let run () = make 1
+end
+"#;
+    assert_calls(
+        &[("main.ml", source)],
+        &["main.ml:method:User.run -> main.ml:method:User.make"],
+    );
+}
+
+#[test]
+fn an_open_in_an_anonymous_structure_gives_no_edge() {
+    let source = r#"module Square = struct
+  let make s = s
+end
+module Other = struct
+  module Square = struct
+    let make s = s + 1
+  end
+end
+include struct
+  open Other
+  let run () = Square.make 1
+end
+"#;
+    assert_calls(&[("main.ml", source)], &[]);
+}
+
+#[test]
+fn an_open_outside_the_repository_may_rebind_a_module_of_the_file() {
+    // `Base` may hold an `Option`, so the module of the file is not known
+    // to be meant; another file's module stays reachable.
+    let source = r#"module Option = struct
+  let value o = o
+end
+open Base
+let f o = Option.value o
+let g () = Geo.make 1
+"#;
+    assert_calls(
+        &[("main.ml", source), ("geo.ml", "let make x = x\n")],
+        &["main.ml:function:g -> geo.ml:function:make"],
+    );
+}
+
+#[test]
+fn a_parameter_or_local_module_hides_another_file_of_that_name() {
+    let source = r#"module type S = sig val make : int -> int end
+module Base = struct
+  let make s = s
+end
+module Wrap (X : S) = struct
+  include X
+end
+module W = Wrap (Base)
+module Make (X : S) = struct
+  let f () = X.make 1
+end
+let run () = W.make 2
+let packed (module M : S) = M.make 3
+let local () =
+  let module M = Base in
+  M.make 4
+"#;
+    assert_calls(
+        &[
+            ("main.ml", source),
+            ("x.ml", "let make x = x\n"),
+            ("m.ml", "let make x = x\n"),
+        ],
+        &[],
+    );
+}
+
+#[test]
+fn an_alias_or_application_in_another_file_gives_no_edge() {
+    // The engine does not follow another file's alias or application, and
+    // the members of a functor argument are not the application's.
+    let geo = r#"module Square = struct
+  let make s = s
+end
+module S = Square
+module type ARG = sig val scale : int end
+module Make (X : ARG) = struct
+  let scale = X.scale
+  let grow n = n * X.scale
+end
+module Ten = Make (struct let scale = 1 end)
+"#;
+    let main = "let a () = Geo.S.make 1\nlet b () = Geo.Ten.scale\nlet c () = Geo.Square.make 2\n";
+    assert_calls(
+        &[("geo.ml", geo), ("main.ml", main)],
+        &["main.ml:function:c -> geo.ml:method:Square.make"],
+    );
+}
+
+#[test]
+fn an_included_application_from_outside_the_repository_keeps_other_files() {
+    let source = r#"module T = struct
+  type t = int
+  include Comparable.Make (Int)
+  let build () = Geo.make 1
+end
+"#;
+    assert_calls(
+        &[("main.ml", source), ("geo.ml", "let make x = x\n")],
+        &["main.ml:method:T.build -> geo.ml:function:make"],
+    );
+}

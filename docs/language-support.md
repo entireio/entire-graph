@@ -193,28 +193,34 @@ The first name is looked up in scope at the call. The latest item before the
 call that binds it decides: a module declared as an item of the file or of a
 module that encloses the call (a functor's body included), or an `open` or
 `include` of a module that provides that name. Such a module hides another
-file of the same name. Without one, and in a file with a syntax error, the
-qualifier names another file, as in `Geo.Square.make`. A module inside a
+file of the same name. Over a module of the file, an open that may provide
+the name, a module outside the repository included, leaves the call without
+an edge. Without a module of the file in play, and in a file with a syntax
+error, the qualifier names another file, as in `Geo.Square.make`. A module inside a
 functor argument, a first-class module, a constrained module expression or a
 signature declares nothing in scope. A call into a module of the same file
 binds at confidence 0.92 (0.8 from top-level code such as `let () = ...`),
 into another file's module at 0.90.
 
-An alias (`module S = Square`) is followed to its target, in the file or in
-another file. A call into a functor application (`module Ten = Make (Arg)`,
-then `Ten.scale`) binds to the member of the functor's body when the functor
-is in the repository, in the file or in another file; a functor outside the
-repository, such as one from a library, gives no edge.
+An alias declared in the file (`module S = Square`) is followed to its
+target, in the file or in another file (`module G = Geo.Square`). A call into
+a functor application declared in the file (`module Ten = Make (Arg)`, then
+`Ten.scale`) binds to the member of the functor's body when the functor is in
+the repository, in the file or in another file; a functor outside the
+repository, such as one from a library, gives no edge. An alias or a functor
+application declared in another file's module is not followed: `Geo.S.make`
+gives no edge when `geo.ml` declares `module S = Square`.
 
 A bare call binds as the language scopes it. A local name comes first. Then
-the latest of the file-level `let` bindings and the `open` or `include` items
-before the call decides, so `open Square` after `let area` makes `area` mean
+the latest of the `let` bindings of the file or of a module that encloses the
+call and the `open` or `include` items before the call decides, so `open Square` after `let area` makes `area` mean
 `Square.area`, a later `open Circle` shadows `open Square` for `make`, and a
 `let make` after both shadows them. An open of a module of the file or of
 another file offers that module's own bindings, so `open Geo` offers the
 top-level `make` of `geo.ml` but not `Geo.Square.make`. Such a call binds at
-confidence 0.84 with resolution `import_resolved`. A module outside the
-repository is taken to provide nothing, so it shadows no binding.
+confidence 0.84 with resolution `import_resolved`. For values, a module
+outside the repository is taken to provide nothing, so it shadows no
+binding.
 
 Some calls get no `CALLS` edge:
 
@@ -222,7 +228,10 @@ Some calls get no `CALLS` edge:
   functor takes from its parameter
 - calls through a module name that a local open, a `let module`, a
   `(module M : S)` pattern (in the binding, function, match case, method or
-  class it is a parameter of) or a functor parameter may have rebound
+  class it is a parameter of), a functor parameter, or an `open` or `include`
+  inside an anonymous structure such as `include struct ... end` may have
+  rebound; a `let module`, pattern or parameter of that name also hides
+  another file of the name
 - calls to a member that a later `include` in its module may replace
 - bare calls after an `open` whose module may or may not provide the name,
   such as a module whose own binding a later `include` may replace, or an

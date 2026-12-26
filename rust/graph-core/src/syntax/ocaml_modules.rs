@@ -18,9 +18,13 @@ pub(crate) struct Modules {
     pub opens: Vec<Open>,
     /// Where something other than an item can bind a module name: a local
     /// open, a `let module`, a `(module M : S)` pattern in the binding,
-    /// function, match case, method or class it is a parameter of, and a
-    /// functor parameter in its functor.
+    /// function, match case, method or class it is a parameter of, a
+    /// functor parameter in its functor, and an `open` or `include` in a
+    /// structure that declares no module, such as `include struct ... end`.
     pub rebinds: Vec<Range<usize>>,
+    /// The module name each `let module`, `(module M : S)` pattern and
+    /// functor parameter binds, with where it is in effect.
+    pub names: Vec<(String, Range<usize>)>,
 }
 
 pub(crate) struct Module {
@@ -58,8 +62,14 @@ pub(crate) struct Open {
     pub range: Range<usize>,
     /// The end of the structure the item is in effect for.
     pub scope: usize,
-    /// The module path it opens, when it opens a plain path.
+    /// The module path it opens, when it opens a plain path or a functor
+    /// application, whose functor path it then is.
     pub path: Option<String>,
+    /// `open F (X)` or `include F (X)`: the path names a functor.
+    pub applied: bool,
+    pub include: bool,
+    /// The start of the declared module whose structure holds the item.
+    pub owner: Option<usize>,
 }
 
 /// None when the tree has an error, so no module of the file is known.
@@ -84,20 +94,32 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
         for n in container.children() {
             match n.ty() {
                 b"open_module" | b"include_module" => {
-                    let path = n
+                    let target = n
                         .children()
                         .into_iter()
-                        .find(|c| c.ty() == b"module_path")
+                        .find(|c| matches!(c.ty(), b"module_path" | b"module_application"));
+                    let applied = target.is_some_and(|t| t.ty() == b"module_application");
+                    let path = target
+                        .and_then(|t| if applied { self::applied(t) } else { Some(t) })
                         .map(text);
-                    if n.ty() == b"include_module" {
+                    let include = n.ty() == b"include_module";
+                    if include && !applied {
                         if let Some(owner) = owner {
                             out.declared[owner].includes.push((n.start(), path.clone()));
+                        }
+                    } else if include {
+                        // A functor's result may hold anything.
+                        if let Some(owner) = owner {
+                            out.declared[owner].includes.push((n.start(), None));
                         }
                     }
                     out.opens.push(Open {
                         range: n.start()..n.end(),
                         scope: container.end(),
                         path,
+                        applied,
+                        include,
+                        owner: owner.map(|i| out.declared[i].range.start),
                     });
                 }
                 b"module_definition" => {
@@ -151,12 +173,31 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             }
         }
     }
+    let bound: std::collections::HashSet<usize> = out.opens.iter().map(|o| o.range.start).collect();
+    // The name a binder binds is the first module name in it.
+    let name = |n: Node| -> Option<String> {
+        let mut stack = vec![n];
+        while let Some(n) = stack.pop() {
+            if n.ty() == b"module_name" {
+                return Some(text(n));
+            }
+            stack.extend(n.children().into_iter().rev());
+        }
+        None
+    };
     let mut stack = vec![root];
     while let Some(n) = stack.pop() {
         match n.ty() {
+            b"open_module" | b"include_module" if !bound.contains(&n.start()) => {
+                out.rebinds
+                    .push(n.start()..n.parent().map_or(n.end(), Node::end));
+            }
             b"module_parameter" => {
                 let scope = n.parent().map_or(n.end(), Node::end);
                 out.rebinds.push(n.start()..scope);
+                if let Some(name) = name(n) {
+                    out.names.push((name, n.start()..scope));
+                }
             }
             // The pattern binds its name in what it is a parameter or a
             // case of, a method of a class included.
@@ -177,6 +218,9 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
                     }
                 }
                 out.rebinds.push(n.start()..scope.end());
+                if let Some(name) = name(n) {
+                    out.names.push((name, n.start()..scope.end()));
+                }
             }
             b"let_open_expression"
             | b"let_open_class_expression"
@@ -184,6 +228,11 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
             | b"local_open_pattern"
             | b"let_module_expression" => {
                 out.rebinds.push(n.start()..n.end());
+                if n.ty() == b"let_module_expression" {
+                    if let Some(name) = name(n) {
+                        out.names.push((name, n.start()..n.end()));
+                    }
+                }
             }
             _ => {}
         }
