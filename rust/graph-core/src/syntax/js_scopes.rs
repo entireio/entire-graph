@@ -1761,8 +1761,15 @@ impl Scan {
             failures.push(d);
             return None;
         };
-        let root = unsafe { ts_tree_root_node(tree.0) };
-        let src = &file.content;
+        Some(Self::module_facts_from_tree(
+            unsafe { ts_tree_root_node(tree.0) },
+            &file.content,
+        ))
+    }
+
+    // A loader site can check the same lexical bindings while the original
+    // tree is still available, without reparsing the file.
+    pub(super) fn module_facts_from_tree(root: Node, src: &[u8]) -> ModuleFacts {
         let mut facts = ModuleFacts {
             module: root
                 .children()
@@ -1962,7 +1969,7 @@ impl Scan {
         facts.globals.sort_unstable_by_key(|r| r.start);
         facts.hidden.sort_unstable_by_key(|r| r.start);
         facts.namespaces.sort_unstable_by_key(|(_, r)| r.start);
-        Some(facts)
+        facts
     }
 
     // The scope walk and lazily resolved spec exports must see the same

@@ -7,4 +7,4 @@ symbol TypeScript:t.ts:function:cmp 1-4 "async function cmp(a: number, c: number
 DEFINES file:m.ts -> TypeScript:m.ts:variable:x exact 1 file/symbol
 DEFINES file:t.ts -> TypeScript:t.ts:function:cmp exact 1 file/symbol
 IMPORTS file:t.ts -> file:m.ts import_resolved 0.95 module/file
-records sha256 477866a92cfd917d2f6c33688868dbb0c756f98f6fbf76b09fe8ff1bf368850c
+records sha256 8c9ae2eb0fc26b680dc3f91e38c3db42be09d7b98f1ab2c0c3a7468cb32abf2b

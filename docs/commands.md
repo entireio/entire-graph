@@ -16,7 +16,7 @@ Flags accept `--flag value` or `--flag=value` and may come in any order with
 positional arguments. A flag that takes one value may be given once; only
 flags documented as repeatable, such as `--ignore-file`, may repeat.
 Every command that reads a repository's graph (`query`, `neighbors`, `impact`,
-`def`, `explain`, `file`, `path`, `entry-points`, `symbols`,
+`def`, `explain`, `file`, `path`, `entry-points`, `cycles`, `symbols`,
 `edges`, `snapshot`, `index`, `context`, `store`, `health`, `diff`, `commit`,
 `checkpoint`, `relation-diff` and `risk`) takes the same repeatable
 `--ignore-file` and `--include-file` inputs, so a command reads the index that
@@ -28,7 +28,7 @@ was built with the same policy.
 
 | Code | Meaning |
 | --- | --- |
-| 0 | The command succeeded and found what it was asked for. |
+| 0 | The command succeeded. This includes `cycles` finding no cycles. |
 | 1 | Error: bad arguments, no repository, no commits, a failed build. |
 | 2 | No match: `query` returned no results, or `def`, `neighbors` or `impact` found no exact match for the name. Fuzzy candidates are still printed. `file` found no indexed file, `path` no symbol or no recorded path, and `entry-points` no entry point. |
 | 3 | Ambiguous: the name matched more than one definition. All of them are printed with the selector that narrows to one. |
@@ -105,14 +105,42 @@ and the reason.
 
 These read the full graph of the working tree by default, or the committed
 tree with `--head`, through the same cache as `neighbors`. Each takes
-`--format text|json` (default text), `--limit` (except `path`, bounded by `--max-depth`), `--profile`, `--cache-dir`,
-`--no-cache` and the policy files.
+`--format text|json` (default text), `--profile`, `--cache-dir`, `--no-cache`
+and the policy files. `file` and `entry-points` accept `--limit`, and `path`
+accepts `--max-depth`. `cycles` needs the full profile for import evidence.
 
 | Command | What it does |
 | --- | --- |
 | `file <path>...` | What a file defines (with nesting), what it imports (internal targets first, with resolution and confidence), and which files import it. A unique path suffix names a file. Exit 2 when no indexed file matches. |
 | `path --from A --to B` | The shortest recorded path between two symbols over the call family, or `--relation` types, with each hop's relation, confidence and call line. Reports a reverse path when only `B` reaches `A`; `--undirected` crosses relations either way. Exit 2 when no path is recorded within `--max-depth` (default 8). |
 | `entry-points` | Routes (`HANDLES_ROUTE`, `HANDLES_GRPC`, `HANDLES_GRAPHQL`, `HANDLES_TRPC`, and file-based routes such as Next.js `src/app/**/route.ts`) with their handlers, tools (`HANDLES_TOOL` and tool symbols), functions and methods named `main`, and jobs (CI workflow jobs, Kubernetes `Job` and `CronJob` resources). `--kind` selects kinds. Exit 2 when none is recorded. |
+| `cycles` | File import cycles, grouped by strongly connected component. `--condensed` shows every component and highlights pairs joined by a single edge. |
+
+Run `entire graph cycles --repo .` to see which files can reach one another
+through recorded `IMPORTS`. A group lists every internal file edge, so loops
+that share a file appear together. A single file qualifies only if it imports
+itself. External targets are excluded. With no cycles the command prints
+`No import cycles recorded.` and exits 0. JSON returns an empty `cycles` array.
+
+A `breakable` label identifies a possible place to split a cycle. The engine
+recognizes function-local imports in Python, JavaScript and TypeScript
+(including scripts in Vue, Svelte and Astro), PHP includes, Lua loaders
+and Bash source commands. JavaScript default arguments run when the
+function is called. Python defaults run when it is defined. The positive
+branch of a Python `TYPE_CHECKING` guard also qualifies when the name or
+module resolves to `typing` or `typing_extensions`, including through an alias.
+
+The full snapshot appends `breakable_import` evidence with the reason and
+source line to a resolved import. An eager import between the same files
+keeps the edge unmarked. Missing scope evidence also leaves an edge
+unmarked. The report reflects recorded imports and can be incomplete.
+
+Run `entire graph cycles --repo . --condensed --json` to see `components`
+and directed `links` between them. The two views use the same component
+numbers, so cycle numbers can have gaps. Each indexed file appears in one component,
+including isolated files. Each link's `edge_count` counts distinct importing
+and imported file pairs. When it is one, `single_edge` identifies the exact
+import to inspect. In text this link carries the label `[single edge]`.
 
 For multi-name `def` requests, `--max-context-bytes` covers the entire invocation,
 including every card and body. A positive budget smaller than the number of names

@@ -129,6 +129,7 @@ fn apply_declarations(
     f.solidity = parsed.solidity;
     f.failures.extend(parsed.failures);
     if !syntax_only {
+        f.import_sites = parsed.import_sites;
         f.module_sites = parsed.module_sites;
         f.legacy = parsed.legacy;
         syntax::js_scopes::check_truncation(f);
@@ -180,12 +181,13 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
                             f.cached = false;
                             continue;
                         }
-                        // Keep cached declarations. Recover only the call-site
-                        // information that is absent from private symbol rows.
+                        // Keep cached declarations. Recover call and import
+                        // sites that are absent from private symbol rows.
                         if !syntax_only {
                             if scip_sites && syntax::call_sites::needs_validation(&f.language) {
                                 let parsed = syntax::parse_for_sites(f);
                                 f.call_exclusions = parsed.call_exclusions;
+                                f.import_sites = parsed.import_sites;
                                 f.module_sites = parsed.module_sites;
                                 f.failures.extend(parsed.failures);
                             } else {
@@ -200,6 +202,9 @@ fn populate_for_provider(inv: &mut Inventory, workers: usize, syntax_only: bool,
                                     f.call_exclusions = syntax::call_sites::Exclusions::Native(
                                         state.exclusions.clone(),
                                     );
+                                    if f.language == "Python" {
+                                        syntax::call_sites::restore(f, full);
+                                    }
                                 } else {
                                     syntax::call_sites::restore(f, full);
                                 }

@@ -298,7 +298,13 @@ fn walk<'a, T: Default>(
     let root = unsafe { ts_tree_root_node(tree.0) };
     // Preserve complete receiver sites in partial trees. Annotations
     // and module bindings require a clean scope walk.
-    let mut walker = Walker {
+    let mut walker = walker_for_tree(root, source, symbols);
+    walker.collect(root, None);
+    finish(walker, root.has_error(), root)
+}
+
+fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Walker<'a> {
+    Walker {
         source,
         symbols,
         frames: vec![Frame::default()],
@@ -319,9 +325,46 @@ fn walk<'a, T: Default>(
         class_bodies: HashMap::new(),
         receivers: Vec::new(),
         nested_bodies: HashMap::new(),
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ImportBindings {
+    pub guards: HashSet<usize>,
+    pub loaders: HashSet<usize>,
+}
+
+// Resolve guards and loader aliases on the existing tree, before symbols
+// have IDs. Check calls after the walk, when even a later assignment that
+// makes the loader local to a function is visible.
+pub(super) fn import_bindings(root: Node, src: &[u8]) -> ImportBindings {
+    let mut bindings = ImportBindings::default();
+    let Ok(source) = std::str::from_utf8(src) else {
+        return bindings;
     };
-    walker.collect(root);
-    finish(walker, root.has_error(), root)
+    let mut walker = walker_for_tree(root, source, &[]);
+    walker.collect(root, Some(&mut bindings.guards));
+    for &(scope, name, at) in &walker.calls {
+        let (binding, unbound) = walker.binding(scope, name, at, false, None);
+        if matches!(
+            binding,
+            Some(Binding::Import(("import_module", "importlib")))
+        ) || (binding.is_none() && unbound && name == "__import__")
+        {
+            bindings.loaders.insert(at);
+        }
+    }
+    for &(scope, name, method, at, _) in &walker.selectors {
+        if method == "import_module"
+            && matches!(
+                walker.binding(scope, name, at, false, None).0,
+                Some(Binding::Module("importlib"))
+            )
+        {
+            bindings.loaders.insert(at);
+        }
+    }
+    bindings
 }
 
 // A local class is not a module. Follow each attribute in that class's
@@ -1269,7 +1312,43 @@ impl<'a> Walker<'a> {
             .filter(|t| self.lookup(scope, self.text(*t), t.start()).1)
     }
 
-    fn collect(&mut self, root: Node) {
+    fn typing_guard(&self, scope: usize, mut condition: Node) -> bool {
+        while condition.ty() == b"parenthesized_expression" {
+            let Some(inner) = condition
+                .children()
+                .into_iter()
+                .find(|n| n.ty() != b"comment")
+            else {
+                return false;
+            };
+            condition = inner;
+        }
+        let binding = |n: Node| self.binding(scope, self.text(n), n.start(), false, None).0;
+        match condition.ty() {
+            b"identifier" => matches!(
+                binding(condition),
+                Some(Binding::Import((
+                    "TYPE_CHECKING",
+                    "typing" | "typing_extensions"
+                )))
+            ),
+            b"attribute" => {
+                condition
+                    .field(b"attribute")
+                    .is_some_and(|n| self.text(n) == "TYPE_CHECKING")
+                    && condition.field(b"object").is_some_and(|n| {
+                        n.ty() == b"identifier"
+                            && matches!(
+                                binding(n),
+                                Some(Binding::Module("typing" | "typing_extensions"))
+                            )
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    fn collect(&mut self, root: Node, mut guards: Option<&mut HashSet<usize>>) {
         let mut todo = vec![(root, 0)];
         while let Some((n, scope)) = todo.pop() {
             if n.ty() == b"ERROR" {
@@ -1293,6 +1372,15 @@ impl<'a> Walker<'a> {
                     self.frames[scope].conditional_end.max(n.end());
             }
             match n.ty() {
+                b"if_statement" | b"elif_clause" => {
+                    if let Some(guards) = guards.as_deref_mut() {
+                        if n.field(b"condition")
+                            .is_some_and(|c| self.typing_guard(scope, c))
+                        {
+                            guards.insert(n.start());
+                        }
+                    }
+                }
                 b"function_definition" | b"lambda" => {
                     let Some(body) = n.field(b"body") else {
                         continue;
@@ -1300,10 +1388,15 @@ impl<'a> Walker<'a> {
                     let mut header = scope;
                     let mut id = owner;
                     let mut definition = None;
-                    if let Some(name) = n.field(b"name") {
+                    let name = n.field(b"name");
+                    if let Some(name) = name {
+                        self.bind(scope, self.text(name), body.start(), Binding::Other);
+                    }
+                    // Import-site collection needs the lexical frame and
+                    // parameters, but runs before symbol ownership exists.
+                    if let Some(name) = name.filter(|_| guards.is_none()) {
                         let name_range = name.start()..name.end();
                         let name = self.text(name);
-                        self.bind(scope, name, body.start(), Binding::Other);
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
                         let Some(f) = self
                             .symbols

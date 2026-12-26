@@ -10,3 +10,4 @@
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+corpus/case-1734 fast,full relation IMPORTS file:f_shadow.js -> file:lib/config.js # The function parameter named require receives this call. Treating it as a module loader can create a false import cycle.

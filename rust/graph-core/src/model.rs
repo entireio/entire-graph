@@ -78,6 +78,7 @@ pub struct Diagnostic {
 #[derive(Default, Debug)]
 pub struct Parsed {
     pub legacy: Option<Box<crate::legacy::References>>,
+    pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
     pub call_exclusions: crate::syntax::call_sites::Exclusions,
     pub module_sites: Option<Box<crate::syntax::module_sites::Sites>>,
     pub powershell: Option<Box<crate::syntax::powershell::Script>>,
@@ -164,6 +165,8 @@ pub struct File {
     pub bytes: usize,
     #[serde(skip)]
     pub content: Vec<u8>,
+    #[serde(skip)]
+    pub(crate) import_sites: Option<Box<crate::syntax::import_context::Sites>>,
     #[serde(skip)]
     pub legacy: Option<Box<crate::legacy::References>>,
     #[serde(skip)]

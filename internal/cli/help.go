@@ -364,6 +364,17 @@ var commandDocs = []commandDoc{
 		examples: []string{"entire graph entry-points --repo .", "entire graph entry-points --repo . --kind route --format json"},
 	},
 	{
+		name:    "cycles",
+		group:   groupInspect,
+		summary: "File import cycles and single edges between components",
+		usage:   []string{"entire graph cycles --repo . [--condensed] [--format text|json] [--head]"},
+		long:    "Lists each cyclic strongly connected component and its internal file imports. A breakable label means the graph has evidence of a function-local import or a positive Python TYPE_CHECKING guard. The condensed view groups all indexed files and highlights component pairs joined by one file edge. Reads the working tree by default. Uses the full profile for import evidence. Finding no cycles is a successful result. JSON answers carry next_steps.",
+		flags: append([]flagDoc{
+			{name: "--condensed", desc: "Show every component once and count imports between components"},
+		}, graphLookupDocs("full")...),
+		examples: []string{"entire graph cycles --repo .", "entire graph cycles --head --condensed --format json"},
+	},
+	{
 		name:    "def",
 		group:   groupInspect,
 		summary: "What a name IS: declaration, fields, and method surface",
@@ -662,15 +673,19 @@ var commandDocs = []commandDoc{
 
 // graphLookupFlagDocs are the flags the whole-graph lookups share
 // (graphLookupFlags).
-var graphLookupFlagDocs = []flagDoc{
-	{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
-	{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
-	{name: "--head", desc: "Query the committed tree (cached)"},
-	{name: "--profile", arg: "syntax-only|fast|full", def: "full", desc: "Parsing depth"},
-	{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
-	{name: "--no-cache", desc: "Do not read or write the index cache"},
-	{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
-	{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
+var graphLookupFlagDocs = graphLookupDocs("syntax-only|fast|full")
+
+func graphLookupDocs(profiles string) []flagDoc {
+	return []flagDoc{
+		{name: "--repo", arg: "path", desc: "Repository (default: current repo)"},
+		{name: "--format", arg: "text|json", def: "text", desc: "Output format"},
+		{name: "--head", desc: "Query the committed tree (cached)"},
+		{name: "--profile", arg: profiles, def: "full", desc: "Parsing depth"},
+		{name: "--cache-dir", arg: "path", desc: "Override the shared index cache directory"},
+		{name: "--no-cache", desc: "Do not read or write the index cache"},
+		{name: "--ignore-file", arg: "path", desc: "Extra gitignore-style exclude rules (repeatable)"},
+		{name: "--include-file", arg: "path", desc: "Re-include ignored paths (gitignore-style; not an allowlist)"},
+	}
 }
 
 // providerFlagDocs are shared by the snapshot/symbols/edges bulk-stream commands.
