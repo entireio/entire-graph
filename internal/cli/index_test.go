@@ -23,14 +23,14 @@ func ValidateToken(token string) bool { return token != "" }
 	git(t, repo, "commit", "-m", "initial")
 
 	cacheDir := t.TempDir()
-	run := func() indexResponse {
+	run := func(workers string) indexResponse {
 		t.Helper()
 		var output bytes.Buffer
 		err := Run(t.Context(), Options{
 			Version: "test-version",
 			Env:     EntireEnv{RepoRoot: repo, PluginDataDir: cacheDir},
 			Stdout:  &output,
-		}, []string{"index", "--repo", repo, "--head", "--format", "json"})
+		}, []string{"index", "--repo", repo, "--head", "--format", "json", "--workers", workers})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -41,7 +41,7 @@ func ValidateToken(token string) bool { return token != "" }
 		return response
 	}
 
-	first := run()
+	first := run("1")
 	if first.FormatVersion != 1 || first.Provider != "entire-graph" || first.ProviderVersion != "test-version" {
 		t.Fatalf("unexpected index product binding: %#v", first)
 	}
@@ -58,7 +58,7 @@ func ValidateToken(token string) bool { return token != "" }
 		t.Fatal("warnings must encode as an array")
 	}
 
-	second := run()
+	second := run("8")
 	if first.FilesResolved != 1 || !first.ResolutionFallback || second.FilesResolved != 0 || second.ResolutionFallback {
 		t.Fatalf("resolution cold=%+v hit=%+v", first.IndexResolutionStats, second.IndexResolutionStats)
 	}
@@ -212,5 +212,54 @@ func TestIndexReportsPartialFailuresAndCompleteness(t *testing.T) {
 	}
 	if response.Completeness.Languages["Python"].Files != 1 {
 		t.Fatalf("completeness = %#v", response.Completeness)
+	}
+}
+
+func TestParseWorkerLimits(t *testing.T) {
+	for _, tc := range []struct {
+		env     string
+		args    []string
+		want    int
+		invalid bool
+	}{
+		{"", nil, 0, false},
+		{"3", nil, 3, false},
+		{"bogus", []string{"--workers", "12"}, 12, false},
+		{"-1", nil, 0, true},
+		{"1", []string{"--workers", "0"}, 0, true},
+		{"", []string{"--workers", "many"}, 0, true},
+		{"", []string{"--workers"}, 0, true},
+	} {
+		env := EntireEnv{Workers: tc.env}
+		index, rest, err := parseIndexFlags(tc.args)
+		if err == nil {
+			index.Workers, err = env.resolveWorkers(index.Workers)
+		}
+		if (err != nil) != tc.invalid || len(rest) != 0 || index.Workers != tc.want {
+			t.Errorf("index %+v: workers=%d rest=%v err=%v", tc, index.Workers, rest, err)
+		}
+		stream, rest, err := parseProviderFlags(tc.args)
+		if err == nil {
+			stream.Workers, err = env.resolveWorkers(stream.Workers)
+		}
+		if (err != nil) != tc.invalid || len(rest) != 0 || stream.Workers != tc.want {
+			t.Errorf("stream %+v: workers=%d rest=%v err=%v", tc, stream.Workers, rest, err)
+		}
+	}
+}
+
+func TestWorkerFlagNormalization(t *testing.T) {
+	t.Setenv(envWorkers, "3")
+	if got := EnvFromOS().Workers; got != "3" {
+		t.Fatalf("workers environment = %q", got)
+	}
+	for _, command := range []string{"index", "health", "snapshot", "symbols", "edges"} {
+		args, err := normalizeCommandArgs(command, []string{"--workers=4"})
+		if err != nil || len(args) != 2 || args[0] != "--workers" || args[1] != "4" {
+			t.Errorf("%s: normalized %q, err %v", command, args, err)
+		}
+		if _, err := normalizeCommandArgs(command, []string{"--workers=4", "--workers", "2"}); err == nil {
+			t.Errorf("%s accepted duplicate --workers", command)
+		}
 	}
 }
