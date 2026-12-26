@@ -72,7 +72,10 @@ pub(crate) fn csharp_name(n: Node, src: &str) -> Option<&str> {
 /// such as `global` or `var`, by that token's kind; `var` as an implicit
 /// type; and a plain `identifier` spelling a contextual keyword, such as
 /// `value`, `dynamic` or `nameof`, only when it is not verbatim. `@this`,
-/// `@global` and `@value` are identifiers, never keywords.
+/// `@global` and `@value` are identifiers, never keywords. A plain
+/// identifier `value` or `dynamic` is the keyword only where its context
+/// makes it one (`value` in a setter is also a name), so a caller decides
+/// from the node's position, not from this answer alone.
 pub(crate) fn csharp_keyword(n: Node, src: &str) -> Option<&'static str> {
     let contextual = |kind: &[u8]| CONTEXTUAL.iter().find(|k| k.as_bytes() == kind).copied();
     match n.ty() {

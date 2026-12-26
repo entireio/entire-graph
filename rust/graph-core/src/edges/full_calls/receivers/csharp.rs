@@ -499,10 +499,12 @@ mod tests {
 
     #[test]
     fn verbatim_twins_of_keywords_are_names() {
-        // The keyword `global::` names the global namespace; `@global::` is
-        // the using alias `@global`, which this pass does not follow, so it
-        // never binds the global N.T. An alias named like a namespace
-        // elsewhere names its target.
+        // The keyword `global::` names the global namespace; `@global::`
+        // qualifies by the using alias `@global` and so never binds the
+        // global N.Tool. The using scanner does not record an alias spelled
+        // `@global`, so neither `@global::` nor `@global.` gets an edge yet;
+        // Other.N.Tool would be the right one. An alias named like a
+        // namespace elsewhere names its target.
         let sources = [
             (
                 "N.cs",
@@ -533,13 +535,21 @@ mod tests {
         ];
         let edges = calls(&sources);
         assert_eq!(targets(&edges, "U.Keyword"), ["N.cs:Tool.Ping"]);
-        assert!(targets(&edges, "U.Verbatim").is_empty(), "{edges:?}");
-        assert!(targets(&edges, "U.Dotted").is_empty(), "{edges:?}");
+        for from in ["U.Verbatim", "U.Dotted"] {
+            assert!(
+                !targets(&edges, from).contains(&"N.cs:Tool.Ping"),
+                "{from}: {edges:?}"
+            );
+        }
         assert_eq!(targets(&edges, "U.Alias"), ["Other.cs:Tool.Ping"]);
 
-        // `this` and `base` are the instance; `@this` and `@base` are
-        // variables, which hide a type of the same name. The implicit type
-        // `var` declares nothing, while `@var` declares the variable var.
+        // `this` and `base` are the instance and form no receiver chain; the
+        // field Inner is found by the member pass. `@this` and `@base` are
+        // variables, so their chains get no type edge (a type declared as
+        // `@this` is not found as a path root at all, so the chain test in
+        // `syntax::csharp_paths` is what tells them from the keywords). The
+        // implicit type `var` declares nothing, while `@var` declares the
+        // variable var, which hides the type var.
         let sources = [
             HOLDER,
             (
