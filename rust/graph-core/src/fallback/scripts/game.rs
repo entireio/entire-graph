@@ -344,6 +344,8 @@ struct Vars {
     matches: Vec<Open>,
     // Whether the last line read ends with a `\` that continues it.
     continues: bool,
+    // Whether a lambda read last has its body on the lines under it.
+    opened: bool,
 }
 
 // A `match <expr>:` header whose arms are the lines under it.
@@ -1005,9 +1007,8 @@ fn expression(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, ou
             k += 1;
             continue;
         }
-        let named = b.word(k + 1).is_some() && b.is(k + 2, Kind::Open(b'('));
-        if b.word(k) == Some("func") && (b.is(k + 1, Kind::Open(b'(')) || named) {
-            k = lambda(b, k + 1 + usize::from(named), end, indent, vars, out);
+        if let Some(open) = lambda_open(b, k) {
+            k = lambda(b, open, end, indent, vars, out);
             continue;
         }
         if b.is(k + 1, Kind::Open(b'(')) {
@@ -1015,6 +1016,18 @@ fn expression(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, ou
         }
         k += 1;
     }
+}
+
+// The bracket a lambda's parameters open at, for a lambda that starts at
+// `k`: `func(...)` or `func name(...)`.
+fn lambda_open(b: &Body, k: usize) -> Option<usize> {
+    if b.word(k) != Some("func") {
+        return None;
+    }
+    if b.is(k + 1, Kind::Open(b'(')) {
+        return Some(k + 1);
+    }
+    (b.word(k + 1).is_some() && b.is(k + 2, Kind::Open(b'('))).then_some(k + 2)
 }
 
 // A lambda whose parameters open at `open`, read one level deeper; past
@@ -1071,6 +1084,7 @@ fn lambda_body(
     // A body on the following lines, outside this logical line, keeps the
     // parameters in effect there.
     if colon + 1 == end {
+        vars.opened = true;
         return end;
     }
     // Each line of a body inside the logical line is a suite of its own,
@@ -1333,10 +1347,10 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
     }
 }
 
-// A class-level logical line: member declarations, which hide global
-// names such as autoloads in their class, and assignments to members in
-// property accessors.
-fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
+// A class-level logical line indented `column` far: member declarations,
+// which hide global names such as autoloads in their class, and assignments
+// to members in property accessors.
+fn class_line(b: &Body, a: usize, end: usize, column: usize, vars: &mut Vars, out: &mut Scan) {
     let mut a = a;
     // A property accessor's body runs to the same `;` as its header.
     let mut carried = None;
@@ -1393,7 +1407,7 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
             _ => {}
         }
         if b.word(k) != Some("enum") {
-            class_writes(b, a, stop, own, vars);
+            class_writes(b, a, stop, column, own, vars, out);
         }
         a = stop + 1;
     }
@@ -1404,32 +1418,56 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
 // of an initializer. An assignment or compound assignment to a bare name
 // or `self.name`, and a loop or pattern variable of a name, write that
 // member. `own` is the declaration the statement starts with and its
-// initializer's `=`.
+// initializer's `=`. A lambda is read as in a function, so its parameters
+// and locals hide the members of their names.
 fn class_writes(
     b: &Body,
     a: usize,
     end: usize,
+    column: usize,
     own: Option<(usize, Option<usize>)>,
     vars: &mut Vars,
+    out: &mut Scan,
 ) {
-    for j in a..end {
+    let mut j = a;
+    while j < end {
+        if let Some(open) = lambda_open(b, j) {
+            j = unseen(vars, out, |vars, out| {
+                lambda(b, open, end, column, vars, out)
+            });
+            continue;
+        }
         if b.is(j, Kind::Assign) || b.is(j, Kind::Update) {
-            if j == a || own.is_some_and(|(_, op)| op == Some(j)) || b.word(j - 1).is_none() {
-                continue;
-            }
-            let h = b.head(j - 1);
-            if let Some(target) = (!b.foreign(h))
-                .then(|| target(&b.names(h, j - 1)))
-                .flatten()
-            {
-                vars.write(b.class, target);
+            if j > a && own.is_none_or(|(_, op)| op != Some(j)) && b.word(j - 1).is_some() {
+                let h = b.head(j - 1);
+                if let Some(target) = (!b.foreign(h))
+                    .then(|| target(&b.names(h, j - 1)))
+                    .flatten()
+                {
+                    vars.write(b.class, target);
+                }
             }
         } else if matches!(b.word(j), Some("for" | "var")) && own.is_none_or(|(k, _)| k != j) {
             if let Some(name) = b.word(j + 1) {
                 vars.write(b.class, Target::Name(name.to_owned()));
             }
         }
+        j += 1;
     }
+}
+
+// Reads class-level code with the function-scope reader: its writes and
+// declarations count, while the calls and connections it finds belong to
+// no function and are dropped.
+fn unseen<R>(vars: &mut Vars, out: &mut Scan, read: impl FnOnce(&mut Vars, &mut Scan) -> R) -> R {
+    let pending = vars.pending.len();
+    let mut scratch = Scan::default();
+    let result = read(vars, &mut scratch);
+    vars.pending.truncate(pending);
+    if out.error.is_none() {
+        out.error = scratch.error;
+    }
+    result
 }
 
 // Reads the logical line that starts at line index `i` from byte `from`,
@@ -1498,7 +1536,10 @@ fn read(
                 });
             }
         }
-        None => class_line(&b, 0, end, vars, out),
+        None => {
+            let line = code[i].as_str();
+            class_line(&b, 0, end, line.len() - line.trim_start().len(), vars, out)
+        }
     }
     i + text.starts.len()
 }
@@ -1719,6 +1760,9 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
     let mut joined = 0;
     // The last line already read as part of a function's logical line.
     let mut body_joined = 0;
+    // The indentation of a class-level statement whose lambda's body is on
+    // the lines under it.
+    let mut lambda_block: Option<usize> = None;
     let raws: Vec<_> = src.lines().collect();
     for (i, (raw, masked)) in raws.iter().zip(code.iter()).enumerate() {
         let line = i + 1;
@@ -1759,6 +1803,11 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             vars.continues = false;
         }
         let continued = line <= joined;
+        if !continued && lambda_block.is_some_and(|col| col >= indent) {
+            lambda_block = None;
+            vars.matches.clear();
+            vars.continues = false;
+        }
         if !continued {
             let records = &vars.records;
             vars.visible.retain(|&r| records[r].indent <= indent);
@@ -1784,10 +1833,11 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             out.extends(class, name, line);
         }
         // A line that opens a function binds the preloads of its inline
-        // body to function variables, as the body's following lines do.
+        // body to function variables, as the body's following lines do, and
+        // so does a line of a class-level lambda's body.
         let declared = re!(r"^(?:static\s+)?(func|signal)\s+(\w+)").captures(s);
         let opens = declared.as_ref().is_some_and(|c| &c[1] == "func");
-        let alias_class = (function.is_none() && !opens).then_some(class);
+        let alias_class = (function.is_none() && !opens && lambda_block.is_none()).then_some(class);
         // A line joined into a function's earlier one had its preloads read
         // with it.
         let binding = if line <= body_joined {
@@ -1795,9 +1845,23 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
         } else {
             preloads((raw, masked, line), 0, alias_class, out)
         };
-        if function.is_none() && !continued {
-            let at = (root, class, &[][..]);
-            joined = read(&raws, &code, i, 0, None, at, &mut vars, out);
+        // Each line has one reader: a line that opens a function, with its
+        // parameters and inline body, is the function's, and a line of a
+        // class-level lambda's body is read as a function's line.
+        if function.is_none() && !continued && !opens {
+            if lambda_block.is_some() {
+                let at = (root, class, &binding[..]);
+                joined = unseen(&mut vars, out, |vars, out| {
+                    read(&raws, &code, i, 0, Some(indent), at, vars, out)
+                });
+            } else {
+                let at = (root, class, &[][..]);
+                vars.opened = false;
+                joined = read(&raws, &code, i, 0, None, at, &mut vars, out);
+                if std::mem::take(&mut vars.opened) {
+                    lambda_block = Some(indent);
+                }
+            }
         }
         if let Some(c) = declared {
             let qualified = format!("{}.{}", out.defs[class].name, &c[2]);

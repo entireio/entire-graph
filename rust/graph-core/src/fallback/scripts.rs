@@ -1773,6 +1773,69 @@ func run():
     }
 
     #[test]
+    fn gdscript_members_shadowed_by_parameters_and_locals_keep_their_facts() {
+        // A function's or lambda's parameter, with or without a default, and
+        // its `var` declare a local that hides the member of their name, on
+        // the declaration's line as on the lines under it: they and the
+        // writes of that local leave the member its class or script. A
+        // write of the member itself still counts, inline as on its own
+        // line, and so does one after the local's scope has ended.
+        let calls = |tail: &str| {
+            let boss = format!(
+                "class_name Boss\nvar m = Enemy.new()\nvar S = preload(\"res://enemy.gd\")\n\
+                 func run():\n    m.hurt()\n    S.hurt()\n{tail}func make():\n    pass\n"
+            );
+            let mut found = gd_calls(&[("boss.gd", &boss), ("enemy.gd", ENEMY)]);
+            found.retain(|(_, to)| to.starts_with("Enemy."));
+            found
+        };
+        let run = |n: usize| vec![("Boss.run".to_owned(), "Enemy.hurt".to_owned()); n];
+        assert_eq!(calls(""), run(2));
+        let shadows = [
+            "func f({name} = null): pass\n",
+            "func f({name}): pass\n",
+            "static func f({name}: Node = null): pass\n",
+            "func f({name} = null):\n    pass\n",
+            "func f(\n    {name} = null\n): pass\n",
+            "func f(): var {name} = 1\n",
+            "func f():\n    var {name} = 1\n",
+            "func f({name} = null): {name} = make()\n",
+            "func f({name}):\n    {name} = make()\n",
+            "func f(): var {name} = 1; {name} = make()\n",
+            "func f():\n    var {name} = 1\n    {name} = make()\n",
+            "func f():\n    make(func({name}): {name} = null)\n",
+            "func f():\n    var cb = func({name} = null):\n        {name} = null\n",
+            "var cb = func({name}): {name} = null\n",
+            "var cb = func({name} = null): pass\n",
+            "var cb = func(): var {name} = 1\n",
+            "var cb = func({name}):\n    {name} = null\n",
+            "var cb = func():\n    var {name} = 1\n    {name} = null\n",
+            "var cb = func():\n    if ready:\n        var {name} = 1\n        {name} = null\n",
+        ];
+        let writes = [
+            "func f(): {name} = make()\n",
+            "func f():\n    {name} = make()\n",
+            "func f(x = null): {name} = x\n",
+            "func f({name}): pass\nfunc g(): {name} = null\n",
+            "func f():\n    if ready:\n        var {name} = 1\n    {name} = null\n",
+            "var cb = func(x): {name} = x\n",
+            "var cb = func(x):\n    {name} = x\n",
+            "var cb = func({name}):\n    pass\nvar hp: int:\n    set(v): {name} = v\n",
+            "var cb = func({name}):\n    pass\nvar other = func(): {name} = null\n",
+        ];
+        for (name, left) in [("m", 1), ("S", 1)] {
+            for shape in shadows {
+                let tail = shape.replace("{name}", name);
+                assert_eq!(calls(&tail), run(2), "{tail}");
+            }
+            for shape in writes {
+                let tail = shape.replace("{name}", name);
+                assert_eq!(calls(&tail), run(left), "{tail}");
+            }
+        }
+    }
+
+    #[test]
     fn gdscript_members_built_as_classes_of_two_scripts_bind_by_name() {
         // A member given `Class.new()` of two scripts has no decided class,
         // so its calls bind by its name, as they do when it is given any
@@ -2374,6 +2437,34 @@ func later():
                 assert_eq!(inline, lines, "{body:?}");
                 assert_eq!(spanning, lines, "{body:?}");
             }
+        }
+        // Parameters and locals that hide members leave the members their
+        // facts, inline as on following lines; a write of a member counts
+        // in both.
+        let members = "var m = Enemy.new()\nvar E = preload(\"res://enemy.gd\")\n";
+        let uses = "func run(c):\n    m.hurt()\n    E.smash()\n";
+        let from_run = |to: &str| ("Boss.run".to_owned(), "CALLS".to_owned(), to.to_owned());
+        for (params, body, kept) in [
+            ("m = null, E = null", &["m = c", "E = c"][..], true),
+            ("m, E", &["m = c", "E = c"], true),
+            ("", &["var m = c", "var E = c", "m = c"], true),
+            ("c = null", &["m = c", "E = c"], false),
+        ] {
+            let lines: String = body.iter().map(|s| format!("    {s}\n")).collect();
+            let [lines, inline, spanning] = [
+                format!("func f({params}):\n{lines}"),
+                format!("func f({params}): {}\n", body.join("; ")),
+                format!("func f(\n    {params}\n): {}\n", body.join("; ")),
+            ]
+            .map(|form| {
+                let boss = format!("class_name Boss\n{members}{form}{uses}");
+                edges("GDScript", &[("boss.gd", &boss), ("enemy.gd", enemy)])
+            });
+            for to in ["Enemy.hurt", "Enemy.smash"] {
+                assert_eq!(lines.contains(&from_run(to)), kept, "{body:?}\n{lines:?}");
+            }
+            assert_eq!(inline, lines, "{body:?}");
+            assert_eq!(spanning, lines, "{body:?}");
         }
     }
 
