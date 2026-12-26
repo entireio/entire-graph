@@ -419,8 +419,9 @@ with a plain `=` is assigned again). A member of the calling class declared
 as `var e: Class` or `var e := Class.new()` is such a receiver too, written
 `e` or `self.e`, while every assignment to that name in the script, its own
 initializer included, is `Class.new(...)` of the same class; a local,
-parameter or loop variable of the same name hides it, and a member of a
-parent script or of another value (`other.e`) is not one. `super.name()`
+parameter or loop variable of the same name hides it, also in a one-line
+function body, and a member of a parent script, of another value (`other.e`)
+or a node (`$e`) is not one. `super.name()`
 starts at the parent script, and a method the class does not declare is
 looked up in its parents. Classes are found as inner classes of the same
 script, by `class_name` or by script path; a script without `class_name`

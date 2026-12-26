@@ -88,9 +88,10 @@ fn calls(code: &str, caller: usize, line: usize, out: &mut Scan, locals: &[Local
         ) {
             let receiver = m[1].split_once('.').map(|(receiver, _)| receiver);
             // `other.e.hurt()` reads as `e.hurt()` here: a receiver after a
-            // dot is a field of another value, except `self.e`, a member.
+            // dot is a field of another value, except `self.e`, a member, and
+            // one in a node path such as `$e` or `$A/e` is a node.
             let before = code[..m.get(1).map_or(0, |g| g.start())].trim_end();
-            let dotted = before.ends_with('.');
+            let dotted = before.ends_with(['.', '$', '%', '/']);
             let own = !dotted || re!(r"(?:^|[^\w.$%@])self\s*\.$").is_match(before);
             let local = receiver.and_then(|receiver| find(locals, receiver));
             let mut class = None;
@@ -202,7 +203,9 @@ struct Joined {
     starts: Vec<usize>,
 }
 
-fn joined(raws: &[&str], code: &[String], line: usize) -> Joined {
+// Brackets count from `from` on the first line, after a signature that
+// closes there.
+fn joined(raws: &[&str], code: &[String], line: usize, from: usize) -> Joined {
     let mut text = Joined {
         raw: String::new(),
         masked: String::new(),
@@ -219,7 +222,12 @@ fn joined(raws: &[&str], code: &[String], line: usize) -> Joined {
         text.masked.push_str(masked);
         let padding = raw.len().saturating_sub(masked.len());
         text.masked.extend(std::iter::repeat_n(' ', padding));
-        for ch in masked.chars() {
+        let counted = if text.starts.len() == 1 {
+            masked.get(from..).unwrap_or_default()
+        } else {
+            masked
+        };
+        for ch in counted.chars() {
             match ch {
                 '(' | '[' | '{' => depth += 1,
                 ')' | ']' | '}' => depth -= 1,
@@ -417,6 +425,35 @@ fn assignments<'a>(code: &'a str, locals: &[Local<'_>], out: &mut Vec<(&'a str, 
     }
 }
 
+// The untyped locals a line declares: a loop variable and a `var`, except
+// one that starts a body line, which is registered with its class. In a
+// one-line function body, lambda parameters too. Each hides a member, an
+// autoload or a signal of its name on the line and in more deeply indented
+// lines.
+fn line_locals<'a>(code: &'a str, indent: usize, inline: bool, locals: &mut Vec<Local<'a>>) {
+    let leading = code.len() - code.trim_start().len();
+    if inline {
+        for m in re!(r"\bfunc\b(?:\s*\w+)?\s*\(").find_iter(code) {
+            Parameters::default().scan(&code[m.start()..], indent, locals);
+        }
+    }
+    for c in re!(r"\b(for|var)\s+(\w+)").captures_iter(code) {
+        let (Some(keyword), Some(name)) = (c.get(1), c.get(2)) else {
+            continue;
+        };
+        if !inline && keyword.as_str() == "var" && keyword.start() == leading {
+            continue;
+        }
+        locals.push(Local {
+            indent,
+            name: name.as_str(),
+            import: None,
+            class: None,
+            fixed: false,
+        });
+    }
+}
+
 // The input is masked, so only outer commas separate parameters.
 // Preserve the state across lines, including nested default expressions.
 #[derive(Default)]
@@ -519,7 +556,15 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
             if let Some(body) = params.scan(s, col, &mut locals) {
                 let from = masked.len() - masked.trim_start().len() + s.len() - body.len();
-                connections(&joined(&raws, &code, i), from, idx, line, out, &locals);
+                line_locals(body, col + 1, true, &mut locals);
+                connections(
+                    &joined(&raws, &code, i, from),
+                    from,
+                    idx,
+                    line,
+                    out,
+                    &locals,
+                );
                 assignments(body, &locals, &mut assigned);
                 calls(body, idx, line, out, &locals);
             }
@@ -622,8 +667,11 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 .as_ref()
                 .and_then(|d| d.get(0))
                 .map_or(s, |d| &masked[d.end()..]);
+            // A declaration's own initializer follows its type, if any.
             let value = match &declaration {
-                Some(_) => rest.find('=').map_or("", |at| &rest[at + 1..]),
+                Some(_) => re!(r"^\s*(?::[^=;]*)?:?=")
+                    .find(rest)
+                    .map_or(rest, |own| &rest[own.end()..]),
                 None => rest,
             };
             assignments(value, &locals, &mut assigned);
@@ -634,16 +682,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                     }
                 }
             }
-            // A loop variable is a local of the loop's body.
-            if let Some(name) = re!(r"^for\s+(\w+)").captures(s).and_then(|c| c.get(1)) {
-                locals.push(Local {
-                    indent: indent + 1,
-                    name: name.as_str(),
-                    import: None,
-                    class: None,
-                    fixed: false,
-                });
-            }
+            line_locals(s, indent + 1, false, &mut locals);
             if let Some(decl) = declaration {
                 let class = local_class(masked).filter(|_| binding.is_none());
                 locals.push(Local {
@@ -664,7 +703,15 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 function = Some((indent, idx));
                 if let Some(body) = params.scan(s, indent, &mut locals) {
                     let from = indent + s.len() - body.len();
-                    connections(&joined(&raws, &code, i), from, idx, line, out, &locals);
+                    line_locals(body, indent + 1, true, &mut locals);
+                    connections(
+                        &joined(&raws, &code, i, from),
+                        from,
+                        idx,
+                        line,
+                        out,
+                        &locals,
+                    );
                     assignments(body, &locals, &mut assigned);
                     calls(body, idx, line, out, &locals)
                 }
@@ -676,7 +723,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             for m in re!(r"\bfunc\b(?:\s*\w+)?\s*\(").find_iter(s) {
                 Parameters::default().scan(&s[m.start()..], indent + 1, &mut locals);
             }
-            connections(&joined(&raws, &code, i), 0, idx, line, out, &locals);
+            connections(&joined(&raws, &code, i, 0), 0, idx, line, out, &locals);
             calls(s, idx, line, out, &locals);
         } else if s.starts_with("func ") || s == "func" || s == "class_name" {
             out.error = Some(format!("invalid declaration at line {line}"));

@@ -1593,6 +1593,9 @@ func shadowed(on_hit, hit):
     self.hit.connect(self.on_hit)
     hit.connect(on_hit)
     round_over.connect(on_hit)
+func multi_spans(
+        a): round_over.connect(
+            on_round)
 func spans():
     round_over.connect(
         on_round)
@@ -1616,6 +1619,7 @@ func on_round():
                 listen("on_two", "Main.hit"),
                 listen("on_hit", "Main.hit"),
                 listen("on_round", "Main.round_over"),
+                listen("on_round", "Main.round_over"),
                 listen("on_two", "Main.hit"),
             ]
         );
@@ -1629,10 +1633,15 @@ func on_round():
         assert_eq!(
             spans,
             [
-                (13, 14, "round_over.connect(         on_round)".to_owned()),
                 (
-                    15,
-                    17,
+                    13,
+                    14,
+                    "round_over.connect(             on_round)".to_owned()
+                ),
+                (16, 17, "round_over.connect(         on_round)".to_owned()),
+                (
+                    18,
+                    20,
                     "connect(         \"hit\",         Callable(self, \"on_two\"))".to_owned()
                 ),
             ]
@@ -1689,6 +1698,19 @@ func local():
     for built in [1]:
         built.hurt()
     var cb = func(held): held.hurt()
+    pass; var e: Node; e.hurt()
+    if true: for e in [1]: e.hurt()
+    $e.hurt()
+    %e.hurt()
+    $Path/e.hurt()
+func one_line_loop(): for e in [1]: e.hurt()
+func one_line_var(): var e: Node; e.hurt()
+func one_line_lambda(): var cb = func(e): e.hurt()
+func after_type():
+    var n: int; swapped_late = make()
+var swapped_late: Enemy
+func late():
+    swapped_late.hurt()
 func on_died():
     pass
 "#;
