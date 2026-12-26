@@ -303,3 +303,87 @@ func TestTreeKeyLanguagesCoverEverySnapshotLanguage(t *testing.T) {
 		t.Fatal("a language outside the key set was accepted for caching")
 	}
 }
+
+// TestEmbeddedLanguageBumpMovesHostFiles covers files whose extraction runs
+// another language's extractor: a component's script block is read by the
+// TypeScript extractor and a Razor view's code by the C# one. A bump of the
+// embedded language must re-extract those files and move the key of a tree
+// that holds them, although the tree has no file of that language. A Go file
+// is the control that keeps its frames.
+func TestEmbeddedLanguageBumpMovesHostFiles(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	repo := identityTestRepo(t, map[string]string{
+		"App.vue":           "<template><p>{{ total() }}</p></template>\n<script lang=\"ts\">\nexport function total(): number { return 1 }\n</script>\n",
+		"Views/Home.cshtml": "@{ var title = Title(); }\n<h1>@title</h1>\n@functions { string Title() { return \"x\"; } }\n",
+		"app.go":            identityTestGo,
+	})
+	tree := ancestorTestRev(t, repo, "HEAD^{tree}")
+	covered, err := treeKeyLanguages(t.Context(), repo, tree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, language := range []string{"Vue", "TypeScript", "JavaScript", "Razor", "C#", "Go"} {
+		if !covered[language] {
+			t.Fatalf("key set %v lacks %s", covered, language)
+		}
+	}
+	if err := refuseUncoveredLanguages(tree, []string{"Vue"}); err != nil {
+		t.Fatal(err)
+	}
+
+	cacheDir := t.TempDir()
+	if run := identityIndex(t, repo, cacheDir); run.hit {
+		t.Fatal("first index hit")
+	}
+	if run := identityIndex(t, repo, cacheDir); !run.hit {
+		t.Fatal("control: the repository did not hit its own snapshot")
+	}
+	for _, change := range []struct{ language, host string }{{"TypeScript", "App.vue"}, {"C#", "Views/Home.cshtml"}} {
+		goRevision := fileIdentityRevision("Go")
+		restore := identity.SetForTest(bumped(change.language))
+		if fileIdentityRevision("Go") != goRevision {
+			t.Fatalf("a %s bump changed the Go file revision term", change.language)
+		}
+		run := identityIndex(t, repo, cacheDir)
+		restore()
+		if run.hit {
+			t.Fatalf("a %s bump served the snapshot of a tree holding %s", change.language, change.host)
+		}
+		if run.misses[change.host] != "language identity revision changed" || run.misses["app.go"] != "" {
+			t.Fatalf("after a %s bump: misses=%v, want %s re-extracted and app.go reused", change.language, run.misses, change.host)
+		}
+	}
+}
+
+// TestRefuseUncoveredLanguagesChecksEmbeddedLanguages proves the guard rejects
+// a snapshot holding a host language whose embedded language the key set
+// does not list.
+func TestRefuseUncoveredLanguagesChecksEmbeddedLanguages(t *testing.T) {
+	tree := "refuse-embedded-test-tree"
+	keyLanguagesByTree.Store(tree, map[string]bool{"Vue": true, "JavaScript": true})
+	defer keyLanguagesByTree.Delete(tree)
+	if err := refuseUncoveredLanguages(tree, []string{"Vue"}); err == nil || !strings.Contains(err.Error(), "TypeScript") {
+		t.Fatalf("a Vue snapshot keyed without TypeScript was accepted: %v", err)
+	}
+}
+
+// TestRestampProviderRecordsIdentityRevision rewrites only the header line's
+// field and leaves the stored stream unchanged.
+func TestRestampProviderRecordsIdentityRevision(t *testing.T) {
+	stored := []byte("{\"identity_revision\":\"1-a\",\"repo_root\":\".\"}\n{\"kind\":\"symbol\",\"identity_revision\":\"1-a\"}\n")
+	original := append([]byte(nil), stored...)
+	got, ok := restampProviderRecordsIdentityRevision(stored, "1-a", "2-b")
+	if !ok {
+		t.Fatal("restamp refused a header holding the recorded revision once")
+	}
+	want := "{\"identity_revision\":\"2-b\",\"repo_root\":\".\"}\n{\"kind\":\"symbol\",\"identity_revision\":\"1-a\"}\n"
+	if string(got) != want {
+		t.Fatalf("restamped %q, want %q", got, want)
+	}
+	if string(stored) != string(original) {
+		t.Fatal("restamp modified the stored stream")
+	}
+	if _, ok := restampProviderRecordsIdentityRevision([]byte("{\"identity_revision\":\"1-a\"}"), "1-a", "2-b"); ok {
+		t.Fatal("a stream without a header line was restamped")
+	}
+}

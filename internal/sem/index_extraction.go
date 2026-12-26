@@ -40,8 +40,9 @@ type declarationFrames struct {
 	Input    string
 	Excluded string
 	Language string
-	// Revision is the identity revision of Language when the frames were
-	// captured, empty for a language the core revision alone covers. The
+	// Revision is the identity revision term of Language when the frames
+	// were captured (its own revision and those of the languages its
+	// extractor embeds), empty for a language the core revision alone covers. The
 	// input key carries the revision of the language the host routed the
 	// file to; this also covers a file the companion reads as another one.
 	Revision   string
@@ -219,11 +220,11 @@ func (c *indexExtraction) inputKey(r providerFileResult, revision string) string
 	return cacheDigest(h.Sum(nil)).String()
 }
 
-// languageIdentityRevision is the identity revision of one language, empty
-// for a language the core revision alone covers.
+// languageIdentityRevision is the identity revision term of a file read as
+// language (see fileIdentityRevision), empty for a language the core revision
+// alone covers.
 func languageIdentityRevision(language string) string {
-	revision, _ := identity.Language(language)
-	return revision
+	return fileIdentityRevision(language)
 }
 
 func (c *indexExtraction) exclude(path, reason string) {

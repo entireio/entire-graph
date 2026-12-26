@@ -349,6 +349,12 @@ value into code. A bump is one edit to one file, raising its counter by one:
 Two branches that bump the same language edit the same line of the same file,
 so they conflict on merge; resolve it by raising the counter past both.
 
+A file whose extraction runs another language's extractor (a component's
+script block read as TypeScript, a Razor view's code read as C#) is keyed by
+that language's revision too, through `keyEmbeddedLanguages` in
+`internal/sem/identity_keys.go`. A change that makes one language's files go
+through another extractor adds the pair there in the same commit.
+
 A language that gains a semantic extractor gets its own file (named by
 `identity.Slug`, starting at `revision: 1`). `identity_revision` itself is
 derived from all these values; never edit it. A language bump discards the
