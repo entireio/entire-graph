@@ -981,7 +981,12 @@ fn statement(
         expression(b, a + 2, end, indent, vars, out);
         return vars.declare(record);
     }
-    if let Some(op) = b.find(a, end, |k| matches!(k, Kind::Assign | Kind::Update)) {
+    // An operator after a lambda's `func` is the lambda body's own, which
+    // the lambda reads, as in `return func(): e = make()`.
+    if let Some(op) = b
+        .find(a, end, |k| matches!(k, Kind::Assign | Kind::Update))
+        .filter(|&op| !(a..op).any(|j| b.word(j) == Some("func")))
+    {
         expression(b, a, op, indent, vars, out);
         expression(b, op + 1, end, indent, vars, out);
         if let Some(target) = b.target(a, op) {

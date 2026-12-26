@@ -1641,6 +1641,7 @@ func typed_lambda():
             ("after", "{use}\n    {write}"),
             ("nested block", "if ready:\n        {write}\n    {use}"),
             ("lambda", "var cb = func(): {write}\n    {use}"),
+            ("returned lambda", "{use}\n    return func(): {write}"),
             (
                 "lambda block",
                 "var cb = func():\n        {write}\n    {use}",
@@ -1678,7 +1679,7 @@ func typed_lambda():
                 for write in writes {
                     // A `match` takes lines of its own, which a lambda's
                     // one-line body has not.
-                    if write.contains("match") && place == "lambda" {
+                    if write.contains("match") && place.ends_with("lambda") {
                         continue;
                     }
                     let write = write.replace("{name}", name);
@@ -1730,7 +1731,13 @@ func run():
         let accessor = "var hp: int:\n    set(v):\n        hp = v\n";
         assert_eq!(calls(&method("pass")), run(5));
         assert_eq!(calls(accessor), run(5));
-        for write in ["m = null", "self.m = null", "m += 1", "for m in []: pass"] {
+        for write in [
+            "m = null",
+            "self.m = null",
+            "m += 1",
+            "for m in []: pass",
+            "return func(): m = null",
+        ] {
             assert_eq!(calls(&method(write)), run(4), "{write}");
         }
         for write in ["S = null", "self.S = null", "if ready: S = null"] {
