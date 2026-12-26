@@ -141,7 +141,7 @@ func TestWalkShellStagesRedirects(t *testing.T) {
 	})
 	want := []got{
 		{command: "cat", top: true, heredoc: true},
-		{command: "rg x", top: true},
+		{command: "rg x", top: true, stdout: true}, // >&2 after 2>/dev/null
 		{command: "rg y", stdout: true},
 		{command: "cat a", stdout: true},
 		{command: "rg w", stdout: true},

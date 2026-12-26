@@ -466,7 +466,8 @@ That includes:
   character or a leading `=` in a graph lookup's words, which can stop zsh
   before it runs;
 - a word after a redirect, a brace, glob or leading `=` in a redirect target,
-  a command joined inside or words after a here-document start;
+  a duplicate of a descriptor other than 0, 1 or 2 or a closed one, a command
+  joined inside or words after a here-document start;
 - a glob or brace word in a filter or a `cd` target, and a pipe into any other
   filter;
 - a wrapper such as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the
@@ -486,8 +487,8 @@ query`, from unconfirmed to counted.
 
 Redirects are read from the parsed command, so a here-document body is data
 and never read as commands. A command whose standard output goes to a file is
-counted, but the delivered output is unattributed because none of it is that
-command's result. If any other command could print, including `echo`,
+counted, also through `>&2` when standard error goes to a file, but the
+delivered output is unattributed because none of it is that command's result. If any other command could print, including `echo`,
 `printf`, `pushd`, `popd` or a `cd` that is not neutral, the delivered output
 is unattributed too.
 A batch occupies one follow-up slot. The window starts after the final

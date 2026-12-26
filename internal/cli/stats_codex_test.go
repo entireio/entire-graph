@@ -247,6 +247,9 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"export X=\"'\"; bash -c 'entire graph query '\"$X\"' x'", nil},
 		{"entire graph query --query x 2> =err", nil},
 		{"entire 'graph query' --repo . --query x", nil},
+		{"entire graph query 3>out 1>&3", nil},
+		{"entire graph query >&-", nil},
+		{"entire graph query 2>&1", []string{"entire graph query 2>&1"}},
 		{"entire graph' 'query --repo . --query x", nil},
 		{"entire graph query --query 'why?' --repo=.", []string{"entire graph query --query 'why?' --repo=."}},
 		{"grep \"x; entire graph query y <<EOF\nz\" \\\nEOF", nil},
@@ -286,6 +289,8 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 		"pushd src; entire graph query --query x",
 		"entire graph query --query x >& out.txt",
 		"cd /tmp; entire graph query --query x; cd -",
+		"entire graph query 2>out 1>&2",
+		"entire graph query 2>out >&2 | head -5",
 		"entire graph query --query x; CDPATH=/ cd tmp",
 	} {
 		var batch codexBatch

@@ -358,6 +358,16 @@ func plainWord(n *sitter.Node, src []byte) bool {
 		if destinations > 1 {
 			return false
 		}
+		// A duplicate of a descriptor other than 0, 1 or 2, or a closed one,
+		// may fail or lose the output.
+		if _, operator, destination := redirectParts(n, src); operator == ">&-" || operator == "<&-" {
+			return false
+		} else if operator == ">&" || operator == "<&" {
+			fd := strings.TrimLeft(destination, "0")
+			if destination == "" || destination == "-" || digits(destination) && (len(fd) > 1 || fd > "2") {
+				return false
+			}
+		}
 	case "expansion":
 		// Only ${NAME}: an operator such as ${NAME:?} can stop the shell.
 		name := n.NamedChild(0)
@@ -460,45 +470,71 @@ func hasChildType(n *sitter.Node, kind string) bool {
 
 // stdoutRedirected reports whether standard output of the statement goes to
 // a file: through its own file redirect or one on an enclosing statement.
-// "2>" and descriptor duplication (">&2") leave standard output alone.
+// "2>" alone and ">&2" alone leave standard output alone.
 func stdoutRedirected(n *sitter.Node, src []byte) bool {
 	for ; n != nil; n = n.Parent() {
 		if n.Type() != "redirected_statement" {
 			continue
 		}
+		// Standard output duplicated to standard error reaches a file when
+		// standard error goes to one, in either order.
+		toStderr, stderrFile := false, false
 		for i := 0; i < int(n.NamedChildCount()); i++ {
 			redirect := n.NamedChild(i)
 			if redirect.Type() != "file_redirect" {
 				continue
 			}
-			descriptor, operator, destination := "", "", ""
-			for j := 0; j < int(redirect.ChildCount()); j++ {
-				child := redirect.Child(j)
-				switch {
-				case child.Type() == "file_descriptor":
-					descriptor = child.Content(src)
-				case !child.IsNamed() && operator == "":
-					operator = child.Type()
-				case child.IsNamed():
-					destination = child.Content(src)
-				}
-			}
+			descriptor, operator, destination := redirectParts(redirect, src)
+			stdout := descriptor == "" || descriptor == "1"
 			switch operator {
 			case "&>", "&>>":
 				return true
+			case ">&-":
+				if stdout {
+					return true
+				}
 			case ">&":
 				// >&word with a word other than a descriptor or - is &>word.
-				if (descriptor == "" || strings.TrimLeft(descriptor, "0") == "1") && destination != "-" && strings.Trim(destination, "0123456789") != "" {
+				if stdout && destination != "-" && !digits(destination) {
 					return true
 				}
+				toStderr = toStderr || stdout && destination == "2"
 			case ">", ">>", ">|":
-				if descriptor == "" || strings.TrimLeft(descriptor, "0") == "1" {
+				if stdout {
 					return true
 				}
+				stderrFile = stderrFile || descriptor == "2"
 			}
+		}
+		if toStderr && stderrFile {
+			return true
 		}
 	}
 	return false
+}
+
+// redirectParts is the descriptor, operator and last destination of a file
+// redirect, with leading zeros dropped from the descriptor.
+func redirectParts(redirect *sitter.Node, src []byte) (descriptor, operator, destination string) {
+	for j := 0; j < int(redirect.ChildCount()); j++ {
+		child := redirect.Child(j)
+		switch {
+		case child.Type() == "file_descriptor":
+			descriptor = strings.TrimLeft(child.Content(src), "0")
+			if descriptor == "" {
+				descriptor = "0"
+			}
+		case !child.IsNamed() && operator == "":
+			operator = child.Type()
+		case child.IsNamed():
+			destination = child.Content(src)
+		}
+	}
+	return descriptor, operator, destination
+}
+
+func digits(s string) bool {
+	return s != "" && strings.Trim(s, "0123456789") == ""
 }
 
 // WrappedScript is one literal exec_command input of a JavaScript wrapper.
