@@ -1214,6 +1214,8 @@ fn each_open_is_resolved_once_and_each_file_read_once() {
                 "{open:?} not resolved, full={full}"
             );
         }
+        // Only the opens are kept: no call's qualifier, such as `Other`.
+        assert_eq!(resolved.len(), opens.len(), "full={full}");
     }
 }
 
@@ -1224,5 +1226,26 @@ fn a_file_with_a_non_ascii_identifier_keeps_its_module_lookup() {
     assert_calls(
         &[("main.ml", source), ("square.ml", "let make x = x\n")],
         &["main.ml:function:run -> main.ml:method:Square.make"],
+    );
+}
+
+#[test]
+fn a_recursive_module_that_includes_itself_binds_nothing() {
+    let itself = "module rec A : sig end = struct include A end\nlet f x = x\nlet a () = A.f ()\nlet b () = A.B.f ()\n";
+    assert_calls(&[("main.ml", itself)], &[]);
+    let signed = r#"module type S = sig val make : int -> int end
+module rec M : S = struct include M end
+let make x = x
+let c () = M.make 1
+"#;
+    assert_calls(&[("main.ml", signed)], &[]);
+}
+
+#[test]
+fn a_class_method_is_no_member_of_another_files_module() {
+    let geo = "let make x = x + 1\nclass c = object method make (x : int) = x end\n";
+    assert_calls(
+        &[("geo.ml", geo), ("main.ml", "let a () = Geo.make 1\n")],
+        &["main.ml:function:a -> geo.ml:function:make"],
     );
 }

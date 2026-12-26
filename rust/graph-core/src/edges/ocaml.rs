@@ -23,6 +23,9 @@ pub(super) struct Scope<'a> {
     /// Whether the module paths of the file's items are resolved: each in
     /// source order, so it finds the earlier ones resolved.
     warmed: std::cell::Cell<bool>,
+    /// The `include` items being followed, each with the name looked up
+    /// through it: one reached again is a cycle.
+    following: std::cell::RefCell<HashSet<(usize, String)>>,
 }
 
 use crate::syntax::ocaml_modules::{Body, Kind, LocalOpen, Module, Modules, Open};
@@ -46,6 +49,9 @@ pub(super) struct Files<'a> {
     named: HashMap<&'a str, Vec<&'a str>>,
     /// The module name of each OCaml file, in lower case.
     roots: HashSet<String>,
+    /// The OCaml symbols other than modules that hold members, such as
+    /// classes: what they hold is no module's member.
+    owners: HashSet<&'a str>,
     /// Each implementation's path and source.
     sources: Vec<(&'a str, &'a [u8])>,
     /// The implementations by path, and by module name in lower case.
@@ -53,9 +59,9 @@ pub(super) struct Files<'a> {
     by_root: HashMap<String, Vec<usize>>,
     /// Each implementation's tree once read.
     trees: Vec<std::cell::OnceCell<Option<Modules>>>,
-    /// Each module path looked up from a place, resolved once for the run:
-    /// an `open` or `include` item, a local open, an alias, a functor
-    /// application or a call's qualifier.
+    /// Each module path looked up from an item, resolved once for the run:
+    /// an `open` or `include` item, a local open, an alias or a functor
+    /// application. A call's qualifier is not kept: no lookup asks again.
     paths: std::cell::RefCell<HashMap<PathKey, Lookup<View>>>,
     /// The lookups under way: one that reaches itself cannot tell.
     pending: std::cell::RefCell<HashSet<PathKey>>,
@@ -64,7 +70,8 @@ pub(super) struct Files<'a> {
 
 #[cfg(test)]
 thread_local! {
-    /// The trees read and the module paths resolved, as (place, path).
+    /// The trees read and the module paths resolved and kept, as (place,
+    /// path).
     static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static RESOLVED: std::cell::RefCell<Vec<(usize, String)>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -87,6 +94,7 @@ pub(super) fn files(files: &[File]) -> Files<'_> {
     let mut out = Files {
         modules: HashMap::new(),
         named: HashMap::new(),
+        owners: HashSet::new(),
         by_path: (sources.iter().enumerate())
             .map(|(i, &(path, _))| (path, i))
             .collect(),
@@ -101,10 +109,16 @@ pub(super) fn files(files: &[File]) -> Files<'_> {
             .map(|f| root(&f.path).to_ascii_lowercase())
             .collect(),
     };
-    for s in ocaml
-        .flat_map(|f| &f.symbols)
-        .filter(|s| s.kind == "module")
-    {
+    let symbols = ocaml.flat_map(|f| &f.symbols);
+    let others: HashSet<&str> = (symbols.clone())
+        .filter(|s| s.kind != "module")
+        .map(|s| s.id.as_str())
+        .collect();
+    out.owners = (symbols.clone())
+        .map(|s| s.container_id.as_str())
+        .filter(|c| others.contains(c))
+        .collect();
+    for s in symbols.filter(|s| s.kind == "module") {
         let entry = (
             s.name.as_str(),
             s.container_id.as_str(),
@@ -244,6 +258,7 @@ pub(super) fn scope<'a>(
         files,
         file,
         warmed: Default::default(),
+        following: Default::default(),
         source,
         opens: re!(r"(?m)^\s*open!?\s+([A-Z][\w']*)")
             .captures_iter(source)
@@ -333,6 +348,18 @@ impl<'a> Scope<'a> {
         found
     }
 
+    /// The module a call's qualifier names at `site`, resolved without
+    /// being kept, as no other lookup asks for that place.
+    fn qualifier(&self, site: usize, path: &str) -> Lookup<View> {
+        if self.file.is_none() {
+            return Lookup::Unknown;
+        }
+        if !self.warmed.replace(true) {
+            self.warm();
+        }
+        self.resolve(site, path, false)
+    }
+
     /// Resolves the path of each `open`, `include`, local open, alias and
     /// functor application of the file in source order. A path depends
     /// only on the items before it, so each lookup then finds those
@@ -414,9 +441,12 @@ impl<'a> Scope<'a> {
     /// it; an `include` before it does not hide it. Without a binding, a
     /// single `include` of a module path is followed. One rule for a
     /// module of the file and another file's module, whose `include` items
-    /// are not followed.
+    /// are not followed. An `include` reached again while it is followed
+    /// for the same name, as in a recursive module that includes itself,
+    /// cannot tell.
     fn provided<T>(
         &self,
+        name: &str,
         includes: &[(usize, Option<String>)],
         own: Option<(usize, T)>,
         follow: impl FnOnce(View) -> Lookup<T>,
@@ -427,7 +457,15 @@ impl<'a> Scope<'a> {
             }
             (None, []) => Lookup::No,
             (None, [(at, Some(path))]) => match self.path(*at, path, false) {
-                Lookup::Found(v) => follow(v),
+                Lookup::Found(v) => {
+                    let key = (*at, name.to_owned());
+                    if !self.following.borrow_mut().insert(key.clone()) {
+                        return Lookup::Unknown;
+                    }
+                    let found = follow(v);
+                    self.following.borrow_mut().remove(&key);
+                    found
+                }
                 Lookup::No => Lookup::No,
                 Lookup::Unknown => Lookup::Unknown,
             },
@@ -466,7 +504,7 @@ impl<'a> Scope<'a> {
                 let own = (self.files.declares(module, &inner))
                     .map(|at| (at, View::File(module.clone(), inner)));
                 let includes: Vec<_> = includes.into_iter().map(|(_, i)| i).collect();
-                self.provided(&includes, own, |_| Lookup::Unknown)
+                self.provided(segment, &includes, own, |_| Lookup::Unknown)
             }
             &View::Local(i) => {
                 let (Some(tree), Some(m)) = (self.tree(), self.module(i)) else {
@@ -476,7 +514,7 @@ impl<'a> Scope<'a> {
                     .filter(|(_, c)| c.owner == Some(m.range.start) && c.name == segment)
                     .max_by_key(|(_, c)| c.range.start)
                     .map(|(j, c)| (c.range.start, View::Local(j)));
-                self.provided(&m.includes, own, |v| match self.view(v, false) {
+                self.provided(segment, &m.includes, own, |v| match self.view(v, false) {
                     Some(v) => self.child(&v, segment),
                     None => Lookup::Unknown,
                 })
@@ -488,6 +526,7 @@ impl<'a> Scope<'a> {
     /// in a module of the file its last one, in another file's module each
     /// declared directly in the module at that path.
     fn member<'s>(&self, view: &View, candidates: &[&'s Symbol]) -> Lookup<Vec<&'s Symbol>> {
+        let name = candidates.first().map_or("", |s| s.name.as_str());
         let callable = |s: &&Symbol| matches!(s.kind.as_str(), "function" | "method");
         match view {
             View::File(module, path) => {
@@ -501,6 +540,7 @@ impl<'a> Scope<'a> {
                     .filter(|s| {
                         s.language == "OCaml"
                             && module.eq_ignore_ascii_case(root(&s.file_path))
+                            && !self.files.owners.contains(s.container_id.as_str())
                             && self.files.chain(&s.container_id) == *path
                     })
                     .collect();
@@ -520,7 +560,7 @@ impl<'a> Scope<'a> {
                         .filter(|&&(f, _)| f == file)
                         .map(|(_, i)| i.clone())
                         .collect();
-                    match self.provided(&includes, own, |_| Lookup::Unknown) {
+                    match self.provided(name, &includes, own, |_| Lookup::Unknown) {
                         Lookup::Found(found) => out.extend(found),
                         Lookup::No => {}
                         Lookup::Unknown => return Lookup::Unknown,
@@ -546,7 +586,7 @@ impl<'a> Scope<'a> {
                     .filter(|s| s.container_id == symbol.id)
                     .max_by_key(|s| s.source_start_byte)
                     .map(|s| (s.source_start_byte, vec![s]));
-                self.provided(&m.includes, own, |v| match self.view(v, false) {
+                self.provided(name, &m.includes, own, |v| match self.view(v, false) {
                     Some(v) => self.member(&v, candidates),
                     None => Lookup::Unknown,
                 })
@@ -1032,7 +1072,7 @@ pub(super) fn scan(
             // Every name of the qualifier decides the module, and a module
             // of this file hides another file of the same name.
             for &site in &offsets {
-                let Lookup::Found(view) = scope.path(site, path, false) else {
+                let Lookup::Found(view) = scope.qualifier(site, path) else {
                     continue;
                 };
                 let Lookup::Found(found) = scope.member(&view, candidates) else {
