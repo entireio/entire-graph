@@ -6,6 +6,7 @@ fn check(language: &str, source: &str, chosen: &str, other: &str, expected: &[(&
     let ext = match language {
         "Java" => "java",
         "C#" => "cs",
+        "C++" => "cpp",
         "PHP" => "php",
         "Swift" => "swift",
         "Python" => "py",
@@ -2887,13 +2888,22 @@ TXT;
 
 #[test]
 fn php_function_aliases_are_local_to_each_namespace_block() {
-    for caller in [
-        r"<?php namespace A; use function Good\first as invoke; function a() { invoke(); } invoke();
+    for (caller, second) in [
+        (
+            r"<?php namespace A; use function Good\first as invoke; function a() { invoke(); } invoke();
 namespace B; use function Other\second as invoke; function b() { invoke(); } invoke();",
-        r"<?php namespace A { use Good\{function first as invoke}; function a() { invoke(); } invoke(); }
+            "B.b",
+        ),
+        (
+            r"<?php namespace A { use Good\{function first as invoke}; function a() { invoke(); } invoke(); }
 namespace B { use function Other\{second as invoke}; function b() { invoke(); } invoke(); }",
-        r"<?php namespace A { use function Good\first as invoke; function a() { invoke(); } invoke(); }
+            "B.b",
+        ),
+        (
+            r"<?php namespace A { use function Good\first as invoke; function a() { invoke(); } invoke(); }
 namespace A { use function Other\second as invoke; function b() { invoke(); } invoke(); }",
+            "A.b",
+        ),
     ] {
         both_orders(
             &[
@@ -2912,8 +2922,18 @@ namespace A { use function Other\second as invoke; function b() { invoke(); } in
             |files| {
                 for full in [false, true] {
                     let edges = fixture(full, files);
-                    targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
-                    targets(&edges, ":function:b", "CALLS", "Other.php:function:second");
+                    targets(
+                        &edges,
+                        ":function:A.a",
+                        "CALLS",
+                        "Good.php:function:Good.first",
+                    );
+                    targets(
+                        &edges,
+                        &format!(":function:{second}"),
+                        "CALLS",
+                        "Other.php:function:Other.second",
+                    );
                     let top: Vec<_> = edges
                         .iter()
                         .filter(|r| r.from_id == "file:Caller.php" && r.kind == "CALLS")
@@ -2954,17 +2974,22 @@ namespace C { function c() { invoke(); } }",
                 ),
             ],
         );
-        targets(&edges, ":function:a", "CALLS", "Good.php:function:first");
+        targets(
+            &edges,
+            ":function:A.a",
+            "CALLS",
+            "Good.php:function:Good.first",
+        );
         assert!(
             !edges
                 .iter()
-                .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:c")),
+                .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:C.c")),
             "{edges:?}"
         );
         if full {
             targets(
                 &edges,
-                ":function:b",
+                ":function:B.b",
                 "CALLS",
                 r"external:symbol:Missing.second",
             );
@@ -2972,7 +2997,7 @@ namespace C { function c() { invoke(); } }",
             assert!(
                 !edges
                     .iter()
-                    .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:b")),
+                    .any(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:B.b")),
                 "{edges:?}"
             );
         }
@@ -3007,7 +3032,12 @@ fn php_external_function_identity_ignores_local_aliases() {
             r"<?php namespace A; use function \strlen as size; function run() { size('x'); }",
         )],
     );
-    targets(&global, ":function:run", "CALLS", "external:symbol:strlen");
+    targets(
+        &global,
+        ":function:A.run",
+        "CALLS",
+        "external:symbol:strlen",
+    );
 }
 
 #[test]
@@ -3073,18 +3103,30 @@ function namesakes($p) { new \Good\Item($p); new \Other\Item($p); }
                 flows,
                 [
                     (
-                        "mixed",
-                        "Good.php:class:Item",
+                        "Client.mixed",
+                        "Good.php:class:Good.Item",
                         vec!["a -> Entry()", "shared -> Entry()"]
                     ),
                     (
-                        "mixed",
-                        "Good.php:function:make",
+                        "Client.mixed",
+                        "Good.php:function:Good.make",
                         vec!["b -> Entry()", "shared -> Entry()"]
                     ),
-                    ("namesakes", "Good.php:class:Item", vec!["p -> Item()"]),
-                    ("namesakes", "Other.php:class:Item", vec!["p -> Item()"]),
-                    ("qualified", "Good.php:class:Item", vec!["p -> Item()"]),
+                    (
+                        "Client.namesakes",
+                        "Good.php:class:Good.Item",
+                        vec!["p -> Item()"]
+                    ),
+                    (
+                        "Client.namesakes",
+                        "Other.php:class:Other.Item",
+                        vec!["p -> Item()"]
+                    ),
+                    (
+                        "Client.qualified",
+                        "Good.php:class:Good.Item",
+                        vec!["p -> Item()"]
+                    ),
                 ],
                 "{edges:?}"
             );
@@ -3119,7 +3161,7 @@ function mixed($a, $b, $obj) { $obj->invoke($a); invoke($b); }
     for kind in ["DATA_FLOWS", "CALLS"] {
         let related: Vec<_> = edges
             .iter()
-            .filter(|r| r.kind == kind && r.to_id.ends_with("Good.php:function:first"))
+            .filter(|r| r.kind == kind && r.to_id.ends_with("Good.php:function:Good.first"))
             .collect();
         assert_eq!(related.len(), 2, "{kind}: {related:?}");
         for caller in ["bare", "mixed"] {
@@ -3503,13 +3545,13 @@ class User {
         let edges = fixture(true, &files);
         let uses: Vec<_> = edges
             .iter()
-            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":User"))
+            .filter(|r| r.kind == "INHERITS" && r.from_id.ends_with(":class:App.User"))
             .collect();
         assert_eq!(uses.len(), 5, "{uses:?}");
         for (target, kind, detail) in [
-            (":chosen.php:trait:Actual", "symbol", "Alias"),
-            (":one.php:trait:Slot", "symbol", "Slot"),
-            (":two.php:trait:Slot", "symbol", "Slot"),
+            (":chosen.php:trait:Good.Actual", "symbol", "Alias"),
+            (":one.php:trait:First.Slot", "symbol", "Slot"),
+            (":two.php:trait:Second.Slot", "symbol", "Slot"),
             ("external:type:Missing", "external", "Missing"),
             ("external:type:Ambiguous", "external", "Ambiguous"),
         ] {
@@ -3587,19 +3629,19 @@ enum Mode {
                 }
                 facts.sort_unstable();
                 let expected = [
-                    ("Current", "INHERITS", "Actual"),
-                    ("Current", "INHERITS", "Local"),
-                    ("Current.run", "CALLS", "Actual.hit"),
-                    ("Current.run", "CALLS", "Local.local"),
-                    ("Current.run", "CALLS", "Worker.work"),
-                    ("Imported", "INHERITS", "Actual"),
-                    ("Imported.run", "CALLS", "Actual.hit"),
-                    ("Legacy", "INHERITS", "Actual"),
-                    ("Legacy", "INHERITS", "Local"),
-                    ("Legacy.run", "CALLS", "Actual.hit"),
-                    ("Legacy.run", "CALLS", "Local.local"),
-                    ("Legacy.run", "CALLS", "Worker.work"),
-                    ("Mode", "INHERITS", "Local"),
+                    ("App.Current", "INHERITS", "App.Local"),
+                    ("App.Current", "INHERITS", "Features.Actual"),
+                    ("App.Current.run", "CALLS", "App.Local.local"),
+                    ("App.Current.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Current.run", "CALLS", "Features.Worker.work"),
+                    ("App.Imported", "INHERITS", "Features.Actual"),
+                    ("App.Imported.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Legacy", "INHERITS", "App.Local"),
+                    ("App.Legacy", "INHERITS", "Features.Actual"),
+                    ("App.Legacy.run", "CALLS", "App.Local.local"),
+                    ("App.Legacy.run", "CALLS", "Features.Actual.hit"),
+                    ("App.Legacy.run", "CALLS", "Features.Worker.work"),
+                    ("App.Mode", "INHERITS", "App.Local"),
                 ];
                 assert_eq!(facts, if full { &expected[..] } else { &[] });
             }
@@ -3645,4 +3687,474 @@ class User {{
             );
         });
     }
+}
+
+#[test]
+fn php_import_clauses_follow_the_parsed_section() {
+    let chosen = r"<?php namespace Shop\Billing; class Invoice { function net() {} }";
+    let other = r"<?php namespace Other; class Invoice { function net() {} }";
+    check(
+        "PHP",
+        r"<?php namespace Payment { use Shop\Billing\{Invoice /* alias */ as Bill};
+        function pay(Bill $bill): Bill { $bill->net(); return new Bill(); } }",
+        chosen,
+        other,
+        &[
+            ("CALLS", "net"),
+            ("USES_TYPE", "Invoice"),
+            ("PARAM_TYPE", "Invoice"),
+            ("RETURNS_TYPE", "Invoice"),
+            ("CONSTRUCTS", "Invoice"),
+        ],
+    );
+    for prefix in [
+        r"namespace Refund;",
+        "",
+        r"namespace Refund; use Missing\Invoice;",
+    ] {
+        check(
+            "PHP",
+            &format!(
+                r"<?php {prefix} /* use Shop\Billing\Invoice; */ function run(Invoice $x): Invoice {{ $x->net(); return new Invoice(); }}"
+            ),
+            chosen,
+            "<?php class Other {}",
+            &[],
+        );
+    }
+}
+
+#[test]
+fn php_only_imports_preceding_the_use_are_visible() {
+    let source = r"<?php namespace Checkout;
+    Invoice::stamp();
+    function before(Invoice $b): Invoice { $b->pay(); return new Invoice(); }
+    use Shop\Invoice;
+    Invoice::stamp();
+    function after(Invoice $b): Invoice { $b->pay(); return new Invoice(); }";
+    let rows = fixture(
+        true,
+        &[
+            ("app.php", "PHP", source),
+            (
+                "shop.php",
+                "PHP",
+                r"<?php namespace Shop; class Invoice { function pay(){} static function stamp(){} }",
+            ),
+            (
+                "local.php",
+                "PHP",
+                r"<?php namespace Checkout; class Invoice { function pay(){} static function stamp(){} }",
+            ),
+        ],
+    );
+    let mut stamps: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:app.php")
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    stamps.sort_unstable();
+    assert_eq!(stamps, ["Checkout.Invoice.stamp", "Shop.Invoice.stamp"]);
+    for (caller, owner) in [
+        ("Checkout.before", "Checkout.Invoice"),
+        ("Checkout.after", "Shop.Invoice"),
+    ] {
+        for kind in [
+            "PARAM_TYPE",
+            "RETURNS_TYPE",
+            "USES_TYPE",
+            "CONSTRUCTS",
+            "CALLS",
+        ] {
+            let actual: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+                .map(|r| r.to_id.rsplit(':').next().unwrap())
+                .collect();
+            let target = if kind == "CALLS" {
+                format!("{owner}.pay")
+            } else {
+                owner.to_owned()
+            };
+            assert_eq!(actual, [target], "{caller} {kind}");
+        }
+    }
+}
+
+#[test]
+fn cpp_top_level_initializer_uses_its_lexical_namespace() {
+    for global in ["", "int fee() {return 0;}"] {
+        let source =
+            format!("{global}\nnamespace shop {{ int fee() {{return 1;}} int cost=fee(); }}");
+        let rows = fixture(true, &[("run.cpp", "C++", &source)]);
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.starts_with("file:"))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        assert_eq!(targets, ["shop.fee"], "{global}");
+    }
+}
+
+#[test]
+fn cpp_a_forward_declaration_does_not_hide_the_class_definition() {
+    let rows = fixture(
+        true,
+        &[
+            ("first.hpp", "C++", "namespace shop { class Invoice; }"),
+            (
+                "bill.hpp",
+                "C++",
+                "namespace shop { class Invoice { public: void pay() {} }; }",
+            ),
+            ("other.hpp", "C++", "namespace other { class Invoice {}; }"),
+            (
+                "app.cpp",
+                "C++",
+                "using shop::Invoice; void run(Invoice& b) { b.pay(); }",
+            ),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE", "CALLS"] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(":function:run"))
+            .map(|r| r.to_id.as_str())
+            .collect();
+        let end = if kind == "CALLS" {
+            "bill.hpp:method:shop.Invoice.pay"
+        } else {
+            "bill.hpp:class:shop.Invoice"
+        };
+        assert_eq!(targets.len(), 1, "{kind} {targets:?}");
+        assert!(targets[0].ends_with(end), "{kind} {targets:?}");
+    }
+}
+
+#[test]
+fn cpp_qualified_overload_set_excludes_other_owners() {
+    let source = r#"
+namespace shop { int fee(int x) {return x;} int fee(double x) {return 2;} }
+namespace other { int fee(int x) {return x;} }
+namespace shop { struct Desk { static int tax(int); static int tax(double); }; }
+namespace other { struct Desk { static int tax(int); }; }
+int run() { return shop::fee(2); }
+int charge() { return shop::Desk::tax(3); }
+"#;
+    let rows = fixture(true, &[("app.cpp", "C++", source)]);
+    for (caller, target) in [
+        (":function:run", ":function:shop.fee#sig:"),
+        (":function:charge", ":method:shop.Desk.tax#sig:"),
+    ] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(caller))
+            .collect();
+        assert_eq!(targets.len(), 2, "{caller} {targets:?}");
+        assert_ne!(targets[0].to_id, targets[1].to_id);
+        for r in targets {
+            assert!(r.to_id.contains(target), "{r:?}");
+            assert_eq!(r.resolution, "name_only");
+        }
+    }
+}
+
+#[test]
+fn cpp_local_shadowing_applies_to_every_declarator() {
+    let source = r#"
+namespace first { struct Bill { void pay() {} }; }
+namespace second { struct Bill { void pay() {} }; }
+void run(first::Bill& b) { { second::Bill a, b; b.pay(); } }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let targets: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:run"))
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    assert_eq!(targets, ["second.Bill.pay"]);
+}
+
+#[test]
+fn cpp_methods_sharing_a_declaration_keep_their_own_parameter_types() {
+    let source = r#"
+namespace first { struct Bill {}; }
+namespace second { struct Bill {}; }
+namespace shop { struct Desk { void buy(first::Bill), refund(second::Bill); }; }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (method, owner) in [("buy", "first.Bill"), ("refund", "second.Bill")] {
+        let id = format!(":method:shop.Desk.{method}#sig:");
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            let targets: Vec<_> = rows
+                .iter()
+                .filter(|r| r.kind == kind && r.from_id.contains(&id))
+                .map(|r| r.to_id.rsplit(':').next().unwrap())
+                .collect();
+            assert_eq!(targets, [owner], "{method} {kind}");
+        }
+        assert!(
+            !rows
+                .iter()
+                .any(|r| r.kind == "CALLS" && r.from_id.contains(&id)),
+            "{method}"
+        );
+    }
+}
+
+#[test]
+fn cpp_parsed_calls_include_unparenthesized_new_and_qualified_namesakes() {
+    let source = r#"
+namespace first { class Bill {}; int fee() { return 3; } }
+namespace second { class Bill {}; int fee() { return first::fee(); } }
+using first::Bill;
+Bill* make() { return new Bill; }
+Bill* empty() { return new Bill{}; }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (caller, kind, owner) in [
+        ("second.fee", "CALLS", "first.fee"),
+        ("make", "CONSTRUCTS", "first.Bill"),
+        ("empty", "CONSTRUCTS", "first.Bill"),
+    ] {
+        let targets: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        assert_eq!(targets, [owner], "{caller} {kind}");
+    }
+}
+
+#[test]
+fn cpp_using_selects_type_in_signatures_construction_and_calls() {
+    let chosen =
+        "namespace shop::billing { class Invoice { public: int amount() { return 7; } }; }";
+    let other = "namespace returns { class Invoice { public: int amount() { return 2; } }; }";
+    for using in [
+        "using shop::billing::Invoice;",
+        "using namespace shop::billing;",
+    ] {
+        check(
+            "C++",
+            &format!(
+                "{using}\nInvoice issue(Invoice& bill) {{ bill.amount(); return Invoice(); }}"
+            ),
+            chosen,
+            other,
+            &[
+                ("CALLS", "amount"),
+                ("USES_TYPE", "Invoice"),
+                ("PARAM_TYPE", "Invoice"),
+                ("RETURNS_TYPE", "Invoice"),
+                ("CONSTRUCTS", "Invoice"),
+            ],
+        );
+    }
+    for absent in [
+        "using absent::Invoice;",
+        "using shop::billing::Invoice; using returns::Invoice;",
+        "// using shop::billing::Invoice;",
+        "const char* text = \"using shop::billing::Invoice;\";",
+    ] {
+        check(
+            "C++",
+            &format!(
+                "{absent}\nInvoice issue(Invoice& bill) {{ bill.amount(); return Invoice(); }}"
+            ),
+            chosen,
+            other,
+            &[],
+        );
+    }
+}
+
+#[test]
+fn cpp_qualified_parameters_and_nested_using_keep_their_declared_types() {
+    let source = r#"
+namespace first { struct Invoice { int net() {return 2;} }; int tax() {return 3;} }
+namespace second { struct Invoice { int net() {return 5;} }; int tax() {return 7;} }
+using first::Invoice;
+int both(first::Invoice& a, second::Invoice& b) { return a.net()+b.net(); }
+int local() { using second::Invoice; Invoice bill; return bill.net() + second::tax(); }
+int outer(Invoice& bill) { using second::Invoice; return bill.net() + first::tax(); }
+"#;
+    let rows = fixture(true, &[("app.cpp", "C++", source)]);
+    let targets = |caller: &str, kind: &str| {
+        let mut actual: Vec<_> = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.ends_with(caller))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect();
+        actual.sort_unstable();
+        actual
+    };
+    assert_eq!(
+        targets(":function:both", "PARAM_TYPE"),
+        ["first.Invoice", "second.Invoice"]
+    );
+    assert_eq!(
+        targets(":function:both", "CALLS"),
+        ["first.Invoice.net", "second.Invoice.net"]
+    );
+    assert_eq!(
+        targets(":function:local", "CALLS"),
+        ["second.Invoice.net", "second.tax"]
+    );
+    assert_eq!(
+        targets(":function:outer", "CALLS"),
+        ["first.Invoice.net", "first.tax"]
+    );
+}
+
+#[test]
+fn cpp_class_alias_keeps_both_type_references_beside_namespaced_namesake() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "client.cpp",
+                "C++",
+                "struct Rate {\n using Amount = int;\n};\nstruct Bill { Rate::Amount total(); };",
+            ),
+            ("other.cpp", "C++", "namespace other { struct Amount {}; }"),
+        ],
+    );
+    for kind in ["USES_TYPE", "RETURNS_TYPE"] {
+        let mut targets = rows
+            .iter()
+            .filter(|r| r.kind == kind && r.from_id.contains(":method:Bill.total"))
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect::<Vec<_>>();
+        targets.sort_unstable();
+        assert_eq!(targets, ["Amount", "Rate"], "{kind}");
+    }
+}
+
+#[test]
+fn cpp_nearer_declarations_hide_outer_imports_and_absolute_paths_bypass_them() {
+    let source = r#"
+namespace primary { struct Bill { void pay() {} static void mark() {} }; }
+namespace shop {
+    void before(Bill b) { b.pay(); }
+    using primary::Bill;
+    namespace local {
+        struct Bill { void pay() {} static void mark() {} };
+        void inside(Bill b) { b.pay(); Bill::mark(); }
+        void absolute(::primary::Bill b) { b.pay(); ::primary::Bill::mark(); }
+    }
+}
+namespace shop { void reopened(Bill b) { b.pay(); Bill::mark(); } }
+namespace shopfront { void outside(Bill b) { b.pay(); } }
+namespace nearby { void local() { using primary::Bill; Bill::mark(); } }
+namespace nearby { void later(Bill b) { b.pay(); } }
+namespace orders { using namespace primary; }
+namespace orders { void again(Bill b) { b.pay(); Bill::mark(); } }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    for (caller, owner) in [
+        ("shop.local.inside", "shop.local.Bill"),
+        ("shop.local.absolute", "primary.Bill"),
+        ("shop.reopened", "primary.Bill"),
+        ("orders.again", "primary.Bill"),
+    ] {
+        let mut actual = rows
+            .iter()
+            .filter(|r| {
+                r.from_id.ends_with(caller) && matches!(r.kind.as_str(), "PARAM_TYPE" | "CALLS")
+            })
+            .map(|r| r.to_id.rsplit(':').next().unwrap())
+            .collect::<Vec<_>>();
+        actual.sort_unstable();
+        assert_eq!(
+            actual,
+            [
+                owner.to_owned(),
+                format!("{owner}.mark"),
+                format!("{owner}.pay")
+            ],
+            "{caller}"
+        );
+    }
+    for caller in ["shop.before", "shopfront.outside", "nearby.later"] {
+        assert!(
+            !rows.iter().any(|r| r.from_id.ends_with(caller)
+                && matches!(r.kind.as_str(), "CALLS" | "PARAM_TYPE" | "USES_TYPE")),
+            "{caller}"
+        );
+    }
+}
+
+#[test]
+fn cpp_return_flow_uses_only_the_call_in_the_return_statement() {
+    let source = r#"
+namespace first { int value() { return 3; } }
+namespace second { int value() { return 5; } }
+int total() {
+    { using first::value; value(); }
+    { using second::value; return value(); }
+}
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let mut calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:total"))
+        .map(|r| r.to_id.rsplit(':').next().unwrap())
+        .collect();
+    calls.sort_unstable();
+    assert_eq!(calls, ["first.value", "second.value"]);
+    let returns: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "DATA_FLOWS" && r.to_id.ends_with(":function:total"))
+        .map(|r| r.from_id.rsplit(':').next().unwrap())
+        .collect();
+    assert_eq!(returns, ["second.value"]);
+}
+
+#[test]
+fn cpp_qualified_static_call_selects_the_matching_out_of_line_definition() {
+    let source = r#"
+namespace first { struct Invoice { static int tax(); }; int Invoice::tax() { return 3; } }
+namespace second { struct Invoice { static int tax(); }; int Invoice::tax() { return 5; } }
+int total() { return second::Invoice::tax(); }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let calls: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id.ends_with(":function:total"))
+        .map(|r| r.to_id.as_str())
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].ends_with(":function:second.Invoice.tax"),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn cpp_using_controls_static_calls_and_the_named_constructor() {
+    let source = r#"
+namespace shop { struct Bill { Bill() {} static int tax() {return 7;} }; }
+namespace alt { struct Bill { Bill() {} static int tax() {return 2;} }; }
+using shop::Bill;
+int run() { auto bill = new Bill(); return Bill::tax(); }
+"#;
+    let rows = fixture(true, &[("consumer.cpp", "C++", source)]);
+    let mut targets: Vec<_> = rows
+        .iter()
+        .filter(|r| {
+            r.from_id.ends_with(":function:run")
+                && matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS")
+        })
+        .map(|r| (r.kind.as_str(), r.to_id.rsplit(':').next().unwrap()))
+        .collect();
+    targets.sort_unstable();
+    assert_eq!(
+        targets,
+        [
+            ("CALLS", "shop.Bill.Bill"),
+            ("CALLS", "shop.Bill.tax"),
+            ("CONSTRUCTS", "shop.Bill")
+        ]
+    );
 }

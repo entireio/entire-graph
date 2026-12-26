@@ -37,6 +37,7 @@ pub(crate) mod lexical;
 pub(crate) mod local_bindings;
 mod mask;
 pub(crate) mod module_sites;
+pub(crate) mod namespaces;
 pub(crate) mod objc;
 pub(crate) use mask::{fsharp_calls, fsharp_direct};
 pub(crate) mod php_scopes;
@@ -967,11 +968,22 @@ fn parse_masked(
         if lang == Language::ObjectiveC {
             recovery::objc_methods(src, &mut parsed.entities)
         }
-        parsed.entities.sort_by(|a, b| {
-            a.relation_start()
-                .cmp(&b.relation_start())
-                .then_with(|| a.name.cmp(&b.name))
-        });
+        if lang == Language::Php {
+            parsed.namespace_sites = Some(Box::new(namespaces::php(
+                root,
+                src,
+                Some(&mut parsed.entities),
+            )));
+        }
+        if lang == Language::Php && parsed.entities.iter().any(|e| e.kind == "namespace") {
+            parsed.entities.sort_by_key(|e| e.source_start_byte);
+        } else {
+            parsed.entities.sort_by(|a, b| {
+                a.relation_start()
+                    .cmp(&b.relation_start())
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+        }
         if root.has_error()
             && !(lang == Language::Kotlin
                 && !out.exceeded

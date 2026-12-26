@@ -1142,6 +1142,23 @@ impl<'a> Calls<'a> {
             .chain(property_calls.iter_mut().map(|(c, ty)| (c, Some(*ty))))
         {
             let name = call.receiver;
+            // Keep the qualified type as parsed, including a leading ::.
+            // The generic parameter scanner may only have the leaf name.
+            let declared = if from.language == "C++" {
+                call.arg_open.and_then(|open| {
+                    let pos = offset + open;
+                    let sites = crate::syntax::namespaces::sites(self.source)?;
+                    sites
+                        .variables
+                        .get(name)?
+                        .iter()
+                        .rev()
+                        .find(|v| v.span.contains(&pos))
+                        .filter(|v| sites.named || !sites.using.is_empty() || v.path.contains('.'))
+                })
+            } else {
+                None
+            };
             let mut protocol = false;
             let base = matches!(
                 (from.language.as_str(), name),
@@ -1173,8 +1190,18 @@ impl<'a> Calls<'a> {
                         // Only a property can be the member a dotted receiver names.
                         Some(pos) if dotted.contains(&pos) => variable(name, call.arg_open)
                             .filter(|(_, source)| matches!(source, Source::Property)),
-                        open => open
-                            .and_then(|pos| vars.shadow_at(name, pos))
+                        open => declared
+                            .map(|v| {
+                                (
+                                    v.path.as_str(),
+                                    if v.parameter {
+                                        Source::Parameter
+                                    } else {
+                                        Source::Local
+                                    },
+                                )
+                            })
+                            .or_else(|| open.and_then(|pos| vars.shadow_at(name, pos)))
                             .or_else(|| variable(name, call.arg_open)),
                     })
             {
@@ -1186,9 +1213,22 @@ impl<'a> Calls<'a> {
                 } else {
                     from
                 };
-                let Some(owner) = self.receiver_owner(idx, origin, ty, Some(call.method)) else {
-                    continue;
+                let owner = if let Some(decl) = declared.filter(|v| v.path == ty) {
+                    let candidates = self
+                        .named(hierarchy::last_segment(&decl.path))
+                        .filter(|s| is_type(s));
+                    type_imports::cpp::choose(
+                        self.source,
+                        Some(from),
+                        decl.span.start,
+                        &decl.path,
+                        candidates,
+                    )
+                    .or_else(|| self.receiver_owner(idx, origin, ty, Some(call.method)))
+                } else {
+                    self.receiver_owner(idx, origin, ty, Some(call.method))
                 };
+                let Some(owner) = owner else { continue };
                 protocol = owner.kind == "protocol";
                 let (score, why) = match source {
                     Source::Parameter => {

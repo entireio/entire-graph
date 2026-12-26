@@ -87,6 +87,8 @@ fn specialization_head<'a>(name: &str, signature: &'a str) -> Option<&'a str> {
 }
 
 pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
+    let namespace_file = matches!(file.language.as_str(), "PHP" | "C++")
+        && entities.iter().any(|e| e.kind == "namespace");
     let mut counts = HashMap::<(&str, &str), [usize; 2]>::new();
     for e in &entities {
         counts.entry((&e.kind, &e.name)).or_default()[usize::from(e.bodyless)] += 1;
@@ -132,24 +134,30 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             id.shrink_to_fit();
         }
-        // HDL escaped identifiers can contain dots. Only declaration byte
-        // spans distinguish an opaque name from a nested declaration, even
-        // when the parent and child occupy a single line.
+        // Byte spans distinguish same-line sections, nested declarations
+        // and HDL escaped identifiers that contain literal dots.
         let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
         // A manifest's dependency records sit beside its generic section
         // and setting records. Neither contains the other.
         let dependency = e.kind == crate::manifests::KIND;
-        if hdl && !dependency {
-            while open
-                .last()
-                .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
-            {
+        if (hdl || namespace_file) && !dependency && e.source_end_byte > 0 {
+            while open.last().is_some_and(|&j| {
+                let prev = &entities[j];
+                // Multiple declarators share the statement's span. Only
+                // compact C++ namespace segments nest at identical bounds.
+                prev.source_end_byte < e.source_end_byte
+                    || namespace_file
+                        && prev.source_start_byte == e.source_start_byte
+                        && prev.source_end_byte == e.source_end_byte
+                        && !(prev.kind == "namespace" && e.kind == "namespace")
+            }) {
                 open.pop();
             }
             lexical = open.last().copied();
             open.push(i);
         } else if !dependency
+            && !namespace_file
             && e.start_line > 0
             && e.end_line >= e.start_line
             && !(lang == "OCaml" && e.local)
@@ -197,6 +205,19 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         {
             // Dots in these names are literal. Preserve lexical nesting.
             (lexical, e.name.as_str())
+        } else if namespace_file {
+            // A PHP namespace path names one section. C++ can also open
+            // a nested namespace, including the compact A::B form. An
+            // earlier, closed block with the same prefix is never its owner.
+            // A method inside an anonymous class can have no named
+            // class prefix. Its enclosing function still owns it.
+            let owner = lexical.filter(|&j| {
+                e.kind != "namespace"
+                    || lang == "C++"
+                        && entities[j].kind == "namespace"
+                        && parent(&e.name) == Some(entities[j].name.as_str())
+            });
+            (owner, e.name.rsplit('.').next().unwrap_or(&e.name))
         } else if hdl {
             let owner = match parent(&e.name) {
                 // SystemVerilog permits definitions outside their class.

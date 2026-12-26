@@ -50,10 +50,7 @@ fn parse_keeping(file: &File, keep: Option<&mut Option<syntax::Tree>>) -> Parsed
     match l {
         "COBOL" | "Fortran" => legacy::parse(file),
         "Svelte" | "Astro" => fallback::components::parse(file).0,
-        "C" | "C++" => Parsed {
-            entities: c::extract(s),
-            ..Default::default()
-        },
+        "C" | "C++" => syntax::c_family::fast(file),
         "Go" | "JavaScript" | "TypeScript" | "Python" | "Rust" | "Bash" | "Objective-C"
         | "Ruby" | "Perl" => syntax::parse_keeping(p, l, s, keep),
         "Verilog" | "SystemVerilog" => syntax::verilog::parse(file),
@@ -90,9 +87,8 @@ fn parse_declarations(
     } else if matches!(f.language.as_str(), "Svelte" | "Astro") {
         let (parsed, view) = fallback::components::parse(f);
         (parsed, Some(view))
-    } else if full && matches!(f.language.as_str(), "C" | "C++") {
-        syntax::c_family::classify(f);
-        (syntax::c_family::parse(f), None)
+    } else if matches!(f.language.as_str(), "C" | "C++") {
+        (syntax::c_family::declarations(f, full), None)
     } else {
         (parse(f), None)
     }
@@ -129,6 +125,9 @@ fn apply_declarations(
     f.solidity = parsed.solidity;
     f.failures.extend(parsed.failures);
     if !syntax_only {
+        if let Some(sites) = parsed.namespace_sites {
+            f.namespace_sites = Ok(sites).into();
+        }
         f.module_sites = parsed.module_sites;
         f.legacy = parsed.legacy;
         syntax::js_scopes::check_truncation(f);

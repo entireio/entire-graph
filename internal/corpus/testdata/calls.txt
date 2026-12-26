@@ -1,3 +1,15 @@
+cases/cpp-namespace-ownership C++ using declarations select the imported Invoice inside their own scope
++ C++:checkout.cpp:function:checkout -> C++:invoices.hpp:method:shop.billing.Invoice.amount
+- C++:checkout.cpp:function:checkout -> C++:invoices.hpp:method:returns.Invoice.amount
++ C++:checkout.cpp:function:refunds.credit -> C++:invoices.hpp:method:returns.Invoice.amount
+- C++:checkout.cpp:function:refunds.credit -> C++:invoices.hpp:method:shop.billing.Invoice.amount
+
+cases/php-namespace-ownership PHP use declarations and aliases select the imported Invoice inside their own section
++ PHP:Checkout.php:function:Payments.checkout -> PHP:Invoices.php:method:Shop.Billing.Invoice.amount
+- PHP:Checkout.php:function:Payments.checkout -> PHP:Invoices.php:method:Returns.Billing.Invoice.amount
++ PHP:Checkout.php:function:Refunds.credit -> PHP:Invoices.php:method:Returns.Billing.Invoice.amount
+- PHP:Checkout.php:function:Refunds.credit -> PHP:Invoices.php:method:Shop.Billing.Invoice.amount
+
 cases/java-foreach-catch Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
 + Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go
 + Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report
@@ -67,7 +79,7 @@ corpus/case-0209 C# resolves a static call on a constructed generic type
 + C#:a.cs:method:User.A -> C#:a.cs:method:Bag.Make
 
 corpus/case-0220 PHP group imports expose aliased and unaliased functions
-+ PHP:a.php:function:main -> PHP:helpers.php:function:title
++ PHP:a.php:function:App.Use1.main -> PHP:helpers.php:function:App.Helpers.title
 
 corpus/case-0272 Java resolves enum calls through a package-qualified constant
 + Java:Main.java:method:Main.valid -> Java:pkg/Status.java:method:Status.log
@@ -154,12 +166,14 @@ corpus/case-0563 C# explicit implementations of different interfaces are indepen
 - C#:A.cs:method:C.Get#sig:64be123f119cb2bf -> C#:A.cs:method:C.Get#sig:ab0c750ee5bf04c0
 
 corpus/case-0572 C++ resolves a qualified pointer receiver within its namespace
-- C++:liba/use.cc:function:use_conn -> C++:liba/aaa_other.cc:method:Conn.close#sig:ef2c267c11d1d3ab
-+ C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:method:Conn.close#sig:ef2c267c11d1d3ab
+- C++:liba/use.cc:function:use_conn -> C++:liba/aaa_other.cc:method:other.Conn.close#sig:ef2c267c11d1d3ab
++ C++:liba/use.cc:function:use_conn -> C++:liba/net.cc:method:net.Conn.close#sig:ef2c267c11d1d3ab
 
 corpus/case-0574 C++ qualified calls exclude the sibling namespace and prototype-only edges
-- C++:main.cpp:function:run -> C++:util.cpp:function:greet#sig:dfc0d014449def75#2
-- file:util.h -> C++:util.cpp:function:greet#sig:dfc0d014449def75#2
++ C++:main.cpp:function:run -> C++:util.cpp:function:util.greet
+- C++:main.cpp:function:run -> C++:util.cpp:function:other.greet
+- file:util.h -> C++:util.cpp:function:other.greet
+- file:util.h -> C++:util.cpp:function:util.greet
 
 corpus/case-0622 Elixir grouped aliases expose each named module
 + Elixir:lib/brace.ex:method:Brace.call -> Elixir:lib/foo/bar.ex:method:Foo.Bar.run
@@ -450,4 +464,5 @@ corpus/case-1688 A TypeScript parameter shadows an unrelated class of the same n
 + TypeScript:cache.ts:function:local -> TypeScript:cache.ts:method:Cache.create
 
 corpus/case-1732 C++ function prototypes do not create file-level invocations
-- file:ui/text.hpp -> C++:ui/text.cpp:function:text_size
++ C++:app/menu.cpp:function:menu_w -> C++:ui/text.cpp:function:ui.text_size
+- file:ui/text.hpp -> C++:ui/text.cpp:function:ui.text_size

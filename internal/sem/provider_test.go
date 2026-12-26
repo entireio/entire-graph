@@ -17314,10 +17314,10 @@ class Container
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Container.getClosure", "Container.resolve") {
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Illuminate.Container.Container.getClosure", "Illuminate.Container.Container.resolve") {
 		t.Errorf("missing CALLS Container.getClosure->Container.resolve (closure body, receiver named after enclosing class)")
 	}
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Container.getClosure", "Container.build") {
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "Illuminate.Container.Container.getClosure", "Illuminate.Container.Container.build") {
 		t.Errorf("missing CALLS Container.getClosure->Container.build (closure body, receiver named after enclosing class)")
 	}
 }

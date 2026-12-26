@@ -395,6 +395,13 @@ pub(super) fn select<'a>(
             )
         };
         match choice {
+            type_imports::Choice::Bound(to)
+                if file.language == "C++"
+                    && to.file_path == file.path
+                    && to.qualified_name == name =>
+            {
+                return Some((to, "exact"))
+            }
             type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
             type_imports::Choice::Blocked => return None,
             type_imports::Choice::Unconstrained => {}
@@ -740,9 +747,17 @@ pub(crate) fn resolve_with_sites<'a>(
                 let apex = !test && s.language == "Apex";
                 // Nested types in different positions can share a leaf.
                 // Keep their spelling through each parameter and return pass.
-                let nested = !test
-                    && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
-                    && (s.signature.contains('.') || s.signature.contains("::"));
+                let cpp = if !test && f.language == "C++" {
+                    crate::syntax::namespaces::sites(f)
+                        .and_then(|sites| sites.signatures.get(&s.source_start_byte))
+                        .filter(|types| types.iter().any(|(_, path)| path.contains('.')))
+                } else {
+                    None
+                };
+                let nested = cpp.is_some()
+                    || !test
+                        && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
+                        && (s.signature.contains('.') || s.signature.contains("::"));
                 let imports = annotations.get(&s.id);
                 let dotted =
                     nested || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
@@ -898,11 +913,45 @@ pub(crate) fn resolve_with_sites<'a>(
                     }
                     continue;
                 }
+                // Parsed C++ type paths can differ even for two arguments
+                // in the same signature. Do not resolve their individual
+                // segments a second time as bare type names.
+                let covered = |name: &str| {
+                    cpp.is_some_and(|types| {
+                        types
+                            .iter()
+                            .any(|(_, path)| path.split('.').any(|part| part == name))
+                    })
+                };
+                if let Some(types) = cpp {
+                    let (params, ret) = parts(s);
+                    for (param, path) in types {
+                        let (text, kind, reason) = if pass == 0 {
+                            (
+                                s.signature.as_str(),
+                                "USES_TYPE",
+                                "type referenced in signature",
+                            )
+                        } else if *param {
+                            (
+                                params,
+                                "PARAM_TYPE",
+                                "parameter type referenced in signature",
+                            )
+                        } else {
+                            (ret, "RETURNS_TYPE", "return type referenced in signature")
+                        };
+                        if let Some((owner, _)) = type_imports::cpp::alias_owner(f, path) {
+                            visit(text, &owner.qualified_name, kind, reason);
+                        }
+                        visit(text, path, kind, reason);
+                    }
+                }
                 match pass {
                     0 => {
                         let text = kotlin_parameter_names_masked(s);
                         for n in references(&text, false, dotted, php) {
-                            if n != s.name {
+                            if n != s.name && !covered(n) {
                                 visit(&text, n, "USES_TYPE", "type referenced in signature")
                             }
                         }
@@ -926,7 +975,9 @@ pub(crate) fn resolve_with_sites<'a>(
                             (ret, "RETURNS_TYPE", "return type referenced in signature"),
                         ] {
                             for n in references(text, imports.is_none(), dotted, php) {
-                                visit(text, n, kind, reason);
+                                if !covered(n) {
+                                    visit(text, n, kind, reason);
+                                }
                             }
                         }
                     }

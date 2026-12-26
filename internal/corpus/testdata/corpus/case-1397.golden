@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=9 relations=26 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=10 relations=28 partial_failures=0 completeness=ok
 languages C++=semantic
 file "one.cpp" C++
 symbol C++:one.cpp:class:A 1-5 "class A"
@@ -7,11 +7,12 @@ symbol C++:one.cpp:method:A.stat 4-4 "static void stat()" qualified "A.stat" in 
 symbol C++:one.cpp:class:B 6-12 "class B : public A"
 symbol C++:one.cpp:method:B.run 8-11 "void run()" qualified "B.run" in C++:one.cpp:class:B
 symbol C++:one.cpp:struct:S 13-14 "struct S : A"
-symbol C++:one.cpp:function:nfree 16-16 "void nfree()"
+symbol C++:one.cpp:namespace:ns 15-17 "namespace ns"
+symbol C++:one.cpp:function:ns.nfree 16-16 "void nfree()" qualified "ns.nfree" in C++:one.cpp:namespace:ns
 symbol C++:one.cpp:function:outer 18-22 "void outer(A& ref, A val, A* ptr)"
 symbol C++:one.cpp:function:outer2 23-25 "void outer2(A val)"
 CALLS C++:one.cpp:function:outer2 -> C++:one.cpp:method:A.base type_inferred 0.83 file/symbol
-CALLS C++:one.cpp:function:outer -> C++:one.cpp:function:nfree exact 0.92 file/symbol
+CALLS C++:one.cpp:function:outer -> C++:one.cpp:function:ns.nfree import_resolved 0.86 module/symbol
 CALLS C++:one.cpp:function:outer -> C++:one.cpp:method:A.base type_inferred 0.83 file/symbol
 CALLS C++:one.cpp:function:outer -> C++:one.cpp:method:A.stat exact 0.92 file/symbol
 CALLS C++:one.cpp:method:B.run -> C++:one.cpp:method:A.base exact 0.92 file/symbol
@@ -19,14 +20,16 @@ CALLS C++:one.cpp:method:B.run -> C++:one.cpp:method:A.stat exact 0.92 file/symb
 CONTAINS C++:one.cpp:class:A -> C++:one.cpp:method:A.base exact 1 file/symbol
 CONTAINS C++:one.cpp:class:A -> C++:one.cpp:method:A.stat exact 1 file/symbol
 CONTAINS C++:one.cpp:class:B -> C++:one.cpp:method:B.run exact 1 file/symbol
+CONTAINS C++:one.cpp:namespace:ns -> C++:one.cpp:function:ns.nfree exact 1 file/symbol
 DEFINES file:one.cpp -> C++:one.cpp:class:A exact 1 file/symbol
 DEFINES file:one.cpp -> C++:one.cpp:class:B exact 1 file/symbol
-DEFINES file:one.cpp -> C++:one.cpp:function:nfree exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:function:ns.nfree exact 1 file/symbol
 DEFINES file:one.cpp -> C++:one.cpp:function:outer exact 1 file/symbol
 DEFINES file:one.cpp -> C++:one.cpp:function:outer2 exact 1 file/symbol
 DEFINES file:one.cpp -> C++:one.cpp:method:A.base exact 1 file/symbol
 DEFINES file:one.cpp -> C++:one.cpp:method:A.stat exact 1 file/symbol
 DEFINES file:one.cpp -> C++:one.cpp:method:B.run exact 1 file/symbol
+DEFINES file:one.cpp -> C++:one.cpp:namespace:ns exact 1 file/symbol
 DEFINES file:one.cpp -> C++:one.cpp:struct:S exact 1 file/symbol
 EXTENDS C++:one.cpp:class:B -> C++:one.cpp:class:A exact 0.9 file/symbol
 EXTENDS C++:one.cpp:struct:S -> C++:one.cpp:class:A exact 0.9 file/symbol
@@ -36,4 +39,4 @@ PARAM_TYPE C++:one.cpp:function:outer2 -> C++:one.cpp:class:A exact 0.85 file/sy
 PARAM_TYPE C++:one.cpp:function:outer -> C++:one.cpp:class:A exact 0.85 file/symbol
 USES_TYPE C++:one.cpp:function:outer2 -> C++:one.cpp:class:A exact 0.85 file/symbol
 USES_TYPE C++:one.cpp:function:outer -> C++:one.cpp:class:A exact 0.85 file/symbol
-records sha256 551f87cef95bdb9968923a249049beaca6277df4827d724565bb37a411c7b7f3
+records sha256 fcc2ea3ab5d683feef202cd20fbf19e57e33f2de7b83bca6b15c50ab633dd25d

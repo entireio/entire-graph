@@ -3,6 +3,7 @@
 use super::full_calls::variables::{Shadow, Shadows};
 use super::{is_type, resolved_call, resolver, scip};
 use crate::model::*;
+use crate::syntax::namespaces;
 use std::collections::{HashMap, HashSet};
 
 enum Bucket<'a> {
@@ -25,6 +26,7 @@ impl<'a> Bucket<'a> {
 }
 
 pub(crate) struct Index<'a> {
+    cpp: HashMap<&'a str, &'a File>,
     members: HashMap<&'a str, &'a [Symbol]>,
     by_name: HashMap<&'a str, Bucket<'a>>,
 }
@@ -65,6 +67,10 @@ fn owner_matches(owner: &str, qualified: &str, name: &str) -> bool {
     if depth != 0 {
         return false;
     }
+    path_matches(owner, &head)
+}
+
+pub(super) fn path_matches(owner: &str, head: &str) -> bool {
     let parts = head.split("::").map(str::trim).collect::<Vec<_>>();
     // Dynamic programming handles repeated inline segments without expanding
     // an exponential number of possible qualified names.
@@ -102,11 +108,15 @@ pub(super) fn definition<'a>(decl: &Symbol, candidates: &[&'a Symbol]) -> Option
 
 impl<'a> Index<'a> {
     pub(crate) fn new(inv: &'a Inventory) -> Self {
+        let mut cpp = HashMap::new();
         let mut by_name = HashMap::<_, Bucket<'a>>::new();
         let mut members = HashMap::new();
         for f in &inv.files {
             if !matches!(f.language.as_str(), "C" | "C++" | "Objective-C") {
                 continue;
+            }
+            if f.language == "C++" {
+                cpp.insert(f.path.as_str(), f);
             }
             for s in &f.symbols {
                 // One borrowed slice per aggregate avoids a second global
@@ -125,7 +135,11 @@ impl<'a> Index<'a> {
                 }
             }
         }
-        Self { by_name, members }
+        Self {
+            by_name,
+            members,
+            cpp,
+        }
     }
 
     fn resolve(
@@ -133,7 +147,8 @@ impl<'a> Index<'a> {
         from: &Symbol,
         name: &str,
         allow_methods: bool,
-        emit: &mut dyn FnMut(Relation),
+        calls: &[&namespaces::Call],
+        emit: &mut dyn FnMut(Relation, Option<usize>),
     ) {
         let Some(bucket) = self.by_name.get(name) else {
             return;
@@ -148,7 +163,12 @@ impl<'a> Index<'a> {
                         && to.start_line <= from.end_line)
                 && compatible(&from.language, to)
         });
-        let mut send = |to: &Symbol, confidence, reason: &str, scope: &str, resolution: &str| {
+        let mut send = |to: &Symbol,
+                        confidence,
+                        reason: &str,
+                        scope: &str,
+                        resolution: &str,
+                        at: Option<usize>| {
             let mapped = definition(to, all);
             let target = mapped.unwrap_or(to);
             let mut r = resolved_call(from, target, confidence, reason, scope, resolution);
@@ -167,8 +187,119 @@ impl<'a> Index<'a> {
             if is_type(target) {
                 r.kind = "CONSTRUCTS".into();
             }
-            emit(r);
+            emit(r, at);
         };
+        if let Some(file) = self.cpp.get(from.file_path.as_str()) {
+            use super::type_imports::{cpp, Choice};
+            let Some(sites) = namespaces::sites(file) else {
+                return;
+            };
+            let free = candidates.clone().filter(|s| s.kind != "method");
+            let mut constrained = false;
+            for call in calls {
+                if name == from.name && !call.path.contains('.') {
+                    continue;
+                }
+                // A direct static call on a global class, including its
+                // out-of-line definition, keeps the existing resolution.
+                if sites.using.is_empty()
+                    && call.path.matches('.').count() == 1
+                    && candidates
+                        .clone()
+                        .any(|s| s.kind == "method" && s.qualified_name == call.path)
+                    && candidates.clone().all(|s| {
+                        s.kind == "method" && s.qualified_name == call.path
+                            || s.cpp
+                                .as_ref()
+                                .is_some_and(|m| m.definition_name.replace("::", ".") == call.path)
+                    })
+                {
+                    continue;
+                }
+                let qualified = call.path.contains('.');
+                if !qualified && free.clone().next().is_none() {
+                    continue;
+                }
+                // One representative per overload set lets lookup decide
+                // the owner first. Only that owner's overloads are emitted.
+                let mut groups = HashSet::new();
+                let options = candidates.clone().filter(move |s| {
+                    (!call.construction || is_type(s))
+                        && (qualified || s.kind != "method")
+                        && (!matches!(s.kind.as_str(), "function" | "method")
+                            || groups.insert((
+                                &s.file_path,
+                                &s.qualified_name,
+                                &s.kind,
+                                s.bodyless,
+                            )))
+                });
+                let choice = cpp::choose(file, Some(from), call.at, &call.path, options);
+                match choice {
+                    Choice::Bound(to) => {
+                        if matches!(to.kind.as_str(), "method" | "function") {
+                            let group = candidates.clone().filter(|s| {
+                                s.bodyless == to.bodyless
+                                    && s.kind == to.kind
+                                    && s.qualified_name == to.qualified_name
+                                    && s.file_path == to.file_path
+                            });
+                            if group.clone().nth(1).is_some() {
+                                for member in group {
+                                    send(
+                                        member,
+                                        0.62,
+                                        "C++ call matched an overload set in the selected namespace",
+                                        "module",
+                                        "name_only",
+                                        Some(call.at),
+                                    );
+                                }
+                                constrained = true;
+                                continue;
+                            }
+                        }
+                        // A unique declared constructor remains a CALLS
+                        // target alongside the CONSTRUCTS edge to its type.
+                        if is_type(to) {
+                            let mut constructors = candidates
+                                .clone()
+                                .filter(|s| s.kind == "method" && s.container_id == to.id);
+                            if let (Some(ctor), None) = (constructors.next(), constructors.next()) {
+                                send(
+                                    ctor,
+                                    0.86,
+                                    "C++ constructor resolved through namespace",
+                                    "module",
+                                    "import_resolved",
+                                    Some(call.at),
+                                );
+                            }
+                        }
+                        send(
+                            to,
+                            0.86,
+                            "C++ call resolved through namespace",
+                            "module",
+                            "import_resolved",
+                            Some(call.at),
+                        );
+                        constrained = true;
+                    }
+                    Choice::Blocked => constrained = true,
+                    Choice::Unconstrained => {}
+                }
+            }
+            // A prototype has no parsed invocation. Never invent a call
+            // to a namespace member from the declaration's spelling.
+            if name == from.name
+                || constrained
+                || from.bodyless && sites.named
+                || free.clone().any(|s| s.qualified_name.contains('.'))
+            {
+                return;
+            }
+        }
         let mut best: Option<&Symbol> = None;
         let mut n = 0;
         for to in candidates.clone().filter(|s| s.file_path == from.file_path) {
@@ -187,9 +318,10 @@ impl<'a> Index<'a> {
                     "direct call expression resolved to same-file symbol",
                     "file",
                     "exact",
+                    None,
                 );
             } else {
-                send(to,0.62,&format!("ambiguous same-file call: nearest candidate among {n} same-name declarations"),"file","name_only");
+                send(to,0.62,&format!("ambiguous same-file call: nearest candidate among {n} same-name declarations"),"file","name_only",None);
             }
             return;
         }
@@ -211,6 +343,7 @@ impl<'a> Index<'a> {
                 "direct call expression matched globally unique symbol name",
                 "workspace",
                 "name_only",
+                None,
             );
         } else {
             for to in candidates {
@@ -220,14 +353,36 @@ impl<'a> Index<'a> {
                     "direct call expression matched C/C++ overload set in one file",
                     "workspace",
                     "name_only",
+                    None,
                 );
             }
         }
     }
 
-    pub(crate) fn targets(&self, from: &Symbol, name: &str) -> Vec<Relation> {
+    pub(crate) fn targets(
+        &self,
+        from: &Symbol,
+        name: &str,
+        base: usize,
+        offsets: &[usize],
+    ) -> Vec<Relation> {
         let mut out = vec![];
-        self.resolve(from, name, true, &mut |r| out.push(r));
+        let mut calls = Vec::new();
+        if let Some(sites) = self
+            .cpp
+            .get(from.file_path.as_str())
+            .and_then(|file| namespaces::sites(file))
+        {
+            for at in offsets.iter().map(|pos| base + pos) {
+                calls.extend(
+                    sites
+                        .calls_in(at..at + 1)
+                        .iter()
+                        .filter(|call| call.name() == name),
+                );
+            }
+        }
+        self.resolve(from, name, true, &calls, &mut |r, _| out.push(r));
         out
     }
 
@@ -268,24 +423,56 @@ impl<'a> Index<'a> {
         // fallback cannot emit a second, unrelated method for p->run().
         let cpp =
             (from.language == "C++" && block.contains("->")).then(|| block.replace("->", " ."));
+        // The grammar also sees `new T` and `new T{}`, and qualified calls
+        // that share the caller's short name. Retain the position of each
+        // invocation for lookup, reference ranges and flow evidence.
+        let mut parsed = HashMap::<&str, Vec<_>>::new();
+        if file.language == "C++" {
+            if let Some(facts) = namespaces::sites(file) {
+                for call in facts.calls_in(offset..offset + block.len()) {
+                    // The file scan masks declaration spans in place. A
+                    // masked invocation has already been handled by its owner.
+                    if block.as_bytes()[call.at - offset].is_ascii_whitespace() {
+                        continue;
+                    }
+                    parsed.entry(call.name()).or_default().push(call);
+                }
+            }
+        }
+        let calls = |name: &str| parsed.get(name).map_or(&[][..], Vec::as_slice);
         let direct = |emit: &mut dyn FnMut(Relation)| {
             let mut tokens = sites.map(|_| scip::Tokens::default());
-            for name in resolver::scan_names_with_sites(
+            let mut names = resolver::scan_names_with_sites(
                 stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
                 false,
                 false,
                 fields,
                 None,
                 tokens.as_mut(),
-            )
-            .into_keys()
-            {
+            );
+            for (&name, invocations) in &parsed {
+                // Supplement the ordinary scanner only for namespace
+                // lookup. Other bare calls keep their existing exclusions.
+                if invocations.iter().any(|call| call.path.contains('.'))
+                    || self.by_name.get(name).is_some_and(|bucket| {
+                        bucket
+                            .all()
+                            .iter()
+                            .any(|s| s.kind != "method" && s.qualified_name.contains('.'))
+                    })
+                {
+                    names.insert(name, false);
+                }
+            }
+            for name in names.into_keys() {
                 // A nested #define is a child even though it is not callable.
                 // Neither its declaration nor its uses name a workspace function.
-                if name == from.name || !top && children.contains(&(from.id.as_str(), name)) {
+                if name == from.name && !calls(name).iter().any(|c| c.path.contains('.'))
+                    || !top && children.contains(&(from.id.as_str(), name))
+                {
                     continue;
                 }
-                self.resolve(from, name, false, &mut |mut r| {
+                self.resolve(from, name, false, calls(name), &mut |mut r, at| {
                     if top {
                         r.confidence = r.confidence.min(0.8);
                         r.reason = "top-level call expression resolved to symbol".into();
@@ -300,7 +487,11 @@ impl<'a> Index<'a> {
                         r.evidence.push(Evidence::symbol("call_site", from, name));
                     }
                     if let (Some(sites), Some(tokens)) = (sites, &tokens) {
-                        sites.record(&r, name, offset, tokens);
+                        if let Some(at) = at {
+                            sites.record_offsets(&r, name, 0, [at]);
+                        } else {
+                            sites.record(&r, name, offset, tokens);
+                        }
                     }
                     emit(r);
                 });
@@ -315,7 +506,7 @@ impl<'a> Index<'a> {
                 direct,
                 |name, _| {
                     let mut out = Vec::new();
-                    self.resolve(from, name, false, &mut |r| out.push(r));
+                    self.resolve(from, name, false, calls(name), &mut |r, _| out.push(r));
                     out
                 },
                 emit,

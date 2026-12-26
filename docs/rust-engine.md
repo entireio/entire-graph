@@ -70,6 +70,28 @@ by package and Dart methods by owner. Each change invalidates existing
 snapshots and search caches.
 The selected engine also forms part of the cache key.
 
+### PHP and C++ namespaces
+
+The Rust parser emits named namespaces in all three profiles. A PHP
+semicolon declaration owns the statements up to the next namespace.
+A braced declaration owns its body, and `namespace { ... }` selects the
+global scope. C++ nesting and `namespace shop::billing` both yield
+`shop` and `shop.billing`. Reopening a namespace creates a separate
+source range. Each member belongs to the block that declared it.
+
+`Invoice` in `shop.billing` has the qualified name `shop.billing.Invoice`.
+The class owns its inline methods. An out-of-line definition written in
+that namespace keeps the class path, as in `shop.billing.Invoice.~Invoice`,
+and belongs to the block where it appears.
+
+The full profile follows PHP `use` and C++ `using` declarations when
+selecting a type for a signature, a construction or a receiver. A PHP
+import takes effect after its declaration in that section. A C++ import
+at namespace scope remains visible when the namespace reopens in the
+same file. A block-local import ends with its block. The namespace
+participates in the compound ID. Files without namespaces keep their
+existing IDs.
+
 ## Syntax recovery
 
 Rust accepts unnamed C bitfields, Kotlin one-line members and Dart extension

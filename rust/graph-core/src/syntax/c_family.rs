@@ -1,5 +1,5 @@
 //! Shared C and C++ grammar walk for full snapshots and the raw parser API.
-//! The fast profile uses a separate structural scanner.
+//! Fast C++ files with namespace declarations also need the grammar walk.
 use super::*;
 mod linkage;
 mod mask;
@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 extern "C" {
     fn tree_sitter_c() -> *const c_void;
-    fn tree_sitter_cpp() -> *const c_void;
+    pub(super) fn tree_sitter_cpp() -> *const c_void;
     fn ts_node_field_name_for_child(node: Node, index: u32) -> *const c_char;
 }
 
@@ -116,7 +116,7 @@ fn entity(node: Node, src: &[u8], kind: &str, name: String, decls: &[Node]) -> E
     e.fingerprint = fingerprint(&e, block);
     e
 }
-fn declarators(n: Node) -> Vec<Node> {
+pub(super) fn declarators(n: Node) -> Vec<Node> {
     n.all_children()
         .into_iter()
         .enumerate()
@@ -264,6 +264,10 @@ fn members(
                 if template.is_some() { &[] } else { &decls },
             );
             if decls.len() > 1 {
+                // Keep the declaration's shared return type in the signature,
+                // but index parameters and calls at this declarator only.
+                e.source_start_byte = decl.start();
+                e.source_end_byte = decl.end();
                 let prefix = &src[span.start()..decls[0].start()];
                 e.signature = normalize(&format!(
                     "{}{}",
@@ -327,18 +331,50 @@ fn members(
     fields
 }
 
-fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
+// The binding walk gives us the canonical leaf (including operator names).
+// Follow only the declarator's scope and name fields to qualify it, so
+// identifiers in template arguments and parameter lists cannot become owners.
+fn namespaced_definition(mut n: Node, src: &[u8], scope: &str, leaf: &str) -> Option<String> {
+    let mut owner = scope.to_owned();
+    for _ in 0..LIMIT {
+        match n.ty() {
+            b"qualified_identifier" => {
+                if let Some(mut part) = n.field(b"scope") {
+                    if part.ty() == b"template_type" {
+                        part = part.field(b"name")?;
+                    }
+                    owner = qualify(&owner, &namespaces::path(part, src)?);
+                } else if n.all_children().first().is_some_and(|t| t.ty() == b"::") {
+                    owner.clear();
+                } else {
+                    return None;
+                }
+                n = n.field(b"name")?;
+            }
+            b"destructor_name" => return Some(qualify(&owner, &format!("~{leaf}"))),
+            b"identifier" | b"field_identifier" | b"template_function" | b"operator_name"
+            | b"operator_cast" => return Some(qualify(&owner, leaf)),
+            _ => n = n.field(b"declarator")?,
+        }
+    }
+    None
+}
+
+fn walk(root: Node, src: &[u8], cpp: bool, namespaced: bool, out: &mut Vec<Entity>) -> bool {
     let mut exceeded = false;
     let mut stack = vec![(
         root,
         0,
+        std::rc::Rc::<str>::from(""),
         std::rc::Rc::<str>::from(""),
         false,
         None,
         false,
         false,
     )];
-    while let Some((n, depth, mut scope, member, template, mut local, in_c)) = stack.pop() {
+    while let Some((n, depth, mut scope, mut namespace, member, template, mut local, in_c)) =
+        stack.pop()
+    {
         if depth >= LIMIT {
             exceeded = true;
             continue;
@@ -347,6 +383,28 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
         let in_c = linkage::c_scope(n, src, in_c);
         let first = out.len();
         match n.ty() {
+            b"namespace_definition" if cpp => match namespaces::cpp(n, src, &namespace, out) {
+                Ok(Some(name)) => {
+                    namespace = name.into();
+                    scope = namespace.clone();
+                }
+                Ok(None) => {}
+                Err(()) => {
+                    exceeded = true;
+                    continue;
+                }
+            },
+            b"alias_declaration" if namespaced && !local => {
+                if let Some(name) = n.field(b"name") {
+                    out.push(entity(
+                        n,
+                        src,
+                        "type",
+                        qualify(&scope, text(name, src)),
+                        &[],
+                    ));
+                }
+            }
             b"type_definition" => {
                 let declarations = declarators(n);
                 let mut aliases = Vec::new();
@@ -387,12 +445,23 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     })
                     .unwrap_or_else(|| String::from_utf8_lossy(n.name(src, LIMIT)).into_owned());
                 if !alias.is_empty() {
-                    scope = alias.as_str().into();
-                    out.push(entity(n, src, "type", alias, &declarations));
+                    let owner = if namespaced && member {
+                        scope.clone()
+                    } else {
+                        namespace.clone()
+                    };
+                    scope = qualify(&owner, &alias).into();
+                    out.push(entity(n, src, "type", scope.to_string(), &declarations));
                     if aliases.len() > 1 {
                         for name in aliases {
-                            if name != scope.as_ref() {
-                                out.push(entity(n, src, "type", name, &declarations));
+                            if name != alias {
+                                out.push(entity(
+                                    n,
+                                    src,
+                                    "type",
+                                    qualify(&owner, &name),
+                                    &declarations,
+                                ));
                             }
                         }
                     }
@@ -410,8 +479,31 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     };
                     // Specializations carry a template_type rather than a
                     // bare type_identifier. Go's nodeName uses its base name.
-                    scope = String::from_utf8_lossy(n.name(src, LIMIT)).as_ref().into();
-                    out.push(entity(n, src, kind, scope.to_string(), &[]));
+                    let name = String::from_utf8_lossy(n.name(src, LIMIT));
+                    scope = if !namespace.is_empty() && member {
+                        qualify(&scope, &name).into()
+                    } else {
+                        qualify(&namespace, &name).into()
+                    };
+                    let mut ty = entity(n, src, kind, scope.to_string(), &[]);
+                    if cpp {
+                        // A forward declaration names the same class. Prefer
+                        // its definition when both are in the inventory.
+                        ty.bodyless = !namespace.is_empty() && n.field(b"body").is_none();
+                        // Existing namespace-free nested classes retain their
+                        // short IDs. Keep their lexical path for qualified
+                        // uses, as well as the elidable inline segments.
+                        let owners = linkage::owners(n, &scope, src);
+                        if owners.iter().any(|path| {
+                            path.contains('\0') || namespace.is_empty() && path.contains("::")
+                        }) {
+                            ty.cpp = Some(Box::new(CppMetadata {
+                                owners,
+                                ..Default::default()
+                            }));
+                        }
+                    }
+                    out.push(ty);
                 }
             }
             b"declaration" | b"field_declaration"
@@ -422,13 +514,23 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     if let Some(ty) = n.field(b"type") {
                         if let Some(body) = ty.field(b"body") {
                             if ty.field(b"name").is_some() {
-                                stack.push((ty, depth + 1, scope, false, None, local, in_c));
+                                stack.push((
+                                    ty,
+                                    depth + 1,
+                                    scope,
+                                    namespace,
+                                    true,
+                                    None,
+                                    local,
+                                    in_c,
+                                ));
                             } else {
                                 for field in fields {
                                     stack.push((
                                         body,
                                         depth + 1,
                                         field.into(),
+                                        namespace.clone(),
                                         false,
                                         None,
                                         local,
@@ -458,12 +560,21 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                         !callable && children.iter().any(|c| c.ty() == b"pure_virtual_clause");
                     let kind = if data {
                         "field"
-                    } else if scope.is_empty() {
+                    } else if scope == namespace {
                         "function"
                     } else {
                         "method"
                     };
-                    let mut e = entity(n, src, kind, qualify(&scope, &name), decl.as_slice());
+                    // Keep the established short ID in files without a
+                    // namespace. Inside one, an out-of-line definition
+                    // includes the class path written in the declarator.
+                    let qualified = if namespace.is_empty() {
+                        qualify(&scope, &name)
+                    } else {
+                        decl.and_then(|d| namespaced_definition(d, src, &scope, &name))
+                            .unwrap_or_else(|| qualify(&scope, &name))
+                    };
+                    let mut e = entity(n, src, kind, qualified, decl.as_slice());
                     if data {
                         e.fingerprint = hash(&normalize(&e.signature));
                     } else {
@@ -500,9 +611,19 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
             }
         }
         let template = (n.ty() == b"template_declaration").then_some(n);
-        let member = n.ty() == b"field_declaration_list" || template.is_some() && member;
+        let member = n.ty() == b"field_declaration_list"
+            || member && (template.is_some() || namespaced && n.ty() == b"field_declaration");
         for c in children.into_iter().rev() {
-            stack.push((c, depth + 1, scope.clone(), member, template, local, in_c));
+            stack.push((
+                c,
+                depth + 1,
+                scope.clone(),
+                namespace.clone(),
+                member,
+                template,
+                local,
+                in_c,
+            ));
         }
     }
     exceeded
@@ -616,13 +737,64 @@ pub(super) fn masked(src: &[u8]) -> Vec<u8> {
     mask::mask(src, true)
 }
 
+pub(crate) fn declarations(file: &mut File, full: bool) -> Parsed {
+    if full {
+        classify(file);
+    }
+    if file.language == "C"
+        && file
+            .path
+            .rsplit_once('.')
+            .is_some_and(|(_, e)| e.eq_ignore_ascii_case("h"))
+    {
+        if let Some(parsed) = namespaced(file) {
+            if parsed.namespace_sites.as_ref().is_some_and(|s| s.named) {
+                file.language = "C++".into();
+            }
+            return parsed;
+        }
+    }
+    if full {
+        parse(file)
+    } else {
+        fast(file)
+    }
+}
+
+fn namespaced(file: &File) -> Option<Parsed> {
+    // The line scanner has no lexical owner or column. Only switch to
+    // grammar records for an actual namespace, never a comment or string.
+    if !file.content.windows(9).any(|b| b == b"namespace") {
+        return None;
+    }
+    let parsed = parse_dialect(file, true);
+    (parsed.namespace_sites.as_ref().is_some_and(|s| s.named)
+        || parsed.failures.iter().any(|f| f.code == "E_PARSE_TIMEOUT"))
+    .then_some(parsed)
+}
+
+pub(crate) fn fast(file: &File) -> Parsed {
+    if file.language == "C++" {
+        if let Some(parsed) = namespaced(file) {
+            return parsed;
+        }
+    }
+    Parsed {
+        entities: crate::c::extract(&file.content),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn parse(file: &File) -> Parsed {
+    parse_dialect(file, file.language == "C++")
+}
+
+fn parse_dialect(file: &File, cpp: bool) -> Parsed {
     let path = &file.path;
     let src = &file.content;
     if file.language == "Objective-C" {
         return super::parse(path, &file.language, src);
     }
-    let cpp = file.language == "C++";
     let grammar = unsafe {
         if cpp {
             tree_sitter_cpp()
@@ -648,9 +820,23 @@ pub(crate) fn parse(file: &File) -> Parsed {
             return parsed;
         }
     }
-    let exceeded = walk(root, src, cpp, &mut parsed.entities);
-    supplement(src, cpp, &mut parsed.entities);
-    order::sort(&mut parsed.entities);
+    if cpp {
+        parsed.namespace_sites = Some(Box::new(namespaces::cpp_sites(root, src)));
+    }
+    let namespaced = parsed.namespace_sites.as_ref().is_some_and(|s| s.named);
+    let exceeded = walk(root, src, cpp, namespaced, &mut parsed.entities);
+    // For files with namespaces the grammar supplies aliases in their
+    // actual scope. The flat supplement is still used for legacy files.
+    supplement(src, cpp && !namespaced, &mut parsed.entities);
+    if namespaced {
+        // Reopened namespaces can share a line and a name. Their declarations
+        // have to follow the block that contains their byte range.
+        parsed
+            .entities
+            .sort_by_key(|e| (e.relation_start(), e.source_start_byte));
+    } else {
+        order::sort(&mut parsed.entities);
+    }
     if root.has_error() && !only_implicit_tokens(root, src, cpp) {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {

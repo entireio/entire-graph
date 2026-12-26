@@ -187,8 +187,8 @@ fn php_returns(source: &str) -> HashMap<&str, String> {
     out
 }
 impl<'a> Index<'a> {
-    // Namespace transitions use source offsets because C++ free-function
-    // symbols have unqualified names, including in reopened namespaces.
+    // Extern variables can be outside any recorded declaration. Use their
+    // source offsets to distinguish reopened C++ namespace blocks.
     pub(super) fn cpp_namespace(&self, path: &str, offset: usize) -> &str {
         let Some(scopes) = self.cpp_namespaces.get(path) else {
             return "";
