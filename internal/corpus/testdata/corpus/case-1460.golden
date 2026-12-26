@@ -1,4 +1,4 @@
-stats files=5 parsed=5 symbols=11 relations=21 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=11 relations=23 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "go.mod" Go Module
 file "mathx/mathx.go" Go
@@ -19,6 +19,8 @@ symbol Go:worker/worker.go:function:sweepRow 16-18 "func sweepRow(s int, clean f
 CALLS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.92 file/symbol
 CALLS Go:server/server.go:function:Start -> Go:server/client.go:function:newClient package 0.8 module/symbol
 CALLS Go:worker/worker.go:function:Run -> Go:worker/worker.go:function:newClient exact 0.92 file/symbol
+CONSTRUCTS Go:server/client.go:function:newClient -> Go:server/client.go:type:client exact 0.92 file/symbol
+CONSTRUCTS Go:worker/worker.go:function:newClient -> Go:worker/worker.go:type:client exact 0.92 file/symbol
 DATA_FLOWS Go:mathx/mathx.go:function:Clamp -> Go:mathx/mathx.go:function:max exact 0.7 file/symbol
 DATA_FLOWS Go:mathx/mathx.go:function:max -> Go:mathx/mathx.go:function:Clamp exact 0.75 file/symbol
 DEFINES file:go.mod -> Go Module:go.mod:module:example.com/app exact 1 file/symbol
@@ -37,4 +39,4 @@ RETURNS_TYPE Go:worker/worker.go:function:newClient -> Go:worker/worker.go:type:
 SIMILAR_TO Go:server/client.go:function:newClient -> Go:worker/worker.go:function:newClient pattern 1 workspace/symbol
 USES_TYPE Go:server/client.go:function:newClient -> Go:server/client.go:type:client exact 0.85 file/symbol
 USES_TYPE Go:worker/worker.go:function:newClient -> Go:worker/worker.go:type:client exact 0.85 file/symbol
-records sha256 0326dccc4fc897d0f0a14538d6db4e0373de9e1a72ea4239f5e927dbc66a495d
+records sha256 8c068276a906ba8743ca401a8d35d0cfaab67ed9ca9c247c193a991e9a907bc2

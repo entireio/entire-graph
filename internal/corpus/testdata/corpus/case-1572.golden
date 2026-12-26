@@ -1,4 +1,4 @@
-stats files=1 parsed=1 symbols=8 relations=13 partial_failures=0 completeness=ok
+stats files=1 parsed=1 symbols=8 relations=14 partial_failures=0 completeness=ok
 languages OCaml=semantic
 file "a.ml" OCaml
 symbol OCaml:a.ml:function:helper 1-1 "let helper x = x + 1"
@@ -12,6 +12,7 @@ symbol OCaml:a.ml:function:use 19-19 "let use z = M.inner z"
 CALLS OCaml:a.ml:function:f -> OCaml:a.ml:function:helper exact 0.92 file/symbol
 CALLS OCaml:a.ml:function:g -> OCaml:a.ml:function:even exact 0.92 file/symbol
 CALLS OCaml:a.ml:function:g -> OCaml:a.ml:function:helper exact 0.92 file/symbol
+CALLS OCaml:a.ml:function:use -> OCaml:a.ml:method:M.inner exact 0.92 file/symbol
 CALLS OCaml:a.ml:method:M.inner -> OCaml:a.ml:function:helper exact 0.92 file/symbol
 CONTAINS OCaml:a.ml:module:M -> OCaml:a.ml:method:M.inner exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:function:even exact 1 file/symbol
@@ -22,4 +23,4 @@ DEFINES file:a.ml -> OCaml:a.ml:function:use exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:method:M.inner exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:module:M exact 1 file/symbol
 DEFINES file:a.ml -> OCaml:a.ml:type:a exact 1 file/symbol
-records sha256 ec43c626d66e0defff60af2f85ef70d008e2eaf59bb611b8d7f3144a5b0709d8
+records sha256 928f2902d842031a829401cea45cc79d97cd02ce03edaae726981970e1e3c82b

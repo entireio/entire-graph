@@ -169,6 +169,15 @@ fn function_parameters_ignore_nested_argument_names() {
     assert_eq!(matches[0].id, "Buffer.Visit");
 }
 
+// These signature and import tests supply method records directly. Load
+// parsed package bindings without running the interface dispatch pass.
+fn package_index(inv: &Inventory) -> Index<'_> {
+    let mut index = Index::new(inv);
+    let files: Vec<_> = inv.files.iter().collect();
+    index.collect(inv, &files, &HashMap::new());
+    index
+}
+
 #[test]
 fn import_bindings_distinguish_direct_calls_and_method_flow_targets() {
     let mut inv = inventory(vec![symbol("function", "", "run", "func run()")]);
@@ -186,7 +195,7 @@ fn import_bindings_distinguish_direct_calls_and_method_flow_targets() {
         symbols: vec![method],
         ..Default::default()
     });
-    let idx = Index::new(&inv);
+    let idx = package_index(&inv);
     let f = &inv.files[0];
     let mut relations = vec![];
     idx.scan(
@@ -251,7 +260,7 @@ fn function_aliases_preserve_the_declaring_import_scope() {
         ),
     ]);
     inv.files[0].content = b"package app\ntype Predicate = func(*Item) bool".to_vec();
-    let idx = Index::new(&inv);
+    let idx = package_index(&inv);
     let result = idx.implementations(&inv.files[0].symbols[0]);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].id, "Worker.Set");
@@ -270,7 +279,7 @@ fn package_alias_uses_import_from_separate_declaration_file() {
         content: b"package app\nimport t \"example.org/types\"\ntype Request = t.Request".to_vec(),
         ..Default::default()
     });
-    let idx = Index::new(&inv);
+    let idx = package_index(&inv);
     let result = idx.implementations(&inv.files[0].symbols[0]);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].id, "Worker.Run");
@@ -288,7 +297,7 @@ fn signature_budget_omits_expansive_aliases_and_reports_one_failure_per_file() {
     }
     src.push_str("type A11 = int\n");
     inv.files[0].content = src.into_bytes();
-    let idx = Index::new(&inv);
+    let idx = package_index(&inv);
     assert!(idx.implementations(&inv.files[0].symbols[0]).is_empty());
     let failures = idx.failures();
     assert_eq!(failures.len(), 1);
@@ -296,7 +305,7 @@ fn signature_budget_omits_expansive_aliases_and_reports_one_failure_per_file() {
     assert_eq!(failures[0].file_path, "app.go");
 
     inv.files[0].content = b"package app\ntype A0 = A1\ntype A1 = A0".to_vec();
-    let idx = Index::new(&inv);
+    let idx = package_index(&inv);
     assert!(idx.implementations(&inv.files[0].symbols[0]).is_empty());
     assert!(idx.failures().is_empty());
 }

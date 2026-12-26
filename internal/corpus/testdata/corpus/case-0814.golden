@@ -1,4 +1,4 @@
-stats files=4 parsed=4 symbols=8 relations=21 partial_failures=0 completeness=ok
+stats files=4 parsed=4 symbols=8 relations=22 partial_failures=0 completeness=ok
 languages Go Module=inventory-only Go=semantic
 file "app/services/iface.go" Go
 file "app/services/impl.go" Go
@@ -15,6 +15,7 @@ symbol Go Module:go.mod:module:ex.com/s 1-1 "module ex.com/s"
 CALLS Go:app/services/impl.go:method:service.Common -> Go:app/services/impl.go:function:helper exact 0.92 file/symbol
 CALLS Go:cmd/main.go:function:run -> Go:app/services/iface.go:method:Service.Common type_inferred 0.85 module/symbol
 CALLS Go:cmd/main.go:function:run -> Go:app/services/impl.go:method:service.Common type_inferred 0.7 module/symbol
+CONSTRUCTS Go:app/services/iface.go:function:New -> Go:app/services/impl.go:type:service package 0.8 module/symbol
 CONTAINS Go:app/services/iface.go:type:Service -> Go:app/services/iface.go:method:Service.Common exact 1 file/symbol
 CONTAINS Go:app/services/impl.go:type:service -> Go:app/services/impl.go:method:service.Common exact 1 file/symbol
 DATA_FLOWS Go:app/services/impl.go:function:helper -> Go:app/services/impl.go:method:service.Common exact 0.75 file/symbol
@@ -33,4 +34,4 @@ RETURNS_TYPE Go:app/services/iface.go:function:New -> Go:app/services/iface.go:t
 USES_TYPE Go:app/services/iface.go:function:New -> Go:app/services/iface.go:type:Service exact 0.85 file/symbol
 USES_TYPE Go:app/services/impl.go:method:service.Common -> Go:app/services/impl.go:type:service exact 0.85 file/symbol
 USES_TYPE Go:cmd/main.go:function:run -> Go:app/services/iface.go:type:Service import_resolved 0.85 module/symbol
-records sha256 3e66999f3b467896198217cd4080f2cb3c3fa7fea001576968eb480fde4a5acc
+records sha256 9a128ea3d4b361eed80c0aec8ba5207948ec34d5ecf38bafbb52b1042041041c
