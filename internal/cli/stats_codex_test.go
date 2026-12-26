@@ -234,6 +234,8 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire version <<eof\nentire graph query foo\neof", nil},
 		{"entire graph query --query x <<eof\nnot a command\neof", []string{"entire graph query --query x"}},
 		{"cat <<eof > notes.txt\nentire graph query\neof", nil},
+		{"builtin cd sub; entire graph query --repo .", nil},
+		{"command pushd sub && entire graph query --repo .", nil},
 		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire graph query --repo $R"}},
 		{"entire graph query --repo ~/proj", []string{"pushd; entire graph query --repo ~/proj"}},
 		// Allowed shapes.

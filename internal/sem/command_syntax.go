@@ -204,7 +204,8 @@ func directoryCommand(name string) bool {
 // neutral commands cannot change whether a later command runs or what it
 // prints, apart from the directory, which the caller follows.
 func neutral(s ShellStage) bool {
-	if len(s.Pipe) != 0 {
+	// A builtin or command prefix hides the name from the text classifiers.
+	if len(s.Pipe) != 0 || !strings.HasPrefix(strings.TrimLeft(s.Command, " \t"), s.Name) && !s.assigns {
 		return false
 	}
 	switch s.Name {
