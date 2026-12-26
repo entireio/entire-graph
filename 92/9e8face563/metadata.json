@@ -2,8 +2,7 @@
   "cli_version": "0.14.2-nightly.202612230615.337bc7084",
   "checkpoint_id": "929e8face563",
   "strategy": "manual-commit",
-  "branch": "graph/3641-bash-script-dir-paths",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "rust/graph-core/src/edges/module_calls.rs",
     "rust/graph-core/src/syntax/module_sites.rs"
@@ -15,22 +14,28 @@
       "compact_transcript": "/92/9e8face563/0/transcript.jsonl",
       "content_hash": "/92/9e8face563/0/content_hash.txt",
       "prompt": "/92/9e8face563/0/prompt.txt"
+    },
+    {
+      "metadata": "/92/9e8face563/1/metadata.json",
+      "transcript": "/92/9e8face563/1/full.jsonl",
+      "compact_transcript": "/92/9e8face563/1/transcript.jsonl",
+      "content_hash": "/92/9e8face563/1/content_hash.txt",
+      "prompt": "/92/9e8face563/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 18,
-    "cache_creation_tokens": 17125,
-    "cache_read_tokens": 1946191,
-    "output_tokens": 11285,
-    "api_call_count": 9,
+    "input_tokens": 112,
+    "cache_creation_tokens": 113393,
+    "cache_read_tokens": 5582459,
+    "output_tokens": 33640,
+    "api_call_count": 54,
     "subagent_tokens": {
       "input_tokens": 66,
       "cache_creation_tokens": 69831,
       "cache_read_tokens": 1615452,
       "output_tokens": 19540,
       "api_call_count": 33
-    },
-    "subagent_tokens_complete": true
+    }
   },
   "redaction": {
     "replacements": 0,
@@ -48,5 +53,6 @@
   },
   "written_by_commits": [
     "fcb47dda8537c2d5c69eba2f614dd325783dc598"
-  ]
+  ],
+  "has_review": true
 }
