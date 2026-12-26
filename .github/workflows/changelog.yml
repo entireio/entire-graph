@@ -1,0 +1,38 @@
+name: changelog
+
+# Changelog entries are files under changelog.d/ (see changelog.d/README.md).
+# This check fails a pull request that edits CHANGELOG.md other than by a
+# release, or that changes shipped code without a fragment or an opt-out.
+on:
+  pull_request:
+    # edited, labeled and unlabeled re-run the check when the opt-out marker
+    # in the description or an opt-out label changes.
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changelog-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  fragments:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # The merge base of the test merge's parents must be reachable.
+          fetch-depth: 0
+
+      - name: Test the changelog tooling
+        run: python3 -I scripts/changelog_test.py
+
+      - name: Check this pull request's changelog entries
+        # HEAD is the test merge: HEAD^1 is the base it was made on and
+        # HEAD^2 the pull request head. The script compares the head with its
+        # merge base, so changes merged in from main do not count. Labels and
+        # the description come from the event payload.
+        run: python3 -I scripts/changelog.py check-pr --base HEAD^1 --head HEAD^2 --event "$GITHUB_EVENT_PATH"

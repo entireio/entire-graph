@@ -21,7 +21,7 @@
       "expectedTestMainDeclarations": [
         {
           "file": "provider_gitdir_unc_windows_test.go",
-          "normalizedSourceSha256": "cf905cf8cb6b96a67c68fc78718e2919cd4febcf681a3322e8629c296f6776f7"
+          "normalizedSourceSha256": "4ce703da05bad06981ace76a7c34157d70dd09e8f4324ef12ca1a698c5762cf8"
         }
       ]
     },

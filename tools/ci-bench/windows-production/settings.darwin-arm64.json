@@ -27,7 +27,7 @@
       "expectedTestMainDeclarations": [
         {
           "file": "testmain_unix_test.go",
-          "normalizedSourceSha256": "e16cd5ebc9a281aca43b8c1681cc562b6c7e3df7ad7fea0fe37bcc3ecc02f502"
+          "normalizedSourceSha256": "935b04b319771c5c87ebb2e1bd777f8a09f289d0c4e3594a97dba84a55d76c11"
         }
       ]
     },
