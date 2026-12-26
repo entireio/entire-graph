@@ -57,6 +57,16 @@ pub(super) fn masked(lang: Language, src: &[u8]) -> std::borrow::Cow<'_, [u8]> {
     }
 }
 
+/// The text a cold parse parses: the masks above, then the identifier
+/// mask the grammar needs. Every byte offset is kept.
+pub(super) fn parse_text(lang: Language, src: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    let mut text = masked(lang, src);
+    if let Some(names) = mask::names_for(lang).filter(|_| !text.is_ascii()) {
+        mask::identifiers(text.to_mut(), names);
+    }
+    text
+}
+
 fn supported(lang: Language) -> bool {
     matches!(
         lang,
@@ -73,10 +83,7 @@ pub(crate) fn rebuild(f: &mut File) -> Option<Box<Sites>> {
     }
     let mut parser = Parser::new(grammar);
     // Parse what a cold parse parses: the identifier mask as well.
-    let mut text = masked(lang, &f.content);
-    if let Some(names) = mask::names_for(lang).filter(|_| !text.is_ascii()) {
-        mask::identifiers(text.to_mut(), names);
-    }
+    let mut text = parse_text(lang, &f.content);
     let Some(tree) = super::dialect::parse(&mut parser, (lang, &f.path), &f.content, &mut text)
     else {
         f.failures.push(diagnostic(
