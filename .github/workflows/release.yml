@@ -6,6 +6,16 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/release.sh
+      - scripts/release-smoke.sh
+      - scripts/release-distro-smoke.sh
+      - scripts/release-glibc.sh
+      - scripts/release-glibc-test.sh
+      - scripts/check-action-pins.py
+      - scripts/check-action-pins-test.py
+      - scripts/graph-core.py
+      - rust/graph-core/Cargo.*
+      - rust/graph-core/build.rs
+      - internal/sem/rust_engine*.go
       - scripts/changelog-section.sh
       - NOTICES
   push:
@@ -15,6 +25,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # Linux archives are built in a Rocky Linux 8 container, so they need glibc
+  # 2.28 or later. Keep this in step with the build container and the documented
+  # minimum in docs/operations.md.
+  RELEASE_MIN_GLIBC: "2.28"
+
 # A tag push and a nightly's explicit dispatch can both build the same release.
 # Serialize them by release version so an existing draft is completed in place.
 concurrency:
@@ -22,18 +38,44 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The publish job attests whatever the earlier jobs produce, so every action
+  # in this workflow must be pinned to a commit, never a movable tag.
+  pins:
+    name: action pins
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts
+            .github/workflows
+      # The check needs PyYAML. The runner's system Python ships it (Ubuntu's
+      # python3-yaml); call that interpreter by path so no other Python on
+      # PATH can stand in, and fail here if the module is missing.
+      - name: Require commit-pinned actions and digest-pinned images
+        run: |
+          /usr/bin/python3 -c 'import yaml; print("PyYAML", yaml.__version__)'
+          /usr/bin/python3 scripts/check-action-pins-test.py
+          /usr/bin/python3 scripts/check-action-pins.py .github/workflows/release.yml
+
   build:
     name: build (${{ matrix.goos }}/${{ matrix.goarch }})
     strategy:
       fail-fast: false
       matrix:
         include:
+          # The runner's own glibc would set the archive's minimum. Build
+          # Linux in the oldest supported container instead, pinned by digest
+          # because its contents reach the shipped binaries.
           - runner: ubuntu-24.04
             goos: linux
             goarch: amd64
+            container: rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732
           - runner: ubuntu-24.04-arm
             goos: linux
             goarch: arm64
+            container: rockylinux:8@sha256:bb506c7fb739275cb4af329f8ff21c558af43b4398bf1bb3d93ae417dac92732
           - runner: macos-15-intel
             goos: darwin
             goarch: amd64
@@ -43,43 +85,52 @@ jobs:
           - runner: windows-2025
             goos: windows
             goarch: amd64
-          - runner: windows-11-arm
-            goos: windows
-            goarch: arm64
     runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    outputs:
+      # Every leg computes the same value from the ref.
+      version: ${{ steps.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: Install the Linux build toolchain
+        if: matrix.goos == 'linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dnf install -y -q findutils gcc gcc-c++ git gzip make python3.11 tar xz
+          ln -sf /usr/bin/python3.11 /usr/local/bin/python3
+          ln -sf /usr/bin/python3.11 /usr/local/bin/python
+          # A fixed rustup-init, checked against a pinned digest, installs a
+          # fixed toolchain.
+          case "$(uname -m)" in
+            x86_64)
+              target=x86_64-unknown-linux-gnu
+              digest=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13 ;;
+            aarch64)
+              target=aarch64-unknown-linux-gnu
+              digest=62688ed6e38d7331725d3d7d6029811188350be85d74f07f6edf22929a8a9125 ;;
+            *) echo "unsupported build machine $(uname -m)" >&2; exit 1 ;;
+          esac
+          curl --proto '=https' --tlsv1.2 -sSfo /tmp/rustup-init \
+            "https://static.rust-lang.org/rustup/archive/1.29.4/$target/rustup-init"
+          echo "$digest  /tmp/rustup-init" | sha256sum -c -
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain 1.101.0
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - name: Trust the checkout in the build container
+        if: matrix.goos == 'linux'
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install LLVM-MinGW for Windows ARM64
-        if: matrix.goos == 'windows' && matrix.goarch == 'arm64'
-        shell: pwsh
-        run: |
-          $version = "20260616"
-          $expected = "312593669435bd0bfc1a43ac3fba23c8b27e0610bade88b2738e5a01702a99ba"
-          $archive = Join-Path $env:RUNNER_TEMP "llvm-mingw-$version-ucrt-aarch64.zip"
-          $destination = Join-Path $env:RUNNER_TEMP "llvm-mingw"
-          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/$version/llvm-mingw-$version-ucrt-aarch64.zip"
-
-          Invoke-WebRequest -Uri $url -OutFile $archive
-          $actual = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
-          if ($actual -ne $expected) {
-            throw "LLVM-MinGW checksum mismatch: expected $expected, got $actual"
-          }
-
-          Expand-Archive -Path $archive -DestinationPath $destination
-          $toolchain = Get-ChildItem -Path $destination -Directory | Select-Object -First 1
-          $cc = Join-Path $toolchain.FullName "bin/aarch64-w64-mingw32-clang.exe"
-          $cxx = Join-Path $toolchain.FullName "bin/aarch64-w64-mingw32-clang++.exe"
-          if (!(Test-Path $cc) -or !(Test-Path $cxx)) {
-            throw "LLVM-MinGW ARM64 compiler wrappers were not found"
-          }
-          "CC=$cc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "CXX=$cxx" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          & $cc --version
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.goos != 'linux'
+        with: { python-version: "3.12" }
+      - name: Install the native GNU Rust toolchain for MinGW
+        if: matrix.goos == 'windows'
+        run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
       - name: Select artifact version
         id: version
         shell: bash
@@ -95,7 +146,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
           OUT_DIR: dist
-          ENTIRE_RELEASE_TARGETS: ${{ matrix.goos }}/${{ matrix.goarch }}
+          ENTIRE_RELEASE_TARGET: ${{ matrix.goos }}/${{ matrix.goarch }}
         run: scripts/release.sh
       - name: Verify release archive
         shell: bash
@@ -123,7 +174,14 @@ jobs:
             tar -xzf "dist/$asset" -C "$verify_dir"
           fi
           test -f "$verify_dir/$binary"
+          test -s "$verify_dir/NOTICES-RUST"
+          python scripts/graph-core.py verify-release "$verify_dir"
           test "$("$verify_dir/$binary" version)" = "$VERSION"
+          if [[ "$GOOS" == linux ]]; then
+            scripts/release-glibc-test.sh
+            scripts/release-glibc.sh "$RELEASE_MIN_GLIBC" \
+              "$verify_dir/entire-graph" "$verify_dir/standalone-graph"
+          fi
 
           if command -v sha256sum >/dev/null 2>&1; then
             (cd dist && sha256sum -c checksums.txt)
@@ -169,15 +227,106 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Unpack each archive on a fresh runner that did not build it and has no
+  # Go or Rust setup, and answer one query through the companion.
+  smoke:
+    name: smoke (${{ matrix.goos }}/${{ matrix.goarch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            goos: linux
+            goarch: amd64
+          - runner: ubuntu-24.04-arm
+            goos: linux
+            goarch: arm64
+          - runner: macos-15-intel
+            goos: darwin
+            goarch: amd64
+          - runner: macos-15
+            goos: darwin
+            goarch: arm64
+          - runner: windows-2025
+            goos: windows
+            goarch: amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release-smoke.sh
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist
+      - name: Query through the unpacked archive
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          version=$VERSION
+          extension=tar.gz
+          if [[ "$GOOS" == windows ]]; then
+            extension=zip
+          fi
+          sh scripts/release-smoke.sh \
+            "dist/entire-graph_${version#v}_${GOOS}_${GOARCH}.${extension}" "$version"
+
+  # Run each Linux archive in distribution containers: the stated minimum
+  # (Rocky Linux 8, glibc 2.28) and current releases it must cover.
+  distros:
+    name: distro (${{ matrix.image }} ${{ matrix.goarch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        goarch: [amd64, arm64]
+        image:
+          - rockylinux:8-minimal
+          - rockylinux:9-minimal
+          - debian:12-slim
+          - ubuntu:22.04
+    runs-on: ${{ matrix.goarch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+          sparse-checkout-cone-mode: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-linux-${{ matrix.goarch }}
+          path: dist
+      - name: Run the archive in ${{ matrix.image }}
+        shell: bash
+        env:
+          IMAGE: ${{ matrix.image }}
+          GOARCH: ${{ matrix.goarch }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          version=$VERSION
+          sh scripts/release-distro-smoke.sh "$IMAGE" \
+            "dist/entire-graph_${version#v}_linux_${GOARCH}.tar.gz" "$version"
+
   publish:
     name: publish GitHub release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [pins, build, smoke, distros]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      # Signed build provenance for each archive (Sigstore via GitHub OIDC).
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*
           path: dist
@@ -195,16 +344,29 @@ jobs:
             "dist/entire-graph_${asset_version}_linux_amd64.tar.gz"
             "dist/entire-graph_${asset_version}_linux_arm64.tar.gz"
             "dist/entire-graph_${asset_version}_windows_amd64.zip"
-            "dist/entire-graph_${asset_version}_windows_arm64.zip"
           )
           for asset in "${assets[@]}"; do
             test -f "$asset"
           done
           (cd dist && sha256sum entire-graph_* > checksums.txt)
-          test "$(wc -l < dist/checksums.txt)" -eq 6
+          test "$(wc -l < dist/checksums.txt)" -eq 5
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/entire-graph_*
+      - name: Verify build provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for asset in dist/entire-graph_*; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
       # The publish job downloads artifacts only, so the release notes need the
       # repository checked out to read CHANGELOG.md.
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: source

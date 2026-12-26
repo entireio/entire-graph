@@ -1,0 +1,10 @@
+fixture-archive v1
+file "schema.sql" 510
+CREATE TABLE users (id int primary key);
+CREATE TABLE orders (id int primary key, user_id int);
+CREATE FUNCTION "public"."levenshtein"() RETURNS void AS $gfx$ levenshtein $gfx$ LANGUAGE c;
+CREATE VIEW v AS SELECT a.id FROM (((users a JOIN orders b ON a.id=b.user_id) JOIN orders c ON c.id=b.id) JOIN orders d ON (d.id=c.id);
+CREATE TABLE after_bad (id int);
+ALTER TABLE orders ADD CONSTRAINT fk FOREIGN KEY (user_id) REFERENCES users (id);
+CREATE FUNCTION tail_fn() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;
+

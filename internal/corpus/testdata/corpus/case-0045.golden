@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages Dart=semantic YAML=semantic
+file "lib/lib.dart" Dart
+file "lib/src/part_a.dart" Dart
+file "pubspec.yaml" YAML
+symbol Dart:lib/lib.dart:type:IntMapper 8-8 "typedef IntMapper = int Function(int)"
+symbol Dart:lib/lib.dart:class:Repo 10-12 "class Repo"
+symbol Dart:lib/lib.dart:method:Repo.load 11-11 "int load()" qualified "Repo.load" in Dart:lib/lib.dart:class:Repo
+symbol Dart:lib/src/part_a.dart:function:helperInPart 3-3 "int helperInPart()"
+symbol Dart:lib/src/part_a.dart:trait:Logging 5-7 "mixin Logging"
+symbol Dart:lib/src/part_a.dart:method:Logging.log 6-6 "void log(String m)" qualified "Logging.log" in Dart:lib/src/part_a.dart:trait:Logging
+symbol Dart:lib/src/part_a.dart:class:Service 9-16 "class Service with Logging"
+symbol Dart:lib/src/part_a.dart:method:Service.Service 11-11 "Service(this.repo)" qualified "Service.Service" in Dart:lib/src/part_a.dart:class:Service
+symbol Dart:lib/src/part_a.dart:method:Service.run 12-15 "int run()" qualified "Service.run" in Dart:lib/src/part_a.dart:class:Service
+CALLS Dart:lib/lib.dart:method:Repo.load -> Dart:lib/src/part_a.dart:function:helperInPart import_resolved 0.9 module/symbol
+CALLS Dart:lib/src/part_a.dart:method:Service.run -> Dart:lib/src/part_a.dart:method:Logging.log exact 0.92 file/symbol
+CONTAINS Dart:lib/lib.dart:class:Repo -> Dart:lib/lib.dart:method:Repo.load exact 1 file/symbol
+CONTAINS Dart:lib/src/part_a.dart:class:Service -> Dart:lib/src/part_a.dart:method:Service.Service exact 1 file/symbol
+CONTAINS Dart:lib/src/part_a.dart:class:Service -> Dart:lib/src/part_a.dart:method:Service.run exact 1 file/symbol
+CONTAINS Dart:lib/src/part_a.dart:trait:Logging -> Dart:lib/src/part_a.dart:method:Logging.log exact 1 file/symbol
+DEFINES file:lib/lib.dart -> Dart:lib/lib.dart:class:Repo exact 1 file/symbol
+DEFINES file:lib/lib.dart -> Dart:lib/lib.dart:method:Repo.load exact 1 file/symbol
+DEFINES file:lib/lib.dart -> Dart:lib/lib.dart:type:IntMapper exact 1 file/symbol
+DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:class:Service exact 1 file/symbol
+DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:function:helperInPart exact 1 file/symbol
+DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Logging.log exact 1 file/symbol
+DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Service.Service exact 1 file/symbol
+DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:method:Service.run exact 1 file/symbol
+DEFINES file:lib/src/part_a.dart -> Dart:lib/src/part_a.dart:trait:Logging exact 1 file/symbol
+IMPLEMENTS Dart:lib/src/part_a.dart:class:Service -> Dart:lib/src/part_a.dart:trait:Logging exact 0.9 file/symbol
+IMPORTS file:lib/lib.dart -> file:lib/src/part_a.dart import_resolved 0.9 module/file
+IMPORTS file:lib/src/part_a.dart -> file:lib/lib.dart import_resolved 0.9 module/file
+USES_TYPE Dart:lib/src/part_a.dart:class:Service -> Dart:lib/lib.dart:class:Repo name_only 0.75 module/symbol
+records sha256 f28cafe185ca7e04ad0729a337a7e5774796ac3b93a54b533cef7ab33b0ef611

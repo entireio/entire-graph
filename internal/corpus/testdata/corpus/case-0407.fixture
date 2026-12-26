@@ -1,0 +1,18 @@
+fixture-archive v1
+file "t.sql" 367
+CREATE TABLE [dbo].[Customer] (
+    [Id] INT NOT NULL PRIMARY KEY,
+    [Name] NVARCHAR(100)
+);
+GO
+CREATE TABLE [dbo].[Order] (
+    [Id] INT NOT NULL PRIMARY KEY,
+    [CustomerId] INT NOT NULL,
+    CONSTRAINT [FK_Order_Customer] FOREIGN KEY ([CustomerId]) REFERENCES [dbo].[Customer] ([Id])
+);
+GO
+CREATE TABLE [dbo].[Invoice] (
+    [Id] INT NOT NULL PRIMARY KEY
+);
+GO
+

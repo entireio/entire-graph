@@ -141,10 +141,18 @@ type defResponse struct {
 	Warnings         []sem.ProviderWarning  `json:"warnings"`
 	PartialFailures  []sem.PartialFailure   `json:"partial_failures"`
 	Completeness     sem.CompletenessReport `json:"completeness"`
+	Overlay          *sem.OverlayStats      `json:"worktree_overlay,omitempty"`
 	IndexCacheHit    bool                   `json:"index_cache_hit"`
 	IndexLatencyMS   int64                  `json:"index_latency_ms"`
 	QueryLatencyMS   int64                  `json:"query_latency_ms"`
 	TotalLatencyMS   int64                  `json:"total_latency_ms"`
+	// SkippedMentions names skipped files that contain the asked-for name
+	// when no declaration matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
+	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 }
 
 func runDef(ctx context.Context, opts Options, args []string) error {
@@ -167,7 +175,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	if err != nil {
 		return err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	snapshot, cacheHit, err := loadLookupSnapshot(ctx, repo, opts.Version, sem.ProviderSnapshotOptions{
 		NoNetwork:    true,
@@ -190,9 +198,13 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// Only the source-quoting formats read source. Opening before the format
 	// switch spawned a git cat-file child that `--format json` never touched.
 	var readSource lineReader
+	// rewrites records the lines the reader rewrote; shownText is what the
+	// cards displayed, so only a file whose rewritten lines were shown is named.
+	rewrites := &quotedRewrites{}
+	var shownText strings.Builder
 	if flags.Format == "text" || flags.Format == "agent" {
 		var closeSource func() error
-		readSource, closeSource = openSnapshotLineReaderOrDegrade(ctx, snapshot, flags.Worktree, opts.Stderr)
+		readSource, closeSource = openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 		if closeSource != nil {
 			defer closeSource()
 		}
@@ -208,19 +220,46 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// not need go to the names after it.
 	jsonRemaining := flags.MaxContextBytes
 	var jsonUnfit []string
+	// outcome is the exit status the answers add up to: the first miss, else the first ambiguous name.
+	var outcome error
+	outcomeCode := 0
 	// endsLine tracks whether the text written so far ends a line, so the warning lines after it start
 	// one even when a tiny budget cut the last answer mid-line.
 	endsLine := true
+	// drift collects the --head drift warnings of every answer, for the text and agent cards'
+	// once-per-invocation warning lines below.
+	var drift []sem.ProviderWarning
+	driftSeen := map[string]bool{}
 	for position, symbol := range symbols {
 		query := flags
 		query.Symbol = symbol
 		response := buildDefResponse(snapshot, query)
+		if len(response.Declarations) == 0 {
+			response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, symbol)
+		}
+		response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
+		for _, warning := range response.Warnings {
+			if warning.Code != sem.HeadWorktreeDiffersCode && warning.Code != sem.HeadDriftUncheckedCode {
+				continue
+			}
+			if key := warning.Code + "\x00" + warning.FilePath + "\x00" + warning.Detail; !driftSeen[key] {
+				driftSeen[key] = true
+				drift = append(drift, warning)
+			}
+		}
+		response.Overlay = snapshot.Overlay
 		response.IndexCacheHit = cacheHit
 		response.IndexLatencyMS = indexLatency.Milliseconds()
 		response.QueryLatencyMS = time.Since(queryStarted).Milliseconds()
 		response.TotalLatencyMS = time.Since(totalStarted).Milliseconds()
+		if err := symbolLookupOutcome("def", symbol, response.DeclarationTotal, response.FuzzyMatchKind != ""); err != nil {
+			if code := ExitCode(err); outcome == nil || (code == ExitNoMatch && outcomeCode != ExitNoMatch) {
+				outcome, outcomeCode = err, code
+			}
+		}
 		switch flags.Format {
 		case "json":
+			response.NextSteps = defNextSteps(response, query)
 			share := nameBudget
 			if flags.MaxContextBytes > 0 && len(symbols) > 1 {
 				// max(…, 1): a spent budget must refuse the answer, and 0 would mean unbounded.
@@ -262,6 +301,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 				continue
 			}
 			section.Write(renderDefAnswerText(response, readSource, query.From, answerBudget, flags.MaxContextBytes, flags.Worktree))
+			shownText.Write(section.Bytes())
 			if _, err := termsafe.NewWriter(opts.Stdout).Write(section.Bytes()); err != nil {
 				return err
 			}
@@ -273,7 +313,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 	// The text and agent cards report a store this run could not write the way explain's text does: once
 	// per invocation, after every answer and outside --max-context-bytes, which bounds the answers. A
 	// budget that dropped the warning would drop a failure silently. JSON carries it in each answer.
-	if warnings := explainWarnings(snapshot.Header.Warnings); len(warnings) > 0 && (flags.Format == "text" || flags.Format == "agent") {
+	if warnings := append(explainWarnings(rewrites.withWarning(snapshot.Header.Warnings, shownText.String(), false)), drift...); len(warnings) > 0 && (flags.Format == "text" || flags.Format == "agent") {
 		var lines []byte
 		if !endsLine {
 			lines = append(lines, '\n')
@@ -286,7 +326,7 @@ func runDef(ctx context.Context, opts Options, args []string) error {
 		return fmt.Errorf("def --max-context-bytes %d left no room for the JSON answer to %d of %d names (%s); the others were written. Raise it, ask for fewer names, or pass 0 for no limit",
 			flags.MaxContextBytes, len(jsonUnfit), len(symbols), termsafe.Line(strings.Join(jsonUnfit, ", ")))
 	}
-	return nil
+	return outcome
 }
 
 // defEndsLine reports whether output written after `written` starts a line; an empty write leaves
@@ -495,6 +535,9 @@ func fitDefJSON(response defResponse, budget, flagBudget int) ([]byte, error) {
 	}
 	fitted := response
 	fitted.Truncated = true
+	// The hints are the first thing a tight budget gives up: the answer itself
+	// matters more than what to ask next.
+	fitted.NextSteps = nil
 	omission := defBudgetOmission{}
 	attempt := func() ([]byte, bool, error) {
 		total := omission.Members + omission.Declarations + omission.Warnings + omission.PartialFailures
@@ -1250,6 +1293,7 @@ func renderDefText(response defResponse, limit int) []byte {
 	var buffer strings.Builder
 	if len(response.Declarations) == 0 {
 		writeNoFocusMatch(&buffer, response.Query, "", 0)
+		writeSkippedMentions(&buffer, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		return []byte(buffer.String())
 	}
 	// A fuzzy answer says so, once, above the cards. Silently returning a different symbol's

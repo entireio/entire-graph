@@ -1,0 +1,21 @@
+fixture-archive v1
+file "W.java" 168
+package p;
+public class W {
+    void update(int a, int b) { update(a, b, true); }
+    void update(int a, int b, boolean c) { notifyUser(); }
+    void notifyUser() {}
+}
+
+file "a.kt" 189
+package p
+class Writer {
+    fun update(a: Int, b: Int) {
+        update(a, b, true)
+    }
+    fun update(a: Int, b: Int, c: Boolean) {
+        notifyUser()
+    }
+    fun notifyUser() {}
+}
+

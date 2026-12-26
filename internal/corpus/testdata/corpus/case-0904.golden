@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:class:Writer 2-7 "class Writer"
+symbol Kotlin:a.kt:method:Writer.update#sig:524444b3e0540bc8 3-3 "fun update(a: Int, b: Int)" qualified "Writer.update" in Kotlin:a.kt:class:Writer
+symbol Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd 4-4 "fun update(a: Int, b: Int, c: Boolean)" qualified "Writer.update" in Kotlin:a.kt:class:Writer
+symbol Kotlin:a.kt:method:Writer.notifyUser 5-5 "fun notifyUser()" qualified "Writer.notifyUser" in Kotlin:a.kt:class:Writer
+symbol Kotlin:a.kt:method:Writer.solo 6-6 "fun solo()" qualified "Writer.solo" in Kotlin:a.kt:class:Writer
+CALLS Kotlin:a.kt:method:Writer.solo -> Kotlin:a.kt:method:Writer.notifyUser exact 0.92 file/symbol
+CALLS Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd -> Kotlin:a.kt:method:Writer.notifyUser exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:class:Writer -> Kotlin:a.kt:method:Writer.notifyUser exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Writer -> Kotlin:a.kt:method:Writer.solo exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Writer -> Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Writer -> Kotlin:a.kt:method:Writer.update#sig:524444b3e0540bc8 exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Writer exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.notifyUser exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.solo exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.update#sig:1139bfccd33b52dd exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Writer.update#sig:524444b3e0540bc8 exact 1 file/symbol
+records sha256 ddad74e2b1df9028de11555f3f18382ba43a9d6bbd6d5d5caf4b627fc5b34490

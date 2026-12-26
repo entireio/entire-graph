@@ -1,0 +1,23 @@
+fixture-archive v1
+file "a.cpp" 93
+void real() {}
+void caller() {
+    real();
+}
+void caller2(int (*real)(int)) {
+    real(2);
+}
+
+file "control.cpp" 48
+void real2() {}
+void callerc() {
+    real2();
+}
+
+file "lam.cpp" 99
+void process() {}
+void lamcaller() {
+    auto process = [](int x) { return x; };
+    process(1);
+}
+

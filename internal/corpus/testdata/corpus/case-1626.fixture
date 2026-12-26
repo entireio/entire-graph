@@ -1,0 +1,74 @@
+fixture-archive v1
+file "app/__init__.py" 0
+
+file "app/db/__init__.py" 0
+
+file "app/db/session.py" 32
+def get_session():
+    return 1
+
+file "app/helpers.py" 53
+def assist():
+    return 1
+
+def get(x):
+    return x
+
+file "app/main.py" 654
+import app.services.billing as bill
+import app.db.session
+from app.services import billing
+from app.db import session as sess
+from . import helpers
+import requests
+
+
+def via_alias():
+    return bill.charge(1, 2)
+
+
+def via_from_module():
+    return billing.reserve(3)
+
+
+def via_from_as():
+    return sess.get_session()
+
+
+def via_dotted():
+    return app.db.session.get_session()
+
+
+def via_relative():
+    return helpers.assist()
+
+
+def shadowed(billing):
+    return billing.charge(1, 2)
+
+
+def rebound():
+    billing = object()
+    return billing.charge(1, 2)
+
+
+def absent():
+    return billing.nothing_here()
+
+
+def external():
+    return requests.get("x")
+
+file "app/services/__init__.py" 0
+
+file "app/services/billing.py" 65
+def charge(a, b):
+    return a + b
+
+def reserve(n):
+    return n
+
+file "other/billing.py" 31
+def charge(a, b):
+    return 0
+

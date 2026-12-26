@@ -20,6 +20,7 @@ fn type_like(kind: &str) -> bool {
             | "record"
             | "object"
             | "protocol"
+            | "union"
     )
 }
 
@@ -93,6 +94,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut open = Vec::<usize>::new();
     let mut out = Vec::<Symbol>::with_capacity(entities.len());
     let mut names = HashMap::<&str, usize>::new();
+    // Pascal folds only lookup keys. Public names, signatures and IDs
+    // retain the spelling used at the declaration or implementation.
+    let mut pascal_names = HashMap::<String, usize>::new();
     let mut ordinals = HashMap::<String, usize>::new();
     let file_path = SharedText::from(file.path.as_str());
     let language = SharedText::from(file.language.as_str());
@@ -113,7 +117,14 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         let [defs, decls] = counts[&(e.kind.as_str(), e.name.as_str())];
         if defs > 1 || e.bodyless && (defs + decls > 1 || lang == "C++") {
             id.push_str("#sig:");
-            id.push_str(&hash(&e.signature));
+            // Rendered Markdown titles preserve multiple spaces for links.
+            // Compound IDs still use their normalized signature.
+            let digest = if lang == "Markdown" && e.kind == "section" {
+                hash(&normalize(&e.signature))
+            } else {
+                hash(e.id_signature.as_deref().unwrap_or(&e.signature))
+            };
+            id.push_str(&digest);
             let ord = ordinals.entry(id.clone()).or_default();
             *ord += 1;
             if *ord > 1 {
@@ -121,8 +132,28 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             }
             id.shrink_to_fit();
         }
+        // HDL escaped identifiers can contain dots. Only declaration byte
+        // spans distinguish an opaque name from a nested declaration, even
+        // when the parent and child occupy a single line.
+        let hdl = matches!(lang.as_str(), "Verilog" | "SystemVerilog");
         let mut lexical = None;
-        if e.start_line > 0 && e.end_line >= e.start_line {
+        // A manifest's dependency records sit beside its generic section
+        // and setting records. Neither contains the other.
+        let dependency = e.kind == crate::manifests::KIND;
+        if hdl && !dependency {
+            while open
+                .last()
+                .is_some_and(|&j| entities[j].source_end_byte < e.source_end_byte)
+            {
+                open.pop();
+            }
+            lexical = open.last().copied();
+            open.push(i);
+        } else if !dependency
+            && e.start_line > 0
+            && e.end_line >= e.start_line
+            && !(lang == "OCaml" && e.local)
+        {
             while open.last().is_some_and(|&j| {
                 entities[j].relation_start() > e.relation_start()
                     || entities[j].end_line < e.end_line
@@ -138,9 +169,72 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             lexical = open.last().copied();
             open.push(i);
         }
-        let owner = match parent(&e.name) {
-            Some(p) => names.get(p).copied(),
-            None => lexical,
+        let (owner, name) = if let Some(&owner) = file
+            .powershell
+            .as_ref()
+            .and_then(|script| script.owners.get(i))
+        {
+            // Remove only the enclosing declaration's qualification. Both
+            // the command itself and its parent can contain literal dots.
+            let name = owner
+                .and_then(|j| {
+                    e.name
+                        .strip_prefix(entities[j].name.as_str())?
+                        .strip_prefix('.')
+                })
+                .unwrap_or(&e.name);
+            (owner, name)
+        } else if lang == "Blade" && e.kind == "document" {
+            // Keep the inventory compound ID and display the view name,
+            // including literal dots preceding the compound extension.
+            let view = e.name.rsplit_once('.').map_or(&*e.name, |(view, _)| view);
+            (lexical, view)
+        } else if (e.kind == "task" && (crate::gradle::build(path) || lang == "Ruby"))
+            || (e.kind == "test" && matches!(lang.as_str(), "Ruby" | "Zig"))
+            || matches!(lang.as_str(), "Go Module" | "Markdown" | "Robot Framework")
+            || (lang == "Common Lisp" && matches!(e.kind.as_str(), "package" | "system"))
+            || dependency
+        {
+            // Dots in these names are literal. Preserve lexical nesting.
+            (lexical, e.name.as_str())
+        } else if hdl {
+            let owner = match parent(&e.name) {
+                // SystemVerilog permits definitions outside their class.
+                // Escaped identifiers may contain literal dots.
+                Some(p)
+                    if matches!(e.kind.as_str(), "function" | "task") && !e.name.contains('\\') =>
+                {
+                    names
+                        .get(p)
+                        .copied()
+                        .filter(|&j| entities[j].kind == "class")
+                        .or(lexical)
+                }
+                _ => lexical,
+            };
+            let name = owner
+                .and_then(|j| e.name.strip_prefix(&entities[j].name)?.strip_prefix('.'))
+                .unwrap_or(&e.name);
+            (owner, name)
+        } else {
+            let owner = match parent(&e.name) {
+                Some(p) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
+                Some(p) => names.get(p).copied(),
+                None => lexical,
+            };
+            let name = e.name.rsplit('.').next().unwrap();
+            // An Objective-C method is qualified by its full selector and
+            // named by its first part, so `moveLayout` finds every selector
+            // that starts with it.
+            let name = if lang == "Objective-C" && e.kind == "method" {
+                name.split(':')
+                    .next()
+                    .filter(|first| !first.is_empty())
+                    .unwrap_or(name)
+            } else {
+                name
+            };
+            (owner, name)
         };
         let container_id = owner
             .map(|j| {
@@ -150,7 +244,6 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                     .clone()
             })
             .unwrap_or_default();
-        let name = e.name.rsplit('.').next().unwrap();
         let aliases = if !matches!(lang.as_str(), "C" | "C++") {
             Vec::new()
         } else if type_like(&e.kind) {
@@ -163,9 +256,14 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
                 .map(|j| out[j].aliases.clone())
                 .unwrap_or_default()
         };
-        names.insert(&e.name, i);
+        if lang == "Pascal" {
+            pascal_names.insert(e.name.to_lowercase(), i);
+        } else if !dependency {
+            names.insert(&e.name, i);
+        }
         out.push(Symbol {
             cpp: e.cpp.clone(),
+            vue: e.vue.clone(),
             id,
             kind: kinds
                 .entry(e.kind.as_str())
@@ -177,7 +275,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             file_path: file_path.clone(),
             start_line: e.start_line,
             end_line: e.end_line,
-            signature: e.signature.clone(),
+            // Shown wherever the symbol is, so prompt-steering characters are
+            // neutralised; the ID digest above used the signature as written.
+            signature: crate::syntax::secrets::neutralize_controls(&e.signature).into_owned(),
             body_hash: e.body_hash.as_str().into(),
             language: language.clone(),
             container_id,
@@ -187,9 +287,16 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
             bodyless: e.bodyless,
             source_start_byte: e.source_start_byte,
             source_end_byte: e.source_end_byte,
+            js_block: e.js_block.clone(),
+            js_object_owner: e.js_object_owner,
             parameter_names: e.parameter_names.clone().map(Vec::into_boxed_slice),
             signature_types: e.signature_types.clone(),
         });
+    }
+    if file.language == "OCaml" {
+        // Keep local lets in the signature counts and ordinals above so
+        // surviving symbols retain their compound IDs. Never index them.
+        out.retain(|symbol| !symbol.local);
     }
     crate::boundaries::append(key, file, &mut out);
     out
@@ -278,11 +385,12 @@ fn emit_structure(
         ..Default::default()
     });
     if !container.is_empty() {
-        let reason = if syntax_only || parent(&s.qualified_name).is_some() {
-            "symbol qualified name is nested in container"
-        } else {
-            "symbol is lexically nested in container"
-        };
+        let reason =
+            if f.language != "Markdown" && (syntax_only || parent(&s.qualified_name).is_some()) {
+                "symbol qualified name is nested in container"
+            } else {
+                "symbol is lexically nested in container"
+            };
         emit(Relation {
             from_id: container.into(),
             to_id: s.id.clone(),
@@ -311,11 +419,19 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
     // Resolve only after public symbol records are emitted. Keep per-file
     // references by index until we're ready to write back the container IDs.
     let mut types = HashMap::<&str, Vec<&Symbol>>::new();
+    let mut pascal_types = HashMap::<String, Vec<&Symbol>>::new();
     let mut partials = HashMap::new();
     let mut anchors = HashMap::new();
     for s in inv.files.iter().flat_map(|f| &f.symbols) {
         if type_like(&s.kind) {
-            types.entry(&s.name).or_default().push(s);
+            if s.language == "Pascal" {
+                pascal_types
+                    .entry(s.name.to_lowercase())
+                    .or_default()
+                    .push(s);
+            } else {
+                types.entry(&s.name).or_default().push(s);
+            }
             if inv.full
                 && matches!(s.language.as_str(), "C#" | "F#")
                 && s.signature
@@ -354,7 +470,14 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
                 }
             }
             if container.is_empty() && matches!(s.kind.as_str(), "method" | "field") {
-                if let Some(bucket) = parent(&s.qualified_name).and_then(|p| types.get(p)) {
+                let bucket = parent(&s.qualified_name).and_then(|p| {
+                    if s.language == "Pascal" {
+                        pascal_types.get(&p.to_lowercase())
+                    } else {
+                        types.get(p)
+                    }
+                });
+                if let Some(bucket) = bucket {
                     let chosen = if bucket.len() == 1 {
                         Some(bucket[0])
                     } else {
@@ -399,6 +522,7 @@ pub fn structural(inv: &mut Inventory, emit: &mut dyn FnMut(Relation)) {
         }
     }
     drop(types);
+    drop(pascal_types);
     drop(resolved);
     for (fi, si, id) in updates {
         inv.files[fi].symbols[si].container_id = id;

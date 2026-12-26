@@ -1,0 +1,16 @@
+fixture-archive v1
+file "app/menu.cpp" 72
+#include "../ui/text.hpp"
+float menu_w() { return ui::text_size("a"); }
+
+file "ui/text.cpp" 85
+#include "text.hpp"
+namespace ui {
+float text_size(const char* s) { return 1.0f; }
+}
+
+file "ui/text.hpp" 49
+namespace ui {
+float text_size(const char* s);
+}
+

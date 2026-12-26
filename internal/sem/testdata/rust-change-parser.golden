@@ -1,0 +1,604 @@
+{
+  "Path": "lib.h",
+  "Language": "C++",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "function",
+      "name": "read",
+      "signature": "int read(int x)",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "041a3575ab3fc2d3",
+      "fingerprint": "111fdfd6e15de390"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 1,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "lib.h",
+  "Language": "Objective-C",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "class",
+      "name": "Widget",
+      "signature": "@interface Widget : NSObject @end",
+      "start_line": 1,
+      "end_line": 2,
+      "body_hash": "33038d66ee2f7707",
+      "fingerprint": "a4bc5fec3c8bd886"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 1,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "lib.c",
+  "Language": "C",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "function",
+      "name": "read",
+      "signature": "int read(int x)",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "041a3575ab3fc2d3",
+      "fingerprint": "111fdfd6e15de390"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 1,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "empty.go",
+  "Language": "Go",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": null,
+  "Metadata": null
+}
+{
+  "Path": "decorated.py",
+  "Language": "Python",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "function",
+      "name": "read",
+      "signature": "def read(x)",
+      "start_line": 1,
+      "end_line": 3,
+      "body_hash": "3353963a511712eb",
+      "fingerprint": "2cedafa362032a2b"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 2,
+      "NameLine": 2,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "generic.cpp",
+  "Language": "C++",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "function",
+      "name": "copy",
+      "signature": "T copy(T x)",
+      "start_line": 1,
+      "end_line": 2,
+      "body_hash": "9fd992399c7529da",
+      "fingerprint": "5880cde1ca242851"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 2,
+      "NameLine": 2,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "fences.md",
+  "Language": "Markdown",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "code_fence",
+      "name": "code_fence_1_ts",
+      "signature": "markdown code fence ts",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "d14fa79fbcf6c564",
+      "fingerprint": "01cb4ed4094a8bf6"
+    },
+    {
+      "kind": "section",
+      "name": "Title",
+      "signature": "markdown heading Title",
+      "start_line": 4,
+      "end_line": 4,
+      "body_hash": "79aeaf7ba450cdab",
+      "fingerprint": "a369108f7cf935d0"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "Panel.vue",
+  "Language": "Vue",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "document",
+      "name": "Panel",
+      "signature": "html document Panel",
+      "start_line": 1,
+      "end_line": 5,
+      "body_hash": "d0d91173008b6f83",
+      "fingerprint": "b882dc169df3272e"
+    },
+    {
+      "kind": "element",
+      "name": "root",
+      "signature": "html id root",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "ead39bc35f873275",
+      "fingerprint": "cf58b8228801d16c"
+    },
+    {
+      "kind": "component",
+      "name": "Panel",
+      "signature": "Vue component Panel",
+      "start_line": 1,
+      "end_line": 5,
+      "body_hash": "d0d91173008b6f83",
+      "fingerprint": "1269b7b49ae9d1a5"
+    },
+    {
+      "kind": "function",
+      "name": "open",
+      "signature": "function open()",
+      "start_line": 3,
+      "end_line": 3,
+      "body_hash": "09814682497d1b17",
+      "fingerprint": "044ddc217e873adc"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 3,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "Unsupported.vue",
+  "Language": "Vue",
+  "Status": {
+    "ParseError": true,
+    "Partial": true,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "E_UNSUPPORTED_LANGUAGE",
+    "Detail": "Vue script language is not supported"
+  },
+  "Entities": [
+    {
+      "kind": "component",
+      "name": "Unsupported",
+      "signature": "Vue component Unsupported",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "54324658e2eba91c",
+      "fingerprint": "1269b7b49ae9d1a5"
+    },
+    {
+      "kind": "document",
+      "name": "Unsupported",
+      "signature": "html document Unsupported",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "54324658e2eba91c",
+      "fingerprint": "b882dc169df3272e"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "migration.sql",
+  "Language": "SQL",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "table",
+      "name": "inventory",
+      "signature": "CREATE TABLE inventory (id INT PRIMARY KEY)",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "bce728e9f29d0887",
+      "fingerprint": "56b0611f4bfc04a1"
+    },
+    {
+      "kind": "table",
+      "name": "app.Work Queue",
+      "signature": "CREATE TABLE \"app\".\"Work Queue\" ( id INT PRIMARY KEY, name TEXT DEFAULT 'LOCALITY GLOBAL;' )",
+      "start_line": 2,
+      "end_line": 5,
+      "body_hash": "9aa36a8fe7516330",
+      "fingerprint": "7b44965cab7e170b"
+    },
+    {
+      "kind": "index",
+      "name": "by name",
+      "signature": "CREATE INDEX \"by name\" ON \"app\".\"Work Queue\"(name)",
+      "start_line": 6,
+      "end_line": 6,
+      "body_hash": "f8a2c0cd5973c33b",
+      "fingerprint": "51e52ed2fa87bb78"
+    },
+    {
+      "kind": "table",
+      "name": "audit",
+      "signature": "CREATE TABLE audit (id INT)",
+      "start_line": 11,
+      "end_line": 11,
+      "body_hash": "5894e07a09453bdf",
+      "fingerprint": "c0cc0c78ea8fe585"
+    },
+    {
+      "kind": "index",
+      "name": "audit_id",
+      "signature": "CREATE INDEX audit_id ON audit(id)",
+      "start_line": 12,
+      "end_line": 12,
+      "body_hash": "c580268819238451",
+      "fingerprint": "6a444c479a346713"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 1,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 0,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 11,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 12,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "query.sql",
+  "Language": "SQL",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": null,
+  "Metadata": null
+}
+{
+  "Path": "bad.go",
+  "Language": "Go",
+  "Status": {
+    "ParseError": true,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "E_PARSE_ERROR",
+    "Detail": "tree-sitter syntax error nodes present: missing ) at line 2 column 13 near \"func Broken(\""
+  },
+  "Entities": [
+    {
+      "kind": "function",
+      "name": "Broken",
+      "signature": "func Broken(",
+      "start_line": 2,
+      "end_line": 2,
+      "body_hash": "c9a5fb764a4dfd9f",
+      "fingerprint": "efe335bdbb53bf15"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 2,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "math.jl",
+  "Language": "Julia",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "function",
+      "name": "sum_values",
+      "signature": "function sum_values(x,y)",
+      "start_line": 1,
+      "end_line": 3,
+      "body_hash": "3f7ed9860749ec9a",
+      "fingerprint": "acfeb1794d8a4a45"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 1,
+      "SimilaritySource": "function sum_values(x,y)\n x + y\nend",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "sample.ts",
+  "Language": "TypeScript",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "function",
+      "name": "f",
+      "signature": "function f(x: number): number",
+      "start_line": 1,
+      "end_line": 1,
+      "body_hash": "38dbe7a2cb7e19d5",
+      "fingerprint": "dc6509ae4528c48a"
+    },
+    {
+      "kind": "function",
+      "name": "f",
+      "signature": "function f(x: number)",
+      "start_line": 2,
+      "end_line": 2,
+      "body_hash": "58918f22582856cb",
+      "fingerprint": "3eacb54ef489ceeb"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 1,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": true
+    },
+    {
+      "DeclarationLine": 0,
+      "NameLine": 2,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}
+{
+  "Path": "path\n�.py",
+  "Language": "Python",
+  "Status": {
+    "ParseError": false,
+    "Partial": false,
+    "DepthExceeded": false,
+    "GrammarGap": false,
+    "Code": "",
+    "Detail": ""
+  },
+  "Entities": [
+    {
+      "kind": "function",
+      "name": "greet",
+      "signature": "def greet()",
+      "start_line": 8002,
+      "end_line": 8003,
+      "body_hash": "ab2e23ed33b405ee",
+      "fingerprint": "d74ff0ee8da3b980"
+    }
+  ],
+  "Metadata": [
+    {
+      "DeclarationLine": 0,
+      "NameLine": 8002,
+      "SimilaritySource": "",
+      "Local": false,
+      "Bodyless": false
+    }
+  ]
+}

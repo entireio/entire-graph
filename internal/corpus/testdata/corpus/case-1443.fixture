@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.py" 58
+from svc import Svc
+
+def use_a():
+    return Svc.check(1)
+
+file "svc.py" 64
+class Svc:
+    @staticmethod
+    def check(x):
+        return x
+

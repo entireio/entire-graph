@@ -1,0 +1,13 @@
+fixture-archive v1
+file "ctl.ts" 81
+import { Item } from './item';
+export function real(x: Item): Item { return x; }
+
+file "g.ts" 162
+export class Holder { get<Item>(x: Item): Item { return x; } }
+export function free<Item>(x: Item): Item { return x; }
+export interface Box<Item> { value: Item }
+
+file "item.ts" 21
+export class Item {}
+

@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=7 relations=11 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+file "ctl.php" PHP
+symbol PHP:a.php:function:helper 2-2 "function helper()"
+symbol PHP:a.php:function:get 3-3 "function get()"
+symbol PHP:a.php:class:SessionStore 4-8 "class SessionStore"
+symbol PHP:a.php:method:SessionStore.get 6-6 "public function get($k)" qualified "SessionStore.get" in PHP:a.php:class:SessionStore
+symbol PHP:a.php:method:SessionStore.h 7-7 "public function h($x): void" qualified "SessionStore.h" in PHP:a.php:class:SessionStore
+symbol PHP:ctl.php:class:S2 2-4 "class S2"
+symbol PHP:ctl.php:method:S2.h 3-3 "public function h($x): void" qualified "S2.h" in PHP:ctl.php:class:S2
+CALLS PHP:a.php:method:SessionStore.h -> PHP:a.php:function:helper exact 0.92 file/symbol
+CONTAINS PHP:a.php:class:SessionStore -> PHP:a.php:method:SessionStore.get exact 1 file/symbol
+CONTAINS PHP:a.php:class:SessionStore -> PHP:a.php:method:SessionStore.h exact 1 file/symbol
+CONTAINS PHP:ctl.php:class:S2 -> PHP:ctl.php:method:S2.h exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:SessionStore exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:get exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:helper exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:SessionStore.get exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:SessionStore.h exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:class:S2 exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:method:S2.h exact 1 file/symbol
+records sha256 cdebd35ce2457dd1dd016af228909ad8455d84c745169a1201a794973a21ccd3

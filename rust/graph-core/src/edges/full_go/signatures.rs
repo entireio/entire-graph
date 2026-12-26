@@ -66,7 +66,7 @@ fn entries(list: &str, result_inference: bool) -> Vec<(&str, &str)> {
                     && (matches!(
                         k,
                         "chan" | "<-chan" | "struct" | "interface" | "func" | "map"
-                    ) || !re!(r"(?-u)^[A-Za-z_]\w*$").is_match(k))
+                    ) || !re!(r"^[A-Za-z_]\w*$").is_match(k))
                 {
                     ("", s)
                 } else {
@@ -107,8 +107,7 @@ pub(super) fn results(signature: &str) -> impl Iterator<Item = (&str, &str)> {
             .next()
             .unwrap()
             .trim_start_matches(['*', '&', '[', ']']);
-        let value = if re!(r"(?-u)^[A-Za-z_]\w*$").is_match(value) && signature::likely_type(value)
-        {
+        let value = if re!(r"^[A-Za-z_]\w*$").is_match(value) && signature::likely_type(value) {
             value
         } else {
             ""
@@ -245,8 +244,8 @@ impl<'a> Index<'a> {
         walk.step(depth)?;
         // The provider accepts literal arrays, maps and slices, but declines
         // anonymous structs and instantiated generic types.
-        if re!(r"(?-u)\bstruct\s*\{").is_match(value)
-            || re!(r"(?-u)\b([A-Za-z_]\w*)\s*\[")
+        if re!(r"\bstruct\s*\{").is_match(value)
+            || re!(r"\b([A-Za-z_]\w*)\s*\[")
                 .captures_iter(value)
                 .any(|c| !matches!(&c[1], "map" | "chan"))
         {
@@ -257,7 +256,7 @@ impl<'a> Index<'a> {
         let package = self.packages.get(dir).map_or(dir, String::as_str);
         let mut key = String::new();
         let mut pos = 0;
-        for cap in re!(r"(?-u)\b(?:([a-zA-Z_]\w*)\.)?([a-zA-Z_]\w*)").captures_iter(value) {
+        for cap in re!(r"\b(?:([a-zA-Z_]\w*)\.)?([a-zA-Z_]\w*)").captures_iter(value) {
             let span = cap.get(0)?;
             key.extend(
                 value[pos..span.start()]
@@ -310,16 +309,27 @@ impl<'a> Index<'a> {
             return cached.clone();
         }
         let matches = self.find_implementations(iface);
+        let matches = if matches.len() > INTERFACE_FANOUT_CAP {
+            vec![]
+        } else {
+            matches
+        };
         self.implementations
             .borrow_mut()
             .insert(&iface.id, matches.clone());
         matches
     }
-    fn find_implementations(&self, iface: &'a Symbol) -> Vec<&'a Symbol> {
+    pub(super) fn find_implementations(&self, iface: &'a Symbol) -> Vec<&'a Symbol> {
         let Some(members) = self.methods.get(iface.container_id.as_str()) else {
             return vec![];
         };
-        if members.values().any(|m| !requirement(m)) {
+        if members.values().any(|m| !requirement(m))
+            || self
+                .dispatch
+                .packages
+                .contains_key(iface.file_path.as_str())
+                && self.dispatch.interfaces.get(iface.container_id.as_str()) != Some(&members.len())
+        {
             return vec![];
         }
         let candidates = self
@@ -327,9 +337,6 @@ impl<'a> Index<'a> {
             .iter()
             .copied()
             .filter(|s| s.kind == "method" && !requirement(s));
-        if members.len() == 1 && candidates.clone().take(2).count() != 1 {
-            return vec![];
-        }
         let mut requirements: Vec<_> = members.iter().collect();
         requirements.sort_unstable_by_key(|(name, _)| *name);
         let mut seen = HashSet::new();
@@ -346,15 +353,15 @@ impl<'a> Index<'a> {
                 let Some(method) = methods.get(k) else {
                     return false;
                 };
-                self.signatures_match(member, method)
+                !requirement(method)
+                    && (k.chars().next().is_some_and(char::is_uppercase)
+                        || self.same_package(&member.file_path, &method.file_path))
+                    && self.signatures_match(member, method)
             }) {
                 matches.push(candidate);
             }
         }
-        if matches.len() > 8 {
-            return vec![];
-        }
-        matches.sort_by_key(|s| (&s.file_path, s.start_line));
+        matches.sort_by_key(|s| (&s.file_path, s.start_line, &s.id));
         matches
     }
 }

@@ -1,0 +1,17 @@
+stats files=3 parsed=1 symbols=3 relations=5 partial_failures=3 completeness=unsafe
+languages Go=semantic JavaScript=semantic Python=semantic
+failure E_PARSE_DEPTH_EXCEEDED "deep.go"  "AST nesting exceeded the 5000-level walk limit; declarations nested deeper than that were not extracted"
+failure E_MINIFIED "deep.js"  "file appears minified/bundled (very long lines); not analyzed as source"
+failure E_MINIFIED "deep.py"  "file appears minified/bundled (very long lines); not analyzed as source"
+file "deep.go" Go
+file "deep.js" JavaScript
+file "deep.py" Python
+symbol Go:deep.go:function:helper 2-2 "func helper()"
+symbol Go:deep.go:function:deep 3-12005 "func deep()"
+symbol Go:deep.go:function:after 12006-12006 "func after()"
+CALLS Go:deep.go:function:after -> Go:deep.go:function:helper exact 0.92 file/symbol
+CALLS Go:deep.go:function:deep -> Go:deep.go:function:helper exact 0.92 file/symbol
+DEFINES file:deep.go -> Go:deep.go:function:after exact 1 file/symbol
+DEFINES file:deep.go -> Go:deep.go:function:deep exact 1 file/symbol
+DEFINES file:deep.go -> Go:deep.go:function:helper exact 1 file/symbol
+records sha256 9b5771df224e99b9feb30c6643e95a325c93bfb99bce8dbdf9e583bd66e6fa02

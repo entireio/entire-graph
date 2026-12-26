@@ -1,0 +1,12 @@
+fixture-archive v1
+file "JSuit.java" 84
+enum JSuit { HEARTS, SPADES }
+class JDeck { JSuit pick() { return JSuit.HEARTS; } }
+
+file "Suit.groovy" 101
+enum Suit { HEARTS, SPADES, CLUBS, DIAMONDS }
+
+class Deck {
+    Suit pick() { return Suit.HEARTS }
+}
+

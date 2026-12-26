@@ -1,0 +1,17 @@
+fixture-archive v1
+file "api/datasources.go" 300
+package api
+
+type HTTPServer struct{}
+
+func (hs *HTTPServer) CheckDatasourceHealth(name string) string { return hs.checkDatasourceHealth(name) }
+
+func (hs *HTTPServer) checkDatasourceHealth(name string) string { return name }
+
+func Use(hs *HTTPServer) string { return hs.CheckDatasourceHealth("x") }
+
+file "go.mod" 33
+module example.com/demo
+
+go 1.21
+

@@ -1,6 +1,9 @@
 package sem
 
-import "path/filepath"
+import (
+	"fmt"
+	"path/filepath"
+)
 
 // DegradationThresholdPercent is inclusive. Compare integer counts for status;
 // floating point is used only for reporting the percentage.
@@ -31,8 +34,12 @@ type GraphHealth struct {
 // the parser's resolved language first, including content-routed shell scripts
 // and mixed-language components. Unknown files are not assumed to be source.
 func sourceFileLanguage(path, language string) (string, bool) {
+	return languageRouter(RustEngineEnabled).sourceFileLanguage(path, language)
+}
+
+func (r languageRouter) sourceFileLanguage(path, language string) (string, bool) {
 	if language == "" {
-		if spec, ok := languageForPath(path); ok {
+		if spec, ok := r.forPath(path); ok {
 			language = spec.language
 		} else if unsupportedLanguageHint(path) != "" {
 			language = "Unsupported"
@@ -42,7 +49,7 @@ func sourceFileLanguage(path, language string) (string, bool) {
 	case "", "Markdown", "reStructuredText", "Textile", "TeX", "BibTeX",
 		"Mermaid", "VuePress", "Diff", "Patch", "JSON", "JSON5", "YAML",
 		"TOML", "XML", "INI", "RON", "Property List", "HCL", "CUE",
-		"Kustomize", "Dockerfile", "Make", "CMake", "Cabal", "MSBuild Project",
+		"Go Module", "Kustomize", "Dockerfile", "Make", "CMake", "Cabal", "MSBuild Project",
 		"Bicep", "Dhall", "Nix", "Puppet", "Augeas", "Babel Config",
 		"EditorConfig", "Dotenv", "Git Ignore", "NPM Config", "Homebrew Bundle",
 		"Bundler", "Pip Requirements", "RubyGems", "Just", "Rake":
@@ -65,8 +72,9 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 	parsed := make(map[string]bool)
 	flagged := make(map[string]bool)
 	skipped := make(map[string]bool)
+	route := newLanguageRouter()
 	for _, file := range files {
-		if language, eligible := sourceFileLanguage(file.Path, file.Language); eligible {
+		if language, eligible := route.sourceFileLanguage(file.Path, file.Language); eligible {
 			path := filepath.ToSlash(filepath.Clean(file.Path))
 			languages[path] = language
 			parsed[path] = true
@@ -80,7 +88,7 @@ func calculateGraphHealth(files []FileRecord, failures []PartialFailure, stats P
 		language, exists := languages[path]
 		if !exists {
 			var eligible bool
-			language, eligible = sourceFileLanguage(path, failure.Language)
+			language, eligible = route.sourceFileLanguage(path, failure.Language)
 			if !eligible {
 				continue
 			}
@@ -125,4 +133,50 @@ func flaggedPercentage(flagged, total int) float64 {
 		return 0 // no eligible source: 0%, subject to the graph safeguards
 	}
 	return 100 * float64(flagged) / float64(total)
+}
+
+// GraphHealthReason says why health is below "ok", so a degraded or unsafe
+// status never stands without one. It replays the decision calculateGraphHealth
+// made (completenessDecision over the source counts, then the recorded-file
+// guard) and phrases the rule that set the level. It is derived when a report
+// is rendered rather than stored, so a cached snapshot gets one too. The parsed
+// source count is not stored and is taken as source files minus intentional
+// skips; should that replay not reach the stored status, the reason states the
+// counts instead of naming a rule that did not fire. It is empty for "ok".
+func GraphHealthReason(health GraphHealth, stats ProviderStats) string {
+	if health.Status == "" || health.Status == "ok" {
+		return ""
+	}
+	sources, flagged, skipped := health.SourceFiles, health.FlaggedFiles, health.IntentionalSkippedFiles
+	parsedSources := max(sources-skipped, 0)
+	level, rule := completenessDecision(flagged, sources, parsedSources, stats.Symbols)
+	files, parsed, unit := sources, parsedSources, "source"
+	guard, guardRule := completenessDecision(0, stats.Files, stats.ParsedFiles, stats.Symbols)
+	if guard == "unsafe" || (guard == "degraded" && level == "ok") {
+		level, rule = guard, guardRule
+		files, parsed, unit = stats.Files, stats.ParsedFiles, "recorded"
+	}
+	if level == health.Status {
+		switch rule {
+		case completenessRuleMostUnparsed:
+			return fmt.Sprintf("only %d of %d %s files were parsed%s", parsed, files, unit, skippedClause(unit, skipped))
+		case completenessRuleNoSymbols:
+			return fmt.Sprintf("%d file(s) were parsed but no symbols were extracted", parsed)
+		case completenessRuleQuarterFailed:
+			return fmt.Sprintf("%d of %d source files (%.1f%%) have parser diagnostics, more than a quarter", flagged, sources, health.FlaggedPercentage)
+		case completenessRuleQuarterUnparsed:
+			return fmt.Sprintf("%d of %d %s files were not parsed, more than a quarter%s", files-parsed, files, unit, skippedClause(unit, skipped))
+		case completenessRuleThreshold:
+			return fmt.Sprintf("%d of %d source files (%.1f%%) have parser diagnostics, at or above the %d%% threshold", flagged, sources, health.FlaggedPercentage, DegradationThresholdPercent)
+		}
+	}
+	return fmt.Sprintf("%d of %d source files have parser diagnostics, %d were skipped intentionally, and %d of %d recorded files were parsed into %d symbols",
+		flagged, sources, skipped, stats.ParsedFiles, stats.Files, stats.Symbols)
+}
+
+func skippedClause(unit string, skipped int) string {
+	if unit != "source" || skipped == 0 {
+		return ""
+	}
+	return fmt.Sprintf("; %d were skipped intentionally (too large, minified or generated)", skipped)
 }

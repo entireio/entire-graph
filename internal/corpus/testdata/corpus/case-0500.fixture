@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.cpp" 229
+class Base { public: virtual void draw(); };
+class Derived : public Base { public: void draw() override; };
+void Base::draw() {}
+void Derived::draw() {}
+void render(Base* b) { b->draw(); }
+void render2(Derived* d) { d->draw(); }
+

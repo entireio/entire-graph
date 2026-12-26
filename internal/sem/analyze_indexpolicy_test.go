@@ -446,8 +446,7 @@ func TestAnalyzeGitRangeWarnsWhenAnIndexPolicyFileChanges(t *testing.T) {
 		t.Fatalf("warnings = %#v, want W_INDEX_POLICY_CHANGED for .gitignore", result.Warnings)
 	}
 
-	// A .graphignore outside the repository root decides nothing: the matcher only
-	// ever reads <repo>/.graphignore, so warning about it would be a false report.
+	// Nested graph policy also controls the membership of unchanged files.
 	write(t, repo, "pkg/.graphignore", "generated/\n")
 	git(t, repo, "add", "-A", "-f")
 	git(t, repo, "commit", "-m", "add a nested graphignore")
@@ -455,10 +454,14 @@ func TestAnalyzeGitRangeWarnsWhenAnIndexPolicyFileChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	found = false
 	for _, warning := range nested.Warnings {
-		if warning.Code == "W_INDEX_POLICY_CHANGED" {
-			t.Fatalf("a non-root .graphignore warned about an index policy change: %#v", nested.Warnings)
+		if warning.Code == "W_INDEX_POLICY_CHANGED" && warning.FilePath == "pkg/.graphignore" {
+			found = true
 		}
+	}
+	if !found {
+		t.Fatalf("missing nested policy warning: %#v", nested.Warnings)
 	}
 	head = rev(t, repo, "HEAD")
 
@@ -539,5 +542,22 @@ func TestAnalyzeGitRangeAcceptsEveryRootTreeSpelling(t *testing.T) {
 				t.Fatalf("file = %#v, want only keep/k.go", file)
 			}
 		})
+	}
+}
+
+func TestDiffProbesOnlyRelevantNestedRules(t *testing.T) {
+	repo := t.TempDir()
+	writeFile(t, repo, "pkg[1]/.graphignore", "*.go\n")
+	tree := initializeIgnorePolicyRepo(t, repo)
+	for _, tc := range []struct {
+		name, old string
+		want      bool
+	}{
+		{"pkg1/deep/code.go", "", false}, {"new/code.go", "pkg[1]/deep/code.go", true}, {"pkg[1]/deep/new.go", "", true}, {"vendor/lib/dep.go", "", true},
+	} {
+		got, err := changedFilesNeedNestedRules(t.Context(), repo, tree, tree, []gitutil.ChangedFile{{Path: tc.name, OldPath: tc.old}})
+		if err != nil || got != tc.want {
+			t.Errorf("%+v: got %v, %v", tc, got, err)
+		}
 	}
 }

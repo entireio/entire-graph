@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=9 relations=18 partial_failures=2 completeness=unsafe
+languages C#=semantic
+failure E_PARSE_ERROR "A.cs"  "tree-sitter syntax error nodes present: error ERROR at line 7 column 21 near \"|=\"; error ERROR at line 9 column 13 near \"required.Add(1)\"; error ERROR at line 9 column 21 near \".\""
+failure E_PARSE_ERROR "B.cs"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 9 near \"var with = x\""
+file "A.cs" C#
+file "B.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:A.cs:class:K 2-14 "public class K"
+symbol C#:A.cs:method:K.Before 3-3 "public void Before()" qualified "K.Before" in C#:A.cs:class:K
+symbol C#:A.cs:method:K.M 4-11 "public void M(bool x, List<int> required)" qualified "K.M" in C#:A.cs:class:K
+symbol C#:A.cs:method:K.After1 12-12 "public void After1()" qualified "K.After1" in C#:A.cs:class:K
+symbol C#:A.cs:method:K.After2 13-13 "public void After2()" qualified "K.After2" in C#:A.cs:class:K
+symbol C#:B.cs:class:K2 1-8 "public class K2"
+symbol C#:B.cs:method:K2.M 2-5 "public void M(int x)" qualified "K2.M" in C#:B.cs:class:K2
+symbol C#:B.cs:field:K2.nint 6-6 "nint int" qualified "K2.nint" in C#:B.cs:class:K2
+symbol C#:B.cs:method:K2.After 7-7 "public void After()" qualified "K2.After" in C#:B.cs:class:K2
+CALLS C#:A.cs:method:K.After2 -> C#:A.cs:method:K.After1 exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:K -> C#:A.cs:method:K.After1 exact 1 file/symbol
+CONTAINS C#:A.cs:class:K -> C#:A.cs:method:K.After2 exact 1 file/symbol
+CONTAINS C#:A.cs:class:K -> C#:A.cs:method:K.Before exact 1 file/symbol
+CONTAINS C#:A.cs:class:K -> C#:A.cs:method:K.M exact 1 file/symbol
+CONTAINS C#:B.cs:class:K2 -> C#:B.cs:field:K2.nint exact 1 file/symbol
+CONTAINS C#:B.cs:class:K2 -> C#:B.cs:method:K2.After exact 1 file/symbol
+CONTAINS C#:B.cs:class:K2 -> C#:B.cs:method:K2.M exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:K exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:K.After1 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:K.After2 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:K.Before exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:K.M exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:class:K2 exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:field:K2.nint exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:K2.After exact 1 file/symbol
+DEFINES file:B.cs -> C#:B.cs:method:K2.M exact 1 file/symbol
+IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+records sha256 74076a5399f219aa05f13a4ff2e768445fec317c95fe4dc53b35ade35342f0b5

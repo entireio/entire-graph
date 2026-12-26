@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=8 relations=19 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "a.go" Go
+file "b.go" Go
+file "go.mod" Go Module
+symbol Go:a.go:type:Base 3-3 "Base struct{ N int }"
+symbol Go:a.go:field:Base.N 3-3 "N int" qualified "Base.N" in Go:a.go:type:Base
+symbol Go:a.go:method:Base.Hello 5-5 "func (b Base) Hello() int" qualified "Base.Hello" in Go:a.go:type:Base
+symbol Go:a.go:type:Grp 8-8 "Grp struct{}"
+symbol Go:b.go:type:Derived 3-6 "Derived struct { Base g Grp }"
+symbol Go:b.go:field:Derived.g 5-5 "g Grp" qualified "Derived.g" in Go:b.go:type:Derived
+symbol Go:b.go:function:Use 8-8 "func Use(b Base) int"
+symbol Go Module:go.mod:module:ex 1-1 "module ex"
+CALLS Go:b.go:function:Use -> Go:a.go:method:Base.Hello type_inferred 0.85 module/symbol
+CONTAINS Go:a.go:type:Base -> Go:a.go:field:Base.N exact 1 file/symbol
+CONTAINS Go:a.go:type:Base -> Go:a.go:method:Base.Hello exact 1 file/symbol
+CONTAINS Go:b.go:type:Derived -> Go:b.go:field:Derived.g exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:field:Base.N exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:method:Base.Hello exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:Base exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:Grp exact 1 file/symbol
+DEFINES file:b.go -> Go:b.go:field:Derived.g exact 1 file/symbol
+DEFINES file:b.go -> Go:b.go:function:Use exact 1 file/symbol
+DEFINES file:b.go -> Go:b.go:type:Derived exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex exact 1 file/symbol
+EXTENDS Go:b.go:type:Derived -> Go:a.go:type:Base exact 0.9 module/symbol
+INHERITS Go:b.go:type:Derived -> Go:a.go:type:Base exact 0.9 module/symbol
+PARAM_TYPE Go:b.go:function:Use -> Go:a.go:type:Base name_only 0.75 module/symbol
+READS_FIELD Go:a.go:method:Base.Hello -> Go:a.go:field:Base.N type_inferred 0.9 file/symbol
+USES_TYPE Go:a.go:method:Base.Hello -> Go:a.go:type:Base exact 0.85 file/symbol
+USES_TYPE Go:b.go:function:Use -> Go:a.go:type:Base name_only 0.75 module/symbol
+USES_TYPE Go:b.go:type:Derived -> Go:a.go:type:Grp name_only 0.75 module/symbol
+records sha256 50de82dc8fccf156f5111868e29481efac1ae1a27dfe38ad9444f9a76488876e

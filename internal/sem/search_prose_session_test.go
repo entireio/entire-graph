@@ -52,7 +52,7 @@ closing note
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSearchResultGolden(t, response.Results, "6efd6795a9f0d1f2969f167676c81e22f6cd9aaa74ec7270c6d5f98e10ec9878")
+	assertMarkdownSearchGolden(t, response.Results, "6efd6795a9f0d1f2969f167676c81e22f6cd9aaa74ec7270c6d5f98e10ec9878", "4debe17fe44e7de7495cf0cf5b94fbe7e2505bd58688bd245853f82c3d2995a0")
 	wantHead := []string{
 		"sessions/distractor-00.md",
 		"sessions/distractor-01.md",
@@ -117,7 +117,7 @@ func TestSearchRepositoryRanksSafePluralMarkdownSession(t *testing.T) {
 	// document matches, rather than the document's globally best `# Ambers` heading: with the
 	// section as the ranked unit, the region that earned the slot is the region returned. Same
 	// rank, same score, same five regions.
-	assertSearchResultGolden(t, response.Results, "72795b2d906d1b141b4b040d82d8ef4e7d69d1a652bc16e72cbdb804524be5fc")
+	assertMarkdownSearchGolden(t, response.Results, "72795b2d906d1b141b4b040d82d8ef4e7d69d1a652bc16e72cbdb804524be5fc", "f4fc32086ebe3e10bb76d7f123d6249e81da8279c93da9fd25a1b145151ee1d2")
 	for _, result := range response.Results {
 		if result.FilePath == "sessions/focus.md" &&
 			containsString(result.Signals, "retrieval_mode=prose-parent") {
@@ -163,7 +163,7 @@ func TestSearchRepositoryRanksSafeSingularEvidenceForPluralQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSearchResultGolden(t, response.Results, "186bc7d9a4265a3cce3f49a7b0d953d64bd37ceeb121de18f91cc5c22baa43aa")
+	assertMarkdownSearchGolden(t, response.Results, "186bc7d9a4265a3cce3f49a7b0d953d64bd37ceeb121de18f91cc5c22baa43aa", "181c4e5121d2af6f7ba5459412910a5d1d8b098616ec05abdea147e4f7df60a5")
 	for _, result := range response.Results {
 		if result.FilePath == "sessions/focus.md" &&
 			containsString(result.Signals, "retrieval_mode=prose-parent") {
@@ -566,7 +566,7 @@ func TestSearchRepositoryDoesNotConflateUnsafeProseSuffixes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertSearchResultGolden(t, response.Results, "f656311a14a2817e340eaa0fdeae3abc4f36c9f481712684c722c830c2f725b3")
+	assertMarkdownSearchGolden(t, response.Results, "f656311a14a2817e340eaa0fdeae3abc4f36c9f481712684c722c830c2f725b3", "8c388343a442690602bf73b89206bc985a112b25aabde050a74a9ba87658b91f")
 	for _, result := range response.Results {
 		if result.FilePath == "sessions/focus.md" {
 			t.Fatalf("unsafe gas/gases suffix promoted focus session: %#v", response.Results)
@@ -813,7 +813,7 @@ func TestSearchRepositoryProseParentOrderIsExactlyDeterministic(t *testing.T) {
 		}
 		if run == 0 {
 			first = encoded
-			assertSearchResultGolden(t, response.Results, "3e0c28f472059df45dd2ffaf2528bbf0c28fc6de55336f19591315f28f4a5c7c")
+			assertMarkdownSearchGolden(t, response.Results, "3e0c28f472059df45dd2ffaf2528bbf0c28fc6de55336f19591315f28f4a5c7c", "22ff20e697a98aa1432f82d347df8bcb7bf890e88424fcb5f1b99c850fbcad63")
 			continue
 		}
 		if !reflect.DeepEqual(encoded, first) {
@@ -941,6 +941,17 @@ func BenchmarkSelectSearchCandidatesProseSections4000(b *testing.B) {
 	}
 	if len(selected) != 20 {
 		b.Fatalf("selected %d candidates, want 20", len(selected))
+	}
+}
+
+// Full section spans change passage scores and snippet boundaries, while
+// the parent ordering checks above apply to both engines.
+func assertMarkdownSearchGolden(t *testing.T, results []SearchResult, goDigest, rustDigest string) {
+	t.Helper()
+	if RustEngineEnabled() {
+		assertSearchResultGolden(t, results, rustDigest)
+	} else {
+		assertSearchResultGolden(t, results, goDigest)
 	}
 }
 

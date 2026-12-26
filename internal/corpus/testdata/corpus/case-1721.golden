@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages GDScript=semantic
+file "player.gd" GDScript
+external external:type:Node type "Node"
+symbol GDScript:player.gd:class:Player 2-8 "class Player"
+symbol GDScript:player.gd:function:Player.heal 4-5 "func heal(amount):" qualified "Player.heal" in GDScript:player.gd:class:Player
+symbol GDScript:player.gd:function:Player._ready 7-8 "func _ready():" qualified "Player._ready" in GDScript:player.gd:class:Player
+CALLS GDScript:player.gd:function:Player._ready -> GDScript:player.gd:function:Player.heal exact 0.95 file/symbol
+CONTAINS GDScript:player.gd:class:Player -> GDScript:player.gd:function:Player._ready exact 1 file/symbol
+CONTAINS GDScript:player.gd:class:Player -> GDScript:player.gd:function:Player.heal exact 1 file/symbol
+DEFINES file:player.gd -> GDScript:player.gd:class:Player exact 1 file/symbol
+DEFINES file:player.gd -> GDScript:player.gd:function:Player._ready exact 1 file/symbol
+DEFINES file:player.gd -> GDScript:player.gd:function:Player.heal exact 1 file/symbol
+EXTENDS GDScript:player.gd:class:Player -> external:type:Node name_only 0.75 external/external
+INHERITS GDScript:player.gd:class:Player -> external:type:Node name_only 0.75 external/external
+records sha256 c0b629906f4e18d4689c1d43dccc8ecf19607612c8b603f71afb4b9cb75d1884

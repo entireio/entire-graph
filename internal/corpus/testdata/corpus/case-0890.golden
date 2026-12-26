@@ -1,0 +1,18 @@
+stats files=2 parsed=2 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "lib.js" JavaScript
+file "main.js" JavaScript
+symbol JavaScript:lib.js:function:d 1-1 "function d()"
+symbol JavaScript:lib.js:function:e 2-2 "function e()"
+symbol JavaScript:main.js:function:Ctor 2-5 "function Ctor()"
+symbol JavaScript:main.js:method:this.go 3-3 "this.go = function (d) { d(); };" qualified "this.go"
+symbol JavaScript:main.js:method:this.ctl 4-4 "this.ctl = function () { e(); };" qualified "this.ctl"
+CALLS JavaScript:main.js:function:Ctor -> JavaScript:lib.js:function:e import_resolved 0.86 module/symbol
+CALLS JavaScript:main.js:method:this.ctl -> JavaScript:lib.js:function:e import_resolved 0.86 module/symbol
+DEFINES file:lib.js -> JavaScript:lib.js:function:d exact 1 file/symbol
+DEFINES file:lib.js -> JavaScript:lib.js:function:e exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:function:Ctor exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:method:this.ctl exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:method:this.go exact 1 file/symbol
+IMPORTS file:main.js -> file:lib.js import_resolved 0.95 module/file
+records sha256 350e5f5ae361d8f9703d9e648c3d6dae6782baae4504cb064209283b4f474e8a

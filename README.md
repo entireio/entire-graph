@@ -27,7 +27,7 @@ up to 71% depending on the coding scenario. As always, your mileage may vary.
 - Semantic parsing for 36 languages, including Go, Python, JavaScript, TypeScript, Java, Rust, C, C++, C#, Ruby, PHP, Swift, and Kotlin, plus inventory support for 149 additional language and filetype names. entire graph capabilities --json reports the installed build’s coverage.
 - Definition lookup and focused relationship queries for callers, callees, inheritance, type usage, field access, and supported framework routes.
 - Change-impact reports combining direct and transitive callers, callees, type consumers, data-flow relationships, same-container symbols, and files that historically change together.
-- Entity-level semantic diffs between Git revisions, including added, removed, renamed, signature-changed, and body-changed symbols, with heuristic dependent counts.
+- Entity-level semantic diffs between Git revisions, including added, removed, renamed, signature-changed, body-changed, and decoration-changed symbols, with heuristic dependent counts.
 - Commit and Entire checkpoint analysis for reviewing changes in their repository context.
 - Working-tree queries that include uncommitted edits by default, with explicit committed-tree queries and reusable caches for matching repository states and options.
 - Full graph export through versioned NDJSON snapshots, stable symbol identifiers, a compact NDJSON format, and experimental SCIP export.
@@ -64,6 +64,14 @@ entire graph version
 
 `entire graph version` printing a release tag confirms that a versioned build
 is active.
+
+Rust is the default graph engine. Keep the CLI and its `standalone-graph`
+companion together. The frozen Go engine remains available with
+`ENTIRE_GRAPH_ENGINE=go`. Releases cover Linux and macOS on amd64 and
+arm64, and Windows on amd64. Windows arm64 releases are discontinued.
+Linux archives need glibc 2.28 or later, such as RHEL 8, Debian 12 or
+Ubuntu 22.04. Each archive carries a signed build provenance attestation; see
+[Release archives](docs/operations.md#release-archives).
 
 ### Activate it for your agent
 
@@ -204,9 +212,8 @@ Callers (1 direct, 0 transitive; who breaks if behavior changes):
 - Router.ServeHTTP (mux.go:203, def :188)
 ```
 
-That point-in-time capture predates ADR 0004's security correction. A current
-default working-tree query reports `cache-miss`; committed-tree queries can
-still report `cache-hit` when a matching entry exists.
+This example predates [verified working-tree reuse](docs/adr/0005-verified-working-tree-reuse.md).
+The default view can report a hit after checking its inputs against HEAD.
 
 Only after the graph queries did the agent read source, in narrow line ranges
 around the reported locations. Its answer traced matching through
@@ -270,23 +277,28 @@ Range commands (`diff`, its alias `analyze`, `commit`, and `checkpoint`) require
 They reject subdirectories rather than silently analyzing the entire checkout.
 To narrow a diff, use root-relative path filters, for example
 `entire graph diff --repo /path/to/checkout --base main --head HEAD -- src/`.
+`diff main HEAD` is short for `--base main --head HEAD`. A path filter before
+`--` must name a path, and one after `--` that matches no changed file, or
+only files the graph does not index, gets a `W_PATH_FILTER_NO_MATCH` warning.
 
 Queries can write a derivative local cache; they never modify repository files.
-Default working-tree queries always build fresh and do not load or store cache
-entries. A `--head` query can reuse a snapshot keyed to the committed tree and
-query options; changing `.graphignore` selects a different committed-tree
-entry.
+Default working-tree queries compare the listed files and raw input bytes
+with a pinned HEAD tree before using its cache and store. For verified
+body-only edits, an [in-memory overlay](docs/operations.md#working-tree-queries)
+can reuse unchanged files’ parsed declarations. Graph rebuilds if the
+interface changes or verification fails. `--head` reads committed content
+directly even when the checkout has edits.
 
 Cache state is visible where the format reports it: the default `query` JSON
 carries `stats.index_cache_hit`, and `impact`/`neighbors` text output opens
-with an `Index: cache-hit`/`cache-miss` line. Default working-tree queries
-report a miss; matching `--head` queries may hit. `query --format text` does
+with an `Index: cache-hit`/`cache-miss` line. `query --format text` does
 not report cache state.
 
-`entire graph index` prewarms committed-tree (`--head`) queries only, and
+`entire graph index` prewarms one committed-tree variant and
 defaults to profile `full` while plain `query` defaults to `fast`. A default
 `index` run warms the guide's `--profile full --head` query when the other
-cache inputs match. Working-tree queries always rebuild. Only `explain`
+cache inputs match. Verified working-tree queries can reuse the same entry.
+Only `explain`
 requires `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` to cache lookups. Cache
 locations, key inputs, and prewarming are documented in
 [operations](docs/operations.md#cache).
@@ -302,7 +314,9 @@ entire graph health --refresh
 Health defaults to committed `HEAD` and profile `full`. It reuses the matching
 index or announces and builds one; `--refresh` forces a rebuild. The report
 includes revision, profile, cache freshness, source totals, unique flagged
-files, language/category breakdowns, diagnostic details and intentional skips.
+files, language/category breakdowns, diagnostic details, intentional skips and
+every skipped path with its reason (submodule, symlink, nested repository,
+built-in directory rule, unrecognised extension, size, minified).
 `doctor` remains unchanged.
 
 The degradation threshold is **5% of eligible source files**, inclusive.
@@ -340,7 +354,7 @@ the [trust and security](docs/trust-and-security.md) documentation.
 - [Agent activation and verification](docs/agents.md)
 - [Search results and ranking](docs/search.md)
 - [Operations: installs, cache, troubleshooting](docs/operations.md)
-- [Optional Rust core preview, native packages and rollback](docs/rust-preview.md)
+- [Rust engine, native packages and rollback](docs/rust-engine.md)
 - [Trust and security](docs/trust-and-security.md)
 - [Language support](docs/language-support.md)
 - [Benchmark methodology and evidence](docs/benchmarks.md)

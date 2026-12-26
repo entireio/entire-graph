@@ -13,7 +13,7 @@ import (
 )
 
 // valueRefFixture is a Go function reached once by a call and six times as a value. The graph
-// models only the call, which is the gap the disclosure names.
+// lists only the call in the default caller view.
 const valueRefFixture = `package vref
 
 func target(x int) int { return x + 1 }
@@ -74,6 +74,19 @@ func valueRefWarning(t *testing.T, warnings []sem.ProviderWarning) (sem.Provider
 
 const targetSelfCheck = `grep -rnE '(^|[^A-Za-z0-9_])target([^(A-Za-z0-9_]|$)' --include='*.go' .`
 
+func TestNeighborsGoValueReferences(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "vref.go", valueRefFixture)
+	var response neighborResponse
+	output := runValueRefCommand(t, repo, "neighbors", "--repo", repo, "--symbol", "target", "--direction", "in", "--relation", "X-ENTIRE:REFERENCES", "--format", "json")
+	if err := json.Unmarshal([]byte(output), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Matches) != 1 || len(response.Matches[0].Incoming) != 1 || response.Matches[0].Incoming[0].Relation != "X-ENTIRE:REFERENCES" {
+		t.Fatalf("expected a file reference from vref.go, got %s", output)
+	}
+}
+
 func TestNeighborsDisclosesUnmodelledValueReferencesForGoFunction(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
@@ -85,8 +98,7 @@ func TestNeighborsDisclosesUnmodelledValueReferencesForGoFunction(t *testing.T) 
 	)), &response); err != nil {
 		t.Fatal(err)
 	}
-	// The premise: six value references, one modelled caller. If the graph ever models the
-	// references, this disclosure is stale and must be revisited rather than kept.
+	// The six value uses must remain separate from the one direct call.
 	if len(response.Matches) != 1 || len(response.Matches[0].Incoming) != 1 ||
 		response.Matches[0].Incoming[0].Endpoint.Name != "directCall" {
 		t.Fatalf("premise: target must have exactly the one call edge from directCall, got %#v", response.Matches)
@@ -114,7 +126,7 @@ func TestNeighborsDisclosesUnmodelledValueReferencesForGoFunction(t *testing.T) 
 		t.Fatalf("agent output is %d bytes, over the %d budget:\n%s", len(agent), budget, agent)
 	}
 	callers := strings.Index(agent, "Callers:\n")
-	note := strings.Index(agent, "Value refs unmodelled (var/arg/struct/map): "+targetSelfCheck)
+	note := strings.Index(agent, "Value refs outside callers: "+targetSelfCheck)
 	if callers < 0 || note < callers {
 		t.Fatalf("agent output must carry the disclosure after the callers list:\n%s", agent)
 	}
@@ -142,7 +154,7 @@ func TestNeighborsValueReferenceDisclosureSurvivesCompaction(t *testing.T) {
 		budget int
 		want   string
 	}{
-		{budget: full.Len() - 1, want: "Value refs unmodelled (var/arg/struct/map): " + targetSelfCheck},
+		{budget: full.Len() - 1, want: "Value refs outside callers: " + targetSelfCheck},
 		{budget: 200, want: "!value-refs-unmodelled: " + targetSelfCheck},
 		{budget: 100, want: "!value-refs-unmodelled\n"},
 	} {
@@ -189,7 +201,7 @@ func TestValueReferenceDisclosureOnlyWhereItCanMatter(t *testing.T) {
 			t.Fatalf("%s: disclosure emitted where it cannot apply: %#v", testCase.name, warning)
 		}
 		agentArgs := append([]string{"neighbors", "--repo", repo, "--format", "agent"}, testCase.args...)
-		if agent := runValueRefCommand(t, repo, agentArgs...); strings.Contains(agent, "Value refs unmodelled") {
+		if agent := runValueRefCommand(t, repo, agentArgs...); strings.Contains(agent, "Value refs outside callers") {
 			t.Fatalf("%s: agent disclosure emitted where it cannot apply:\n%s", testCase.name, agent)
 		}
 	}
@@ -215,7 +227,7 @@ func TestImpactDisclosesUnmodelledValueReferences(t *testing.T) {
 		t.Fatalf("impact text is %d bytes, over budget:\n%s", len(text), text)
 	}
 	summary := strings.Index(text, "Summary:\n")
-	note := strings.Index(text, "- Value refs unmodelled (var/arg/struct/map): "+targetSelfCheck)
+	note := strings.Index(text, "- Value refs outside callers: "+targetSelfCheck)
 	sections := strings.Index(text, "Callers (")
 	if summary < 0 || note < summary || sections < note {
 		t.Fatalf("impact text must carry the disclosure in the summary, above the sections:\n%s", text)
@@ -229,7 +241,7 @@ func TestImpactDisclosesUnmodelledValueReferences(t *testing.T) {
 	degenerate := runValueRefCommand(t, repo, "impact", "--repo", repo, "--symbol", "unused")
 	lines := strings.Split(strings.TrimLeft(degenerate, "\n"), "\n")
 	if len(lines) < 2 || !strings.HasPrefix(lines[0], impactDegenerateMarker+": unused has ") ||
-		!strings.HasPrefix(lines[1], "Value refs unmodelled (var/arg/struct/map): grep -rnE '(^|[^A-Za-z0-9_])unused(") {
+		!strings.HasPrefix(lines[1], "Value refs outside callers: grep -rnE '(^|[^A-Za-z0-9_])unused(") {
 		t.Fatalf("degenerate impact must keep its marker line and follow it with the disclosure:\n%s", degenerate)
 	}
 }

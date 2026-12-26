@@ -1,0 +1,44 @@
+stats files=1 parsed=1 symbols=12 relations=28 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Bag 2-12 "class Bag"
+symbol PHP:a.php:method:Bag.empty 3-3 "public function empty()" qualified "Bag.empty" in PHP:a.php:class:Bag
+symbol PHP:a.php:method:Bag.isset 4-4 "public function isset()" qualified "Bag.isset" in PHP:a.php:class:Bag
+symbol PHP:a.php:method:Bag.unset 5-5 "public function unset()" qualified "Bag.unset" in PHP:a.php:class:Bag
+symbol PHP:a.php:method:Bag.exit 6-6 "public function exit()" qualified "Bag.exit" in PHP:a.php:class:Bag
+symbol PHP:a.php:method:Bag.die 7-7 "public function die()" qualified "Bag.die" in PHP:a.php:class:Bag
+symbol PHP:a.php:method:Bag.list 8-8 "public function list()" qualified "Bag.list" in PHP:a.php:class:Bag
+symbol PHP:a.php:method:Bag.array 9-9 "public function array()" qualified "Bag.array" in PHP:a.php:class:Bag
+symbol PHP:a.php:method:Bag.eval 10-10 "public function eval()" qualified "Bag.eval" in PHP:a.php:class:Bag
+symbol PHP:a.php:method:Bag.realfn 11-11 "public function realfn()" qualified "Bag.realfn" in PHP:a.php:class:Bag
+symbol PHP:a.php:function:realfn 13-13 "function realfn($a)"
+symbol PHP:a.php:function:user 14-22 "function user($x)"
+CALLS PHP:a.php:function:user -> PHP:a.php:function:realfn exact 0.92 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.array exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.die exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.empty exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.eval exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.exit exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.isset exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.list exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.realfn exact 1 file/symbol
+CONTAINS PHP:a.php:class:Bag -> PHP:a.php:method:Bag.unset exact 1 file/symbol
+DATA_FLOWS PHP:a.php:function:user -> PHP:a.php:method:Bag.array exact 0.7 file/symbol
+DATA_FLOWS PHP:a.php:function:user -> PHP:a.php:method:Bag.die exact 0.7 file/symbol
+DATA_FLOWS PHP:a.php:function:user -> PHP:a.php:method:Bag.empty exact 0.7 file/symbol
+DATA_FLOWS PHP:a.php:function:user -> PHP:a.php:method:Bag.eval exact 0.7 file/symbol
+DATA_FLOWS PHP:a.php:function:user -> PHP:a.php:method:Bag.isset exact 0.7 file/symbol
+DATA_FLOWS PHP:a.php:function:user -> PHP:a.php:method:Bag.unset exact 0.7 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Bag exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:realfn exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:user exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.array exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.die exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.empty exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.eval exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.exit exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.isset exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.list exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.realfn exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Bag.unset exact 1 file/symbol
+records sha256 6329b2c9e231edd16f2f5a5674d087ea26a0ed4f6e7dc9f25897293352bbd7a1

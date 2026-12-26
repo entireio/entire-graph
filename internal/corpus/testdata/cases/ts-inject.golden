@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "cmp.ts" TypeScript
+file "svc.ts" TypeScript
+external external:import:@angular/core import "@angular/core"
+external external:symbol:@angular/core.inject symbol "@angular/core.inject"
+symbol TypeScript:cmp.ts:class:Cmp 3-6 "class Cmp"
+symbol TypeScript:cmp.ts:field:Cmp.api 4-4 "api" qualified "Cmp.api" in TypeScript:cmp.ts:class:Cmp
+symbol TypeScript:cmp.ts:method:Cmp.run 5-5 "run()" qualified "Cmp.run" in TypeScript:cmp.ts:class:Cmp
+symbol TypeScript:svc.ts:class:Api 1-1 "class Api"
+symbol TypeScript:svc.ts:method:Api.load 1-1 "load(): number" qualified "Api.load" in TypeScript:svc.ts:class:Api
+symbol TypeScript:svc.ts:class:Zed 2-2 "class Zed"
+symbol TypeScript:svc.ts:method:Zed.load 2-2 "load(): number" qualified "Zed.load" in TypeScript:svc.ts:class:Zed
+CALLS TypeScript:cmp.ts:field:Cmp.api -> external:symbol:@angular/core.inject import_external 0.78 external/external
+CALLS TypeScript:cmp.ts:method:Cmp.run -> TypeScript:svc.ts:method:Api.load type_inferred 0.8 module/symbol
+CONTAINS TypeScript:cmp.ts:class:Cmp -> TypeScript:cmp.ts:field:Cmp.api exact 1 file/symbol
+CONTAINS TypeScript:cmp.ts:class:Cmp -> TypeScript:cmp.ts:method:Cmp.run exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Api -> TypeScript:svc.ts:method:Api.load exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Zed -> TypeScript:svc.ts:method:Zed.load exact 1 file/symbol
+DEFINES file:cmp.ts -> TypeScript:cmp.ts:class:Cmp exact 1 file/symbol
+DEFINES file:cmp.ts -> TypeScript:cmp.ts:field:Cmp.api exact 1 file/symbol
+DEFINES file:cmp.ts -> TypeScript:cmp.ts:method:Cmp.run exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:Api exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:Zed exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Api.load exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Zed.load exact 1 file/symbol
+IMPORTS file:cmp.ts -> external:import:@angular/core name_only 0.8 external/external
+IMPORTS file:cmp.ts -> file:svc.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:cmp.ts:method:Cmp.run -> TypeScript:cmp.ts:field:Cmp.api type_inferred 0.9 file/symbol
+records sha256 deac556029ce6c35e08e2c81c2c002aedf1a4111d50eb23d91d850388c0fa5e7

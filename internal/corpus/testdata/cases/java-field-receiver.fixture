@@ -1,0 +1,37 @@
+fixture-archive v1
+file "src/main/java/com/x/JBar.java" 552
+package com.x;
+
+public class JBar {
+    private final JFooService fooService;
+    private JFooService plain = new JFooService();
+
+    public JBar(JFooService fooService) {
+        this.fooService = fooService;
+    }
+
+    void trigger() {
+        fooService.jhandle(42);
+    }
+    void viaThis() {
+        this.fooService.jhandle(42);
+    }
+    void viaPlain() {
+        plain.jhandle(1);
+    }
+    void viaLocal() {
+        JFooService l = new JFooService();
+        l.jhandle(2);
+    }
+    void viaParam(JFooService p) {
+        p.jhandle(3);
+    }
+}
+
+file "src/main/java/com/x/JFooService.java" 73
+package com.x;
+
+public class JFooService {
+    void jhandle(int x) { }
+}
+

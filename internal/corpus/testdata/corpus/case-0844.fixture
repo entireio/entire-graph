@@ -1,0 +1,11 @@
+fixture-archive v1
+file "c.ts" 184
+export class K {
+  #close() { return 1; }
+  $set() { return 2; }
+  plain() { return 3; }
+  a() { return this.#close(); }
+  b() { return this.$set(); }
+  c() { return this.plain(); }
+}
+

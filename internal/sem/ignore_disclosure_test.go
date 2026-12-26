@@ -54,7 +54,9 @@ func ValidateTokenStub(token string) bool { return token != "" }
 // An agent following this tool's own doctrine ("search first, never grep before
 // you search") has nothing in that payload to prompt a second look.
 func TestSearchPayloadNamesWhatRepoIgnoreRulesRemoved(t *testing.T) {
-	for name, ignoreFile := range map[string]string{"graph_ignore": ".graphignore", "git_ignore": ".gitignore"} {
+	// Only .graphignore: Git never hides a tracked file for a .gitignore rule, so
+	// neither does the graph (TestTrackedThenGitignoredListedInBothModes).
+	for name, ignoreFile := range map[string]string{"graph_ignore": ".graphignore"} {
 		t.Run(name, func(t *testing.T) {
 			repo := hidingRepo(t, ignoreFile)
 			response, err := SearchRepository(t.Context(), repo, "test", "bearer token validation", SearchOptions{
@@ -98,7 +100,8 @@ func TestSearchPayloadNamesWhatRepoIgnoreRulesRemoved(t *testing.T) {
 // On origin/main this FAILS at runtime (not at compile time only) because
 // RepoIgnored is nil: the response carried no record of the exclusion at all.
 func TestSearchSurfacesRepoControlledExclusions(t *testing.T) {
-	for _, ignoreFile := range []string{".graphignore", ".gitignore"} {
+	// Only .graphignore, as in TestSearchPayloadNamesWhatRepoIgnoreRulesRemoved.
+	for _, ignoreFile := range []string{".graphignore"} {
 		t.Run(ignoreFile, func(t *testing.T) {
 			repo := hidingRepo(t, ignoreFile)
 			response, err := SearchRepository(t.Context(), repo, "test", "bearer token validation", SearchOptions{

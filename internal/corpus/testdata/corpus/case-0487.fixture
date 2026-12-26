@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.cpp" 280
+class HttpClient { public: void get() {} };
+template <class T> class Connection { public: T* c; };
+class Base {};
+class PooledClient : public Connection<HttpClient> { public: int n; };
+class Plain : public Base { public: int m; };
+struct Holder { Connection<HttpClient> field; };
+

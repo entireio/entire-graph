@@ -1,0 +1,14 @@
+fixture-archive v1
+file "p.sv" 84
+class Packet;
+  function new(int d); endfunction
+  task run_sim(); endtask
+endclass
+
+file "t.v" 119
+module counter(input clk, output reg [7:0] count);
+endmodule
+module top;
+  counter u1(.clk(clk), .count(c));
+endmodule
+

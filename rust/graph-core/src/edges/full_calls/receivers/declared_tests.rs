@@ -1,0 +1,2718 @@
+//! Parse real source before resolution so the tests exercise compound IDs,
+//! emitted field signatures and C++ declaration/definition mapping.
+use super::*;
+
+fn check(language: &str, sources: &[(&str, &str)], expected: &[(&str, &str)]) {
+    check_resolution(language, sources, expected, "type_inferred")
+}
+
+fn check_resolution(
+    language: &str,
+    sources: &[(&str, &str)],
+    expected: &[(&str, &str)],
+    resolution: &str,
+) {
+    check_profile(language, sources, expected, resolution, true);
+}
+
+fn check_profile(
+    language: &str,
+    sources: &[(&str, &str)],
+    expected: &[(&str, &str)],
+    resolution: &str,
+    full: bool,
+) {
+    let files = sources
+        .iter()
+        .map(|&(path, text)| File {
+            id: format!("file:{path}"),
+            path: path.into(),
+            language: language.into(),
+            content: text.into(),
+            ..Default::default()
+        })
+        .collect();
+    let mut inv = Inventory {
+        files,
+        full,
+        ..Default::default()
+    };
+    crate::populate_with_options(&mut inv, 1, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let symbols = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.as_str(), s.qualified_name.as_str()))
+        .collect::<HashMap<_, _>>();
+    let mut edges = Vec::new();
+    // As in the snapshot stream, the first resolution wins for a given
+    // pair of IDs. A qualified static call can precede type inference.
+    let mut seen = HashSet::new();
+    let mut hierarchy = HashSet::new();
+    crate::edges::resolve(&inv, &mut |r| {
+        if language == "Kotlin"
+            && matches!(
+                r.kind.as_str(),
+                "EXTENDS" | "INHERITS" | "IMPLEMENTS" | "OVERRIDES"
+            )
+        {
+            hierarchy.insert((
+                r.kind.clone(),
+                symbols[r.from_id.as_str()],
+                symbols[r.to_id.as_str()],
+            ));
+        }
+        if r.kind == "CALLS" && seen.insert(crate::edge_key(&r)) {
+            edges.push((
+                symbols.get(r.from_id.as_str()).copied().unwrap_or(""),
+                symbols.get(r.to_id.as_str()).copied().unwrap_or(""),
+                r.resolution,
+            ));
+        }
+    });
+    if language == "Kotlin" {
+        // Resolving super.hit() must preserve the superclass, interface
+        // and override relationships from the declaration pass.
+        assert_eq!(
+            hierarchy,
+            HashSet::from([
+                ("EXTENDS".into(), "Job", "Parent"),
+                ("INHERITS".into(), "Job", "Parent"),
+                ("IMPLEMENTS".into(), "Job", "Marker"),
+                ("OVERRIDES".into(), "Job.hit", "Parent.hit"),
+            ])
+        );
+    }
+    for &(from, target) in expected {
+        let actual = edges
+            .iter()
+            .filter(|(f, to, _)| *f == from && to.rsplit('.').next() == target.rsplit('.').next())
+            .map(|(_, to, r)| (*to, r.as_str()))
+            .collect::<std::collections::BTreeSet<_>>();
+        let wanted = expected
+            .iter()
+            .filter(|(f, to)| *f == from && to.rsplit('.').next() == target.rsplit('.').next())
+            .map(|(_, to)| (*to, resolution))
+            .collect();
+        assert_eq!(actual, wanted, "{language} {from}: {edges:?}");
+    }
+    assert!(
+        !edges.iter().any(|(f, t, _)| f.ends_with("unknown")
+            && (t.ends_with("hit") || t.ends_with("call") || t.ends_with("__init__"))),
+        "{edges:?}"
+    );
+}
+
+#[test]
+fn java_fields_and_enum_constants() {
+    check(
+        "Java",
+        &[(
+            "Demo.java",
+            r#"
+class Worker {
+ void hit(){}
+}
+class Wrong { void hit(){} }
+enum Mode { READY, SLEEP; void hit(){} }
+class Job {
+ private final Worker worker = new Worker();
+ void inside(){ worker.hit(); }
+ void inside2(){ this.worker.hit(); }
+ void shadow(Wrong replacement){ Wrong worker = replacement; worker.hit(); }
+ void run(Job job){ job.worker.hit(); }
+ void unknown(Worker worker, Object x){ x.worker.hit(); Mode.MISSING.hit(); }
+ void viaEnum(){ Mode.READY.hit(); }
+ Worker build(){ return new Worker(); }
+ void viaReturn(){ build().hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.inside", "Worker.hit"),
+            ("Job.inside2", "Worker.hit"),
+            ("Job.shadow", "Wrong.hit"),
+            ("Job.run", "Worker.hit"),
+            ("Job.viaEnum", "Mode.hit"),
+            ("Job.viaReturn", "Worker.hit"),
+        ],
+    );
+}
+
+// The worker classes have identical qualified names in the symbol stream.
+// Check file paths as well, so linking a namesake cannot satisfy the test.
+fn check_field_owners<T: AsRef<[u8]>>(
+    language: &str,
+    sources: &[(&str, T)],
+    expected: &[(&str, &str)],
+) {
+    for reverse in [false, true] {
+        let mut inv = Inventory {
+            files: sources
+                .iter()
+                .map(|(path, text)| File {
+                    id: format!("file:{path}"),
+                    path: (*path).into(),
+                    language: language.into(),
+                    content: text.as_ref().to_vec(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        if reverse {
+            inv.files.reverse();
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (s.id.as_str(), s))
+            .collect();
+        for full in [false, true] {
+            inv.full = full;
+            let mut actual = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" && r.to_id.ends_with(".hit") {
+                    assert_eq!(r.resolution, "type_inferred");
+                    actual.push((
+                        symbols[r.from_id.as_str()].name.as_str(),
+                        symbols[r.to_id.as_str()].file_path.as_str(),
+                    ));
+                }
+            });
+            actual.sort_unstable();
+            assert_eq!(
+                actual,
+                if full { expected } else { &[] },
+                "{language} full={full} reverse={reverse}"
+            );
+        }
+    }
+}
+
+#[test]
+fn java_field_types_follow_their_declaration_not_the_caller() {
+    check_field_owners(
+        "Java",
+        &[
+            (
+                "a/Worker.java",
+                "package a; public class Worker { public void hit() {} }",
+            ),
+            (
+                "b/Worker.java",
+                "package b; public class Worker { public void hit() {} }",
+            ),
+            (
+                "x/Worker.java",
+                "package x; public class Worker { public void hit() {} }",
+            ),
+            (
+                "a/Box.java",
+                r#"package a;
+public class Box {
+    public a.Worker client;
+    public Worker local;
+    public x.Worker qualified;
+    public missing.Worker missing;
+}"#,
+            ),
+            (
+                "a/Imported.java",
+                "package a; import x.Worker; public class Imported { public Worker client; }",
+            ),
+            (
+                "b/Use.java",
+                r#"package b;
+import a.Box;
+import a.Imported;
+public class Use extends Box {
+    void run(Box box) { box.client.hit(); }
+    void inherited() { this.client.hit(); }
+    void same(Box box) { box.local.hit(); }
+    void other(Box box) { box.qualified.hit(); }
+    void imported(Imported box) { box.client.hit(); }
+    void unknown(Box box) { box.missing.hit(); }
+    void caller(Worker worker) { worker.hit(); }
+}"#,
+            ),
+        ],
+        &[
+            ("caller", "b/Worker.java"),
+            ("imported", "x/Worker.java"),
+            ("inherited", "a/Worker.java"),
+            ("other", "x/Worker.java"),
+            ("run", "a/Worker.java"),
+            ("same", "a/Worker.java"),
+        ],
+    );
+}
+
+#[test]
+fn java_shadows_preserve_receiver_packages() {
+    check_field_owners(
+        "Java",
+        &[
+            (
+                "a/Worker.java",
+                "package a; public class Worker<T> { public void hit() {} }",
+            ),
+            (
+                "b/Worker.java",
+                "package b; public class Worker { public void hit() {} }",
+            ),
+            (
+                "b/Use.java",
+                r#"package b;
+class Use {
+    Worker item;
+    void lambda() { run((a.Worker item) -> item.hit()); }
+    void generic() { run((a . Worker<String> item) -> { item.hit(); }); }
+    void caught() { try { run(); } catch (a.Worker item) { item.hit(); } }
+    void after() { run((a.Worker item) -> {}); item.hit(); }
+    void unknown() { run((missing.Worker item) -> item.hit()); }
+    void inferred() { var item = new a . Worker<>(); item.hit(); }
+    void local() { a.Worker item = get(); item.hit(); }
+    void loop() { for (a.Worker item : items) { item.hit(); } }
+}"#,
+            ),
+        ],
+        &[
+            ("after", "b/Worker.java"),
+            ("caught", "a/Worker.java"),
+            ("generic", "a/Worker.java"),
+            ("inferred", "a/Worker.java"),
+            ("lambda", "a/Worker.java"),
+            ("local", "a/Worker.java"),
+            ("loop", "a/Worker.java"),
+        ],
+    );
+}
+
+#[test]
+fn csharp_field_chains_and_inherited_receivers_use_the_declaring_namespace() {
+    check_field_owners(
+        "C#",
+        &[
+            (
+                "a/Worker.cs",
+                "namespace a { public class Worker { public void hit() {} } }",
+            ),
+            (
+                "b/Worker.cs",
+                "namespace b { public class Worker { public void hit() {} } }",
+            ),
+            (
+                "a/Box.cs",
+                r#"namespace a {
+    public class Box {
+        public Worker client;
+        public missing.Worker missing;
+    }
+}"#,
+            ),
+            (
+                "b/Use.cs",
+                r#"using a;
+namespace b {
+    public class Use : Box {
+        void run(Box box) { box.client.hit(); }
+        void inherited() { client.hit(); }
+        void unknown(Box box) { box.missing.hit(); }
+    }
+}"#,
+            ),
+        ],
+        &[("inherited", "a/Worker.cs"), ("run", "a/Worker.cs")],
+    );
+}
+
+#[test]
+fn rust_fields_and_constructors() {
+    check(
+        "Rust",
+        &[(
+            "demo.rs",
+            r#"
+struct Worker {}
+impl Worker {
+ fn hit(&self){}
+ fn new() -> Self { Self {} }
+}
+struct Wrong {}
+impl Wrong { fn hit(&self){} }
+enum Shape { Circle { r: i32 } }
+impl Shape { fn hit(&self){} }
+struct Circle {}
+impl Circle { fn hit(&self){} }
+struct Job { worker: Worker }
+impl Job {
+ fn inside(&self){ self.worker.hit(); }
+ fn run(&self, job: &Job){ job.worker.hit(); }
+ fn literal(&self){ Worker {}.hit(); }
+ fn ctor(&self){ Worker::new().hit(); }
+ fn local(&self){ let x = Worker::new(); x.hit(); }
+ fn variant_unknown(&self){ let x = Shape::Circle { r: 1 }; x.hit(); }
+ fn shadow(&self){ let x = Worker::new(); let x = Wrong {}; x.hit(); }
+ fn reverse(&self){ let x = Wrong {}; let x = Worker::new(); x.hit(); }
+}
+fn unknown(){ missing().hit(); }
+struct Outer { job: Leaf }
+struct Leaf { worker: Wrong }
+fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }
+"#,
+        )],
+        &[
+            ("Job.inside", "Worker.hit"),
+            ("Job.run", "Worker.hit"),
+            ("Job.literal", "Worker.hit"),
+            ("Job.ctor", "Worker.hit"),
+            ("Job.local", "Worker.hit"),
+            ("Job.shadow", "Wrong.hit"),
+            ("Job.reverse", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn rust_qualified_literals_distinguish_modules_from_variants() {
+    check(
+        "Rust",
+        &[
+            (
+                "models.rs",
+                r#"
+pub struct Worker {}
+impl Worker { pub fn hit(&self){} }
+pub enum Shape { Circle { r: i32 } }
+impl Shape { pub fn hit(&self){} }
+"#,
+            ),
+            (
+                "lib.rs",
+                r#"
+mod models;
+struct Circle {}
+impl Circle { fn hit(&self){} }
+fn local(){ let w = models::Worker {}; w.hit(); }
+fn rooted(){ let mut w = crate::models :: Worker {}; w.hit(); }
+fn direct(){ models::Worker {}.hit(); }
+fn shadow_unknown(){ let w = models::Worker {}; let w = models::Shape::Circle { r: 1 }; w.hit(); }
+fn direct_unknown(){ models::Shape::Circle { r: 1 }.hit(); }
+"#,
+            ),
+        ],
+        &[
+            ("local", "Worker.hit"),
+            ("rooted", "Worker.hit"),
+            ("direct", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn cpp_references_and_out_of_line_members() {
+    check(
+        "C++",
+        &[(
+            "demo.cpp",
+            r#"
+class Worker { public: void hit(); };
+void Worker::hit(){}
+class Wrong { public: void hit(){} };
+class Job {
+ Worker worker;
+ public:
+ void inside();
+ void run(const Worker& item) { item.hit(); }
+ void nested(Job& job) { job.worker.hit(); }
+};
+void Job::inside(){ this->worker.hit(); }
+Worker& make() { static Worker w; return w; }
+void returned(){ make().hit(); }
+"#,
+        )],
+        &[
+            ("Job.run", "hit"),
+            ("Job.nested", "hit"),
+            ("inside", "hit"),
+            ("returned", "hit"),
+        ],
+    );
+}
+
+#[test]
+fn objective_c_typed_message_receivers() {
+    check(
+        "Objective-C",
+        &[(
+            "demo.m",
+            r#"
+@interface Worker : NSObject
+- (void)hit;
+@end
+@implementation Worker
+- (void)hit {}
+@end
+@implementation Wrong
+- (void)hit {}
+@end
+@interface Job : NSObject
+@property (nonatomic, strong) Worker *worker;
+@end
+@implementation Job
+- (void)run:(Worker *)worker { [worker hit]; }
+- (void)inside { Worker *x = [Worker new]; [x hit]; }
+- (void)property { [self.worker hit]; }
+- (void)restored:(Worker *)item { { Wrong *item = nil; } [item hit]; }
+- (void)before:(Worker *)item { [item hit]; { Wrong *item = nil; } }
+- (void)shadow:(Worker *)item { { Wrong *item = nil; [item hit]; } }
+- (void)local { Worker *item = nil; { Wrong *item = nil; } [item hit]; }
+- (void)nested { Wrong *item = nil; { Worker *item = nil; [item hit]; } }
+- (void)sibling { { Wrong *item = nil; } { Worker *item = nil; [item hit]; } }
+- (void)both:(Worker *)item { [item hit]; { Wrong *item = nil; [item hit]; } }
+- (void)block:(Worker *)item { void (^f)(Wrong *) = ^(Wrong *item) { [item hit]; }; }
+- (void)afterBlock:(Worker *)item { void (^f)(Wrong *) = ^(Wrong *item) {}; [item hit]; }
+- (void)opaque_unknown:(Worker *)item { { id item = nil; [item hit]; } }
+- (void)inLoop:(Worker *)item { for (Wrong *item in items) { [item hit]; } }
+- (void)afterLoop:(Worker *)item { for (Wrong *item in items) {} [item hit]; }
+- (void)afterCatch:(Worker *)item { @try {} @catch (Wrong *item) {} [item hit]; }
+- (void)inCatch:(Worker *)item { @try {} @catch (Wrong *item) { [item hit]; } }
+- (void)masked:(Worker *)item { /* Wrong *item = nil; { */ [item hit]; }
+- (void)expired_unknown { { Wrong *item = nil; } [item hit]; }
+@end
+"#,
+        )],
+        &[
+            ("Job.run:", "Worker.hit"),
+            ("Job.inside", "Worker.hit"),
+            ("Job.property", "Worker.hit"),
+            ("Job.restored:", "Worker.hit"),
+            ("Job.before:", "Worker.hit"),
+            ("Job.shadow:", "Wrong.hit"),
+            ("Job.local", "Worker.hit"),
+            ("Job.nested", "Worker.hit"),
+            ("Job.sibling", "Worker.hit"),
+            ("Job.both:", "Worker.hit"),
+            ("Job.both:", "Wrong.hit"),
+            ("Job.block:", "Wrong.hit"),
+            ("Job.afterBlock:", "Worker.hit"),
+            ("Job.inLoop:", "Wrong.hit"),
+            ("Job.afterLoop:", "Worker.hit"),
+            ("Job.afterCatch:", "Worker.hit"),
+            ("Job.inCatch:", "Wrong.hit"),
+            ("Job.masked:", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn csharp_generic_and_base() {
+    check(
+        "C#",
+        &[(
+            "demo.cs",
+            r#"
+class Worker<T> { public void Hit(){} }
+class Wrong { public void Hit(){} }
+class Parent { public void Hit(){} }
+class Job : Parent {
+ private Worker<int> worker;
+ void Inside() { worker.Hit(); }
+ void Nested(Job job) { job.worker.Hit(); }
+ void Generic() { new Worker<int>().Hit(); }
+ void ParentCall() { base.Hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.Inside", "Worker.Hit"),
+            ("Job.Nested", "Worker.Hit"),
+            ("Job.Generic", "Worker.Hit"),
+            ("Job.ParentCall", "Parent.Hit"),
+        ],
+    );
+}
+
+#[test]
+fn php_docblock_receivers_keep_qualified_type_names() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                r"<?php namespace Good; class Client { function hit(){} }",
+            ),
+            (
+                "relative.php",
+                r"<?php namespace Jobs\Nested; class Client { function hit(){} }",
+            ),
+            (
+                "bad.php",
+                r"<?php namespace Bad; class Client { function hit(){} }",
+            ),
+            (
+                "jobs.php",
+                r"<?php namespace Jobs;
+use Bad\Client;
+use Good as Vendor;
+use Good\Client as Alias;
+/** @param \Good\Client $item */
+function absolute($item) { $item->hit(); }
+/** @param ?Nested\Client $item */
+function relative($item) { $item->hit(); }
+/** @param Alias $item */
+function aliasType($item) { $item->hit(); }
+/** @param \Missing\Client $item */
+function missing($item) { $item->hit(); }
+function local() {
+    /** @var \Good\Client|null $item */
+    $item = make();
+    $item->hit();
+}
+function prefix() {
+    /** @var Vendor\Client $item */
+    $item = make();
+    $item->hit();
+}
+function unknown() {
+    /** @var Missing\Client $item */
+    $item = make();
+    $item->hit();
+}",
+            ),
+        ],
+        &[
+            ("absolute", "good.php"),
+            ("aliasType", "good.php"),
+            ("local", "good.php"),
+            ("prefix", "good.php"),
+            ("relative", "relative.php"),
+        ],
+    );
+}
+
+#[test]
+fn php_comments_attach_only_to_their_own_declarations() {
+    check(
+        "PHP",
+        &[(
+            "docs.php",
+            r#"<?php
+class Worker { function hit(){} }
+class Wrong { function hit(){} }
+class Job {
+    /** @param Wrong $item */
+    function earlier($item) {}
+    /* plain comment */
+    function detached_unknown($item) { $item->hit(); }
+    /** @param Worker $item */
+    function outer($item) {
+        /** @param Wrong $item */
+        function nested($item) {}
+        $item->hit();
+    }
+    /** @param Worker $item */
+    function closure($item) {
+        $closure = function () {
+            /** @var Wrong $item */
+            $item = make();
+        };
+        $item->hit();
+    }
+    function local() {
+        /** @var Worker $item */
+        $item = make();
+        $item->hit();
+    }
+    function nestedDoc($items) {
+        if (enabled()) {
+            /** @var Worker $item */
+            $item = make();
+            $item->hit();
+        }
+    }
+    function iteration($items) {
+        /** @var Worker $item */
+        foreach ($items as $item) { $item->hit(); }
+    }
+    /** @param Worker $item */ function inline($item) { $item->hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.outer", "Worker.hit"),
+            ("Job.closure", "Worker.hit"),
+            ("Job.local", "Worker.hit"),
+            ("Job.inline", "Worker.hit"),
+            ("Job.nestedDoc", "Worker.hit"),
+            ("Job.iteration", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn php_conditional_declarations_keep_their_scopes() {
+    check(
+        "PHP",
+        &[(
+            "polyfills.php",
+            r#"<?php
+class Worker { function hit(){} }
+class Wrong { function hit(){} }
+trait Actions { function call(){} }
+enum Mode {
+    case Demo;
+    /** @param Worker $item */
+    function choose($item) { $item->hit(); }
+}
+if (!function_exists('run')) {
+    /** @param Worker $item */
+    function run($item) { $item->hit(); }
+} elseif (enabled()) {
+    /** @param Wrong $item */
+    function alternate($item) { $item->hit(); }
+}
+if (!class_exists('Job')) {
+    class Job {
+        use Actions;
+        protected Worker $client;
+        function direct() { $this->client->hit(); }
+        function viaTrait() { $this->call(); }
+        /** @param Wrong $item */
+        function doc($item) { $item->hit(); }
+        function make() { return new class { protected Wrong $client; }; }
+    }
+}
+"#,
+        )],
+        &[
+            ("run", "Worker.hit"),
+            ("alternate", "Wrong.hit"),
+            ("Mode.choose", "Worker.hit"),
+            ("Job.direct", "Worker.hit"),
+            ("Job.viaTrait", "Actions.call"),
+            ("Job.doc", "Wrong.hit"),
+        ],
+    );
+}
+
+#[test]
+fn php_traits_belong_to_the_declaring_class() {
+    check(
+        "PHP",
+        &[(
+            "traits.php",
+            r#"<?php
+class Worker { function hit(){} }
+class Wrong { function hit(){} }
+trait Actions { function call(){} }
+trait Props { protected Worker $worker; }
+trait Composite { use Props; }
+class Job {
+    use Composite;
+    function __construct(Worker $service) {
+        $anonymous = new class { use Actions; private Wrong $worker; };
+        try { $this->service = $service; } finally {}
+    }
+    function make() { return new class { use Actions; private Wrong $worker; }; }
+    function assigned() { $this->service->hit(); }
+    function leak_unknown() { $this->call(); }
+    function inherited() { $this->worker->hit(); }
+}
+class Other { use Actions; function direct() { $this->call(); } }
+"#,
+        )],
+        &[
+            ("Job.inherited", "Worker.hit"),
+            ("Job.assigned", "Worker.hit"),
+            ("Other.direct", "Actions.call"),
+        ],
+    );
+}
+
+#[test]
+fn java_and_cpp_fields_yield_to_untyped_locals() {
+    check(
+        "Java",
+        &[(
+            "Job.java",
+            r#"
+package pkg;
+class Worker { void hit(){} }
+class Wrong { void hit(){} }
+class Job {
+    Worker client;
+    void factory_unknown(){ var client = service.Wrong(); client.hit(); }
+    void qualified(){ var client = new pkg.Wrong(); client.hit(); }
+    void qualified_unknown(){ var client = new missing.Wrong(); client.hit(); }
+    void shadow_unknown(Wrong other){ var client = other; client.hit(); }
+    void lambda_unknown(){ items.forEach(client -> client.hit()); }
+    void inferred_unknown(){ items.forEach((item, client) -> { client.hit(); }); }
+    void var_unknown(){ items.forEach((var client) -> client.hit()); }
+    void typedLambda(){ items.forEach((Wrong client) -> client.hit()); }
+    void afterLambda(){ items.forEach(client -> {}); client.hit(); }
+    void lambdaField(){ items.forEach(client -> this.client.hit()); }
+    void caught(){ try { run(); } catch (Wrong client) { client.hit(); } }
+    void union_unknown(){ try { run(); } catch (Wrong | Other client) { client.hit(); } }
+    void afterCatch(){ try { run(); } catch (Wrong client) {} client.hit(); }
+    void typed(){ var client = new Wrong(); client.hit(); }
+    void explicit(Wrong other){ var client = other; this.client.hit(); }
+    void after(Wrong other){ { var client = other; } client.hit(); }
+    void afterTyped(){ { var client = new Wrong(); } client.hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.typed", "Wrong.hit"),
+            ("Job.explicit", "Worker.hit"),
+            ("Job.typedLambda", "Wrong.hit"),
+            ("Job.qualified", "Wrong.hit"),
+            ("Job.afterLambda", "Worker.hit"),
+            ("Job.lambdaField", "Worker.hit"),
+            ("Job.caught", "Wrong.hit"),
+            ("Job.afterCatch", "Worker.hit"),
+            ("Job.after", "Worker.hit"),
+            ("Job.afterTyped", "Worker.hit"),
+        ],
+    );
+    check(
+        "C++",
+        &[(
+            "Job.cpp",
+            r#"
+class Worker { public: void hit(){} };
+class Wrong { public: void hit(){} };
+class Job {
+    Worker client;
+public:
+    void factory_unknown(){ auto client = service.Wrong(); client.hit(); }
+    void shadow_unknown(Wrong& other){ auto client = other; client.hit(); }
+    void typed(){ auto client = Wrong{}; client.hit(); }
+    void explicit_field(Wrong& other){ auto client = other; this->client.hit(); }
+    void after(Wrong& other){ { auto client = other; } client.hit(); }
+    void afterTyped(){ { auto client = Wrong{}; } client.hit(); }
+};
+"#,
+        )],
+        &[
+            ("Job.typed", "Wrong.hit"),
+            ("Job.explicit_field", "Worker.hit"),
+            ("Job.after", "Worker.hit"),
+            ("Job.afterTyped", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn field_chains_cannot_start_at_an_intermediate_receiver() {
+    check(
+        "Java",
+        &[(
+            "Job.java",
+            r#"
+class Worker { void hit(){} }
+class Wrong { void hit(){} }
+class Leaf { Worker client; }
+class Outer { Leaf middle; }
+class Decoy { Wrong client; }
+class Job {
+    void chain_unknown(Outer a, Decoy middle){ a.middle.client.hit(); }
+    void pair(Decoy middle){ middle.client.hit(); }
+}
+"#,
+        )],
+        &[("Job.pair", "Wrong.hit")],
+    );
+    check(
+        "C++",
+        &[(
+            "Job.cpp",
+            r#"
+class Worker { public: void hit(){} };
+class Wrong { public: void hit(){} };
+struct Leaf { Worker client; };
+struct Outer { Leaf middle; };
+struct Decoy { Wrong client; };
+void chain_unknown(Outer* a, Decoy& middle){ a->middle.client.hit(); }
+void pair(Decoy& middle){ middle.client.hit(); }
+"#,
+        )],
+        &[("pair", "Wrong.hit")],
+    );
+}
+
+#[test]
+fn php_annotations_nullsafe_trait_and_late_static() {
+    check(
+        "PHP",
+        &[(
+            "demo.php",
+            r#"
+<?php
+class Worker {
+ function hit(){}
+ static function make(){ return new static(); }
+}
+class Wrong { function hit(){} }
+trait Actions { function start(){} }
+class Job {
+ use Actions;
+ /** @var Worker */
+ private $worker;
+ function inside(){ $this->worker->hit(); }
+ function guarded(){ $this->worker?->hit(); }
+ /** @param Worker $item */
+ function run($item){ $item->hit(); }
+ function maybe(?Worker $item){ $item?->hit(); }
+ function mix(){ $this->start(); }
+ function create(){ Worker::make()->hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.inside", "Worker.hit"),
+            ("Job.run", "Worker.hit"),
+            ("Job.maybe", "Worker.hit"),
+            ("Job.guarded", "Worker.hit"),
+            ("Job.mix", "Actions.start"),
+            ("Job.create", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn kotlin_super() {
+    check(
+        "Kotlin",
+        &[(
+            "demo.kt",
+            r#"
+open class Parent {
+ open fun hit(){}
+}
+class Wrong {
+ fun hit(){}
+}
+interface Marker
+class Job(val cb: Wrong = Wrong()): Marker, Parent() {
+ override fun hit(){ super.hit() }
+}
+"#,
+        )],
+        &[("Job.hit", "Parent.hit")],
+    );
+}
+
+#[test]
+fn python_inherited_initializer() {
+    check(
+        "Python",
+        &[(
+            "demo.py",
+            r#"
+class Worker:
+    def hit(self): pass
+class Wrong:
+    def hit(self): pass
+class Parent:
+    def __init__(self):
+        self.worker = Worker()
+class Job(Parent):
+    def run(self):
+        self.worker.hit()
+def make():
+    Job()
+class Other(Parent):
+    def __init__(self): pass
+    def unknown(self): self.worker.hit()
+class Multiple(Job, Other): pass
+class Subclass(Multiple): pass
+def diamond_unknown(): Multiple()
+def transitive_unknown(): Subclass()
+class Further(Job): pass
+def further(): Further()
+"#,
+        )],
+        &[
+            ("Job.run", "Worker.hit"),
+            ("make", "Parent.__init__"),
+            ("further", "Parent.__init__"),
+        ],
+    );
+}
+
+#[test]
+fn javascript_imported_singleton_and_this_alias() {
+    check(
+        "JavaScript",
+        &[
+            (
+                "api.js",
+                r#"
+export class Worker { hit(){} }
+export class Wrong { hit(){} }
+export const singleton = new Worker();
+
+"#,
+            ),
+            (
+                "demo.js",
+                r#"
+import {singleton} from './api';
+function run(){ singleton.hit(); }
+function unknown(singleton){ singleton.hit(); }
+function local_unknown(){ const singleton = something(); singleton.hit(); }
+class Job {
+ hit(){}
+ inside(){ const that = this; that.hit(); }
+}
+"#,
+            ),
+        ],
+        &[("run", "Worker.hit"), ("Job.inside", "Job.hit")],
+    );
+}
+
+#[test]
+fn python_singleton_uses_the_import_at_the_call_site() {
+    check("Python", &[
+        ("worker.py", "class Client:\n    def hit(self): pass\n"),
+        ("api.py", "from worker import Client\nclient = Client()\n"),
+        ("other.py", "class Wrong:\n    def hit(self): pass\ndef make(): return Wrong()\nclient = make()\n"),
+        ("second.py", "class Second:\n    def hit(self): pass\nclient = Second()\nbackup = Second()\n"),
+        ("use.py", r#"
+def first():
+    from api import client
+    client.hit()
+def other_unknown():
+    from other import client
+    client.hit()
+def second():
+    from second import client
+    client.hit()
+def aliased():
+    from api import client as local
+    local.hit()
+def different():
+    from second import backup as local
+    local.hit()
+def changed():
+    from api import client
+    client.hit()
+    from second import client
+    client.hit()
+def parameter_unknown(client):
+    client.hit()
+def shadow_unknown():
+    from api import client
+    client = make()
+    client.hit()
+def loop_unknown(items):
+    from api import client
+    for client in items:
+        client.hit()
+"#),
+    ], &[("first", "Client.hit"), ("second", "Second.hit"), ("aliased", "Client.hit"),
+        ("different", "Second.hit"), ("changed", "Client.hit"), ("changed", "Second.hit")]);
+}
+
+#[test]
+fn python_singleton_does_not_borrow_a_sibling_module_or_class_alias() {
+    let sources = [
+        (
+            "api.py",
+            "class Worker:\n    def hit(self): pass\nclient = Worker()\n",
+        ),
+        ("tools.py", "def hit(): pass\n"),
+        (
+            "other.py",
+            "class Other:\n    @staticmethod\n    def hit(): pass\n",
+        ),
+        (
+            "use.py",
+            r#"
+def object_call():
+    from api import client
+    client.hit()
+def class_call():
+    from other import Other as client
+    client.hit()
+def module_call():
+    import tools as client
+    client.hit()
+"#,
+        ),
+    ];
+    check("Python", &sources, &[("object_call", "Worker.hit")]);
+    check_resolution(
+        "Python",
+        &sources,
+        &[("class_call", "Other.hit"), ("module_call", "hit")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn python_singleton_distinguishes_dotted_sibling_modules() {
+    check(
+        "Python",
+        &[
+            (
+                "pkg/api.py",
+                "class Client:\n    def hit(self): pass\nclient = Client()\n",
+            ),
+            (
+                "pkg/other.py",
+                "class Second:\n    def hit(self): pass\nclient = Second()\n",
+            ),
+            (
+                "pkg/use.py",
+                r#"
+from pkg.api import client
+def first():
+    client.hit()
+def second():
+    from pkg.other import client
+    client.hit()
+def relative():
+    from .other import client
+    client.hit()
+def again():
+    client.hit()
+"#,
+            ),
+        ],
+        &[
+            ("first", "Client.hit"),
+            ("second", "Second.hit"),
+            ("relative", "Second.hit"),
+            ("again", "Client.hit"),
+        ],
+    );
+}
+
+#[test]
+fn python_singleton_import_alias_belongs_to_exporter() {
+    check(
+        "Python",
+        &[
+            ("worker.py", "class Worker:\n    def hit(self): pass\n"),
+            (
+                "api.py",
+                "from worker import Worker as Client\nclient = Client()\n",
+            ),
+            (
+                "other.py",
+                "class Client:\n    def hit(self): pass\nclass Worker:\n    def hit(self): pass\n",
+            ),
+            (
+                "use.py",
+                "from api import client\ndef run():\n    client.hit()\n",
+            ),
+        ],
+        &[("run", "Worker.hit")],
+    );
+}
+
+#[test]
+fn python_imported_singleton() {
+    check(
+        "Python",
+        &[
+            (
+                "api.py",
+                r#"
+class Client:
+    def call(self): pass
+class Decoy:
+    def call(self): pass
+client = Client()
+"#,
+            ),
+            (
+                "use.py",
+                r#"
+from api import client
+def use():
+    client.call()
+def local_unknown():
+    client = make()
+    client.call()
+def parameter_unknown(client):
+    client.call()
+def loop_unknown(items):
+    for client in items:
+        client.call()
+"#,
+            ),
+        ],
+        &[("use", "Client.call")],
+    );
+}
+
+#[test]
+fn unknown_rust_return_does_not_guess_a_unique_method() {
+    check(
+        "Rust",
+        &[(
+            "lib.rs",
+            "struct Decoy;\nimpl Decoy {fn hit(&self){}}\nfn unknown(){ missing().hit(); }
+struct Outer { job: Leaf }
+struct Leaf { worker: Wrong }
+fn chain_unknown(obj: &Outer, job: &Job){ obj.job.worker.hit(); }",
+        )],
+        &[],
+    );
+}
+
+#[test]
+fn cpp_extern_singleton_uses_the_declared_type() {
+    check("C++",&[
+        ("api.cpp","class Worker { public: void hit(){} };\nclass Wrong { public: void hit(){} };\nWorker singleton;"),
+        ("use.cpp","extern Worker singleton;\nvoid use() {singleton.hit();}")
+    ],&[("use","Worker.hit")]);
+}
+
+#[test]
+fn qualified_static_types_remain_receivers() {
+    let sources = &[(
+        "Use.java",
+        r#"
+class Outer {
+    static class Inner {
+        static void hit(){}
+    }
+}
+class Util { static void run(){} }
+class Use {
+    void nested(){ Outer.Inner.hit(); }
+    void qualified(){ com.acme.Util.run(); }
+}
+"#,
+    )];
+    // The type-import resolver identifies nested declarations by owner.
+    // An ordinary same-file class keeps its exact qualified method lookup.
+    check("Java", sources, &[("Use.nested", "Inner.hit")]);
+    check_resolution("Java", sources, &[("Use.qualified", "Util.run")], "exact");
+}
+
+#[test]
+fn rust_ranges_and_declared_new_return_type() {
+    check(
+        "Rust",
+        &[(
+            "lib.rs",
+            r#"
+struct Worker;
+impl Worker {
+    fn hit(&self) {}
+    fn len(&self) -> usize { 3 }
+}
+struct Factory;
+impl Factory {
+    fn new() -> Worker { Worker }
+    fn hit(&self) {}
+}
+fn from_new() { Factory::new().hit(); }
+fn assigned() { let worker = Factory::new(); worker.hit(); }
+fn range(items: Worker) { for _ in 0..items.len() {} }
+"#,
+        )],
+        &[
+            ("from_new", "Worker.hit"),
+            ("assigned", "Worker.hit"),
+            ("range", "Worker.len"),
+        ],
+    );
+}
+
+#[test]
+fn php_property_types_keep_the_declaring_class_or_trait_scope() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                r"<?php namespace Good; class Client { function hit(){} }",
+            ),
+            (
+                "other.php",
+                r"<?php namespace Other; class Client { function hit(){} }",
+            ),
+            (
+                "bad.php",
+                r"<?php namespace Bad; class Client { function hit(){} }",
+            ),
+            (
+                "base.php",
+                r"<?php namespace Jobs;
+use Good\Client;
+use Missing\Client as Missing;
+trait One { /** @var Client */ protected $shared; }
+class BaseJob {
+    use HasClient;
+    protected Client $worker;
+    protected ClientFactory $factory;
+    protected Missing $missing;
+}",
+            ),
+            (
+                "trait.php",
+                r"<?php namespace Jobs;
+use Other\Client;
+trait HasClient { /** @var Client */ protected $member; }
+trait Two { /** @var Client */ protected $shared; }",
+            ),
+            (
+                "job.php",
+                r"<?php namespace Jobs;
+use Bad\Client;
+use Bad\Client as Missing;
+class Job extends BaseJob {
+    protected Client $local;
+    function own(){ $this->local->hit(); }
+    function inherited(){ $this->worker->hit(); }
+    function viaTrait(){ $this->member?->hit(); }
+    function generated(){ $this->factory->create()->hit(); }
+    function unknown(){ $this->missing->hit(); }
+}
+class Conflicted {
+    use One, Two;
+    function ambiguous(){ $this->shared->hit(); }
+}
+namespace More;
+use Good\Client;
+class ParentJob { protected Client $worker; }
+namespace Last;
+use Bad\Client;
+class ChildJob extends \More\ParentJob {
+    function sameFile(){ $this->worker->hit(); }
+}",
+            ),
+        ],
+        &[
+            ("generated", "good.php"),
+            ("inherited", "good.php"),
+            ("own", "bad.php"),
+            ("sameFile", "good.php"),
+            ("viaTrait", "other.php"),
+        ],
+    );
+}
+
+#[test]
+fn php_property_offsets_survive_invalid_utf8_before_declaration() {
+    let legacy = [
+        "<?php // café ".as_bytes(),
+        &[0xe9, 0xff],
+        br"
+namespace Jobs;
+use Good\Client;
+class Job {
+    /** @var Client */ protected $worker;
+    function run(){ $this->worker->hit(); }
+}",
+    ]
+    .concat();
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                br"<?php namespace Good; class Client { function hit(){} }".as_slice(),
+            ),
+            ("job.php", legacy.as_slice()),
+        ],
+        &[("run", "good.php")],
+    );
+}
+
+#[test]
+fn php_inherited_properties_and_concatenation() {
+    check(
+        "PHP",
+        &[(
+            "Api.php",
+            r#"
+<?php
+class Worker { function hit() {} }
+class Wrong { function hit() {} }
+trait HasWorker {
+    protected Worker $member;
+}
+class BaseJob {
+    use HasWorker;
+    protected Worker $worker;
+    protected WorkerFactory $factory;
+}
+class Job extends BaseJob {
+    function inherited(){ $this->worker->hit(); }
+    function fromTrait(){ $this->member->hit(); }
+    function generated(){ $this->factory->create()->hit(); }
+    function concat(Worker $item){ return "prefix" . $item->hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.inherited", "Worker.hit"),
+            ("Job.fromTrait", "Worker.hit"),
+            ("Job.generated", "Worker.hit"),
+            ("Job.concat", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn namespace_does_not_alias_a_same_named_instance() {
+    check_resolution(
+        "JavaScript",
+        &[
+            (
+                "api.js",
+                r#"
+export class Client { call(){} }
+export const api = new Client();
+export function call(){}
+"#,
+            ),
+            (
+                "use.js",
+                r#"
+import * as api from './api';
+function use(){ api.call(); }
+"#,
+            ),
+        ],
+        &[("use", "call")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn cpp_extern_from_included_header_only() {
+    check(
+        "C++",
+        &[
+            (
+                "lib/worker.hpp",
+                "class Worker { public: void hit(){} };\nextern Worker worker;\n",
+            ),
+            (
+                "app/main.cpp",
+                "#include \"../lib/worker.hpp\"\nvoid run() {worker.hit();}",
+            ),
+            ("app/other.cpp", "void unknown() {worker.hit();}"),
+        ],
+        &[("run", "Worker.hit")],
+    );
+}
+
+#[test]
+fn python_singleton_constructor_requires_a_stable_binding_at_creation() {
+    check(
+        "Python",
+        &[
+            ("clients.py", "class Client:\n    def hit(self): pass\nclass Replacement:\n    def hit(self): pass\n"),
+            ("api.py", r#"
+from clients import Client, Replacement
+original = Client()
+Client = Replacement
+client = Client()
+unbound = Missing()
+class Missing:
+    def hit(self): pass
+"#),
+            ("use.py", r#"
+from api import client, original, unbound
+def first_unknown():
+    client.hit()
+def second_unknown():
+    unbound.hit()
+def use():
+    original.hit()
+"#),
+        ],
+        &[("use", "Client.hit")],
+    );
+}
+
+#[test]
+fn python_singleton_requires_one_module_binding() {
+    check(
+        "Python",
+        &[
+            ("clients.py", "class Client:\n    def hit(self): pass\n"),
+            (
+                "api.py",
+                r#"
+from clients import Client
+client = Client()
+client = make_other()
+other = Client()
+if condition:
+    other = None
+stable = Client()
+def unrelated():
+    stable = make_other()
+"#,
+            ),
+            (
+                "use.py",
+                r#"
+from api import client, other, stable
+def first_unknown():
+    client.hit()
+def second_unknown():
+    other.hit()
+def use():
+    stable.hit()
+"#,
+            ),
+        ],
+        &[("use", "Client.hit")],
+    );
+}
+
+#[test]
+fn dynamic_import_is_a_namespace_even_when_a_singleton_has_its_name() {
+    check_resolution(
+        "JavaScript",
+        &[
+            ("worker.js", "export class Worker { hit(){} }"),
+            (
+                "api.js",
+                r#"
+import {Worker} from './worker';
+export const api = new Worker();
+export function hit(){}
+"#,
+            ),
+            (
+                "use.js",
+                r#"
+const api = await import('./api');
+function use(){ api.hit(); }
+"#,
+            ),
+        ],
+        &[("use", "hit")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn rust_field_lookup_uses_new_result_before_scanning_the_field() {
+    check(
+        "Rust",
+        &[(
+            "lib.rs",
+            r#"
+struct Job { worker: Worker }
+struct Factory { worker: Wrong }
+struct Worker;
+struct Wrong;
+impl Worker { fn hit(&self){} }
+impl Wrong { fn hit(&self){} }
+impl Factory {
+    fn new() -> Job { Job { worker: Worker } }
+}
+fn run() { let obj = Factory::new(); obj.worker.hit(); }
+"#,
+        )],
+        &[("run", "Worker.hit")],
+    );
+}
+
+#[test]
+fn exported_instance_uses_its_defining_import_alias() {
+    check(
+        "JavaScript",
+        &[
+            ("worker.js", "export class Worker { hit(){} }"),
+            (
+                "api.js",
+                "import {Worker as Client} from './worker';\nexport const client = new Client();\nexport let mutable = new Client();\nmutable = new Other();",
+            ),
+            ("unrelated.js", "export class Client { hit(){} }"),
+            (
+                "use.js",
+                "import {client, mutable} from './api';\nfunction run(){client.hit()}
+function reassigned_unknown(){ mutable.hit(); }
+function object_unknown({client}){ client.hit(); }
+function array_unknown([client]){ client.hit(); }
+function alias_unknown({other: client}){ client.hit(); }",
+            ),
+        ],
+        &[("run", "Worker.hit")],
+    );
+}
+
+#[test]
+fn cpp_inner_local_only_shadows_the_reference_inside_its_block() {
+    check(
+        "C++",
+        &[(
+            "scope.cpp",
+            r#"
+class Worker { public: void hit(){} void done(){} };
+class Wrong { public: void hit(){} void done(){} };
+void run(Worker& item) { { Wrong item; item.hit(); } item.done(); }
+void second(Worker* item) { item->hit(); { Wrong item; item.done(); } }
+"#,
+        )],
+        &[
+            ("run", "Wrong.hit"),
+            ("run", "Worker.done"),
+            ("second", "Worker.hit"),
+            ("second", "Wrong.done"),
+        ],
+    );
+}
+
+#[test]
+fn js_singleton_uses_the_binding_at_each_call() {
+    check(
+        "JavaScript",
+        &[
+            ("worker.js", "export class Worker { hit(){} }"),
+            (
+                "api.js",
+                "import {Worker} from './worker';\nexport const client = new Worker();",
+            ),
+            (
+                "use.js",
+                r#"import {client} from './api';
+function object_unknown(other){ const {client} = other; client.hit(); }
+function alias_unknown(other){ const {name: client = null} = other; client.hit(); }
+function array_unknown(other){ const [client] = other; client.hit(); }
+function nested_unknown(other){ const {value: {client}} = other; client.hit(); }
+function loop_unknown(other){ for (const {client} of other) client.hit(); }
+function catch_unknown(){ try {} catch (client) { client.hit(); } }
+function after(other){ { const {client} = other; } client.hit(); }
+function ordinary(other){ { const client = other; } client.hit(); }
+function alias(other){ const {client: renamed} = other; client.hit(); }
+function hoisted_unknown(other){ if(other) { var {client} = other; } client.hit(); }
+"#,
+            ),
+        ],
+        &[
+            ("after", "Worker.hit"),
+            ("ordinary", "Worker.hit"),
+            ("alias", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn js_singleton_constructor_writes_before_creation() {
+    check(
+        "JavaScript",
+        &[
+            (
+                "clients.js",
+                "export class Client { hit(){} }\nexport class Replacement { hit(){} }",
+            ),
+            (
+                "api.js",
+                r#"let {Client, Replacement} = require('./clients');
+{ let Client; Client = Replacement; }
+const before = new Client();
+Client = Replacement;
+const client = new Client();
+module.exports = {client, before};"#,
+            ),
+            (
+                "use.js",
+                r#"const {client, before} = require('./api');
+function rebound_unknown(){ client.hit(); }
+function original(){ before.hit(); }
+"#,
+            ),
+        ],
+        &[("original", "Client.hit")],
+    );
+}
+
+#[test]
+fn cpp_field_chains_use_the_innermost_binding() {
+    check(
+        "C++",
+        &[(
+            "scope.cpp",
+            r#"
+class Worker { public: void hit(){} void done(){} };
+class Wrong { public: void hit(){} void done(){} };
+struct Job { Worker worker; };
+struct Other { Wrong worker; };
+void run(Job& job) { { Other job; job.worker.hit(); } job.worker.done(); }
+void second(Job* job) { job->worker.hit(); { Other job; job.worker.done(); } }
+"#,
+        )],
+        &[
+            ("run", "Wrong.hit"),
+            ("run", "Worker.done"),
+            ("second", "Worker.hit"),
+            ("second", "Wrong.done"),
+        ],
+    );
+}
+
+#[test]
+fn javascript_exports_instances_through_local_clauses() {
+    check(
+        "JavaScript",
+        &[
+            ("worker.js", "export class Worker { hit(){} }"),
+            (
+                "api.js",
+                r#"import {Worker} from './worker';
+const client = new Worker();
+const renamed = new Worker();
+const privateOnly = new Worker();
+export { client };
+export { renamed as api };
+export { privateOnly as ignored } from './missing';
+"#,
+            ),
+            ("bridge.js", "export { api as forwarded } from './api';"),
+            (
+                "use.js",
+                r#"import {client, api as selected, ignored} from './api';
+import {forwarded} from './bridge';
+function plain(){client.hit();}
+function alias(){selected.hit();}
+function viaBridge(){forwarded.hit();}
+function unrelated_unknown(){ignored.hit();}
+"#,
+            ),
+        ],
+        &[
+            ("plain", "Worker.hit"),
+            ("alias", "Worker.hit"),
+            ("viaBridge", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn commonjs_namespace_does_not_use_the_same_named_instance() {
+    let files = [
+        (
+            "api.js",
+            r#"
+class Client { call(){} }
+function call(){}
+const api = new Client();
+module.exports = {api, call};
+module.exports == other;
+"#,
+        ),
+        (
+            "use.js",
+            r#"
+const api = require('./api');
+const {api: selected} = require('./api');
+const direct = require('./api').api;
+function run(){ api.call(); }
+function alias(){ selected.call(); }
+function member(){ direct.call(); }
+"#,
+        ),
+    ];
+    check_resolution("JavaScript", &files, &[("run", "call")], "import_resolved");
+    check(
+        "JavaScript",
+        &files,
+        &[("alias", "Client.call"), ("member", "Client.call")],
+    );
+}
+
+#[test]
+fn rust_receiver_binding_is_selected_at_the_call_site() {
+    check(
+        "Rust",
+        &[(
+            "example.rs",
+            r#"
+struct Worker {}
+impl Worker { fn hit(&self){} fn done(&self){} fn new() -> Self { Self {} } }
+struct Wrong {}
+impl Wrong { fn hit(&self){} fn done(&self){} }
+fn run(){ let x = Worker {}; x.hit(); let x = Wrong {}; x.done(); }
+fn nested(){ let x = Worker::new(); { let x = Wrong {}; x.hit(); } x.done(); }
+fn method(){ let x = Wrong {}; { let x = Worker::new(); x.done(); } x.hit(); }
+fn parameter(x: Worker){ { let x = Wrong {}; x.hit(); } x.done(); }
+struct Embedded {value: ()}
+impl Embedded { fn done(&self){} }
+fn initializer(){ let x = Worker {}; let x = Embedded { value: x.hit() }; x.done(); }
+fn blocked_unknown(){ let x = Worker {}; { let x = unresolved(); x.hit(); } x.done(); }
+impl Worker { fn make() -> Self { Self {} } }
+fn make_worker() -> Worker { Worker {} }
+fn associated(){ let x = Worker::make(); x.hit(); let x = Wrong {}; x.done(); }
+fn factory(){ let x = make_worker(); x.hit(); let x = Wrong {}; x.done(); }
+"#,
+        )],
+        &[
+            ("run", "Worker.hit"),
+            ("run", "Wrong.done"),
+            ("nested", "Wrong.hit"),
+            ("nested", "Worker.done"),
+            ("method", "Worker.done"),
+            ("method", "Wrong.hit"),
+            ("parameter", "Wrong.hit"),
+            ("parameter", "Worker.done"),
+            ("initializer", "Worker.hit"),
+            ("initializer", "Embedded.done"),
+            ("blocked_unknown", "Worker.done"),
+            ("associated", "Worker.hit"),
+            ("associated", "Wrong.done"),
+            ("factory", "Worker.hit"),
+            ("factory", "Wrong.done"),
+        ],
+    );
+}
+
+#[test]
+fn commonjs_direct_exports_retain_instance_and_class_calls() {
+    check_resolution(
+        "JavaScript",
+        &[
+            (
+                "logger.js",
+                "class Logger { hit(){} }\nmodule.exports = new Logger();",
+            ),
+            (
+                "client.js",
+                r#"class Client { static hit(){} }
+module.exports = Client;
+function reset(){
+    module.exports = {};
+}"#,
+            ),
+            (
+                "use.js",
+                r#"
+const logger = require('./logger');
+const Service = require('./client');
+function instance(){ logger.hit(); }
+function klass(){ Service.hit(); }
+"#,
+            ),
+        ],
+        &[("instance", "Logger.hit"), ("klass", "Client.hit")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn commonjs_vue_component_is_a_default_binding() {
+    for full in [false, true] {
+        check_profile(
+            "Vue",
+            &[
+                ("Foo.vue", "<template><p>child</p></template>"),
+                (
+                    "App.vue",
+                    r#"<template><Foo /></template>
+<script>
+const Foo = require('./Foo.vue');
+export default { components: { Foo } };
+</script>"#,
+                ),
+            ],
+            &[("App", "Foo")],
+            "import_resolved",
+            full,
+        );
+    }
+}
+
+#[test]
+fn commonjs_export_properties_follow_the_last_write() {
+    check(
+        "JavaScript",
+        &[
+            (
+                "api.js",
+                r#"
+class Client { hit(){} }
+class Replacement { hit(){} }
+const client = new Client();
+const newer = new Replacement();
+module.exports = {client, alias: client, gone: client, removed: client, stable: client};
+module.exports.client = new Replacement();
+module.exports['alias'] = newer;
+module.exports.gone = unknown();
+delete module.exports.removed;
+"#,
+            ),
+            (
+                "use.js",
+                r#"
+const {client, alias, gone, removed, stable} = require('./api');
+function run(){ client.hit(); }
+function renamed(){ alias.hit(); }
+function changed_unknown(){ gone.hit(); }
+function deleted_unknown(){ removed.hit(); }
+function untouched(){ stable.hit(); }
+"#,
+            ),
+        ],
+        &[
+            ("run", "Replacement.hit"),
+            ("renamed", "Replacement.hit"),
+            ("untouched", "Client.hit"),
+        ],
+    );
+}
+
+#[test]
+fn commonjs_computed_overwrite_invalidates_only_earlier_values() {
+    check(
+        "JavaScript",
+        &[
+            (
+                "lib.js",
+                r#"
+class Client { hit(){} }
+const client = new Client();
+module.exports = {client};
+module.exports[key] = unknown();
+module.exports.restored = new Client();
+"#,
+            ),
+            (
+                "use.js",
+                r#"
+const {client, restored} = require('./lib');
+function changed_unknown(){ client.hit(); }
+function known(){ restored.hit(); }
+"#,
+            ),
+        ],
+        &[("known", "Client.hit")],
+    );
+}
+
+#[test]
+fn commonjs_object_methods_bind_to_the_exported_definition() {
+    let exporter = r#"
+class Private { hit() {} }
+function hit() {}
+const hidden = { hit() {} };
+module.exports = { nested: { hit() {} }, hit() {} };
+"#;
+    let user = r#"
+const api = require('./api');
+const Private = require('./api');
+api.hit();
+function run(){ api.hit(); }
+function collision(){ Private.hit(); }
+function shadow(api){ api.hit(); }
+function nested(){ other.api.hit(); }
+function local(){ const inner = require('./api'); inner.hit(); }
+function sibling(){ inner.hit(); }
+"#;
+    for reverse in [false, true] {
+        let mut inv = Inventory {
+            files: [("api.js", exporter), ("use.js", user)]
+                .into_iter()
+                .map(|(path, src)| File {
+                    path: path.into(),
+                    id: format!("file:{path}"),
+                    language: "JavaScript".into(),
+                    content: src.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        if reverse {
+            inv.files.reverse();
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let target = inv
+            .files
+            .iter()
+            .find(|f| f.path == "api.js")
+            .unwrap()
+            .symbols
+            .iter()
+            .find(|s| s.kind == "method" && s.source_start_byte == exporter.rfind("hit()").unwrap())
+            .unwrap();
+        for full in [false, true] {
+            inv.full = full;
+            let mut callers = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" && r.from_id.contains("use.js") {
+                    assert_eq!(r.to_id, target.id, "{r:?}");
+                    assert_eq!(r.resolution, "import_resolved");
+                    callers.push(r.from_id.rsplit(':').next().unwrap().to_owned());
+                }
+            });
+            callers.sort_unstable();
+            if full {
+                assert_eq!(callers, ["collision", "local", "run", "use.js"]);
+            } else {
+                assert!(callers.is_empty(), "{callers:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn commonjs_object_yields_to_the_local_constructor_at_each_call() {
+    let api = "class api { hit() {} work() {} } module.exports = { hit() {} };";
+    let user = r#"
+const api = require('./api');
+class Local { work() {} hit() {} }
+class Other { hit() {} }
+function run() { const api = new Local(); api.work(); api.hit(); }
+function before() { api.hit(); { const api = new Local(); api.hit(); } }
+function after() { { const api = new Local(); api.hit(); } api.hit(); }
+function blocks() {
+    { const api = new Local(); api.hit(); }
+    { const api = new Other(); api.hit(); }
+    { const api = unknown; api.work(); }
+}
+function parameter(api) { api.hit(); }
+function uninitialized() { api.hit(); const api = new Local(); }
+function plain() { api.hit(); }
+"#;
+    for (language, source, target) in [
+        ("JavaScript", "use.js", "api.js"),
+        ("TypeScript", "use.ts", "api.ts"),
+    ] {
+        let mut inv = Inventory {
+            files: [(source, user), (target, api)]
+                .into_iter()
+                .map(|(path, text)| File {
+                    id: format!("file:{path}"),
+                    path: path.into(),
+                    language: language.into(),
+                    content: text.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let symbols = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (s.id.as_str(), s.qualified_name.as_str()))
+            .collect::<HashMap<_, _>>();
+        for full in [false, true] {
+            inv.full = full;
+            let mut calls = Vec::new();
+            crate::edges::resolve(&inv, &mut |r| {
+                if r.kind == "CALLS" && (r.to_id.ends_with("hit") || r.to_id.ends_with("work")) {
+                    let to = symbols[r.to_id.as_str()];
+                    assert_eq!(
+                        r.resolution,
+                        if to == "hit" {
+                            "import_resolved"
+                        } else {
+                            "type_inferred"
+                        }
+                    );
+                    calls.push((symbols[r.from_id.as_str()], to));
+                }
+            });
+            calls.sort_unstable();
+            if full {
+                assert_eq!(
+                    calls,
+                    [
+                        ("after", "Local.hit"),
+                        ("after", "hit"),
+                        ("before", "Local.hit"),
+                        ("before", "hit"),
+                        ("blocks", "Local.hit"),
+                        ("blocks", "Other.hit"),
+                        ("plain", "hit"),
+                        ("run", "Local.hit"),
+                        ("run", "Local.work"),
+                    ],
+                    "{language}"
+                );
+            } else {
+                assert!(calls.is_empty(), "{calls:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn commonjs_methods_follow_property_and_object_replacements() {
+    for source in [
+        "module.exports = { nested: { hit(){} } };",
+        "module.exports = { get hit(){} };",
+        "module.exports = { hit(){} }; delete module.exports.hit;",
+        "module.exports = { hit(){} }; module.exports.hit = other;",
+        "module.exports = { hit(){}, ...unknown };",
+        "module.exports = { hit(){} }; module.exports = {};",
+        "module.exports = { hit(){} }; module.exports = null;",
+        "class Private { hit(){} } module.exports = {};",
+    ] {
+        check(
+            "JavaScript",
+            &[
+                ("api.js", source),
+                (
+                    "use.js",
+                    "const Private = require('./api'); function unknown() { Private.hit(); }",
+                ),
+            ],
+            &[],
+        );
+    }
+}
+
+#[test]
+fn commonjs_object_without_constructors_still_excludes_class_methods() {
+    check_resolution(
+        "JavaScript",
+        &[
+            (
+                "use.js",
+                "const client = require('./api');\nfunction run(){ client.call(); }",
+            ),
+            (
+                "api.js",
+                r#"
+class Private { call(){} }
+function call(){}
+module.exports = { call };
+"#,
+            ),
+        ],
+        &[("run", "call")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn javascript_this_alias_tracks_the_binding_at_each_call() {
+    check(
+        "JavaScript",
+        &[(
+            "job.js",
+            r#"
+class Wrong { hit(){} done(){} }
+class Job {
+ hit(){}
+ done(){}
+ run(){ const that = this; { const that = new Wrong(); that.hit(); } that.done(); }
+ inverse(){ const that = new Wrong(); { const that = this; that.hit(); } that.done(); }
+ escape_unknown(){ { const that = this; that.done(); } that.hit(); }
+ shadow_unknown(){ const that = this; { let that = mystery(); that.hit(); } that.done(); }
+ destructured_unknown(other){ const that = this; { const {that} = other; that.hit(); } that.done(); }
+ parameter_unknown(){ const that = this; [1].forEach(that => that.hit()); that.done(); }
+}
+"#,
+        )],
+        &[
+            ("Job.run", "Wrong.hit"),
+            ("Job.run", "Job.done"),
+            ("Job.inverse", "Job.hit"),
+            ("Job.inverse", "Wrong.done"),
+            ("Job.escape_unknown", "Job.done"),
+            ("Job.shadow_unknown", "Job.done"),
+            ("Job.destructured_unknown", "Job.done"),
+            ("Job.parameter_unknown", "Job.done"),
+        ],
+    );
+}
+
+#[test]
+fn imported_receivers_must_start_a_javascript_expression() {
+    let files = [
+        ("worker.js", "export class Worker { hit(){} }"),
+        (
+            "api.js",
+            "import {Worker} from './worker';\nexport const client = new Worker();",
+        ),
+        ("other.js", "export function call(){}"),
+        (
+            "use.js",
+            r#"
+import {client} from './api';
+import * as api from './other';
+class Wrong { hit(){} }
+function plain_unknown(obj){ obj.client.hit(); }
+function optional_unknown(obj){ obj?.client.hit(); obj.client?.hit?.(); }
+function trivia_unknown(obj){ obj /* comment */ . /* comment */ client.hit(); }
+function lines_unknown(obj){ obj. // comment
+ client.hit(); }
+function nested_unknown(obj){ obj.nested?.client.hit(); }
+function namespace_unknown(obj){ obj.api.call(); }
+function local_unknown(obj){ const local = new Wrong(); obj.local.hit(); }
+function alias_unknown(obj){ obj.$client.hit(); }
+function this_unknown(){ this.client.hit(); }
+class Box { #client; private_unknown(){ this.#client.hit(); } }
+function dollar_unknown(){ $client.hit(); }
+function ctor_unknown(obj){ obj.Wrong().hit(); }
+function constructed(){ new Wrong().hit(); }
+function direct(){ client.hit(); }
+function optional(){ client?.hit?.(); }
+function spaced(){ client /* comment */ . hit(); }
+function spread(){ return [...client.hit()]; }
+function mixed(obj){ obj.client.hit(); client.hit(); }
+function bareModule(){ api.call(); }
+"#,
+        ),
+    ];
+    check(
+        "JavaScript",
+        &files,
+        &[
+            ("direct", "Worker.hit"),
+            ("constructed", "Wrong.hit"),
+            ("optional", "Worker.hit"),
+            ("spaced", "Worker.hit"),
+            ("spread", "Worker.hit"),
+            ("mixed", "Worker.hit"),
+        ],
+    );
+    check_resolution(
+        "JavaScript",
+        &files,
+        &[("bareModule", "call")],
+        "import_resolved",
+    );
+}
+
+#[test]
+fn selector_guard_preserves_typed_properties_and_python_imports() {
+    check(
+        "TypeScript",
+        &[(
+            "job.ts",
+            r#"
+class Worker { hit(){} }
+class Job {
+    private client: Worker;
+    run(){ this.client.hit(); }
+}
+"#,
+        )],
+        &[("Job.run", "Worker.hit")],
+    );
+    check("Python", &[
+        ("api.py", "class Client:\n    def hit(self): pass\nclient = Client()\n"),
+        ("use.py", "from api import client\ndef run(): client.hit()\ndef nested_unknown(obj): obj.client.hit()\n"),
+    ], &[("run", "Client.hit")]);
+}
+
+#[test]
+fn cpp_externs_respect_auto_and_nested_local_receivers() {
+    check(
+        "C++",
+        &[(
+            "scope.cpp",
+            r#"
+class Worker { public: void hit(){} void done(){} };
+class Wrong { public: void hit(){} void done(){} };
+extern Worker client;
+void plain(){ client.hit(); }
+void alias_unknown(Wrong& replacement){ auto client = replacement; client.hit(); }
+void ref_unknown(Wrong& replacement){ const auto& client = replacement; client.hit(); }
+void ptr_unknown(Wrong* replacement){ auto *client = replacement; client->hit(); }
+void const_unknown(Wrong& replacement){ auto const& client = replacement; client.hit(); }
+void decltype_unknown(Wrong& replacement){ decltype(auto) client = replacement; client.hit(); }
+void loop_unknown(Wrong *items){ for (auto& client : items) { client.hit(); } }
+void typed_loop(Wrong *items){ for (Wrong& client : items) { client.hit(); } client.done(); }
+void typed_condition(){ if (Wrong* client = get()) { client->hit(); } client.done(); }
+void typed_lambda(){ auto consume = [](int n, const Wrong& client){ client.hit(); }; client.done(); }
+void after_loop(Wrong *items){ for (auto& client : items) { } client.hit(); }
+void condition_unknown(Wrong *replacement){ if (auto client = replacement) { client->hit(); } }
+void lambda_unknown(){ auto consume = [](auto& client){ client.hit(); }; }
+void nested(Wrong& replacement){ { auto client = replacement; client.hit(); } client.done(); }
+void restored(Wrong& replacement){ { auto client = replacement; } client.hit(); }
+void before(Wrong& replacement){ client.hit(); { auto client = replacement; } }
+void typed(){ { Wrong client; client.hit(); } client.done(); }
+void constructor(){ { auto client = Wrong{}; client.hit(); } client.done(); }
+void explicit_global(Wrong& replacement){ auto client = replacement; ::client.hit(); }
+void typed_sibling(){ { Wrong client; } { client.hit(); } }
+void masked(){ /* auto client = replacement; */ client.hit(); }
+"#,
+        )],
+        &[
+            ("plain", "Worker.hit"),
+            ("after_loop", "Worker.hit"),
+            ("typed_loop", "Wrong.hit"),
+            ("typed_loop", "Worker.done"),
+            ("typed_condition", "Wrong.hit"),
+            ("typed_condition", "Worker.done"),
+            ("typed_lambda", "Wrong.hit"),
+            ("typed_lambda", "Worker.done"),
+            ("nested", "Worker.done"),
+            ("restored", "Worker.hit"),
+            ("before", "Worker.hit"),
+            ("typed", "Wrong.hit"),
+            ("typed", "Worker.done"),
+            ("constructor", "Wrong.hit"),
+            ("constructor", "Worker.done"),
+            ("explicit_global", "Worker.hit"),
+            ("typed_sibling", "Worker.hit"),
+            ("masked", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn cpp_externs_distinguish_namespace_bindings() {
+    check(
+        "C++",
+        &[(
+            "module.cpp",
+            r#"
+class Worker { public: void hit(){} };
+class Wrong { public: void hit(){} };
+namespace A {
+extern Worker client;
+void first(){ client.hit(); }
+}
+namespace B {
+extern Wrong client;
+void second(){ client.hit(); }
+}
+namespace A {
+void reopened(){ client.hit(); }
+}
+void outside_unknown(){ client.hit(); }
+"#,
+        )],
+        &[
+            ("first", "Worker.hit"),
+            ("second", "Wrong.hit"),
+            ("reopened", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn javascript_this_alias_uses_the_receiver_of_the_declaring_function() {
+    check(
+        "JavaScript",
+        &[(
+            "job.js",
+            r#"
+class Wrong { hit(){} }
+class Job {
+ hit(){}
+ direct_unknown(){ (function(){ this.hit(); }).call(new Wrong()); }
+ directArrow(){ (() => this.hit())(); }
+ dynamic_unknown(){ (function(){ const that = this; that.hit(); }).call(new Wrong()); }
+ nested_unknown(){ (function(){ (() => { const that = this; that.hit(); })(); }).call(new Wrong()); }
+ inner_unknown(){ const that = this; (function(){ const that = this; that.hit(); }).call(new Wrong()); }
+ callback_unknown(){ [1].map(function(item){ const that = this; that.hit(); }); }
+ asyncArrow(){ (async () => { const that = this; that.hit(); })(); }
+ arrow(){ (() => { const that = this; that.hit(); })(); }
+ captured(){ const that = this; (function(){ that.hit(); }).call(new Wrong()); }
+ restored(){ (function(){ const that = this; that.hit(); }).call(new Wrong()); const that = this; that.hit(); }
+}
+"#,
+        )],
+        &[
+            ("Job.directArrow", "Job.hit"),
+            ("Job.arrow", "Job.hit"),
+            ("Job.asyncArrow", "Job.hit"),
+            ("Job.captured", "Job.hit"),
+            ("Job.restored", "Job.hit"),
+        ],
+    );
+}
+
+#[test]
+fn class_field_arrows_inherit_this_but_functions_bind_their_own_receiver() {
+    for (language, path) in [("JavaScript", "job.js"), ("TypeScript", "job.ts")] {
+        check(
+            language,
+            &[(
+                path,
+                r#"
+class Job {
+ hit(){}
+ static call(){}
+ direct = () => { this.hit(); };
+ alias = () => { const that = this; that.hit(); };
+ save = () => { (() => this.hit())(); };
+ static directStatic = () => { this.call(); };
+ static aliasStatic = () => { const that = this; that.call(); };
+ captured = () => { const that = this; (function named(){ that.hit(); })(); };
+ named_unknown = function callback(){ const that = this; that.hit(); };
+ dynamic_unknown = () => { (function(){ this.hit(); })(); };
+ inner_unknown = () => { (function(){ const that = this; that.hit(); })(); };
+}
+"#,
+            )],
+            &[
+                ("Job.direct", "Job.hit"),
+                ("Job.alias", "Job.hit"),
+                ("Job.save", "Job.hit"),
+                ("Job.directStatic", "Job.call"),
+                ("Job.aliasStatic", "Job.call"),
+                ("Job.captured", "Job.hit"),
+            ],
+        );
+    }
+    check(
+        "TypeScript",
+        &[(
+            "handler.ts",
+            r#"
+class Client { hit(){} }
+class Job {
+ private client: Client;
+ public handle = () => { this.client.hit(); };
+ dynamic_unknown = () => { (function(){ this.client.hit(); })(); };
+ optional_unknown = () => { (function(){ this?.client.hit(); })(); };
+}
+"#,
+        )],
+        &[("Job.handle", "Client.hit")],
+    );
+}
+
+#[test]
+fn typescript_class_field_explicit_this_alias() {
+    check(
+        "TypeScript",
+        &[(
+            "job.ts",
+            r#"
+class Job {
+ hit(){}
+ public handle = () => { const that: this = this; that.hit(); };
+}
+"#,
+        )],
+        &[("Job.handle", "Job.hit")],
+    );
+}
+
+#[test]
+fn javascript_dollar_prefixes_distinguish_receiver_names() {
+    check(
+        "JavaScript",
+        &[(
+            "worker.js",
+            r#"
+class Worker { hit(){} }
+class Wrong { hit(){} }
+function run(){ const $client = new Worker(); $client.hit(); }
+function plain(){ const client = new Wrong(); const $client = new Worker(); client.hit(); }
+function prefixed(){ const $client = new Worker(); const client = new Wrong(); $client?.hit(); }
+function missing_unknown(){ const $client = new Worker(); client.hit(); }
+"#,
+        )],
+        &[
+            ("run", "Worker.hit"),
+            ("plain", "Wrong.hit"),
+            ("prefixed", "Worker.hit"),
+        ],
+    );
+}
+
+#[test]
+fn cpp_extern_scopes_apply_to_headers_and_qualified_calls() {
+    check(
+        "C++",
+        &[
+            (
+                "api.hpp",
+                r#"
+class Worker { public: void hit(){} };
+class Wrong { public: void hit(){} };
+namespace A { extern Worker client; }
+namespace B { extern Wrong client; }
+// namespace A { extern Wrong client; }
+/* namespace B { extern Worker client; } */
+"#,
+            ),
+            (
+                "app.cpp",
+                r#"
+#include "api.hpp"
+namespace A::inner {
+ void nested(){ client.hit(); }
+ void explicitB(){ B::client.hit(); }
+}
+void explicitA(){ A :: client.hit(); }
+namespace {
+ extern Wrong client;
+ void unnamed(){ client.hit(); }
+}
+"#,
+            ),
+        ],
+        &[
+            ("nested", "Worker.hit"),
+            ("explicitB", "Wrong.hit"),
+            ("explicitA", "Worker.hit"),
+            ("unnamed", "Wrong.hit"),
+        ],
+    );
+}
+
+#[test]
+fn cpp_extern_scope_budget_discards_partial_results() {
+    let code = format!("class Worker {{ public: void hit(){{}} }};\nextern Worker client;\n{}{}\nvoid outside_unknown(){{ client.hit(); }}", "namespace N {".repeat(65), "}".repeat(65));
+    check("C++", &[("deep.cpp", &code)], &[]);
+}
+
+#[test]
+fn typescript_dollar_prefixes_are_part_of_typed_names() {
+    check(
+        "TypeScript",
+        &[(
+            "typed.ts",
+            r#"
+class Worker { hit(){} }
+class Wrong { hit(){} }
+function local(){ const $client = new Worker(); $client.hit(); }
+function arg($client: Worker, client: Wrong){ $client.hit(); }
+function other($client: Worker, client: Wrong){ client.hit(); }
+"#,
+        )],
+        &[
+            ("local", "Worker.hit"),
+            ("arg", "Worker.hit"),
+            ("other", "Wrong.hit"),
+        ],
+    );
+}
+
+#[test]
+fn php_trait_uses_bind_at_each_declaration() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "good.php",
+                r"<?php namespace Good;
+trait Actual { function hit() {} protected Client $client; }
+class Client { function hit() {} }",
+            ),
+            (
+                "bad.php",
+                r"<?php namespace Bad;
+trait Alias { function hit() {} protected Client $client; }
+trait Actual { function hit() {} }
+class Client { function hit() {} }",
+            ),
+            (
+                "middle.php",
+                r"<?php namespace Middle;
+use Good\{Actual as Alias};
+trait Composite { use /* declaring scope */ ALIAS; }
+trait Left { use namespace\Composite; }
+trait Right { use Composite; }",
+            ),
+            (
+                "owner.php",
+                r"<?php namespace App;
+use Good\Actual as Alias;
+class User { use Alias; }
+namespace More;
+use Middle as Alias;
+class Base { use Alias\Left, Alias\Right; }
+class Qualified { use \Good\Actual; }
+namespace Bad;
+class Local { use Actual; }",
+            ),
+            (
+                "calls.php",
+                r"<?php namespace Client;
+use Bad\Alias;
+class Child extends \More\Base {
+    function property() { $this->client->hit(); }
+}
+function direct(\App\User $u) { $u->hit(); }
+function qualified(\More\Qualified $u) { $u->hit(); }
+function local(\Bad\Local $u) { $u->hit(); }
+function nested(Child $u) { $u->hit(); }",
+            ),
+        ],
+        &[
+            ("direct", "good.php"),
+            ("local", "bad.php"),
+            ("nested", "good.php"),
+            ("property", "good.php"),
+            ("qualified", "good.php"),
+        ],
+    );
+}
+
+#[test]
+fn php_incomplete_trait_compositions_never_guess_a_target() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "bad.php",
+                r"<?php namespace Bad;
+trait Alias { function hit() {} }
+trait Missing { function hit() {} }
+trait Local { function hit() {} }
+trait Impostor { function hit() {} }",
+            ),
+            (
+                "app/dup.php",
+                r"<?php namespace Dup; trait Actual { function hit() {} }",
+            ),
+            (
+                "other/dup.php",
+                r"<?php namespace DUP; trait actual { function hit() {} }",
+            ),
+            (
+                "app/owner.php",
+                r"<?php namespace App;
+use Unknown\Actual as Alias;
+class Absent { use Alias; }
+class Foreign { use Local; }
+class WrongPath { use \Other\Missing; }
+class Impostor { function hit() {} }
+class NotTrait { use Impostor; }
+class Fallback { function hit() {} }
+class Duplicate extends Fallback { use \Dup\Actual; }
+trait CycleA { use CycleB; function hit() {} }
+trait CycleB { use CycleA; }
+class Recursive { use CycleB; }
+trait Known { function hit() {} }
+trait Second { function hit() {} }
+class Conflict extends Fallback { use Known, Second; }
+class Incomplete { use Known, Alias; }
+function one(Absent $v) { $v->hit(); }
+function two(Foreign $v) { $v->hit(); }
+function three(WrongPath $v) { $v->hit(); }
+function four(NotTrait $v) { $v->hit(); }
+function five(Duplicate $v) { $v->hit(); }
+function six(Recursive $v) { $v->hit(); }
+function seven(Conflict $v) { $v->hit(); }
+function eight(Incomplete $v) { $v->hit(); }",
+            ),
+        ],
+        &[("eight", "app/owner.php")],
+    );
+}
+
+#[test]
+fn php_trait_aliases_take_precedence_before_the_next_parent() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "trait.php",
+                r"<?php namespace Good; trait Actual { function hit() {} }",
+            ),
+            (
+                "base.php",
+                r"<?php namespace App; class Base { function hit() {} }",
+            ),
+            (
+                "owners.php",
+                r"<?php namespace App;
+use Good\Actual as Alias;
+class User extends Base { use Alias; }
+class Child extends User {}
+class Own extends User { use Alias; function hit() {} }
+class Plain extends Base {}
+class Missing extends Base { use \Missing\Alias; }",
+            ),
+            (
+                "caller.php",
+                r"<?php namespace App;
+function run(User $u) { $u->hit(); }
+function derived(Child $u) { $u->hit(); }
+function explicit(Own $u) { $u->hit(); }
+function plain(Plain $u) { $u->hit(); }
+function unresolved(Missing $u) { $u->hit(); }
+class Wrapper {
+    protected User $target;
+    function viaProperty() { $this->target->hit(); }
+}",
+            ),
+        ],
+        &[
+            ("derived", "trait.php"),
+            ("explicit", "owners.php"),
+            ("plain", "base.php"),
+            ("run", "trait.php"),
+            ("unresolved", "base.php"),
+            ("viaProperty", "trait.php"),
+        ],
+    );
+}
+
+#[test]
+fn php_vendor_traits_and_requirements_preserve_known_implementations() {
+    check_field_owners(
+        "PHP",
+        &[
+            (
+                "base.php",
+                r"<?php namespace App;
+class BaseModel {
+    protected Worker $worker;
+    function hit() {}
+}",
+            ),
+            (
+                "worker.php",
+                r"<?php namespace App; class Worker { function hit() {} }",
+            ),
+            (
+                "traits.php",
+                r"<?php namespace App;
+trait Requirement { abstract public function hit(); }
+trait Composite { use Requirement, \Vendor\Other; }",
+            ),
+            (
+                "concrete.php",
+                r"<?php namespace App; trait Concrete { function hit() {} }",
+            ),
+            (
+                "unrelated.php",
+                r"<?php namespace Other;
+trait HasFactory { function hit() {} protected Worker $worker; }
+class Worker { function hit() {} }",
+            ),
+            (
+                "user.php",
+                r"<?php namespace App;
+use Vendor\HasFactory;
+class User extends BaseModel { use HasFactory; }
+class Child extends User { function property() { $this->worker->hit(); } }
+class Needs extends BaseModel { use Requirement; }
+class Nested extends BaseModel { use Composite; }
+class Provided extends BaseModel { use Requirement, Concrete; }
+abstract class NoImplementation { use Requirement; }
+function userCall(User $u) { $u->hit(); }
+function childCall(Child $c) { $c->hit(); }
+function requirement(Needs $n) { $n->hit(); }
+function nested(Nested $n) { $n->hit(); }
+function provided(Provided $p) { $p->hit(); }
+function absent(NoImplementation $n) { $n->hit(); }",
+            ),
+        ],
+        &[
+            ("childCall", "base.php"),
+            ("nested", "base.php"),
+            ("property", "worker.php"),
+            ("provided", "concrete.php"),
+            ("requirement", "base.php"),
+            ("userCall", "base.php"),
+        ],
+    );
+}

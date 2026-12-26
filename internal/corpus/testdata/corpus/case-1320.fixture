@@ -1,0 +1,25 @@
+fixture-archive v1
+file "a/a.go" 79
+package a
+
+func Helper() int { return 1 }
+
+func UseA() int { return Helper() }
+
+file "b/b.go" 42
+package b
+
+func Helper() int { return 2 }
+
+file "c/c.go" 63
+package c
+
+import "ex/b"
+
+func Far() int { return b.Helper() }
+
+file "go.mod" 19
+module ex
+
+go 1.22
+

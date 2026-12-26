@@ -1,0 +1,46 @@
+stats files=1 parsed=1 symbols=12 relations=30 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:Base 1-1 "public class Base"
+symbol C#:A.cs:method:Base.Base 1-1 "public Base(int a)" qualified "Base.Base" in C#:A.cs:class:Base
+symbol C#:A.cs:method:Base.BaseInit 1-1 "void BaseInit()" qualified "Base.BaseInit" in C#:A.cs:class:Base
+symbol C#:A.cs:class:X 2-9 "public class X : Base"
+symbol C#:A.cs:method:X.X#sig:4234f633ba805fd8 3-3 "public X() : this(1, 2)" qualified "X.X" in C#:A.cs:class:X
+symbol C#:A.cs:method:X.X#sig:ef6bb6af972695c5 4-4 "public X(int a, int b) : base(Compute(a))" qualified "X.X" in C#:A.cs:class:X
+symbol C#:A.cs:method:X.X#sig:284fb0e7903f4467 5-5 "static X()" qualified "X.X" in C#:A.cs:class:X
+symbol C#:A.cs:method:X.Compute 6-6 "static int Compute(int a)" qualified "X.Compute" in C#:A.cs:class:X
+symbol C#:A.cs:method:X.Init 7-7 "void Init()" qualified "X.Init" in C#:A.cs:class:X
+symbol C#:A.cs:method:X.StaticInit 8-8 "static void StaticInit()" qualified "X.StaticInit" in C#:A.cs:class:X
+symbol C#:A.cs:class:U 10-10 "public class U"
+symbol C#:A.cs:method:U.Go 10-10 "public void Go()" qualified "U.Go" in C#:A.cs:class:U
+CALLS C#:A.cs:method:Base.Base -> C#:A.cs:method:Base.BaseInit exact 0.92 file/symbol
+CALLS C#:A.cs:method:X.X#sig:284fb0e7903f4467 -> C#:A.cs:method:X.StaticInit exact 0.92 file/symbol
+CALLS C#:A.cs:method:X.X#sig:ef6bb6af972695c5 -> C#:A.cs:method:X.Compute exact 0.92 file/symbol
+CALLS C#:A.cs:method:X.X#sig:ef6bb6af972695c5 -> C#:A.cs:method:X.Init exact 0.92 file/symbol
+CONSTRUCTS C#:A.cs:method:U.Go -> C#:A.cs:class:X exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:Base -> C#:A.cs:method:Base.Base exact 1 file/symbol
+CONTAINS C#:A.cs:class:Base -> C#:A.cs:method:Base.BaseInit exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Go exact 1 file/symbol
+CONTAINS C#:A.cs:class:X -> C#:A.cs:method:X.Compute exact 1 file/symbol
+CONTAINS C#:A.cs:class:X -> C#:A.cs:method:X.Init exact 1 file/symbol
+CONTAINS C#:A.cs:class:X -> C#:A.cs:method:X.StaticInit exact 1 file/symbol
+CONTAINS C#:A.cs:class:X -> C#:A.cs:method:X.X#sig:284fb0e7903f4467 exact 1 file/symbol
+CONTAINS C#:A.cs:class:X -> C#:A.cs:method:X.X#sig:4234f633ba805fd8 exact 1 file/symbol
+CONTAINS C#:A.cs:class:X -> C#:A.cs:method:X.X#sig:ef6bb6af972695c5 exact 1 file/symbol
+DATA_FLOWS C#:A.cs:method:X.X#sig:ef6bb6af972695c5 -> C#:A.cs:method:X.Compute exact 0.7 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Base exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:X exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Base.Base exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Base.BaseInit exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:X.Compute exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:X.Init exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:X.StaticInit exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:X.X#sig:284fb0e7903f4467 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:X.X#sig:4234f633ba805fd8 exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:X.X#sig:ef6bb6af972695c5 exact 1 file/symbol
+EXTENDS C#:A.cs:class:X -> C#:A.cs:class:Base exact 0.7 file/symbol
+INHERITS C#:A.cs:class:X -> C#:A.cs:class:Base exact 0.7 file/symbol
+SIMILAR_TO C#:A.cs:method:Base.Base -> C#:A.cs:method:Base.BaseInit pattern 1 workspace/symbol
+records sha256 fc8687c9aba05fd54def359ded38cf401c365099b4929fb5ee47c530fc743db4

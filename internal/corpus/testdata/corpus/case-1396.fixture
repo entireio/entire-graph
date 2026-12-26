@@ -1,0 +1,21 @@
+fixture-archive v1
+file "api.c" 78
+#include "api.h"
+void protoOnly(int id) {
+}
+int another(void) {
+  return 1;
+}
+
+file "api.h" 56
+#pragma once
+void protoOnly(int id);
+int another(void);
+
+file "use.c" 72
+#include "api.h"
+int main(void) {
+  protoOnly(1);
+  return another();
+}
+

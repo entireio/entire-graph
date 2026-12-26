@@ -1,0 +1,17 @@
+fixture-archive v1
+file "barrel.ts" 29
+export * as ns from "./mod";
+
+file "barrel2.ts" 31
+export { ns } from "./barrel";
+
+file "mod.ts" 35
+export function fn() { return 1; }
+
+file "use.ts" 179
+import { ns } from "./barrel";
+import { ns as api } from "./barrel2";
+function fn() { return 0; }
+export function a() { return ns.fn(); }
+export function b() { return api.fn(); }
+

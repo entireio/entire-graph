@@ -1,0 +1,38 @@
+stats files=1 parsed=1 symbols=12 relations=22 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:Window 1-1 "public class Window"
+symbol C#:A.cs:method:Window.Refresh 1-1 "public void Refresh()" qualified "Window.Refresh" in C#:A.cs:class:Window
+symbol C#:A.cs:class:Panel 2-2 "public class Panel"
+symbol C#:A.cs:method:Panel.Refresh 2-2 "public void Refresh()" qualified "Panel.Refresh" in C#:A.cs:class:Panel
+symbol C#:A.cs:class:Editor 3-9 "public class Editor"
+symbol C#:A.cs:field:Editor._window 4-4 "_window Window" qualified "Editor._window" in C#:A.cs:class:Editor
+symbol C#:A.cs:method:Editor.Redraw 5-5 "public void Redraw()" qualified "Editor.Redraw" in C#:A.cs:class:Editor
+symbol C#:A.cs:method:Editor.Ctl 6-6 "public void Ctl()" qualified "Editor.Ctl" in C#:A.cs:class:Editor
+symbol C#:A.cs:method:Editor.Save 7-7 "public void Save()" qualified "Editor.Save" in C#:A.cs:class:Editor
+symbol C#:A.cs:method:Editor.T 8-8 "public void T()" qualified "Editor.T" in C#:A.cs:class:Editor
+symbol C#:A.cs:class:Other 10-10 "public class Other"
+symbol C#:A.cs:method:Other.Save 10-10 "public void Save()" qualified "Other.Save" in C#:A.cs:class:Other
+CALLS C#:A.cs:method:Editor.Ctl -> C#:A.cs:method:Window.Refresh type_inferred 0.8 file/symbol
+CONTAINS C#:A.cs:class:Editor -> C#:A.cs:field:Editor._window exact 1 file/symbol
+CONTAINS C#:A.cs:class:Editor -> C#:A.cs:method:Editor.Ctl exact 1 file/symbol
+CONTAINS C#:A.cs:class:Editor -> C#:A.cs:method:Editor.Redraw exact 1 file/symbol
+CONTAINS C#:A.cs:class:Editor -> C#:A.cs:method:Editor.Save exact 1 file/symbol
+CONTAINS C#:A.cs:class:Editor -> C#:A.cs:method:Editor.T exact 1 file/symbol
+CONTAINS C#:A.cs:class:Other -> C#:A.cs:method:Other.Save exact 1 file/symbol
+CONTAINS C#:A.cs:class:Panel -> C#:A.cs:method:Panel.Refresh exact 1 file/symbol
+CONTAINS C#:A.cs:class:Window -> C#:A.cs:method:Window.Refresh exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Editor exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Other exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Panel exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Window exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Editor._window exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Editor.Ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Editor.Redraw exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Editor.Save exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Editor.T exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Other.Save exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Panel.Refresh exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Window.Refresh exact 1 file/symbol
+USES_TYPE C#:A.cs:class:Editor -> C#:A.cs:class:Window exact 0.85 file/symbol
+records sha256 f1c3da3a0b9455822e0b852a19c7f809cbced655451364db302c3df1439118c1

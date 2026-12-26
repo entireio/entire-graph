@@ -1,0 +1,27 @@
+stats files=2 parsed=2 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages Java=semantic
+file "a/Config.java" Java
+file "a/User.java" Java
+symbol Java:a/Config.java:class:Config 2-6 "public class Config"
+symbol Java:a/Config.java:field:Config.MAX_RETRIES 3-3 "MAX_RETRIES int" qualified "Config.MAX_RETRIES" in Java:a/Config.java:class:Config
+symbol Java:a/Config.java:field:Config.name 4-4 "name String" qualified "Config.name" in Java:a/Config.java:class:Config
+symbol Java:a/Config.java:method:Config.helper 5-5 "public int helper()" qualified "Config.helper" in Java:a/Config.java:class:Config
+symbol Java:a/User.java:class:User 2-5 "public class User"
+symbol Java:a/User.java:method:User.run 3-3 "int run()" qualified "User.run" in Java:a/User.java:class:User
+symbol Java:a/User.java:method:User.ctl 4-4 "int ctl()" qualified "User.ctl" in Java:a/User.java:class:User
+CALLS Java:a/User.java:method:User.ctl -> Java:a/Config.java:method:Config.helper type_inferred 0.78 module/symbol
+CONSTRUCTS Java:a/User.java:method:User.ctl -> Java:a/Config.java:class:Config import_resolved 0.86 module/symbol
+CONTAINS Java:a/Config.java:class:Config -> Java:a/Config.java:field:Config.MAX_RETRIES exact 1 file/symbol
+CONTAINS Java:a/Config.java:class:Config -> Java:a/Config.java:field:Config.name exact 1 file/symbol
+CONTAINS Java:a/Config.java:class:Config -> Java:a/Config.java:method:Config.helper exact 1 file/symbol
+CONTAINS Java:a/User.java:class:User -> Java:a/User.java:method:User.ctl exact 1 file/symbol
+CONTAINS Java:a/User.java:class:User -> Java:a/User.java:method:User.run exact 1 file/symbol
+DEFINES file:a/Config.java -> Java:a/Config.java:class:Config exact 1 file/symbol
+DEFINES file:a/Config.java -> Java:a/Config.java:field:Config.MAX_RETRIES exact 1 file/symbol
+DEFINES file:a/Config.java -> Java:a/Config.java:field:Config.name exact 1 file/symbol
+DEFINES file:a/Config.java -> Java:a/Config.java:method:Config.helper exact 1 file/symbol
+DEFINES file:a/User.java -> Java:a/User.java:class:User exact 1 file/symbol
+DEFINES file:a/User.java -> Java:a/User.java:method:User.ctl exact 1 file/symbol
+DEFINES file:a/User.java -> Java:a/User.java:method:User.run exact 1 file/symbol
+READS_FIELD Java:a/User.java:method:User.run -> Java:a/Config.java:field:Config.MAX_RETRIES import_resolved 0.85 module/symbol
+records sha256 bbf9e8ed2706c77dc87e1c681f0539781d39f48c8b1c539d86166bfb7d69dfe1

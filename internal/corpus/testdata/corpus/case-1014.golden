@@ -1,0 +1,25 @@
+stats files=3 parsed=3 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/helper.py" Python
+file "pkg/mod.py" Python
+symbol Python:pkg/helper.py:function:target 1-2 "def target()"
+symbol Python:pkg/mod.py:function:target 1-2 "def target()"
+symbol Python:pkg/mod.py:function:caller 4-6 "def caller()"
+symbol Python:pkg/mod.py:function:other_caller 8-9 "def other_caller()"
+symbol Python:pkg/mod.py:function:outer 11-15 "def outer()"
+symbol Python:pkg/mod.py:function:inner 13-14 "def inner()" in Python:pkg/mod.py:function:outer
+CALLS Python:pkg/mod.py:function:caller -> Python:pkg/mod.py:function:target exact 0.92 file/symbol
+CALLS Python:pkg/mod.py:function:inner -> Python:pkg/mod.py:function:target exact 0.92 file/symbol
+CALLS Python:pkg/mod.py:function:other_caller -> Python:pkg/mod.py:function:target exact 0.92 file/symbol
+CONTAINS Python:pkg/mod.py:function:outer -> Python:pkg/mod.py:function:inner exact 1 file/symbol
+DATA_FLOWS Python:pkg/mod.py:function:target -> Python:pkg/mod.py:function:inner exact 0.75 file/symbol
+DATA_FLOWS Python:pkg/mod.py:function:target -> Python:pkg/mod.py:function:outer exact 0.75 file/symbol
+DEFINES file:pkg/helper.py -> Python:pkg/helper.py:function:target exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:caller exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:inner exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:other_caller exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:outer exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:target exact 1 file/symbol
+IMPORTS file:pkg/mod.py -> file:pkg/helper.py import_resolved 0.95 module/file
+records sha256 497c38a527ff1a1aa9f8afa1f017c466ce8e9772a9918bfc87ad9904666ea76e

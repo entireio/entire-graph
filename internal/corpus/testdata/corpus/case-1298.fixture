@@ -1,0 +1,20 @@
+fixture-archive v1
+file "gi" 10
+secret.py
+
+file "home/.config/git/ignore" 28
+secret.py
+local_settings.py
+
+file "repo/keep.py" 25
+def keep():
+    return 1
+
+file "repo/local_settings.py" 24
+def loc():
+    return 1
+
+file "repo/secret.py" 27
+def secret():
+    return 1
+

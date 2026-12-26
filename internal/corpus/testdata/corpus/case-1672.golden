@@ -1,0 +1,91 @@
+stats files=2 parsed=2 symbols=26 relations=59 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "types.php" PHP
+file "user.php" PHP
+external external:type:Exception type "Exception"
+symbol PHP:types.php:class:ParamT 3-3 "class ParamT"
+symbol PHP:types.php:class:RetT 4-4 "class RetT"
+symbol PHP:types.php:class:PropT 5-5 "class PropT"
+symbol PHP:types.php:class:UnionA 6-6 "class UnionA"
+symbol PHP:types.php:class:UnionB 7-7 "class UnionB"
+symbol PHP:types.php:class:NewT 8-8 "class NewT"
+symbol PHP:types.php:class:InstT 9-9 "class InstT"
+symbol PHP:types.php:class:ConstT 10-10 "class ConstT"
+symbol PHP:types.php:variable:ConstT.LIMIT 10-10 "LIMIT = 3" qualified "ConstT.LIMIT" in PHP:types.php:class:ConstT
+symbol PHP:types.php:class:ClassRefT 11-11 "class ClassRefT"
+symbol PHP:types.php:class:StaticT 12-12 "class StaticT"
+symbol PHP:types.php:method:StaticT.make 12-12 "public static function make()" qualified "StaticT.make" in PHP:types.php:class:StaticT
+symbol PHP:types.php:class:CatchT 13-13 "class CatchT extends \\Exception"
+symbol PHP:types.php:enum:Status 14-14 "enum Status"
+symbol PHP:types.php:field:Status.On 14-14 "On" qualified "Status.On" in PHP:types.php:enum:Status
+symbol PHP:user.php:class:User 3-15 "class User"
+symbol PHP:user.php:method:User.p 5-5 "public function p(ParamT $a)" qualified "User.p" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.r 6-6 "public function r(): RetT" qualified "User.r" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.u 7-7 "public function u(UnionA|UnionB $x)" qualified "User.u" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.n 8-8 "public function n()" qualified "User.n" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.i 9-9 "public function i($x)" qualified "User.i" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.c 10-10 "public function c()" qualified "User.c" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.k 11-11 "public function k()" qualified "User.k" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.s 12-12 "public function s()" qualified "User.s" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.t 13-13 "public function t()" qualified "User.t" in PHP:user.php:class:User
+symbol PHP:user.php:method:User.e 14-14 "public function e()" qualified "User.e" in PHP:user.php:class:User
+CALLS PHP:user.php:method:User.s -> PHP:types.php:method:StaticT.make type_inferred 0.82 module/symbol
+CONSTRUCTS PHP:user.php:method:User.n -> PHP:types.php:class:NewT import_resolved 0.86 module/symbol
+CONTAINS PHP:types.php:class:ConstT -> PHP:types.php:variable:ConstT.LIMIT exact 1 file/symbol
+CONTAINS PHP:types.php:class:StaticT -> PHP:types.php:method:StaticT.make exact 1 file/symbol
+CONTAINS PHP:types.php:enum:Status -> PHP:types.php:field:Status.On exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.c exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.e exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.i exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.k exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.n exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.p exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.r exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.s exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.t exact 1 file/symbol
+CONTAINS PHP:user.php:class:User -> PHP:user.php:method:User.u exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:CatchT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:ClassRefT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:ConstT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:InstT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:NewT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:ParamT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:PropT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:RetT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:StaticT exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:UnionA exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:class:UnionB exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:enum:Status exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:field:Status.On exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:method:StaticT.make exact 1 file/symbol
+DEFINES file:types.php -> PHP:types.php:variable:ConstT.LIMIT exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:class:User exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.c exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.e exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.i exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.k exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.n exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.p exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.r exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.s exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.t exact 1 file/symbol
+DEFINES file:user.php -> PHP:user.php:method:User.u exact 1 file/symbol
+EXTENDS PHP:types.php:class:CatchT -> external:type:Exception name_only 0.8 external/external
+INHERITS PHP:types.php:class:CatchT -> external:type:Exception name_only 0.8 external/external
+PARAM_TYPE PHP:user.php:method:User.p -> PHP:types.php:class:ParamT import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:user.php:method:User.u -> PHP:types.php:class:UnionA import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:user.php:method:User.u -> PHP:types.php:class:UnionB import_resolved 0.85 module/symbol
+READS_FIELD PHP:user.php:method:User.c -> PHP:types.php:variable:ConstT.LIMIT import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:user.php:method:User.r -> PHP:types.php:class:RetT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:class:User -> PHP:types.php:class:PropT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.c -> PHP:types.php:class:ConstT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.e -> PHP:types.php:enum:Status import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.i -> PHP:types.php:class:InstT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.k -> PHP:types.php:class:ClassRefT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.p -> PHP:types.php:class:ParamT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.r -> PHP:types.php:class:RetT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.s -> PHP:types.php:class:StaticT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.t -> PHP:types.php:class:CatchT import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.u -> PHP:types.php:class:UnionA import_resolved 0.85 module/symbol
+USES_TYPE PHP:user.php:method:User.u -> PHP:types.php:class:UnionB import_resolved 0.85 module/symbol
+records sha256 de66e26db48044bfa8f9bcc75fc37721ce613c805011d4e86eefb96a40ce4fc0

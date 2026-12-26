@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "ctl.ts" TypeScript
+file "main.ts" TypeScript
+file "runner.ts" TypeScript
+symbol TypeScript:ctl.ts:function:c 2-2 "function c()"
+symbol TypeScript:main.ts:function:go 1-1 "async function go()"
+symbol TypeScript:runner.ts:function:run 1-1 "function run()"
+CALLS TypeScript:ctl.ts:function:c -> TypeScript:runner.ts:function:run import_resolved 0.86 module/symbol
+CALLS TypeScript:main.ts:function:go -> TypeScript:runner.ts:function:run import_resolved 0.84 module/symbol
+DATA_FLOWS TypeScript:runner.ts:function:run -> TypeScript:ctl.ts:function:c import_resolved 0.75 module/symbol
+DEFINES file:ctl.ts -> TypeScript:ctl.ts:function:c exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:go exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:function:run exact 1 file/symbol
+IMPORTS file:ctl.ts -> file:runner.ts import_resolved 0.95 module/file
+IMPORTS file:main.ts -> file:runner.ts import_resolved 0.95 module/file
+records sha256 4855dad5e114e67a6eee72b72cffc4776aa5e9ba7cd5d9faaa1ef2af46dd115a

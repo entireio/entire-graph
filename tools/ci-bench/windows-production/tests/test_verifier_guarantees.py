@@ -1,4 +1,4 @@
-"""One test per verifier guarantee, on a tiny synthetic bundle, for both targets.
+"""One test per verifier guarantee, on a tiny synthetic bundle, for all targets.
 
 Each case starts from evidence that verifies, makes ONE change that must not
 verify, and requires the verifier to name that change. Requiring the specific
@@ -680,11 +680,11 @@ def non_heavy_job_without_its_own_package_list(e):
 
 
 class VerifierGuaranteeTests(unittest.TestCase):
-    """Generated below: one test method per case, each run for both targets."""
+    """Generated below: one test method per case, each run for all targets."""
 
     def check(self, name):
         change, fragments = CASES[name]
-        for target in (targets.WINDOWS_AMD64, targets.DARWIN_ARM64):
+        for target in targets.TARGETS.values():
             with self.subTest(target=target.name), tempfile.TemporaryDirectory() as directory:
                 evidence = Evidence(Path(directory), target)
                 self.assertEqual(evidence.verify(), (0, []), "the unchanged evidence must verify")
@@ -719,7 +719,7 @@ class CommitAnchorTests(unittest.TestCase):
         return arguments
 
     def test_evidence_for_another_commit_is_refused(self):
-        for target in (targets.WINDOWS_AMD64, targets.DARWIN_ARM64):
+        for target in targets.TARGETS.values():
             with self.subTest(target=target.name), tempfile.TemporaryDirectory() as directory:
                 evidence = Evidence(Path(directory), target)
                 code, failures = evidence.verify(self.with_expected(evidence, OTHER_SHA))
@@ -728,7 +728,7 @@ class CommitAnchorTests(unittest.TestCase):
                 self.assertTrue(any("is for another commit" in failure for failure in failures))
 
     def test_evidence_rewritten_consistently_for_another_commit_is_refused(self):
-        for target in (targets.WINDOWS_AMD64, targets.DARWIN_ARM64):
+        for target in targets.TARGETS.values():
             with self.subTest(target=target.name), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 evidence = Evidence(root, target)
@@ -771,7 +771,7 @@ class IndependentInventoryTests(unittest.TestCase):
     """The bundle is not the only witness of what exists to be run."""
 
     def test_root_dropped_from_inventory_and_plan_alike_is_refused(self):
-        for target in (targets.WINDOWS_AMD64, targets.DARWIN_ARM64):
+        for target in targets.TARGETS.values():
             with self.subTest(target=target.name), tempfile.TemporaryDirectory() as directory:
                 evidence = Evidence(Path(directory), target)
                 holder, _ = evidence.shard_of("FuzzC")
@@ -802,7 +802,7 @@ class IndependentInventoryTests(unittest.TestCase):
                     self.assertIn("binary lists a different root set than the plan", failure)
 
     def test_package_dropped_from_the_package_inventory_is_refused(self):
-        for target in (targets.WINDOWS_AMD64, targets.DARWIN_ARM64):
+        for target in targets.TARGETS.values():
             with self.subTest(target=target.name), tempfile.TemporaryDirectory() as directory:
                 evidence = Evidence(Path(directory), target)
                 path = evidence.bundle / "package-inventory.json"

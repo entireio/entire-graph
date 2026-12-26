@@ -1,0 +1,15 @@
+fixture-archive v1
+file "m.jl" 170
+helper(x) = x
+macro sayhello(name)
+    return :( helper($name) )
+end
+@enum Fruit apple orange banana
+@enum Color begin
+  red
+  green
+end
+function ctl()
+    helper(1)
+end
+

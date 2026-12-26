@@ -1,0 +1,49 @@
+stats files=6 parsed=6 symbols=13 relations=27 partial_failures=0 completeness=ok
+languages Java=semantic TypeScript=semantic
+file "A.java" Java
+file "B.java" Java
+file "C.java" Java
+file "a.ts" TypeScript
+file "c.ts" TypeScript
+file "main.ts" TypeScript
+symbol Java:A.java:class:A 1-3 "public class A"
+symbol Java:A.java:method:A.help 2-2 "public static int help()" qualified "A.help" in Java:A.java:class:A
+symbol Java:B.java:class:B 1-4 "public class B"
+symbol Java:B.java:method:B.run 2-2 "int run()" qualified "B.run" in Java:B.java:class:B
+symbol Java:B.java:method:B.run2 3-3 "int run2()" qualified "B.run2" in Java:B.java:class:B
+symbol Java:C.java:class:C 1-3 "public class C"
+symbol Java:C.java:method:C.help 2-2 "public static int help()" qualified "C.help" in Java:C.java:class:C
+symbol TypeScript:a.ts:class:Alpha 1-3 "class Alpha"
+symbol TypeScript:a.ts:method:Alpha.help 2-2 "static help(): number" qualified "Alpha.help" in TypeScript:a.ts:class:Alpha
+symbol TypeScript:c.ts:class:Gamma 1-3 "class Gamma"
+symbol TypeScript:c.ts:method:Gamma.help 2-2 "static help(): number" qualified "Gamma.help" in TypeScript:c.ts:class:Gamma
+symbol TypeScript:main.ts:function:run 3-3 "function run(): number"
+symbol TypeScript:main.ts:function:run2 4-4 "function run2(): number"
+CALLS Java:B.java:method:B.run2 -> Java:C.java:method:C.help name_only 0.66 module/symbol
+CALLS Java:B.java:method:B.run -> Java:A.java:method:A.help name_only 0.66 module/symbol
+CALLS TypeScript:main.ts:function:run2 -> TypeScript:c.ts:method:Gamma.help type_inferred 0.82 module/symbol
+CALLS TypeScript:main.ts:function:run -> TypeScript:a.ts:method:Alpha.help type_inferred 0.82 module/symbol
+CONTAINS Java:A.java:class:A -> Java:A.java:method:A.help exact 1 file/symbol
+CONTAINS Java:B.java:class:B -> Java:B.java:method:B.run exact 1 file/symbol
+CONTAINS Java:B.java:class:B -> Java:B.java:method:B.run2 exact 1 file/symbol
+CONTAINS Java:C.java:class:C -> Java:C.java:method:C.help exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Alpha -> TypeScript:a.ts:method:Alpha.help exact 1 file/symbol
+CONTAINS TypeScript:c.ts:class:Gamma -> TypeScript:c.ts:method:Gamma.help exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:A exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:A.help exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:class:B exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:method:B.run exact 1 file/symbol
+DEFINES file:B.java -> Java:B.java:method:B.run2 exact 1 file/symbol
+DEFINES file:C.java -> Java:C.java:class:C exact 1 file/symbol
+DEFINES file:C.java -> Java:C.java:method:C.help exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Alpha exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Alpha.help exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:class:Gamma exact 1 file/symbol
+DEFINES file:c.ts -> TypeScript:c.ts:method:Gamma.help exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:run exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:run2 exact 1 file/symbol
+IMPORTS file:main.ts -> file:a.ts import_resolved 0.95 module/file
+IMPORTS file:main.ts -> file:c.ts import_resolved 0.95 module/file
+SIMILAR_TO Java:A.java:method:A.help -> Java:C.java:method:C.help pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:a.ts:method:Alpha.help -> TypeScript:c.ts:method:Gamma.help pattern 1 workspace/symbol
+records sha256 f2605cdd9c72efcff889ceb1a89a3481fd951c6a252179a30a5aec57312883d9

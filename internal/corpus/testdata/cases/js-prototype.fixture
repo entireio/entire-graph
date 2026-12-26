@@ -1,0 +1,27 @@
+fixture-archive v1
+file "src/ns.js" 481
+const MN = {};
+MN.sub = {};
+MN.runNode = (g, n) => { return MN.helper(g) + n; };
+MN.helper = function (g) { return g; };
+MN.sub.deep = function (x) { return x; };
+function Foo() {}
+Foo.prototype.bar = function () { return this.baz(); };
+Foo.prototype.baz = function () { return 1; };
+exports.exported = function (a) { return a; };
+module.exports.other = (a) => a;
+function control() { return 1; }
+module.exports.MN = MN; module.exports.Foo = Foo; module.exports.control = control;
+
+file "src/use.js" 228
+const { MN, Foo, control } = require("./ns");
+function caller() {
+  MN.runNode(1, 2);
+  MN.sub.deep(3);
+  control();
+  const f = new Foo();
+  f.bar();
+}
+function unrelated(x) { x.foo(); }
+module.exports = { caller, unrelated };
+

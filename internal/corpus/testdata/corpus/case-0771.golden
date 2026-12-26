@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=11 relations=23 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "p/p.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:p/p.go:type:B 3-3 "B struct{}"
+symbol Go:p/p.go:method:B.apply 5-5 "func (b *B) apply()" qualified "B.apply" in Go:p/p.go:type:B
+symbol Go:p/p.go:type:A 7-7 "A struct{}"
+symbol Go:p/p.go:method:A.apply 9-9 "func (a *A) apply()" qualified "A.apply" in Go:p/p.go:type:A
+symbol Go:p/p.go:function:Use 11-11 "func Use(a *A)"
+symbol Go:p/p.go:function:helper 13-13 "func helper()"
+symbol Go:p/p.go:type:C 15-15 "C struct{}"
+symbol Go:p/p.go:method:C.helper 17-17 "func (c *C) helper()" qualified "C.helper" in Go:p/p.go:type:C
+symbol Go:p/p.go:function:Bare 19-19 "func Bare()"
+symbol Go:p/p.go:function:Expr 21-21 "func Expr(a *A)"
+CALLS Go:p/p.go:function:Bare -> Go:p/p.go:function:helper exact 0.92 file/symbol
+CALLS Go:p/p.go:function:Use -> Go:p/p.go:method:A.apply type_inferred 0.85 file/symbol
+CONTAINS Go:p/p.go:type:A -> Go:p/p.go:method:A.apply exact 1 file/symbol
+CONTAINS Go:p/p.go:type:B -> Go:p/p.go:method:B.apply exact 1 file/symbol
+CONTAINS Go:p/p.go:type:C -> Go:p/p.go:method:C.helper exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:Bare exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:Expr exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:Use exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:helper exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:A.apply exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:B.apply exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:C.helper exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:A exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:B exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:C exact 1 file/symbol
+PARAM_TYPE Go:p/p.go:function:Expr -> Go:p/p.go:type:A exact 0.85 file/symbol
+PARAM_TYPE Go:p/p.go:function:Use -> Go:p/p.go:type:A exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:function:Expr -> Go:p/p.go:type:A exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:function:Use -> Go:p/p.go:type:A exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:A.apply -> Go:p/p.go:type:A exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:B.apply -> Go:p/p.go:type:B exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:C.helper -> Go:p/p.go:type:C exact 0.85 file/symbol
+records sha256 5614d45e74504713d6bb635121e2ffef4ee779043355102b1f7db98280861569

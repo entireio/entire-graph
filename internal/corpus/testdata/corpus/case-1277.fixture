@@ -1,0 +1,39 @@
+fixture-archive v1
+file "Config.kt" 189
+package app
+
+object Config {
+    fun load(): String {
+        return "x"
+    }
+}
+
+class Tool {
+    companion object {
+        fun make(): Tool {
+            return Tool()
+        }
+    }
+}
+
+file "Main.kt" 62
+package app
+
+fun main() {
+    Config.load()
+    Tool.make()
+}
+
+file "Same.kt" 112
+package app
+
+object Local {
+    fun ping(): Int {
+        return 1
+    }
+}
+
+fun useLocal() {
+    Local.ping()
+}
+

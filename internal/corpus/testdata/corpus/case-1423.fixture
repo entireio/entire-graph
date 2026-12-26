@@ -1,0 +1,65 @@
+fixture-archive v1
+file "apps/web/package.json" 85
+{"name":"web","dependencies":{"@acme/ui":"workspace:*","@acme/utils":"workspace:*"}}
+
+file "apps/web/src/components/SiteHeader.vue" 95
+<script setup lang="ts">
+const title = 'x'
+</script>
+<template><h1>{{ title }}</h1></template>
+
+file "apps/web/src/lib/helper.ts" 41
+export function tsHelper() { return 1; }
+
+file "apps/web/src/main.ts" 162
+import { tsHelper } from '@/lib/helper'
+import { formatPrice, toCents } from '@acme/utils'
+export function boot() { tsHelper(); return formatPrice(toCents(2)); }
+
+file "apps/web/src/pages/ProductPage.vue" 308
+<script setup lang="ts">
+import SiteHeader from '@/components/SiteHeader.vue'
+import { PriceTag } from '@acme/ui'
+import { formatPrice, toCents } from '@acme/utils'
+import { tsHelper } from '@/lib/helper'
+const p = formatPrice(toCents(1))
+tsHelper()
+</script>
+<template><SiteHeader /><PriceTag /></template>
+
+file "apps/web/src/router.ts" 191
+export const routes = [{ path: '/product', component: () => import('./pages/ProductPage.vue') }]
+export async function lazy() { const m = await import('./lib/helper'); return m.tsHelper(); }
+
+file "apps/web/tsconfig.json" 73
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["src/*"] } } }
+
+file "packages/ui/package.json" 42
+{"name":"@acme/ui","main":"src/index.ts"}
+
+file "packages/ui/src/PriceTag.vue" 152
+<script setup lang="ts">
+import { formatPrice } from '@acme/utils'
+const label = formatPrice(3)
+</script>
+<template><span>{{ label }}</span></template>
+
+file "packages/ui/src/index.ts" 53
+export { default as PriceTag } from './PriceTag.vue'
+
+file "packages/utils/package.json" 45
+{"name":"@acme/utils","main":"src/index.ts"}
+
+file "packages/utils/src/index.ts" 179
+export function formatPrice(n: number): string { return String(roundCents(n)); }
+export { roundCents } from './money'
+export * from './money'
+import { roundCents } from './money'
+
+file "packages/utils/src/money.ts" 119
+export function roundCents(n: number) { return Math.round(n); }
+export function toCents(n: number) { return n * 100; }
+
+file "pnpm-workspace.yaml" 35
+packages: ['packages/*', 'apps/*']
+

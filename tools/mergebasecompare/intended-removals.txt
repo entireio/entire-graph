@@ -1,0 +1,11 @@
+# Intended removals for the merge-base comparison (tools/mergebasecompare).
+#
+# The merge-base comparison fails when a symbol or relation that the merge
+# base records on the fixture corpus is absent at the head. A change that
+# means to remove such a record lists it here, one line each, copied from the
+# job summary and followed by the reason:
+#
+#   <fixture> <profiles|*> <record> # <reason>
+#
+# Only lines a change adds count for that change; lines already on main
+# accept nothing, so this file may be cleared at any time.

@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages C++=semantic
+file "e.cpp" C++
+symbol C++:e.cpp:struct:Point 1-1 "struct Point"
+symbol C++:e.cpp:field:Point.x 1-1 "x int" qualified "Point.x" in C++:e.cpp:struct:Point
+symbol C++:e.cpp:enum:Color 2-2 "enum class Color"
+symbol C++:e.cpp:enum:Old 3-3 "enum Old"
+symbol C++:e.cpp:function:pick 4-4 "Color pick()"
+CONTAINS C++:e.cpp:struct:Point -> C++:e.cpp:field:Point.x exact 1 file/symbol
+DEFINES file:e.cpp -> C++:e.cpp:enum:Color exact 1 file/symbol
+DEFINES file:e.cpp -> C++:e.cpp:enum:Old exact 1 file/symbol
+DEFINES file:e.cpp -> C++:e.cpp:field:Point.x exact 1 file/symbol
+DEFINES file:e.cpp -> C++:e.cpp:function:pick exact 1 file/symbol
+DEFINES file:e.cpp -> C++:e.cpp:struct:Point exact 1 file/symbol
+RETURNS_TYPE C++:e.cpp:function:pick -> C++:e.cpp:enum:Color exact 0.85 file/symbol
+USES_TYPE C++:e.cpp:function:pick -> C++:e.cpp:enum:Color exact 0.85 file/symbol
+records sha256 11f6c97c63875491807973e359ccce15a187519e3c8ec3f70974c0f734fde31c

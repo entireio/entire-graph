@@ -12,3 +12,7 @@ scanner.c
 # vue_corpus_test.go scores in its own temporary repos. It is test data, not
 # this project's source, and would otherwise surface in searches of this repo.
 internal/sem/testdata/vuecorpus/
+
+# The fixture corpus is archived test input and recorded output that
+# corpus_test.go replays in temporary repositories, not this project's source.
+internal/corpus/testdata/

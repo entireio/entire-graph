@@ -1,0 +1,20 @@
+fixture-archive v1
+file "animal.lua" 257
+local Animal = {}
+Animal.__index = Animal
+function Animal:other()
+end
+function Animal.helper()
+end
+function Animal:speak()
+  self:other()
+  Animal.helper()
+end
+function unrelated()
+end
+function Animal:walk(o)
+  o:unrelated()
+  o:nothing()
+end
+return Animal
+

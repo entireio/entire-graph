@@ -1,0 +1,47 @@
+stats files=10 parsed=10 symbols=13 relations=20 partial_failures=0 completeness=ok
+languages C#=semantic Go=semantic Java=semantic Rust=semantic TypeScript=semantic
+file "G.cs" C#
+file "G.java" Java
+file "T.cs" C#
+file "T.java" Java
+file "g.go" Go
+file "g.rs" Rust
+file "g.ts" TypeScript
+file "t.go" Go
+file "t.rs" Rust
+file "t.ts" TypeScript
+external external:import:java.util.List import "java.util.List"
+symbol C#:G.cs:class:G 1-1 "public class G"
+symbol C#:G.cs:method:G.First 1-1 "public T First<T>(T[] xs)" qualified "G.First" in C#:G.cs:class:G
+symbol Java:G.java:class:G 3-6 "public class G"
+symbol Java:G.java:method:G.first 4-4 "public <T> T first(List<T> xs)" qualified "G.first" in Java:G.java:class:G
+symbol Java:G.java:method:G.real 5-5 "public T real(T x)" qualified "G.real" in Java:G.java:class:G
+symbol C#:T.cs:class:T 1-1 "public class T"
+symbol Java:T.java:class:T 2-2 "public class T"
+symbol Go:g.go:function:First 3-3 "func First[T any](xs []T) T"
+symbol Rust:g.rs:function:first 1-1 "pub fn first<T: Clone>(xs: &[T]) -> T"
+symbol TypeScript:g.ts:function:first 1-1 "function first<T>(xs: T[]): T"
+symbol Go:t.go:type:T 3-3 "T struct{}"
+symbol Rust:t.rs:struct:T 1-1 "pub struct T"
+symbol TypeScript:t.ts:class:T 1-1 "class T"
+CONTAINS C#:G.cs:class:G -> C#:G.cs:method:G.First exact 1 file/symbol
+CONTAINS Java:G.java:class:G -> Java:G.java:method:G.first exact 1 file/symbol
+CONTAINS Java:G.java:class:G -> Java:G.java:method:G.real exact 1 file/symbol
+DEFINES file:G.cs -> C#:G.cs:class:G exact 1 file/symbol
+DEFINES file:G.cs -> C#:G.cs:method:G.First exact 1 file/symbol
+DEFINES file:G.java -> Java:G.java:class:G exact 1 file/symbol
+DEFINES file:G.java -> Java:G.java:method:G.first exact 1 file/symbol
+DEFINES file:G.java -> Java:G.java:method:G.real exact 1 file/symbol
+DEFINES file:T.cs -> C#:T.cs:class:T exact 1 file/symbol
+DEFINES file:T.java -> Java:T.java:class:T exact 1 file/symbol
+DEFINES file:g.go -> Go:g.go:function:First exact 1 file/symbol
+DEFINES file:g.rs -> Rust:g.rs:function:first exact 1 file/symbol
+DEFINES file:g.ts -> TypeScript:g.ts:function:first exact 1 file/symbol
+DEFINES file:t.go -> Go:t.go:type:T exact 1 file/symbol
+DEFINES file:t.rs -> Rust:t.rs:struct:T exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:T exact 1 file/symbol
+IMPORTS file:G.java -> external:import:java.util.List name_only 0.8 external/external
+PARAM_TYPE Java:G.java:method:G.real -> Java:T.java:class:T import_resolved 0.85 module/symbol
+RETURNS_TYPE Java:G.java:method:G.real -> Java:T.java:class:T import_resolved 0.85 module/symbol
+USES_TYPE Java:G.java:method:G.real -> Java:T.java:class:T import_resolved 0.85 module/symbol
+records sha256 9113271f68208077f5b83cde990a55e60732037e2938a67bd545f81fed42d562

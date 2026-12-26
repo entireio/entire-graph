@@ -2,6 +2,7 @@ package sem
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,19 +18,27 @@ import (
 // No source bytes survive in the Go queue, and edges are consumed one at a
 // time. A failed sink or cancellation must reap the child even mid-frame.
 type rustProvider struct {
-	cmd     *exec.Cmd
-	decoder *json.Decoder
-	pending []providerFileResult
-	count   int
-	full    bool
+	extraction       *indexExtraction
+	cmd              *exec.Cmd
+	decoder          interface{ Decode(any) error }
+	output           io.Reader
+	pending          []providerFileResult
+	count            int
+	reused           int
+	full             bool
+	flowBufferBudget int
+	scip             *scipSiteSink
 }
 
 type rustSource struct {
-	Path     string `json:"path"`
-	ID       string `json:"id"`
-	Language string `json:"language"`
-	Size     int    `json:"size"`
-	Skip     bool   `json:"skip"`
+	ResolutionSize int             `json:"resolution_size,omitempty"`
+	Facts          json.RawMessage `json:"facts,omitempty"`
+	Path           string          `json:"path"`
+	ID             string          `json:"id"`
+	Language       string          `json:"language"`
+	Size           int             `json:"size"`
+	Skip           bool            `json:"skip"`
+	Cached         *int            `json:"cached,omitempty"`
 }
 
 func (p *rustProvider) close() {
@@ -39,7 +48,7 @@ func (p *rustProvider) close() {
 	}
 }
 
-func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int) (*rustProvider, error) {
+func startRustProvider(ctx context.Context, engine string, sc sourceContext, spec profileSpec, maxBytes, workers int, scip *scipSiteSink) (*rustProvider, error) {
 	cmd := rustCommand(ctx, engine, false)
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -53,7 +62,16 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
-	p := &rustProvider{cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out)}
+	p := &rustProvider{extraction: sc.extraction, cmd: cmd, full: spec.name == ProfileFull, decoder: json.NewDecoder(out), flowBufferBudget: spec.flowBufferBudget}
+	if p.full {
+		p.scip = scip
+		if scip != nil {
+			// SCIP needs fresh source positions, which cached relations omit.
+			p.extraction = nil
+		} else if p.extraction != nil {
+			p.output = out
+		}
+	}
 	err = p.send(ctx, bufio.NewWriterSize(in, 128<<10), sc, spec, maxBytes, workers)
 	closeErr := in.Close()
 	if err == nil {
@@ -71,10 +89,28 @@ func startRustProvider(ctx context.Context, engine string, sc sourceContext, spe
 
 func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceContext, spec profileSpec, maxBytes, workers int) error {
 	enc := json.NewEncoder(w)
-	if err := enc.Encode(map[string]any{
-		"version": 2, "key": sc.key, "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
+	header := map[string]any{
+		"version": rustProviderProtocol, "key": rustWirePath(sc.key), "profile": spec.name, "workers": boundedProviderWorkerCount(workers),
 		"scope_timeout_us": max(1, jsScanParseTimeout.Microseconds()), "scope_timeout_label": jsScanParseTimeout.String(),
-	}); err != nil {
+	}
+	if p.scip != nil {
+		header["scip_sites"] = true
+	}
+	// Committed symlinks to listed files, so imports through a link resolve to
+	// the file it names. Omitted when there are none.
+	if len(sc.aliases) > 0 {
+		aliases := make(map[string]string, len(sc.aliases))
+		for link, target := range sc.aliases {
+			aliases[rustWirePath(link)] = rustWirePath(target)
+		}
+		header["aliases"] = aliases
+	}
+	if p.extraction != nil && p.full {
+		header["capture_facts"] = true
+		header["capture_resolution"] = true
+		header["compact_relations"] = true
+	}
+	if err := enc.Encode(header); err != nil {
 		return err
 	}
 	err := runProviderFilePipeline(ctx, ctx.Err, sc.paths, workers,
@@ -82,10 +118,25 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 			return readProviderFile(c, sc, spec, maxBytes, index, path, true)
 		},
 		func(r providerFileResult) error {
-			src := rustSource{Path: r.path, Size: len(r.source), Skip: !r.parsed}
+			src := rustSource{Path: rustWirePath(r.path), Size: len(r.source), Skip: !r.parsed}
 			if r.file != nil {
-				src.ID, src.Language = r.file.ID, r.language
+				src.ID, src.Language = rustWirePath(r.file.ID), r.language
 				p.count++
+			}
+			var frames declarationFrames
+			if p.extraction != nil {
+				frames, r.reused = p.extraction.lookup(r)
+			}
+			if r.reused {
+				count := len(r.symbols)
+				if p.extraction != nil {
+					count = bytes.Count(frames.Rows, []byte{'\n'})
+					src.Language = frames.Language
+					src.Facts = frames.Facts
+					src.ResolutionSize = len(frames.Resolution)
+				}
+				src.Cached = &count
+				p.reused++
 			}
 			if r.file != nil || src.Size > 0 {
 				if err := enc.Encode(src); err != nil {
@@ -94,6 +145,41 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 				if _, err := w.WriteString(r.source); err != nil {
 					return err
 				}
+			}
+			if r.reused && p.extraction != nil {
+				if _, err := w.Write(frames.Rows); err != nil {
+					return err
+				}
+				if src.ResolutionSize > 0 {
+					if _, err := w.Write(frames.Resolution); err != nil {
+						return err
+					}
+					if err := w.WriteByte('\n'); err != nil {
+						return err
+					}
+				}
+			} else if r.reused {
+				for _, s := range r.symbols {
+					m := rustSymbol{
+						Symbol: s, Local: s.Local, Bodyless: s.bodyless, Linkage: s.cLinkage,
+						Start: s.sourceStartByte, End: s.sourceEndByte,
+						JSBlock:       [2]uint32{s.jsBlock.start, s.jsBlock.end},
+						JSObjectOwner: s.jsObjectOwner,
+						Line:          s.nameLine, Declaration: s.declarationLine,
+						Owners: s.cPlusPlusOwners, Definition: s.cPlusPlusDefinitionName,
+					}
+					if s.parameterNamesKnown {
+						m.Params = append([]string{}, s.parameterNames...)
+					}
+					if s.signatureTypesKnown {
+						m.Types = &[2]string{s.paramTypeText, s.returnTypeText}
+					}
+					mapRustSymbolPaths(&m.Symbol, rustWirePath)
+					if err := enc.Encode(m); err != nil {
+						return err
+					}
+				}
+				r.symbols = nil
 			}
 			r.source = ""
 			if r.file != nil || len(r.failures) > 0 {
@@ -106,7 +192,7 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 	}
 	if spec.name != ProfileSyntaxOnly {
 		err := p.manifests(ctx, sc, func(path, source string) error {
-			if err := enc.Encode(rustSource{Path: path, Size: len(source)}); err != nil {
+			if err := enc.Encode(rustSource{Path: rustWirePath(path), Size: len(source)}); err != nil {
 				return err
 			}
 			_, err := w.WriteString(source)
@@ -125,9 +211,12 @@ func (p *rustProvider) send(ctx context.Context, w *bufio.Writer, sc sourceConte
 // The private fields below are consumed by search, SCIP and SQLite caches.
 // They must never become part of the public SymbolRecord serialization.
 type rustSymbol struct {
+	Vue                           json.RawMessage `json:"Vue,omitempty"`
 	Symbol                        SymbolRecord
 	Local, Bodyless, Linkage      bool
 	Start, End, Line, Declaration int
+	JSBlock                       [2]uint32 `json:"js_block"`
+	JSObjectOwner                 uint32    `json:"js_object_owner,omitempty"`
 	Params, Owners                []string
 	Types                         *[2]string
 	Definition                    string
@@ -138,6 +227,8 @@ func (m rustSymbol) record() SymbolRecord {
 	s.declarationLine = m.Declaration
 	s.Local, s.bodyless, s.cLinkage = m.Local, m.Bodyless, m.Linkage
 	s.sourceStartByte, s.sourceEndByte, s.nameLine = m.Start, m.End, m.Line
+	s.jsBlock = jsBlockScope{m.JSBlock[0], m.JSBlock[1]}
+	s.jsObjectOwner = m.JSObjectOwner
 	s.cPlusPlusOwners, s.cPlusPlusDefinitionName = m.Owners, m.Definition
 	// Cache restoration and Go's parser both canonicalize empty slices to
 	// nil. Preserve the independent flag for a known empty parameter list.
@@ -172,7 +263,16 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 	if err := p.decode(ctx, &header); err != nil {
 		return err
 	}
-	if len(header) != 2 || header[0] != 2 || header[1] != p.count {
+	// A companion must explicitly confirm reuse. Older binaries can still
+	// serve a fresh request after the host discards the overlay.
+	if p.scip != nil {
+		// Older companions ignore unknown request fields. Never interpret
+		// their whole-declaration evidence as measured references.
+		if len(header) != 4 || header[0] != 2 || header[1] != p.count || header[2] != p.reused || header[3] != 1 {
+			return fmt.Errorf("Rust companion did not acknowledge SCIP reference positions (header %v)", header)
+		}
+		p.scip.begin()
+	} else if (p.reused == 0 && len(header) != 2) || (p.reused > 0 && (len(header) != 3 || header[2] != p.reused)) || header[0] != 2 || header[1] != p.count {
 		return fmt.Errorf("invalid Rust provider header %v", header)
 	}
 	for _, r := range p.pending {
@@ -182,24 +282,56 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 		if r.file != nil {
 			var f struct {
 				ID, Language string
+				VueMetadata  bool `json:"vue_metadata"`
+				Unclassified bool
 				Count        *int
 			}
 			if err := p.decode(ctx, &f); err != nil {
 				return err
 			}
-			if f.ID != r.file.ID || f.Language == "" || f.Count == nil || *f.Count < 0 || (!r.parsed && *f.Count != 0) {
+			if f.Unclassified {
+				canDecline := pascalInclude(r.path, r.language) || (r.parsed && rustMayDeclineSource(r.path, r.language))
+				if rustHostPath(f.ID) != r.file.ID || !canDecline || r.reused || f.Language != "" || f.Count == nil || *f.Count != 0 {
+					return fmt.Errorf("unexpected unclassified Rust source %q", r.path)
+				}
+				// Flow ordinals cover only the files retained for resolution.
+				p.count--
+				continue
+			}
+			if rustHostPath(f.ID) != r.file.ID || f.Language == "" || f.Count == nil || *f.Count < 0 || (!r.parsed && *f.Count != 0) {
 				return fmt.Errorf("unexpected Rust provider file for %q", r.path)
 			}
 			r.file.Language, r.language = f.Language, f.Language
+			var rows bytes.Buffer
+			encoder := json.NewEncoder(&rows)
+			cacheable := p.extraction != nil && r.parsed && !r.reused
+			if cacheable && !f.VueMetadata && (f.Language == "Vue" || f.Language == "JavaScript" || f.Language == "TypeScript") {
+				p.extraction.exclude(r.path, "companion lacks Vue metadata")
+				cacheable = false
+			}
 			for i := 0; i < *f.Count; i++ {
 				var m rustSymbol
 				if err := p.decode(ctx, &m); err != nil {
 					return err
 				}
+				// Registration aliases depend on other files.
+				if cacheable {
+					if len(m.Symbol.Aliases) > 0 {
+						p.extraction.exclude(r.path, "aliases depend on other files")
+						cacheable = false
+					} else if encoder.Encode(m) != nil {
+						p.extraction.exclude(r.path, "metadata encoding failed")
+						cacheable = false
+					}
+				}
+				mapRustSymbolPaths(&m.Symbol, rustHostPath)
 				if m.Symbol.RecordType != "symbol" || m.Symbol.ID == "" || m.Symbol.FilePath != r.path {
 					return fmt.Errorf("unexpected Rust provider symbol for %q", r.path)
 				}
 				r.symbols = append(r.symbols, m.record())
+			}
+			if cacheable {
+				p.extraction.capture(r, &rows)
 			}
 		}
 		if err := reduce(r); err != nil {
@@ -207,18 +339,75 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 		}
 	}
 	p.pending = nil
+	if p.output != nil {
+		// Switch at the end of the declaration stream. The JSON decoder
+		// may have read into the next frame, including the final newline.
+		src := io.MultiReader(p.decoder.(*json.Decoder).Buffered(), p.output)
+		reader := bufio.NewReaderSize(src, 128<<10)
+		if b, err := reader.ReadByte(); err != nil || b != '\n' {
+			return errors.New("missing Rust frame delimiter")
+		}
+		p.decoder = &indexDecoder{reader}
+	}
 	return nil
 }
+
+// The host receives cached grammar warnings in source order. Merge those
+// into the companion's file warnings without sorting the companion stream.
+// Snapshot warnings stay after the file diagnostics, including the history
+// warning that the host adds later when finalizing the summary.
+func mergeRustWarnings(cached, companion []ProviderWarning) []ProviderWarning {
+	if len(cached) == 0 {
+		return companion
+	}
+	merged := make([]ProviderWarning, 0, len(cached)+len(companion))
+	for _, w := range companion {
+		for len(cached) > 0 && (w.FilePath == "" || cached[0].FilePath < w.FilePath) {
+			merged = append(merged, cached[0])
+			cached = cached[1:]
+		}
+		merged = append(merged, w)
+	}
+	return append(merged, cached...)
+}
+
+// TSConfigParseCode is the partial failure the Rust engine reports for a
+// tsconfig or jsconfig that a source depends on but that is not valid JSON
+// with comments. Its aliases are lost for every source the config governs.
+const TSConfigParseCode = "E_TSCONFIG_PARSE"
+
+// TSConfigPatternLimitCode is the partial failure the Rust engine reports for
+// a tsconfig or jsconfig whose include or exclude patterns exceed the limits;
+// the patterns over them are not applied.
+const TSConfigPatternLimitCode = "E_TSCONFIG_PATTERN_LIMIT"
+
+// ProtoTypeBudgetCode is the partial failure the Rust engine reports, once per
+// file, when Protocol Buffers type resolution skipped a name or ran out of
+// budget. A type name, scope or reference over the size limit, or nested too
+// deep, loses only its own relation and the rest of the file resolves; when a
+// work budget runs out, all of the file's field and rpc type relations are
+// omitted.
+const ProtoTypeBudgetCode = "E_PROTO_TYPE_BUDGET_EXCEEDED"
 
 type rustDiagnostics struct {
 	Failures []PartialFailure
 	Warnings []ProviderWarning
 }
 
+type rustRelationRow struct {
+	RelationRecord
+	rustDiagnostics
+	ResolutionData  json.RawMessage       `json:"resolution_data"`
+	ResolutionStats *IndexResolutionStats `json:"resolution_stats"`
+	FlowFile        int                   `json:"flow_file"`
+	Path            string                `json:"path"`
+	Facts           json.RawMessage       `json:"facts"`
+}
+
 func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) error) (result rustDiagnostics, err error) {
 	// Rust resolves each flow and reports the later endpoint's file.
 	// Use the same ordered, spillable reducer as the native producer.
-	pending := dataFlowBuffer{budget: dataFlowBufferBudget}
+	pending := dataFlowBuffer{budget: p.flowBufferBudget}
 	defer func() {
 		if closeErr := pending.close(); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("clean up pending data flows: %w", closeErr))
@@ -226,15 +415,30 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 	}()
 	finished := 0
 	for {
-		var row struct {
-			RelationRecord
-			rustDiagnostics
-			FlowFile int `json:"flow_file"`
-		}
-		if err := p.decode(ctx, &row); err != nil {
+		var row rustRelationRow
+		if p.scip != nil {
+			if err := p.decodeSCIPRelation(ctx, &row); err != nil {
+				return rustDiagnostics{}, err
+			}
+		} else if err := p.decode(ctx, &row); err != nil {
 			return rustDiagnostics{}, err
 		}
+		row.FromID, row.ToID = rustHostPath(row.FromID), rustHostPath(row.ToID)
+		for i := range row.Evidence {
+			row.Evidence[i].FilePath = rustHostPath(row.Evidence[i].FilePath)
+			row.Evidence[i].Detail = rustHostPath(row.Evidence[i].Detail)
+		}
 		switch row.RecordType {
+		case "resolution":
+			if p.extraction == nil || !p.full || finished != p.count || len(row.ResolutionData) == 0 {
+				return rustDiagnostics{}, fmt.Errorf("unexpected Rust resolution fragment")
+			}
+			p.extraction.addResolution(row.Path, row.ResolutionData)
+		case "facts":
+			if p.extraction == nil || !p.full || finished != p.count {
+				return rustDiagnostics{}, fmt.Errorf("unexpected Rust file facts")
+			}
+			p.extraction.addFacts(row.Path, row.Facts)
 		case "flow":
 			if !p.full || row.FlowFile <= finished || row.FlowFile > p.count || row.Type != "DATA_FLOWS" || row.FromID == "" || row.ToID == "" || len(row.Evidence) != 1 || row.EvidenceDropped != 0 {
 				return rustDiagnostics{}, fmt.Errorf("invalid Rust flow")
@@ -267,6 +471,9 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 				return rustDiagnostics{}, err
 			}
 		case "done":
+			if p.extraction != nil {
+				p.extraction.resolution = row.ResolutionStats
+			}
 			if (p.full && finished != p.count) || row.Failures == nil || row.Warnings == nil || p.decoder.Decode(new(any)) != io.EOF {
 				return rustDiagnostics{}, fmt.Errorf("invalid Rust provider trailer")
 			}
@@ -276,6 +483,14 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 			}
 			if err != nil {
 				return rustDiagnostics{}, fmt.Errorf("Rust provider exited: %w", err)
+			}
+			for i := range row.Failures {
+				row.Failures[i].FilePath = rustHostPath(row.Failures[i].FilePath)
+				row.Failures[i].Detail = rustHostPath(row.Failures[i].Detail)
+			}
+			for i := range row.Warnings {
+				row.Warnings[i].FilePath = rustHostPath(row.Warnings[i].FilePath)
+				row.Warnings[i].Detail = rustHostPath(row.Warnings[i].Detail)
 			}
 			return row.rustDiagnostics, nil
 		default:
@@ -290,56 +505,26 @@ func (p *rustProvider) relations(ctx context.Context, emit func(RelationRecord) 
 func (p *rustProvider) manifests(ctx context.Context, sc sourceContext, send func(string, string) error) error {
 	read := cancellableReader(ctx, sc.read)
 	selected := make(map[string]bool)
-	var goPaths, rustPaths []string
+	var goPaths, rustPaths, dartPaths, jsPaths []string
 	for _, r := range p.pending {
 		if r.file == nil {
 			continue
+		}
+		if jsImporterExtension(filepath.Ext(r.path)) {
+			jsPaths = append(jsPaths, r.path)
 		}
 		switch r.language {
 		case "Go":
 			goPaths = append(goPaths, r.path)
 		case "Rust":
 			rustPaths = append(rustPaths, r.path)
+		case "Dart":
+			dartPaths = append(dartPaths, r.path)
 		}
 		switch filepath.Ext(r.path) {
-		case ".json", ".toml", ".xml", ".kts", ".gradle", ".cfg":
+		case ".json", ".toml", ".xml", ".kts", ".gradle", ".cfg", ".yaml":
 			selected[r.path] = true
 		}
 	}
-	paths := append([]string{}, manifestImportFiles...)
-	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
-	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
-	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
-	seen := map[string]bool{}
-	for path := "tsconfig.json"; !seen[path]; {
-		seen[path] = true
-		source, ok := read(path)
-		if !ok {
-			break
-		}
-		if !selected[path] {
-			if err := send(path, source); err != nil {
-				return err
-			}
-		}
-		path, ok = resolveTSConfigExtendsPath(path, parseTSConfigExtends(source))
-		if !ok {
-			break
-		}
-	}
-	for _, path := range paths {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if selected[path] || seen[path] {
-			continue
-		}
-		seen[path] = true
-		if data, ok := read(path); ok {
-			if err := send(path, data); err != nil {
-				return err
-			}
-		}
-	}
-	return ctx.Err()
+	return visitManifestInputs(ctx, goPaths, rustPaths, nil, dartPaths, jsPaths, selected, read, send)
 }

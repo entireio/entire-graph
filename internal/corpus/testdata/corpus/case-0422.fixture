@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.swift" 345
+struct Rings {}
+actor Box {
+    var rings: Rings? = nil
+}
+func mint() async throws -> Rings? { return Rings() }
+func mint2() throws -> Rings? { return Rings() }
+func consume(_ r: Rings) {}
+func probe(box: Box) async throws {
+    async let pending: Rings? = mint()
+    if let r = try mint2() { consume(r) }
+}
+func tail() {
+    consume(Rings())
+}
+

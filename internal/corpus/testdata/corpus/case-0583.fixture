@@ -1,0 +1,80 @@
+fixture-archive v1
+file "app.py" 24
+def app():
+    return 1
+
+file "pkg/.venv/m.py" 27
+def f_venv():
+    return 1
+
+file "pkg/__pycache__/m.py" 30
+def f_pycache():
+    return 1
+
+file "pkg/bin/m.py" 26
+def f_bin():
+    return 1
+
+file "pkg/build/m.py" 28
+def f_build():
+    return 1
+
+file "pkg/coverage/m.py" 31
+def f_coverage():
+    return 1
+
+file "pkg/dist/m.py" 27
+def f_dist():
+    return 1
+
+file "pkg/env/m.py" 26
+def f_env():
+    return 1
+
+file "pkg/fixtures/m.py" 31
+def f_fixtures():
+    return 1
+
+file "pkg/generated/m.py" 32
+def f_generated():
+    return 1
+
+file "pkg/node_modules/m.py" 34
+def f_nodemodules():
+    return 1
+
+file "pkg/obj/m.py" 26
+def f_obj():
+    return 1
+
+file "pkg/out/m.py" 26
+def f_out():
+    return 1
+
+file "pkg/snapshots/m.py" 32
+def f_snapshots():
+    return 1
+
+file "pkg/target/m.py" 29
+def f_target():
+    return 1
+
+file "pkg/testdata/m.py" 31
+def f_testdata():
+    return 1
+
+file "pkg/third_party/m.py" 33
+def f_thirdparty():
+    return 1
+
+file "pkg/vendor/m.py" 29
+def f_vendor():
+    return 1
+
+file "web/coverage/lcov.info" 4
+TN:
+
+file "web/coverage/x.py" 25
+def covx():
+    return 1
+

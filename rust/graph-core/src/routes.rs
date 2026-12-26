@@ -12,7 +12,8 @@ use std::{
 };
 macro_rules! re {
     ($p:literal) => {{
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($p).unwrap());
+        static RE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(&crate::unicode::pattern($p)).unwrap());
         &*RE
     }};
 }
@@ -204,9 +205,16 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
     };
     if !re!(r"\b(?:HandleFunc|Handle|MethodFunc|Method|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE|Get|Post|Put|Patch|Delete|Head|Options|Connect|Trace|Any|All|Group|Route|Mount|PathPrefix|StripPrefix)\s*\(").is_match(src){return}
     let mut parser = Parser::new(unsafe { tree_sitter_go() });
-    let Some(tree) = parser.parse(&f.content) else {
+    let Some(mut tree) = parser.parse(&f.content) else {
         return;
     };
+    // A grammar gap in new(expr) must not mask unrelated calls as malformed.
+    // Keep the original tree for conservative recovery on real parse errors.
+    if unsafe { ts_tree_root_node(tree.0) }.has_error() {
+        if let Some(retry) = super::go_gap::retry_new_expression(&f.content) {
+            tree = retry;
+        }
+    }
     let mut pending = vec![(unsafe { ts_tree_root_node(tree.0) }, src.len(), 0usize)];
     let mut routers = Routers::default();
     let mut budget = (1usize << 21) + 64 * src.len();
@@ -644,11 +652,38 @@ fn prefer_placed(rows: Vec<Relation>) -> Vec<Relation> {
     unique
 }
 
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct GoRoutes {
+    named: Vec<Relation>,
+    inline: Vec<Relation>,
+    mask: Option<Vec<(usize, usize)>>,
+}
+
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Registered {
     let mut reg = Registered::default();
     let (mut named, mut inline, mut python) = (Vec::new(), Vec::new(), Vec::new());
     for f in &inv.files {
         match f.language.as_str() {
+            "Go" if f.resolution.is_some() => {
+                let mut slot = f.resolution.as_ref().unwrap().routes.lock().unwrap();
+                if let Some(saved) = slot.take() {
+                    if let Some(mask) = saved.mask {
+                        reg.masks.insert(f.path.clone(), mask);
+                    }
+                    named.extend(saved.named);
+                    inline.extend(saved.inline);
+                } else {
+                    let (n, i, failures) = (named.len(), inline.len(), reg.failures.len());
+                    go(f, &mut reg, &mut named, &mut inline);
+                    if failures == reg.failures.len() {
+                        *slot = Some(GoRoutes {
+                            named: named[n..].to_vec(),
+                            inline: inline[i..].to_vec(),
+                            mask: reg.masks.get(&f.path).cloned(),
+                        });
+                    }
+                }
+            }
             "Go" => go(f, &mut reg, &mut named, &mut inline),
             "Python" => tornado(f, &mut python),
             _ => {}

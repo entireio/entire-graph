@@ -1,0 +1,19 @@
+fixture-archive v1
+file "lib/example.dart" 270
+const int kThreshold = 3;
+final String kName = 'x';
+
+bool isReady(int n) => n > kThreshold;
+
+String describe(int n) {
+  final label = isReady(n) ? 'ready' : 'waiting';
+  return label;
+}
+
+class Counter {
+  int value = 0;
+  bool ready() {
+    return isReady(value);
+  }
+}
+

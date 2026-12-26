@@ -1,0 +1,18 @@
+fixture-archive v1
+file "Foo.swift" 32
+class Foo {
+    func run() {}
+}
+
+file "FooExt.swift" 38
+extension Foo {
+    func extra() {}
+}
+
+file "Use.swift" 61
+func useIt() {
+    let g = Foo()
+    g.run()
+    g.extra()
+}
+

@@ -1,0 +1,18 @@
+stats files=3 parsed=3 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages C++=semantic
+file "main.cpp" C++
+file "util.cpp" C++
+file "util.h" C++
+symbol C++:main.cpp:function:run 2-4 "void run()"
+symbol C++:util.cpp:function:greet#sig:dfc0d014449def75 3-4 "void greet()"
+symbol C++:util.cpp:function:greet#sig:dfc0d014449def75#2 7-8 "void greet()"
+CALLS C++:main.cpp:function:run -> C++:util.cpp:function:greet#sig:dfc0d014449def75 name_only 0.62 workspace/symbol
+CALLS C++:main.cpp:function:run -> C++:util.cpp:function:greet#sig:dfc0d014449def75#2 name_only 0.62 workspace/symbol
+CALLS file:util.h -> C++:util.cpp:function:greet#sig:dfc0d014449def75 name_only 0.62 workspace/symbol
+CALLS file:util.h -> C++:util.cpp:function:greet#sig:dfc0d014449def75#2 name_only 0.62 workspace/symbol
+DEFINES file:main.cpp -> C++:main.cpp:function:run exact 1 file/symbol
+DEFINES file:util.cpp -> C++:util.cpp:function:greet#sig:dfc0d014449def75 exact 1 file/symbol
+DEFINES file:util.cpp -> C++:util.cpp:function:greet#sig:dfc0d014449def75#2 exact 1 file/symbol
+IMPORTS file:main.cpp -> file:util.h import_resolved 0.95 module/file
+IMPORTS file:util.cpp -> file:util.h import_resolved 0.95 module/file
+records sha256 136fc339b74222bc294834e88fb70bcc79651a4f78bf7f48873884005ed5a8d9

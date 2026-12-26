@@ -1,0 +1,29 @@
+stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Svc.php" PHP
+file "Use.php" PHP
+symbol PHP:Svc.php:class:A 2-2 "class A"
+symbol PHP:Svc.php:method:A.run 2-2 "public function run(): void" qualified "A.run" in PHP:Svc.php:class:A
+symbol PHP:Svc.php:class:B 3-3 "class B"
+symbol PHP:Svc.php:method:B.run 3-3 "public function run(): void" qualified "B.run" in PHP:Svc.php:class:B
+symbol PHP:Use.php:class:Outer 2-5 "class Outer"
+symbol PHP:Use.php:method:Outer.plainProp 4-4 "public function plainProp(): void" qualified "Outer.plainProp" in PHP:Use.php:class:Outer
+symbol PHP:Use.php:class:Other 6-6 "class Other"
+symbol PHP:Use.php:method:Other.plain 6-6 "public function plain(): void" qualified "Other.plain" in PHP:Use.php:class:Other
+CALLS PHP:Use.php:method:Other.plain -> PHP:Svc.php:method:B.run type_inferred 0.8 module/symbol
+CALLS PHP:Use.php:method:Outer.plainProp -> PHP:Svc.php:method:A.run type_inferred 0.8 module/symbol
+CONTAINS PHP:Svc.php:class:A -> PHP:Svc.php:method:A.run exact 1 file/symbol
+CONTAINS PHP:Svc.php:class:B -> PHP:Svc.php:method:B.run exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Other -> PHP:Use.php:method:Other.plain exact 1 file/symbol
+CONTAINS PHP:Use.php:class:Outer -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:class:A exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:class:B exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:method:A.run exact 1 file/symbol
+DEFINES file:Svc.php -> PHP:Svc.php:method:B.run exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:class:Other exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:class:Outer exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Other.plain exact 1 file/symbol
+DEFINES file:Use.php -> PHP:Use.php:method:Outer.plainProp exact 1 file/symbol
+USES_TYPE PHP:Use.php:class:Other -> PHP:Svc.php:class:B import_resolved 0.85 module/symbol
+USES_TYPE PHP:Use.php:class:Outer -> PHP:Svc.php:class:A import_resolved 0.85 module/symbol
+records sha256 e0dd68f39cca785a3ca6604426103462f75e4a0c1a7659e53fb2d48774e8f7e8

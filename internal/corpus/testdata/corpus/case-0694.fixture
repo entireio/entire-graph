@@ -1,0 +1,26 @@
+fixture-archive v1
+file "Form1.Designer.cs" 69
+namespace F {
+public partial class Form1 {
+  public void B() { }
+}
+}
+
+file "Form1.cs" 152
+namespace F {
+public partial class Form1 {
+  public int Fact(int n) {
+    return n <= 1 ? 1 : n * Fact(n - 1);
+  }
+  public void A() {
+    B();
+  }
+}
+}
+
+file "one.cs" 111
+namespace G { public class One { public int P() { return 1; } public void Q() { R(); } public void R() { } } }
+
+file "one.ts" 108
+export function p1() { return 1; } export function q1() { return r1(); } export function r1() { return 2; }
+

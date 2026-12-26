@@ -1,0 +1,24 @@
+stats files=2 parsed=2 symbols=8 relations=11 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "src/ns.js" JavaScript
+file "src/use.js" JavaScript
+symbol JavaScript:src/ns.js:method:MN.helper 4-4 "MN.helper = function (g) { return g; };" qualified "MN.helper"
+symbol JavaScript:src/ns.js:method:MN.sub.deep 5-5 "MN.sub.deep = function (x) { return x; };" qualified "MN.sub.deep"
+symbol JavaScript:src/ns.js:function:Foo 6-6 "function Foo()"
+symbol JavaScript:src/ns.js:method:Foo.prototype.bar 7-7 "Foo.prototype.bar = function () { return this.baz(); };" qualified "Foo.prototype.bar"
+symbol JavaScript:src/ns.js:method:Foo.prototype.baz 8-8 "Foo.prototype.baz = function () { return 1; };" qualified "Foo.prototype.baz"
+symbol JavaScript:src/ns.js:function:control 11-11 "function control()"
+symbol JavaScript:src/use.js:function:caller 2-8 "function caller()"
+symbol JavaScript:src/use.js:function:unrelated 9-9 "function unrelated(x)"
+CALLS JavaScript:src/use.js:function:caller -> JavaScript:src/ns.js:function:Foo import_resolved 0.86 module/symbol
+CALLS JavaScript:src/use.js:function:caller -> JavaScript:src/ns.js:function:control import_resolved 0.86 module/symbol
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:function:Foo exact 1 file/symbol
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:function:control exact 1 file/symbol
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:Foo.prototype.bar exact 1 file/symbol
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:Foo.prototype.baz exact 1 file/symbol
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:MN.helper exact 1 file/symbol
+DEFINES file:src/ns.js -> JavaScript:src/ns.js:method:MN.sub.deep exact 1 file/symbol
+DEFINES file:src/use.js -> JavaScript:src/use.js:function:caller exact 1 file/symbol
+DEFINES file:src/use.js -> JavaScript:src/use.js:function:unrelated exact 1 file/symbol
+IMPORTS file:src/use.js -> file:src/ns.js import_resolved 0.95 module/file
+records sha256 f88dd5154644f67c03155c343c47d12bb3d785247f08e02b87c975f557effa99

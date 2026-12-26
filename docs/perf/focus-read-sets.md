@@ -21,8 +21,8 @@ and `Externals`.
 | Completeness scope | `completeness.go:62-107` via `neighbors.go:407`, `impact.go:434` | `Header.Stats.CompletenessLevel`, `Header.Completeness.Languages`, `Header.PartialFailures`, `Header.Warnings`; **scan of all `Files`** (`Path` → `Language`) | header + all file rows |
 | Source reader | `callsite.go:92-164` via `neighbors.go:170`, `impact.go:196`, `def.go:195` | `Header.Commit`, `Header.RepoRoot` | header |
 | `--symbol path:line` | `symbolref.go:51-79`, `matchSnapshotFilePath` `:150-171`, `snapshotFilePaths` `:174-180` | **scan of all `Files`** (`Path`), case-insensitive exact or unique suffix | the loader returns the full snapshot for any name ending `:<positive int>` (a superset of what `parseSymbolRef` treats as positional) |
-| Exact resolution | `resolveFocusSymbols` `symbolref.go:197-222`, `resolveFocusSymbolsByID` `:228-236`, `filterFocusSymbolsByLine` `:238-272` | **scan of all `Symbols`**: exact `ID` wins outright; else `strings.EqualFold` on `Name` OR `QualifiedName`; then `--file` (`EqualFold(FilePath)`), `--kind` (`EqualFold(Kind)`), `--line` (`StartLine`, `EndLine`) narrow | starting set: `id IN names` OR `name_fold IN fold(names)` OR `qname_fold IN fold(names)`. Filters only narrow, so this is a superset of every exact answer |
-| Fuzzy ladder | `resolveFocusSymbolsOrFuzzy` `symbolref.go:606-676`, `symbolNameMatchTier` `:680-713` | **ranks over every symbol** (`Name`, `QualifiedName`, `FilePath`, `Kind`, `StartLine`, `ID`) | not served focused: when exact resolution on a focused snapshot is empty, the verb reloads with `LoadOrBuildProviderSnapshot` before the ladder (Task 5) |
+| Exact resolution | `resolveFocusSymbols` `symbolref.go:197-222`, `resolveFocusSymbolsByID` `:228-236`, `filterFocusSymbolsByLine` `:238-272` | **scan of all `Symbols`**: exact `ID` wins outright; else `strings.EqualFold` on `Name` OR `QualifiedName` (or, for a name typed without accents, equality once the recorded name's Latin accents are removed); then `--file` (`EqualFold(FilePath)`), `--kind` (`EqualFold(Kind)`), `--line` (`StartLine`, `EndLine`) narrow; then only the closest spelling (exact, case-folded, accent-folded) stays, and Markdown headings drop when a code definition matched | starting set: `id IN names` OR `name_fold IN fold(names)` OR `qname_fold IN fold(names)`. Filters only narrow, so this is a superset of every exact answer that is not accent-folded; an accent-folded match is absent, so exact resolution misses on the focused snapshot and the verb reloads the full one |
+| Fuzzy ladder | `resolveFocusSymbolsOrFuzzy` `symbolref.go:606-676`, `resolveModulePathSymbols`, `symbolNameMatchTier` `:680-713` | **ranks over every symbol** (`Name`, `QualifiedName`, `FilePath`, `Kind`, `StartLine`, `ID`) | not served focused: when exact resolution on a focused snapshot is empty, the verb reloads with `LoadOrBuildProviderSnapshot` before the ladder (Task 5) |
 | Match bodies | `symbolMatchBodiesFromReader` `symbolref.go:754-799` | matched symbols' `FilePath`, `StartLine`, `EndLine`, `Name`, `QualifiedName`, `Kind` | starting set |
 
 ## neighbors (`neighbors.go`)
@@ -40,9 +40,11 @@ Load at `:155-161`; answer built by `buildNeighborResponseFromReader` `:335-499`
 | `--depth 2` | `:475-490` | **no second hop**: paths are the product of the focus's hop-1 incoming and outgoing edges |
 | Call sites | `annotateNeighborCallSites` `:532-563`, `callEvidenceSpan` `callsite.go:276` | incoming call-family edges' `Evidence` (span and written callee), source through the reader |
 
-Hop walk: hop 1 only, the requested relation type (plus `CONSTRUCTS` for
-`CALLS`), `In` unless `--direction out`, `Out` unless `--direction in`. No
-containment reads.
+Hop walk: hop 1, the requested relation type (plus `CONSTRUCTS` for
+`CALLS`), `In` unless `--direction out`, `Out` unless `--direction in`; then
+a terminal hop of outgoing `TESTS` from the symbols hop 1 reached, which
+`markTestScopedEndpoints` reads to classify test-scope endpoints (a Rust
+`#[cfg(test)]` module). No containment reads.
 
 ## impact (`impact.go`)
 
@@ -62,6 +64,9 @@ Load at `:183`; answer built by `buildImpactResponseFromReader` `:367-633`.
 
 Hop walk: hop 1 is call family + type family + `DATA_FLOWS`, both directions.
 Hop 2 (depth 2 only) is incoming call family only, from the hop-1 callers.
+Each caller hop is followed by a terminal hop of outgoing `TESTS` from the
+callers it reached, which `markTestScopedEndpoints` reads to tell test callers
+from production callers.
 `FILE_CHANGES_WITH` is never a hop: the focus file's co-change edges come from
 the post-load history splice, which covers every file.
 

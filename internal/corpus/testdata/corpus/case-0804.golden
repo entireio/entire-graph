@@ -1,0 +1,26 @@
+stats files=4 parsed=4 symbols=7 relations=11 partial_failures=0 completeness=ok
+languages Python=semantic
+file "naïve.py" Python
+file "plain.py" Python
+file "say \"hi\".py" Python
+file "中文/用户.py" Python
+external external:import:plain.plain import "plain.plain"
+symbol Python:naïve.py:function:naive 2-3 "def naive()"
+symbol Python:naïve.py:function:added 4-5 "def added()"
+symbol Python:plain.py:function:plain 1-2 "def plain()"
+symbol Python:say "hi".py:function:sayhi 1-2 "def sayhi()"
+symbol Python:say "hi".py:function:q 3-3 "def q()"
+symbol Python:中文/用户.py:function:yonghu 1-2 "def yonghu()"
+symbol Python:中文/用户.py:function:added_cn 3-4 "def added_cn()"
+CALLS Python:naïve.py:function:naive -> Python:plain.py:function:plain import_resolved 0.86 module/symbol
+DATA_FLOWS Python:plain.py:function:plain -> Python:naïve.py:function:naive import_resolved 0.75 module/symbol
+DEFINES file:naïve.py -> Python:naïve.py:function:added exact 1 file/symbol
+DEFINES file:naïve.py -> Python:naïve.py:function:naive exact 1 file/symbol
+DEFINES file:plain.py -> Python:plain.py:function:plain exact 1 file/symbol
+DEFINES file:say "hi".py -> Python:say "hi".py:function:q exact 1 file/symbol
+DEFINES file:say "hi".py -> Python:say "hi".py:function:sayhi exact 1 file/symbol
+DEFINES file:中文/用户.py -> Python:中文/用户.py:function:added_cn exact 1 file/symbol
+DEFINES file:中文/用户.py -> Python:中文/用户.py:function:yonghu exact 1 file/symbol
+IMPORTS file:naïve.py -> external:import:plain.plain name_only 0.8 external/external
+IMPORTS file:naïve.py -> file:plain.py import_resolved 0.88 module/file
+records sha256 3e690c7c5bccf76e2025f39f0545e7a43d53a85b0c335610974d0477f4239b2b

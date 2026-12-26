@@ -1,0 +1,25 @@
+fixture-archive v1
+file "src/barrel2.ts" 36
+export { formatDate } from "@/lib";
+
+file "src/consumer.ts" 84
+import { formatDate } from "@/lib";
+export function use1() { return formatDate(); }
+
+file "src/consumer2.ts" 88
+import { formatDate } from "./barrel2";
+export function use2() { return formatDate(); }
+
+file "src/direct.ts" 90
+import { formatDate } from "@/lib/utils";
+export function use3() { return formatDate(); }
+
+file "src/lib/index.ts" 42
+export { formatDate } from "@/lib/utils";
+
+file "src/lib/utils.ts" 45
+export function formatDate() { return "d"; }
+
+file "tsconfig.json" 62
+{"compilerOptions":{"baseUrl":".","paths":{"@/*":["src/*"]}}}
+

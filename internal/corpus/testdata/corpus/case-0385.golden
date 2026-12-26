@@ -1,0 +1,49 @@
+stats files=7 parsed=7 symbols=10 relations=26 partial_failures=0 completeness=ok
+languages Python=semantic
+file "child.py" Python
+file "pkg/__init__.py" Python
+file "pkg/base.py" Python
+file "x/__init__.py" Python
+file "x/dup.py" Python
+file "y/__init__.py" Python
+file "y/dup.py" Python
+external external:import:typing import "typing"
+external external:import:typing.Generic import "typing.Generic"
+external external:import:typing.TypeVar import "typing.TypeVar"
+symbol Python:child.py:class:A 8-9 "class A(B)"
+symbol Python:child.py:class:C 12-13 "class C(Base)"
+symbol Python:child.py:class:D 16-17 "class D(pkg.base.Base)"
+symbol Python:child.py:class:E 20-21 "class E(GBase[int])"
+symbol Python:child.py:class:F 24-25 "class F(Dup)"
+symbol Python:pkg/base.py:class:Base 5-7 "class Base"
+symbol Python:pkg/base.py:method:Base.run 6-7 "def run(self)" qualified "Base.run" in Python:pkg/base.py:class:Base
+symbol Python:pkg/base.py:class:GBase 10-11 "class GBase(Generic[T])"
+symbol Python:x/dup.py:class:Dup 1-2 "class Dup"
+symbol Python:y/dup.py:class:Dup 1-2 "class Dup"
+CONTAINS Python:pkg/base.py:class:Base -> Python:pkg/base.py:method:Base.run exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:class:A exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:class:C exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:class:D exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:class:E exact 1 file/symbol
+DEFINES file:child.py -> Python:child.py:class:F exact 1 file/symbol
+DEFINES file:pkg/base.py -> Python:pkg/base.py:class:Base exact 1 file/symbol
+DEFINES file:pkg/base.py -> Python:pkg/base.py:class:GBase exact 1 file/symbol
+DEFINES file:pkg/base.py -> Python:pkg/base.py:method:Base.run exact 1 file/symbol
+DEFINES file:x/dup.py -> Python:x/dup.py:class:Dup exact 1 file/symbol
+DEFINES file:y/dup.py -> Python:y/dup.py:class:Dup exact 1 file/symbol
+EXTENDS Python:child.py:class:A -> Python:pkg/base.py:class:Base name_only 0.85 module/symbol
+EXTENDS Python:child.py:class:C -> Python:pkg/base.py:class:Base name_only 0.85 module/symbol
+EXTENDS Python:child.py:class:D -> Python:pkg/base.py:class:Base name_only 0.85 module/symbol
+EXTENDS Python:child.py:class:F -> Python:y/dup.py:class:Dup name_only 0.85 module/symbol
+IMPORTS file:child.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:child.py -> file:pkg/base.py import_resolved 0.88 module/file
+IMPORTS file:child.py -> file:y/dup.py import_resolved 0.88 module/file
+IMPORTS file:pkg/__init__.py -> file:pkg/base.py import_resolved 0.95 module/file
+IMPORTS file:pkg/base.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:pkg/base.py -> external:import:typing.Generic name_only 0.8 external/external
+IMPORTS file:pkg/base.py -> external:import:typing.TypeVar name_only 0.8 external/external
+INHERITS Python:child.py:class:A -> Python:pkg/base.py:class:Base name_only 0.85 module/symbol
+INHERITS Python:child.py:class:C -> Python:pkg/base.py:class:Base name_only 0.85 module/symbol
+INHERITS Python:child.py:class:D -> Python:pkg/base.py:class:Base name_only 0.85 module/symbol
+INHERITS Python:child.py:class:F -> Python:y/dup.py:class:Dup name_only 0.85 module/symbol
+records sha256 c056674b87cab0ecc761e5ad9cfdb44012091904079f414f4ee53492ad5c13f9

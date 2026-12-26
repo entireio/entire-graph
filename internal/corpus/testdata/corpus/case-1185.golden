@@ -1,0 +1,31 @@
+stats files=4 parsed=4 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "repo.js" JavaScript
+file "repo2.ts" TypeScript
+file "use.js" JavaScript
+file "use2.ts" TypeScript
+symbol JavaScript:repo.js:class:Repo 1-1 "class Repo"
+symbol JavaScript:repo.js:method:Repo.save 1-1 "static save()" qualified "Repo.save" in JavaScript:repo.js:class:Repo
+symbol TypeScript:repo2.ts:class:Repo2 1-1 "class Repo2"
+symbol TypeScript:repo2.ts:method:Repo2.save 1-1 "static save()" qualified "Repo2.save" in TypeScript:repo2.ts:class:Repo2
+symbol JavaScript:use.js:function:go 2-2 "function go()"
+symbol TypeScript:use2.ts:function:go2 2-2 "function go2()"
+symbol TypeScript:use2.ts:function:hidden 3-3 "function hidden(Repo2x)"
+symbol TypeScript:use2.ts:method:save 3-3 "save()"
+CALLS JavaScript:use.js:function:go -> JavaScript:repo.js:method:Repo.save name_only 0.66 module/symbol
+CALLS TypeScript:use2.ts:function:go2 -> TypeScript:repo2.ts:method:Repo2.save type_inferred 0.82 module/symbol
+CALLS TypeScript:use2.ts:function:hidden -> TypeScript:repo2.ts:method:Repo2.save type_inferred 0.82 module/symbol
+CONTAINS JavaScript:repo.js:class:Repo -> JavaScript:repo.js:method:Repo.save exact 1 file/symbol
+CONTAINS TypeScript:repo2.ts:class:Repo2 -> TypeScript:repo2.ts:method:Repo2.save exact 1 file/symbol
+DEFINES file:repo.js -> JavaScript:repo.js:class:Repo exact 1 file/symbol
+DEFINES file:repo.js -> JavaScript:repo.js:method:Repo.save exact 1 file/symbol
+DEFINES file:repo2.ts -> TypeScript:repo2.ts:class:Repo2 exact 1 file/symbol
+DEFINES file:repo2.ts -> TypeScript:repo2.ts:method:Repo2.save exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:go exact 1 file/symbol
+DEFINES file:use2.ts -> TypeScript:use2.ts:function:go2 exact 1 file/symbol
+DEFINES file:use2.ts -> TypeScript:use2.ts:function:hidden exact 1 file/symbol
+DEFINES file:use2.ts -> TypeScript:use2.ts:method:save exact 1 file/symbol
+IMPORTS file:use.js -> file:repo.js import_resolved 0.95 module/file
+IMPORTS file:use2.ts -> file:repo2.ts import_resolved 0.95 module/file
+SIMILAR_TO TypeScript:use2.ts:function:hidden -> TypeScript:use2.ts:method:save pattern 1 workspace/symbol
+records sha256 58b1e21b30fda66ff145aa12dffc648aaffddcee15f899f5c5400ea2293dc0f1

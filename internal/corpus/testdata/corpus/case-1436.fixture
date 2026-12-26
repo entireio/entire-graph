@@ -1,0 +1,33 @@
+fixture-archive v1
+file "lib/src/home.dart" 394
+import 'service.dart';
+
+class Home {
+  final AuthService auth = AuthService();
+  AuthService plain;
+  Home(this.plain);
+
+  bool ready() {
+    return auth.signedIn();
+  }
+  bool viaPlain() {
+    return plain.signedIn();
+  }
+  bool viaLocal() {
+    final AuthService a = AuthService();
+    return a.signedIn();
+  }
+  bool viaLocalVar() {
+    var a = AuthService();
+    return a.signedIn();
+  }
+}
+
+file "lib/src/service.dart" 49
+class AuthService {
+  bool signedIn() => true;
+}
+
+file "pubspec.yaml" 12
+name: repro
+

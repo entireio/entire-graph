@@ -1,0 +1,58 @@
+stats files=4 parsed=4 symbols=11 relations=30 partial_failures=0 completeness=ok
+languages HCL=semantic
+file "main.tf" HCL
+file "modules/vpc/main.tf" HCL
+file "net.tf" HCL
+file "prod.tfvars" HCL
+external external:config:aws_instance.web config "aws_instance.web"
+external external:config:aws_subnet.a config "aws_subnet.a"
+external external:config:aws_vpc.inner config "aws_vpc.inner"
+external external:config:aws_vpc.main config "aws_vpc.main"
+external external:config:data.aws_ami.ubuntu config "data.aws_ami.ubuntu"
+external external:config:locals config "locals"
+external external:config:module.vpc config "module.vpc"
+external external:config:output.ip config "output.ip"
+external external:config:var.cidr config "var.cidr"
+external external:config:var.region config "var.region"
+symbol HCL:main.tf:block:variable.region 1-1 "variable \"region\"" qualified "variable.region"
+symbol HCL:main.tf:block:locals 2-2 "locals"
+symbol HCL:main.tf:block:data.aws_ami.ubuntu 3-3 "data \"aws_ami\" \"ubuntu\"" qualified "data.aws_ami.ubuntu"
+symbol HCL:main.tf:block:resource.aws_instance.web 4-8 "resource \"aws_instance\" \"web\"" qualified "resource.aws_instance.web"
+symbol HCL:main.tf:block:module.vpc 9-12 "module \"vpc\"" qualified "module.vpc"
+symbol HCL:main.tf:block:output.ip 13-13 "output \"ip\"" qualified "output.ip"
+symbol HCL:modules/vpc/main.tf:block:variable.cidr 1-1 "variable \"cidr\"" qualified "variable.cidr"
+symbol HCL:modules/vpc/main.tf:block:resource.aws_vpc.inner 2-2 "resource \"aws_vpc\" \"inner\"" qualified "resource.aws_vpc.inner"
+symbol HCL:net.tf:block:resource.aws_vpc.main 1-1 "resource \"aws_vpc\" \"main\"" qualified "resource.aws_vpc.main"
+symbol HCL:net.tf:block:resource.aws_subnet.a 2-2 "resource \"aws_subnet\" \"a\"" qualified "resource.aws_subnet.a"
+symbol HCL:prod.tfvars:setting:region 1-1 "region = \"eu-west-1\""
+CONFIGURES HCL:main.tf:block:data.aws_ami.ubuntu -> external:config:data.aws_ami.ubuntu pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:locals -> external:config:locals pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:module.vpc -> external:config:module.vpc pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:output.ip -> external:config:output.ip pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:resource.aws_instance.web -> external:config:aws_instance.web pattern 0.9 external/config
+CONFIGURES HCL:main.tf:block:variable.region -> external:config:var.region pattern 0.9 external/config
+CONFIGURES HCL:modules/vpc/main.tf:block:resource.aws_vpc.inner -> external:config:aws_vpc.inner pattern 0.9 external/config
+CONFIGURES HCL:modules/vpc/main.tf:block:variable.cidr -> external:config:var.cidr pattern 0.9 external/config
+CONFIGURES HCL:net.tf:block:resource.aws_subnet.a -> external:config:aws_subnet.a pattern 0.9 external/config
+CONFIGURES HCL:net.tf:block:resource.aws_vpc.main -> external:config:aws_vpc.main pattern 0.9 external/config
+DEFINES file:main.tf -> HCL:main.tf:block:data.aws_ami.ubuntu exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:locals exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:module.vpc exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:output.ip exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:resource.aws_instance.web exact 1 file/symbol
+DEFINES file:main.tf -> HCL:main.tf:block:variable.region exact 1 file/symbol
+DEFINES file:modules/vpc/main.tf -> HCL:modules/vpc/main.tf:block:resource.aws_vpc.inner exact 1 file/symbol
+DEFINES file:modules/vpc/main.tf -> HCL:modules/vpc/main.tf:block:variable.cidr exact 1 file/symbol
+DEFINES file:net.tf -> HCL:net.tf:block:resource.aws_subnet.a exact 1 file/symbol
+DEFINES file:net.tf -> HCL:net.tf:block:resource.aws_vpc.main exact 1 file/symbol
+DEFINES file:prod.tfvars -> HCL:prod.tfvars:setting:region exact 1 file/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:module.vpc -> HCL:main.tf:block:locals exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:module.vpc -> HCL:modules/vpc/main.tf:block:variable.cidr exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:output.ip -> HCL:main.tf:block:resource.aws_instance.web exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_instance.web -> HCL:main.tf:block:data.aws_ami.ubuntu exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_instance.web -> HCL:main.tf:block:variable.region exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:main.tf:block:resource.aws_instance.web -> HCL:net.tf:block:resource.aws_vpc.main exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:modules/vpc/main.tf:block:resource.aws_vpc.inner -> HCL:modules/vpc/main.tf:block:variable.cidr exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:net.tf:block:resource.aws_subnet.a -> HCL:net.tf:block:resource.aws_vpc.main exact 0.85 module/symbol
+RESOURCE_DEPENDS_ON HCL:net.tf:block:resource.aws_vpc.main -> HCL:main.tf:block:locals exact 0.85 module/symbol
+records sha256 57f13bdade2e8aee71429c0d490134d310ac819f89adbe4d4c42dfa5de18f751

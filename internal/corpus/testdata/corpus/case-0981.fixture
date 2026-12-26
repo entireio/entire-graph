@@ -1,0 +1,16 @@
+fixture-archive v1
+file "app/UserController.php" 126
+<?php
+namespace App;
+class UserController { public function index() {} public function show() {} public function plain() {} }
+
+file "routes/web.php" 300
+<?php
+use App\UserController;
+Route::prefix('/api')->group(function () {
+    Route::get('/users', [UserController::class, 'index']);
+    Route::get('/x', function () { return 1; });
+    Route::get('/late', [UserController::class, 'show']);
+});
+Route::get('/plain', [UserController::class, 'plain']);
+

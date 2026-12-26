@@ -1,0 +1,47 @@
+stats files=4 parsed=4 symbols=12 relations=28 partial_failures=0 completeness=ok
+languages C#=semantic TypeScript=semantic
+file "Form1.Designer.cs" C#
+file "Form1.cs" C#
+file "one.cs" C#
+file "one.ts" TypeScript
+symbol C#:Form1.Designer.cs:class:Form1 2-4 "public partial class Form1"
+symbol C#:Form1.Designer.cs:method:Form1.B 3-3 "public void B()" qualified "Form1.B" in C#:Form1.Designer.cs:class:Form1
+symbol C#:Form1.cs:class:Form1 2-9 "public partial class Form1"
+symbol C#:Form1.cs:method:Form1.Fact 3-5 "public int Fact(int n)" qualified "Form1.Fact" in C#:Form1.cs:class:Form1
+symbol C#:Form1.cs:method:Form1.A 6-8 "public void A()" qualified "Form1.A" in C#:Form1.cs:class:Form1
+symbol C#:one.cs:class:One 1-1 "public class One"
+symbol C#:one.cs:method:One.P 1-1 "public int P()" qualified "One.P" in C#:one.cs:class:One
+symbol C#:one.cs:method:One.Q 1-1 "public void Q()" qualified "One.Q" in C#:one.cs:class:One
+symbol C#:one.cs:method:One.R 1-1 "public void R()" qualified "One.R" in C#:one.cs:class:One
+symbol TypeScript:one.ts:function:p1 1-1 "function p1()"
+symbol TypeScript:one.ts:function:q1 1-1 "function q1()"
+symbol TypeScript:one.ts:function:r1 1-1 "function r1()"
+CALLS C#:Form1.cs:method:Form1.A -> C#:Form1.Designer.cs:method:Form1.B name_only 0.68 workspace/symbol
+CALLS C#:one.cs:method:One.Q -> C#:one.cs:method:One.R exact 0.92 file/symbol
+CALLS TypeScript:one.ts:function:q1 -> TypeScript:one.ts:function:r1 exact 0.92 file/symbol
+CONTAINS C#:Form1.Designer.cs:class:Form1 -> C#:Form1.Designer.cs:method:Form1.B exact 1 file/symbol
+CONTAINS C#:Form1.Designer.cs:class:Form1 -> C#:Form1.cs:method:Form1.A exact 1 module/symbol
+CONTAINS C#:Form1.Designer.cs:class:Form1 -> C#:Form1.cs:method:Form1.Fact exact 1 module/symbol
+CONTAINS C#:one.cs:class:One -> C#:one.cs:method:One.P exact 1 file/symbol
+CONTAINS C#:one.cs:class:One -> C#:one.cs:method:One.Q exact 1 file/symbol
+CONTAINS C#:one.cs:class:One -> C#:one.cs:method:One.R exact 1 file/symbol
+DATA_FLOWS TypeScript:one.ts:function:r1 -> TypeScript:one.ts:function:q1 exact 0.75 file/symbol
+DEFINES file:Form1.Designer.cs -> C#:Form1.Designer.cs:class:Form1 exact 1 file/symbol
+DEFINES file:Form1.Designer.cs -> C#:Form1.Designer.cs:method:Form1.B exact 1 file/symbol
+DEFINES file:Form1.cs -> C#:Form1.cs:class:Form1 exact 1 file/symbol
+DEFINES file:Form1.cs -> C#:Form1.cs:method:Form1.A exact 1 file/symbol
+DEFINES file:Form1.cs -> C#:Form1.cs:method:Form1.Fact exact 1 file/symbol
+DEFINES file:one.cs -> C#:one.cs:class:One exact 1 file/symbol
+DEFINES file:one.cs -> C#:one.cs:method:One.P exact 1 file/symbol
+DEFINES file:one.cs -> C#:one.cs:method:One.Q exact 1 file/symbol
+DEFINES file:one.cs -> C#:one.cs:method:One.R exact 1 file/symbol
+DEFINES file:one.ts -> TypeScript:one.ts:function:p1 exact 1 file/symbol
+DEFINES file:one.ts -> TypeScript:one.ts:function:q1 exact 1 file/symbol
+DEFINES file:one.ts -> TypeScript:one.ts:function:r1 exact 1 file/symbol
+SIMILAR_TO C#:one.cs:method:One.P -> C#:one.cs:method:One.Q pattern 1 workspace/symbol
+SIMILAR_TO C#:one.cs:method:One.P -> C#:one.cs:method:One.R pattern 1 workspace/symbol
+SIMILAR_TO C#:one.cs:method:One.Q -> C#:one.cs:method:One.R pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:one.ts:function:p1 -> TypeScript:one.ts:function:q1 pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:one.ts:function:p1 -> TypeScript:one.ts:function:r1 pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:one.ts:function:q1 -> TypeScript:one.ts:function:r1 pattern 1 workspace/symbol
+records sha256 7b61a449caaaaeb805e62cddbf53402c038205f9cdd20a82e83afbf7f6a16709

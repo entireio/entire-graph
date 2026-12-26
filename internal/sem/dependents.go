@@ -11,7 +11,11 @@ import (
 	"github.com/entireio/entire-graph/internal/gitutil"
 )
 
-type referenceIndex map[string]map[string]struct{}
+// referenceIndex maps a changed short name to the entities that reference it,
+// each keyed by path#kind:name with the language of the file it is in. The
+// language lets a count stay within the changed entity's language family: a
+// TypeScript parse() is not a dependent of a Rust parse().
+type referenceIndex map[string]map[string]string
 
 // dependentsScanOptions bounds and instruments the reference scan. The zero
 // value keeps the historical behavior: no progress reporting, no deadline.
@@ -54,10 +58,10 @@ func addDependentCountsWithProgress(ctx context.Context, repo, head string, resu
 	result.Warnings = append(result.Warnings, warnings...)
 
 	for fileIndex := range result.Files {
+		language := result.Files[fileIndex].Language
 		for changeIndex := range result.Files[fileIndex].Changes {
 			change := &result.Files[fileIndex].Changes[changeIndex]
-			name := referenceName(*change)
-			change.DependentsCount = len(index[name])
+			change.DependentsCount = countSameFamilyReferences(index[referenceName(*change)], language)
 		}
 	}
 	setDependentsEvidence(result, warnings)
@@ -101,6 +105,20 @@ func dependentsEvidenceState(warnings []ProviderWarning) EvidenceState {
 	return EvidencePartial
 }
 
+// countSameFamilyReferences counts the referencing entities that could resolve
+// to a declaration in language. A short-name match in a language that cannot
+// share relations with it is a collision, not a dependent. An unknown language
+// on either side keeps the reference, as the count did before it was scoped.
+func countSameFamilyReferences(references map[string]string, language string) int {
+	count := 0
+	for _, referenceLanguage := range references {
+		if language == "" || referenceLanguage == "" || LanguagesMayShareRelations(language, referenceLanguage) {
+			count++
+		}
+	}
+	return count
+}
+
 func changedReferenceNames(result Result) map[string]struct{} {
 	out := map[string]struct{}{}
 	for _, file := range result.Files {
@@ -138,6 +156,7 @@ type candidateScan struct {
 type referenceHit struct {
 	token     string
 	entityKey string
+	language  string
 }
 
 // errDependentsScanStopped unwinds the pipeline when the budget runs out. It
@@ -154,7 +173,7 @@ func dependentsScanWorkers() int {
 func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, names map[string]struct{}, options dependentsScanOptions) (referenceIndex, []ProviderWarning, error) {
 	index := referenceIndex{}
 	for name := range names {
-		index[name] = map[string]struct{}{}
+		index[name] = map[string]string{}
 	}
 	if len(names) == 0 {
 		return index, nil, nil
@@ -320,9 +339,10 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 	// resolve up to 128 exact paths per bounded metadata subprocess. If the
 	// primary content batch failed to start, every readable candidate uses the
 	// same primed fallback instead.
+	route := newLanguageRouter()
 	limitedPaths := make([]string, 0, len(files))
 	for _, path := range files {
-		if !Supported(path) || !gitutil.IsCanonicalGitTreePath(path) {
+		if !route.supports(path) || !gitutil.IsCanonicalGitTreePath(path) {
 			continue
 		}
 		if batchErr != nil || !batch.IsPathSafe(path) {
@@ -373,7 +393,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 		if out, stop := abandon(); stop {
 			return out
 		}
-		if !Supported(path) {
+		if !route.supports(path) {
 			return scan
 		}
 		content, ok, err := readFile(path)
@@ -466,6 +486,10 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 		if status.ParseError && isCandidate(content) {
 			scan.warnings = append(scan.warnings, dependentsParseFailureWarning(path, status))
 		}
+		language := ""
+		if spec, ok := languageForContent(path, content); ok {
+			language = spec.language
+		}
 		lines := strings.Split(content, "\n")
 		for _, entity := range entities {
 			block := entityBlock(lines, entity)
@@ -482,7 +506,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 					return
 				}
 				if _, isRelevant := relevant[token]; isRelevant {
-					scan.hits = append(scan.hits, referenceHit{token: token, entityKey: entityKey})
+					scan.hits = append(scan.hits, referenceHit{token: token, entityKey: entityKey, language: language})
 				}
 			})
 		}
@@ -504,7 +528,7 @@ func buildReferenceIndexWithProgress(ctx context.Context, repo, head string, nam
 			}
 			warnings = append(warnings, scan.warnings...)
 			for _, hit := range scan.hits {
-				index[hit.token][hit.entityKey] = struct{}{}
+				index[hit.token][hit.entityKey] = hit.language
 			}
 			return nil
 		})

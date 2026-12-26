@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Animal.h" 120
+#import <Foundation/Foundation.h>
+@interface Animal : NSObject
+- (void)speak;
++ (Animal *)make;
+@end
+void helper(void);
+
+file "Animal.m" 142
+#import "Animal.h"
+@implementation Animal
+- (void)speak {
+}
++ (Animal *)make {
+    return [[Animal alloc] init];
+}
+@end
+void helper(void) {
+}
+
+file "main.m" 112
+#import "Animal.h"
+int main(void) {
+    Animal *a = [Animal make];
+    [a speak];
+    helper();
+    return 0;
+}
+

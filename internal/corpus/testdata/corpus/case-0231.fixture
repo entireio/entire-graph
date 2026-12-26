@@ -1,0 +1,16 @@
+fixture-archive v1
+file "base.py" 71
+class Base:
+    def go(self):
+        return 1
+
+class Config:
+    pass
+
+file "child.py" 111
+from base import Base, Config
+
+class Child(Base):
+    def run(self, cfg: Config) -> Config:
+        return cfg
+

@@ -417,24 +417,30 @@ driver2 <- function() {
 // across the boundary.
 //
 // The fixture is built so the two halves discriminate independently:
-//   - alpha_only exists ONLY in Python and is called from Python, in a
-//     DIFFERENT file. It must resolve, which proves the gate is reachable and
-//     that the filter has not simply disabled cross-file resolution.
-//   - beta_only exists ONLY in Ruby and is called from Python. It must NOT
-//     resolve, because Python cannot call a Ruby function.
+//   - alpha_only exists ONLY in a classic JavaScript script and is called
+//     from another script, in a DIFFERENT file. Scripts share one global
+//     scope, so it must resolve, which proves the gate is reachable and that
+//     the filter has not simply disabled cross-file resolution. (A Python
+//     file sees another file's names only through an import, so it cannot
+//     carry this half.)
+//   - beta_only exists ONLY in Ruby and is called from JavaScript. It must
+//     NOT resolve, because JavaScript cannot call a Ruby function.
 //
 // Without the second half a filter that broke all cross-file bare-name calls
 // would pass; without the first half a filter that did nothing would pass.
 func TestBareNameCallDoesNotCrossLanguages(t *testing.T) {
 	repo := t.TempDir()
-	writeFile(t, repo, "py/caller.py", `def driver_py():
-    return alpha_only(1)
+	writeFile(t, repo, "js/caller.js", `function driver_js() {
+  return alpha_only(1);
+}
 `)
-	writeFile(t, repo, "py/defs.py", `def alpha_only(x):
-    return x + 1
+	writeFile(t, repo, "js/defs.js", `function alpha_only(x) {
+  return x + 1;
+}
 `)
-	writeFile(t, repo, "py/caller2.py", `def driver2_py():
-    return beta_only(1)
+	writeFile(t, repo, "js/caller2.js", `function driver2_js() {
+  return beta_only(1);
+}
 `)
 	writeFile(t, repo, "rb/defs.rb", `def beta_only(x)
   x + 1
@@ -451,7 +457,7 @@ end
 	}
 
 	// The gate must still work within one language, across files.
-	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "driver_py", "alpha_only") {
+	if !hasRelationByLastSegment(snapshot.Relations, "CALLS", "driver_js", "alpha_only") {
 		t.Fatalf("a cross-file bare-name call inside one language must still resolve: %#v",
 			relationsOfType(snapshot.Relations, "CALLS"))
 	}

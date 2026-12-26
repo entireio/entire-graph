@@ -1,0 +1,25 @@
+fixture-archive v1
+file "src/flask/__init__.py" 23
+from .app import Flask
+
+file "src/flask/app.py" 49
+class Flask:
+    def run(self):
+        return 1
+
+file "tests/test_basic.py" 175
+import flask
+from flask import Flask
+
+
+def test_run(app: flask.Flask):
+    return app.run()
+
+
+def test_make():
+    return Flask()
+
+
+def test_make2():
+    return flask.Flask()
+

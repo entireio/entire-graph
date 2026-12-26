@@ -1,0 +1,42 @@
+fixture-archive v1
+file "lib/config.js" 57
+function load() { return 1; }
+module.exports = { load };
+
+file "lib/config2.js" 55
+function load() { return 1; }
+export default { load };
+
+file "server.js" 105
+const cfg = require('./lib/config');
+function start() { return cfg.load(); }
+module.exports = { start };
+
+file "server2.js" 81
+import cfg from './lib/config2';
+export function start2() { return cfg.load(); }
+
+file "src/App.tsx" 297
+import './Side';
+import type { Foo } from './Types';
+declare function lazy(f:any):any;
+const LazyPage = lazy(() => import('./Page'));
+export async function loadHook() { const { useThing } = await import('./Hook'); return useThing(); }
+import legacy = require('./Legacy');
+export const z = legacy;
+
+file "src/Hook.ts" 41
+export function useThing() { return 1; }
+
+file "src/Legacy.ts" 19
+export = { a: 1 };
+
+file "src/Page.tsx" 48
+export default function Page() { return null; }
+
+file "src/Side.ts" 23
+export const side = 1;
+
+file "src/Types.ts" 26
+export type Foo = number;
+

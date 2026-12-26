@@ -7,7 +7,17 @@ cd "$repo_root"
 version=${VERSION:-$(git describe --tags --always --dirty 2>/dev/null || printf 'dev')}
 asset_version=${version#v}
 out_dir=${OUT_DIR:-dist/release-$version}
-targets=${ENTIRE_RELEASE_TARGETS:-$(go env GOOS)/$(go env GOARCH)}
+host="$(go env GOHOSTOS)/$(go env GOHOSTARCH)"
+target=${ENTIRE_RELEASE_TARGET:-$host}
+case "$target" in
+	linux/amd64|linux/arm64|darwin/amd64|darwin/arm64) python=python3 ;;
+	windows/amd64) python=python ;;
+	*) echo "unsupported release target: $target" >&2; exit 1 ;;
+esac
+if [ "$target" != "$host" ]; then
+	echo "build the release on $target to match the native Rust companion (host is $host)" >&2
+	exit 1
+fi
 
 # Release archives are immutable once published, so refuse to build one that
 # would ship statically linked third-party code with no attribution. NOTICES is
@@ -55,11 +65,6 @@ archive_windows() {
 build_target() {
 	goos=${1%/*}
 	goarch=${1#*/}
-	if [ "$goos" = "$goarch" ] || [ -z "$goos" ] || [ -z "$goarch" ]; then
-		printf 'invalid target %s; expected GOOS/GOARCH\n' "$1" >&2
-		return 1
-	fi
-
 	bin="entire-graph"
 	case "$goos" in
 		windows) bin="$bin.exe" ;;
@@ -84,10 +89,14 @@ build_target() {
 			*) cgo_ldflags="${cgo_ldflags:+$cgo_ldflags }-static" ;;
 		esac
 	fi
+	# Entire's index installer extracts just the host. Use the staged bytes
+	# for go:embed without copying a generated file into the source tree.
+	"$python" scripts/graph-core.py stage "$work"
 	GOOS="$goos" GOARCH="$goarch" CGO_ENABLED="${CGO_ENABLED:-1}" CGO_LDFLAGS="$cgo_ldflags" \
-		go build -trimpath -ldflags "-s -w -X main.version=$version" \
+		go build -trimpath -tags graph_release -overlay "$work/overlay.json" -ldflags "-s -w -X main.version=$version" \
 		-o "$work/$bin" ./cmd/entire-graph
 
+	rm "$work/overlay.json" "$work/standalone-graph.sha256" "$work/standalone-graph.bin.zst"
 	cp README.md LICENSE NOTICES entire-plugin.yml "$work/"
 	if [ "$goos" = "windows" ]; then
 		archive_windows "$work" "$archive"
@@ -110,8 +119,6 @@ sign_artifact() {
 	fi
 }
 
-for target in $targets; do
-	build_target "$target"
-done
+build_target "$target"
 
 printf 'wrote %s\n' "$out_dir" >&2

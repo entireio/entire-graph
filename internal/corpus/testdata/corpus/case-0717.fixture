@@ -1,0 +1,14 @@
+fixture-archive v1
+file "t.cpp" 186
+class T {};
+template <typename T>
+class Box {
+public:
+    T item;
+    T get() { return item; }
+};
+template <typename K, typename V>
+V lookup(K k) { return V(); }
+class K {};
+class V {};
+

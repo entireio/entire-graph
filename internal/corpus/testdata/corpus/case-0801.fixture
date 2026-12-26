@@ -1,0 +1,28 @@
+fixture-archive v1
+file "islem.py" 143
+def İslemYap():
+    return 1
+
+def İkinci():
+    return İslemYap()
+
+def caller():
+    return İkinci()
+
+def ascii_ctl():
+    return caller()
+
+file "t.go" 127
+package t
+
+func İslemYap() int { return 1 }
+
+func Çağır() int { return İslemYap() }
+
+func Ctl() int { return Çağır() }
+
+file "t.js" 110
+function İçerik() { return 1 }
+function straße() { return İçerik() }
+function ctl() { return straße() }
+

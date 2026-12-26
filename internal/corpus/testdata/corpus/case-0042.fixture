@@ -1,0 +1,53 @@
+fixture-archive v1
+file "Inh.m" 191
+#import <Foundation/Foundation.h>
+@protocol OcP
+- (void)f;
+@end
+@interface OcB : NSObject
+@end
+@interface OcD : OcB <OcP>
+@end
+@implementation OcB
+@end
+@implementation OcD
+- (void)f { }
+@end
+
+file "emb.go" 211
+package demo
+
+type EBase struct{ ID int }
+
+func (b EBase) Hello() {}
+
+type EChild struct {
+	EBase
+	Name string
+}
+type ER interface{ Read() }
+type ERW interface {
+	ER
+	Write()
+}
+
+func use(c EChild) { c.Hello() }
+
+file "inh.cpp" 138
+class CpBase { public: virtual void go() {} };
+class CpDerived : public CpBase { public: void go() override {} };
+struct CpS : CpBase {};
+
+file "inh.jl" 55
+abstract type JlA end
+struct JlB <: JlA
+    x::Int
+end
+
+file "inh.swift" 124
+protocol SwP { func f() }
+class SwB { }
+class SwD: SwB { }
+class SwC: SwP { func f() { } }
+struct SwS: SwP { func f() { } }
+

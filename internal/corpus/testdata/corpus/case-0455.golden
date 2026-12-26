@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Counter.php" PHP
+symbol PHP:Counter.php:class:Counter 2-7 "class Counter"
+symbol PHP:Counter.php:variable:Counter.LIMIT 3-3 "LIMIT = 5" qualified "Counter.LIMIT" in PHP:Counter.php:class:Counter
+symbol PHP:Counter.php:method:Counter.check 5-5 "public function check()" qualified "Counter.check" in PHP:Counter.php:class:Counter
+symbol PHP:Counter.php:method:Counter.max 6-6 "public function max()" qualified "Counter.max" in PHP:Counter.php:class:Counter
+CONTAINS PHP:Counter.php:class:Counter -> PHP:Counter.php:method:Counter.check exact 1 file/symbol
+CONTAINS PHP:Counter.php:class:Counter -> PHP:Counter.php:method:Counter.max exact 1 file/symbol
+CONTAINS PHP:Counter.php:class:Counter -> PHP:Counter.php:variable:Counter.LIMIT exact 1 file/symbol
+DEFINES file:Counter.php -> PHP:Counter.php:class:Counter exact 1 file/symbol
+DEFINES file:Counter.php -> PHP:Counter.php:method:Counter.check exact 1 file/symbol
+DEFINES file:Counter.php -> PHP:Counter.php:method:Counter.max exact 1 file/symbol
+DEFINES file:Counter.php -> PHP:Counter.php:variable:Counter.LIMIT exact 1 file/symbol
+READS_FIELD PHP:Counter.php:method:Counter.max -> PHP:Counter.php:variable:Counter.LIMIT import_resolved 0.85 module/symbol
+USES_TYPE PHP:Counter.php:method:Counter.check -> PHP:Counter.php:class:Counter import_resolved 0.85 module/symbol
+USES_TYPE PHP:Counter.php:method:Counter.max -> PHP:Counter.php:class:Counter import_resolved 0.85 module/symbol
+records sha256 2de0168df96574e95d22745875e2f31c0017d3c428a8d118b1446c51c9163428

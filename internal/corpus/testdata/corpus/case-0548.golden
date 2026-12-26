@@ -1,0 +1,49 @@
+stats files=1 parsed=1 symbols=12 relations=31 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+external external:import:System.Linq import "System.Linq"
+symbol C#:A.cs:class:S 3-3 "public class S"
+symbol C#:A.cs:field:S.Items 3-3 "Items List<int>" qualified "S.Items" in C#:A.cs:class:S
+symbol C#:A.cs:class:Look 4-4 "public class Look"
+symbol C#:A.cs:method:Look.LateUpdate 4-4 "public void LateUpdate()" qualified "Look.LateUpdate" in C#:A.cs:class:Look
+symbol C#:A.cs:class:Agent 5-5 "public class Agent"
+symbol C#:A.cs:field:Agent.look 5-5 "look Look" qualified "Agent.look" in C#:A.cs:class:Agent
+symbol C#:A.cs:class:U 6-12 "public class U"
+symbol C#:A.cs:method:U.Count 7-7 "public int Count()" qualified "U.Count" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.LateUpdate 8-8 "public void LateUpdate()" qualified "U.LateUpdate" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.Pick 9-9 "public Agent Pick()" qualified "U.Pick" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.Go 10-10 "public int Go(S s)" qualified "U.Go" in C#:A.cs:class:U
+symbol C#:A.cs:method:U.N 11-11 "public void N()" qualified "U.N" in C#:A.cs:class:U
+CALLS C#:A.cs:method:U.LateUpdate -> C#:A.cs:method:U.Pick exact 0.92 file/symbol
+CALLS C#:A.cs:method:U.N -> C#:A.cs:method:Look.LateUpdate type_inferred 0.8 file/symbol
+CONSTRUCTS C#:A.cs:method:U.N -> C#:A.cs:class:Look import_resolved 0.86 module/symbol
+CONTAINS C#:A.cs:class:Agent -> C#:A.cs:field:Agent.look exact 1 file/symbol
+CONTAINS C#:A.cs:class:Look -> C#:A.cs:method:Look.LateUpdate exact 1 file/symbol
+CONTAINS C#:A.cs:class:S -> C#:A.cs:field:S.Items exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Count exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Go exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.LateUpdate exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.N exact 1 file/symbol
+CONTAINS C#:A.cs:class:U -> C#:A.cs:method:U.Pick exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Agent exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Look exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:S exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:U exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Agent.look exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:S.Items exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Look.LateUpdate exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Count exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.LateUpdate exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.N exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:U.Pick exact 1 file/symbol
+IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+IMPORTS file:A.cs -> external:import:System.Linq name_only 0.8 external/external
+PARAM_TYPE C#:A.cs:method:U.Go -> C#:A.cs:class:S import_resolved 0.85 module/symbol
+READS_FIELD C#:A.cs:method:U.Go -> C#:A.cs:field:S.Items type_inferred 0.83 file/symbol
+RETURNS_TYPE C#:A.cs:method:U.Pick -> C#:A.cs:class:Agent import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:class:Agent -> C#:A.cs:class:Look import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:method:U.Go -> C#:A.cs:class:S import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:method:U.Pick -> C#:A.cs:class:Agent import_resolved 0.85 module/symbol
+records sha256 f3d85970a3ba00d8ad5ab63ffda39c3d51effed7341fed3158120b63b53b20c2

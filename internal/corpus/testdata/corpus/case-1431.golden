@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/App.tsx" TypeScript
+file "src/Button.tsx" TypeScript
+file "src/helper.ts" TypeScript
+symbol TypeScript:src/App.tsx:function:App 4-7 "function App()"
+symbol TypeScript:src/Button.tsx:function:Button 1-3 "function Button({ label }: { label: string })"
+symbol TypeScript:src/helper.ts:function:helper 1-3 "function helper(): string"
+CALLS TypeScript:src/App.tsx:function:App -> TypeScript:src/Button.tsx:function:Button import_resolved 0.95 module/symbol
+CALLS TypeScript:src/App.tsx:function:App -> TypeScript:src/helper.ts:function:helper import_resolved 0.86 module/symbol
+DEFINES file:src/App.tsx -> TypeScript:src/App.tsx:function:App exact 1 file/symbol
+DEFINES file:src/Button.tsx -> TypeScript:src/Button.tsx:function:Button exact 1 file/symbol
+DEFINES file:src/helper.ts -> TypeScript:src/helper.ts:function:helper exact 1 file/symbol
+IMPORTS file:src/App.tsx -> file:src/Button.tsx import_resolved 0.95 module/file
+IMPORTS file:src/App.tsx -> file:src/helper.ts import_resolved 0.95 module/file
+records sha256 f585e5d1adf9f12ab569a67580c9ce91f749a74c5dff46ae091a2da233ce29f2

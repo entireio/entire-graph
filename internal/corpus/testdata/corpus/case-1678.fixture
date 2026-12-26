@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.sh" 48
+#!/bin/bash
+f() { echo a; }
+function g { f; }
+g
+
+file "b.bash" 16
+h() { echo b; }
+
+file "tool" 48
+#!/usr/bin/env bash
+run_it() { echo c; }
+run_it
+

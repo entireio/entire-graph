@@ -1,0 +1,41 @@
+fixture-archive v1
+file "Lit.lhs" 121
+This is literate Haskell.
+
+> module Lit where
+> import Shapes
+> litFn :: Double
+> litFn = area (Circle 2.0)
+
+More prose.
+
+file "Main.hs" 79
+module Main where
+import Shapes
+main :: IO ()
+main = print (area (Circle 1.0))
+
+file "Shapes.hs" 447
+module Shapes (Shape(..), area, HasName(..)) where
+
+import Data.List (sort)
+import qualified Data.Map as M
+
+data Shape = Circle Double | Rect Double Double
+newtype Wrapper = Wrapper Int
+type Name = String
+
+class HasName a where
+  nameOf :: a -> Name
+
+instance HasName Shape where
+  nameOf (Circle _) = "circle"
+  nameOf _ = "rect"
+
+area :: Shape -> Double
+area (Circle r) = sq r * 3.14
+area (Rect a b) = a * b
+
+sq :: Double -> Double
+sq x = x * x
+

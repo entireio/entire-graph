@@ -1,0 +1,18 @@
+stats files=4 parsed=4 symbols=3 relations=8 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "src/components/Button.ts" TypeScript
+file "src/pages/home.ts" TypeScript
+file "src/utils/fmt.ts" TypeScript
+file "tsconfig.json" JSON
+symbol TypeScript:src/components/Button.ts:function:Button 1-1 "function Button()"
+symbol TypeScript:src/pages/home.ts:function:home 3-3 "function home()"
+symbol TypeScript:src/utils/fmt.ts:function:fmt 1-1 "function fmt()"
+CALLS TypeScript:src/pages/home.ts:function:home -> TypeScript:src/components/Button.ts:function:Button import_resolved 0.86 module/symbol
+CALLS TypeScript:src/pages/home.ts:function:home -> TypeScript:src/utils/fmt.ts:function:fmt import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:src/components/Button.ts:function:Button -> TypeScript:src/pages/home.ts:function:home import_resolved 0.75 module/symbol
+DEFINES file:src/components/Button.ts -> TypeScript:src/components/Button.ts:function:Button exact 1 file/symbol
+DEFINES file:src/pages/home.ts -> TypeScript:src/pages/home.ts:function:home exact 1 file/symbol
+DEFINES file:src/utils/fmt.ts -> TypeScript:src/utils/fmt.ts:function:fmt exact 1 file/symbol
+IMPORTS file:src/pages/home.ts -> file:src/components/Button.ts import_resolved 0.9 module/file
+IMPORTS file:src/pages/home.ts -> file:src/utils/fmt.ts import_resolved 0.9 module/file
+records sha256 c936a122ba2b919de6456f785178cb56251ee7401e724342434ebbf321ed637a

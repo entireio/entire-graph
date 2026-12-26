@@ -71,6 +71,29 @@ provider version, source commit, and tree are unchanged. Older cache entries are
 rebuilt rather than replayed without the new feature. Parser identity revision,
 stable symbol IDs, and the persisted diff/checkpoint `Result` shape are unchanged.
 
+### Confidence by resolution
+
+Each relation's `confidence` is a fixed value chosen by the rule that produced
+it, not a calibrated probability. One resolution covers many rules, so it spans
+a range: `import_resolved`, for example, takes over a dozen values. Rank by
+confidence within one relation type; do not read a threshold across types. The
+range below is the lowest and highest value the fixture corpus records for each
+resolution the Rust engine emits.
+
+| Resolution | Lowest | Highest | Meaning |
+| --- | --- | --- | --- |
+| `exact` | 0.7 | 1 | The target was identified uniquely without an import, usually in the same file. Structural facts such as `DEFINES` and `CONTAINS` are `exact` at 1. |
+| `import_resolved` | 0.7 | 1 | The target was found in another file through an import, module path or cross-file binding. |
+| `import_external` | 0.78 | 0.78 | The call goes through an import whose target lies outside the repository; the endpoint is external. |
+| `package` | 0.75 | 0.8 | The one matching target in the same package. |
+| `type_inferred` | 0.7 | 0.9 | The target was chosen from an inferred receiver or value type. |
+| `name_only` | 0.55 | 0.85 | Only the name matched; the target may be wrong, or external. |
+| `pattern` | 0.65 | 1 | A pattern pass found the association (configuration keys, routes, similarity), whatever its target resolution. |
+
+`TestConfidenceTableMatchesCorpus` in `internal/cli` fails when a resolution in
+the corpus goldens has no row, a row names a resolution the corpus never
+records, or a bound is not the corpus's lowest or highest value.
+
 ## Diagnostic effect scope (schema 1.6)
 
 Schema 1.6 adds the optional `effect_scope` field to every warning and partial
@@ -143,7 +166,13 @@ the **profile metadata** — `profile`, `profile_limits`, `relation_set`, and
 `skipped_relation_families`. Its `languages`, `language_tiers`, `warnings`,
 `partial_failures`, `stats`, and `completeness` are empty/zero — those totals
 are not known until the whole repository has been processed, and the header
-is emitted before that so consumers can begin work immediately. The profile
+is emitted before that so consumers can begin work immediately. The header
+says so itself with `"totals_in_summary": true`; a header that a command
+merges with its summary, such as the one in a golden or cached snapshot, has
+the real totals and omits the field. No `schema_features` entry announces
+it: the field marks one record rather than a capability, and its absence
+changes nothing a reader must do, because every 1.x stream ends with the
+authoritative summary whether or not the header says so. The profile
 metadata is **header-only**: it is known up front and is therefore not
 repeated in the summary.
 
@@ -157,10 +186,20 @@ which is **not** globally unique. Two unrelated repositories whose directories
 are both named `tools` publish the same `local/tools` in their headers and in
 every symbol ID. A consumer must therefore use `repo_key` as a necessary and
 not a sufficient identity test: a mismatch proves a foreign snapshot, a match
-does not prove a native one. Pair it with `repo_root`, `commit` and `tree` — or
-with the consumer's own storage key — for identity. `graph doctor --json`
-advertises the same `repo_key` and `repo_root` before a snapshot is built, so
-the pair can be checked up front.
+does not prove a native one. Pair it with `commit` and `tree` — or with the
+consumer's own storage key — for identity. `graph doctor --json` advertises the
+same `repo_key`, and the checkout's `repo_root`, before a snapshot is built, so
+the key can be checked up front.
+
+**`repo_root` in a stream header is `"."`.** Every path in the `snapshot`,
+`symbols` and `edges` streams (native and compact) is relative to the repository
+root, and the header names no checkout, so a stream written to a file or shared
+does not disclose where the repository was checked out. A consumer that needs
+the checkout resolves it itself, for example with `graph doctor --json` run in
+the same directory. The field keeps its name and type; only absolute values are
+gone, and the header's `schema_features` lists `portable_repo_root` so a
+consumer can tell a portable header from an older one that named the checkout. The SCIP projection's `project_root` remains the checkout URI that format
+requires.
 
 **Symbol ID fields are not escaped, so an ID must never be split positionally.**
 An ID is `<repo_key>:<language>:<file_path>:<kind>:<qualified_name>` joined with
@@ -208,7 +247,12 @@ is therefore expected across an identity revision, not a sign of corruption.
 carries the real `languages`, `language_tiers` (each present language
 classified `semantic` or `inventory-only`), `warnings`, `partial_failures`,
 `stats` (including the `relations` count and `completeness_level`), and the
-`completeness` breakdown. It does **not** carry profile metadata; consumers
+`completeness` breakdown. `stats.completeness_level` follows
+`completeness.health.status`, so `ok` with a non-empty `partial_failures` is a
+stated combination: file-scoped failures in fewer than
+`threshold_percentage` (5%) of the eligible source files. Read
+`partial_failures` for the files themselves; the level only says whether
+their share crosses the threshold. It does **not** carry profile metadata; consumers
 should read that from the lean header and must not expect it in the summary
 unless a future schema version adds it.
 
@@ -275,7 +319,7 @@ the hash is not sufficient evidence of losslessness.
 
 ## Experimental SCIP snapshot protobuf
 
-`snapshot --format scip` is an experimental, complete-snapshot-only projection for SCIP consumers. It writes a single binary SCIP `Index` protobuf to stdout and a single JSON omission note to stderr. It is rejected for `symbols`, `edges`, targeted `--to`/`--from`/`--relation` output, and `--progress`, and it is not served from the NDJSON or compact snapshot caches. The SCIP package version is the project's own declared version, read from the root manifest (`package.json`, then `Cargo.toml`, then `pyproject.toml`'s `[project]` or `[tool.poetry]` table), falling back to `0` when none declares one -- which is the common case for Go, since `go.mod` carries a module path and not a version. A root Cargo package may declare its version literally or inherit it from `[workspace.package]` in that same root manifest. A virtual workspace with no root `[package]` remains `0`: choosing a repository-wide value from member defaults would mislabel mixed-version or non-inheriting members until SCIP package identity becomes member-aware. The version is deliberately **not** the commit: a commit there would give every symbol a new identity on every commit, so nothing downstream could match a symbol across commits, and cross-index linking (the reason SCIP has the field) could never work. Commit and worktree provenance are carried instead by the omission note's `commit` and `tree`, by `--worktree` in `ToolInfo.arguments`, and by `worktree_snapshot: true`. Note that SCIP `Metadata` has no revision field of its own -- it carries `ToolInfo`, `ProjectRoot` and an encoding -- so the note is where the revision lives, once per index rather than inside every symbol. The manifest is read from inside the snapshot build, through the same validated content reader every other manifest read uses, so it is bounded, refuses non-regular files, and is pinned to the revision the snapshot describes. A version bumped only in a dirty working tree therefore cannot reach an index that describes a commit, and the version cannot come from a different revision than the documents beside it. Consumers must therefore treat `(repo, commit)` as coming from the envelope, not from the symbol: two indexes of the same repository at different commits share symbol identities by design, and merging them into one flat store without keeping their commits distinct would conflate them. If the underlying snapshot is partial, the same stderr JSON object includes `partial_snapshot`, `completeness_level`, `warning_count`, and `partial_failure_count` instead of mixing human warning text into stderr. Unlike the NDJSON encoders, the SCIP encoder retains the complete graph until it can write the one protobuf message, because a SCIP `Index` is a single protobuf message and cannot be streamed. Its memory use therefore scales with snapshot size: measured on this repository (about 28 MB of native NDJSON, 9,770 definitions, 25,476 references) peak RSS was roughly 170 MB against roughly 115 MB for `ndjson` and roughly 119 MB for `compact-ndjson`, so about 1.5x the streaming formats. That multiplier is not a guarantee for a much larger repository, where the absolute figure is what matters; measure before exporting a monorepo.
+`snapshot --format scip` is an experimental, complete-snapshot-only projection for SCIP consumers. It writes a single binary SCIP `Index` protobuf to stdout and a single JSON omission note to stderr. It is rejected for `symbols`, `edges`, targeted `--to`/`--from`/`--relation` output, and `--progress`, and it is not served from the NDJSON or compact snapshot caches. The SCIP package version is the project's own declared version, read from the root manifest (`package.json`, then `Cargo.toml`, then `pyproject.toml`'s `[project]` or `[tool.poetry]` table), falling back to `0` when none declares one -- which is the common case for Go, since `go.mod` carries a module path and not a version. A root Cargo package may declare its version literally or inherit it from `[workspace.package]` in that same root manifest. A virtual workspace with no root `[package]` remains `0`: choosing a repository-wide value from member defaults would mislabel mixed-version or non-inheriting members until SCIP package identity becomes member-aware. The version is deliberately **not** the commit: a commit there would give every symbol a new identity on every commit, so nothing downstream could match a symbol across commits, and cross-index linking (the reason SCIP has the field) could never work. Commit and worktree provenance are carried instead by the omission note's `commit` and `tree`, by `--worktree` in `ToolInfo.arguments`, and by `worktree_snapshot: true`. Note that SCIP `Metadata` has no revision field of its own -- it carries `ToolInfo`, `ProjectRoot` and an encoding -- so the note is where the revision lives, once per index rather than inside every symbol. The manifest is read from inside the snapshot build, through the same validated content reader every other manifest read uses, so it is bounded, refuses non-regular files, and is pinned to the revision the snapshot describes. A version bumped only in a dirty working tree therefore cannot reach an index that describes a commit, and the version cannot come from a different revision than the documents beside it. Consumers must therefore treat `(repo, commit)` as coming from the envelope, not from the symbol: two indexes of the same repository at different commits share symbol identities by design, and merging them into one flat store without keeping their commits distinct would conflate them. If the underlying snapshot is partial, the same stderr JSON object includes `partial_snapshot`, `completeness_level`, `warning_count`, and `partial_failure_count` instead of mixing human warning text into stderr. Unlike the NDJSON encoders, the SCIP encoder retains the complete graph until it can write the one protobuf message, because a SCIP `Index` is a single protobuf message and cannot be streamed. Its memory use therefore scales with snapshot size: measured before token positions on this repository (about 28 MB of native NDJSON, 9,770 definitions, 25,476 references) peak RSS was roughly 170 MB against roughly 115 MB for `ndjson` and roughly 119 MB for `compact-ndjson`, so about 1.5x the streaming formats. That multiplier is not a guarantee for a much larger repository, where the absolute figure is what matters; measure before exporting a monorepo.
 
 The note also carries what SCIP itself cannot express. Its `language_tiers` repeats the header's
 per-language `semantic` / `inventory-only` classification, because every discovered file becomes a
@@ -285,21 +329,162 @@ language cannot tell them apart from the protobuf alone. Its `partial_failures` 
 summary's failure records rather than only their count, because a count says something was
 skipped while only the records say which path and why.
 
-The note carries its own contract version in `version`, currently
-`entire-graph-scip-omissions/v1`, independent of the snapshot `schema_version`. Within a
-version it evolves **additively only**, on the same tolerant-reader terms as
-[ADR 0001](adr/0001-ga-schema-contract.md): new optional fields may appear, a consumer must
-ignore fields it does not recognize, and it must not require any optional field to be present.
-An absent optional field means zero or false, never unknown -- the counters are omitted when
-they are zero precisely so a clean export stays quiet. Removing a field, renaming one, or
-changing what an existing one counts is a breaking change and bumps the version to `v2`.
+The omission note's `version` is independent of the native snapshot
+`schema_version`. Consumers should check the note version before interpreting
+the counters.
+
+| Note version | Export | What the two position counters measure |
+|---|---|---|
+| `entire-graph-scip-omissions/v1` | Go rollback, `fast` and `syntax-only` | `emitted_references` counts whole-line occurrences from native evidence. `missing_evidence_relations` counts relations with a target but no usable line evidence. |
+| `entire-graph-scip-omissions/v2` | Full Rust with acknowledged reference positions | `emitted_references` counts distinct measured occurrences. `missing_evidence_relations` counts relations with a target but no measured token, even when native evidence gives a line span. |
+
+Both versions evolve **additively only** within a version, on the
+tolerant-reader terms of [ADR 0001](adr/0001-ga-schema-contract.md).
+Consumers must ignore unknown fields and accept missing optional fields.
+An absent optional counter or flag means zero or false. Removing or renaming
+a field or changing what an existing counter measures requires a new version.
 
 The stderr note also reports what the encoder could not carry. `unidentified_records` counts records it could not key at all (a file with no path, a symbol or external endpoint with no id), and `unlocated_symbols` counts symbols with no file path, which are emitted but land in a synthetic document with no navigable definition location. `missing_source_relations` reports implementation metadata or containment that could not be attached because its source symbol was absent; missing targets remain in `missing_target_relations`. These are provider bugs rather than expected input, but this format reports them rather than letting an incomplete index look complete.
 
-The protobuf contains `Metadata`, one `Document` per source path, `SymbolInformation` for native symbol definitions, definition occurrences, and reference occurrences for supported reference-like relations: `IMPORTS`, `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`, `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`, `WRITES_FIELD`, and `ACCESSES`. Occurrence ranges cover the complete one-based inclusive line spans supplied by Entire Graph; the export does not invent unavailable columns. Well-formed native `DEFINES` and `CONTAINS` relations are represented by symbol metadata and definition occurrences rather than emitted as relation edges. Extension-member `CONTAINS` relations that disagree with `ContainerID`, and malformed structural relations that disagree with the defining file or reference a missing endpoint, cannot be represented and are reported in the note. The inheritance family -- `IMPLEMENTS`, `INHERITS`, `EXTENDS`, `OVERRIDES` -- additionally becomes `SymbolInformation.relationships` with `is_implementation`, because SCIP answers "Find Implementations" from relationships and not from occurrences; `emitted_implementations` in the note counts them. `is_reference` is added only for member-to-member relationships, where SCIP should merge the two members' references, never merely because the source happens to be callable. A definition occurrence marks the declaration's first line only, which for a declaration written below annotations, decorators or a `template<...>` head is the first of those lines, with the full declaration-through-body span carried as its `enclosing_range`, so a definition does not overlap every reference inside its own body and positional lookups stay unambiguous. Other relation families are omitted from the SCIP protobuf and counted by relation type in the stderr note:
+The protobuf contains `Metadata`, one `Document` per source path,
+`SymbolInformation` for native definitions, definition occurrences and a
+subset of reference occurrences. Well-formed native `DEFINES` and `CONTAINS`
+relations are represented by symbol metadata and definition occurrences.
+The note reports extension members whose `CONTAINS` relations disagree with
+`ContainerID`, and structural relations that disagree with the defining file
+or reference a missing endpoint.
+
+The inheritance family (`IMPLEMENTS`, `INHERITS`, `EXTENDS`, `OVERRIDES`)
+becomes `SymbolInformation.relationships` with `is_implementation`, which
+SCIP uses for “Find Implementations”. The note counts these links in
+`emitted_implementations`. Only member-to-member relationships also get
+`is_reference`, so SCIP can merge the two members' references.
+
+A definition occurrence marks the declaration's first line, including the
+first annotation, decorator or `template<...>` line when present. Its
+`enclosing_range` covers the full declaration and body. This keeps a
+definition from overlapping every reference inside its body. Whole-line
+ranges stop at the end of the indexed source. An unterminated final line
+ends at its UTF-8 byte length, and an empty document has only the position
+`0:0`.
+
+SCIP names such as `local 0` are scoped to a single document. A native
+relation can heuristically resolve to a nested callable defined in another
+file. Both note versions count that inaccessible target in
+`missing_target_relations` and omit its references and implementation link.
+The v2 note also includes rejected measured occurrences in
+`reference_sites.omitted_sites`. Legacy evidence outside the target's
+document cannot provide a local reference. An inaccessible local parent
+is omitted from `enclosing_symbol` and counts as a missing source for its
+`CONTAINS` relation.
+
+### Source encoding
+
+`Metadata.text_document_encoding` describes the files on disk for the
+entire index. The snapshot command reports `UTF8` when it verifies all
+documents as UTF-8, including UTF-8 with a byte-order mark. It leaves
+this field unspecified for mixed encodings, other encodings, or a
+document whose bytes could not be checked, such as an oversized file.
+The index does not embed source text.
+
+`Document.position_encoding` always counts UTF-8 bytes in the decoded
+source. A renderer reading raw Windows-1252, UTF-16 or UTF-32 bytes can
+therefore misplace ranges even when its strict check succeeds. To verify
+those ranges, prepare a UTF-8 mirror of the indexed revision using
+[`sem.DecodeSource`](../internal/sem/source_encoding.go). Keep relative
+paths and line endings unchanged. Point the renderer at the mirror.
+
+```sh
+scip snapshot --strict --from index.scip --project-root "$UTF8_MIRROR" --to "$SNAPSHOT_DIR"
+```
+
+### Reference positions
+
+The default Rust engine collects identifier positions only for
+`snapshot --format scip --profile full` (the default snapshot profile).
+The companion must acknowledge position support or the export fails.
+Ordinary snapshots, agent commands, cache keys and native relation evidence
+are unchanged. The `fast` and `syntax-only` profiles do not request positions.
+Explicit rollback with `ENTIRE_GRAPH_ENGINE=go` retains the previous SCIP
+projection of native evidence as whole lines. Coincident whole-line
+references with the same symbol and roles count once in `emitted_references`.
+
+Full Rust exports emit a reference for each measured identifier the graph
+resolves. Lines and UTF-8 byte columns are zero-based and the end
+is exclusive. Two calls to the same target can share one native relation and
+still produce two occurrences on the same line. Coincident occurrences with
+the same document, range, target and roles collapse into one, including a Go
+`go f()` represented by both `CALLS` and `ASYNC_CALLS`. Target resolution
+remains heuristic. The position locates the spelling in the source and
+does not increase confidence in the chosen target.
+
+Direct calls are covered in Go, Rust, Java, C#, Kotlin, Scala, Groovy, Swift,
+Zig, Lua, R, Perl, Ruby, Elixir, Objective-C, JavaScript, TypeScript, Vue,
+Svelte, Astro, C, C++, Python, F#, Dart, SQL, Bash, Zsh, Clojure,
+ClojureScript and PHP. Coverage varies by syntax and resolver. Additional
+measured forms include the following.
+
+- Go receiver and interface calls, including qualified calls to local and
+  external packages. An interface call can refer to more than one target at
+  the same location. In `log.Print()` with `log` bound to `fmt`, the range
+  covers `Print` and the external symbol is `fmt.Print`. Go function and
+  method values can also carry positions outside a call.
+- JavaScript and TypeScript callbacks, namespace calls and awaited calls,
+  Python attributes, and constructor calls in Python and TypeScript.
+  Imported aliases use the spelling at the call site.
+- Julia and Erlang calls and Haskell and OCaml function applications.
+  Passing a function to `map` does not by itself count as an application.
+- JSX opening tags, Vue listeners and Vue, Svelte and Astro template
+  identifiers. A script call and two tags on the same relation produce
+  three distinct occurrences.
+- Go and C field accesses, including separate read and write roles.
+- Explicit hierarchy references and simple parameter and return types in
+  Go, TypeScript, Java, C#, Python, PHP and Rust, plus JavaScript base
+  classes. A single embedded type in Go can contribute to both `EXTENDS`
+  and `INHERITS` and still produce only one occurrence.
+
+A relation without a measured token yields no reference occurrence, even
+if the evidence occupies just one line. Measuring a call through an import
+does not imply that the import declaration has a measured position.
+Definitions and implementation relationships remain available.
+
+The v2 note counts `missing_evidence_relations` once per
+reference-like relation with a target and no usable site. These families
+are `IMPORTS`, `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`,
+`IMPLEMENTS`, `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`,
+`READS_FIELD`, `WRITES_FIELD`, `ACCESSES` and `X-ENTIRE:REFERENCES`.
+A relation count cannot tell how many source tokens were missed. The note
+counts unsupported families separately in `unsupported_relation_counts`.
+
+The v2 note includes `reference_sites`. Its `by_language` groups those
+relations by source language and family, with counts for relations,
+missing targets, missing evidence and emitted references. The site counters
+have different units.
+
+- `duplicate_sites` counts repeated ranges merged for the same relation
+  and coincident occurrences suppressed across relations.
+- `omitted_sites` counts candidates rejected during binding or source mapping
+  and measured sites without a target or a surviving native relation.
+  It cannot count unrecognized call forms.
+- `truncated_sites` counts overflow in the Rust collector and when the
+  host merges multiple batches. The first 4,096 distinct ranges in source
+  order are retained per source, target and relation type.
 
 ```json
-{"record_type":"scip_omissions","version":"entire-graph-scip-omissions/v1","format":"scip","unsupported_relation_counts":{"DATA_FLOWS":1},"missing_target_relations":0,"missing_evidence_relations":0,"emitted_definitions":2,"emitted_references":1}
+{
+  "record_type": "scip_omissions",
+  "version": "entire-graph-scip-omissions/v2",
+  "format": "scip",
+  "unsupported_relation_counts": {"DATA_FLOWS": 1},
+  "missing_target_relations": 0,
+  "missing_evidence_relations": 0,
+  "emitted_definitions": 2,
+  "emitted_references": 2,
+  "reference_sites": {
+    "duplicate_sites": 0, "omitted_sites": 0, "truncated_sites": 0,
+    "by_language": {"Go": {"CALLS": {"relations": 1, "emitted_references": 2}}}
+  }
+}
 ```
 
 The native NDJSON stream remains the lossless provider contract. The SCIP export is an interoperability artifact for navigation tools whose model is definitions and references, so consumers that need full Entire Graph relation semantics must keep using `--format ndjson` or `--format compact-ndjson`.

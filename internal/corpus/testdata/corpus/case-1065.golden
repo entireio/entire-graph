@@ -1,0 +1,42 @@
+stats files=1 parsed=1 symbols=12 relations=26 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+symbol Rust:src/lib.rs:struct:A 1-1 "pub struct A"
+symbol Rust:src/lib.rs:struct:B 2-2 "pub struct B"
+symbol Rust:src/lib.rs:method:A.new 4-4 "pub fn new() -> A" qualified "A.new" in Rust:src/lib.rs:struct:A
+symbol Rust:src/lib.rs:method:A.helper 5-5 "pub fn helper(&self)" qualified "A.helper" in Rust:src/lib.rs:struct:A
+symbol Rust:src/lib.rs:method:A.run 6-6 "pub fn run(&self)" qualified "A.run" in Rust:src/lib.rs:struct:A
+symbol Rust:src/lib.rs:method:B.new 9-9 "pub fn new() -> B" qualified "B.new" in Rust:src/lib.rs:struct:B
+symbol Rust:src/lib.rs:method:B.helper 10-10 "pub fn helper(&self)" qualified "B.helper" in Rust:src/lib.rs:struct:B
+symbol Rust:src/lib.rs:method:B.run 11-11 "pub fn run(&self)" qualified "B.run" in Rust:src/lib.rs:struct:B
+symbol Rust:src/lib.rs:method:B.make 12-12 "pub fn make()" qualified "B.make" in Rust:src/lib.rs:struct:B
+symbol Rust:src/lib.rs:function:make 14-14 "pub fn make()"
+symbol Rust:src/lib.rs:function:helper 15-15 "pub fn helper()"
+symbol Rust:src/lib.rs:function:caller 16-22 "pub fn caller()"
+CALLS Rust:src/lib.rs:function:caller -> Rust:src/lib.rs:function:helper name_only 0.62 file/symbol
+CALLS Rust:src/lib.rs:method:A.run -> Rust:src/lib.rs:method:A.helper type_inferred 0.9 file/symbol
+CALLS Rust:src/lib.rs:method:B.run -> Rust:src/lib.rs:method:B.helper type_inferred 0.9 file/symbol
+CONTAINS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:method:A.helper exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:method:A.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:A -> Rust:src/lib.rs:method:A.run exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:B -> Rust:src/lib.rs:method:B.helper exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:B -> Rust:src/lib.rs:method:B.make exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:B -> Rust:src/lib.rs:method:B.new exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:B -> Rust:src/lib.rs:method:B.run exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:caller exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:helper exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:make exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:A.helper exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:A.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:A.run exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:B.helper exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:B.make exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:B.new exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:B.run exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:A exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:B exact 1 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:method:A.new -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
+RETURNS_TYPE Rust:src/lib.rs:method:B.new -> Rust:src/lib.rs:struct:B exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:A.new -> Rust:src/lib.rs:struct:A exact 0.85 file/symbol
+USES_TYPE Rust:src/lib.rs:method:B.new -> Rust:src/lib.rs:struct:B exact 0.85 file/symbol
+records sha256 46b55db2441bd90c7e061507d6687754d46be2e7a694805e9ba9794c9df736c3

@@ -1,0 +1,89 @@
+fixture-archive v1
+file "a/__init__.py" 0
+
+file "a/b/__init__.py" 0
+
+file "a/b/c.py" 28
+def compute():
+    return 3
+
+file "caller.py" 647
+import pkg.mod
+import pkg.sub.deep
+import a.b.c
+import pkg.mod as pm
+import top
+from pkg import mod
+from pkg.mod import Cls
+from pkg.sub import deep as dp
+
+
+def dotted():
+    return pkg.mod.fn()
+
+
+def dotted_deep():
+    return pkg.sub.deep.helper()
+
+
+def dotted_abc():
+    return a.b.c.compute()
+
+
+def aliased():
+    return pm.fn()
+
+
+def control_top():
+    return top.topfn()
+
+
+def from_mod():
+    return mod.fn()
+
+
+def from_alias():
+    return dp.helper()
+
+
+def cls_direct():
+    return Cls.static()
+
+
+def cls_via_mod():
+    return mod.Cls.static()
+
+
+def cls_build_via_mod():
+    return mod.Cls.build()
+
+
+def shadow(pkg):
+    return pkg.mod.fn()
+
+file "pkg/__init__.py" 0
+
+file "pkg/mod.py" 148
+def fn():
+    return 1
+
+
+class Cls:
+    @staticmethod
+    def static():
+        return 1
+
+    @classmethod
+    def build(cls):
+        return cls()
+
+file "pkg/sub/__init__.py" 0
+
+file "pkg/sub/deep.py" 27
+def helper():
+    return 2
+
+file "top.py" 26
+def topfn():
+    return 0
+

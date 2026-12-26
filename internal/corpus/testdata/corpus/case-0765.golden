@@ -1,0 +1,50 @@
+stats files=5 parsed=5 symbols=11 relations=31 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "api/ds.go" Go
+file "api/server.go" Go
+file "decoy/d.go" Go
+file "go.mod" Go Module
+file "plugincontext/pc.go" Go
+symbol Go:api/ds.go:method:HTTPServer.health 3-5 "func (hs *HTTPServer) health() string" qualified "HTTPServer.health"
+symbol Go:api/server.go:type:HTTPServer 5-5 "HTTPServer struct{ pluginContextProvider *plugincontext.Provider }"
+symbol Go:api/server.go:field:HTTPServer.pluginContextProvider 5-5 "pluginContextProvider *plugincontext.Provider" qualified "HTTPServer.pluginContextProvider" in Go:api/server.go:type:HTTPServer
+symbol Go:api/server.go:method:HTTPServer.check 7-9 "func (hs *HTTPServer) check(name string) string" qualified "HTTPServer.check" in Go:api/server.go:type:HTTPServer
+symbol Go:api/server.go:function:ViaParam 11-11 "func ViaParam(p *plugincontext.Provider) string"
+symbol Go:api/server.go:function:ViaVar 13-16 "func ViaVar() string"
+symbol Go:decoy/d.go:type:Provider 3-3 "Provider struct{}"
+symbol Go:decoy/d.go:method:Provider.GetWithDataSource 5-5 "func (p *Provider) GetWithDataSource(name string) string" qualified "Provider.GetWithDataSource" in Go:decoy/d.go:type:Provider
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:plugincontext/pc.go:type:Provider 3-3 "Provider struct{}"
+symbol Go:plugincontext/pc.go:method:Provider.GetWithDataSource 5-5 "func (p *Provider) GetWithDataSource(name string) string" qualified "Provider.GetWithDataSource" in Go:plugincontext/pc.go:type:Provider
+CALLS Go:api/ds.go:method:HTTPServer.health -> Go:plugincontext/pc.go:method:Provider.GetWithDataSource type_inferred 0.77 module/symbol
+CALLS Go:api/server.go:function:ViaParam -> Go:plugincontext/pc.go:method:Provider.GetWithDataSource type_inferred 0.85 module/symbol
+CALLS Go:api/server.go:function:ViaVar -> Go:plugincontext/pc.go:method:Provider.GetWithDataSource type_inferred 0.85 module/symbol
+CALLS Go:api/server.go:method:HTTPServer.check -> Go:plugincontext/pc.go:method:Provider.GetWithDataSource type_inferred 0.77 module/symbol
+CONTAINS Go:api/server.go:type:HTTPServer -> Go:api/ds.go:method:HTTPServer.health exact 1 module/symbol
+CONTAINS Go:api/server.go:type:HTTPServer -> Go:api/server.go:field:HTTPServer.pluginContextProvider exact 1 file/symbol
+CONTAINS Go:api/server.go:type:HTTPServer -> Go:api/server.go:method:HTTPServer.check exact 1 file/symbol
+CONTAINS Go:decoy/d.go:type:Provider -> Go:decoy/d.go:method:Provider.GetWithDataSource exact 1 file/symbol
+CONTAINS Go:plugincontext/pc.go:type:Provider -> Go:plugincontext/pc.go:method:Provider.GetWithDataSource exact 1 file/symbol
+DEFINES file:api/ds.go -> Go:api/ds.go:method:HTTPServer.health exact 1 file/symbol
+DEFINES file:api/server.go -> Go:api/server.go:field:HTTPServer.pluginContextProvider exact 1 file/symbol
+DEFINES file:api/server.go -> Go:api/server.go:function:ViaParam exact 1 file/symbol
+DEFINES file:api/server.go -> Go:api/server.go:function:ViaVar exact 1 file/symbol
+DEFINES file:api/server.go -> Go:api/server.go:method:HTTPServer.check exact 1 file/symbol
+DEFINES file:api/server.go -> Go:api/server.go:type:HTTPServer exact 1 file/symbol
+DEFINES file:decoy/d.go -> Go:decoy/d.go:method:Provider.GetWithDataSource exact 1 file/symbol
+DEFINES file:decoy/d.go -> Go:decoy/d.go:type:Provider exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:plugincontext/pc.go -> Go:plugincontext/pc.go:method:Provider.GetWithDataSource exact 1 file/symbol
+DEFINES file:plugincontext/pc.go -> Go:plugincontext/pc.go:type:Provider exact 1 file/symbol
+IMPORTS file:api/server.go -> file:plugincontext/pc.go import_resolved 0.93 module/file
+PARAM_TYPE Go:api/server.go:function:ViaParam -> Go:plugincontext/pc.go:type:Provider import_resolved 0.85 module/symbol
+READS_FIELD Go:api/ds.go:method:HTTPServer.health -> Go:api/server.go:field:HTTPServer.pluginContextProvider type_inferred 0.9 module/symbol
+READS_FIELD Go:api/server.go:method:HTTPServer.check -> Go:api/server.go:field:HTTPServer.pluginContextProvider type_inferred 0.9 file/symbol
+SIMILAR_TO Go:decoy/d.go:method:Provider.GetWithDataSource -> Go:plugincontext/pc.go:method:Provider.GetWithDataSource pattern 1 workspace/symbol
+USES_TYPE Go:api/ds.go:method:HTTPServer.health -> Go:api/server.go:type:HTTPServer name_only 0.75 module/symbol
+USES_TYPE Go:api/server.go:function:ViaParam -> Go:plugincontext/pc.go:type:Provider import_resolved 0.85 module/symbol
+USES_TYPE Go:api/server.go:method:HTTPServer.check -> Go:api/server.go:type:HTTPServer exact 0.85 file/symbol
+USES_TYPE Go:api/server.go:type:HTTPServer -> Go:plugincontext/pc.go:type:Provider import_resolved 0.85 module/symbol
+USES_TYPE Go:decoy/d.go:method:Provider.GetWithDataSource -> Go:decoy/d.go:type:Provider exact 0.85 file/symbol
+USES_TYPE Go:plugincontext/pc.go:method:Provider.GetWithDataSource -> Go:plugincontext/pc.go:type:Provider exact 0.85 file/symbol
+records sha256 6c7aad9433a041c5f89814c9297b3c7e518299c6321b668a905d3e966922d173

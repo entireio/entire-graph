@@ -1,0 +1,8 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:enum:Color 2-2 "const Color = enum { red }"
+symbol Zig:a.zig:function:parse 3-3 "fn parse() ParseError!i32"
+DEFINES file:a.zig -> Zig:a.zig:enum:Color exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:parse exact 1 file/symbol
+records sha256 381a436f7951bc03e31c646331607081cb41d54114f2df9744c36cbacb7636a8

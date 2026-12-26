@@ -74,6 +74,7 @@ var graphLookupVerbs = map[string]bool{
 	"query": true, "search": true, "neighbors": true, "impact": true, "def": true, "explain": true,
 	"symbols": true, "edges": true,
 	"snapshot": true, "snapshot-query": true,
+	"file": true, "path": true, "entry-points": true,
 }
 
 // shellSearchCommands / shellReadCommands split bashExploreCommands into "asks again" and "opens a

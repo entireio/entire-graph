@@ -1026,25 +1026,23 @@ var (
 	simpleIdentifierRe       = regexp.MustCompile(`^\$?[A-Za-z_$][\w$]*$`)
 )
 
-func asyncCallNames(body symbolBody) []string {
-	stripped := body.stripped
-	seen := map[string]struct{}{}
-	addMatches := func(re *regexp.Regexp) {
-		for _, match := range re.FindAllStringSubmatch(stripped, -1) {
-			if len(match) > 1 && match[1] != "" {
-				seen[strings.TrimPrefix(match[1], "$")] = struct{}{}
+func asyncCallSites(body symbolBody) map[string][]int {
+	var sites map[string][]int
+	for _, re := range []*regexp.Regexp{awaitCallRe, goRoutineCallRe, spawnCallRe} {
+		for _, match := range re.FindAllStringSubmatchIndex(body.stripped, -1) {
+			if sites == nil {
+				sites = map[string][]int{}
 			}
+			name := strings.TrimPrefix(body.stripped[match[2]:match[3]], "$")
+			sites[name] = append(sites[name], match[2])
 		}
 	}
-	addMatches(awaitCallRe)
-	addMatches(goRoutineCallRe)
-	addMatches(spawnCallRe)
-	return sortedStringSet(seen)
+	return sites
 }
 
-func returnFlowCallNames(body symbolBody) []string {
+func returnFlowCallSites(body symbolBody) map[string][]int {
 	stripped := body.stripped
-	seen := map[string]struct{}{}
+	sites := map[string][]int{}
 	for _, match := range body.relationMatchIndices(returnCallRe) {
 		if len(match) < 4 || match[2] < 0 || match[3] < 0 {
 			continue
@@ -1054,10 +1052,11 @@ func returnFlowCallNames(body symbolBody) []string {
 		}
 		name := stripped[match[2]:match[3]]
 		if name != "" {
-			seen[strings.TrimPrefix(name, "$")] = struct{}{}
+			name = strings.TrimPrefix(name, "$")
+			sites[name] = append(sites[name], match[2])
 		}
 	}
-	return sortedStringSet(seen)
+	return sites
 }
 
 func isPythonConditionalReturnLine(block string, pos int) bool {
@@ -1094,6 +1093,7 @@ func isExpressionAssignmentLine(block string, pos int) bool {
 }
 
 type returnFlowCall struct {
+	sites        []int // byte offsets of calls contributing this exact evidence
 	Name         string
 	Reason       string
 	EvidenceKind string
@@ -1104,9 +1104,10 @@ type returnFlowCall struct {
 func returnFlowCalls(body symbolBody, params map[string]bool, syntax flowSyntax) []returnFlowCall {
 	stripped := body.stripped
 	flows := map[string]returnFlowCall{}
-	for _, name := range returnFlowCallNames(body) {
+	for name, sites := range returnFlowCallSites(body) {
 		flows[name+"\x00return_flow"] = returnFlowCall{
 			Name:         name,
+			sites:        sites,
 			Reason:       "callee return value flows into caller return value",
 			EvidenceKind: "return_flow",
 			Detail:       name,
@@ -1122,7 +1123,7 @@ func returnFlowCalls(body symbolBody, params map[string]bool, syntax flowSyntax)
 	for _, flow := range expressionAssignedReturnFlows(body, syntax) {
 		flows[flow.Name+"\x00"+flow.EvidenceKind+"\x00"+flow.Detail] = flow
 	}
-	assigned := map[string]string{}
+	assigned := map[string]flowCallFact{}
 	for _, match := range body.relationMatchIndices(assignCallRe) {
 		if len(match) != 6 {
 			continue
@@ -1133,7 +1134,7 @@ func returnFlowCalls(body symbolBody, params map[string]bool, syntax flowSyntax)
 		varName := strings.TrimPrefix(stripped[match[2]:match[3]], "$")
 		callee := strings.TrimPrefix(stripped[match[4]:match[5]], "$")
 		if varName != "" && callee != "" {
-			assigned[varName] = callee
+			assigned[varName] = flowCallFact{name: callee, start: match[4]}
 		}
 	}
 	for _, match := range body.relationMatchIndices(returnVarRe) {
@@ -1144,7 +1145,7 @@ func returnFlowCalls(body symbolBody, params map[string]bool, syntax flowSyntax)
 			continue
 		}
 		varName := strings.TrimPrefix(stripped[match[2]:match[3]], "$")
-		name := assigned[varName]
+		name := assigned[varName].name
 		if name == "" {
 			continue
 		}
@@ -1152,6 +1153,7 @@ func returnFlowCalls(body symbolBody, params map[string]bool, syntax flowSyntax)
 			Name:         name,
 			Reason:       "callee return value assigned to local and returned by caller",
 			EvidenceKind: "assigned_return_flow",
+			sites:        []int{assigned[varName].start},
 			Detail:       name + " -> " + varName,
 			Direction:    "callee_to_caller",
 		}
@@ -1165,7 +1167,7 @@ func returnFlowCalls(body symbolBody, params map[string]bool, syntax flowSyntax)
 		}
 		varName := strings.TrimPrefix(stripped[match[2]:match[3]], "$")
 		property := strings.TrimPrefix(stripped[match[4]:match[5]], "$")
-		name := assigned[varName]
+		name := assigned[varName].name
 		if name == "" || property == "" {
 			continue
 		}
@@ -1173,6 +1175,7 @@ func returnFlowCalls(body symbolBody, params map[string]bool, syntax flowSyntax)
 			Name:         name,
 			Reason:       "callee return value assigned to local and returned through property by caller",
 			EvidenceKind: "assigned_property_return_flow",
+			sites:        []int{assigned[varName].start},
 			Detail:       name + " -> " + varName + "." + property,
 			Direction:    "callee_to_caller",
 		}
@@ -1244,20 +1247,20 @@ func returnFlowCalls(body symbolBody, params map[string]bool, syntax flowSyntax)
 }
 
 func ternaryReturnFlows(body symbolBody, syntax flowSyntax) []returnFlowCall {
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	var flows []returnFlowCall
 	addMatches := func(re *regexp.Regexp) {
-		for _, match := range body.relationMatches(re) {
-			if len(match) != 3 {
+		for _, match := range body.relationMatchIndices(re) {
+			if len(match) != 6 {
 				continue
 			}
-			for _, name := range []string{match[1], match[2]} {
-				name = strings.TrimPrefix(name, "$")
-				if name == "" || seen[name] {
+			for _, i := range []int{2, 4} {
+				name := strings.TrimPrefix(body.stripped[match[i]:match[i+1]], "$")
+				if name == "" || seen.duplicate(flows, name, match[i]) {
 					continue
 				}
-				seen[name] = true
 				flows = append(flows, returnFlowCall{
+					sites:        []int{match[i]},
 					Name:         name,
 					Reason:       "callee return value returned through conditional expression",
 					EvidenceKind: "conditional_return_flow",
@@ -1283,20 +1286,20 @@ func ternaryReturnFlows(body symbolBody, syntax flowSyntax) []returnFlowCall {
 }
 
 func fallbackReturnFlows(body symbolBody, syntax flowSyntax) []returnFlowCall {
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	var flows []returnFlowCall
 	addMatches := func(re *regexp.Regexp) {
-		for _, match := range body.relationMatches(re) {
-			if len(match) != 3 {
+		for _, match := range body.relationMatchIndices(re) {
+			if len(match) != 6 {
 				continue
 			}
-			for _, name := range []string{match[1], match[2]} {
-				name = strings.TrimPrefix(name, "$")
-				if name == "" || seen[name] {
+			for _, i := range []int{2, 4} {
+				name := strings.TrimPrefix(body.stripped[match[i]:match[i+1]], "$")
+				if name == "" || seen.duplicate(flows, name, match[i]) {
 					continue
 				}
-				seen[name] = true
 				flows = append(flows, returnFlowCall{
+					sites:        []int{match[i]},
 					Name:         name,
 					Reason:       "callee return value returned through fallback expression",
 					EvidenceKind: "fallback_return_flow",
@@ -1322,6 +1325,7 @@ func fallbackReturnFlows(body symbolBody, syntax flowSyntax) []returnFlowCall {
 }
 
 type assignmentFlowEvent struct {
+	offsets      [2]int
 	Var          string
 	Calls        []string
 	Reason       string
@@ -1335,7 +1339,7 @@ func expressionAssignedReturnFlows(body symbolBody, syntax flowSyntax) []returnF
 	if len(events) == 0 {
 		return nil
 	}
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	var flows []returnFlowCall
 	for _, match := range body.relationMatchIndices(returnVarRe) {
 		if len(match) != 4 {
@@ -1358,13 +1362,13 @@ func expressionAssignedReturnFlows(body symbolBody, syntax flowSyntax) []returnF
 		if last.EvidenceKind == "" || len(last.Calls) == 0 {
 			continue
 		}
-		for _, name := range last.Calls {
+		for i, name := range last.Calls {
 			key := name + "\x00" + last.EvidenceKind + "\x00" + returned
-			if seen[key] {
+			if seen.duplicate(flows, key, last.offsets[i]) {
 				continue
 			}
-			seen[key] = true
 			flows = append(flows, returnFlowCall{
+				sites:        []int{last.offsets[i]},
 				Name:         name,
 				Reason:       last.Reason,
 				EvidenceKind: last.EvidenceKind,
@@ -1399,6 +1403,7 @@ func assignmentFlowEvents(body symbolBody, syntax flowSyntax) []assignmentFlowEv
 			events = append(events, assignmentFlowEvent{
 				Var:          variable,
 				Calls:        []string{first, second},
+				offsets:      [2]int{match[4], match[6]},
 				Reason:       reason,
 				EvidenceKind: evidence,
 				Pos:          match[0],
@@ -1427,9 +1432,10 @@ func assignmentFlowEvents(body symbolBody, syntax flowSyntax) []assignmentFlowEv
 			continue
 		}
 		events = append(events, assignmentFlowEvent{
-			Var:   variable,
-			Calls: []string{call},
-			Pos:   match[0],
+			Var:     variable,
+			Calls:   []string{call},
+			offsets: [2]int{match[4]},
+			Pos:     match[0],
 		})
 	}
 	for _, match := range body.relationMatchIndices(destructuredAssignCallRe) {
@@ -1450,6 +1456,7 @@ func assignmentFlowEvents(body symbolBody, syntax flowSyntax) []assignmentFlowEv
 			events = append(events, assignmentFlowEvent{
 				Var:          variable,
 				Calls:        []string{call},
+				offsets:      [2]int{match[6]},
 				Reason:       "callee return value destructured into local and returned by caller",
 				EvidenceKind: "destructured_assigned_return_flow",
 				Pos:          match[0],
@@ -1492,25 +1499,27 @@ func destructuredAssignmentVariables(varList string) []string {
 var branchAssignedReturnFlowsBranchRe = regexp.MustCompile(`(?s)\bif\s*\([^)]*\)\s*\{(.*?)\}\s*else\s*\{(.*?)\}.*?\breturn\s+\$?([A-Za-z_$][\w$]*)\b`)
 
 func branchAssignedReturnFlows(body symbolBody) []returnFlowCall {
-	matches := body.relationMatches(branchAssignedReturnFlowsBranchRe)
+	matches := body.relationMatchIndices(branchAssignedReturnFlowsBranchRe)
 	if len(matches) == 0 {
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, match := range matches {
-		if len(match) != 4 {
+		if len(match) != 8 {
 			continue
 		}
-		returned := strings.TrimPrefix(match[3], "$")
-		for _, branch := range []string{match[1], match[2]} {
-			for _, name := range branchCallAssignments(branch, returned) {
+		returned := strings.TrimPrefix(body.stripped[match[6]:match[7]], "$")
+		for _, i := range []int{2, 4} {
+			branch := body.stripped[match[i]:match[i+1]]
+			for _, site := range branchCallAssignments(branch, returned) {
+				name, offset := site.name, match[i]+site.start
 				key := name + "\x00" + returned
-				if seen[key] {
+				if seen.duplicate(flows, key, offset) {
 					continue
 				}
-				seen[key] = true
 				flows = append(flows, returnFlowCall{
+					sites:        []int{offset},
 					Name:         name,
 					Reason:       "callee return value assigned in branch and returned by caller",
 					EvidenceKind: "branch_assigned_return_flow",
@@ -1529,18 +1538,16 @@ func branchAssignedReturnFlows(body symbolBody) []returnFlowCall {
 	return flows
 }
 
-func branchCallAssignments(block, variable string) []string {
+func branchCallAssignments(block, variable string) []flowCallFact {
 	if variable == "" {
 		return nil
 	}
 	re := regexp.MustCompile(`(?m)\b(?:const|let|var)?\s*\$?` + regexp.QuoteMeta(variable) + `\s*(?:\:\s*[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(`)
-	seen := map[string]struct{}{}
-	for _, match := range re.FindAllStringSubmatch(block, -1) {
-		if len(match) == 2 && match[1] != "" {
-			seen[strings.TrimPrefix(match[1], "$")] = struct{}{}
-		}
+	var calls []flowCallFact
+	for _, match := range re.FindAllStringSubmatchIndex(block, -1) {
+		calls = append(calls, flowCallFact{name: strings.TrimPrefix(block[match[2]:match[3]], "$"), start: match[2]})
 	}
-	return sortedStringSet(seen)
+	return calls
 }
 
 // flowCallSiteRe matches one unnested call site and its argument text. Nine of
@@ -1548,12 +1555,25 @@ func branchCallAssignments(block, variable string) []string {
 // stripped body, so they share one pattern rather than each compiling it.
 var flowCallSiteRe = regexp.MustCompile(`\b([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^()\n]*)\)`)
 
+// Equal evidence can occur under different lexical bindings. Deduplicate the
+// evidence, retaining every contributing site until targets are resolved.
+type flowSiteIndex map[string]int
+
+func (seen flowSiteIndex) duplicate(flows []returnFlowCall, key string, offset int) bool {
+	if i, ok := seen[key]; ok {
+		flows[i].sites = append(flows[i].sites, offset)
+		return true
+	}
+	seen[key] = len(flows)
+	return false
+}
+
 func argumentForwardingFlows(body symbolBody, params map[string]bool) []returnFlowCall {
 	if len(params) == 0 {
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, call := range body.forwardingCallFacts() {
 		name := call.name
 		if dataFlowCallNameIgnored(name) {
@@ -1565,11 +1585,11 @@ func argumentForwardingFlows(body symbolBody, params map[string]bool) []returnFl
 				continue
 			}
 			key := name + "\x00" + arg
-			if seen[key] {
+			if seen.duplicate(flows, key, call.start) {
 				continue
 			}
-			seen[key] = true
 			flows = append(flows, returnFlowCall{
+				sites:        []int{call.start},
 				Name:         name,
 				Reason:       "caller parameter forwarded into callee argument",
 				EvidenceKind: "argument_forward_flow",
@@ -1592,7 +1612,7 @@ func parameterPropertyForwardingFlows(body symbolBody, params map[string]bool) [
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, call := range body.forwardingCallFacts() {
 		name := call.name
 		if dataFlowCallNameIgnored(name) {
@@ -1604,11 +1624,11 @@ func parameterPropertyForwardingFlows(body symbolBody, params map[string]bool) [
 				continue
 			}
 			key := name + "\x00" + paramName + "\x00" + access
-			if seen[key] {
+			if seen.duplicate(flows, key, call.start) {
 				continue
 			}
-			seen[key] = true
 			flows = append(flows, returnFlowCall{
+				sites:        []int{call.start},
 				Name:         name,
 				Reason:       "caller parameter property forwarded into callee argument",
 				EvidenceKind: "parameter_property_forward_flow",
@@ -1675,7 +1695,7 @@ func parameterPropertyAliasForwardingFlows(body symbolBody, params map[string]bo
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, call := range body.forwardingCallFacts() {
 		name := call.name
 		if dataFlowCallNameIgnored(name) {
@@ -1688,11 +1708,11 @@ func parameterPropertyAliasForwardingFlows(body symbolBody, params map[string]bo
 				continue
 			}
 			key := name + "\x00" + alias + "\x00" + property
-			if seen[key] {
+			if seen.duplicate(flows, key, call.start) {
 				continue
 			}
-			seen[key] = true
 			flows = append(flows, returnFlowCall{
+				sites:        []int{call.start},
 				Name:         name,
 				Reason:       "caller parameter property alias forwarded into callee argument",
 				EvidenceKind: "parameter_property_alias_forward_flow",
@@ -1718,7 +1738,7 @@ func aliasForwardingFlows(body symbolBody, params map[string]bool, aliases map[s
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, call := range body.forwardingCallFacts() {
 		name := call.name
 		if dataFlowCallNameIgnored(name) {
@@ -1731,11 +1751,11 @@ func aliasForwardingFlows(body symbolBody, params map[string]bool, aliases map[s
 				continue
 			}
 			key := name + "\x00" + alias + "\x00" + param
-			if seen[key] {
+			if seen.duplicate(flows, key, call.start) {
 				continue
 			}
-			seen[key] = true
 			flows = append(flows, returnFlowCall{
+				sites:        []int{call.start},
 				Name:         name,
 				Reason:       "caller parameter alias forwarded into callee argument",
 				EvidenceKind: "alias_forward_flow",
@@ -1777,7 +1797,7 @@ func destructuredAliasForwardingFlows(body symbolBody, params map[string]bool) [
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, call := range body.forwardingCallFacts() {
 		name := call.name
 		if dataFlowCallNameIgnored(name) {
@@ -1790,11 +1810,11 @@ func destructuredAliasForwardingFlows(body symbolBody, params map[string]bool) [
 				continue
 			}
 			key := name + "\x00" + alias + "\x00" + param
-			if seen[key] {
+			if seen.duplicate(flows, key, call.start) {
 				continue
 			}
-			seen[key] = true
 			flows = append(flows, returnFlowCall{
+				sites:        []int{call.start},
 				Name:         name,
 				Reason:       "caller parameter destructured alias forwarded into callee argument",
 				EvidenceKind: "destructured_alias_forward_flow",
@@ -1863,7 +1883,7 @@ func objectFieldForwardingFlows(body symbolBody, params map[string]bool, aliases
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, call := range body.forwardingCallFacts() {
 		name := call.name
 		if dataFlowCallNameIgnored(name) {
@@ -1873,11 +1893,11 @@ func objectFieldForwardingFlows(body symbolBody, params map[string]bool, aliases
 			objectName := strings.TrimPrefix(strings.TrimSpace(arg), "$")
 			for paramName := range fieldParamByObject[objectName] {
 				key := name + "\x00" + objectName + "\x00" + paramName
-				if seen[key] {
+				if seen.duplicate(flows, key, call.start) {
 					continue
 				}
-				seen[key] = true
 				flows = append(flows, returnFlowCall{
+					sites:        []int{call.start},
 					Name:         name,
 					Reason:       "caller parameter assigned into object field forwarded to callee argument",
 					EvidenceKind: "object_field_forward_flow",
@@ -1986,7 +2006,7 @@ func collectionElementForwardingFlows(body symbolBody, params map[string]bool, a
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, call := range body.forwardingCallFacts() {
 		name := call.name
 		if dataFlowCallNameIgnored(name) {
@@ -1996,11 +2016,11 @@ func collectionElementForwardingFlows(body symbolBody, params map[string]bool, a
 			collectionName := strings.TrimPrefix(strings.TrimSpace(arg), "$")
 			for paramName := range paramByCollection[collectionName] {
 				key := name + "\x00" + collectionName + "\x00" + paramName
-				if seen[key] {
+				if seen.duplicate(flows, key, call.start) {
 					continue
 				}
-				seen[key] = true
 				flows = append(flows, returnFlowCall{
+					sites:        []int{call.start},
 					Name:         name,
 					Reason:       "caller parameter inserted into collection forwarded to callee argument",
 					EvidenceKind: "collection_element_forward_flow",
@@ -2049,7 +2069,7 @@ func callbackElementForwardingFlows(body symbolBody, params map[string]bool, ali
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, match := range body.relationMatchIndices(collectionCallbackRe) {
 		if len(match) != 4 {
 			continue
@@ -2073,16 +2093,17 @@ func callbackElementForwardingFlows(body symbolBody, params map[string]bool, ali
 		if elementParam == "" {
 			continue
 		}
-		for _, callee := range callsWithArgument(callback, elementParam) {
+		for _, call := range callsWithArgument(callback, elementParam) {
+			callee, offset := call.name, open+1+call.start
 			if dataFlowCallNameIgnored(callee) {
 				continue
 			}
 			key := callee + "\x00" + paramName + "\x00" + elementParam
-			if seen[key] {
+			if seen.duplicate(flows, key, offset) {
 				continue
 			}
-			seen[key] = true
 			flows = append(flows, returnFlowCall{
+				sites:        []int{offset},
 				Name:         callee,
 				Reason:       "caller collection element forwarded into callee argument",
 				EvidenceKind: "callback_element_forward_flow",
@@ -2110,24 +2131,21 @@ func callbackElementParam(callback string) string {
 	return ""
 }
 
-func callsWithArgument(block, argName string) []string {
+func callsWithArgument(block, argName string) []flowCallFact {
 	argName = strings.TrimPrefix(strings.TrimSpace(argName), "$")
 	if argName == "" {
 		return nil
 	}
-	seen := map[string]struct{}{}
-	for _, match := range flowCallSiteRe.FindAllStringSubmatch(block, -1) {
-		if len(match) != 3 {
-			continue
-		}
-		for _, arg := range splitSimpleArguments(match[2]) {
-			if strings.TrimPrefix(strings.TrimSpace(arg), "$") != argName {
-				continue
+	var matching []flowCallFact
+	for _, call := range flowCallsFromMatches(block, flowCallSiteRe.FindAllStringSubmatchIndex(block, -1)) {
+		for _, arg := range call.args {
+			if strings.TrimPrefix(strings.TrimSpace(arg), "$") == argName {
+				matching = append(matching, call)
+				break
 			}
-			seen[strings.TrimPrefix(match[1], "$")] = struct{}{}
 		}
 	}
-	return sortedKeys(seen)
+	return matching
 }
 
 func directLiteralForwardingFlows(body symbolBody, params map[string]bool, aliases map[string]string) []returnFlowCall {
@@ -2135,7 +2153,7 @@ func directLiteralForwardingFlows(body symbolBody, params map[string]bool, alias
 		return nil
 	}
 	var flows []returnFlowCall
-	seen := map[string]bool{}
+	seen := flowSiteIndex{}
 	for _, call := range body.forwardingCallFacts() {
 		name := call.name
 		if dataFlowCallNameIgnored(name) {
@@ -2144,11 +2162,11 @@ func directLiteralForwardingFlows(body symbolBody, params map[string]bool, alias
 		for _, arg := range call.args {
 			for _, paramName := range directLiteralParamNames(arg, params, aliases) {
 				key := name + "\x00" + paramName
-				if seen[key] {
+				if seen.duplicate(flows, key, call.start) {
 					continue
 				}
-				seen[key] = true
 				flows = append(flows, returnFlowCall{
+					sites:        []int{call.start},
 					Name:         name,
 					Reason:       "caller parameter forwarded through literal callee argument",
 					EvidenceKind: "literal_argument_forward_flow",
@@ -2926,11 +2944,32 @@ var receiverCallRe = regexp.MustCompile(`([A-Za-z_$][\w$]*)\s*(?:->|\.)\s*([A-Za
 // block (literals and comments stripped). Leading `$` is dropped so PHP
 // receivers line up with variable names.
 func receiverCalls(body symbolBody) []receiverCall {
+	return receiverCallsForLanguage(body, "")
+}
+
+// Check only the tokens immediately left of the receiver. Searching the
+// whole prefix at each call would rescan long function bodies repeatedly.
+func pythonSelfPrefix(prefix string) bool {
+	const spaces = " \t\r\n\f"
+	left, ok := strings.CutSuffix(strings.TrimRight(prefix, spaces), ".")
+	if !ok {
+		return false
+	}
+	before, ok := strings.CutSuffix(strings.TrimRight(left, spaces), "self")
+	return ok && (before == "" || !isIdentifierByte(before[len(before)-1]))
+}
+
+func receiverCallsForLanguage(body symbolBody, language string) []receiverCall {
 	stripped := body.stripped
 	var out []receiverCall
 	seen := map[string]bool{}
 	for _, m := range body.relationMatchIndices(receiverCallRe) {
 		if len(m) < 6 {
+			continue
+		}
+		// Resolve self.field.method() through the Python scope walker.
+		// Filter before deduplication so a separate local call still counts.
+		if language == "Python" && pythonSelfPrefix(stripped[:m[2]]) {
 			continue
 		}
 		receiver := strings.TrimPrefix(stripped[m[2]:m[3]], "$")
@@ -3361,72 +3400,11 @@ func isTypeName(name string) bool {
 	return true
 }
 
-var (
-	// `buf *bytes.Buffer`, `r []pkg.Type` — a name bound to a package-qualified type.
-	qualifiedTypedDeclRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.[A-Z]\w*`)
-	// Same shape, keeping the TYPE as well: `comm communicator.Communicator`,
-	// `var c *ssh.Communicator`. Used to type a receiver whose declared type is
-	// package-qualified — parameterVarTypes only understands bare type names, so
-	// before this a parameter of an imported type had no receiver type at all.
-	qualifiedTypedDeclWithTypeRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.([A-Z]\w*)`)
-	// `c := svc.New(...)`, `c = &pkg.Thing{...}` — a name bound to a package value.
-	qualifiedAssignRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s*:?=\s*&?([a-z]\w*)\.`)
-)
-
-// importedReceiverVarTypes maps each local variable or parameter whose declared
-// type (or assigned value) is package-qualified — e.g. `buf *bytes.Buffer` or
-// `c := svc.New()` — to that package qualifier, keeping only qualifiers that are
-// imports of the file. Package-qualified types are never captured as local
-// symbols, so this is how receiver-call resolution recognises a value of an
-// external type even when its bare type name was never resolved.
-func importedReceiverVarTypes(signature string, body symbolBody, importsByName map[string][]string, goModules goModuleIndex) map[string]string {
-	out := map[string]string{}
-	add := func(matches [][]string) {
-		for _, m := range matches {
-			if len(m) != 3 {
-				continue
-			}
-			name, pkg := m[1], m[2]
-			if _, exists := out[name]; exists {
-				continue
-			}
-			paths := importsByName[pkg]
-			if len(paths) == 0 {
-				continue
-			}
-			// A receiver qualified by an in-repository package (any module the
-			// repo declares — a sibling package imported from examples/, or a
-			// package in a nested tools/ module) is NOT external: its methods
-			// are local symbols, so the unique-method fallback should still
-			// resolve them. Only genuinely external receivers (stdlib/third-
-			// party) are recorded for suppression.
-			if importPathsInModule(paths, goModules) {
-				continue
-			}
-			out[name] = pkg
-		}
-	}
-	stripped := body.stripped
-	add(qualifiedTypedDeclRe.FindAllStringSubmatch(signature, -1))
-	add(qualifiedTypedDeclRe.FindAllStringSubmatch(stripped, -1))
-	add(qualifiedAssignRe.FindAllStringSubmatch(stripped, -1))
-	delete(out, "this")
-	delete(out, "self")
-	return out
-}
+var qualifiedTypedDeclWithTypeRe = regexp.MustCompile(`\b([A-Za-z_]\w*)\s+[*&\[\]]*([a-z]\w*)\.([A-Z]\w*)`)
 
 // goInModuleQualifiedReceiverTypes maps each Go parameter or local whose declared
 // type is package-qualified by an IN-MODULE import (`comm
 // communicator.Communicator`) to that {package alias, type} pair.
-//
-// parameterVarTypes requires a bare, capitalised type name, so a parameter of an
-// imported type was never typed at all: terraform's
-// `runScripts(..., comm communicator.Communicator, ...)` left `comm` untyped, and
-// every `comm.Connect/Disconnect/Upload` call fell through to the
-// globally-unique-name tier, which cannot fire because the interface and each of
-// its implementations share the method name. External (stdlib/third-party)
-// qualifiers are excluded — their methods are not local symbols, and
-// importedReceiverVarTypes already records them for suppression.
 func goInModuleQualifiedReceiverTypes(signature string, body symbolBody, importsByName map[string][]string, goModules goModuleIndex) map[string]pkgQualType {
 	out := map[string]pkgQualType{}
 	if goModules.empty() {

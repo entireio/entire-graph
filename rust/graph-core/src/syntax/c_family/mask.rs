@@ -105,7 +105,49 @@ fn rewrite(line: &mut [u8], value: &[u8]) {
     fill(&mut line[start..], value);
 }
 
+/// Blank each `__attribute__((...))` with balanced parentheses. Attribute
+/// arguments can nest, as in __attribute__((visibility("default"))), which
+/// the one-level ANNOTATION_MACRO pattern cannot span.
+fn blank_attributes(line: &mut [u8]) {
+    let mut from = 0;
+    while let Some(at) = line[from..]
+        .windows(13)
+        .position(|w| w == b"__attribute__")
+        .map(|i| i + from)
+    {
+        let mut i = at + 13;
+        while line.get(i).is_some_and(u8::is_ascii_whitespace) {
+            i += 1;
+        }
+        if line.get(i) != Some(&b'(') {
+            from = at + 13;
+            continue;
+        }
+        let mut depth = 0;
+        let mut end = None;
+        for (j, &b) in line.iter().enumerate().skip(i) {
+            match b {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(j + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else {
+            return;
+        };
+        line[at..end].fill(b' ');
+        from = end;
+    }
+}
+
 fn c_inline(line: &mut [u8]) {
+    blank_attributes(line);
     for (pat, value) in [
         (&*STRING_MACRO, &b"\"\""[..]),
         (&ANNOTATION_MACRO, b""),
@@ -275,8 +317,17 @@ fn c_line(lines: &mut [&mut [u8]], i: usize) -> usize {
         }
         c_inline(lines[i]);
     } else if t.starts_with(b"__attribute__") && !t.windows(8).any(|s| s == b" extern ") {
-        let semi = t.ends_with(b";");
-        rewrite(lines[i], if semi { b";" } else { b"" });
+        // A declaration after the attribute on the same line stays.
+        let mut rest = lines[i].to_vec();
+        blank_attributes(&mut rest);
+        let tail = rest.trim_ascii();
+        if tail.is_empty() || tail == b";" {
+            let semi = t.ends_with(b";");
+            rewrite(lines[i], if semi { b";" } else { b"" });
+        } else {
+            lines[i].copy_from_slice(&rest);
+            c_inline(lines[i]);
+        }
     } else if BARE_MACRO_OPEN_LINE.is_match(t) {
         let (end, balanced) = macro_span(lines, i);
         if balanced
@@ -393,6 +444,10 @@ pub(super) fn mask(src: &[u8], cpp: bool) -> Vec<u8> {
     }
     result
 }
+pattern!(
+    CPP_TYPEDEF_MACRO_TYPE,
+    r#"^\s*typedef\s+([A-Za-z_]\w*)\s*(\([^()\n;]*\))\s*[A-Za-z_]\w*\s*;\s*$"#
+);
 pattern!(
     CPP_ANNOTATION_MACRO,
     r#"\b(?:FMT_(?:API|FUNC|EXPORT|INLINE(?:_VARIABLE)?|CONSTEXPR(?:20|_STRING)?|CONSTEVAL|ALWAYS_INLINE|NODISCARD|NORETURN|DEPRECATED|MAYBE_UNUSED|NO_UNIQUE_ADDRESS|LIFETIMEBOUND|BUILTIN)|JSON_(?:HEDLEY_[A-Z0-9_]+|EXPLICIT|INLINE_VARIABLE)|DOCTEST_(?:INTERFACE(?:_DECL|_DEF)?|CONSTEXPR(?:_FUNC)?|NOEXCEPT|INLINE|NOINLINE|NORETURN|THREAD_LOCAL|ATTRIBUTE_[A-Z0-9_]+)|GTEST_API_|GMOCK_API_|GTEST_NO_INLINE_|GTEST_MUST_USE_RESULT_|GTEST_INTERNAL_EMPTY_BASE_CLASS|GTEST_ATTRIBUTE_NO_SANITIZE_[A-Z_]+|ATTRIBUTE_TARGET_[A-Z0-9_]+|ATTRIBUTE_NO_SANITIZE_[A-Z0-9_]+|NO_SANITIZE_[A-Z0-9_]+|__stdcall|CALLBACK|WINAPI)\b"#
@@ -663,6 +718,32 @@ fn cpp_calls(line: &mut [u8]) {
     }
 }
 fn cpp_line(lines: &mut [&mut [u8]], i: usize) -> usize {
+    // `typedef Array(void) Array;` names a function-like macro in type
+    // position. Unless the first name is a type operator such as
+    // `decltype(nullptr)`, an identifier, a parenthesised list and another
+    // identifier is no C++ declarator, so blank the arguments and parse
+    // `typedef Array Array;`.
+    const TYPE_OPERATORS: &[&[u8]] = &[
+        b"decltype",
+        b"typeof",
+        b"__typeof",
+        b"__typeof__",
+        b"typeof_unqual",
+        b"_Atomic",
+        b"alignas",
+        b"_Alignas",
+        b"__declspec",
+        b"__attribute__",
+    ];
+    if let Some(args) = CPP_TYPEDEF_MACRO_TYPE
+        .captures(lines[i])
+        .filter(|c| !TYPE_OPERATORS.contains(&&c[1]))
+        .and_then(|c| c.get(2))
+        .map(|m| m.range())
+    {
+        lines[i][args].fill(b' ');
+        return i;
+    }
     let t = lines[i].trim_ascii();
     let starts = |s: &[u8]| t.starts_with(s);
     let contains = |s: &[u8]| find(t, s).is_some();

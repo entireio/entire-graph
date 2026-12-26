@@ -1,0 +1,14 @@
+fixture-archive v1
+file "h.vb" 187
+Namespace Demo
+  Public Module Helpers
+    Public Sub Log()
+    End Sub
+  End Module
+  Public Class Service
+    Public Sub Run()
+      Helpers.Log()
+    End Sub
+  End Class
+End Namespace
+

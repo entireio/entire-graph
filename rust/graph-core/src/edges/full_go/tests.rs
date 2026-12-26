@@ -71,6 +71,7 @@ fn interface_calls_require_all_signatures_and_reject_nonmatching_results() {
         0,
         &Default::default(),
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(
         relations
@@ -102,6 +103,7 @@ fn field_access_and_method_call_evidence_have_distinct_kinds() {
         0,
         &Default::default(),
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(
         relations
@@ -130,6 +132,7 @@ fn bare_async_call_and_conversion_keep_evidence() {
         "func run(){ go work(); x:= ID(2) }",
         0,
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(
         relations
@@ -192,6 +195,7 @@ fn import_bindings_distinguish_direct_calls_and_method_flow_targets() {
         "func run(){ sync() }",
         0,
         &mut |r| relations.push(r),
+        None,
     );
     assert_eq!(relations[0].to_id, "external:symbol:sync.sync");
     let targets = idx.targets(&f.symbols[0], "sync");
@@ -228,6 +232,7 @@ fn channel_returns_do_not_compete_with_watch_factories() {
         0,
         &Default::default(),
         &mut |r| relations.push(r),
+        None,
     );
     assert!(relations
         .iter()
@@ -294,4 +299,36 @@ fn signature_budget_omits_expansive_aliases_and_reports_one_failure_per_file() {
     let idx = Index::new(&inv);
     assert!(idx.implementations(&inv.files[0].symbols[0]).is_empty());
     assert!(idx.failures().is_empty());
+}
+
+#[test]
+fn unresolved_first_result_keeps_flat_lookup_without_a_typed_target() {
+    let src = r#"package app
+import ext "example.org/missing"
+type Other struct{}
+func (Other) M() {}
+func Unresolved() { x, err := ext.New(); if err == nil { x.M() } }
+"#;
+    let mut caller = symbol("function", "", "Unresolved", "func Unresolved()");
+    caller.source_start_byte = src.find("func Unresolved").unwrap();
+    let mut method = symbol("method", "Other", "M", "func (Other) M()");
+    method.source_start_byte = src.find("func (Other)").unwrap();
+    let mut inv = inventory(vec![caller, method]);
+    inv.files[0].content = src.as_bytes().to_vec();
+    let mut index = Index::new(&inv);
+    index.index_dispatch(&inv, &HashMap::new(), &mut |_| {}, None);
+    assert!(index.dispatch.plans["Unresolved"].flat.contains("x.M"));
+    assert!(index
+        .dispatch_hits(&inv.files[0].symbols[0], None)
+        .is_empty());
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn selector_positions_fit_existing_dispatch_plan_storage() {
+    use crate::syntax::go_dispatch::{Receiver, Selector};
+    assert_eq!(
+        std::mem::size_of::<(Receiver, String, String, Selector)>(),
+        std::mem::size_of::<(Receiver, String, String, bool)>(),
+    );
 }

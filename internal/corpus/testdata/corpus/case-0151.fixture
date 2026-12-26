@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.c" 177
+#define DEFINE_HANDLER(NAME) void handle_##NAME(void) { }
+DEFINE_HANDLER(open)
+DEFINE_HANDLER(close)
+
+void plain(void) {}
+
+void caller(void) {
+    plain();
+    handle_open();
+}
+

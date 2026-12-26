@@ -1,0 +1,15 @@
+fixture-archive v1
+file "main.tf" 210
+provider "aws" { region = "us-east-1" }
+provider "aws" {
+  alias  = "west"
+  region = "us-west-2"
+}
+resource "aws_instance" "w" {
+  provider = aws.west
+  ami = "x"
+}
+resource "aws_instance" "e" {
+  ami = "y"
+}
+

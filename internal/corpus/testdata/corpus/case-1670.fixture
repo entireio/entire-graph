@@ -1,0 +1,16 @@
+fixture-archive v1
+file "app/.gitmodules" 58
+[submodule "vendor/lib"]
+	path = vendor/lib
+	url = ../lib
+
+file "app/app.ts" 101
+import { libHelper } from "./vendor/lib/src/main";
+export function appMain() { return libHelper(); }
+
+file "app/vendor/lib/src/main.ts" 42
+export function libHelper() { return 1; }
+
+file "lib/src/main.ts" 42
+export function libHelper() { return 1; }
+

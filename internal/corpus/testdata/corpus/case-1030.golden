@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "A.scala" Scala
+symbol Scala:A.scala:class:BaseClient 2-2 "class BaseClient"
+symbol Scala:A.scala:class:Other 3-3 "class Other"
+symbol Scala:A.scala:class:HttpClient 4-7 "class HttpClient"
+DEFINES file:A.scala -> Scala:A.scala:class:BaseClient exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:HttpClient exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:Other exact 1 file/symbol
+USES_TYPE Scala:A.scala:class:HttpClient -> Scala:A.scala:class:BaseClient exact 0.85 file/symbol
+USES_TYPE Scala:A.scala:class:HttpClient -> Scala:A.scala:class:Other exact 0.85 file/symbol
+records sha256 cdaeab7ee59ccd5eb8aaed4aba78e5ab211b2930fe5e80f7476bfe94cf512959

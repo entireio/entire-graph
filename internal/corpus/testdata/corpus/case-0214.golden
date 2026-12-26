@@ -1,0 +1,41 @@
+stats files=1 parsed=1 symbols=11 relations=25 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:a.cs:class:Widget 3-3 "public class Widget"
+symbol C#:a.cs:class:Gadget 4-4 "public class Gadget"
+symbol C#:a.cs:interface:IGadget 5-5 "public interface IGadget"
+symbol C#:a.cs:class:Wrapper 6-6 "public class Wrapper<T>"
+symbol C#:a.cs:class:Recv 7-9 "public class Recv"
+symbol C#:a.cs:method:Recv.Do 8-8 "public void Do<T>()" qualified "Recv.Do" in C#:a.cs:class:Recv
+symbol C#:a.cs:class:User 10-23 "public class User"
+symbol C#:a.cs:method:User.A 11-13 "public void A()" qualified "User.A" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.B 14-16 "public void B()" qualified "User.B" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.C 17-19 "public void C(Recv recv)" qualified "User.C" in C#:a.cs:class:User
+symbol C#:a.cs:method:User.D 20-22 "public void D()" qualified "User.D" in C#:a.cs:class:User
+CALLS C#:a.cs:method:User.C -> C#:a.cs:method:Recv.Do type_inferred 0.83 file/symbol
+CONSTRUCTS C#:a.cs:method:User.A -> C#:a.cs:class:Wrapper import_resolved 0.86 module/symbol
+CONTAINS C#:a.cs:class:Recv -> C#:a.cs:method:Recv.Do exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.A exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.B exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.C exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.D exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Gadget exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Recv exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:User exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Widget exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Wrapper exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:interface:IGadget exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Recv.Do exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.A exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.B exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.C exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.D exact 1 file/symbol
+IMPORTS file:a.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+PARAM_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Recv import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.A -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.B -> C#:a.cs:class:Gadget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:class:Recv import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.C -> C#:a.cs:interface:IGadget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:User.D -> C#:a.cs:class:Widget import_resolved 0.85 module/symbol
+records sha256 cc00e031ab967f7ae2112fc591000b140509d9ba4be468ad8a0d51a85eb51f9a

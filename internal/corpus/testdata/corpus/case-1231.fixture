@@ -1,0 +1,25 @@
+fixture-archive v1
+file ".gitignore" 21
+prod_dump.py
+both.py
+
+file ".graphignore" 22
+generated.py
+!both.py
+
+file "both.py" 25
+def both():
+    return 1
+
+file "generated.py" 24
+def gen():
+    return 1
+
+file "keep.py" 25
+def keep():
+    return 1
+
+file "prod_dump.py" 25
+def dump():
+    return 1
+

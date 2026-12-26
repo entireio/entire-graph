@@ -1,0 +1,29 @@
+fixture-archive v1
+file "app/exception.ts" 26
+export class Exception {}
+
+file "cpp/timer_user.cpp" 63
+class ServerTick : public mTimer {
+public:
+  void tick() {}
+};
+
+file "java/RuntimeException.java" 44
+package z;
+public class RuntimeException {}
+
+file "kt/MTimer.kt" 21
+open class mTimer {}
+
+file "packages/FooApiException.php" 104
+<?php
+namespace Foo;
+class FooApiException extends \Exception {}
+class Bar extends \RuntimeException {}
+
+file "py/err.py" 71
+class MyErr(Exception):
+    pass
+class MyB(RuntimeException):
+    pass
+

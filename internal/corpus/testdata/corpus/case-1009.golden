@@ -1,0 +1,29 @@
+stats files=4 parsed=4 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "ctl.py" Python
+file "db/__init__.py" Python
+file "db/helpers.py" Python
+external external:import:sqlalchemy import "sqlalchemy"
+external external:import:sqlalchemy.text import "sqlalchemy.text"
+external external:symbol:sqlalchemy.text symbol "sqlalchemy.text"
+symbol Python:app.py:function:q 4-5 "def q()"
+symbol Python:app.py:function:r 7-8 "def r()"
+symbol Python:ctl.py:function:q2 3-4 "def q2()"
+symbol Python:db/helpers.py:function:text 1-2 "def text()"
+symbol Python:db/helpers.py:function:real 4-5 "def real()"
+CALLS Python:app.py:function:q -> external:symbol:sqlalchemy.text import_external 0.78 external/external
+CALLS Python:app.py:function:r -> Python:db/helpers.py:function:real import_resolved 0.86 module/symbol
+CALLS Python:ctl.py:function:q2 -> Python:db/helpers.py:function:text import_resolved 0.86 module/symbol
+DATA_FLOWS Python:db/helpers.py:function:real -> Python:app.py:function:r import_resolved 0.75 module/symbol
+DATA_FLOWS Python:db/helpers.py:function:text -> Python:ctl.py:function:q2 import_resolved 0.75 module/symbol
+DEFINES file:app.py -> Python:app.py:function:q exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:r exact 1 file/symbol
+DEFINES file:ctl.py -> Python:ctl.py:function:q2 exact 1 file/symbol
+DEFINES file:db/helpers.py -> Python:db/helpers.py:function:real exact 1 file/symbol
+DEFINES file:db/helpers.py -> Python:db/helpers.py:function:text exact 1 file/symbol
+IMPORTS file:app.py -> external:import:sqlalchemy name_only 0.8 external/external
+IMPORTS file:app.py -> external:import:sqlalchemy.text name_only 0.8 external/external
+IMPORTS file:app.py -> file:db/helpers.py import_resolved 0.88 module/file
+IMPORTS file:ctl.py -> file:db/helpers.py import_resolved 0.88 module/file
+records sha256 da6bc549bb1103f4a14050fa5ff8a810882b801deeb2bb5ad574cd1ce03a8d5b

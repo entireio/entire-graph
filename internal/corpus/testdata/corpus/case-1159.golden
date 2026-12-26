@@ -1,0 +1,79 @@
+stats files=2 parsed=2 symbols=20 relations=54 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "dep.ts" TypeScript
+file "runner.ts" TypeScript
+symbol TypeScript:dep.ts:class:Broadcaster 1-1 "class Broadcaster"
+symbol TypeScript:dep.ts:method:Broadcaster.broadcast 1-1 "broadcast()" qualified "Broadcaster.broadcast" in TypeScript:dep.ts:class:Broadcaster
+symbol TypeScript:dep.ts:class:Lib 2-2 "class Lib"
+symbol TypeScript:dep.ts:method:Lib.clear 2-2 "clear()" qualified "Lib.clear" in TypeScript:dep.ts:class:Lib
+symbol TypeScript:dep.ts:interface:LoggerService 3-3 "interface LoggerService"
+symbol TypeScript:runner.ts:class:Base 2-5 "class Base"
+symbol TypeScript:runner.ts:field:Base.lib 3-3 "lib : Lib" qualified "Base.lib" in TypeScript:runner.ts:class:Base
+symbol TypeScript:runner.ts:method:Base.constructor 4-4 "constructor(protected elements: Lib)" qualified "Base.constructor" in TypeScript:runner.ts:class:Base
+symbol TypeScript:runner.ts:class:Runner 6-14 "class Runner extends Base"
+symbol TypeScript:runner.ts:field:Runner.broadcaster 7-7 "broadcaster" qualified "Runner.broadcaster" in TypeScript:runner.ts:class:Runner
+symbol TypeScript:runner.ts:method:Runner.constructor 8-8 "constructor(b: Broadcaster, e: Lib)" qualified "Runner.constructor" in TypeScript:runner.ts:class:Runner
+symbol TypeScript:runner.ts:method:Runner.localInstance 9-9 "get localInstance(): LoggerService" qualified "Runner.localInstance" in TypeScript:runner.ts:class:Runner
+symbol TypeScript:runner.ts:method:Runner.a 10-10 "a()" qualified "Runner.a" in TypeScript:runner.ts:class:Runner
+symbol TypeScript:runner.ts:method:Runner.b 11-11 "b()" qualified "Runner.b" in TypeScript:runner.ts:class:Runner
+symbol TypeScript:runner.ts:method:Runner.c 12-12 "c()" qualified "Runner.c" in TypeScript:runner.ts:class:Runner
+symbol TypeScript:runner.ts:method:Runner.d 13-13 "d()" qualified "Runner.d" in TypeScript:runner.ts:class:Runner
+symbol TypeScript:runner.ts:class:Other 15-15 "class Other"
+symbol TypeScript:runner.ts:field:Other.broadcaster 15-15 "broadcaster : Lib" qualified "Other.broadcaster" in TypeScript:runner.ts:class:Other
+symbol TypeScript:runner.ts:method:Other.x 15-15 "x()" qualified "Other.x" in TypeScript:runner.ts:class:Other
+symbol TypeScript:runner.ts:method:Other.x.broadcast 15-15 "broadcast()" qualified "Other.x.broadcast" in TypeScript:runner.ts:method:Other.x
+CALLS TypeScript:runner.ts:method:Runner.c -> TypeScript:dep.ts:method:Lib.clear type_inferred 0.8 module/symbol
+CALLS TypeScript:runner.ts:method:Runner.d -> TypeScript:dep.ts:method:Lib.clear type_inferred 0.8 module/symbol
+CONSTRUCTS TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Broadcaster import_resolved 0.86 module/symbol
+CONTAINS TypeScript:dep.ts:class:Broadcaster -> TypeScript:dep.ts:method:Broadcaster.broadcast exact 1 file/symbol
+CONTAINS TypeScript:dep.ts:class:Lib -> TypeScript:dep.ts:method:Lib.clear exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Base -> TypeScript:runner.ts:field:Base.lib exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Base -> TypeScript:runner.ts:method:Base.constructor exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Other -> TypeScript:runner.ts:field:Other.broadcaster exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Other -> TypeScript:runner.ts:method:Other.x exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:field:Runner.broadcaster exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:method:Runner.a exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:method:Runner.b exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:method:Runner.c exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:method:Runner.constructor exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:method:Runner.d exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:method:Runner.localInstance exact 1 file/symbol
+CONTAINS TypeScript:runner.ts:method:Other.x -> TypeScript:runner.ts:method:Other.x.broadcast exact 1 file/symbol
+DEFINES file:dep.ts -> TypeScript:dep.ts:class:Broadcaster exact 1 file/symbol
+DEFINES file:dep.ts -> TypeScript:dep.ts:class:Lib exact 1 file/symbol
+DEFINES file:dep.ts -> TypeScript:dep.ts:interface:LoggerService exact 1 file/symbol
+DEFINES file:dep.ts -> TypeScript:dep.ts:method:Broadcaster.broadcast exact 1 file/symbol
+DEFINES file:dep.ts -> TypeScript:dep.ts:method:Lib.clear exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:class:Base exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:class:Other exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:class:Runner exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:field:Base.lib exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:field:Other.broadcaster exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:field:Runner.broadcaster exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Base.constructor exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Other.x exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Other.x.broadcast exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Runner.a exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Runner.b exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Runner.c exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Runner.constructor exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Runner.d exact 1 file/symbol
+DEFINES file:runner.ts -> TypeScript:runner.ts:method:Runner.localInstance exact 1 file/symbol
+EXTENDS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:class:Base exact 0.9 file/symbol
+IMPORTS file:runner.ts -> file:dep.ts import_resolved 0.95 module/file
+INHERITS TypeScript:runner.ts:class:Runner -> TypeScript:runner.ts:class:Base exact 0.9 file/symbol
+OVERRIDES TypeScript:runner.ts:method:Runner.constructor -> TypeScript:runner.ts:method:Base.constructor exact 0.85 module/symbol
+PARAM_TYPE TypeScript:runner.ts:method:Base.constructor -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Broadcaster import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:runner.ts:method:Runner.a -> TypeScript:runner.ts:field:Runner.broadcaster type_inferred 0.9 file/symbol
+RETURNS_TYPE TypeScript:runner.ts:method:Runner.localInstance -> TypeScript:dep.ts:interface:LoggerService import_resolved 0.85 module/symbol
+SIMILAR_TO TypeScript:runner.ts:method:Other.x -> TypeScript:runner.ts:method:Other.x.broadcast pattern 1 workspace/symbol
+USES_TYPE TypeScript:runner.ts:class:Base -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:runner.ts:class:Other -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:runner.ts:method:Base.constructor -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Broadcaster import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:runner.ts:method:Runner.constructor -> TypeScript:dep.ts:class:Lib import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:runner.ts:method:Runner.localInstance -> TypeScript:dep.ts:interface:LoggerService import_resolved 0.85 module/symbol
+WRITES_FIELD TypeScript:runner.ts:method:Runner.constructor -> TypeScript:runner.ts:field:Runner.broadcaster type_inferred 0.9 file/symbol
+records sha256 76175338acf791b535074a1e8266d291d329fa97426c8bd6761d567bce95b613

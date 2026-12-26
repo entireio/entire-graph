@@ -1,0 +1,23 @@
+fixture-archive v1
+file "naïve.py" 82
+from plain import plain
+def naive():
+    return plain()
+def added():
+    return 2
+
+file "plain.py" 26
+def plain():
+    return 1
+
+file "say \"hi\".py" 44
+def sayhi():
+    return 1
+def q(): return 1
+
+file "中文/用户.py" 56
+def yonghu():
+    return 1
+def added_cn():
+    return 3
+

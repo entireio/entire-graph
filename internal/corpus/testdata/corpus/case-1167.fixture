@@ -1,0 +1,12 @@
+fixture-archive v1
+file "local.ts" 22
+export class Thing {}
+
+file "only.ts" 53
+export function open2(q: import('./local').Thing) {}
+
+file "t.ts" 192
+export function open(p: import('@playwright/test').Page, q: import('./local').Thing) {}
+type Alias = import('./local').Thing;
+export async function rt() { const m = await import('./local'); }
+

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Calc.groovy" 113
+package demo
+class Calc {
+    int add(int a, int b) { return a + b }
+    int twice(int a) { return add(a, a) }
+}
+
+file "CalcSpec.groovy" 311
+package demo
+import spock.lang.Specification
+class CalcSpec extends Specification {
+    def "adds two numbers"() {
+        given:
+        def c = new Calc()
+        expect:
+        c.add(1, 2) == 3
+    }
+    def "doesn't overflow"() {
+        expect:
+        helper() == 1
+    }
+    def helper() { return 1 }
+}
+
+file "build.gradle" 116
+plugins { id 'groovy' }
+def versionOf(String n) { return n + "1" }
+task hello { doLast { println versionOf("x") } }
+

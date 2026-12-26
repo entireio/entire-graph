@@ -60,6 +60,10 @@ Point make(int a, int b) { return Point(a, b); }
 int usePoint(Point p) { return add(p.x, p.y); }
 
 Future<int> later(int a) async { return await add(a, 1); }
+
+abstract class Tag {}
+class Base { int size() { return 0; } }
+class Child extends Base implements Tag { int size() { return 1; } }
 `, exhaustive: true},
 	"Elixir": {path: "lib/point.ex", source: `defmodule Fixture.Point do
   def add(a, b) do
@@ -121,6 +125,9 @@ end
 function pointsum(p::Point)
     return add(p.x, p.y)
 end
+
+abstract type BasePoint end
+struct Origin <: BasePoint end
 `, exhaustive: true},
 	"Lua": {path: "src/flow.lua", source: `local function add(a, b)
   return a + b
@@ -173,6 +180,11 @@ static NSInteger movePoint(Point *p, NSInteger dx) {
 static Point *makePoint(NSInteger a) {
     return nil;
 }
+
+@protocol Tag
+@end
+@interface Child : Point <Tag>
+@end
 `, exhaustive: true},
 	"Perl": {path: "lib/flow.pl", source: `use strict;
 use warnings;
@@ -291,6 +303,9 @@ Point make(int a, int b) {
   q.y = b;
   return q;
 }
+
+struct Base { virtual int size() { return 0; } };
+struct Child : public Base { int size() override { return 1; } };
 `, exhaustive: true},
 
 	// ClojureScript reads .cljs with the same grammar Clojure reads .clj with,
@@ -338,6 +353,8 @@ func Make(a, b int) Point {
 	q.Y = b
 	return q
 }
+
+type Offset struct { Point }
 `},
 	"Groovy": {path: "src/flow.groovy", source: `class Point {
   int x
@@ -385,6 +402,10 @@ function make(a, b) {
   q.x = a;
   return q;
 }
+
+export const LIMIT = 3;
+
+function limit() { return LIMIT; }
 `},
 	"Kotlin": {path: "src/Flow.kt", source: `class Point(var x: Int, var y: Int)
 
@@ -399,12 +420,19 @@ fun make(a: Int, b: Int): Point {
     q.x = a
     return q
 }
+
+interface Tag
+open class Base { open fun size(): Int = 0 }
+class Child : Base(), Tag { override fun size(): Int = 1 }
 `, exhaustive: true},
 	"PHP": {path: "src/Flow.php", source: `<?php
 class Point {
+  const ORIGIN = 0;
   public int $x = 0;
   public int $y = 0;
 }
+
+function origin(): int { return Point::ORIGIN; }
 
 function add(int $a, int $b): int { return $a + $b; }
 
@@ -499,6 +527,10 @@ object Flow {
   def pointSum(p: Point): Int = add(p.x, p.y)
   def make(a: Int, b: Int): Point = { val q = new Point(a, b); q.x = a; q }
 }
+
+trait Tag
+class Base { def size(): Int = 0 }
+class Child extends Base with Tag { override def size(): Int = 1 }
 `, exhaustive: true},
 	// Swift resolves BOTH the write and the read through a local constructor
 	// binding: `let q = Point()` types q, so `q.x = a` and `return q.x` are each
@@ -528,6 +560,10 @@ func readPoint() -> Int {
     let q = Point()
     return q.x
 }
+
+protocol Tag {}
+class Base { func size() -> Int { return 0 } }
+class Child: Base, Tag { override func size() -> Int { return 1 } }
 `, exhaustive: true},
 	"TypeScript": {path: "src/flow.ts", source: `export class Point {
   x: number = 0;
@@ -715,7 +751,8 @@ func TestCapabilityRelationDeclarationsMatchIsolatedExtraction(t *testing.T) {
 	t.Parallel()
 
 	global := map[string]bool{}
-	for _, relation := range Capabilities().HeuristicRelationTypes {
+	capabilities := Capabilities()
+	for _, relation := range capabilities.HeuristicRelationTypes {
 		global[relation] = true
 	}
 
@@ -732,6 +769,16 @@ func TestCapabilityRelationDeclarationsMatchIsolatedExtraction(t *testing.T) {
 
 			repo := t.TempDir()
 			writeFile(t, repo, probe.path, probe.source)
+			if RustEngineEnabled() {
+				switch language {
+				case "Groovy":
+					writeFile(t, repo, "build.gradle", "plugins { id 'java' }\ntasks.register('report') { dependsOn 'compileJava' }\n")
+				case "Kotlin":
+					writeFile(t, repo, "build.gradle.kts", `plugins { id("java") }
+tasks.register("report") { dependsOn("compileJava") }
+`)
+				}
+			}
 
 			snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test-version")
 			if err != nil {
@@ -739,6 +786,9 @@ func TestCapabilityRelationDeclarationsMatchIsolatedExtraction(t *testing.T) {
 			}
 
 			languageByID := make(map[string]string, len(snapshot.Symbols))
+			for _, file := range snapshot.Files {
+				languageByID[file.ID] = file.Language
+			}
 			symbols := 0
 			for _, symbol := range snapshot.Symbols {
 				languageByID[symbol.ID] = symbol.Language
@@ -792,9 +842,10 @@ func TestCapabilityRelationDeclarationsMatchIsolatedExtraction(t *testing.T) {
 			}
 			sort.Strings(got)
 
-			want := make([]string, 0, len(ooRelationSupport[language]))
-			for _, relation := range ooRelationSupport[language] {
-				if keep(relation) {
+			declared := capabilities.RelationSupportByLanguage[language]
+			want := make([]string, 0, len(declared))
+			for _, relation := range declared {
+				if !structuralRelationTypes[relation] && !global[relation] && keep(relation) {
 					want = append(want, relation)
 				}
 			}
@@ -848,6 +899,9 @@ func declaresFieldRelation(language string) bool {
 // appears in no Go source in this repository -- so Zig extracts the struct and
 // none of its members, and the relation was unreachable rather than merely
 // unexercised.
+// constantReadLanguages declare READS_FIELD for constant reads alone.
+var constantReadLanguages = map[string]bool{"JavaScript": true, "PHP": true}
+
 func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 	t.Parallel()
 
@@ -884,7 +938,10 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 					continue
 				}
 				total++
-				if symbol.Kind == "field" {
+				// JavaScript and PHP reach READS_FIELD only through constant
+				// reads (an `export const`, a class `const`), whose target is
+				// a variable symbol. Every other language still needs a field.
+				if symbol.Kind == "field" || constantReadLanguages[language] && symbol.Kind == "variable" {
 					fields++
 				}
 			}
@@ -892,7 +949,7 @@ func TestCapabilityDeclaredFieldRelationsRequireAFieldSymbol(t *testing.T) {
 				t.Fatalf("%s produced no symbols; %s no longer reaches the extractor", language, probe.path)
 			}
 			if fields == 0 {
-				t.Fatalf("%s declares %v but extracts no symbol of kind %q from %s; fieldAccessRelations resolves only through fieldsByContainer, which is keyed on Kind == %q, so neither field relation is reachable for this language", language, ooRelationSupport[language], "field", probe.path, "field")
+				t.Fatalf("%s declares %v but extracts no symbol of kind %q, nor a constant, from %s; fieldAccessRelations resolves only through fieldsByContainer, which is keyed on Kind == %q, and constant reads need a constant, so neither field relation is reachable for this language", language, ooRelationSupport[language], "field", probe.path, "field")
 			}
 		})
 	}

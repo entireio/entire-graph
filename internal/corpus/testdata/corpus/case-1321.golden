@@ -1,0 +1,18 @@
+stats files=4 parsed=4 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "other/far.js" JavaScript
+file "src/a/user.js" JavaScript
+file "src/a/util.js" JavaScript
+file "src/b/util.js" JavaScript
+symbol JavaScript:other/far.js:function:far 1-1 "function far()"
+symbol JavaScript:src/a/user.js:function:useA 2-2 "function useA()"
+symbol JavaScript:src/a/util.js:function:helper 1-1 "function helper()"
+symbol JavaScript:src/b/util.js:function:helper 1-1 "function helper()"
+CALLS JavaScript:src/a/user.js:function:useA -> JavaScript:src/a/util.js:function:helper import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:src/a/util.js:function:helper -> JavaScript:src/a/user.js:function:useA import_resolved 0.75 module/symbol
+DEFINES file:other/far.js -> JavaScript:other/far.js:function:far exact 1 file/symbol
+DEFINES file:src/a/user.js -> JavaScript:src/a/user.js:function:useA exact 1 file/symbol
+DEFINES file:src/a/util.js -> JavaScript:src/a/util.js:function:helper exact 1 file/symbol
+DEFINES file:src/b/util.js -> JavaScript:src/b/util.js:function:helper exact 1 file/symbol
+IMPORTS file:src/a/user.js -> file:src/a/util.js import_resolved 0.95 module/file
+records sha256 1defa5b87f615b97aa86c14a32c02c41405c9f971ec40edbb09c7b174a042854

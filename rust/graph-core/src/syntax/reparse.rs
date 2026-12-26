@@ -18,9 +18,79 @@ fn qualify(node: Node) -> Option<Node> {
         && (node.ty() != b"ERROR" || (token.start() == node.start() && token.end() == node.end())))
     .then_some(token)
 }
+// PHP permits one trailing comma in a grouped use. The grammar can
+// report it as an ERROR containing just the comma, or insert a missing
+// clause after the separator. Only patch a real comma following a valid
+// member and immediately preceding the closing brace (apart from comments).
+fn php_group_comma(group: Node, src: &[u8]) -> Option<usize> {
+    let mut members = group
+        .all_children()
+        .into_iter()
+        .rev()
+        .filter(|n| n.ty() != b"comment");
+    let close = members.next()?;
+    if close.ty() != b"}" || unsafe { ts_node_is_missing(close) } {
+        return None;
+    }
+    let mut comma = members.next()?;
+    if comma.ty() == b"namespace_use_group_clause"
+        && comma.has_error()
+        && comma.start() == comma.end()
+    {
+        comma = members.next()?;
+    }
+    let prev = members.next()?;
+    (matches!(comma.ty(), b"," | b"ERROR")
+        && comma.text(src) == b","
+        && prev.ty() == b"namespace_use_group_clause"
+        && !prev.has_error())
+    .then_some(comma.start())
+}
+
 pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Language) -> Tree {
     let root = unsafe { ts_tree_root_node(tree.0) };
-    if !matches!(lang, Language::Python | Language::Sql) || !root.has_error() {
+    if !root.has_error() {
+        return tree;
+    }
+    if matches!(lang, Language::Kotlin | Language::Dart) {
+        let mut masked = src.to_vec();
+        if lang == Language::Kotlin {
+            // Reuse only existing whitespace at a verified member end.
+            // Offsets must continue to refer to the original source.
+            // Older grammars can wrap an entire one-line companion in
+            // ERROR, leaving no class_body nodes to inspect. In that
+            // case the inner member and companion each need a separator.
+            let code = crate::c::strip(src);
+            static COMPANION: std::sync::LazyLock<regex::bytes::Regex> = std::sync::LazyLock::new(
+                || {
+                    regex::bytes::Regex::new(
+                r"\bcompanion[ \t]+object[ \t]*(?:\w+[ \t]*)?\{[ \t]*(?:fun|val|var)\b[^{}\n]+?([ \t])\}[ \t]*([ \t])\}"
+            ).unwrap()
+                },
+            );
+            for cap in COMPANION.captures_iter(&code) {
+                for i in [1, 2] {
+                    let at = cap.get(i).unwrap().start();
+                    if src[at].is_ascii_whitespace() {
+                        masked[at] = b';';
+                    }
+                }
+            }
+            for at in kotlin_member_ends(root, src) {
+                if matches!(src.get(at), Some(b' ' | b'\t')) {
+                    masked[at] = b';';
+                }
+            }
+        } else {
+            mask::dart_patterns(&mut masked);
+        }
+        return (masked != src)
+            .then(|| parser.parse(&masked))
+            .flatten()
+            .filter(|t| !unsafe { ts_tree_root_node(t.0) }.has_error())
+            .unwrap_or(tree);
+    }
+    if !matches!(lang, Language::Python | Language::Sql | Language::Php) {
         return tree;
     }
     let mut pending = vec![(root, 0)];
@@ -29,7 +99,14 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
         if depth >= LIMIT || !node.has_error() {
             continue;
         }
-        if lang == Language::Python {
+        if lang == Language::Php {
+            if node.ty() == b"namespace_use_group" {
+                if let Some(at) = php_group_comma(node, src) {
+                    patches.push((node, at, b' '));
+                }
+                continue;
+            }
+        } else if lang == Language::Python {
             if node.ty() == b"ERROR"
                 && matches!(src.get(node.end()), Some(34 | 39))
                 && node.end() - node.start() <= 2
@@ -94,7 +171,14 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
         if parent.id.is_null() {
             return tree;
         }
-        if lang == Language::Sql {
+        if lang == Language::Php {
+            if id.end() != token.end()
+                || id.ty() != b"namespace_use_group"
+                || parent.ty() != b"namespace_use_declaration"
+            {
+                return tree;
+            }
+        } else if lang == Language::Sql {
             if id.end() != token.end()
                 || parent.ty() != b"relation"
                 || !parent.field(b"alias").is_some_and(|n| n.id == id.id)
@@ -119,4 +203,67 @@ pub(super) fn recover(parser: &mut Parser, tree: Tree, src: &[u8], lang: Languag
         }
     }
     next
+}
+
+// Kotlin expects a hidden separator after a final member on the same
+// line as the class brace. Validate just those insertions, never extracting
+// symbols from the shifted copy.
+fn kotlin_member_ends(root: Node, src: &[u8]) -> Vec<usize> {
+    let mut pending = vec![(root, 0)];
+    let mut offsets = Vec::new();
+    while let Some((n, depth)) = pending.pop() {
+        if depth >= LIMIT || !n.has_error() {
+            continue;
+        }
+        pending.extend(n.children().into_iter().map(|c| (c, depth + 1)));
+        if n.ty() == b"class_body" {
+            let children = n.all_children();
+            if let Some((close, before)) = children.split_last() {
+                let Some(member) = before.iter().rev().find(|m| m.ty() != b"multiline_comment")
+                else {
+                    continue;
+                };
+                let member = if member.ty() == b"ERROR" {
+                    let members = member.children();
+                    if members.len() != 1 {
+                        continue;
+                    }
+                    members[0]
+                } else {
+                    *member
+                };
+                if close.ty() == b"}"
+                    && !unsafe { ts_node_is_missing(*close) }
+                    && matches!(
+                        member.ty(),
+                        b"function_declaration" | b"property_declaration" | b"companion_object"
+                    )
+                    && !member.has_error()
+                    && !src[member.end()..close.start()].contains(&b'\n')
+                {
+                    offsets.push(member.end());
+                }
+            }
+        }
+    }
+    offsets
+}
+
+pub(super) fn kotlin_member_separators(parser: &mut Parser, root: Node, src: &[u8]) -> bool {
+    let mut offsets = kotlin_member_ends(root, src);
+    if offsets.is_empty() {
+        return false;
+    }
+    offsets.sort_unstable();
+    let mut patched = Vec::with_capacity(src.len() + offsets.len());
+    let mut last = 0;
+    for at in offsets {
+        patched.extend_from_slice(&src[last..at]);
+        patched.push(b';');
+        last = at;
+    }
+    patched.extend_from_slice(&src[last..]);
+    parser
+        .parse(&patched)
+        .is_some_and(|tree| !unsafe { ts_tree_root_node(tree.0) }.has_error())
 }

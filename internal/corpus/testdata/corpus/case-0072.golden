@@ -1,0 +1,43 @@
+stats files=4 parsed=4 symbols=11 relations=25 partial_failures=0 completeness=ok
+languages R=semantic
+file "Upper.R" R
+file "helper.r" R
+file "main.r" R
+file "runme" R
+symbol R:Upper.R:function:upper_fn 1-3 "upper_fn <- function(x) { helper_fn(x) }"
+symbol R:helper.r:function:helper_fn 1-3 "helper_fn <- function(x) { x + 1 }"
+symbol R:main.r:function:arrow_fn 5-7 "arrow_fn <- function(x) { helper_fn(x) }"
+symbol R:main.r:function:eq_fn 8-10 "eq_fn = function(y) { arrow_fn(y) }"
+symbol R:main.r:function:super_fn 11-13 "super_fn <<- function(z) { eq_fn(z) }"
+symbol R:main.r:function:`%||%` 17-17 "`%||%` <- function(a, b) if (is.null(a)) b else a"
+symbol R:main.r:function:outer_fn 18-23 "outer_fn <- function(v) { inner_fn <- function(q) { helper_fn(q) } inner_fn(v) }"
+symbol R:main.r:function:inner_fn 19-21 "inner_fn <- function(q) { helper_fn(q) }" in R:main.r:function:outer_fn
+symbol R:main.r:function:piped 24-26 "piped <- function(d) { d |> arrow_fn() |> eq_fn() }"
+symbol R:main.r:function:ns_call 27-29 "ns_call <- function(d) { dplyr::filter(d, TRUE) }"
+symbol R:runme:function:script_fn 2-4 "script_fn <- function(x) { helper_fn(x) }"
+CALLS R:Upper.R:function:upper_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
+CALLS R:main.r:function:arrow_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
+CALLS R:main.r:function:eq_fn -> R:main.r:function:arrow_fn exact 0.92 file/symbol
+CALLS R:main.r:function:inner_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
+CALLS R:main.r:function:outer_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
+CALLS R:main.r:function:piped -> R:main.r:function:arrow_fn exact 0.92 file/symbol
+CALLS R:main.r:function:piped -> R:main.r:function:eq_fn exact 0.92 file/symbol
+CALLS R:main.r:function:super_fn -> R:main.r:function:eq_fn exact 0.92 file/symbol
+CALLS R:runme:function:script_fn -> R:helper.r:function:helper_fn name_only 0.68 workspace/symbol
+CALLS file:main.r -> R:main.r:function:super_fn exact 0.8 file/symbol
+CONTAINS R:main.r:function:outer_fn -> R:main.r:function:inner_fn exact 1 file/symbol
+DEFINES file:Upper.R -> R:Upper.R:function:upper_fn exact 1 file/symbol
+DEFINES file:helper.r -> R:helper.r:function:helper_fn exact 1 file/symbol
+DEFINES file:main.r -> R:main.r:function:`%||%` exact 1 file/symbol
+DEFINES file:main.r -> R:main.r:function:arrow_fn exact 1 file/symbol
+DEFINES file:main.r -> R:main.r:function:eq_fn exact 1 file/symbol
+DEFINES file:main.r -> R:main.r:function:inner_fn exact 1 file/symbol
+DEFINES file:main.r -> R:main.r:function:ns_call exact 1 file/symbol
+DEFINES file:main.r -> R:main.r:function:outer_fn exact 1 file/symbol
+DEFINES file:main.r -> R:main.r:function:piped exact 1 file/symbol
+DEFINES file:main.r -> R:main.r:function:super_fn exact 1 file/symbol
+DEFINES file:runme -> R:runme:function:script_fn exact 1 file/symbol
+SIMILAR_TO R:Upper.R:function:upper_fn -> R:main.r:function:arrow_fn pattern 0.88 workspace/symbol
+SIMILAR_TO R:Upper.R:function:upper_fn -> R:runme:function:script_fn pattern 0.89 workspace/symbol
+SIMILAR_TO R:main.r:function:arrow_fn -> R:runme:function:script_fn pattern 0.89 workspace/symbol
+records sha256 3ec78b7a8dbc26c6bded892d733df3e63ad10ac011bb4dc24231a60599ff417d

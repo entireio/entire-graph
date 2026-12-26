@@ -1,0 +1,17 @@
+fixture-archive v1
+file ".gitignore" 16
+venv/
+secret.py
+
+file "secret.py" 22
+def s():
+    return 1
+
+file "src/a.py" 22
+def a():
+    return 1
+
+file "venv/v.py" 22
+def v():
+    return 1
+

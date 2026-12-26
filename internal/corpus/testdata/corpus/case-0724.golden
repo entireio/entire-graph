@@ -1,0 +1,86 @@
+stats files=5 parsed=5 symbols=25 relations=53 partial_failures=0 completeness=ok
+languages C#=semantic Go=semantic Java=semantic PHP=semantic Scala=semantic
+file "V.cs" C#
+file "V.java" Java
+file "V.scala" Scala
+file "v.go" Go
+file "v.php" PHP
+symbol C#:V.cs:class:Enricher 1-1 "class Enricher"
+symbol C#:V.cs:class:PlainC 2-2 "class PlainC"
+symbol C#:V.cs:class:VC 3-6 "class VC"
+symbol C#:V.cs:method:VC.Enrich 4-4 "void Enrich(params Enricher[] e)" qualified "VC.Enrich" in C#:V.cs:class:VC
+symbol C#:V.cs:method:VC.One 5-5 "void One(PlainC p)" qualified "VC.One" in C#:V.cs:class:VC
+symbol Java:V.java:class:TypeName 1-1 "class TypeName"
+symbol Java:V.java:class:PlainJ 2-2 "class PlainJ"
+symbol Java:V.java:class:V 3-6 "class V"
+symbol Java:V.java:method:V.add 4-4 "void add(TypeName... types)" qualified "V.add" in Java:V.java:class:V
+symbol Java:V.java:method:V.one 5-5 "void one(PlainJ p)" qualified "V.one" in Java:V.java:class:V
+symbol Scala:V.scala:class:Shellable 1-1 "class Shellable"
+symbol Scala:V.scala:class:Opt 2-2 "class Opt"
+symbol Scala:V.scala:class:PlainS 3-3 "class PlainS"
+symbol Scala:V.scala:class:VS 4-8 "object VS"
+symbol Scala:V.scala:method:VS.proc 5-5 "def proc(cmd: Shellable*): Unit =" qualified "VS.proc" in Scala:V.scala:class:VS
+symbol Scala:V.scala:method:VS.f 6-6 "def f(o: => Opt): Unit =" qualified "VS.f" in Scala:V.scala:class:VS
+symbol Scala:V.scala:method:VS.one 7-7 "def one(p: PlainS): Unit =" qualified "VS.one" in Scala:V.scala:class:VS
+symbol Go:v.go:type:Option 2-2 "Option struct{}"
+symbol Go:v.go:type:Plain 3-3 "Plain struct{}"
+symbol Go:v.go:function:New 4-4 "func New(opts ...Option)"
+symbol Go:v.go:function:Old 5-5 "func Old(p Plain)"
+symbol PHP:v.php:class:OptP 2-2 "class OptP"
+symbol PHP:v.php:class:PlainP 3-3 "class PlainP"
+symbol PHP:v.php:function:fv 4-4 "function fv(OptP ...$os)"
+symbol PHP:v.php:function:one 5-5 "function one(PlainP $p)"
+CONTAINS C#:V.cs:class:VC -> C#:V.cs:method:VC.Enrich exact 1 file/symbol
+CONTAINS C#:V.cs:class:VC -> C#:V.cs:method:VC.One exact 1 file/symbol
+CONTAINS Java:V.java:class:V -> Java:V.java:method:V.add exact 1 file/symbol
+CONTAINS Java:V.java:class:V -> Java:V.java:method:V.one exact 1 file/symbol
+CONTAINS Scala:V.scala:class:VS -> Scala:V.scala:method:VS.f exact 1 file/symbol
+CONTAINS Scala:V.scala:class:VS -> Scala:V.scala:method:VS.one exact 1 file/symbol
+CONTAINS Scala:V.scala:class:VS -> Scala:V.scala:method:VS.proc exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:class:Enricher exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:class:PlainC exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:class:VC exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:method:VC.Enrich exact 1 file/symbol
+DEFINES file:V.cs -> C#:V.cs:method:VC.One exact 1 file/symbol
+DEFINES file:V.java -> Java:V.java:class:PlainJ exact 1 file/symbol
+DEFINES file:V.java -> Java:V.java:class:TypeName exact 1 file/symbol
+DEFINES file:V.java -> Java:V.java:class:V exact 1 file/symbol
+DEFINES file:V.java -> Java:V.java:method:V.add exact 1 file/symbol
+DEFINES file:V.java -> Java:V.java:method:V.one exact 1 file/symbol
+DEFINES file:V.scala -> Scala:V.scala:class:Opt exact 1 file/symbol
+DEFINES file:V.scala -> Scala:V.scala:class:PlainS exact 1 file/symbol
+DEFINES file:V.scala -> Scala:V.scala:class:Shellable exact 1 file/symbol
+DEFINES file:V.scala -> Scala:V.scala:class:VS exact 1 file/symbol
+DEFINES file:V.scala -> Scala:V.scala:method:VS.f exact 1 file/symbol
+DEFINES file:V.scala -> Scala:V.scala:method:VS.one exact 1 file/symbol
+DEFINES file:V.scala -> Scala:V.scala:method:VS.proc exact 1 file/symbol
+DEFINES file:v.go -> Go:v.go:function:New exact 1 file/symbol
+DEFINES file:v.go -> Go:v.go:function:Old exact 1 file/symbol
+DEFINES file:v.go -> Go:v.go:type:Option exact 1 file/symbol
+DEFINES file:v.go -> Go:v.go:type:Plain exact 1 file/symbol
+DEFINES file:v.php -> PHP:v.php:class:OptP exact 1 file/symbol
+DEFINES file:v.php -> PHP:v.php:class:PlainP exact 1 file/symbol
+DEFINES file:v.php -> PHP:v.php:function:fv exact 1 file/symbol
+DEFINES file:v.php -> PHP:v.php:function:one exact 1 file/symbol
+PARAM_TYPE C#:V.cs:method:VC.One -> C#:V.cs:class:PlainC exact 0.85 file/symbol
+PARAM_TYPE Go:v.go:function:New -> Go:v.go:type:Option exact 0.85 file/symbol
+PARAM_TYPE Go:v.go:function:Old -> Go:v.go:type:Plain exact 0.85 file/symbol
+PARAM_TYPE Java:V.java:method:V.add -> Java:V.java:class:TypeName exact 0.85 file/symbol
+PARAM_TYPE Java:V.java:method:V.one -> Java:V.java:class:PlainJ exact 0.85 file/symbol
+PARAM_TYPE PHP:v.php:function:fv -> PHP:v.php:class:OptP import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:v.php:function:one -> PHP:v.php:class:PlainP import_resolved 0.85 module/symbol
+PARAM_TYPE Scala:V.scala:method:VS.f -> Scala:V.scala:class:Opt exact 0.85 file/symbol
+PARAM_TYPE Scala:V.scala:method:VS.one -> Scala:V.scala:class:PlainS exact 0.85 file/symbol
+PARAM_TYPE Scala:V.scala:method:VS.proc -> Scala:V.scala:class:Shellable exact 0.85 file/symbol
+USES_TYPE C#:V.cs:method:VC.Enrich -> C#:V.cs:class:Enricher exact 0.85 file/symbol
+USES_TYPE C#:V.cs:method:VC.One -> C#:V.cs:class:PlainC exact 0.85 file/symbol
+USES_TYPE Go:v.go:function:New -> Go:v.go:type:Option exact 0.85 file/symbol
+USES_TYPE Go:v.go:function:Old -> Go:v.go:type:Plain exact 0.85 file/symbol
+USES_TYPE Java:V.java:method:V.add -> Java:V.java:class:TypeName exact 0.85 file/symbol
+USES_TYPE Java:V.java:method:V.one -> Java:V.java:class:PlainJ exact 0.85 file/symbol
+USES_TYPE PHP:v.php:function:fv -> PHP:v.php:class:OptP import_resolved 0.85 module/symbol
+USES_TYPE PHP:v.php:function:one -> PHP:v.php:class:PlainP import_resolved 0.85 module/symbol
+USES_TYPE Scala:V.scala:method:VS.f -> Scala:V.scala:class:Opt exact 0.85 file/symbol
+USES_TYPE Scala:V.scala:method:VS.one -> Scala:V.scala:class:PlainS exact 0.85 file/symbol
+USES_TYPE Scala:V.scala:method:VS.proc -> Scala:V.scala:class:Shellable exact 0.85 file/symbol
+records sha256 122a4bc4ce33f377141b7d321506fa267a2fdea44110e7ba5f00d227105e25ce

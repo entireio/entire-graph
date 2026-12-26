@@ -37,6 +37,7 @@ func readIndexSummary(ctx context.Context, entry cacheEntry, absRepo, commit, re
 		var err error
 		cached, err = readSearchSnapshotProjection(entry, &projection)
 		if err != nil {
+			options.cacheDamage.record(err)
 			return cachedSearchSnapshot{}, false
 		}
 	}

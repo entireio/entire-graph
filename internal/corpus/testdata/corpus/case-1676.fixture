@@ -1,0 +1,22 @@
+fixture-archive v1
+file "m.jl" 291
+abstract type Shape end
+struct Circle <: Shape
+    r::Float64
+end
+struct Sq
+    s::Float64
+end
+abstract type Round <: Shape end
+const LIMIT = 10
+area(c) = 3.14
+function plain(cs)
+    return area(cs[1])
+end
+function bcast(cs)
+    return area.(cs)
+end
+function mk()
+    return Circle(1.0)
+end
+

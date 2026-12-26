@@ -1,0 +1,28 @@
+fixture-archive v1
+file "android/HeadingSensorBridge.kt" 118
+class HeadingSensorBridge {
+    fun refreshHeading() { println("native sensor") }
+}
+fun topLevelKt() { println("x") }
+
+file "go/x.go" 38
+package x
+func Run() { topLevelKt() }
+
+file "py/worker.py" 60
+def process():
+    topLevelKt()
+    return refreshHeading()
+
+file "rb/x.rb" 26
+def rr
+  topLevelKt()
+end
+
+file "web/Upcoming.tsx" 120
+declare function register(cb: () => void): void;
+export function UpcomingPanel() {
+  refreshHeading();
+  return null;
+}
+

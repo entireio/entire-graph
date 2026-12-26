@@ -1,0 +1,42 @@
+stats files=3 parsed=3 symbols=12 relations=24 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "cls.php" PHP
+file "e.php" PHP
+file "scalar.php" PHP
+symbol PHP:cls.php:class:Baz 2-5 "class Baz"
+symbol PHP:cls.php:variable:Baz.MAP 3-3 "MAP = ['a' => 'Alpha']" qualified "Baz.MAP" in PHP:cls.php:class:Baz
+symbol PHP:cls.php:method:Baz.g 4-4 "public function g(): string" qualified "Baz.g" in PHP:cls.php:class:Baz
+symbol PHP:e.php:enum:Foo 3-17 "enum Foo: string"
+symbol PHP:e.php:field:Foo.A 5-5 "A" qualified "Foo.A" in PHP:e.php:enum:Foo
+symbol PHP:e.php:field:Foo.B 6-6 "B" qualified "Foo.B" in PHP:e.php:enum:Foo
+symbol PHP:e.php:variable:Foo.MAP 8-11 "MAP = [ 'a' => 'Alpha', 'b' => 'Beta', ]" qualified "Foo.MAP" in PHP:e.php:enum:Foo
+symbol PHP:e.php:method:Foo.nameFor 13-16 "public static function nameFor(string $k): ?string" qualified "Foo.nameFor" in PHP:e.php:enum:Foo
+symbol PHP:scalar.php:enum:Bar 2-7 "enum Bar: string"
+symbol PHP:scalar.php:field:Bar.A 4-4 "A" qualified "Bar.A" in PHP:scalar.php:enum:Bar
+symbol PHP:scalar.php:variable:Bar.LABEL 5-5 "LABEL = 'x'" qualified "Bar.LABEL" in PHP:scalar.php:enum:Bar
+symbol PHP:scalar.php:method:Bar.f 6-6 "public function f(): string" qualified "Bar.f" in PHP:scalar.php:enum:Bar
+CALLS PHP:cls.php:method:Baz.g -> PHP:e.php:method:Foo.nameFor type_inferred 0.82 module/symbol
+CONTAINS PHP:cls.php:class:Baz -> PHP:cls.php:method:Baz.g exact 1 file/symbol
+CONTAINS PHP:cls.php:class:Baz -> PHP:cls.php:variable:Baz.MAP exact 1 file/symbol
+CONTAINS PHP:e.php:enum:Foo -> PHP:e.php:field:Foo.A exact 1 file/symbol
+CONTAINS PHP:e.php:enum:Foo -> PHP:e.php:field:Foo.B exact 1 file/symbol
+CONTAINS PHP:e.php:enum:Foo -> PHP:e.php:method:Foo.nameFor exact 1 file/symbol
+CONTAINS PHP:e.php:enum:Foo -> PHP:e.php:variable:Foo.MAP exact 1 file/symbol
+CONTAINS PHP:scalar.php:enum:Bar -> PHP:scalar.php:field:Bar.A exact 1 file/symbol
+CONTAINS PHP:scalar.php:enum:Bar -> PHP:scalar.php:method:Bar.f exact 1 file/symbol
+CONTAINS PHP:scalar.php:enum:Bar -> PHP:scalar.php:variable:Bar.LABEL exact 1 file/symbol
+DEFINES file:cls.php -> PHP:cls.php:class:Baz exact 1 file/symbol
+DEFINES file:cls.php -> PHP:cls.php:method:Baz.g exact 1 file/symbol
+DEFINES file:cls.php -> PHP:cls.php:variable:Baz.MAP exact 1 file/symbol
+DEFINES file:e.php -> PHP:e.php:enum:Foo exact 1 file/symbol
+DEFINES file:e.php -> PHP:e.php:field:Foo.A exact 1 file/symbol
+DEFINES file:e.php -> PHP:e.php:field:Foo.B exact 1 file/symbol
+DEFINES file:e.php -> PHP:e.php:method:Foo.nameFor exact 1 file/symbol
+DEFINES file:e.php -> PHP:e.php:variable:Foo.MAP exact 1 file/symbol
+DEFINES file:scalar.php -> PHP:scalar.php:enum:Bar exact 1 file/symbol
+DEFINES file:scalar.php -> PHP:scalar.php:field:Bar.A exact 1 file/symbol
+DEFINES file:scalar.php -> PHP:scalar.php:method:Bar.f exact 1 file/symbol
+DEFINES file:scalar.php -> PHP:scalar.php:variable:Bar.LABEL exact 1 file/symbol
+READS_FIELD PHP:e.php:method:Foo.nameFor -> PHP:e.php:variable:Foo.MAP exact 0.85 file/symbol
+READS_FIELD PHP:scalar.php:method:Bar.f -> PHP:scalar.php:variable:Bar.LABEL exact 0.85 file/symbol
+records sha256 07e742a09c83ff3db375ca82d5dc590a94f113715b35e213ab7b4d43a8ef8d0b

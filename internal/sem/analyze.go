@@ -7,6 +7,7 @@ import (
 	"math"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -36,6 +37,12 @@ type AnalyzeOptions struct {
 	// warnings. The budget does not limit how long the caller can spend writing
 	// that result to a stalled output stream.
 	MaxDuration time.Duration
+	// IgnoreFiles and IncludeFiles are the caller's --ignore-file and
+	// --include-file policy files, applied after .graphignore exactly as the
+	// snapshot family applies them, so a diff reports changes only for files
+	// the matching snapshot indexes. Relative paths resolve against the repo.
+	IgnoreFiles  []string
+	IncludeFiles []string
 }
 
 // AnalyzeProgressEvent reports coarse progress for a semantic diff.
@@ -141,7 +148,8 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 	// graph never indexes still produced entity changes here. A consumer that
 	// builds its index from `snapshot` and updates it from `diff` received
 	// symbols for files that its index has no record of and never will.
-	basePolicy, headPolicy, err := newDiffIndexPolicies(ctx, objectRepo, pinnedBase, pinnedHead, rootRelativeNames, changed, overBudget)
+	basePolicy, headPolicy, err := newDiffIndexPolicies(ctx, objectRepo, pinnedBase, pinnedHead, rootRelativeNames, changed, overBudget,
+		repoRelativePolicyFiles(repo, options.IgnoreFiles), repoRelativePolicyFiles(repo, options.IncludeFiles))
 	if err != nil {
 		return Result{}, err
 	}
@@ -158,13 +166,35 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		}
 	}
 	policyWarnings := indexPolicyChangeWarnings(policySource, basePolicy)
+	admit := func(files []gitutil.ChangedFile) []gitutil.ChangedFile {
+		return admitChangedFiles(slices.Clone(files), basePolicy, headPolicy)
+	}
+	filterWarnings, err := pathFilterNoMatchWarnings(ctx, repo, objectRepo, pinnedBase, pinnedHead, base, head, paths, changed, admit, overBudget)
+	if err != nil {
+		return Result{}, err
+	}
+	policyWarnings = append(policyWarnings, filterWarnings...)
+	gitChanged := slices.Clone(changed)
 	changed = admitChangedFiles(changed, basePolicy, headPolicy)
+	// A file the policy drops (a lockfile, a vendored tree) still changed. Name it, or a
+	// lockfile-only commit reads as nothing having changed at all.
+	notAnalyzed := policyExcludedWarnings(gitChanged, changed)
 	emitProgress("parse", 0, len(changed))
 	parser, err := newChangeParser(ctx, deadline)
 	if err != nil {
 		return Result{}, err
 	}
 	defer parser.abort()
+	if parser.binary != "" && changesCFamily(changed) {
+		// A call to a macro the repository's headers define may stringify its
+		// arguments, so the change worker keeps their spacing. The lookup runs
+		// under the analysis deadline; when it fails, times out or overflows,
+		// the worker falls back to the file's own macros and the spelling rule.
+		if names, ok := repositoryHeaderMacros(ctx, deadline, objectRepo, pinnedBase, pinnedHead); ok {
+			parser.setHeaderMacros(names)
+		}
+	}
+	route := languageRouter(func() bool { return parser.binary != "" })
 	baseReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedBase, maxDiffFileBytes)
 	headReader := gitutil.NewLimitedFileReader(ctx, objectRepo, pinnedHead, maxDiffFileBytes)
 	baseReader.SetDeadline(deadline)
@@ -292,7 +322,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		// Fast-path: a file WITH a recognized-unsupported extension classifies without reading
 		// its blobs — shebang sniffing only matters for extensionless files. Avoids loading a
 		// large binary twice just to conclude "unsupported"; the marker below needs no content.
-		if extensionUnsupported(oldPath) && extensionUnsupported(path) {
+		if route.extensionUnsupported(oldPath) && route.extensionUnsupported(path) {
 			beforeOK = file.Status != "A"
 			afterOK = file.Status != "D"
 		} else {
@@ -397,23 +427,47 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			}
 		}
 
-		// Support is content-aware: extensionless executables can still route to a
-		// parser through their shebang, so each existing side is classified
-		// independently.
-		//
-		// A side with no parser holds nothing in the graph — that is what "the
-		// graph does not index .txt" means — so a rename across the parser
-		// boundary is a file leaving or entering the index, and the honest delta
-		// is the removals or additions that a snapshot of each side would show.
-		// This used to suppress the whole record to avoid a "one-sided phantom
-		// remove/add", but the removals are not phantom: `x.go` -> `x.txt` really
-		// does take Run out of every snapshot, and suppressing it left a consumer
-		// unable to retire the old compound-v1 IDs while the warning named only
-		// the head path. The marker below still says the comparison is one-sided.
-		_, beforeSupported := languageForContent(oldPath, before)
-		_, afterSupported := languageForContent(path, after)
-		beforeUnsupported := beforeOK && !beforeSupported
-		afterUnsupported := afterOK && !afterSupported
+		// Only send existing blobs to the selected parser. A missing side
+		// must not produce a diagnostic for an empty source file.
+		parseSide := func(path, content string, exists bool) ([]Entity, string, ParseStatus, error) {
+			if !exists {
+				return nil, "", ParseStatus{}, nil
+			}
+			return parser.parse(workerCtx, path, content)
+		}
+		// Both blob reads are done and the two tree-sitter parses below are the
+		// expensive half of this file, so re-ask before each one. Without this
+		// the worker runs a canceled or already-out-of-budget file to
+		// completion and the pipeline's deferred join waits for it.
+		if out, stop := abandon(); stop {
+			return out
+		}
+		beforeEntities, beforeLanguage, beforeStatus, parseErr := parseSide(oldPath, before, beforeOK)
+		if parseErr != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = parseErr
+			return scan
+		}
+		if out, stop := abandon(); stop {
+			return out
+		}
+		afterEntities, afterLanguage, afterStatus, parseErr := parseSide(path, after, afterOK)
+		if parseErr != nil {
+			if out, stop := abandon(); stop {
+				return out
+			}
+			scan.err = parseErr
+			return scan
+		}
+
+		// The parser makes the final content-aware routing decision. A
+		// shebang can select an extensionless script, and Rust can reject
+		// a .cls candidate as unrelated to Apex. An empty language means
+		// this side is outside the graph, even on a same-path edit.
+		beforeUnsupported := beforeOK && beforeLanguage == ""
+		afterUnsupported := afterOK && afterLanguage == ""
 		if beforeUnsupported || afterUnsupported {
 			warningPath := path
 			detail := "head version has no supported parser"
@@ -470,32 +524,6 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			}
 		}
 
-		// Both blob reads are done and the two tree-sitter parses below are the
-		// expensive half of this file, so re-ask before each one. Without this
-		// the worker runs a canceled or already-out-of-budget file to
-		// completion and the pipeline's deferred join waits for it.
-		if out, stop := abandon(); stop {
-			return out
-		}
-		beforeEntities, beforeLanguage, beforeStatus, parseErr := parser.parse(workerCtx, oldPath, before)
-		if parseErr != nil {
-			if out, stop := abandon(); stop {
-				return out
-			}
-			scan.err = parseErr
-			return scan
-		}
-		if out, stop := abandon(); stop {
-			return out
-		}
-		afterEntities, afterLanguage, afterStatus, parseErr := parser.parse(workerCtx, path, after)
-		if parseErr != nil {
-			if out, stop := abandon(); stop {
-				return out
-			}
-			scan.err = parseErr
-			return scan
-		}
 		// The head side names the file as it now is, and a rename can cross
 		// extensions: mod.js -> mod.ts is one file whose language changed with
 		// its path. The graph indexes the head path under the head parser's
@@ -642,13 +670,20 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			return out
 		}
 		if !entitiesSkipped {
+			alignChangeKeys(beforeEntities, afterEntities)
 			changes, removed, added = compareEntities(beforeEntities, afterEntities, oneSidedSuppressed)
 		}
 		if len(changes) == 0 && len(removed) == 0 && len(added) == 0 {
 			// The file changed but no named symbol did: the edit lives at
 			// module scope (top-level statements, imports, comments). Surface
 			// it as a synthetic module-level change instead of dropping it.
-			mod, ok := moduleScopeChange(path, before, after, beforeOK, afterOK)
+			// Compare the worker's content keys when both sides have one, so
+			// a comment or blank line at module scope is not a change.
+			beforeContent, afterContent := before, after
+			if beforeStatus.contentKey != "" && afterStatus.contentKey != "" {
+				beforeContent, afterContent = beforeStatus.contentKey, afterStatus.contentKey
+			}
+			mod, ok := moduleScopeChange(path, beforeContent, afterContent, beforeOK, afterOK)
 			if !ok {
 				// A pure rename reaches here: both sides parse to the same
 				// entities and the bytes are identical, so there is no content
@@ -667,14 +702,19 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 		if reportedStatus != "" {
 			deltaStatus = reportedStatus
 		}
+		generatedSource := after
+		if !afterOK {
+			generatedSource = before
+		}
 		scan.delta = &fileDelta{
-			path:     path,
-			oldPath:  file.OldPath,
-			status:   deltaStatus,
-			language: language,
-			changes:  changes,
-			removed:  removed,
-			added:    added,
+			path:      path,
+			oldPath:   file.OldPath,
+			status:    deltaStatus,
+			language:  language,
+			generated: generatedSourceHeader(decodeSourceText(generatedSource)),
+			changes:   changes,
+			removed:   removed,
+			added:     added,
 		}
 		return scan
 	}
@@ -697,7 +737,7 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			if oldCandidatePath == "" {
 				oldCandidatePath = candidate.Path
 			}
-			if extensionUnsupported(oldCandidatePath) && extensionUnsupported(candidate.Path) {
+			if route.extensionUnsupported(oldCandidatePath) && route.extensionUnsupported(candidate.Path) {
 				continue
 			}
 			if candidate.Status != "A" && gitutil.IsCanonicalGitTreePath(oldCandidatePath) {
@@ -765,6 +805,8 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 
 	emitProgress("reconcile", len(changed), len(changed))
 	result.Warnings = append(result.Warnings, reconcileMoves(deltas)...)
+	notAnalyzed = append(notAnalyzed, inventoryOnlyWarnings(deltas)...)
+	result.Warnings = append(result.Warnings, capChangedNotAnalyzed(notAnalyzed)...)
 
 	for _, delta := range deltas {
 		changes := delta.changes
@@ -785,6 +827,9 @@ func AnalyzeGitRangeWithOptions(ctx context.Context, repo, base, head string, pa
 			Language: delta.language,
 			Changes:  changes,
 		})
+		if delta.generated {
+			result.Warnings = append(result.Warnings, generatedFileWarning(delta.path))
+		}
 	}
 
 	// The dependents scan reads the whole head tree, so it needs the head tree's
@@ -1088,13 +1133,14 @@ func parseFailureWarning(path string, status ParseStatus, outcome diffParseOutco
 // fileDelta accumulates a file's resolved changes plus the removed/added
 // entities still eligible for cross-file move reconciliation.
 type fileDelta struct {
-	path     string
-	oldPath  string
-	status   string
-	language string
-	changes  []EntityChange
-	removed  []Entity
-	added    []Entity
+	path      string
+	oldPath   string
+	status    string
+	language  string
+	generated bool
+	changes   []EntityChange
+	removed   []Entity
+	added     []Entity
 }
 
 // reconcileMoves matches removed entities in one file against added entities in
@@ -1209,6 +1255,12 @@ func reconcileMoves(deltas []*fileDelta) []ProviderWarning {
 }
 
 func AnalyzeCheckpoint(ctx context.Context, repo, checkpointID string) (Result, error) {
+	return AnalyzeCheckpointWithOptions(ctx, repo, checkpointID, AnalyzeOptions{})
+}
+
+// AnalyzeCheckpointWithOptions is AnalyzeCheckpoint with the caller's analysis
+// options, such as its ignore and include policy files.
+func AnalyzeCheckpointWithOptions(ctx context.Context, repo, checkpointID string, options AnalyzeOptions) (Result, error) {
 	if err := EnsureGitMetadataSafeForSubprocess(repo); err != nil {
 		return Result{}, err
 	}
@@ -1220,7 +1272,7 @@ func AnalyzeCheckpoint(ctx context.Context, repo, checkpointID string) (Result, 
 	if err != nil {
 		return Result{}, err
 	}
-	result, err := AnalyzeGitRange(ctx, repo, base, head, nil)
+	result, err := AnalyzeGitRangeWithOptions(ctx, repo, base, head, nil, options)
 	if err != nil {
 		return Result{}, err
 	}
@@ -1267,7 +1319,7 @@ func compareEntities(before, after []Entity, suppressOneSided bool) (changes []E
 			continue
 		}
 		switch {
-		case oldEntity.Signature != newEntity.Signature:
+		case signatureKey(oldEntity) != signatureKey(newEntity):
 			changes = append(changes, EntityChange{
 				Type:            "signature_changed",
 				Kind:            oldEntity.Kind,
@@ -1277,9 +1329,17 @@ func compareEntities(before, after []Entity, suppressOneSided bool) (changes []E
 				BeforeStartLine: oldEntity.StartLine,
 				AfterStartLine:  newEntity.StartLine,
 			})
-		case oldEntity.BodyHash != newEntity.BodyHash:
+		case bodyKey(oldEntity) != bodyKey(newEntity):
 			changes = append(changes, EntityChange{
 				Type:            "body_changed",
+				Kind:            oldEntity.Kind,
+				Name:            oldEntity.Name,
+				BeforeStartLine: oldEntity.StartLine,
+				AfterStartLine:  newEntity.StartLine,
+			})
+		case oldEntity.changeKeyed && oldEntity.changeDecoration != newEntity.changeDecoration:
+			changes = append(changes, EntityChange{
+				Type:            "decoration_changed",
 				Kind:            oldEntity.Kind,
 				Name:            oldEntity.Name,
 				BeforeStartLine: oldEntity.StartLine,
@@ -1367,6 +1427,25 @@ const (
 	ambiguityMargin = 0.05
 )
 
+// repoRelativePolicyFiles anchors relative policy file paths at the caller's
+// --repo. The policy loader resolves relative paths against the directory it
+// is given, which for the diff is Git's command root rather than --repo.
+func repoRelativePolicyFiles(repo string, files []string) []string {
+	resolved := make([]string, 0, len(files))
+	for _, file := range files {
+		if !filepath.IsAbs(file) {
+			file = filepath.Join(repo, file)
+		}
+		// --repo may itself be relative; an absolute path keeps the loader from
+		// joining its own directory in front of it a second time.
+		if absolute, err := filepath.Abs(file); err == nil {
+			file = absolute
+		}
+		resolved = append(resolved, file)
+	}
+	return resolved
+}
+
 // diffIndexPolicy answers, for ONE compared tree, the question the committed-tree
 // snapshot asks of its own listing (openSource in provider.go): would the graph
 // index this path? It applies the same two filters in the same order — the
@@ -1408,6 +1487,7 @@ func (p diffIndexPolicy) resolvedForTree(ctx context.Context, repo, tree string)
 		return diffIndexPolicy{}, err
 	}
 	p.vendorRules = rules
+	p.ignores.nested = rules.byDir
 	p.vendorRulesLoaded = true
 	return p, nil
 }
@@ -1423,7 +1503,9 @@ func (p diffIndexPolicy) indexed(rel string) bool {
 		return true
 	}
 	rel = filepath.ToSlash(rel)
-	if vendoredPath(rel, p.vendorRules) {
+	// The caller's --ignore-file and --include-file rules can spare a vendored
+	// path as well as the committed .gitignore files can, as in openSource.
+	if vendoredPath(rel, anyReincludes{p.vendorRules, p.ignores}) {
 		return false
 	}
 	return !p.ignores.Ignored(rel, false)
@@ -1546,23 +1628,101 @@ func indexPolicyChangeWarnings(changed []gitutil.ChangedFile, policy diffIndexPo
 // membership, anchored at the repository root so a caller's cwd cannot narrow
 // them. Git matches a wildcard pathspec at any depth, which is what nested
 // .gitignore files need.
-var indexPolicyPathspecs = []string{":(top)*.gitignore", ":(top)" + graphIgnoreFileName}
+var indexPolicyPathspecs = []string{":(top)*.gitignore", ":(top)*" + graphIgnoreFileName}
 
 // isIndexPolicyFile reports whether a path is one of the committed files whose
 // contents decide what the graph indexes.
-//
-// The two files are scoped differently, and the warning must follow that rather
-// than match on name alone. Git applies a .gitignore to its own directory and
-// below, and the vendored-tree rules read every one of them in the tree, so any
-// of them can change membership. A .graphignore is only ever read from the
-// repository root (loadExplicitIgnoreMatcher), so `pkg/.graphignore` decides
-// nothing and warning about it would be a false report of incompleteness.
 func isIndexPolicyFile(rel string) bool {
-	rel = filepath.ToSlash(rel)
-	if rel == graphIgnoreFileName {
-		return true
+	name := path.Base(filepath.ToSlash(rel))
+	return name == graphIgnoreFileName || name == ".gitignore"
+}
+
+// PathFilterNoMatchCode marks a diff path filter that matched no changed file the graph
+// indexes in the range: either no file changed there at all, or every one that did is excluded
+// by .graphignore or the vendored-tree rule.
+const PathFilterNoMatchCode = "W_PATH_FILTER_NO_MATCH"
+
+// pathFilterNoMatchWarnings reports each path filter that matches no file changed between the
+// pinned trees, or only files that admit drops. changed is what Git reported for all of paths
+// together, before the index policy. A single filter needs no second query, and neither does a
+// literal path that names a changed file or one of its directories. The other filters each cost
+// one Git query, so they stop when the budget runs out: a filter left unchecked gets no warning.
+func pathFilterNoMatchWarnings(
+	ctx context.Context,
+	repo, objectRepo, pinnedBase, pinnedHead, base, head string,
+	paths []string,
+	changed []gitutil.ChangedFile,
+	admit func([]gitutil.ChangedFile) []gitutil.ChangedFile,
+	overBudget func() bool,
+) ([]ProviderWarning, error) {
+	// Changed names are relative to objectRepo and filters to repo, so a literal filter can be
+	// compared with them only when the two are the same directory.
+	literalFrame := sameAbsoluteDirectory(repo, objectRepo)
+	var warnings []ProviderWarning
+	for _, filter := range paths {
+		files := changed
+		if len(paths) > 1 && len(changed) != 0 {
+			files = nil
+			if literalFrame {
+				files = changedFilesUnderLiteralPath(changed, filter)
+			}
+			if len(files) == 0 {
+				if overBudget() {
+					continue
+				}
+				var err error
+				files, err = gitutil.ChangedFiles(ctx, repo, pinnedBase, pinnedHead, []string{filter})
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		switch {
+		case len(files) == 0:
+			warnings = append(warnings, ProviderWarning{
+				Code:                 PathFilterNoMatchCode,
+				Severity:             "warning",
+				EffectOnCompleteness: "none: the filter contributes nothing to this result; check it for a typo before reading the result as no change",
+				Detail:               fmt.Sprintf("path filter %q matched no file changed between %s and %s", filter, base, head),
+			})
+		case len(admit(files)) == 0:
+			warnings = append(warnings, ProviderWarning{
+				Code:                 PathFilterNoMatchCode,
+				Severity:             "warning",
+				EffectOnCompleteness: "none: the graph does not index the files this filter matched, so their changes are not in this result",
+				Detail: fmt.Sprintf("path filter %q matched %d file(s) changed between %s and %s, all excluded from the graph by .graphignore or the vendored-tree rule",
+					filter, len(files), base, head),
+			})
+		}
 	}
-	return path.Base(rel) == ".gitignore"
+	return warnings, nil
+}
+
+// changedFilesUnderLiteralPath returns the changed files that filter names or contains, when
+// filter is a plain relative path that Git would match the same way: no pathspec magic, no glob
+// character, and already in clean form. Any other filter returns nil, as does a literal one that
+// matches nothing, and the caller asks Git.
+func changedFilesUnderLiteralPath(changed []gitutil.ChangedFile, filter string) []gitutil.ChangedFile {
+	if filter == "" || filter == "." || strings.HasPrefix(filter, ":") || strings.ContainsAny(filter, "*?[\\") ||
+		path.IsAbs(filter) || path.Clean(filter) != filter || strings.HasPrefix(filter, "../") || filter == ".." {
+		return nil
+	}
+	under := func(name string) bool {
+		return name == filter || strings.HasPrefix(name, filter+"/")
+	}
+	var files []gitutil.ChangedFile
+	for _, file := range changed {
+		if under(file.Path) || (file.OldPath != "" && under(file.OldPath)) {
+			files = append(files, file)
+		}
+	}
+	return files
+}
+
+func sameAbsoluteDirectory(a, b string) bool {
+	absA, errA := filepath.Abs(a)
+	absB, errB := filepath.Abs(b)
+	return errA == nil && errB == nil && absA == absB
 }
 
 func indexPolicyChangedWarning(rel string) ProviderWarning {
@@ -1589,30 +1749,44 @@ func newDiffIndexPolicies(
 	rootRelative bool,
 	changed []gitutil.ChangedFile,
 	overBudget func() bool,
+	ignoreFiles, includeFiles []string,
 ) (diffIndexPolicy, diffIndexPolicy, error) {
 	// Nothing has been parsed yet, so a range that is already over budget will
 	// return an empty result with its budget warnings whatever the policy says.
 	// Listing whole trees to build one would only make the command overshoot the
 	// budget it promised the caller.
-	if !rootRelative || overBudget() {
-		return diffIndexPolicy{}, diffIndexPolicy{}, nil
-	}
-	ignores, err := loadExplicitIgnoreMatcher(repo, nil, nil)
+	//
+	// The caller's policy files are read first all the same, so a missing one
+	// fails closed on every range, as it does for the snapshot family.
+	ignores, err := loadExplicitIgnoreMatcher(repo, ignoreFiles, includeFiles)
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
+	}
+	if !rootRelative && len(ignoreFiles)+len(includeFiles) > 0 {
+		// Subtree names (HEAD:sub) are in no namespace the policy describes, so
+		// it cannot be applied; refusing beats silently ignoring the caller.
+		return diffIndexPolicy{}, diffIndexPolicy{}, errors.New("--ignore-file and --include-file apply to repository-root paths; this range compares subtrees, so the policy cannot be applied")
+	}
+	if !rootRelative || overBudget() {
+		return diffIndexPolicy{}, diffIndexPolicy{}, nil
 	}
 	// ignoreMatcher{} re-includes nothing, which is the correct starting rule set
 	// for a range that touches no vendorable path and the exact set the probe
 	// below is proved against.
 	base := diffIndexPolicy{ignores: ignores, vendorRules: ignoreMatcher{}, enabled: true}
 	head := base
-	if !changedFilesMayBeVendored(changed) {
+	needed, err := changedFilesNeedNestedRules(ctx, repo, baseTree, headTree, changed)
+	if err != nil {
+		return diffIndexPolicy{}, diffIndexPolicy{}, err
+	}
+	if !needed {
 		return base, head, nil
 	}
 	baseRules, err := treeVendorIgnoreRules(ctx, repo, baseTree, ignores)
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
+	base.ignores.nested = baseRules.byDir
 	base.vendorRules = baseRules
 	base.vendorRulesLoaded = true
 	if overBudget() {
@@ -1621,6 +1795,7 @@ func newDiffIndexPolicies(
 		return diffIndexPolicy{}, diffIndexPolicy{}, nil
 	}
 	if headTree == baseTree {
+		head.ignores.nested = baseRules.byDir
 		head.vendorRules = baseRules
 		head.vendorRulesLoaded = true
 		return base, head, nil
@@ -1629,38 +1804,55 @@ func newDiffIndexPolicies(
 	if err != nil {
 		return diffIndexPolicy{}, diffIndexPolicy{}, err
 	}
+	head.ignores.nested = headRules.byDir
 	head.vendorRules = headRules
 	head.vendorRulesLoaded = true
 	return base, head, nil
 }
 
-// changedFilesMayBeVendored reports whether any changed path could be excluded by
-// the vendored-tree heuristic, evaluated against EMPTY re-inclusion rules.
-//
-// The probe is exact rather than approximate. Rules reach the heuristic only
-// through ReincludesDescendant in skipVendoredDir, which can only ever
-// un-vendor a path, so empty rules yield the maximal candidate set and "no
-// candidate here" proves that loading the real rules would change no verdict.
-// That keeps the two tree listings they cost off the overwhelmingly common range
-// that touches nothing vendorable.
-func changedFilesMayBeVendored(changed []gitutil.ChangedFile) bool {
+// Outside vendored trees only ancestor .graphignore files can change a
+// path's membership. Probe both sides of a rename with literal pathspecs.
+// Fall back to the bounded listing for large ranges instead of issuing
+// unbounded batches of git subprocesses.
+func changedFilesNeedNestedRules(ctx context.Context, repo, baseTree, headTree string, changed []gitutil.ChangedFile) (bool, error) {
+	const maxProbes = 256
+	seen := make(map[string]bool)
+	var probes []string
 	for _, file := range changed {
-		if vendoredPath(filepath.ToSlash(file.Path), ignoreMatcher{}) {
-			return true
-		}
-		if file.OldPath != "" && vendoredPath(filepath.ToSlash(file.OldPath), ignoreMatcher{}) {
-			return true
+		for _, name := range []string{file.Path, file.OldPath} {
+			if name == "" {
+				continue
+			}
+			rel := filepath.ToSlash(name)
+			if vendoredPath(rel, ignoreMatcher{}) {
+				return true, nil
+			}
+			for dir := path.Dir(rel); dir != "." && dir != "/" && !seen[dir]; dir = path.Dir(dir) {
+				if len(probes) == maxProbes {
+					return true, nil
+				}
+				seen[dir] = true
+				probes = append(probes, path.Join(dir, graphIgnoreFileName))
+			}
 		}
 	}
-	return false
+	if len(probes) == 0 {
+		return false, nil
+	}
+	matches, err := gitutil.TreeContainsPaths(ctx, repo, baseTree, probes)
+	if err != nil || len(matches) > 0 || baseTree == headTree {
+		return len(matches) > 0, err
+	}
+	matches, err = gitutil.TreeContainsPaths(ctx, repo, headTree, probes)
+	return len(matches) > 0, err
 }
 
 // treeVendorIgnoreRules loads one compared tree's nested .gitignore rules the way
 // the snapshot loads its own: from that exact tree, through the same bounded
 // reader, so the diff and a snapshot of the same revision cannot disagree about
 // which vendored trees a project meant to keep.
-func treeVendorIgnoreRules(ctx context.Context, repo, tree string, policyBase ignoreMatcher) (vendorIgnoreRules, error) {
-	paths, err := gitutil.ListFiles(ctx, repo, tree)
+func treeVendorIgnoreRules(ctx context.Context, repo, tree string, policyBase ignoreMatcher) (*nestedIgnoreRules, error) {
+	paths, err := gitutil.ListRegularFiles(ctx, repo, tree)
 	if err != nil {
 		return nil, err
 	}
@@ -1712,6 +1904,45 @@ func moduleScopeChange(path, before, after string, beforeOK, afterOK bool) (Enti
 	default:
 		return EntityChange{}, false
 	}
+}
+
+// alignChangeKeys drops the change worker's keys unless every entity on both
+// sides has them: a keyed hash never equals an unkeyed signature or body hash.
+func alignChangeKeys(before, after []Entity) {
+	keyed := true
+	for _, side := range [][]Entity{before, after} {
+		for _, entity := range side {
+			keyed = keyed && entity.changeKeyed
+		}
+	}
+	if keyed {
+		return
+	}
+	for _, side := range [][]Entity{before, after} {
+		for i := range side {
+			side[i].changeKeyed = false
+		}
+	}
+}
+
+// signatureKey and bodyKey ignore comments and the whitespace between tokens
+// when the change worker keyed the entity, and fall back to the parser's
+// signature and body hash otherwise.
+func signatureKey(entity Entity) string {
+	if entity.changeKeyed {
+		return entity.changeSignature
+	}
+	if entity.writtenSignature != "" {
+		return entity.Signature + "\x00" + entity.writtenSignature
+	}
+	return entity.Signature
+}
+
+func bodyKey(entity Entity) string {
+	if entity.changeKeyed {
+		return entity.changeBody
+	}
+	return entity.BodyHash
 }
 
 func removedChange(oldEntity Entity) EntityChange {
@@ -1958,27 +2189,27 @@ func keyedEntityMaps(before, after []Entity) (map[string]Entity, map[string]Enti
 	for _, key := range groupKeys {
 		group := groups[key]
 		matchClass(group, func(entity Entity) (evidenceKey, bool) {
-			ok := entity.BodyHash != "" && entity.Fingerprint != ""
-			return evidenceKey{signature: entity.Signature, bodyHash: entity.BodyHash, fingerprint: entity.Fingerprint}, ok
+			ok := bodyKey(entity) != "" && entity.Fingerprint != ""
+			return evidenceKey{signature: signatureKey(entity), bodyHash: bodyKey(entity), fingerprint: entity.Fingerprint}, ok
 		})
 		matchClass(group, func(entity Entity) (evidenceKey, bool) {
-			return evidenceKey{signature: entity.Signature, bodyHash: entity.BodyHash}, entity.BodyHash != ""
+			return evidenceKey{signature: signatureKey(entity), bodyHash: bodyKey(entity)}, bodyKey(entity) != ""
 		})
 		matchClass(group, func(entity Entity) (evidenceKey, bool) {
-			return evidenceKey{signature: entity.Signature, fingerprint: entity.Fingerprint}, entity.Fingerprint != ""
+			return evidenceKey{signature: signatureKey(entity), fingerprint: entity.Fingerprint}, entity.Fingerprint != ""
 		})
 		matchClass(group, func(entity Entity) (evidenceKey, bool) {
-			return evidenceKey{signature: entity.Signature}, true
+			return evidenceKey{signature: signatureKey(entity)}, true
 		})
 		matchUnique(group, func(entity Entity) (evidenceKey, bool) {
-			ok := entity.BodyHash != "" && entity.Fingerprint != ""
-			return evidenceKey{bodyHash: entity.BodyHash, fingerprint: entity.Fingerprint}, ok
+			ok := bodyKey(entity) != "" && entity.Fingerprint != ""
+			return evidenceKey{bodyHash: bodyKey(entity), fingerprint: entity.Fingerprint}, ok
 		})
 		matchUnique(group, func(entity Entity) (evidenceKey, bool) {
 			return evidenceKey{fingerprint: entity.Fingerprint}, entity.Fingerprint != ""
 		})
 		matchUnique(group, func(entity Entity) (evidenceKey, bool) {
-			return evidenceKey{bodyHash: entity.BodyHash}, entity.BodyHash != ""
+			return evidenceKey{bodyHash: bodyKey(entity)}, bodyKey(entity) != ""
 		})
 		matchRemaining(group)
 	}
@@ -2080,10 +2311,9 @@ func tokenSet(value string) map[string]bool {
 // extensionUnsupported reports whether the path carries an extension and that extension has
 // no supported parser. Extensionless files return false — they may still route to a parser
 // via shebang, which requires reading content.
-func extensionUnsupported(path string) bool {
+func (route languageRouter) extensionUnsupported(path string) bool {
 	if filepath.Ext(path) == "" {
 		return false
 	}
-	_, ok := languageForContent(path, "")
-	return !ok
+	return !route.supports(path)
 }

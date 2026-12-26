@@ -1,0 +1,37 @@
+stats files=1 parsed=1 symbols=11 relations=22 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:WithHeredoc 2-11 "class WithHeredoc"
+symbol PHP:a.php:method:WithHeredoc.sql 3-9 "public function sql()" qualified "WithHeredoc.sql" in PHP:a.php:class:WithHeredoc
+symbol PHP:a.php:method:WithHeredoc.other 10-10 "public function other()" qualified "WithHeredoc.other" in PHP:a.php:class:WithHeredoc
+symbol PHP:a.php:class:WithNowdoc 12-21 "class WithNowdoc"
+symbol PHP:a.php:variable:WithNowdoc.X 13-13 "X = 1" qualified "WithNowdoc.X" in PHP:a.php:class:WithNowdoc
+symbol PHP:a.php:method:WithNowdoc.sql 14-19 "public function sql()" qualified "WithNowdoc.sql" in PHP:a.php:class:WithNowdoc
+symbol PHP:a.php:method:WithNowdoc.other 20-20 "public function other()" qualified "WithNowdoc.other" in PHP:a.php:class:WithNowdoc
+symbol PHP:a.php:enum:Suit 22-28 "enum Suit: string"
+symbol PHP:a.php:variable:Suit.Wild 23-23 "Wild = self::Spades" qualified "Suit.Wild" in PHP:a.php:enum:Suit
+symbol PHP:a.php:field:Suit.Spades 24-24 "Spades" qualified "Suit.Spades" in PHP:a.php:enum:Suit
+symbol PHP:a.php:method:Suit.label 25-27 "public function label(): string" qualified "Suit.label" in PHP:a.php:enum:Suit
+CALLS PHP:a.php:method:WithHeredoc.other -> PHP:a.php:method:WithHeredoc.sql type_inferred 0.9 file/symbol
+CALLS PHP:a.php:method:WithNowdoc.other -> PHP:a.php:method:WithNowdoc.sql type_inferred 0.9 file/symbol
+CONTAINS PHP:a.php:class:WithHeredoc -> PHP:a.php:method:WithHeredoc.other exact 1 file/symbol
+CONTAINS PHP:a.php:class:WithHeredoc -> PHP:a.php:method:WithHeredoc.sql exact 1 file/symbol
+CONTAINS PHP:a.php:class:WithNowdoc -> PHP:a.php:method:WithNowdoc.other exact 1 file/symbol
+CONTAINS PHP:a.php:class:WithNowdoc -> PHP:a.php:method:WithNowdoc.sql exact 1 file/symbol
+CONTAINS PHP:a.php:class:WithNowdoc -> PHP:a.php:variable:WithNowdoc.X exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:field:Suit.Spades exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:method:Suit.label exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Suit -> PHP:a.php:variable:Suit.Wild exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:WithHeredoc exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:WithNowdoc exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:enum:Suit exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Suit.Spades exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Suit.label exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:WithHeredoc.other exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:WithHeredoc.sql exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:WithNowdoc.other exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:WithNowdoc.sql exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:variable:Suit.Wild exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:variable:WithNowdoc.X exact 1 file/symbol
+SIMILAR_TO PHP:a.php:method:WithHeredoc.other -> PHP:a.php:method:WithNowdoc.other pattern 1 workspace/symbol
+records sha256 e50052a7ee31a0d4b2fb1770a78eca425312edfa306065334e3b20d76d57ac5b

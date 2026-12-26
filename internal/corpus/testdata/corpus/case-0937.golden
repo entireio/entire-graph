@@ -1,0 +1,13 @@
+stats files=1 parsed=1 symbols=4 relations=4 partial_failures=1 completeness=unsafe
+languages C=semantic
+failure E_PARSE_ERROR "State.h"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 26 near \", State\"; error ERROR at line 2 column 35 near \"{\"; error ERROR at line 5 column 1 near \"}\""
+file "State.h" C
+symbol C:State.h:type:NS_ENUM 2-5 "typedef NS_ENUM(NSInteger, State) { StateOpen, StateIdle, } NS_SWIFT_NAME(St)"
+symbol C:State.h:type:NS_SWIFT_NAME 2-5 "typedef NS_ENUM(NSInteger, State) { StateOpen, StateIdle, } NS_SWIFT_NAME(St)"
+symbol C:State.h:type:StateIdle 2-5 "typedef NS_ENUM(NSInteger, State) { StateOpen, StateIdle, } NS_SWIFT_NAME(St)"
+symbol C:State.h:type:StateOpen 2-5 "typedef NS_ENUM(NSInteger, State) { StateOpen, StateIdle, } NS_SWIFT_NAME(St)"
+DEFINES file:State.h -> C:State.h:type:NS_ENUM exact 1 file/symbol
+DEFINES file:State.h -> C:State.h:type:NS_SWIFT_NAME exact 1 file/symbol
+DEFINES file:State.h -> C:State.h:type:StateIdle exact 1 file/symbol
+DEFINES file:State.h -> C:State.h:type:StateOpen exact 1 file/symbol
+records sha256 01b92bc097cd4d4936f06a10402e5fc4eb2c299a7ed05117a8492b84ff74180a

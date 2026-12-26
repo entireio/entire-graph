@@ -1,0 +1,42 @@
+stats files=10 parsed=10 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/a_rel.py" Python
+file "pkg/b_abs.py" Python
+file "pkg/c_alias.py" Python
+file "pkg/d_control.py" Python
+file "pkg/e_direct.py" Python
+file "pkg/flat.py" Python
+file "pkg/sub/__init__.py" Python
+file "pkg/sub/deep.py" Python
+file "pkg/sub/pool.py" Python
+symbol Python:pkg/a_rel.py:function:rel 3-4 "def rel()"
+symbol Python:pkg/b_abs.py:function:absolute 3-4 "def absolute()"
+symbol Python:pkg/c_alias.py:function:aliased 3-4 "def aliased()"
+symbol Python:pkg/d_control.py:function:control 3-4 "def control()"
+symbol Python:pkg/e_direct.py:function:direct 3-4 "def direct()"
+symbol Python:pkg/flat.py:function:top 1-2 "def top()"
+symbol Python:pkg/sub/deep.py:function:dive 1-2 "def dive()"
+symbol Python:pkg/sub/pool.py:function:swim 1-2 "def swim()"
+CALLS Python:pkg/a_rel.py:function:rel -> Python:pkg/sub/deep.py:function:dive import_resolved 0.84 module/symbol
+CALLS Python:pkg/b_abs.py:function:absolute -> Python:pkg/sub/deep.py:function:dive import_resolved 0.86 module/symbol
+CALLS Python:pkg/c_alias.py:function:aliased -> Python:pkg/sub/pool.py:function:swim import_resolved 0.86 module/symbol
+CALLS Python:pkg/d_control.py:function:control -> Python:pkg/flat.py:function:top import_resolved 0.84 module/symbol
+CALLS Python:pkg/e_direct.py:function:direct -> Python:pkg/sub/deep.py:function:dive import_resolved 0.86 module/symbol
+DATA_FLOWS Python:pkg/sub/deep.py:function:dive -> Python:pkg/e_direct.py:function:direct import_resolved 0.75 module/symbol
+DEFINES file:pkg/a_rel.py -> Python:pkg/a_rel.py:function:rel exact 1 file/symbol
+DEFINES file:pkg/b_abs.py -> Python:pkg/b_abs.py:function:absolute exact 1 file/symbol
+DEFINES file:pkg/c_alias.py -> Python:pkg/c_alias.py:function:aliased exact 1 file/symbol
+DEFINES file:pkg/d_control.py -> Python:pkg/d_control.py:function:control exact 1 file/symbol
+DEFINES file:pkg/e_direct.py -> Python:pkg/e_direct.py:function:direct exact 1 file/symbol
+DEFINES file:pkg/flat.py -> Python:pkg/flat.py:function:top exact 1 file/symbol
+DEFINES file:pkg/sub/deep.py -> Python:pkg/sub/deep.py:function:dive exact 1 file/symbol
+DEFINES file:pkg/sub/pool.py -> Python:pkg/sub/pool.py:function:swim exact 1 file/symbol
+IMPORTS file:pkg/a_rel.py -> file:pkg/sub/__init__.py import_resolved 0.95 module/file
+IMPORTS file:pkg/a_rel.py -> file:pkg/sub/deep.py import_resolved 0.95 module/file
+IMPORTS file:pkg/b_abs.py -> file:pkg/sub/__init__.py import_resolved 0.88 module/file
+IMPORTS file:pkg/b_abs.py -> file:pkg/sub/deep.py import_resolved 0.88 module/file
+IMPORTS file:pkg/c_alias.py -> file:pkg/sub/pool.py import_resolved 0.88 module/file
+IMPORTS file:pkg/d_control.py -> file:pkg/flat.py import_resolved 0.95 module/file
+IMPORTS file:pkg/e_direct.py -> file:pkg/sub/deep.py import_resolved 0.95 module/file
+records sha256 8e90621ce66434fc83740e180af2f9a6a62d5357facf08eb96cb27f194869e84

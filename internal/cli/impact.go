@@ -32,6 +32,7 @@ type impactFlags struct {
 	Format          string
 	Profile         string
 	Depth           int
+	PathLimits      impactPathLimits
 	Limit           int
 	Worktree        bool
 	IgnoreFile      []string
@@ -78,12 +79,17 @@ type impactEntry struct {
 // match before the per-section entry cap; Direct/Transitive break down callers
 // and In/Out break down bidirectional sections.
 type impactSection struct {
-	Total      int           `json:"total"`
-	Direct     int           `json:"direct,omitempty"`
-	Transitive int           `json:"transitive,omitempty"`
-	In         int           `json:"in,omitempty"`
-	Out        int           `json:"out,omitempty"`
-	Entries    []impactEntry `json:"entries"`
+	Total      int `json:"total"`
+	Direct     int `json:"direct,omitempty"`
+	Transitive int `json:"transitive,omitempty"`
+	In         int `json:"in,omitempty"`
+	Out        int `json:"out,omitempty"`
+	// Tests and TestsDirect count the caller entries that are test code, before
+	// the entry cap. They are included in Total/Direct/Transitive; subtract
+	// them for production callers.
+	Tests       int           `json:"tests,omitempty"`
+	TestsDirect int           `json:"tests_direct,omitempty"`
+	Entries     []impactEntry `json:"entries"`
 	// EvidenceState rolls every entry in this section up to the single most cautious
 	// verdict, computed over ALL matching relations before the --limit cap (an entry
 	// pushed out of Entries by the cap can still make the section requires_verification).
@@ -91,23 +97,27 @@ type impactSection struct {
 }
 
 type impactResponse struct {
+	// quoted records the lines the source reader rewrote; the warning is
+	// decided against the rendered answer (quotedRewrites.withWarning).
+	quoted *quotedRewrites
 	// Text groups and counts must be computed before the display limit is applied.
 	textLimit          int
-	FormatVersion      int    `json:"format_version"`
-	RepoRoot           string `json:"repo_root"`
-	Commit             string `json:"commit,omitempty"`
-	Tree               string `json:"tree,omitempty"`
-	Profile            string `json:"profile"`
-	Query              string `json:"query"`
-	File               string `json:"file,omitempty"`
-	Line               int    `json:"line,omitempty"`
-	Depth              int    `json:"depth"`
-	IndexCacheHit      bool   `json:"index_cache_hit"`
-	IndexCacheDisabled bool   `json:"index_cache_disabled,omitempty"`
-	IndexLatencyMS     int64  `json:"index_latency_ms"`
-	QueryLatencyMS     int64  `json:"query_latency_ms"`
-	TotalLatencyMS     int64  `json:"total_latency_ms"`
-	FocusMatchesTotal  int    `json:"focus_matches_total"`
+	FormatVersion      int               `json:"format_version"`
+	RepoRoot           string            `json:"repo_root"`
+	Commit             string            `json:"commit,omitempty"`
+	Tree               string            `json:"tree,omitempty"`
+	Profile            string            `json:"profile"`
+	Query              string            `json:"query"`
+	File               string            `json:"file,omitempty"`
+	Line               int               `json:"line,omitempty"`
+	Depth              int               `json:"depth"`
+	Overlay            *sem.OverlayStats `json:"worktree_overlay,omitempty"`
+	IndexCacheHit      bool              `json:"index_cache_hit"`
+	IndexCacheDisabled bool              `json:"index_cache_disabled,omitempty"`
+	IndexLatencyMS     int64             `json:"index_latency_ms"`
+	QueryLatencyMS     int64             `json:"query_latency_ms"`
+	TotalLatencyMS     int64             `json:"total_latency_ms"`
+	FocusMatchesTotal  int               `json:"focus_matches_total"`
 	// See neighborResponse for what these three report; impact resolves its focus through the same
 	// shared resolver, so it answers a misspelled or ambiguous query the same way.
 	FuzzyMatch     bool   `json:"fuzzy_match,omitempty"`
@@ -126,24 +136,36 @@ type impactResponse struct {
 	// EvidenceNote explains, when EvidenceState is requires_verification, what to do about
 	// it: the source/test verification path a reader should follow instead of trusting the
 	// counts above as complete. Empty whenever EvidenceState is not requires_verification.
-	EvidenceNote           string                 `json:"evidence_note,omitempty"`
-	MatchBodies            []symbolMatchBody      `json:"match_bodies,omitempty"`
-	DisambiguationRequired bool                   `json:"disambiguation_required"`
-	Definitions            []neighborEndpoint     `json:"definitions,omitempty"`
-	Focus                  *neighborEndpoint      `json:"focus,omitempty"`
-	Container              *neighborEndpoint      `json:"container,omitempty"`
-	Callers                impactSection          `json:"callers"`
-	Callees                impactSection          `json:"callees"`
-	TypeConsumers          impactSection          `json:"type_consumers"`
-	DataFlows              impactSection          `json:"data_flows"`
-	CoChanges              impactSection          `json:"co_changes"`
-	Siblings               impactSection          `json:"siblings"`
-	Warnings               []sem.ProviderWarning  `json:"warnings,omitempty"`
-	PartialFailures        []sem.PartialFailure   `json:"partial_failures"`
-	Stats                  sem.ProviderStats      `json:"stats"`
-	Completeness           sem.CompletenessReport `json:"completeness"`
+	EvidenceNote           string             `json:"evidence_note,omitempty"`
+	MatchBodies            []symbolMatchBody  `json:"match_bodies,omitempty"`
+	DisambiguationRequired bool               `json:"disambiguation_required"`
+	Definitions            []neighborEndpoint `json:"definitions,omitempty"`
+	Focus                  *neighborEndpoint  `json:"focus,omitempty"`
+	Container              *neighborEndpoint  `json:"container,omitempty"`
+	Callers                impactSection      `json:"callers"`
+	Callees                impactSection      `json:"callees"`
+	TypeConsumers          impactSection      `json:"type_consumers"`
+	// Readers lists the code that reads the focus as a value, such as a
+	// constant. It is present only when there is one.
+	Readers         *impactSection         `json:"readers,omitempty"`
+	DataFlows       impactSection          `json:"data_flows"`
+	CoChanges       impactSection          `json:"co_changes"`
+	Siblings        impactSection          `json:"siblings"`
+	Importers       *impactSection         `json:"importers,omitempty"`
+	Traversal       *impactPathReport      `json:"traversal,omitempty"`
+	Warnings        []sem.ProviderWarning  `json:"warnings,omitempty"`
+	PartialFailures []sem.PartialFailure   `json:"partial_failures"`
+	Stats           sem.ProviderStats      `json:"stats"`
+	Completeness    sem.CompletenessReport `json:"completeness"`
 	// CompletenessScope is the query-relative reading of the diagnostics above.
 	CompletenessScope completenessScope `json:"completeness_scope"`
+	// SkippedMentions names files the graph could not see that contain the
+	// asked-for name when no symbol matched; see sem.SkippedNameMentions.
+	SkippedMentions []sem.SkippedPath `json:"skipped_mentions,omitempty"`
+	// SkippedMentionsTotal counts every file that matched; SkippedMentions lists the first few.
+	SkippedMentionsTotal int `json:"skipped_mentions_total,omitempty"`
+	// NextSteps are follow-up commands for a JSON reader (next_steps.go).
+	NextSteps []nextStep `json:"next_steps,omitempty"`
 }
 
 func runImpact(ctx context.Context, opts Options, args []string) error {
@@ -165,14 +187,24 @@ func runImpact(ctx context.Context, opts Options, args []string) error {
 	}
 	switch flags.Format {
 	case "json":
+		response.NextSteps = impactNextSteps(response, flags)
+		response.Warnings = response.quoted.withWarning(response.Warnings, shownJSON(response), true)
 		encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 		encoder.SetEscapeHTML(false)
-		return encoder.Encode(response)
+		err = encoder.Encode(response)
 	case "text":
-		return writeImpactBounded(opts.Stdout, response, flags.MaxContextBytes)
+		response.Warnings = response.quoted.withWarning(response.Warnings, dryRender(func(out io.Writer) error {
+			return writeImpactBounded(out, response, flags.MaxContextBytes)
+		}), false)
+		err = writeImpactBounded(opts.Stdout, response, flags.MaxContextBytes)
 	default:
 		return fmt.Errorf("impact --format must be text or json, got %q", flags.Format)
 	}
+	if err != nil {
+		return err
+	}
+	// A miss or an ambiguous name is reported after the answer, which still lists the candidates.
+	return symbolLookupOutcome("impact", response.Query, response.FocusMatchesTotal, response.FuzzyMatch)
 }
 
 func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report impactProgressReporter) (impactResponse, error) {
@@ -185,7 +217,7 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 	if err != nil {
 		return impactResponse{}, err
 	}
-	cacheDir := resolveCacheDir(flags.CacheDir, opts.Env.PluginDataDir)
+	cacheDir := resolveRepoCacheDir(ctx, repo, flags.CacheDir, opts.Env.PluginDataDir)
 	totalStarted := time.Now()
 	indexStarted := totalStarted
 	snapshotOptions := sem.ProviderSnapshotOptions{
@@ -217,21 +249,31 @@ func analyzeImpact(ctx context.Context, opts Options, flags impactFlags, report 
 		report.update("Checking committed graph cache", "Cache hit; parsing and linking skipped")
 	}
 	report.update("Collecting impact", "Callers, dependencies, types and coupling")
-	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, flags.Worktree, opts.Stderr)
+	rewrites := &quotedRewrites{}
+	readSource, closeSource := openSnapshotLineReaderOrDegrade(ctx, snapshot, snapshotUsesWorktree(snapshot), opts.Stderr, rewrites)
 	if closeSource != nil {
 		defer closeSource()
 	}
-	response := buildImpactResponseFromReader(snapshot, flags, readSource)
+	response, err := buildImpactAnalysis(ctx, snapshot, flags, readSource)
+	if err != nil {
+		return impactResponse{}, err
+	}
 	report.update("Locating caller source lines", "")
 	annotateImpactCallSites(&response, readSource)
+	response.quoted = rewrites
 	// The verdict is computed once, on the finished response, so the text marker and the JSON fields
 	// can never disagree about whether this answer was worth reading.
 	if reason := impactDegenerateReason(response); reason != "" {
 		response.Degenerate, response.DegenerateReason = true, reason
 	}
-	finalizeImpactEvidence(&response)
+	finalizeImpactEvidence(&response, &snapshot.Header)
+	if response.FocusMatchesTotal == 0 {
+		response.SkippedMentions, response.SkippedMentionsTotal = skippedMentions(ctx, repo, flags.IgnoreFile, flags.IncludeFile, profile, snapshot.Header.PartialFailures, flags.Symbol)
+	}
+	response.Warnings = withHeadDriftWarnings(ctx, snapshot.Header.RepoRoot, committedTree(snapshot), response.Warnings, func() []string { return answerFilePaths(response) })
 	report.update("Preparing results", "Grouping callers and tests; formatting the summary")
 	queryLatency := time.Since(queryStarted)
+	response.Overlay = snapshot.Overlay
 	response.IndexCacheHit = cacheHit
 	response.IndexCacheDisabled = cacheDir == "" || flags.DisableCache
 	response.IndexLatencyMS = indexLatency.Milliseconds()
@@ -245,7 +287,9 @@ func parseImpactFlags(args []string) (impactFlags, error) {
 		Format: "text", Profile: "full", Depth: 2,
 		Limit: defaultImpactSectionLimit, Worktree: true,
 		MaxContextBytes: defaultImpactContextBytes,
+		PathLimits:      defaultImpactPathLimits(),
 	}
+	var budgetSet bool
 	for index := 0; index < len(args); index++ {
 		arg := args[index]
 		value := func() (string, error) {
@@ -299,11 +343,32 @@ func parseImpactFlags(args []string) (impactFlags, error) {
 			}
 			flags.Profile = item
 		case "--depth":
+			if index+1 < len(args) && args[index+1] == "all" {
+				flags.Depth = 0
+				index++
+				continue
+			}
 			parsed, next, parseErr := searchPositiveIntFlag(args, index)
 			if parseErr != nil {
 				return flags, parseErr
 			}
 			flags.Depth, index = parsed, next
+		case "--max-nodes", "--max-edges", "--max-paths", "--max-path-steps":
+			parsed, next, parseErr := searchPositiveIntFlag(args, index)
+			if parseErr != nil {
+				return flags, parseErr
+			}
+			budgetSet, index = true, next
+			switch arg {
+			case "--max-nodes":
+				flags.PathLimits.MaxNodes = parsed
+			case "--max-edges":
+				flags.PathLimits.MaxEdges = parsed
+			case "--max-paths":
+				flags.PathLimits.MaxPaths = parsed
+			case "--max-path-steps":
+				flags.PathLimits.MaxSteps = parsed
+			}
 		case "--limit":
 			parsed, next, parseErr := searchPositiveIntFlag(args, index)
 			if parseErr != nil {
@@ -349,8 +414,8 @@ func parseImpactFlags(args []string) (impactFlags, error) {
 	if strings.TrimSpace(flags.Symbol) == "" {
 		return flags, errors.New("impact requires --symbol")
 	}
-	if flags.Depth != 1 && flags.Depth != 2 {
-		return flags, errors.New("impact --depth must be 1 or 2")
+	if budgetSet && !flags.deepImpact() {
+		return flags, errors.New("impact traversal budgets require --depth greater than 2 or all")
 	}
 	return flags, nil
 }
@@ -379,14 +444,14 @@ const impactMentionDetail = "doc-mention, name_only"
 // living under docs/) is a real call. A name-only edge between two source files is a real,
 // if lower-confidence, call. Only the conjunction — "this file cannot execute, and the
 // match was lexical" — identifies a mention.
-func impactNonCodeMention(relation sem.RelationRecord, endpoint neighborEndpoint, languages map[string]string) bool {
+func impactNonCodeMention(relation sem.RelationRecord, endpoint neighborEndpoint, header *sem.SnapshotHeader) bool {
 	if relation.Resolution != "name_only" {
 		return false
 	}
 	if endpoint.FilePath != "" && sem.NonProgramTextPath(endpoint.FilePath) {
 		return true
 	}
-	return sem.InventoryOnlyLanguage(languages[endpoint.ID])
+	return header.InventoryOnlyLanguage(endpoint.Language)
 }
 
 func buildImpactResponseFromReader(
@@ -394,21 +459,24 @@ func buildImpactResponseFromReader(
 	flags impactFlags,
 	readSource lineReader,
 ) impactResponse {
+	// Risk only requests the two-hop overview. Its synchronous reader
+	// cannot return the traversal's context cancellation error.
+	response, _ := buildImpactAnalysis(context.Background(), snapshot, flags, readSource)
+	return response
+}
+
+func buildImpactAnalysis(ctx context.Context, snapshot sem.ProviderSnapshot, flags impactFlags, readSource lineReader) (impactResponse, error) {
 	endpoints := make(map[string]neighborEndpoint, len(snapshot.Symbols)+len(snapshot.Externals))
-	// Relation records carry no language, and file endpoints carry no kind beyond
-	// "file", so the language an edge came from has to be looked up by endpoint ID.
-	endpointLanguages := make(map[string]string, len(snapshot.Files)+len(snapshot.Symbols))
 	for _, file := range snapshot.Files {
 		endpoints[file.ID] = endpointForFile(file)
-		endpointLanguages[file.ID] = file.Language
 	}
 	for _, symbol := range snapshot.Symbols {
 		endpoints[symbol.ID] = endpointForSymbol(symbol)
-		endpointLanguages[symbol.ID] = symbol.Language
 	}
 	for _, external := range snapshot.Externals {
 		endpoints[external.ID] = endpointForExternal(external)
 	}
+	markTestScopedEndpoints(endpoints, snapshot.Relations)
 
 	ref := parseSymbolRef(flags.Symbol, flags.File, flags.Line, flags.Kind, snapshot.Header.RepoRoot, snapshotFilePaths(snapshot))
 	focuses, matchTier, fuzzyMatch := resolveFocusSymbolsOrFuzzy(snapshot.Symbols, ref, symbolFuzzyCandidateLimit)
@@ -459,7 +527,7 @@ func buildImpactResponseFromReader(
 		CompletenessScope: buildCompletenessScope(snapshot, focusQueryLanguage(focuses)),
 	}
 	if len(focuses) == 0 {
-		return response
+		return response, nil
 	}
 	if len(focuses) > 1 {
 		response.DisambiguationRequired = true
@@ -470,7 +538,7 @@ func buildImpactResponseFromReader(
 		for _, focus := range bounded {
 			response.Definitions = append(response.Definitions, endpointForSymbol(focus))
 		}
-		return response
+		return response, nil
 	}
 
 	focus := focuses[0]
@@ -494,15 +562,37 @@ func buildImpactResponseFromReader(
 		}
 	}
 
+	through := impactThroughSymbols(snapshot, focus, endpoints)
+
+	if flags.deepImpact() {
+		graph, err := indexImpactPaths(ctx, snapshot, flags.ExcludeTests)
+		if err != nil {
+			return impactResponse{}, err
+		}
+		report, err := graph.traverse(ctx, focus.ID, through, endpoints, &snapshot.Header, flags)
+		if err != nil {
+			return impactResponse{}, err
+		}
+		if response.CompletenessScope.LanguageFailed > 0 {
+			report.IncompleteSourceGraph = true
+			report.CountsLowerBounds = true
+			report.EvidenceState = sem.EvidenceRequiresVerification
+		}
+		response.Traversal = &report
+		// Keep the existing overview independent of the traversal budgets.
+		snapshot.Relations = graph.overview(focus.ID, focusFileID, impactThroughIDs(through))
+		flags.Depth = 2
+	}
+
 	allowed := func(endpoint neighborEndpoint) bool {
-		return !flags.ExcludeTests || !isConventionalTestPath(endpoint.FilePath)
+		return !flags.ExcludeTests || !endpointIsTest(endpoint)
 	}
 
 	// One pass over the relation stream: collect the full incoming call
 	// adjacency (needed for the depth-2 caller walk) and the focus-touching
 	// edges for every other section on the fly.
 	callsIn := make(map[string][]sem.RelationRecord)
-	var callees, typeEntries, flowEntries, cochangeEntries []impactEntry
+	var callees, typeEntries, readerEntries, flowEntries, cochangeEntries, importEntries []impactEntry
 	seenCallee := map[string]bool{}
 	seenTouching := map[string]bool{}
 	seenCochange := map[string]bool{}
@@ -551,6 +641,10 @@ func buildImpactResponseFromReader(
 			appendTouching(&typeEntries, relation)
 		case relation.Type == "DATA_FLOWS":
 			appendTouching(&flowEntries, relation)
+		case relation.Type == "READS_FIELD" && relation.ToID == focus.ID:
+			appendTouching(&readerEntries, relation)
+		case relation.Type == "IMPORTS" && relation.ToID == focus.ID:
+			appendTouching(&importEntries, relation)
 		case relation.Type == "FILE_CHANGES_WITH" && focusFileID != "":
 			otherID := ""
 			if relation.FromID == focusFileID {
@@ -582,37 +676,57 @@ func buildImpactResponseFromReader(
 	// user may need to update the prose — but it is labelled, sorted to the end so it can
 	// never displace a real caller under --limit, and NEVER traversed: expanding it a
 	// second hop manufactures "callers" that do not contain the symbol's name at all.
+	//
+	// The first hop also starts from every symbol whose callers reach the focus
+	// through it (impact_through.go): a method the focus overrides, or a member
+	// of a focus type. Those callers are labelled with the symbol they go
+	// through. An entry is never more certain than the weakest hop that reached
+	// it, so a caller of a partial caller is at best partial. Those symbols are
+	// not callers of one another: a super call or a call between members never
+	// dispatches to the focus. One that calls the focus itself, or a caller of
+	// it, is still listed.
 	type callerNode struct {
-		id   string
-		name string
+		id     string
+		name   string
+		detail string
+		state  sem.EvidenceState
 	}
 	callers := make([]impactEntry, 0)
 	seenCaller := map[string]bool{focus.ID: true}
-	frontier := []callerNode{{id: focus.ID}}
+	frontier := []callerNode{{id: focus.ID, state: sem.EvidenceConfirmed}}
+	throughIDs := map[string]bool{}
+	for _, t := range through {
+		throughIDs[t.id] = true
+		frontier = append(frontier, callerNode{id: t.id, name: t.name, detail: t.detail, state: t.state})
+	}
 	for depth := 1; depth <= flags.Depth; depth++ {
 		var next []callerNode
 		for _, node := range frontier {
 			for _, relation := range callsIn[node.id] {
-				if seenCaller[relation.FromID] {
+				if seenCaller[relation.FromID] || (node.detail != "" && throughIDs[relation.FromID]) {
 					continue
 				}
 				endpoint, ok := endpoints[relation.FromID]
 				if !ok || !allowed(endpoint) {
 					continue
 				}
-				mention := impactNonCodeMention(relation, endpoint, endpointLanguages)
-				if mention && depth > 1 {
+				mention := impactNonCodeMention(relation, endpoint, &snapshot.Header)
+				if mention && (depth > 1 || node.detail != "") {
 					// Not marked seen: a later real edge to the same node must still land.
+					// A mention of a base or member names that symbol, not the focus.
 					continue
 				}
 				seenCaller[relation.FromID] = true
+				state := sem.WorstEvidenceState(node.state, sem.RelationEvidenceState(relation))
 				entry := impactEntry{
 					Endpoint: endpoint, Relation: relation.Type, Direction: "in", Depth: depth,
-					EvidenceState: sem.RelationEvidenceState(relation),
+					EvidenceState: state,
 				}
 				// Keep the caller-body span and written call text so the call
 				// LINE can replace the definition line in the answer.
-				if callFile, callStart, callEnd, detail, ok := callEvidenceSpan(relation.Evidence); ok {
+				if site := templateCallSite(relation.Evidence, relation.EvidenceDropped); site != nil {
+					entry.CallSite = site
+				} else if callFile, callStart, callEnd, detail, ok := callEvidenceSpan(relation.Evidence); ok {
 					if callFile == "" {
 						callFile = endpoint.FilePath
 					}
@@ -622,7 +736,7 @@ func buildImpactResponseFromReader(
 					// fallback, because that is what appears at a call site.
 					entry.callToken = callTokenFromDetail(detail, endpoints[relation.ToID].Name)
 				}
-				if depth > 1 {
+				if depth > 1 || node.detail != "" {
 					entry.Via = node.name
 				}
 				if mention {
@@ -630,8 +744,9 @@ func buildImpactResponseFromReader(
 					callers = append(callers, entry)
 					continue
 				}
+				entry.Detail = node.detail
 				callers = append(callers, entry)
-				next = append(next, callerNode{id: relation.FromID, name: endpointDisplayName(endpoint)})
+				next = append(next, callerNode{id: relation.FromID, name: endpointDisplayName(endpoint), state: state})
 			}
 		}
 		frontier = next
@@ -661,13 +776,33 @@ func buildImpactResponseFromReader(
 	if flags.Format == "text" {
 		response.textLimit, limit = limit, 0
 	}
+	for _, caller := range callers {
+		if endpointIsTest(caller.Endpoint) {
+			response.Callers.Tests++
+			if caller.Depth == 1 {
+				response.Callers.TestsDirect++
+			}
+		}
+	}
+	tests, testsDirect := response.Callers.Tests, response.Callers.TestsDirect
 	response.Callers = impactSectionOf(callers, limit)
+	response.Callers.Tests, response.Callers.TestsDirect = tests, testsDirect
 	response.Callees = impactSectionOf(callees, limit)
 	response.TypeConsumers = impactSectionOf(typeEntries, limit)
 	response.DataFlows = impactSectionOf(flowEntries, limit)
+	if len(readerEntries) > 0 {
+		readers := impactSectionOf(readerEntries, limit)
+		response.Readers = &readers
+	}
 	response.CoChanges = impactSectionOf(cochangeEntries, limit)
 	response.Siblings = impactSectionOf(siblings, limit)
-	return response
+	// What imports the focus, such as the files that import the package a
+	// manifest's dependency record declares. Absent when nothing does.
+	if len(importEntries) > 0 {
+		importers := impactSectionOf(importEntries, limit)
+		response.Importers = &importers
+	}
+	return response, nil
 }
 
 // annotateImpactCallSites resolves the concrete call line for every caller entry
@@ -713,7 +848,8 @@ func formatImpactEntryLocation(entry impactEntry) string {
 	return fmt.Sprintf("%s (%s:%d)", name, path, line)
 }
 
-// impactSectionOf sorts entries deterministically (depth, then file/line/name),
+// impactSectionOf sorts entries deterministically (depth, production before
+// tests, resolved before guessed, then file/line/name),
 // records the pre-cap totals and direction breakdowns, and applies the
 // per-section entry cap.
 func impactSectionOf(entries []impactEntry, limit int) impactSection {
@@ -728,6 +864,14 @@ func impactSectionOf(entries []impactEntry, limit int) impactSection {
 		}
 		if entries[left].Depth != entries[right].Depth {
 			return entries[left].Depth < entries[right].Depth
+		}
+		// Relevance before position, so the cap keeps what is most likely to break: production
+		// code ahead of tests, and a resolved relation ahead of a guessed one.
+		if leftTest, rightTest := endpointIsTest(entries[left].Endpoint), endpointIsTest(entries[right].Endpoint); leftTest != rightTest {
+			return rightTest
+		}
+		if leftRank, rightRank := evidenceOrder(entries[left].EvidenceState), evidenceOrder(entries[right].EvidenceState); leftRank != rightRank {
+			return leftRank < rightRank
 		}
 		if entries[left].Endpoint.FilePath != entries[right].Endpoint.FilePath {
 			return entries[left].Endpoint.FilePath < entries[right].Endpoint.FilePath
@@ -805,9 +949,16 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 		}
 		rendered = reduced.Bytes()
 	}
-	const marker = "!output-truncated; use --format json\n\n"
-	if len(marker) >= budget {
-		return []byte(marker[:budget])
+	// The marker counts the lines it dropped. Its width is reserved for the largest count the
+	// rendering could need, so where the cut lands does not depend on how many lines it removes.
+	totalLines := bytes.Count(rendered, []byte{'\n'})
+	truncationMarker := func(dropped int) string {
+		return fmt.Sprintf("!output-truncated: %d of %d lines dropped; use --format json\n\n", dropped, totalLines)
+	}
+	reserved := len(truncationMarker(totalLines))
+	if reserved >= budget {
+		marker := truncationMarker(totalLines)
+		return []byte(marker[:min(budget, len(marker))])
 	}
 	// Telemetry is last. Drop it before a hard cut so line selection cannot
 	// depend on the measured latency's width.
@@ -815,7 +966,7 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 		rendered = rendered[:footer+1]
 	}
 	cut := -1
-	if window := min(budget-len(marker), len(rendered)); window > 0 {
+	if window := min(budget-reserved, len(rendered)); window > 0 {
 		cut = bytes.LastIndexByte(rendered[:window], '\n')
 	}
 	if cut < 0 {
@@ -823,7 +974,16 @@ func boundedImpactText(response impactResponse, budget int) []byte {
 	} else {
 		cut++
 	}
-	return append(rendered[:cut:cut], marker...)
+	dropped := totalLines - bytes.Count(rendered[:cut], []byte{'\n'})
+	return append(rendered[:cut:cut], truncationMarker(dropped)...)
+}
+
+// readers returns the Readers section, empty when the focus has none.
+func (response impactResponse) readers() impactSection {
+	if response.Readers == nil {
+		return impactSection{}
+	}
+	return *response.Readers
 }
 
 func capImpactSections(response impactResponse, limit int) impactResponse {
@@ -852,6 +1012,7 @@ func writeImpactText(out io.Writer, response impactResponse) {
 	}
 	if response.FocusMatchesTotal == 0 {
 		writeNoFocusMatch(out, response.Query, response.File, response.Line)
+		writeSkippedMentions(out, response.Query, response.SkippedMentions, response.SkippedMentionsTotal)
 		return
 	}
 	if response.FuzzyMatch {
@@ -863,6 +1024,11 @@ func writeImpactText(out io.Writer, response impactResponse) {
 	} else if response.DisambiguationRequired {
 		writeDisambiguationListing(out, response.Query, response.FocusMatchesTotal, response.Definitions,
 			response.MatchBodies)
+		return
+	}
+
+	if response.Traversal != nil {
+		writeImpactPaths(out, response)
 		return
 	}
 
@@ -903,19 +1069,19 @@ func writeImpactSection(out io.Writer, header string, section impactSection, arr
 		fmt.Fprintf(out, "- %s%s", prefix, formatImpactEntryLocation(entry))
 		annotations := make([]string, 0, 4)
 		if entry.CallSite != nil && entry.CallSite.AdditionalSites > 0 {
-			annotations = append(annotations,
-				fmt.Sprintf("+%d more call site%s", entry.CallSite.AdditionalSites, pluralSuffix(entry.CallSite.AdditionalSites)))
+			annotations = append(annotations, additionalSitesLabel(entry.CallSite))
 		}
-		// CALLS is the section default and DATA_FLOWS is its whole section's
-		// relation, so annotating either would be noise.
-		if entry.Relation != "" && entry.Relation != "CALLS" && entry.Relation != "DATA_FLOWS" {
+		// CALLS is the section default, and DATA_FLOWS and IMPORTS are their
+		// whole section's relation, so annotating any of them would be noise.
+		if entry.Relation != "" && entry.Relation != "CALLS" && entry.Relation != "DATA_FLOWS" && entry.Relation != "IMPORTS" {
 			annotations = append(annotations, entry.Relation)
 		}
 		if entry.Via != "" {
 			annotations = append(annotations, "via "+entry.Via)
 		}
-		if entry.Detail == "member" {
-			annotations = append(annotations, "member")
+		switch entry.Detail {
+		case "member", impactThroughBaseDetail, impactThroughMemberDetail:
+			annotations = append(annotations, entry.Detail)
 		}
 		if entry.Detail == impactMentionDetail {
 			annotations = append(annotations, impactMentionDetail)
@@ -991,6 +1157,12 @@ func impactBundlePath(filePath string) bool {
 // sibling entries are heuristics, and a payload carrying only those has still told the caller nothing
 // about what its change breaks.
 func impactDegenerateReason(response impactResponse) string {
+	if r := response.Traversal; r != nil {
+		if len(r.Results)+len(r.CoveringTests) == 0 && response.Importers == nil {
+			return "no dependency paths found within traversal limits"
+		}
+		return ""
+	}
 	if response.Focus == nil {
 		// An AMBIGUOUS anchor is normally answered rather than suppressed (see FIX A in symbolref.go),
 		// but not when every definition it found is generated output. That is the measured three.js
@@ -1013,16 +1185,21 @@ func impactDegenerateReason(response impactResponse) string {
 	// though it were a blast radius. Co-change joins the numerator because it is the one heuristic that
 	// names FILES a reader can act on; type consumers stay in it because they are structural.
 	structural := response.Callers.Total + response.Callees.Total +
-		response.TypeConsumers.Total + response.CoChanges.Total
+		response.TypeConsumers.Total + response.readers().Total + response.CoChanges.Total
+	if response.Importers != nil {
+		structural += response.Importers.Total
+	}
 	if structural == 0 {
 		return impactDegenerateNoRelations
 	}
 	// Every hit in built output, and there has to BE at least one hit — an all-empty section set is the
 	// case above, not this one.
 	seen := false
-	for _, section := range []impactSection{
-		response.Callers, response.Callees, response.TypeConsumers, response.DataFlows,
-	} {
+	sections := []impactSection{response.Callers, response.Callees, response.TypeConsumers, response.readers(), response.DataFlows}
+	if response.Importers != nil {
+		sections = append(sections, *response.Importers)
+	}
+	for _, section := range sections {
 		for _, entry := range section.Entries {
 			if entry.Endpoint.FilePath == "" {
 				continue
@@ -1084,25 +1261,59 @@ func writeImpactDegenerate(out io.Writer, response impactResponse, reason string
 // zero or bundle-only blast radius is exactly the shape dynamic dispatch past its fan-out
 // limit, reflection, or generated/vendored code leaves behind, and must not be read as a
 // confirmed "nothing depends on this."
-func finalizeImpactEvidence(response *impactResponse) {
+func finalizeImpactEvidence(response *impactResponse, header *sem.SnapshotHeader) {
 	if response == nil || response.Focus == nil {
 		return
+	}
+	flagged := flaggedSourceFiles(header.PartialFailures)
+	sections := []*impactSection{&response.Callers, &response.Callees, &response.TypeConsumers,
+		&response.DataFlows, &response.CoChanges, &response.Siblings}
+	if response.Readers != nil {
+		sections = append(sections, response.Readers)
+	}
+	if response.Importers != nil {
+		sections = append(sections, response.Importers)
+	}
+	for _, section := range sections {
+		for i := range section.Entries {
+			entry := &section.Entries[i]
+			entry.EvidenceState = capEdgeEvidence(entry.EvidenceState, flagged, response.Focus.FilePath, entry.Endpoint.FilePath)
+			section.EvidenceState = sem.WorstEvidenceState(section.EvidenceState, entry.EvidenceState)
+		}
 	}
 	worst := sem.WorstEvidenceState(
 		response.Callers.EvidenceState, response.Callees.EvidenceState,
 		response.TypeConsumers.EvidenceState, response.DataFlows.EvidenceState,
 		response.CoChanges.EvidenceState, response.Siblings.EvidenceState,
 	)
+	if response.Readers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Readers.EvidenceState)
+	}
+	if response.Importers != nil {
+		worst = sem.WorstEvidenceState(worst, response.Importers.EvidenceState)
+	}
+	if r := response.Traversal; r != nil {
+		worst = sem.WorstEvidenceState(worst, r.EvidenceState)
+	}
 	if response.Degenerate {
 		worst = sem.WorstEvidenceState(worst, sem.EvidenceRequiresVerification)
 	}
-	worst = sem.WorstEvidenceState(worst, sem.LanguageEvidenceState(response.Focus.Language))
+	worst = sem.WorstEvidenceState(worst, header.LanguageEvidenceState(response.Focus.Language))
+	worst = sem.WorstEvidenceState(worst, completenessEvidenceCap(response.CompletenessScope))
 	response.EvidenceState = worst
 	if worst == sem.EvidenceRequiresVerification {
 		name := response.Query
 		if display := endpointDisplayName(*response.Focus); display != "" {
 			name = display
 		}
-		response.EvidenceNote = sem.EvidenceVerificationNote(name)
+		var flaggedAt []string
+		for _, section := range sections {
+			for _, entry := range section.Entries {
+				if entry.EvidenceState == sem.EvidenceRequiresVerification {
+					flaggedAt = append(flaggedAt, endpointLocation(entry.Endpoint, entry.CallSite))
+				}
+			}
+		}
+		response.EvidenceNote = verificationNote(name, response.CompletenessScope, flaggedAt)
 	}
 }

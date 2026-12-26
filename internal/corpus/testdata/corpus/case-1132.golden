@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:заказы 1-1 "CREATE TABLE заказы (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:клиенты 2-2 "CREATE TABLE клиенты (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:товары_склад 3-3 "CREATE TABLE товары_склад (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:счета_клиент 4-4 "CREATE TABLE счета_клиент (id INT PRIMARY KEY)"
+DEFINES file:s.sql -> SQL:s.sql:table:заказы exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:клиенты exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:счета_клиент exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:товары_склад exact 1 file/symbol
+records sha256 e0d9fc358ed1f12b4301d724f9b5700ef5339851f589ca59f169f45f451097ee

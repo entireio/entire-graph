@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "my repo with space/src/a.py" Python
+symbol Python:my repo with space/src/a.py:function:helper 1-2 "def helper()"
+symbol Python:my repo with space/src/a.py:function:main 4-5 "def main()"
+CALLS Python:my repo with space/src/a.py:function:main -> Python:my repo with space/src/a.py:function:helper exact 0.92 file/symbol
+DATA_FLOWS Python:my repo with space/src/a.py:function:helper -> Python:my repo with space/src/a.py:function:main exact 0.75 file/symbol
+DEFINES file:my repo with space/src/a.py -> Python:my repo with space/src/a.py:function:helper exact 1 file/symbol
+DEFINES file:my repo with space/src/a.py -> Python:my repo with space/src/a.py:function:main exact 1 file/symbol
+records sha256 813702393372d8d1785ba59b1e7ad18d0eae9c60083f8fc62a8e62665e4bee20

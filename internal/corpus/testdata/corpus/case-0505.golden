@@ -1,0 +1,54 @@
+stats files=2 parsed=2 symbols=17 relations=32 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+file "control.cpp" C++
+symbol C++:a.cpp:function:f 1-1 "int f()"
+symbol C++:a.cpp:function:g 2-2 "int g()"
+symbol C++:a.cpp:struct:Foo 3-7 "struct Foo"
+symbol C++:a.cpp:field:Foo.a 4-4 "a int" qualified "Foo.a" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:field:Foo.b 4-4 "b int" qualified "Foo.b" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:field:Foo.c 4-4 "c int" qualified "Foo.c" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 5-5 "Foo()" qualified "Foo.Foo" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:method:Foo.later#sig:5d3ef989f4d6410f 6-6 "void later()" qualified "Foo.later" in C++:a.cpp:struct:Foo
+symbol C++:a.cpp:function:Foo 8-14 "Foo::Foo() : a(1), #if defined(X) b(f()), #else b(g()), #endif c(2)"
+symbol C++:a.cpp:function:later 15-15 "void Foo::later()"
+symbol C++:a.cpp:function:tail 16-16 "int tail()"
+symbol C++:control.cpp:function:f2 1-1 "int f2()"
+symbol C++:control.cpp:struct:Bar 2-5 "struct Bar"
+symbol C++:control.cpp:field:Bar.a 3-3 "a int" qualified "Bar.a" in C++:control.cpp:struct:Bar
+symbol C++:control.cpp:field:Bar.b 3-3 "b int" qualified "Bar.b" in C++:control.cpp:struct:Bar
+symbol C++:control.cpp:method:Bar.Bar#sig:b73fa29442dd67a3 4-4 "Bar()" qualified "Bar.Bar" in C++:control.cpp:struct:Bar
+symbol C++:control.cpp:function:Bar 6-6 "Bar::Bar() : a(1), b(f2())"
+CALLS C++:a.cpp:function:Foo -> C++:a.cpp:function:f exact 0.92 file/symbol
+CALLS C++:a.cpp:function:Foo -> C++:a.cpp:function:g exact 0.92 file/symbol
+CALLS C++:a.cpp:function:later -> C++:a.cpp:function:f exact 0.92 file/symbol
+CALLS C++:a.cpp:function:tail -> C++:a.cpp:function:f exact 0.92 file/symbol
+CALLS C++:control.cpp:function:Bar -> C++:control.cpp:function:f2 exact 0.92 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:field:Foo.a exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:field:Foo.b exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:field:Foo.c exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 exact 1 file/symbol
+CONTAINS C++:a.cpp:struct:Foo -> C++:a.cpp:method:Foo.later#sig:5d3ef989f4d6410f exact 1 file/symbol
+CONTAINS C++:control.cpp:struct:Bar -> C++:control.cpp:field:Bar.a exact 1 file/symbol
+CONTAINS C++:control.cpp:struct:Bar -> C++:control.cpp:field:Bar.b exact 1 file/symbol
+CONTAINS C++:control.cpp:struct:Bar -> C++:control.cpp:method:Bar.Bar#sig:b73fa29442dd67a3 exact 1 file/symbol
+DATA_FLOWS C++:a.cpp:function:f -> C++:a.cpp:function:tail exact 0.75 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Foo.a exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Foo.b exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:field:Foo.c exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:Foo exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:f exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:g exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:later exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:tail exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Foo.Foo#sig:9654b8117101c007 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Foo.later#sig:5d3ef989f4d6410f exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:struct:Foo exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:field:Bar.a exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:field:Bar.b exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:function:Bar exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:function:f2 exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:method:Bar.Bar#sig:b73fa29442dd67a3 exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:struct:Bar exact 1 file/symbol
+USES_TYPE C++:a.cpp:function:later -> C++:a.cpp:struct:Foo exact 0.85 file/symbol
+records sha256 688470172aef811806f66d606c16f01bb55c32ca3c701c5dd5c6f65feb74988f

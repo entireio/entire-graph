@@ -1,0 +1,11 @@
+fixture-archive v1
+file "other.py" 27
+def helper():
+    return 2
+
+file "src/app.py" 61
+def helper():
+    return 1
+def caller():
+    return helper()
+

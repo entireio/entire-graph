@@ -1,0 +1,21 @@
+stats files=3 parsed=3 symbols=6 relations=7 partial_failures=2 completeness=unsafe
+languages PHP=semantic
+failure E_PARSE_ERROR "castmatch.php"  "tree-sitter syntax error nodes present: error ERROR at line 2 column 47 near \"1 => 'a', default =>\""
+failure E_PARSE_ERROR "void.php"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 23 near \"warm\""
+file "castmatch.php" PHP
+file "ctl.php" PHP
+file "void.php" PHP
+symbol PHP:castmatch.php:function:b 2-2 "function b($x)"
+symbol PHP:castmatch.php:function:tail2 3-3 "function tail2()"
+symbol PHP:ctl.php:function:c 2-2 "function c($x)"
+symbol PHP:void.php:function:warm 2-2 "function warm()"
+symbol PHP:void.php:function:a 3-3 "function a()"
+symbol PHP:void.php:function:tail 4-4 "function tail()"
+CALLS PHP:void.php:function:a -> PHP:void.php:function:warm exact 0.92 file/symbol
+DEFINES file:castmatch.php -> PHP:castmatch.php:function:b exact 1 file/symbol
+DEFINES file:castmatch.php -> PHP:castmatch.php:function:tail2 exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:function:c exact 1 file/symbol
+DEFINES file:void.php -> PHP:void.php:function:a exact 1 file/symbol
+DEFINES file:void.php -> PHP:void.php:function:tail exact 1 file/symbol
+DEFINES file:void.php -> PHP:void.php:function:warm exact 1 file/symbol
+records sha256 33e09e3ca2f26f3060b140479a429f5d6c8a4fc91cb7fce816cabfdf9b388e4b

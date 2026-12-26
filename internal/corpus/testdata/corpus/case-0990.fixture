@@ -1,0 +1,18 @@
+fixture-archive v1
+file "counter.R" 369
+Counter <- R6::R6Class("Counter",
+  public = list(
+    increment = function() self$count,
+    report    = function() print(1)
+  )
+)
+Plain <- R6Class("Plain",
+  public = list(
+    inc2 = function() 1,
+    rep2 = function() print(1)
+  )
+)
+Acc <- methods::setRefClass("Acc", fields = list(total = "numeric"), methods = list(
+  add = function(x) { total <<- total + x }
+))
+

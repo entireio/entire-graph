@@ -1,0 +1,14 @@
+fixture-archive v1
+file "bad.ts" 102
+export function bad() { return target(;;; }
+class { {{{ 
+export function hidden() { return target(); 
+
+file "good.ts" 83
+export function good() { return target(); }
+export function target() { return 1; }
+
+file "user.ts" 78
+import { target } from "./good";
+export function user2() { return target(); }
+

@@ -1,0 +1,38 @@
+fixture-archive v1
+file ".github/workflows/ci.yml" 265
+name: ci
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pnpm run check
+      - run: ./scripts/deploy.sh
+  test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - run: bash scripts/deploy.sh
+
+file "docker-compose.yml" 133
+services:
+  web:
+    image: nginx
+    volumes:
+      - ./settings.yaml:/etc/demo/settings.yaml
+    command: --config ./settings.yaml
+
+file "package.json" 74
+{"name":"demo","scripts":{"check":"node scripts/check.js","build":"tsc"}}
+
+file "scripts/check.js" 15
+console.log(1)
+
+file "scripts/deploy.sh" 18
+#!/bin/sh
+echo hi
+
+file "settings.yaml" 7
+key: v
+

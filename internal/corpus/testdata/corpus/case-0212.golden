@@ -1,0 +1,34 @@
+stats files=1 parsed=1 symbols=10 relations=20 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:interface:Logger 2-2 "interface Logger"
+symbol PHP:a.php:method:Logger.log 2-2 "public function log(string $m): void" qualified "Logger.log" in PHP:a.php:interface:Logger
+symbol PHP:a.php:trait:Timestamps 3-3 "trait Timestamps"
+symbol PHP:a.php:method:Timestamps.touch 3-3 "public function touch(): void" qualified "Timestamps.touch" in PHP:a.php:trait:Timestamps
+symbol PHP:a.php:enum:Status 4-4 "enum Status"
+symbol PHP:a.php:field:Status.Active 4-4 "Active" qualified "Status.Active" in PHP:a.php:enum:Status
+symbol PHP:a.php:field:Status.Inactive 4-4 "Inactive" qualified "Status.Inactive" in PHP:a.php:enum:Status
+symbol PHP:a.php:method:Status.label 4-4 "public function label(): string" qualified "Status.label" in PHP:a.php:enum:Status
+symbol PHP:a.php:class:Service 5-8 "class Service implements Logger"
+symbol PHP:a.php:method:Service.log 7-7 "public function log(string $m): void" qualified "Service.log" in PHP:a.php:class:Service
+CALLS PHP:a.php:method:Service.log -> PHP:a.php:method:Timestamps.touch type_inferred 0.9 file/symbol
+CONTAINS PHP:a.php:class:Service -> PHP:a.php:method:Service.log exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Status -> PHP:a.php:field:Status.Active exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Status -> PHP:a.php:field:Status.Inactive exact 1 file/symbol
+CONTAINS PHP:a.php:enum:Status -> PHP:a.php:method:Status.label exact 1 file/symbol
+CONTAINS PHP:a.php:interface:Logger -> PHP:a.php:method:Logger.log exact 1 file/symbol
+CONTAINS PHP:a.php:trait:Timestamps -> PHP:a.php:method:Timestamps.touch exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Service exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:enum:Status exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Status.Active exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:field:Status.Inactive exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:interface:Logger exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Logger.log exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Service.log exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Status.label exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Timestamps.touch exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:Timestamps exact 1 file/symbol
+IMPLEMENTS PHP:a.php:class:Service -> PHP:a.php:interface:Logger exact 0.9 file/symbol
+INHERITS PHP:a.php:class:Service -> PHP:a.php:trait:Timestamps exact 0.85 file/symbol
+OVERRIDES PHP:a.php:method:Service.log -> PHP:a.php:method:Logger.log exact 0.85 module/symbol
+records sha256 3e656ebc2c147afaf8132a58749117da1e7af0546ec19b2c0b4652d28566a7bb

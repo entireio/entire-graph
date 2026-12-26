@@ -1,0 +1,31 @@
+fixture-archive v1
+file "playbooks/site.yml" 320
+# site
+- hosts: web
+  vars:
+    port: 80
+  roles:
+    - common
+  tasks:
+    - name: install nginx
+      ansible.builtin.apt:
+        name: nginx
+      notify: restart nginx
+    - include_tasks: storage.yml
+  handlers:
+    - name: restart nginx
+      ansible.builtin.service:
+        name: nginx
+        state: restarted
+
+file "playbooks/storage.yml" 78
+- name: make dir
+  ansible.builtin.file:
+    path: /data
+    state: directory
+
+file "roles/common/tasks/main.yml" 45
+- name: set fact
+  set_fact:
+    ready: true
+

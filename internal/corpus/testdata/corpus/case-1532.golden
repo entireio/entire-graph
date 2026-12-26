@@ -1,0 +1,66 @@
+stats files=2 parsed=2 symbols=15 relations=46 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "comp.ts" TypeScript
+file "svc.ts" TypeScript
+symbol TypeScript:comp.ts:class:Comp 2-8 "class Comp"
+symbol TypeScript:comp.ts:method:Comp.constructor 3-3 "constructor(private readonly svc: Svc, public pub: Svc, protected prot: Svc, readonly ro: Svc, plain: Svc)" qualified "Comp.constructor" in TypeScript:comp.ts:class:Comp
+symbol TypeScript:comp.ts:method:Comp.a 4-4 "a()" qualified "Comp.a" in TypeScript:comp.ts:class:Comp
+symbol TypeScript:comp.ts:method:Comp.b 5-5 "b()" qualified "Comp.b" in TypeScript:comp.ts:class:Comp
+symbol TypeScript:comp.ts:method:Comp.c 6-6 "c()" qualified "Comp.c" in TypeScript:comp.ts:class:Comp
+symbol TypeScript:comp.ts:method:Comp.d 7-7 "d()" qualified "Comp.d" in TypeScript:comp.ts:class:Comp
+symbol TypeScript:comp.ts:class:Ctrl 9-13 "class Ctrl"
+symbol TypeScript:comp.ts:field:Ctrl.f 10-10 "f : Svc" qualified "Ctrl.f" in TypeScript:comp.ts:class:Ctrl
+symbol TypeScript:comp.ts:method:Ctrl.constructor 11-11 "constructor(f: Svc)" qualified "Ctrl.constructor" in TypeScript:comp.ts:class:Ctrl
+symbol TypeScript:comp.ts:method:Ctrl.e 12-12 "e()" qualified "Ctrl.e" in TypeScript:comp.ts:class:Ctrl
+symbol TypeScript:svc.ts:class:Svc 1-1 "class Svc"
+symbol TypeScript:svc.ts:method:Svc.destroy 1-1 "destroy(): void" qualified "Svc.destroy" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.keep 1-1 "keep(): void" qualified "Svc.keep" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.login 1-1 "login(): void" qualified "Svc.login" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.over 1-1 "over(): void" qualified "Svc.over" in TypeScript:svc.ts:class:Svc
+CALLS TypeScript:comp.ts:method:Comp.a -> TypeScript:svc.ts:method:Svc.login type_inferred 0.8 module/symbol
+CALLS TypeScript:comp.ts:method:Comp.b -> TypeScript:svc.ts:method:Svc.destroy type_inferred 0.8 module/symbol
+CALLS TypeScript:comp.ts:method:Comp.c -> TypeScript:svc.ts:method:Svc.keep type_inferred 0.8 module/symbol
+CALLS TypeScript:comp.ts:method:Comp.d -> TypeScript:svc.ts:method:Svc.over type_inferred 0.8 module/symbol
+CALLS TypeScript:comp.ts:method:Ctrl.e -> TypeScript:svc.ts:method:Svc.login type_inferred 0.8 module/symbol
+CONTAINS TypeScript:comp.ts:class:Comp -> TypeScript:comp.ts:method:Comp.a exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:Comp -> TypeScript:comp.ts:method:Comp.b exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:Comp -> TypeScript:comp.ts:method:Comp.c exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:Comp -> TypeScript:comp.ts:method:Comp.constructor exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:Comp -> TypeScript:comp.ts:method:Comp.d exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:Ctrl -> TypeScript:comp.ts:field:Ctrl.f exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:Ctrl -> TypeScript:comp.ts:method:Ctrl.constructor exact 1 file/symbol
+CONTAINS TypeScript:comp.ts:class:Ctrl -> TypeScript:comp.ts:method:Ctrl.e exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.destroy exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.keep exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.login exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.over exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:class:Comp exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:class:Ctrl exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:field:Ctrl.f exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Comp.a exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Comp.b exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Comp.c exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Comp.constructor exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Comp.d exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Ctrl.constructor exact 1 file/symbol
+DEFINES file:comp.ts -> TypeScript:comp.ts:method:Ctrl.e exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:Svc exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.destroy exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.keep exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.login exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.over exact 1 file/symbol
+IMPORTS file:comp.ts -> file:svc.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:comp.ts:method:Comp.constructor -> TypeScript:svc.ts:class:Svc import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:comp.ts:method:Ctrl.constructor -> TypeScript:svc.ts:class:Svc import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:comp.ts:method:Ctrl.e -> TypeScript:comp.ts:field:Ctrl.f type_inferred 0.9 file/symbol
+SIMILAR_TO TypeScript:svc.ts:method:Svc.destroy -> TypeScript:svc.ts:method:Svc.keep pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:svc.ts:method:Svc.destroy -> TypeScript:svc.ts:method:Svc.login pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:svc.ts:method:Svc.destroy -> TypeScript:svc.ts:method:Svc.over pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:svc.ts:method:Svc.keep -> TypeScript:svc.ts:method:Svc.login pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:svc.ts:method:Svc.keep -> TypeScript:svc.ts:method:Svc.over pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:svc.ts:method:Svc.login -> TypeScript:svc.ts:method:Svc.over pattern 1 workspace/symbol
+USES_TYPE TypeScript:comp.ts:class:Ctrl -> TypeScript:svc.ts:class:Svc import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:comp.ts:method:Comp.constructor -> TypeScript:svc.ts:class:Svc import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:comp.ts:method:Ctrl.constructor -> TypeScript:svc.ts:class:Svc import_resolved 0.85 module/symbol
+WRITES_FIELD TypeScript:comp.ts:method:Ctrl.constructor -> TypeScript:comp.ts:field:Ctrl.f type_inferred 0.9 file/symbol
+records sha256 fda9f80d3d6986fc4a1f73190acc293297751ab03c21aa3717ded0f8ca24e713

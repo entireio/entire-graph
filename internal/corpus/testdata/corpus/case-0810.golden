@@ -1,0 +1,42 @@
+stats files=2 parsed=2 symbols=11 relations=26 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "d.go" Go
+file "go.mod" Go Module
+symbol Go:d.go:type:Reader 3-5 "Reader interface { Read() int }"
+symbol Go:d.go:method:Reader.Read 4-4 "Read() int" qualified "Reader.Read" in Go:d.go:type:Reader
+symbol Go:d.go:type:ReadCloser 7-10 "ReadCloser interface { Reader Close() int }"
+symbol Go:d.go:method:ReadCloser.Close 9-9 "Close() int" qualified "ReadCloser.Close" in Go:d.go:type:ReadCloser
+symbol Go:d.go:type:Full 12-12 "Full struct{}"
+symbol Go:d.go:method:Full.Read 14-14 "func (f *Full) Read() int" qualified "Full.Read" in Go:d.go:type:Full
+symbol Go:d.go:method:Full.Close 15-15 "func (f *Full) Close() int" qualified "Full.Close" in Go:d.go:type:Full
+symbol Go:d.go:type:OnlyRead 17-17 "OnlyRead struct{}"
+symbol Go:d.go:method:OnlyRead.Read 19-19 "func (o *OnlyRead) Read() int" qualified "OnlyRead.Read" in Go:d.go:type:OnlyRead
+symbol Go:d.go:function:Use 21-23 "func Use(rc ReadCloser) int"
+symbol Go Module:go.mod:module:ex.com/d 1-1 "module ex.com/d"
+CALLS Go:d.go:function:Use -> Go:d.go:method:ReadCloser.Close type_inferred 0.85 file/symbol
+CONTAINS Go:d.go:type:Full -> Go:d.go:method:Full.Close exact 1 file/symbol
+CONTAINS Go:d.go:type:Full -> Go:d.go:method:Full.Read exact 1 file/symbol
+CONTAINS Go:d.go:type:OnlyRead -> Go:d.go:method:OnlyRead.Read exact 1 file/symbol
+CONTAINS Go:d.go:type:ReadCloser -> Go:d.go:method:ReadCloser.Close exact 1 file/symbol
+CONTAINS Go:d.go:type:Reader -> Go:d.go:method:Reader.Read exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:function:Use exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:Full.Close exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:Full.Read exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:OnlyRead.Read exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:ReadCloser.Close exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:Reader.Read exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:type:Full exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:type:OnlyRead exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:type:ReadCloser exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:type:Reader exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex.com/d exact 1 file/symbol
+EXTENDS Go:d.go:type:ReadCloser -> Go:d.go:type:Reader exact 0.9 file/symbol
+IMPLEMENTS Go:d.go:type:Full -> Go:d.go:type:Reader type_inferred 0.85 file/symbol
+IMPLEMENTS Go:d.go:type:OnlyRead -> Go:d.go:type:Reader type_inferred 0.85 file/symbol
+INHERITS Go:d.go:type:ReadCloser -> Go:d.go:type:Reader exact 0.9 file/symbol
+PARAM_TYPE Go:d.go:function:Use -> Go:d.go:type:ReadCloser exact 0.85 file/symbol
+USES_TYPE Go:d.go:function:Use -> Go:d.go:type:ReadCloser exact 0.85 file/symbol
+USES_TYPE Go:d.go:method:Full.Close -> Go:d.go:type:Full exact 0.85 file/symbol
+USES_TYPE Go:d.go:method:Full.Read -> Go:d.go:type:Full exact 0.85 file/symbol
+USES_TYPE Go:d.go:method:OnlyRead.Read -> Go:d.go:type:OnlyRead exact 0.85 file/symbol
+records sha256 e06b253a1a5cca5d719b6d512b7c77453783e41062e5b65a6667891740af7f3a

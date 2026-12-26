@@ -1,0 +1,84 @@
+stats files=1 parsed=1 symbols=21 relations=57 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Shapes.cs" C#
+external external:import:System import "System"
+external external:import:System.Math import "System.Math"
+symbol C#:Shapes.cs:interface:IShape 5-5 "public interface IShape"
+symbol C#:Shapes.cs:method:IShape.Area 5-5 "double Area()" qualified "IShape.Area" in C#:Shapes.cs:interface:IShape
+symbol C#:Shapes.cs:interface:INamed 6-6 "public interface INamed : IShape"
+symbol C#:Shapes.cs:field:INamed.Name 6-6 "Name string" qualified "INamed.Name" in C#:Shapes.cs:interface:INamed
+symbol C#:Shapes.cs:struct:Point 7-7 "public struct Point : IShape"
+symbol C#:Shapes.cs:method:Point.Area 7-7 "public double Area()" qualified "Point.Area" in C#:Shapes.cs:struct:Point
+symbol C#:Shapes.cs:class:Rec 8-8 "public record Rec(int X)"
+symbol C#:Shapes.cs:enum:Color 9-9 "public enum Color"
+symbol C#:Shapes.cs:field:Color.Green 9-9 "Green" qualified "Color.Green" in C#:Shapes.cs:enum:Color
+symbol C#:Shapes.cs:field:Color.Red 9-9 "Red" qualified "Color.Red" in C#:Shapes.cs:enum:Color
+symbol C#:Shapes.cs:class:Widget 10-10 "public class Widget"
+symbol C#:Shapes.cs:method:Widget.Make 10-10 "public static Widget Make()" qualified "Widget.Make" in C#:Shapes.cs:class:Widget
+symbol C#:Shapes.cs:method:Widget.Spin 10-10 "public void Spin()" qualified "Widget.Spin" in C#:Shapes.cs:class:Widget
+symbol C#:Shapes.cs:class:Base 11-11 "public class Base"
+symbol C#:Shapes.cs:method:Base.Go 11-11 "public virtual void Go()" qualified "Base.Go" in C#:Shapes.cs:class:Base
+symbol C#:Shapes.cs:class:Circle 12-18 "public class Circle : Base, INamed"
+symbol C#:Shapes.cs:field:Circle._w 13-13 "_w Widget" qualified "Circle._w" in C#:Shapes.cs:class:Circle
+symbol C#:Shapes.cs:field:Circle.Name 14-14 "Name string" qualified "Circle.Name" in C#:Shapes.cs:class:Circle
+symbol C#:Shapes.cs:method:Circle.Area 15-15 "public double Area()" qualified "Circle.Area" in C#:Shapes.cs:class:Circle
+symbol C#:Shapes.cs:method:Circle.Helper 16-16 "double Helper()" qualified "Circle.Helper" in C#:Shapes.cs:class:Circle
+symbol C#:Shapes.cs:method:Circle.Take 17-17 "public void Take(Widget p)" qualified "Circle.Take" in C#:Shapes.cs:class:Circle
+CALLS C#:Shapes.cs:method:Circle.Area -> C#:Shapes.cs:method:Circle.Helper exact 0.92 file/symbol
+CALLS C#:Shapes.cs:method:Circle.Helper -> C#:Shapes.cs:method:Widget.Spin type_inferred 0.8 file/symbol
+CALLS C#:Shapes.cs:method:Circle.Take -> C#:Shapes.cs:method:Widget.Spin type_inferred 0.83 file/symbol
+CONSTRUCTS C#:Shapes.cs:method:Circle.Take -> C#:Shapes.cs:class:Widget import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:class:Widget import_resolved 0.86 module/symbol
+CONTAINS C#:Shapes.cs:class:Base -> C#:Shapes.cs:method:Base.Go exact 1 file/symbol
+CONTAINS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:field:Circle.Name exact 1 file/symbol
+CONTAINS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:field:Circle._w exact 1 file/symbol
+CONTAINS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:method:Circle.Area exact 1 file/symbol
+CONTAINS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:method:Circle.Helper exact 1 file/symbol
+CONTAINS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:method:Circle.Take exact 1 file/symbol
+CONTAINS C#:Shapes.cs:class:Widget -> C#:Shapes.cs:method:Widget.Make exact 1 file/symbol
+CONTAINS C#:Shapes.cs:class:Widget -> C#:Shapes.cs:method:Widget.Spin exact 1 file/symbol
+CONTAINS C#:Shapes.cs:enum:Color -> C#:Shapes.cs:field:Color.Green exact 1 file/symbol
+CONTAINS C#:Shapes.cs:enum:Color -> C#:Shapes.cs:field:Color.Red exact 1 file/symbol
+CONTAINS C#:Shapes.cs:interface:INamed -> C#:Shapes.cs:field:INamed.Name exact 1 file/symbol
+CONTAINS C#:Shapes.cs:interface:IShape -> C#:Shapes.cs:method:IShape.Area exact 1 file/symbol
+CONTAINS C#:Shapes.cs:struct:Point -> C#:Shapes.cs:method:Point.Area exact 1 file/symbol
+DATA_FLOWS C#:Shapes.cs:method:Circle.Helper -> C#:Shapes.cs:method:Circle.Area exact 0.75 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:class:Base exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:class:Circle exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:class:Rec exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:class:Widget exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:enum:Color exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:field:Circle.Name exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:field:Circle._w exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:field:Color.Green exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:field:Color.Red exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:field:INamed.Name exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:interface:INamed exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:interface:IShape exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:method:Base.Go exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:method:Circle.Area exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:method:Circle.Helper exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:method:Circle.Take exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:method:IShape.Area exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:method:Point.Area exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:method:Widget.Make exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:method:Widget.Spin exact 1 file/symbol
+DEFINES file:Shapes.cs -> C#:Shapes.cs:struct:Point exact 1 file/symbol
+EXTENDS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:class:Base exact 0.7 file/symbol
+IMPLEMENTS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:interface:INamed exact 0.7 file/symbol
+IMPLEMENTS C#:Shapes.cs:interface:INamed -> C#:Shapes.cs:interface:IShape exact 0.7 file/symbol
+IMPLEMENTS C#:Shapes.cs:struct:Point -> C#:Shapes.cs:interface:IShape exact 0.7 file/symbol
+IMPORTS file:Shapes.cs -> external:import:System name_only 0.8 external/external
+IMPORTS file:Shapes.cs -> external:import:System.Math name_only 0.8 external/external
+IMPORTS file:Shapes.cs -> file:Shapes.cs import_resolved 0.86 module/file
+INHERITS C#:Shapes.cs:class:Circle -> C#:Shapes.cs:class:Base exact 0.7 file/symbol
+OVERRIDES C#:Shapes.cs:method:Circle.Area -> C#:Shapes.cs:method:IShape.Area exact 0.8 module/symbol
+OVERRIDES C#:Shapes.cs:method:Point.Area -> C#:Shapes.cs:method:IShape.Area exact 0.85 module/symbol
+PARAM_TYPE C#:Shapes.cs:method:Circle.Take -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
+READS_FIELD C#:Shapes.cs:method:Circle.Helper -> C#:Shapes.cs:field:Circle._w type_inferred 0.9 file/symbol
+RETURNS_TYPE C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
+SIMILAR_TO C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:method:Widget.Spin pattern 1 workspace/symbol
+USES_TYPE C#:Shapes.cs:class:Circle -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:Shapes.cs:method:Circle.Take -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:Shapes.cs:method:Widget.Make -> C#:Shapes.cs:class:Widget import_resolved 0.85 module/symbol
+records sha256 2e1b3653921871a319311a27bc9c03f8a9ebbb4c38f9b4d538d6ea0141d6b6ed

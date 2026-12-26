@@ -1,0 +1,51 @@
+stats files=3 parsed=3 symbols=15 relations=30 partial_failures=0 completeness=ok
+languages Kotlin=semantic Swift=semantic TypeScript=semantic
+file "A.kt" Kotlin
+file "B.swift" Swift
+file "C.ts" TypeScript
+symbol Kotlin:A.kt:interface:Runner 3-3 "interface Runner"
+symbol Kotlin:A.kt:method:Runner.run 3-3 "fun run(): Int" qualified "Runner.run" in Kotlin:A.kt:interface:Runner
+symbol Kotlin:A.kt:class:Tag 5-5 "annotation class Tag(val v: String)"
+symbol Kotlin:A.kt:method:Tag.constructor 5-5 "(val v: String)" qualified "Tag.constructor" in Kotlin:A.kt:class:Tag
+symbol Kotlin:A.kt:field:Tag.v 5-5 "v String" qualified "Tag.v" in Kotlin:A.kt:class:Tag
+symbol Kotlin:A.kt:class:Other 6-6 "annotation class Other"
+symbol Kotlin:A.kt:class:Marked 8-10 "@Tag(\"x\") @Other class Marked"
+symbol Kotlin:A.kt:method:Marked.go 9-9 "fun go(): Int" qualified "Marked.go" in Kotlin:A.kt:class:Marked
+symbol Kotlin:A.kt:function:helper 12-12 "fun helper(): Int"
+symbol Swift:B.swift:function:fetch 1-1 "func fetch() async throws -> Int"
+symbol Swift:B.swift:function:caller 3-7 "func caller() async -> Int"
+symbol Swift:B.swift:function:after 9-9 "func after() -> Int"
+symbol TypeScript:C.ts:type:Deep 1-1 "type Deep<A, B> = Map<A, Map<B, Array<Map<A, Set<Map<B, Array<Promise<Map<A, B>>>>>>>>>"
+symbol TypeScript:C.ts:function:mk 2-2 "function mk<A, B>(): Deep<A, B>"
+symbol TypeScript:C.ts:function:helper2 3-3 "function helper2<A, B>(): Deep<A, B>"
+ASYNC_CALLS Swift:B.swift:function:caller -> Swift:B.swift:function:fetch exact 0.85 file/symbol
+CALLS Kotlin:A.kt:method:Marked.go -> Kotlin:A.kt:function:helper exact 0.92 file/symbol
+CALLS Swift:B.swift:function:caller -> Swift:B.swift:function:after exact 0.92 file/symbol
+CALLS Swift:B.swift:function:caller -> Swift:B.swift:function:fetch exact 0.92 file/symbol
+CALLS TypeScript:C.ts:function:mk -> TypeScript:C.ts:function:helper2 exact 0.92 file/symbol
+CONTAINS Kotlin:A.kt:class:Marked -> Kotlin:A.kt:method:Marked.go exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Tag -> Kotlin:A.kt:field:Tag.v exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Tag -> Kotlin:A.kt:method:Tag.constructor exact 1 file/symbol
+CONTAINS Kotlin:A.kt:interface:Runner -> Kotlin:A.kt:method:Runner.run exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Marked exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Other exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Tag exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:field:Tag.v exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:function:helper exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:interface:Runner exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Marked.go exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Runner.run exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Tag.constructor exact 1 file/symbol
+DEFINES file:B.swift -> Swift:B.swift:function:after exact 1 file/symbol
+DEFINES file:B.swift -> Swift:B.swift:function:caller exact 1 file/symbol
+DEFINES file:B.swift -> Swift:B.swift:function:fetch exact 1 file/symbol
+DEFINES file:C.ts -> TypeScript:C.ts:function:helper2 exact 1 file/symbol
+DEFINES file:C.ts -> TypeScript:C.ts:function:mk exact 1 file/symbol
+DEFINES file:C.ts -> TypeScript:C.ts:type:Deep exact 1 file/symbol
+RETURNS_TYPE TypeScript:C.ts:function:helper2 -> TypeScript:C.ts:type:Deep exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:C.ts:function:mk -> TypeScript:C.ts:type:Deep exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Marked -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Marked -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
+USES_TYPE TypeScript:C.ts:function:helper2 -> TypeScript:C.ts:type:Deep exact 0.85 file/symbol
+USES_TYPE TypeScript:C.ts:function:mk -> TypeScript:C.ts:type:Deep exact 0.85 file/symbol
+records sha256 c0c4aae44dab5f395ef1bfbd9f1620dc2cdbce57e59660bf156e2861ae50ccac

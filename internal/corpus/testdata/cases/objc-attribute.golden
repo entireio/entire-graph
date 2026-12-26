@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages Objective-C=semantic
+file "Mixed.m" Objective-C
+symbol Objective-C:Mixed.m:function:localProbe 1-1 "static int localProbe(int x)"
+symbol Objective-C:Mixed.m:function:localCaller 2-2 "static int localCaller(void)"
+symbol Objective-C:Mixed.m:class:Box#sig:19a32df1113a2e99 3-5 "__attribute__((objc_root_class)) @interface Box @end"
+symbol Objective-C:Mixed.m:class:Box#sig:3171a99ed8023d96 6-8 "@implementation Box - (int)value { return localCaller(); } @end"
+symbol Objective-C:Mixed.m:method:Box.value 7-7 "- (int)value" qualified "Box.value" in Objective-C:Mixed.m:class:Box#sig:3171a99ed8023d96
+CALLS Objective-C:Mixed.m:function:localCaller -> Objective-C:Mixed.m:function:localProbe exact 0.92 file/symbol
+CALLS Objective-C:Mixed.m:method:Box.value -> Objective-C:Mixed.m:function:localCaller exact 0.92 file/symbol
+CONTAINS Objective-C:Mixed.m:class:Box#sig:3171a99ed8023d96 -> Objective-C:Mixed.m:method:Box.value exact 1 file/symbol
+DATA_FLOWS Objective-C:Mixed.m:function:localCaller -> Objective-C:Mixed.m:method:Box.value exact 0.75 file/symbol
+DATA_FLOWS Objective-C:Mixed.m:function:localProbe -> Objective-C:Mixed.m:function:localCaller exact 0.75 file/symbol
+DEFINES file:Mixed.m -> Objective-C:Mixed.m:class:Box#sig:19a32df1113a2e99 exact 1 file/symbol
+DEFINES file:Mixed.m -> Objective-C:Mixed.m:class:Box#sig:3171a99ed8023d96 exact 1 file/symbol
+DEFINES file:Mixed.m -> Objective-C:Mixed.m:function:localCaller exact 1 file/symbol
+DEFINES file:Mixed.m -> Objective-C:Mixed.m:function:localProbe exact 1 file/symbol
+DEFINES file:Mixed.m -> Objective-C:Mixed.m:method:Box.value exact 1 file/symbol
+records sha256 5ca2f7fdea71aaabae383f020fe8720511572766ccd32b09c87d69bb5082f93b

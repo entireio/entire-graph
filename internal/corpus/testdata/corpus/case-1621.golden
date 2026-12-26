@@ -1,0 +1,52 @@
+stats files=3 parsed=3 symbols=14 relations=32 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "build.gradle.kts" Kotlin
+file "src/Mailer.kt" Kotlin
+file "src/Use.kt" Kotlin
+symbol Kotlin:src/Mailer.kt:class:Mailer 2-2 "class Mailer(val host: String)"
+symbol Kotlin:src/Mailer.kt:method:Mailer.constructor 2-2 "(val host: String)" qualified "Mailer.constructor" in Kotlin:src/Mailer.kt:class:Mailer
+symbol Kotlin:src/Mailer.kt:field:Mailer.host 2-2 "host String" qualified "Mailer.host" in Kotlin:src/Mailer.kt:class:Mailer
+symbol Kotlin:src/Mailer.kt:method:Mailer.send 2-2 "fun send()" qualified "Mailer.send" in Kotlin:src/Mailer.kt:class:Mailer
+symbol Kotlin:src/Mailer.kt:class:Msg 3-3 "data class Msg(val t: String)"
+symbol Kotlin:src/Mailer.kt:method:Msg.constructor 3-3 "(val t: String)" qualified "Msg.constructor" in Kotlin:src/Mailer.kt:class:Msg
+symbol Kotlin:src/Mailer.kt:field:Msg.t 3-3 "t String" qualified "Msg.t" in Kotlin:src/Mailer.kt:class:Msg
+symbol Kotlin:src/Mailer.kt:class:Factory 4-4 "object Factory"
+symbol Kotlin:src/Mailer.kt:method:Factory.invoke 4-4 "operator fun invoke(): Mailer" qualified "Factory.invoke" in Kotlin:src/Mailer.kt:class:Factory
+symbol Kotlin:src/Mailer.kt:function:build 5-5 "fun build(): Int"
+symbol Kotlin:src/Use.kt:function:wire 2-2 "fun wire()"
+symbol Kotlin:src/Use.kt:class:Svc 3-3 "class Svc"
+symbol Kotlin:src/Use.kt:field:Svc.m 3-3 "m" qualified "Svc.m" in Kotlin:src/Use.kt:class:Svc
+symbol Kotlin:src/Use.kt:method:Svc.mk 3-3 "fun mk()" qualified "Svc.mk" in Kotlin:src/Use.kt:class:Svc
+CALLS Kotlin:src/Use.kt:function:wire -> Kotlin:src/Mailer.kt:function:build name_only 0.68 workspace/symbol
+CALLS Kotlin:src/Use.kt:function:wire -> Kotlin:src/Mailer.kt:method:Mailer.send type_inferred 0.85 module/symbol
+CONSTRUCTS Kotlin:src/Mailer.kt:method:Factory.invoke -> Kotlin:src/Mailer.kt:class:Mailer exact 0.92 file/symbol
+CONSTRUCTS Kotlin:src/Use.kt:field:Svc.m -> Kotlin:src/Mailer.kt:class:Mailer name_only 0.68 workspace/symbol
+CONSTRUCTS Kotlin:src/Use.kt:function:wire -> Kotlin:src/Mailer.kt:class:Mailer name_only 0.68 workspace/symbol
+CONSTRUCTS Kotlin:src/Use.kt:method:Svc.mk -> Kotlin:src/Mailer.kt:class:Msg name_only 0.68 workspace/symbol
+CONSTRUCTS file:build.gradle.kts -> Kotlin:src/Mailer.kt:class:Mailer name_only 0.68 workspace/symbol
+CONTAINS Kotlin:src/Mailer.kt:class:Factory -> Kotlin:src/Mailer.kt:method:Factory.invoke exact 1 file/symbol
+CONTAINS Kotlin:src/Mailer.kt:class:Mailer -> Kotlin:src/Mailer.kt:field:Mailer.host exact 1 file/symbol
+CONTAINS Kotlin:src/Mailer.kt:class:Mailer -> Kotlin:src/Mailer.kt:method:Mailer.constructor exact 1 file/symbol
+CONTAINS Kotlin:src/Mailer.kt:class:Mailer -> Kotlin:src/Mailer.kt:method:Mailer.send exact 1 file/symbol
+CONTAINS Kotlin:src/Mailer.kt:class:Msg -> Kotlin:src/Mailer.kt:field:Msg.t exact 1 file/symbol
+CONTAINS Kotlin:src/Mailer.kt:class:Msg -> Kotlin:src/Mailer.kt:method:Msg.constructor exact 1 file/symbol
+CONTAINS Kotlin:src/Use.kt:class:Svc -> Kotlin:src/Use.kt:field:Svc.m exact 1 file/symbol
+CONTAINS Kotlin:src/Use.kt:class:Svc -> Kotlin:src/Use.kt:method:Svc.mk exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:class:Factory exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:class:Mailer exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:class:Msg exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:field:Mailer.host exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:field:Msg.t exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:function:build exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:method:Factory.invoke exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:method:Mailer.constructor exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:method:Mailer.send exact 1 file/symbol
+DEFINES file:src/Mailer.kt -> Kotlin:src/Mailer.kt:method:Msg.constructor exact 1 file/symbol
+DEFINES file:src/Use.kt -> Kotlin:src/Use.kt:class:Svc exact 1 file/symbol
+DEFINES file:src/Use.kt -> Kotlin:src/Use.kt:field:Svc.m exact 1 file/symbol
+DEFINES file:src/Use.kt -> Kotlin:src/Use.kt:function:wire exact 1 file/symbol
+DEFINES file:src/Use.kt -> Kotlin:src/Use.kt:method:Svc.mk exact 1 file/symbol
+RETURNS_TYPE Kotlin:src/Mailer.kt:method:Factory.invoke -> Kotlin:src/Mailer.kt:class:Mailer exact 0.85 file/symbol
+SIMILAR_TO Kotlin:src/Mailer.kt:method:Mailer.constructor -> Kotlin:src/Mailer.kt:method:Mailer.send pattern 1 workspace/symbol
+USES_TYPE Kotlin:src/Mailer.kt:method:Factory.invoke -> Kotlin:src/Mailer.kt:class:Mailer exact 0.85 file/symbol
+records sha256 5749f52a4ca8a3b68df01aef4b844e6f519c9a15dcd4f300d41c57bb825d21e1

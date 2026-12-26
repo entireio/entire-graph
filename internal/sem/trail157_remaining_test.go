@@ -22,8 +22,8 @@ func TestRegistrationCensusSkipsGoCommentAndStringOnlyMentions(t *testing.T) {
 	}
 }
 
-func TestGoInterfaceHopRequiresPackageTypeIdentity(t *testing.T) {
-	repo := t.TempDir()
+func writeGoInterfaceIdentityFixture(t *testing.T, repo string) {
+	t.Helper()
 	writeFile(t, repo, "go.mod", "module example.com/evidence\n\ngo 1.21\n")
 	writeFile(t, repo, "contract/api.go", `package contract
  type Request struct{}
@@ -48,6 +48,11 @@ func TestGoInterfaceHopRequiresPackageTypeIdentity(t *testing.T) {
  func (Good) Run(Request) error { return nil }
  func (Good) Stop() error { return nil }
  `)
+}
+
+func TestGoInterfaceHopRequiresPackageTypeIdentity(t *testing.T) {
+	repo := t.TempDir()
+	writeGoInterfaceIdentityFixture(t, repo)
 	snapshot, err := BuildProviderSnapshot(t.Context(), repo, "test")
 	if err != nil {
 		t.Fatal(err)

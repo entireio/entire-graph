@@ -18,7 +18,7 @@ jobs:
     name: tag and release
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -69,3 +69,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
         run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref "$TAG"
+
+  # The fixture corpus normally replays most fixtures from a plain directory
+  # (internal/corpus/corpus_test.go, plainPath). Once a day replay all of it
+  # on the committed-tree Git path the goldens record, so a regression that
+  # only the --head read path shows is caught outside the compared sample.
+  corpus-git-path:
+    name: fixture corpus (Git path)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      GIT_CONFIG_GLOBAL: /dev/null
+      GIT_CONFIG_SYSTEM: /dev/null
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/graph-core
+      - name: Replay every fixture on the Git path
+        shell: bash
+        run: |
+          ENTIRE_GRAPH_RUST_BINARY="$PWD/dist/core/standalone-graph" ENTIRE_GRAPH_CORPUS_GIT_PATH=1 \
+            go test -count=1 -timeout 30m ./internal/corpus

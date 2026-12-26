@@ -1,0 +1,33 @@
+stats files=1 parsed=1 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:class:Base 1-1 "class Base"
+symbol C++:a.cpp:method:Base.draw#sig:02856b395485c02e 1-1 "virtual void draw()" qualified "Base.draw" in C++:a.cpp:class:Base
+symbol C++:a.cpp:class:Derived 2-2 "class Derived : public Base"
+symbol C++:a.cpp:method:Derived.draw#sig:64f902beb62e1e63 2-2 "void draw() override" qualified "Derived.draw" in C++:a.cpp:class:Derived
+symbol C++:a.cpp:function:draw#sig:f8326f6bd8b49d7f 3-3 "void Base::draw()"
+symbol C++:a.cpp:function:draw#sig:258344fcf715fcf3 4-4 "void Derived::draw()"
+symbol C++:a.cpp:function:render 5-5 "void render(Base* b)"
+symbol C++:a.cpp:function:render2 6-6 "void render2(Derived* d)"
+CALLS C++:a.cpp:function:render2 -> C++:a.cpp:function:draw#sig:258344fcf715fcf3 type_inferred 0.83 file/symbol
+CALLS C++:a.cpp:function:render -> C++:a.cpp:function:draw#sig:f8326f6bd8b49d7f type_inferred 0.83 file/symbol
+CONTAINS C++:a.cpp:class:Base -> C++:a.cpp:method:Base.draw#sig:02856b395485c02e exact 1 file/symbol
+CONTAINS C++:a.cpp:class:Derived -> C++:a.cpp:method:Derived.draw#sig:64f902beb62e1e63 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Base exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:class:Derived exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:draw#sig:258344fcf715fcf3 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:draw#sig:f8326f6bd8b49d7f exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:render exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:render2 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Base.draw#sig:02856b395485c02e exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:method:Derived.draw#sig:64f902beb62e1e63 exact 1 file/symbol
+EXTENDS C++:a.cpp:class:Derived -> C++:a.cpp:class:Base exact 0.9 file/symbol
+INHERITS C++:a.cpp:class:Derived -> C++:a.cpp:class:Base exact 0.9 file/symbol
+OVERRIDES C++:a.cpp:method:Derived.draw#sig:64f902beb62e1e63 -> C++:a.cpp:method:Base.draw#sig:02856b395485c02e exact 0.85 module/symbol
+PARAM_TYPE C++:a.cpp:function:render2 -> C++:a.cpp:class:Derived exact 0.85 file/symbol
+PARAM_TYPE C++:a.cpp:function:render -> C++:a.cpp:class:Base exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:function:draw#sig:258344fcf715fcf3 -> C++:a.cpp:class:Derived exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:function:draw#sig:f8326f6bd8b49d7f -> C++:a.cpp:class:Base exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:function:render2 -> C++:a.cpp:class:Derived exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:function:render -> C++:a.cpp:class:Base exact 0.85 file/symbol
+records sha256 8c0fe71cf284efe9252f6c26feec5d88ca74d20f4cb2e581eaeb870fd493e004

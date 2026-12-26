@@ -1,0 +1,26 @@
+fixture-archive v1
+file "lib/cell/cell_widget.dart" 41
+class CellWidget {
+  int value() => 2;
+}
+
+file "lib/core/data/x.dart" 247
+import 'dart:async';
+import '../../features/y.dart';
+import 'package:app/cell/cell_widget.dart';
+import 'package:http/http.dart' as http;
+export '../../features/y.dart';
+
+int useAll() {
+  final c = CellWidget();
+  return featureY() + c.value();
+}
+
+file "lib/features/y.dart" 21
+int featureY() => 1;
+
+file "pubspec.yaml" 47
+name: app
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+

@@ -1,0 +1,132 @@
+fixture-archive v1
+file "REPORT.md" 796
+# Graph report
+
+- Repository: `local/r`
+- Commit: `6e3d2d99bd2724b54aa6bc775a379c22667408f6`
+- Tree: `44d1006f12274e6598b273f332a5a338e6ee8a6f`
+- Provider: `entire-graph` dev, schema `1.6`, profile `full`
+- Completeness: **ok** (4 of 4 files parsed, 0 partial failures)
+- Graph: **6 symbols**, **16 relations**
+
+## Languages
+
+| Language | Tier | Files | Symbols |
+| --- | --- | --- | --- |
+| Python | semantic | 3 | 5 |
+| JavaScript | semantic | 1 | 1 |
+
+## Symbol kinds
+
+| Kind | Count |
+| --- | --- |
+| function | 6 |
+
+## Relations
+
+| Relation | Count |
+| --- | --- |
+| DEFINES | 6 |
+| DATA_FLOWS | 4 |
+| CALLS | 3 |
+| IMPORTS | 2 |
+| FILE_CHANGES_WITH | 1 |
+
+## Top files by symbol count
+
+| File | Count |
+| --- | --- |
+| m.py | 2 |
+| new_name.py | 2 |
+| dist/bundle.min.js | 1 |
+| u.py | 1 |
+
+file "d1.err" 0
+
+file "d1.json" 1426
+{
+  "identity_revision": "19",
+  "base": "HEAD~1",
+  "head": "HEAD",
+  "files": [
+    {
+      "path": "dist/bundle.min.js",
+      "status": "M",
+      "language": "JavaScript",
+      "changes": [
+        {
+          "type": "body_changed",
+          "kind": "function",
+          "name": "gen",
+          "before_start_line": 1,
+          "after_start_line": 1,
+          "dependents_count": 0,
+          "dependents_evidence": "partial"
+        }
+      ]
+    },
+    {
+      "path": "m.py",
+      "status": "M",
+      "language": "Python",
+      "changes": [
+        {
+          "type": "body_changed",
+          "kind": "module",
+          "name": "m.py",
+          "before_start_line": 1,
+          "after_start_line": 1,
+          "dependents_count": 0,
+          "dependents_evidence": "partial"
+        }
+      ]
+    },
+    {
+      "path": "new_name.py",
+      "old_path": "old_name.py",
+      "status": "R",
+      "language": "Python",
+      "changes": [
+        {
+          "type": "moved",
+          "kind": "module",
+          "name": "new_name.py",
+          "old_path": "old_name.py",
+          "new_path": "new_name.py",
+          "before_start_line": 1,
+          "after_start_line": 1,
+          "dependents_count": 0,
+          "dependents_evidence": "partial",
+          "similarity": 1,
+          "reconciliation": "MOVED"
+        }
+      ]
+    }
+  ],
+  "schema_version": "1.6",
+  "producer_version": "dev"
+}
+
+file "r/dist/bundle.min.js" 25
+function gen(){return 2}
+
+file "r/m.py" 70
+def alpha(a, b=2):
+    return beta(a) + b
+
+
+def beta(a):
+    return a
+
+file "r/new_name.py" 58
+def moved():
+    return 5
+
+def stay():
+    return moved()
+
+file "r/u.py" 51
+from m import alpha
+def use():
+    return alpha(1)
+

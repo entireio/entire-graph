@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=2 relations=6 partial_failures=0 completeness=ok
+languages C++=semantic
+file "app/menu.cpp" C++
+file "ui/text.cpp" C++
+file "ui/text.hpp" C++
+symbol C++:app/menu.cpp:function:menu_w 2-2 "float menu_w()"
+symbol C++:ui/text.cpp:function:text_size 3-3 "float text_size(const char* s)"
+CALLS C++:app/menu.cpp:function:menu_w -> C++:ui/text.cpp:function:text_size name_only 0.68 workspace/symbol
+CALLS file:ui/text.hpp -> C++:ui/text.cpp:function:text_size name_only 0.68 workspace/symbol
+DEFINES file:app/menu.cpp -> C++:app/menu.cpp:function:menu_w exact 1 file/symbol
+DEFINES file:ui/text.cpp -> C++:ui/text.cpp:function:text_size exact 1 file/symbol
+IMPORTS file:app/menu.cpp -> file:ui/text.hpp import_resolved 0.95 module/file
+IMPORTS file:ui/text.cpp -> file:ui/text.hpp import_resolved 0.95 module/file
+records sha256 ca658447c5c2eb54198369bb01d9742a531acf68f0d1668e5e51562253649319

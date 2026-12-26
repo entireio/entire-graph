@@ -1,0 +1,15 @@
+fixture-archive v1
+file "fns.ts" 48
+export function doFetch(): number { return 1; }
+
+file "index.ts" 53
+export type * from "./types";
+export * from "./fns";
+
+file "types.ts" 41
+export interface FetchOpts { u: string }
+
+file "use.ts" 100
+import { doFetch, FetchOpts } from "./index";
+export function u(o: FetchOpts) { return doFetch(); }
+

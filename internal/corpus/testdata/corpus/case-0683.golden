@@ -1,0 +1,36 @@
+stats files=2 parsed=2 symbols=9 relations=21 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "base_tool.rb" Ruby
+file "get_schema.rb" Ruby
+external external:import:base_tool import "base_tool"
+symbol Ruby:base_tool.rb:class:BaseTool 1-8 "class BaseTool"
+symbol Ruby:base_tool.rb:method:BaseTool.text_response 2-4 "def self.text_response(x)" qualified "BaseTool.text_response" in Ruby:base_tool.rb:class:BaseTool
+symbol Ruby:base_tool.rb:method:BaseTool.inst_helper 5-7 "def inst_helper" qualified "BaseTool.inst_helper" in Ruby:base_tool.rb:class:BaseTool
+symbol Ruby:get_schema.rb:class:GetSchema 2-19 "class GetSchema < BaseTool"
+symbol Ruby:get_schema.rb:method:GetSchema.call 3-5 "def self.call" qualified "GetSchema.call" in Ruby:get_schema.rb:class:GetSchema
+symbol Ruby:get_schema.rb:method:GetSchema.run 6-8 "def run" qualified "GetSchema.run" in Ruby:get_schema.rb:class:GetSchema
+symbol Ruby:get_schema.rb:method:GetSchema.own 9-11 "def own" qualified "GetSchema.own" in Ruby:get_schema.rb:class:GetSchema
+symbol Ruby:get_schema.rb:method:GetSchema.run2 12-14 "def run2" qualified "GetSchema.run2" in Ruby:get_schema.rb:class:GetSchema
+symbol Ruby:get_schema.rb:method:GetSchema.run3 15-18 "def run3" qualified "GetSchema.run3" in Ruby:get_schema.rb:class:GetSchema
+CALLS Ruby:get_schema.rb:method:GetSchema.call -> Ruby:base_tool.rb:method:BaseTool.text_response name_only 0.68 workspace/symbol
+CALLS Ruby:get_schema.rb:method:GetSchema.run2 -> Ruby:get_schema.rb:method:GetSchema.own type_inferred 0.85 file/symbol
+CALLS Ruby:get_schema.rb:method:GetSchema.run3 -> Ruby:base_tool.rb:method:BaseTool.inst_helper name_only 0.68 workspace/symbol
+CALLS Ruby:get_schema.rb:method:GetSchema.run3 -> Ruby:get_schema.rb:method:GetSchema.own exact 0.92 file/symbol
+CONTAINS Ruby:base_tool.rb:class:BaseTool -> Ruby:base_tool.rb:method:BaseTool.inst_helper exact 1 file/symbol
+CONTAINS Ruby:base_tool.rb:class:BaseTool -> Ruby:base_tool.rb:method:BaseTool.text_response exact 1 file/symbol
+CONTAINS Ruby:get_schema.rb:class:GetSchema -> Ruby:get_schema.rb:method:GetSchema.call exact 1 file/symbol
+CONTAINS Ruby:get_schema.rb:class:GetSchema -> Ruby:get_schema.rb:method:GetSchema.own exact 1 file/symbol
+CONTAINS Ruby:get_schema.rb:class:GetSchema -> Ruby:get_schema.rb:method:GetSchema.run exact 1 file/symbol
+CONTAINS Ruby:get_schema.rb:class:GetSchema -> Ruby:get_schema.rb:method:GetSchema.run2 exact 1 file/symbol
+CONTAINS Ruby:get_schema.rb:class:GetSchema -> Ruby:get_schema.rb:method:GetSchema.run3 exact 1 file/symbol
+DEFINES file:base_tool.rb -> Ruby:base_tool.rb:class:BaseTool exact 1 file/symbol
+DEFINES file:base_tool.rb -> Ruby:base_tool.rb:method:BaseTool.inst_helper exact 1 file/symbol
+DEFINES file:base_tool.rb -> Ruby:base_tool.rb:method:BaseTool.text_response exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:class:GetSchema exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:method:GetSchema.call exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:method:GetSchema.own exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:method:GetSchema.run exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:method:GetSchema.run2 exact 1 file/symbol
+DEFINES file:get_schema.rb -> Ruby:get_schema.rb:method:GetSchema.run3 exact 1 file/symbol
+IMPORTS file:get_schema.rb -> external:import:base_tool name_only 0.8 external/external
+records sha256 d34802da2f3654799f400ded239025279f948af76e7e10aea394b7a9450c3947

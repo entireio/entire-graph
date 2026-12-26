@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Ctl.kt" 87
+package app
+import com.example.Base
+import com.example.Iface
+class Ctl : Base(), Iface
+
+file "Foo.kt" 62
+package app
+class Foo : com.example.Base(), com.example.Iface
+
+file "base/Base.kt" 71
+package com.example
+open class Base
+interface Iface
+class Container<T>
+

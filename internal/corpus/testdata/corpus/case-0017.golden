@@ -1,0 +1,36 @@
+stats files=1 parsed=1 symbols=9 relations=22 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+external external:import:Foundation import "Foundation"
+symbol Swift:a.swift:protocol:Shape 2-2 "protocol Shape"
+symbol Swift:a.swift:method:Shape.area 2-2 "func area() -> Double" qualified "Shape.area" in Swift:a.swift:protocol:Shape
+symbol Swift:a.swift:struct:Sq 3-7 "struct Sq: Shape"
+symbol Swift:a.swift:field:Sq.s 4-4 "s Double" qualified "Sq.s" in Swift:a.swift:struct:Sq
+symbol Swift:a.swift:method:Sq.init 5-5 "init(s: Double)" qualified "Sq.init" in Swift:a.swift:struct:Sq
+symbol Swift:a.swift:method:Sq.area 6-6 "func area() -> Double" qualified "Sq.area" in Swift:a.swift:struct:Sq
+symbol Swift:a.swift:class:Box 8-8 "class Box"
+symbol Swift:a.swift:method:Box.run 8-8 "func run()" qualified "Box.run" in Swift:a.swift:class:Box
+symbol Swift:a.swift:function:helper 9-9 "func helper(_ x: Double) -> Double"
+CALLS Swift:a.swift:method:Box.run -> Swift:a.swift:method:Sq.area type_inferred 0.85 file/symbol
+CALLS Swift:a.swift:method:Sq.area -> Swift:a.swift:function:helper exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:method:Box.run -> Swift:a.swift:struct:Sq import_resolved 0.86 module/symbol
+CONTAINS Swift:a.swift:class:Box -> Swift:a.swift:method:Box.run exact 1 file/symbol
+CONTAINS Swift:a.swift:protocol:Shape -> Swift:a.swift:method:Shape.area exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:Sq -> Swift:a.swift:field:Sq.s exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:Sq -> Swift:a.swift:method:Sq.area exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:Sq -> Swift:a.swift:method:Sq.init exact 1 file/symbol
+DATA_FLOWS Swift:a.swift:function:helper -> Swift:a.swift:method:Sq.area exact 0.75 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Box exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Sq.s exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:helper exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Box.run exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Shape.area exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Sq.area exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Sq.init exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:protocol:Shape exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Sq exact 1 file/symbol
+IMPLEMENTS Swift:a.swift:struct:Sq -> Swift:a.swift:protocol:Shape exact 0.9 file/symbol
+IMPORTS file:a.swift -> external:import:Foundation name_only 0.8 external/external
+OVERRIDES Swift:a.swift:method:Sq.area -> Swift:a.swift:method:Shape.area exact 0.85 module/symbol
+WRITES_FIELD Swift:a.swift:method:Sq.init -> Swift:a.swift:field:Sq.s type_inferred 0.9 file/symbol
+records sha256 ff366b9cf92b2093c1a532f673586035e124c0b28d75dda47148e68388c855d0

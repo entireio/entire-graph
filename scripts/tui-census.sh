@@ -43,6 +43,7 @@ mkdir -p "$CAPTURE_DIR" "$PLUGIN_DATA" "$SESSIONS_DIR"
 if [ -z "$BIN" ]; then
   BIN="$OUT_ROOT/entire-graph-$LABEL"
   echo "building $BIN"
+  python3 "$ROOT/scripts/graph-core.py" build "$OUT_ROOT"
   (cd "$ROOT" && go build -o "$BIN" ./cmd/entire-graph)
 fi
 
@@ -103,6 +104,7 @@ cmd_plan() {
     context)      echo "run:--task 'greet by name'" ;;
     snapshot|symbols|edges) echo "run:" ;;
     stats)        echo "run:--sessions-dir '$SESSIONS_DIR'" ;;
+    cache)        echo "run:prune --dry-run" ;;  # reports only; removes nothing
     setup)        echo "run:--no-claude-hook" ;;  # writes only inside the scratch repo
     hook)         echo "skip:Claude Code hook plumbing; expects hook JSON on stdin" ;;
     snapshot-query) echo "skip:needs a pregenerated compact snapshot (--input); output is machine NDJSON" ;;

@@ -1,0 +1,33 @@
+stats files=5 parsed=5 symbols=6 relations=19 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/towmo/__init__.py" Python
+file "src/towmo/core/__init__.py" Python
+file "src/towmo/core/helper.py" Python
+file "src/towmo/core/inside.py" Python
+file "tests/test_x.py" Python
+symbol Python:src/towmo/core/helper.py:function:do 1-2 "def do()"
+symbol Python:src/towmo/core/inside.py:function:a 5-6 "def a()"
+symbol Python:src/towmo/core/inside.py:function:b 9-10 "def b()"
+symbol Python:tests/test_x.py:function:test_a 6-7 "def test_a()"
+symbol Python:tests/test_x.py:function:test_b 10-11 "def test_b()"
+symbol Python:tests/test_x.py:function:test_c 14-15 "def test_c()"
+CALLS Python:src/towmo/core/inside.py:function:a -> Python:src/towmo/core/helper.py:function:do import_resolved 0.84 module/symbol
+CALLS Python:src/towmo/core/inside.py:function:b -> Python:src/towmo/core/helper.py:function:do import_resolved 0.86 module/symbol
+CALLS Python:tests/test_x.py:function:test_a -> Python:src/towmo/core/helper.py:function:do import_resolved 0.84 module/symbol
+CALLS Python:tests/test_x.py:function:test_b -> Python:src/towmo/core/helper.py:function:do import_resolved 0.86 module/symbol
+CALLS Python:tests/test_x.py:function:test_c -> Python:src/towmo/core/helper.py:function:do import_resolved 0.84 module/symbol
+DATA_FLOWS Python:src/towmo/core/helper.py:function:do -> Python:src/towmo/core/inside.py:function:b import_resolved 0.75 module/symbol
+DATA_FLOWS Python:src/towmo/core/helper.py:function:do -> Python:tests/test_x.py:function:test_b import_resolved 0.75 module/symbol
+DEFINES file:src/towmo/core/helper.py -> Python:src/towmo/core/helper.py:function:do exact 1 file/symbol
+DEFINES file:src/towmo/core/inside.py -> Python:src/towmo/core/inside.py:function:a exact 1 file/symbol
+DEFINES file:src/towmo/core/inside.py -> Python:src/towmo/core/inside.py:function:b exact 1 file/symbol
+DEFINES file:tests/test_x.py -> Python:tests/test_x.py:function:test_a exact 1 file/symbol
+DEFINES file:tests/test_x.py -> Python:tests/test_x.py:function:test_b exact 1 file/symbol
+DEFINES file:tests/test_x.py -> Python:tests/test_x.py:function:test_c exact 1 file/symbol
+IMPORTS file:src/towmo/core/inside.py -> file:src/towmo/core/__init__.py import_resolved 0.88 module/file
+IMPORTS file:src/towmo/core/inside.py -> file:src/towmo/core/helper.py import_resolved 0.88 module/file
+IMPORTS file:tests/test_x.py -> file:src/towmo/core/__init__.py import_resolved 0.88 module/file
+IMPORTS file:tests/test_x.py -> file:src/towmo/core/helper.py import_resolved 0.88 module/file
+TESTS Python:tests/test_x.py:function:test_a -> Python:src/towmo/core/inside.py:function:a name_only 0.8 module/symbol
+TESTS Python:tests/test_x.py:function:test_b -> Python:src/towmo/core/inside.py:function:b name_only 0.8 module/symbol
+records sha256 27b57aba1b0b4b9dd24f2fc6c5a3f48cb2a08c1465439738eff242a9a9f579c7

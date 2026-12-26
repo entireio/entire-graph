@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "src/app.js" JavaScript
+symbol JavaScript:src/app.js:function:app 1-1 "function app()"
+DEFINES file:src/app.js -> JavaScript:src/app.js:function:app exact 1 file/symbol
+records sha256 f28e0d7b30ce40589a1e2a7ba084da70b46010a3ca1b20c012990c729e6afcca

@@ -1,0 +1,24 @@
+fixture-archive v1
+file "ctl.sql" 103
+CREATE VIEW dbo.CtlView AS
+SELECT Id FROM dbo.Orders;
+
+CREATE TABLE dbo.CtlTable (Id INT PRIMARY KEY);
+
+file "t.sql" 274
+CREATE FUNCTION dbo.GetTotal (@id INT)
+RETURNS INT
+AS
+BEGIN
+    DECLARE @t INT;
+    SELECT @t = COUNT(*) FROM dbo.Orders WHERE Id = @id;
+    RETURN @t;
+END;
+GO
+
+CREATE VIEW dbo.ActiveOrders AS
+SELECT Id FROM dbo.Orders;
+GO
+
+CREATE TABLE dbo.AfterTable (Id INT PRIMARY KEY);
+

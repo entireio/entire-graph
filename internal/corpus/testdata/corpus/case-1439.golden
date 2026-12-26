@@ -1,0 +1,48 @@
+stats files=4 parsed=4 symbols=12 relations=29 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic
+file "java/JBar.java" Java
+file "java/JFooService.java" Java
+file "kt/Bar.kt" Kotlin
+file "kt/FooService.kt" Kotlin
+symbol Java:java/JBar.java:class:JBar 1-7 "class JBar"
+symbol Java:java/JBar.java:field:JBar.fooService 2-2 "fooService JFooService" qualified "JBar.fooService" in Java:java/JBar.java:class:JBar
+symbol Java:java/JBar.java:method:JBar.JBar 3-3 "JBar(JFooService fooService)" qualified "JBar.JBar" in Java:java/JBar.java:class:JBar
+symbol Java:java/JBar.java:method:JBar.trigger 4-6 "void trigger()" qualified "JBar.trigger" in Java:java/JBar.java:class:JBar
+symbol Java:java/JFooService.java:class:JFooService 1-3 "class JFooService"
+symbol Java:java/JFooService.java:method:JFooService.jhandle 2-2 "void jhandle(int x)" qualified "JFooService.jhandle" in Java:java/JFooService.java:class:JFooService
+symbol Kotlin:kt/Bar.kt:class:Bar 1-5 "class Bar(private val fooService: FooService)"
+symbol Kotlin:kt/Bar.kt:method:Bar.constructor 1-1 "(private val fooService: FooService)" qualified "Bar.constructor" in Kotlin:kt/Bar.kt:class:Bar
+symbol Kotlin:kt/Bar.kt:field:Bar.fooService 1-1 "fooService FooService" qualified "Bar.fooService" in Kotlin:kt/Bar.kt:class:Bar
+symbol Kotlin:kt/Bar.kt:method:Bar.trigger 2-4 "fun trigger()" qualified "Bar.trigger" in Kotlin:kt/Bar.kt:class:Bar
+symbol Kotlin:kt/FooService.kt:class:FooService 1-3 "class FooService"
+symbol Kotlin:kt/FooService.kt:method:FooService.handle 2-2 "fun handle(x: Int)" qualified "FooService.handle" in Kotlin:kt/FooService.kt:class:FooService
+CALLS Java:java/JBar.java:method:JBar.trigger -> Java:java/JFooService.java:method:JFooService.jhandle type_inferred 0.8 module/symbol
+CALLS Kotlin:kt/Bar.kt:method:Bar.trigger -> Kotlin:kt/FooService.kt:method:FooService.handle type_inferred 0.8 module/symbol
+CONTAINS Java:java/JBar.java:class:JBar -> Java:java/JBar.java:field:JBar.fooService exact 1 file/symbol
+CONTAINS Java:java/JBar.java:class:JBar -> Java:java/JBar.java:method:JBar.JBar exact 1 file/symbol
+CONTAINS Java:java/JBar.java:class:JBar -> Java:java/JBar.java:method:JBar.trigger exact 1 file/symbol
+CONTAINS Java:java/JFooService.java:class:JFooService -> Java:java/JFooService.java:method:JFooService.jhandle exact 1 file/symbol
+CONTAINS Kotlin:kt/Bar.kt:class:Bar -> Kotlin:kt/Bar.kt:field:Bar.fooService exact 1 file/symbol
+CONTAINS Kotlin:kt/Bar.kt:class:Bar -> Kotlin:kt/Bar.kt:method:Bar.constructor exact 1 file/symbol
+CONTAINS Kotlin:kt/Bar.kt:class:Bar -> Kotlin:kt/Bar.kt:method:Bar.trigger exact 1 file/symbol
+CONTAINS Kotlin:kt/FooService.kt:class:FooService -> Kotlin:kt/FooService.kt:method:FooService.handle exact 1 file/symbol
+DEFINES file:java/JBar.java -> Java:java/JBar.java:class:JBar exact 1 file/symbol
+DEFINES file:java/JBar.java -> Java:java/JBar.java:field:JBar.fooService exact 1 file/symbol
+DEFINES file:java/JBar.java -> Java:java/JBar.java:method:JBar.JBar exact 1 file/symbol
+DEFINES file:java/JBar.java -> Java:java/JBar.java:method:JBar.trigger exact 1 file/symbol
+DEFINES file:java/JFooService.java -> Java:java/JFooService.java:class:JFooService exact 1 file/symbol
+DEFINES file:java/JFooService.java -> Java:java/JFooService.java:method:JFooService.jhandle exact 1 file/symbol
+DEFINES file:kt/Bar.kt -> Kotlin:kt/Bar.kt:class:Bar exact 1 file/symbol
+DEFINES file:kt/Bar.kt -> Kotlin:kt/Bar.kt:field:Bar.fooService exact 1 file/symbol
+DEFINES file:kt/Bar.kt -> Kotlin:kt/Bar.kt:method:Bar.constructor exact 1 file/symbol
+DEFINES file:kt/Bar.kt -> Kotlin:kt/Bar.kt:method:Bar.trigger exact 1 file/symbol
+DEFINES file:kt/FooService.kt -> Kotlin:kt/FooService.kt:class:FooService exact 1 file/symbol
+DEFINES file:kt/FooService.kt -> Kotlin:kt/FooService.kt:method:FooService.handle exact 1 file/symbol
+PARAM_TYPE Java:java/JBar.java:method:JBar.JBar -> Java:java/JFooService.java:class:JFooService name_only 0.75 module/symbol
+PARAM_TYPE Kotlin:kt/Bar.kt:method:Bar.constructor -> Kotlin:kt/FooService.kt:class:FooService name_only 0.75 module/symbol
+USES_TYPE Java:java/JBar.java:class:JBar -> Java:java/JFooService.java:class:JFooService name_only 0.75 module/symbol
+USES_TYPE Java:java/JBar.java:method:JBar.JBar -> Java:java/JFooService.java:class:JFooService name_only 0.75 module/symbol
+USES_TYPE Kotlin:kt/Bar.kt:class:Bar -> Kotlin:kt/FooService.kt:class:FooService name_only 0.75 module/symbol
+USES_TYPE Kotlin:kt/Bar.kt:method:Bar.constructor -> Kotlin:kt/FooService.kt:class:FooService name_only 0.75 module/symbol
+WRITES_FIELD Java:java/JBar.java:method:JBar.JBar -> Java:java/JBar.java:field:JBar.fooService type_inferred 0.9 file/symbol
+records sha256 ea87caf4dd6c2ac87b271fb817807a7b2deb394a61bb1d5e615aa62c8a4dbb8c

@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "Index.ets" TypeScript
+symbol TypeScript:Index.ets:class:Index 1-6 "@Entry @Component struct Index"
+symbol TypeScript:Index.ets:field:Index.n 4-4 "n : number" qualified "Index.n" in TypeScript:Index.ets:class:Index
+symbol TypeScript:Index.ets:method:Index.build 5-5 "build()" qualified "Index.build" in TypeScript:Index.ets:class:Index
+symbol TypeScript:Index.ets:function:helper 7-7 "function helper(): number"
+CONTAINS TypeScript:Index.ets:class:Index -> TypeScript:Index.ets:field:Index.n exact 1 file/symbol
+CONTAINS TypeScript:Index.ets:class:Index -> TypeScript:Index.ets:method:Index.build exact 1 file/symbol
+DEFINES file:Index.ets -> TypeScript:Index.ets:class:Index exact 1 file/symbol
+DEFINES file:Index.ets -> TypeScript:Index.ets:field:Index.n exact 1 file/symbol
+DEFINES file:Index.ets -> TypeScript:Index.ets:function:helper exact 1 file/symbol
+DEFINES file:Index.ets -> TypeScript:Index.ets:method:Index.build exact 1 file/symbol
+records sha256 e9b36247ac60861d0d3f94b668f1830b74a1f3c6c37ba0d4b3ec6ef9c4a8dd69

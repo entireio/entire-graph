@@ -1,0 +1,120 @@
+fixture-archive v1
+file "c/util.c" 104
+#include "util.h"
+
+int add(int a, int b) {
+  return a + b;
+}
+
+int sub(int a, int b) {
+  return a - b;
+}
+
+file "c/util.h" 46
+int add(int a, int b);
+int sub(int a, int b);
+
+file "cpp/shape.cpp" 444
+namespace geo {
+
+class Shape {
+ public:
+  virtual double area() const = 0;
+};
+
+class Square : public Shape {
+ public:
+  explicit Square(double s) : s_(s) {}
+  double area() const override {
+    return s_ * s_;
+  }
+
+ private:
+  double s_;
+};
+
+struct Pt {
+  int x;
+};
+
+enum class Mode { A, B };
+
+}  // namespace geo
+
+int main() {
+  geo::Square sq(2.0);
+  geo::Square* p = new geo::Square(3.0);
+  return static_cast<int>(sq.area() + p->area());
+}
+
+file "dart/w.dart" 418
+abstract class Widget {
+  String build();
+}
+
+mixin Loggable {
+  void log(String m) {}
+}
+
+class Button extends Widget with Loggable {
+  final String label;
+  Button(this.label);
+
+  @override
+  String build() {
+    log(label);
+    return label;
+  }
+}
+
+extension Shout on String {
+  String shout() => toUpperCase();
+}
+
+enum Color { red, green, blue }
+
+void run() {
+  final b = Button('ok');
+  print(b.build().shout());
+}
+
+file "go/s.go" 158
+package s
+
+type Store struct {
+	n int
+}
+
+func NewStore() *Store {
+	return &Store{n: 1}
+}
+
+func Use() int {
+	s := NewStore()
+	t := Store{}
+	return s.n + t.n
+}
+
+file "java/App.java" 174
+public class App {
+    enum Level { LOW, HIGH }
+
+    public static void main(String[] args) {
+        Circle c = new Circle(2);
+        System.out.println(c.area());
+    }
+}
+
+file "java/Circle.java" 175
+public class Circle {
+    private final double r;
+
+    public Circle(double r) {
+        this.r = r;
+    }
+
+    public double area() {
+        return Math.PI * r * r;
+    }
+}
+

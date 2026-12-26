@@ -1,0 +1,19 @@
+stats files=3 parsed=3 symbols=5 relations=8 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "a.js" JavaScript
+file "ctl.js" JavaScript
+file "vendor.js" JavaScript
+symbol JavaScript:a.js:function:run 1-5 "function run(xs, m)"
+symbol JavaScript:a.js:function:run2 6-8 "function run2(xs, m)"
+symbol JavaScript:ctl.js:function:ctl 2-4 "function ctl()"
+symbol JavaScript:vendor.js:function:k 1-1 "function k(a)"
+symbol JavaScript:vendor.js:function:helper 2-2 "function helper()"
+CALLS JavaScript:ctl.js:function:ctl -> JavaScript:vendor.js:function:helper import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:vendor.js:function:helper -> JavaScript:ctl.js:function:ctl import_resolved 0.75 module/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:run exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:run2 exact 1 file/symbol
+DEFINES file:ctl.js -> JavaScript:ctl.js:function:ctl exact 1 file/symbol
+DEFINES file:vendor.js -> JavaScript:vendor.js:function:helper exact 1 file/symbol
+DEFINES file:vendor.js -> JavaScript:vendor.js:function:k exact 1 file/symbol
+IMPORTS file:ctl.js -> file:vendor.js import_resolved 0.95 module/file
+records sha256 0c99af5c5f4f25d18a91712ef140d017742a4b6fbd4b07e0b86d03a56b2e8ce3

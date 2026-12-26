@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.php" 301
+<?php
+namespace App\Use1;
+use function App\Helpers\slug;
+use function App\Helpers\title as t;
+function main(): string { return slug('a'); }
+function mainb(): string { $x = title('b'); return $x; }
+function mainc(): string { return slug('a') . title('b'); }
+function maind(): string { return t('b'); }
+
+file "helpers.php" 126
+<?php
+namespace App\Helpers;
+function slug(string $s): string { return $s; }
+function title(string $s): string { return $s; }
+

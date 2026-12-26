@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.js" 66
+class Js { run() {} }
+function useIt() { return new Js().run(); }
+
+file "esquema/x.js" 80
+const sql = "select 1";
+function prueba() { return sql; }
+class Js { run() {} }
+
+file "esquema/x.sql" 25
+CREATE TABLE t (id INT);
+

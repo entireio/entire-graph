@@ -1,0 +1,30 @@
+stats files=5 parsed=5 symbols=8 relations=13 partial_failures=0 completeness=ok
+languages SQL=semantic TypeScript=semantic YAML=semantic
+file ".github/workflows/ci.yml" YAML
+file "q.sql" SQL
+file "src/lim.ts" TypeScript
+file "src/math.ts" TypeScript
+file "src/total.ts" TypeScript
+external external:config:github-actions/ci config "github-actions/ci"
+symbol YAML:.github/workflows/ci.yml:workflow:ci 1-2 "workflow ci2"
+symbol SQL:q.sql:table:users 1-1 "CREATE TABLE users (id int)"
+symbol SQL:q.sql:table:orders 2-2 "CREATE TABLE orders (id int)"
+symbol TypeScript:src/lim.ts:function:capped 2-2 "function capped(n: number): number"
+symbol TypeScript:src/math.ts:variable:LIMIT 1-1 "LIMIT = 11"
+symbol TypeScript:src/math.ts:function:add 2-4 "function add(a: number, b: number): number"
+symbol TypeScript:src/math.ts:function:area 5-7 "function area(w: number, h: number): number"
+symbol TypeScript:src/total.ts:function:total 2-4 "function total(xs: number[]): number"
+CALLS TypeScript:src/total.ts:function:total -> TypeScript:src/math.ts:function:add import_resolved 0.86 module/symbol
+CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:table:orders exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:table:users exact 1 file/symbol
+DEFINES file:src/lim.ts -> TypeScript:src/lim.ts:function:capped exact 1 file/symbol
+DEFINES file:src/math.ts -> TypeScript:src/math.ts:function:add exact 1 file/symbol
+DEFINES file:src/math.ts -> TypeScript:src/math.ts:function:area exact 1 file/symbol
+DEFINES file:src/math.ts -> TypeScript:src/math.ts:variable:LIMIT exact 1 file/symbol
+DEFINES file:src/total.ts -> TypeScript:src/total.ts:function:total exact 1 file/symbol
+IMPORTS file:src/lim.ts -> file:src/math.ts import_resolved 0.95 module/file
+IMPORTS file:src/total.ts -> file:src/math.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:src/lim.ts:function:capped -> TypeScript:src/math.ts:variable:LIMIT import_resolved 0.85 module/symbol
+records sha256 fbf98f5c3e857e61a443e63e77c085f2c45fff80a9cf65c62a011c9c71a0112f

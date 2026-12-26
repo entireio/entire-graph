@@ -1,0 +1,14 @@
+fixture-archive v1
+file "j.js" 65
+export function f() {
+  return g();
+}
+function g() { return 1; }
+
+file "m.py" 47
+def a():
+    return b()
+
+def b():
+    return 1
+

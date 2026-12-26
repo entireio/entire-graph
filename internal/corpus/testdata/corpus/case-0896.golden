@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=7 relations=12 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:function:isOk 2-4 "fun isOk(x: Int): Boolean"
+symbol Kotlin:a.kt:function:ctlFn 5-7 "fun ctlFn(x: Int): Boolean"
+symbol Kotlin:a.kt:class:C 8-21 "class C"
+symbol Kotlin:a.kt:method:C.own 9-11 "fun own(x: Int): Boolean" qualified "C.own" in Kotlin:a.kt:class:C
+symbol Kotlin:a.kt:method:C.run 12-14 "fun run(xs: List<Int>): List<" qualified "C.run" in Kotlin:a.kt:class:C
+symbol Kotlin:a.kt:method:C.run2 15-17 "fun run2(xs: List<Int>): List<" qualified "C.run2" in Kotlin:a.kt:class:C
+symbol Kotlin:a.kt:method:C.ctl 18-20 "fun ctl(xs: List<Int>): List<" qualified "C.ctl" in Kotlin:a.kt:class:C
+CALLS Kotlin:a.kt:method:C.ctl -> Kotlin:a.kt:function:ctlFn exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.ctl exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.own exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.run exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:C -> Kotlin:a.kt:method:C.run2 exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:C exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:ctlFn exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:isOk exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.ctl exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.own exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.run exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:C.run2 exact 1 file/symbol
+records sha256 bbe2b72ef9853e825a79563d11b1e58eed527559c5026b70d8367008267df6b3

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Cargo.toml" 35
+[package]
+name="x"
+version="0.1.0"
+
+file "src/m1.rs" 25
+pub fn f1() -> i32 { 1 }
+
+file "src/m2.rs" 25
+pub fn f2() -> i32 { 2 }
+
+file "src/m3.rs" 25
+pub fn f3() -> i32 { 3 }
+
+file "src/m4.rs" 25
+pub fn f4() -> i32 { 4 }
+
+file "src/m5.rs" 25
+pub fn f5() -> i32 { 5 }
+
+file "src/m6.rs" 25
+pub fn f6() -> i32 { 6 }
+
+file "static/js/a.js" 23
+function a(){return 1}
+
+file "tests/t.c" 26
+int main(void){return 0;}
+

@@ -1,0 +1,42 @@
+stats files=5 parsed=5 symbols=9 relations=21 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "src/component.ts" TypeScript
+file "src/lib.ts" TypeScript
+file "src/other.ts" TypeScript
+file "src/shadow.ts" TypeScript
+file "test/next-navigation-mock.ts" TypeScript
+external external:import:next/navigation import "next/navigation"
+external external:import:vitest import "vitest"
+external external:symbol:next/navigation.useRouter symbol "next/navigation.useRouter"
+external external:symbol:vitest.expect symbol "vitest.expect"
+symbol TypeScript:src/component.ts:function:Component 6-11 "function Component()"
+symbol TypeScript:src/lib.ts:function:helper 1-1 "function helper()"
+symbol TypeScript:src/lib.ts:function:fmt 2-2 "function fmt()"
+symbol TypeScript:src/other.ts:function:fmt 1-1 "function fmt()"
+symbol TypeScript:src/shadow.ts:function:Shadowed 2-5 "function Shadowed()"
+symbol TypeScript:src/shadow.ts:function:helper 3-3 "helper = () =>" in TypeScript:src/shadow.ts:function:Shadowed
+symbol TypeScript:test/next-navigation-mock.ts:function:useRouter 1-3 "function useRouter()"
+symbol TypeScript:test/next-navigation-mock.ts:method:push 2-2 "push()" in TypeScript:test/next-navigation-mock.ts:function:useRouter
+symbol TypeScript:test/next-navigation-mock.ts:function:expect 4-4 "function expect(x: number)"
+CALLS TypeScript:src/component.ts:function:Component -> external:symbol:next/navigation.useRouter import_external 0.78 external/external
+CALLS TypeScript:src/component.ts:function:Component -> external:symbol:vitest.expect import_external 0.78 external/external
+CALLS TypeScript:src/component.ts:function:Component -> TypeScript:src/lib.ts:function:fmt import_resolved 0.86 module/symbol
+CALLS TypeScript:src/component.ts:function:Component -> TypeScript:src/lib.ts:function:helper import_resolved 0.86 module/symbol
+CALLS TypeScript:src/shadow.ts:function:Shadowed -> TypeScript:src/shadow.ts:function:helper exact 0.92 file/symbol
+CONTAINS TypeScript:src/shadow.ts:function:Shadowed -> TypeScript:src/shadow.ts:function:helper exact 1 file/symbol
+CONTAINS TypeScript:test/next-navigation-mock.ts:function:useRouter -> TypeScript:test/next-navigation-mock.ts:method:push exact 1 file/symbol
+DATA_FLOWS TypeScript:src/shadow.ts:function:helper -> TypeScript:src/shadow.ts:function:Shadowed exact 0.75 file/symbol
+DEFINES file:src/component.ts -> TypeScript:src/component.ts:function:Component exact 1 file/symbol
+DEFINES file:src/lib.ts -> TypeScript:src/lib.ts:function:fmt exact 1 file/symbol
+DEFINES file:src/lib.ts -> TypeScript:src/lib.ts:function:helper exact 1 file/symbol
+DEFINES file:src/other.ts -> TypeScript:src/other.ts:function:fmt exact 1 file/symbol
+DEFINES file:src/shadow.ts -> TypeScript:src/shadow.ts:function:Shadowed exact 1 file/symbol
+DEFINES file:src/shadow.ts -> TypeScript:src/shadow.ts:function:helper exact 1 file/symbol
+DEFINES file:test/next-navigation-mock.ts -> TypeScript:test/next-navigation-mock.ts:function:expect exact 1 file/symbol
+DEFINES file:test/next-navigation-mock.ts -> TypeScript:test/next-navigation-mock.ts:function:useRouter exact 1 file/symbol
+DEFINES file:test/next-navigation-mock.ts -> TypeScript:test/next-navigation-mock.ts:method:push exact 1 file/symbol
+IMPORTS file:src/component.ts -> external:import:next/navigation name_only 0.8 external/external
+IMPORTS file:src/component.ts -> external:import:vitest name_only 0.8 external/external
+IMPORTS file:src/component.ts -> file:src/lib.ts import_resolved 0.95 module/file
+IMPORTS file:src/shadow.ts -> file:src/lib.ts import_resolved 0.95 module/file
+records sha256 d89b6651552c846a2032c0d5742f86688a67712bef79e210c456d2f965a89eab

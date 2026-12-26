@@ -1,0 +1,37 @@
+stats files=1 parsed=1 symbols=9 relations=24 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+symbol C#:a.cs:class:Validator 2-5 "public class Validator"
+symbol C#:a.cs:method:Validator.Check 3-3 "public static void Check(string s)" qualified "Validator.Check" in C#:a.cs:class:Validator
+symbol C#:a.cs:method:Validator.Run 4-4 "public void Run()" qualified "Validator.Run" in C#:a.cs:class:Validator
+symbol C#:a.cs:class:Service 6-15 "public class Service"
+symbol C#:a.cs:field:Service._v 7-7 "_v Validator" qualified "Service._v" in C#:a.cs:class:Service
+symbol C#:a.cs:method:Service.Service 8-13 "public Service(Validator v, string name)" qualified "Service.Service" in C#:a.cs:class:Service
+symbol C#:a.cs:method:Service.Init 14-14 "private void Init()" qualified "Service.Init" in C#:a.cs:class:Service
+symbol C#:a.cs:class:User 16-20 "public class User"
+symbol C#:a.cs:method:User.Make 17-19 "public void Make()" qualified "User.Make" in C#:a.cs:class:User
+CALLS C#:a.cs:method:Service.Service -> C#:a.cs:method:Service.Init exact 0.92 file/symbol
+CALLS C#:a.cs:method:Service.Service -> C#:a.cs:method:Validator.Check type_inferred 0.82 file/symbol
+CALLS C#:a.cs:method:Service.Service -> C#:a.cs:method:Validator.Run type_inferred 0.83 file/symbol
+CONSTRUCTS C#:a.cs:method:User.Make -> C#:a.cs:class:Service import_resolved 0.86 module/symbol
+CONSTRUCTS C#:a.cs:method:User.Make -> C#:a.cs:class:Validator import_resolved 0.86 module/symbol
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:field:Service._v exact 1 file/symbol
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:method:Service.Init exact 1 file/symbol
+CONTAINS C#:a.cs:class:Service -> C#:a.cs:method:Service.Service exact 1 file/symbol
+CONTAINS C#:a.cs:class:User -> C#:a.cs:method:User.Make exact 1 file/symbol
+CONTAINS C#:a.cs:class:Validator -> C#:a.cs:method:Validator.Check exact 1 file/symbol
+CONTAINS C#:a.cs:class:Validator -> C#:a.cs:method:Validator.Run exact 1 file/symbol
+DATA_FLOWS C#:a.cs:method:Service.Service -> C#:a.cs:method:Validator.Check exact 0.7 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Service exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:User exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Validator exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Service._v exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Service.Init exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Service.Service exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:User.Make exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Validator.Check exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:method:Validator.Run exact 1 file/symbol
+PARAM_TYPE C#:a.cs:method:Service.Service -> C#:a.cs:class:Validator import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Service -> C#:a.cs:class:Validator import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:method:Service.Service -> C#:a.cs:class:Validator import_resolved 0.85 module/symbol
+records sha256 310439643318b709ce0f4837dfea4946393e078e11cb129c5380a24225b92299

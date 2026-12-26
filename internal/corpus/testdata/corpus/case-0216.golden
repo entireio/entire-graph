@@ -1,0 +1,50 @@
+stats files=3 parsed=3 symbols=12 relations=31 partial_failures=0 completeness=ok
+languages C#=semantic
+file "a.cs" C#
+file "b.cs" C#
+file "c.cs" C#
+external external:import:App.Models import "App.Models"
+symbol C#:a.cs:class:Holder 2-5 "public class Holder"
+symbol C#:a.cs:field:Holder.Widget 3-3 "Widget Widget" qualified "Holder.Widget" in C#:a.cs:class:Holder
+symbol C#:a.cs:field:Holder.Color 4-4 "Color Color" qualified "Holder.Color" in C#:a.cs:class:Holder
+symbol C#:b.cs:class:Widget 2-4 "public class Widget"
+symbol C#:b.cs:method:Widget.Spin 3-3 "public void Spin()" qualified "Widget.Spin" in C#:b.cs:class:Widget
+symbol C#:b.cs:enum:Color 5-5 "public enum Color"
+symbol C#:b.cs:field:Color.Green 5-5 "Green" qualified "Color.Green" in C#:b.cs:enum:Color
+symbol C#:b.cs:field:Color.Red 5-5 "Red" qualified "Color.Red" in C#:b.cs:enum:Color
+symbol C#:c.cs:class:User 3-13 "public class User"
+symbol C#:c.cs:method:User.F 4-6 "public void F(Widget w)" qualified "User.F" in C#:c.cs:class:User
+symbol C#:c.cs:method:User.G 7-9 "public Widget G()" qualified "User.G" in C#:c.cs:class:User
+symbol C#:c.cs:method:User.H 10-12 "public Color H()" qualified "User.H" in C#:c.cs:class:User
+CALLS C#:c.cs:method:User.F -> C#:b.cs:method:Widget.Spin type_inferred 0.83 module/symbol
+CONSTRUCTS C#:c.cs:method:User.G -> C#:b.cs:class:Widget import_resolved 0.86 module/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder.Color exact 1 file/symbol
+CONTAINS C#:a.cs:class:Holder -> C#:a.cs:field:Holder.Widget exact 1 file/symbol
+CONTAINS C#:b.cs:class:Widget -> C#:b.cs:method:Widget.Spin exact 1 file/symbol
+CONTAINS C#:b.cs:enum:Color -> C#:b.cs:field:Color.Green exact 1 file/symbol
+CONTAINS C#:b.cs:enum:Color -> C#:b.cs:field:Color.Red exact 1 file/symbol
+CONTAINS C#:c.cs:class:User -> C#:c.cs:method:User.F exact 1 file/symbol
+CONTAINS C#:c.cs:class:User -> C#:c.cs:method:User.G exact 1 file/symbol
+CONTAINS C#:c.cs:class:User -> C#:c.cs:method:User.H exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:class:Holder exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder.Color exact 1 file/symbol
+DEFINES file:a.cs -> C#:a.cs:field:Holder.Widget exact 1 file/symbol
+DEFINES file:b.cs -> C#:b.cs:class:Widget exact 1 file/symbol
+DEFINES file:b.cs -> C#:b.cs:enum:Color exact 1 file/symbol
+DEFINES file:b.cs -> C#:b.cs:field:Color.Green exact 1 file/symbol
+DEFINES file:b.cs -> C#:b.cs:field:Color.Red exact 1 file/symbol
+DEFINES file:b.cs -> C#:b.cs:method:Widget.Spin exact 1 file/symbol
+DEFINES file:c.cs -> C#:c.cs:class:User exact 1 file/symbol
+DEFINES file:c.cs -> C#:c.cs:method:User.F exact 1 file/symbol
+DEFINES file:c.cs -> C#:c.cs:method:User.G exact 1 file/symbol
+DEFINES file:c.cs -> C#:c.cs:method:User.H exact 1 file/symbol
+IMPORTS file:c.cs -> external:import:App.Models name_only 0.8 external/external
+PARAM_TYPE C#:c.cs:method:User.F -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:c.cs:method:User.G -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:c.cs:method:User.H -> C#:b.cs:enum:Color import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:a.cs:class:Holder -> C#:b.cs:enum:Color import_resolved 0.85 module/symbol
+USES_TYPE C#:c.cs:method:User.F -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:c.cs:method:User.G -> C#:b.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:c.cs:method:User.H -> C#:b.cs:enum:Color import_resolved 0.85 module/symbol
+records sha256 13059a7e4220af69c1018b9034d0a3906e17364e21456081080e4f323faf6469

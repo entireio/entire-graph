@@ -16,19 +16,47 @@ Activation is per repository. From the repository root:
 entire graph setup --repo .
 ```
 
+Without `--repo`, `setup` uses the repository Entire reports, else the nearest
+directory holding `.git`. The home folder is never taken that way: when it is a
+git work tree (dotfiles) and `setup` runs in a subfolder that is not a
+repository itself, `setup` refuses, names the folder, and writes nothing. Pass
+`--repo ~` to install there anyway.
+
 The command manages three repository paths, plus one per-user Claude Code
 settings file:
 
 - `.entire/agent-guide.md`: the complete operating guide for coding agents.
   It is regenerated on every successful run, so manual edits do not survive.
-  Its content is identical to `entire graph agent-guide` output.
+  Its content is identical to `entire graph agent-guide` output. When the file
+  being replaced holds text this version of `setup` does not write (hand edits,
+  or another version's guide), the row says it overwrote edits.
 - `AGENTS.md`: the canonical cross-agent entry point. The command creates the
   file if absent, appends one managed block if no block exists, or replaces the
-  existing managed block while preserving other content.
+  existing managed block while preserving other content. Marker lines inside a
+  fenced (backtick or tilde) or indented Markdown code block are a sample of the
+  block, not the block: `setup` leaves them byte for byte and, if they are the
+  only markers, appends a real block after the file's content.
 - `CLAUDE.md`: a Claude Code entry point whose managed block is selected from
   the repository's existing instruction-file topology.
+
+`AGENTS.md` and `CLAUDE.md` must be UTF-8 text: a file with a UTF-16
+byte-order mark, a NUL byte or invalid UTF-8 is refused before anything is
+written, because appending the UTF-8 block would corrupt it. A file that
+already holds the rendered bytes is not rewritten, or even opened for writing,
+so a second run keeps every inode and succeeds on read-only files. A managed block that differs only by blank lines at its edges (as a
+Markdown formatter adds) or by CRLF line endings counts as current and is kept.
 - `.claude/settings.local.json`: a Claude Code `SubagentStart` hook running
-  `entire graph hook claude-subagent-start`. Claude Code's built-in Explore and
+  `entire graph hook claude-subagent-start`. In a linked worktree
+  (`git worktree add`) Claude Code reads this file from the main checkout's
+  root, so `setup` looks for and writes the hook and the status line there and
+  says so; on Windows, or when the main checkout, its `.git` or its `.claude` is
+  not owned by you, it uses the worktree's own file, as Claude Code does. When
+  the main checkout is your home folder, `setup` also uses the worktree's own
+  file, because it never writes into the home folder unless `--repo` names it. When
+  the Entire CLI started `setup`, it also runs the registered hook command
+  through `PATH` once and warns when no `entire` is found or the
+  `entire graph` it reaches answers with no directive or another version's: the
+  registered command discards errors, so that case is otherwise silent. Claude Code's built-in Explore and
   Plan subagents do not load `CLAUDE.md`; the hook adds a short graph directive
   (the guide's command lines, under 1 KiB) to every subagent's context, and
   prints nothing outside a git work tree. The file is intended to stay per-user
@@ -54,9 +82,11 @@ settings file:
   already defines another, `setup` keeps it, writes nothing, and says so.
   `--statusline` installs ours anyway, overriding a shared or user status line
   in this repository only; a status line already in `settings.local.json` is
-  never replaced, except a legacy line running
-  `scripts/entire-graph-statusline.sh`, which `setup` names with the command to
-  switch to and `--statusline` replaces. If one of those files cannot be
+  never replaced, except a legacy line that runs only
+  `scripts/entire-graph-statusline.sh` (the path alone, or after `sh` or
+  `bash`), which `setup` names with the command to switch to and
+  `--statusline` replaces. A command that does anything else around the script
+  is your own wrapper and is kept. If one of those files cannot be
   read (not JSON, or in the repository a symlink, hard link or other
   non-regular file, which is never followed), `setup` skips only the status
   line and says why; `--statusline` installs it anyway. A leading UTF-8 BOM in
@@ -66,17 +96,25 @@ settings file:
   without reading any settings. A skip never removes a status line installed
   earlier; to remove it, delete the `statusLine` key.
 
-The installer preserves your ignore policy; it does not automatically ignore
-`.claude/settings.local.json`. Add `/.claude/settings.local.json` to your root
-`.gitignore` (or repository-local `.git/info/exclude`) before committing files.
-Claude Code only adds its automatic ignore when Claude itself writes the file;
-that does not cover a file created by this installer. See the official
-[local-settings rules](https://code.claude.com/docs/en/settings).
+When `.claude/settings.local.json` exists after `setup` and no ignore rule in
+the repository matches it, `setup` appends `/.claude/settings.local.json`
+(anchored at the project's path in the work tree) to the repository-local
+`.git/info/exclude`, which is never committed, and says so. A `.gitignore`
+entry, an existing exclude line or a nested rule is left alone. Claude Code only
+adds its automatic ignore when Claude itself writes the file; see the official
+[local-settings rules](https://code.claude.com/docs/en/settings). Git's global
+excludes file is not consulted, so a rule that lives only there still gets the
+repository-local entry.
 
 On macOS/Linux the hook uses a POSIX shell wrapper. On Windows it explicitly
 selects PowerShell, with syntax supported by PowerShell 5.1 and later, so it does
-not require Git Bash. Both wrappers suppress an unavailable/older Graph binary's
-error and return success. See Claude's [hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
+not require Git Bash. The PowerShell wrapper starts `entire.exe` without a
+console window. For a command shim it runs PowerShell without a window and
+invokes the resolved shim there. Rerunning setup upgrades the previous
+generated PowerShell command in place and leaves custom commands alone.
+Both wrappers suppress errors from missing or older Graph binaries and
+return success. See [Windows verification](windows-verification.md) and
+[Claude’s hook shell selection](https://code.claude.com/docs/en/hooks#command-hook-fields).
 
 The status line command setup writes, when chosen, is the bare
 `entire graph statusline` on every OS, with no `shell` key and no wrapper: on
@@ -204,6 +242,24 @@ After preflight succeeds, a rerun:
 - preserves all content outside the managed block; and
 - produces byte-identical files when no inputs have changed.
 
+### Previewing and checking an installation
+
+`entire graph setup --repo . --dry-run` runs the same checks and decisions as
+a real run and lists every file and directory that run would create or change,
+including `.claude/settings.local.json` and the clone's `info/exclude`, then
+writes nothing. A repository `setup` refuses is refused with the same error.
+The dry run never asks about the status line; pass `--statusline` or
+`--no-statusline` to include that decision.
+
+`entire graph doctor --repo .` fails when the guide, `AGENTS.md` or `CLAUDE.md`
+is missing or stale (the dry run would change something), when the Claude Code
+hook is missing from the settings file Claude Code reads (in a linked worktree,
+the main checkout's), or when the hook command does not answer with this
+build's directive through PATH. A hook rewritten to name another program is
+never run, because the settings file can come from the repository: doctor
+reports it as unverified, or as a problem when that program is missing. It also fails when the Rust engine is missing
+or does not start, and warns when PATH holds more than one `entire`.
+
 ### Recovering from invalid instruction files
 
 The error names the file and the condition that blocked the run. To recover:
@@ -212,8 +268,12 @@ The error names the file and the condition that blocked the run. To recover:
 2. Replace any directory or other non-regular target with a regular file, or
    move it aside if the instruction file should be created.
 3. In each regular file, keep either zero tokens for each managed marker family or exactly
-   one complete begin/end pair in that order. Reword marker strings shown in
-   examples or comments.
+   one complete begin/end pair in that order, counting only markers outside
+   fenced and indented code blocks. Markers shown in such a code block are left
+   alone; reword marker strings shown in inline code, HTML comments or block quotes.
+   A code fence that is never closed runs to the end of the file, so `setup`
+   refuses a marker inside one, or a block it would have to append inside one,
+   until the fence is closed.
 4. Preserve user-owned text outside the intended managed block.
 5. Rerun `entire graph setup --repo .` and confirm that each independent
    instruction file contains one managed block.
@@ -237,10 +297,10 @@ or the legacy `scripts/entire-graph-statusline.sh`, remove that key too.
 `--no-claude-hook` and `--no-statusline` skip installation and leave existing
 entries in place. Start a fresh session to load the updated configuration.
 
-## Working-tree queries bypass the cache
+## Working-tree queries
 
-The interactive query family reads the working tree by default and rebuilds its
-snapshot on every query. The installed guide explicitly includes `--head` for
+Interactive queries use the working tree by default. They can reuse a committed
+snapshot after verifying the file list and raw bytes against HEAD. The installed guide explicitly includes `--head` for
 committed-tree queries. Drop it when uncommitted changes affect the answer.
 See the [operations cache guide](operations.md#working-tree-queries).
 

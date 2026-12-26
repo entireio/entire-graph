@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:заказы_клиентов 1-1 "CREATE TABLE заказы_клиентов (id INT PRIMARY KEY)"
+symbol SQL:s.sql:table:plain_orders 2-2 "CREATE TABLE plain_orders (id INT PRIMARY KEY)"
+symbol SQL:s.sql:view:в_заказы 3-3 "CREATE VIEW в_заказы AS SELECT id FROM заказы_клиентов"
+DEFINES file:s.sql -> SQL:s.sql:table:plain_orders exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:заказы_клиентов exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:view:в_заказы exact 1 file/symbol
+USES_TYPE SQL:s.sql:view:в_заказы -> SQL:s.sql:table:заказы_клиентов name_only 0.8 file/symbol
+records sha256 0f581faef24304f253dc7f4bf22b27b9e4a5f8c470d2e65782a812526b69d5e8

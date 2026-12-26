@@ -1,0 +1,18 @@
+stats files=4 parsed=4 symbols=2 relations=7 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic
+file "api/__init__.py" Python
+file "api/urls.py" Python
+file "api/views.py" Python
+file "web/client.js" JavaScript
+external external:import:django.urls import "django.urls"
+external external:route:/api/devices route "/api/devices"
+symbol Python:api/views.py:function:devices 1-2 "def devices(request)"
+symbol JavaScript:web/client.js:function:loadDevices 1-4 "async function loadDevices()"
+CALLS JavaScript:web/client.js:function:loadDevices -> Python:api/views.py:function:devices pattern 0.7 workspace/symbol
+DEFINES file:api/views.py -> Python:api/views.py:function:devices exact 1 file/symbol
+DEFINES file:web/client.js -> JavaScript:web/client.js:function:loadDevices exact 1 file/symbol
+HANDLES_ROUTE Python:api/views.py:function:devices -> external:route:/api/devices exact 0.84 external/route
+HTTP_CALLS JavaScript:web/client.js:function:loadDevices -> external:route:/api/devices pattern 0.7 external/route
+IMPORTS file:api/urls.py -> external:import:django.urls name_only 0.8 external/external
+IMPORTS file:api/urls.py -> file:api/views.py import_resolved 0.95 module/file
+records sha256 637156d1004b7b43ecdbee204c3d7a9797887f43eac4cc2fc1e72022f4d3e1c0

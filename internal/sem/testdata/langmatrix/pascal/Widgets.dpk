@@ -1,0 +1,4 @@
+package Widgets;
+requires rtl;
+contains Main in 'Main.pas';
+end.

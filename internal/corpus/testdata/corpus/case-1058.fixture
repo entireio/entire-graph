@@ -1,0 +1,9 @@
+fixture-archive v1
+file "src/lib.rs" 167
+macro_rules! square {
+    ($x:expr) => { $x * $x };
+}
+pub fn square(x: u32) -> u32 { x }
+pub fn use_macro() -> u32 { square!(3) }
+pub fn use_fn() -> u32 { square(3) }
+

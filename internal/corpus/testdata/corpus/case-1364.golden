@@ -1,0 +1,55 @@
+stats files=2 parsed=2 symbols=14 relations=36 partial_failures=0 completeness=ok
+languages Java=semantic TypeScript=semantic
+file "A.java" Java
+file "a.ts" TypeScript
+symbol Java:A.java:class:JBase 1-1 "class JBase"
+symbol Java:A.java:method:JBase.compute 1-1 "int compute()" qualified "JBase.compute" in Java:A.java:class:JBase
+symbol Java:A.java:method:JBase.shared 1-1 "String shared()" qualified "JBase.shared" in Java:A.java:class:JBase
+symbol Java:A.java:class:JMiddle 2-2 "class JMiddle extends JBase"
+symbol Java:A.java:method:JMiddle.compute 2-2 "int compute()" qualified "JMiddle.compute" in Java:A.java:class:JMiddle
+symbol Java:A.java:class:JDerived 3-3 "class JDerived extends JMiddle"
+symbol Java:A.java:method:JDerived.shared 3-3 "String shared()" qualified "JDerived.shared" in Java:A.java:class:JDerived
+symbol TypeScript:a.ts:class:Base 1-1 "class Base"
+symbol TypeScript:a.ts:method:Base.compute 1-1 "compute(): number" qualified "Base.compute" in TypeScript:a.ts:class:Base
+symbol TypeScript:a.ts:method:Base.shared 1-1 "shared(): string" qualified "Base.shared" in TypeScript:a.ts:class:Base
+symbol TypeScript:a.ts:class:Middle 2-2 "class Middle extends Base"
+symbol TypeScript:a.ts:method:Middle.compute 2-2 "compute(): number" qualified "Middle.compute" in TypeScript:a.ts:class:Middle
+symbol TypeScript:a.ts:class:Derived 3-3 "class Derived extends Middle"
+symbol TypeScript:a.ts:method:Derived.shared 3-3 "shared(): string" qualified "Derived.shared" in TypeScript:a.ts:class:Derived
+CONTAINS Java:A.java:class:JBase -> Java:A.java:method:JBase.compute exact 1 file/symbol
+CONTAINS Java:A.java:class:JBase -> Java:A.java:method:JBase.shared exact 1 file/symbol
+CONTAINS Java:A.java:class:JDerived -> Java:A.java:method:JDerived.shared exact 1 file/symbol
+CONTAINS Java:A.java:class:JMiddle -> Java:A.java:method:JMiddle.compute exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Base -> TypeScript:a.ts:method:Base.compute exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Base -> TypeScript:a.ts:method:Base.shared exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Derived -> TypeScript:a.ts:method:Derived.shared exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Middle -> TypeScript:a.ts:method:Middle.compute exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:JBase exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:JDerived exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:class:JMiddle exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:JBase.compute exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:JBase.shared exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:JDerived.shared exact 1 file/symbol
+DEFINES file:A.java -> Java:A.java:method:JMiddle.compute exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Base exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Derived exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Middle exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Base.compute exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Base.shared exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Derived.shared exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Middle.compute exact 1 file/symbol
+EXTENDS Java:A.java:class:JDerived -> Java:A.java:class:JMiddle exact 0.9 file/symbol
+EXTENDS Java:A.java:class:JMiddle -> Java:A.java:class:JBase exact 0.9 file/symbol
+EXTENDS TypeScript:a.ts:class:Derived -> TypeScript:a.ts:class:Middle exact 0.9 file/symbol
+EXTENDS TypeScript:a.ts:class:Middle -> TypeScript:a.ts:class:Base exact 0.9 file/symbol
+INHERITS Java:A.java:class:JDerived -> Java:A.java:class:JMiddle exact 0.9 file/symbol
+INHERITS Java:A.java:class:JMiddle -> Java:A.java:class:JBase exact 0.9 file/symbol
+INHERITS TypeScript:a.ts:class:Derived -> TypeScript:a.ts:class:Middle exact 0.9 file/symbol
+INHERITS TypeScript:a.ts:class:Middle -> TypeScript:a.ts:class:Base exact 0.9 file/symbol
+OVERRIDES Java:A.java:method:JDerived.shared -> Java:A.java:method:JBase.shared exact 0.8 module/symbol
+OVERRIDES Java:A.java:method:JMiddle.compute -> Java:A.java:method:JBase.compute exact 0.85 module/symbol
+OVERRIDES TypeScript:a.ts:method:Derived.shared -> TypeScript:a.ts:method:Base.shared exact 0.8 module/symbol
+OVERRIDES TypeScript:a.ts:method:Middle.compute -> TypeScript:a.ts:method:Base.compute exact 0.85 module/symbol
+SIMILAR_TO Java:A.java:method:JBase.compute -> Java:A.java:method:JBase.shared pattern 1 workspace/symbol
+SIMILAR_TO TypeScript:a.ts:method:Base.compute -> TypeScript:a.ts:method:Base.shared pattern 1 workspace/symbol
+records sha256 934ec0e7678e8636c96cc6f9c7827643d11e501fe380ed7a0a0dbb201b15628f

@@ -1,0 +1,35 @@
+stats files=3 parsed=3 symbols=10 relations=19 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Order.cs" C#
+file "Status.cs" C#
+file "Use.cs" C#
+symbol C#:Order.cs:enum:Kind 2-2 "public enum Kind"
+symbol C#:Order.cs:field:Kind.Other 2-2 "Other" qualified "Kind.Other" in C#:Order.cs:enum:Kind
+symbol C#:Order.cs:field:Kind.Status 2-2 "Status" qualified "Kind.Status" in C#:Order.cs:enum:Kind
+symbol C#:Order.cs:class:Order 3-6 "public class Order"
+symbol C#:Order.cs:field:Order.Status 4-4 "Status int" qualified "Order.Status" in C#:Order.cs:class:Order
+symbol C#:Order.cs:method:Order.Status2 5-5 "public void Status2()" qualified "Order.Status2" in C#:Order.cs:class:Order
+symbol C#:Status.cs:class:Status 2-2 "public class Status"
+symbol C#:Status.cs:method:Status.Apply 2-2 "public void Apply()" qualified "Status.Apply" in C#:Status.cs:class:Status
+symbol C#:Use.cs:class:Runner 3-8 "public class Runner"
+symbol C#:Use.cs:method:Runner.Go 4-7 "public void Go()" qualified "Runner.Go" in C#:Use.cs:class:Runner
+CALLS C#:Use.cs:method:Runner.Go -> C#:Status.cs:method:Status.Apply type_inferred 0.85 module/symbol
+CONSTRUCTS C#:Use.cs:method:Runner.Go -> C#:Status.cs:class:Status import_resolved 0.86 module/symbol
+CONTAINS C#:Order.cs:class:Order -> C#:Order.cs:field:Order.Status exact 1 file/symbol
+CONTAINS C#:Order.cs:class:Order -> C#:Order.cs:method:Order.Status2 exact 1 file/symbol
+CONTAINS C#:Order.cs:enum:Kind -> C#:Order.cs:field:Kind.Other exact 1 file/symbol
+CONTAINS C#:Order.cs:enum:Kind -> C#:Order.cs:field:Kind.Status exact 1 file/symbol
+CONTAINS C#:Status.cs:class:Status -> C#:Status.cs:method:Status.Apply exact 1 file/symbol
+CONTAINS C#:Use.cs:class:Runner -> C#:Use.cs:method:Runner.Go exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:class:Order exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:enum:Kind exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:field:Kind.Other exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:field:Kind.Status exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:field:Order.Status exact 1 file/symbol
+DEFINES file:Order.cs -> C#:Order.cs:method:Order.Status2 exact 1 file/symbol
+DEFINES file:Status.cs -> C#:Status.cs:class:Status exact 1 file/symbol
+DEFINES file:Status.cs -> C#:Status.cs:method:Status.Apply exact 1 file/symbol
+DEFINES file:Use.cs -> C#:Use.cs:class:Runner exact 1 file/symbol
+DEFINES file:Use.cs -> C#:Use.cs:method:Runner.Go exact 1 file/symbol
+IMPORTS file:Use.cs -> file:Status.cs import_resolved 0.86 module/file
+records sha256 5205b32ba347c3cacbdd29d4dc6f83ca7a7056a19c079fc0fda3224971afadaa

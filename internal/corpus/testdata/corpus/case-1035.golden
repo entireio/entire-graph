@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages JSON=inventory-only JavaScript=semantic
+file "app/mods/widget.js" JavaScript
+file "app/packs/dash.js" JavaScript
+file "jsconfig.json" JSON
+symbol JavaScript:app/mods/widget.js:function:widget 1-1 "function widget()"
+symbol JavaScript:app/packs/dash.js:function:dash 2-2 "function dash()"
+CALLS JavaScript:app/packs/dash.js:function:dash -> JavaScript:app/mods/widget.js:function:widget import_resolved 0.86 module/symbol
+DEFINES file:app/mods/widget.js -> JavaScript:app/mods/widget.js:function:widget exact 1 file/symbol
+DEFINES file:app/packs/dash.js -> JavaScript:app/packs/dash.js:function:dash exact 1 file/symbol
+IMPORTS file:app/packs/dash.js -> file:app/mods/widget.js import_resolved 0.9 module/file
+records sha256 35f3ab6ebf8a394db4413b590f24091978cad10a3cfa73c40de007cf7b4f1855

@@ -1,0 +1,10 @@
+fixture-archive v1
+file "Code.gs" 182
+function readAll_(sheet) { return sheet.getDataRange().getValues(); }
+function requireRole_(role) { return readAll_(role); }
+function onOpen() { requireRole_('admin'); helperJs(); }
+
+file "util.js" 82
+function helperJs() { return 1; }
+function controlCaller() { return helperJs(); }
+

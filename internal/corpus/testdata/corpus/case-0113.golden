@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=7 relations=19 partial_failures=0 completeness=ok
+languages YAML=semantic
+file ".github/workflows/ci.yml" YAML
+file ".github/workflows/reuse.yml" YAML
+external external:config:github-actions/build config "github-actions/build"
+external external:config:github-actions/ci config "github-actions/ci"
+external external:config:github-actions/on config "github-actions/on"
+external external:config:github-actions/reuse config "github-actions/reuse"
+external external:config:github-actions/test config "github-actions/test"
+external external:config:github-actions/unit config "github-actions/unit"
+external external:config:github-actions/uses/actions/checkout@v4 config "github-actions/uses/actions/checkout@v4"
+symbol YAML:.github/workflows/ci.yml:workflow:ci 1-11 "workflow ci"
+symbol YAML:.github/workflows/ci.yml:section:on 2-2 "section on" in YAML:.github/workflows/ci.yml:workflow:ci
+symbol YAML:.github/workflows/ci.yml:job:jobs.build 4-7 "job jobs.build" qualified "jobs.build"
+symbol YAML:.github/workflows/ci.yml:job:jobs.test 8-11 "job jobs.test" qualified "jobs.test"
+symbol YAML:.github/workflows/reuse.yml:workflow:reuse 1-8 "workflow reuse"
+symbol YAML:.github/workflows/reuse.yml:section:on 2-2 "section on" in YAML:.github/workflows/reuse.yml:workflow:reuse
+symbol YAML:.github/workflows/reuse.yml:job:jobs.unit 4-8 "job jobs.unit" qualified "jobs.unit"
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/build pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:job:jobs.test -> external:config:github-actions/test pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/ci.yml:workflow:ci -> external:config:github-actions/ci pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/reuse.yml:job:jobs.unit -> external:config:github-actions/unit pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/reuse.yml:section:on -> external:config:github-actions/on pattern 0.85 external/config
+CONFIGURES YAML:.github/workflows/reuse.yml:workflow:reuse -> external:config:github-actions/reuse pattern 0.85 external/config
+CONTAINS YAML:.github/workflows/ci.yml:workflow:ci -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+CONTAINS YAML:.github/workflows/reuse.yml:workflow:reuse -> YAML:.github/workflows/reuse.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:job:jobs.test exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/ci.yml -> YAML:.github/workflows/ci.yml:workflow:ci exact 1 file/symbol
+DEFINES file:.github/workflows/reuse.yml -> YAML:.github/workflows/reuse.yml:job:jobs.unit exact 1 file/symbol
+DEFINES file:.github/workflows/reuse.yml -> YAML:.github/workflows/reuse.yml:section:on exact 1 file/symbol
+DEFINES file:.github/workflows/reuse.yml -> YAML:.github/workflows/reuse.yml:workflow:reuse exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.build -> external:config:github-actions/uses/actions/checkout@v4 pattern 0.9 external/config
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.test -> YAML:.github/workflows/ci.yml:job:jobs.build exact 1 file/symbol
+RESOURCE_DEPENDS_ON YAML:.github/workflows/ci.yml:job:jobs.test -> YAML:.github/workflows/reuse.yml:workflow:reuse exact 1 workspace/symbol
+records sha256 5e8d2a436960441960c4a0c9749cfb8b3675cd2f20c5eace185541a68d119669

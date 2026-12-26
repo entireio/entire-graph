@@ -1,0 +1,77 @@
+stats files=2 parsed=2 symbols=18 relations=48 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "lib/base.dart" Dart
+file "lib/widgets.dart" Dart
+external external:import:dart:async import "dart:async"
+external external:import:package:flutter/material.dart import "package:flutter/material.dart"
+external external:type:Comparable type "Comparable"
+external external:type:State type "State"
+external external:type:StatefulWidget type "StatefulWidget"
+external external:type:StatelessWidget type "StatelessWidget"
+symbol Dart:lib/base.dart:class:Shape 1-1 "abstract class Shape"
+symbol Dart:lib/base.dart:method:Shape.area 1-1 "double area()" qualified "Shape.area" in Dart:lib/base.dart:class:Shape
+symbol Dart:lib/base.dart:trait:Loggable 2-2 "mixin Loggable"
+symbol Dart:lib/base.dart:method:Loggable.log 2-2 "void log(String m)" qualified "Loggable.log" in Dart:lib/base.dart:trait:Loggable
+symbol Dart:lib/base.dart:enum:Color 3-3 "enum Color"
+symbol Dart:lib/base.dart:type:Callback 4-4 "typedef Callback = void Function(int)"
+symbol Dart:lib/base.dart:type:IntX 5-5 "extension IntX on int"
+symbol Dart:lib/base.dart:method:IntX.twice 5-5 "int twice()" qualified "IntX.twice" in Dart:lib/base.dart:type:IntX
+symbol Dart:lib/base.dart:function:helper 6-6 "double helper()"
+symbol Dart:lib/widgets.dart:class:Circle 5-9 "class Circle extends Shape with Loggable implements Comparable<Circle>"
+symbol Dart:lib/widgets.dart:method:Circle.area 7-7 "double area()" qualified "Circle.area" in Dart:lib/widgets.dart:class:Circle
+symbol Dart:lib/widgets.dart:method:Circle.compareTo 8-8 "int compareTo(Circle o)" qualified "Circle.compareTo" in Dart:lib/widgets.dart:class:Circle
+symbol Dart:lib/widgets.dart:class:MyWidget 11-13 "class MyWidget extends StatelessWidget"
+symbol Dart:lib/widgets.dart:method:MyWidget.build 12-12 "Widget build(BuildContext context)" qualified "MyWidget.build" in Dart:lib/widgets.dart:class:MyWidget
+symbol Dart:lib/widgets.dart:class:Counter 15-17 "class Counter extends StatefulWidget"
+symbol Dart:lib/widgets.dart:method:Counter.createState 16-16 "State<Counter> createState()" qualified "Counter.createState" in Dart:lib/widgets.dart:class:Counter
+symbol Dart:lib/widgets.dart:class:_CounterState 19-21 "class _CounterState extends State<Counter>"
+symbol Dart:lib/widgets.dart:method:_CounterState.bump 20-20 "void bump()" qualified "_CounterState.bump" in Dart:lib/widgets.dart:class:_CounterState
+CALLS Dart:lib/widgets.dart:method:Circle.area -> Dart:lib/base.dart:function:helper import_resolved 0.9 module/symbol
+CALLS Dart:lib/widgets.dart:method:_CounterState.bump -> Dart:lib/widgets.dart:method:Circle.area type_inferred 0.85 file/symbol
+CONSTRUCTS Dart:lib/widgets.dart:method:Counter.createState -> Dart:lib/widgets.dart:class:_CounterState exact 0.92 file/symbol
+CONSTRUCTS Dart:lib/widgets.dart:method:_CounterState.bump -> Dart:lib/widgets.dart:class:Circle exact 0.92 file/symbol
+CONTAINS Dart:lib/base.dart:class:Shape -> Dart:lib/base.dart:method:Shape.area exact 1 file/symbol
+CONTAINS Dart:lib/base.dart:trait:Loggable -> Dart:lib/base.dart:method:Loggable.log exact 1 file/symbol
+CONTAINS Dart:lib/base.dart:type:IntX -> Dart:lib/base.dart:method:IntX.twice exact 1 file/symbol
+CONTAINS Dart:lib/widgets.dart:class:Circle -> Dart:lib/widgets.dart:method:Circle.area exact 1 file/symbol
+CONTAINS Dart:lib/widgets.dart:class:Circle -> Dart:lib/widgets.dart:method:Circle.compareTo exact 1 file/symbol
+CONTAINS Dart:lib/widgets.dart:class:Counter -> Dart:lib/widgets.dart:method:Counter.createState exact 1 file/symbol
+CONTAINS Dart:lib/widgets.dart:class:MyWidget -> Dart:lib/widgets.dart:method:MyWidget.build exact 1 file/symbol
+CONTAINS Dart:lib/widgets.dart:class:_CounterState -> Dart:lib/widgets.dart:method:_CounterState.bump exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:class:Shape exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:enum:Color exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:function:helper exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:method:IntX.twice exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:method:Loggable.log exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:method:Shape.area exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:trait:Loggable exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:type:Callback exact 1 file/symbol
+DEFINES file:lib/base.dart -> Dart:lib/base.dart:type:IntX exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:class:Circle exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:class:Counter exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:class:MyWidget exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:class:_CounterState exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:method:Circle.area exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:method:Circle.compareTo exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:method:Counter.createState exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:method:MyWidget.build exact 1 file/symbol
+DEFINES file:lib/widgets.dart -> Dart:lib/widgets.dart:method:_CounterState.bump exact 1 file/symbol
+EXTENDS Dart:lib/widgets.dart:class:Circle -> Dart:lib/base.dart:class:Shape name_only 0.85 module/symbol
+EXTENDS Dart:lib/widgets.dart:class:Counter -> external:type:StatefulWidget name_only 0.8 external/external
+EXTENDS Dart:lib/widgets.dart:class:MyWidget -> external:type:StatelessWidget name_only 0.8 external/external
+EXTENDS Dart:lib/widgets.dart:class:_CounterState -> external:type:State name_only 0.8 external/external
+IMPLEMENTS Dart:lib/widgets.dart:class:Circle -> external:type:Comparable name_only 0.8 external/external
+IMPLEMENTS Dart:lib/widgets.dart:class:Circle -> Dart:lib/base.dart:trait:Loggable name_only 0.85 module/symbol
+IMPORTS file:lib/widgets.dart -> external:import:dart:async name_only 0.8 external/external
+IMPORTS file:lib/widgets.dart -> external:import:package:flutter/material.dart name_only 0.8 external/external
+IMPORTS file:lib/widgets.dart -> file:lib/base.dart import_resolved 0.9 module/file
+INHERITS Dart:lib/widgets.dart:class:Circle -> Dart:lib/base.dart:class:Shape name_only 0.85 module/symbol
+INHERITS Dart:lib/widgets.dart:class:Counter -> external:type:StatefulWidget name_only 0.8 external/external
+INHERITS Dart:lib/widgets.dart:class:MyWidget -> external:type:StatelessWidget name_only 0.8 external/external
+INHERITS Dart:lib/widgets.dart:class:_CounterState -> external:type:State name_only 0.8 external/external
+OVERRIDES Dart:lib/widgets.dart:method:Circle.area -> Dart:lib/base.dart:method:Shape.area exact 0.85 module/symbol
+PARAM_TYPE Dart:lib/widgets.dart:method:Circle.compareTo -> Dart:lib/widgets.dart:class:Circle exact 0.85 file/symbol
+USES_TYPE Dart:lib/widgets.dart:class:_CounterState -> Dart:lib/widgets.dart:class:Counter exact 0.85 file/symbol
+USES_TYPE Dart:lib/widgets.dart:method:Circle.compareTo -> Dart:lib/widgets.dart:class:Circle exact 0.85 file/symbol
+USES_TYPE Dart:lib/widgets.dart:method:Counter.createState -> Dart:lib/widgets.dart:class:Counter exact 0.85 file/symbol
+records sha256 9887e961d4ba2de92c2d7179c7890626c0513dd7133e74f4131697ca730e0454

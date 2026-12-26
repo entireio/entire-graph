@@ -1,0 +1,27 @@
+fixture-archive v1
+file "rootmain.py" 60
+import rootmod
+
+def run_root():
+    return rootmod.rootfn()
+
+file "rootmod.py" 27
+def rootfn():
+    return 1
+
+file "scripts/greeter.py" 29
+def greet():
+    return "hi"
+
+file "scripts/main.py" 54
+import greeter
+
+def run():
+    return greeter.greet()
+
+file "scripts/main_alias.py" 59
+import greeter as g
+
+def run_alias():
+    return g.greet()
+

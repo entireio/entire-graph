@@ -1,0 +1,34 @@
+stats files=3 parsed=3 symbols=7 relations=21 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Rule.kt" Kotlin
+file "Typed.kt" Kotlin
+file "use.kt" Kotlin
+symbol Kotlin:Rule.kt:class:Typed 2-6 "class Typed"
+symbol Kotlin:Rule.kt:method:Typed.ready 3-5 "fun ready(): Boolean" qualified "Typed.ready" in Kotlin:Rule.kt:class:Typed
+symbol Kotlin:Rule.kt:function:free 7-9 "fun free(): Boolean"
+symbol Kotlin:use.kt:class:Entry 3-13 "class Entry"
+symbol Kotlin:use.kt:method:Entry.typedNeg 4-6 "fun typedNeg(t: Typed): Boolean" qualified "Entry.typedNeg" in Kotlin:use.kt:class:Entry
+symbol Kotlin:use.kt:method:Entry.typedPos 7-9 "fun typedPos(t: Typed): Boolean" qualified "Entry.typedPos" in Kotlin:use.kt:class:Entry
+symbol Kotlin:use.kt:method:Entry.bang 10-12 "fun bang(t: Typed?): Boolean" qualified "Entry.bang" in Kotlin:use.kt:class:Entry
+CALLS Kotlin:use.kt:method:Entry.bang -> Kotlin:Rule.kt:method:Typed.ready type_inferred 0.83 module/symbol
+CALLS Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:method:Typed.ready type_inferred 0.83 module/symbol
+CALLS Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:method:Typed.ready type_inferred 0.83 module/symbol
+CONTAINS Kotlin:Rule.kt:class:Typed -> Kotlin:Rule.kt:method:Typed.ready exact 1 file/symbol
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.bang exact 1 file/symbol
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.typedNeg exact 1 file/symbol
+CONTAINS Kotlin:use.kt:class:Entry -> Kotlin:use.kt:method:Entry.typedPos exact 1 file/symbol
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:class:Typed exact 1 file/symbol
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:function:free exact 1 file/symbol
+DEFINES file:Rule.kt -> Kotlin:Rule.kt:method:Typed.ready exact 1 file/symbol
+DEFINES file:use.kt -> Kotlin:use.kt:class:Entry exact 1 file/symbol
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.bang exact 1 file/symbol
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.typedNeg exact 1 file/symbol
+DEFINES file:use.kt -> Kotlin:use.kt:method:Entry.typedPos exact 1 file/symbol
+IMPORTS file:use.kt -> file:Typed.kt import_resolved 0.9 module/file
+PARAM_TYPE Kotlin:use.kt:method:Entry.bang -> Kotlin:Rule.kt:class:Typed name_only 0.75 module/symbol
+PARAM_TYPE Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:class:Typed name_only 0.75 module/symbol
+PARAM_TYPE Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:class:Typed name_only 0.75 module/symbol
+USES_TYPE Kotlin:use.kt:method:Entry.bang -> Kotlin:Rule.kt:class:Typed name_only 0.75 module/symbol
+USES_TYPE Kotlin:use.kt:method:Entry.typedNeg -> Kotlin:Rule.kt:class:Typed name_only 0.75 module/symbol
+USES_TYPE Kotlin:use.kt:method:Entry.typedPos -> Kotlin:Rule.kt:class:Typed name_only 0.75 module/symbol
+records sha256 061ad64f86ec338a13db61a834496f009c65871c43efa94ef0b9adb4b54c1aee

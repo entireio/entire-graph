@@ -1,0 +1,7 @@
+fixture-archive v1
+file "contracts/events.json" 247
+{"$schema":"https://json-schema.org/draft/2020-12/schema","$id":"x","$defs":{"A":{"type":"object","description":"d","properties":{"p":{"type":"string","description":"q"}},"required":["p"]}},"type":"object","properties":{"a":{"$ref":"#/$defs/A"}}}
+
+file "package.json" 49
+{"name":"x","dependencies":{"left-pad":"1.0.0"}}
+

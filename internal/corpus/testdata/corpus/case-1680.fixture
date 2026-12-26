@@ -1,0 +1,15 @@
+fixture-archive v1
+file "a.sh" 74
+#!/bin/bash
+f() {
+  echo a
+}
+
+one() { f; }
+
+two() { f
+}
+
+three() {
+  f; }
+

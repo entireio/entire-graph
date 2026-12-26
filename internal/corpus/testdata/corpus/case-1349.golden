@@ -1,0 +1,32 @@
+stats files=5 parsed=5 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages JavaScript=semantic TypeScript=semantic
+file "src/app/api/checkout/route.ts" TypeScript
+file "src/app/checkout/page.jsx" JavaScript
+file "src/app/checkout/page.tsx" TypeScript
+file "src/lib/pay.ts" TypeScript
+file "src/pages/api/legacy.ts" TypeScript
+symbol TypeScript:src/app/api/checkout/route.ts:function:POST 2-2 "async function POST(req: Request)"
+symbol TypeScript:src/app/api/checkout/route.ts:route:/api/checkout 2-2 "route /api/checkout" in TypeScript:src/app/api/checkout/route.ts:function:POST
+symbol JavaScript:src/app/checkout/page.jsx:function:Page 1-1 "function Page()"
+symbol TypeScript:src/app/checkout/page.tsx:function:CheckoutPage 2-2 "function CheckoutPage()"
+symbol TypeScript:src/app/checkout/page.tsx:route:/checkout 2-2 "route /checkout" in TypeScript:src/app/checkout/page.tsx:function:CheckoutPage
+symbol TypeScript:src/lib/pay.ts:function:charge 1-1 "function charge()"
+symbol TypeScript:src/pages/api/legacy.ts:function:handler 1-1 "function handler(req, res)"
+CALLS TypeScript:src/app/api/checkout/route.ts:function:POST -> TypeScript:src/lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/api/checkout/route.ts:route:/api/checkout -> TypeScript:src/app/api/checkout/route.ts:function:POST exact 0.92 file/symbol
+CALLS TypeScript:src/app/api/checkout/route.ts:route:/api/checkout -> TypeScript:src/lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/checkout/page.tsx:function:CheckoutPage -> TypeScript:src/lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CALLS TypeScript:src/app/checkout/page.tsx:route:/checkout -> TypeScript:src/app/checkout/page.tsx:function:CheckoutPage exact 0.92 file/symbol
+CALLS TypeScript:src/app/checkout/page.tsx:route:/checkout -> TypeScript:src/lib/pay.ts:function:charge import_resolved 0.86 module/symbol
+CONTAINS TypeScript:src/app/api/checkout/route.ts:function:POST -> TypeScript:src/app/api/checkout/route.ts:route:/api/checkout exact 1 file/symbol
+CONTAINS TypeScript:src/app/checkout/page.tsx:function:CheckoutPage -> TypeScript:src/app/checkout/page.tsx:route:/checkout exact 1 file/symbol
+DEFINES file:src/app/api/checkout/route.ts -> TypeScript:src/app/api/checkout/route.ts:function:POST exact 1 file/symbol
+DEFINES file:src/app/api/checkout/route.ts -> TypeScript:src/app/api/checkout/route.ts:route:/api/checkout exact 1 file/symbol
+DEFINES file:src/app/checkout/page.jsx -> JavaScript:src/app/checkout/page.jsx:function:Page exact 1 file/symbol
+DEFINES file:src/app/checkout/page.tsx -> TypeScript:src/app/checkout/page.tsx:function:CheckoutPage exact 1 file/symbol
+DEFINES file:src/app/checkout/page.tsx -> TypeScript:src/app/checkout/page.tsx:route:/checkout exact 1 file/symbol
+DEFINES file:src/lib/pay.ts -> TypeScript:src/lib/pay.ts:function:charge exact 1 file/symbol
+DEFINES file:src/pages/api/legacy.ts -> TypeScript:src/pages/api/legacy.ts:function:handler exact 1 file/symbol
+IMPORTS file:src/app/api/checkout/route.ts -> file:src/lib/pay.ts import_resolved 0.95 module/file
+IMPORTS file:src/app/checkout/page.tsx -> file:src/lib/pay.ts import_resolved 0.95 module/file
+records sha256 8e5ce52c869bdc4ddd3066e1fb7197701734e22f53767dcb5a036ab7be6466ea

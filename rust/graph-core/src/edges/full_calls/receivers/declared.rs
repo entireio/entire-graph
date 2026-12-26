@@ -1,0 +1,954 @@
+//! Extra receiver evidence for language constructs without standalone symbols.
+//! Facts belong to their declaring class or method, never to the member name alone.
+use super::*;
+
+// Rust conventionally uses lowercase modules and uppercase enum names.
+// Only the immediate qualifier matters in models::Shape::Circle { ... }.
+fn rust_variant_prefix(prefix: &str) -> bool {
+    prefix
+        .trim_end()
+        .strip_suffix("::")
+        .and_then(|path| {
+            path.trim_end()
+                .rsplit(|ch: char| !ch.is_alphanumeric() && ch != '_')
+                .next()
+        })
+        .is_some_and(crate::unicode::capitalised)
+}
+
+pub(super) struct PhpProperties<'a> {
+    pub(super) owner: &'a Symbol,
+    pub(super) types: HashMap<String, String>,
+}
+
+#[derive(Default)]
+pub(in crate::edges::full_calls) struct Declarations<'a> {
+    pub(super) replaced_methods: HashSet<(&'a str, usize)>,
+    commonjs_objects: HashMap<&'a str, HashMap<&'a str, &'a Symbol>>,
+    js_instances: HashMap<String, Vec<(&'a str, String)>>,
+    js_constructors: HashMap<&'a str, imports::Bindings<'a>>,
+    python_globals: HashMap<String, Vec<(&'a str, String, String)>>,
+    pub(super) properties: HashMap<&'a str, PhpProperties<'a>>,
+    constants: HashMap<&'a str, HashSet<String>>,
+    // Preserve the direct spellings and bindings for hierarchy evidence.
+    // None marks a malformed or unavailable list. Owners without traits have no entry.
+    traits: HashMap<&'a str, Option<Vec<(String, type_imports::Choice<'a>)>>>,
+    php_requirements: HashSet<&'a str>,
+    late_static: HashSet<&'a str>,
+    params: HashMap<&'a str, variables::Types>,
+    java_params: HashMap<&'a str, Option<Vec<crate::syntax::java_scopes::Parameter>>>,
+}
+
+impl<'a> Index<'a> {
+    // Both hierarchy and call resolution consume the same parsed use
+    // declarations, including multiline lists and inline declarations.
+    pub(in crate::edges::full_calls) fn php_mixins(
+        &self,
+        owner: &str,
+    ) -> impl Iterator<Item = (&str, Option<&'a Symbol>)> {
+        self.declared
+            .traits
+            .get(owner)
+            .and_then(Option::as_ref)
+            .into_iter()
+            .flatten()
+            .map(|(name, choice)| {
+                let target = match choice {
+                    type_imports::Choice::Bound(t) => Some(*t),
+                    _ => None,
+                };
+                (name.as_str(), target)
+            })
+    }
+
+    // Follow each bound composition once. A diamond is safe, but a cycle,
+    // conflicting use or oversized graph must not produce a partial winner.
+    pub(super) fn php_traits(&self, owner: &str) -> Option<Vec<&'a Symbol>> {
+        let Some(direct) = self.declared.traits.get(owner) else {
+            return Some(vec![]);
+        };
+        let mut pending = vec![(owner, direct.as_ref()?.iter())];
+        let mut seen = HashSet::new();
+        let mut traits = Vec::new();
+        while let Some((_, children)) = pending.last_mut() {
+            let Some((_, binding)) = children.next() else {
+                pending.pop();
+                continue;
+            };
+            let t = match binding {
+                type_imports::Choice::Bound(t) => *t,
+                type_imports::Choice::Unconstrained => continue,
+                type_imports::Choice::Blocked => return None,
+            };
+            if pending.iter().any(|(id, _)| *id == t.id) {
+                return None;
+            }
+            if seen.insert(t.id.as_str()) {
+                if seen.len() > 32 {
+                    return None;
+                }
+                traits.push(t);
+                if let Some(nested) = self.declared.traits.get(t.id.as_str()) {
+                    pending.push((&t.id, nested.as_ref()?.iter()));
+                }
+            }
+        }
+        Some(traits)
+    }
+
+    // PHP precedence applies at each level: the class overrides its traits,
+    // which override inherited methods. Never fall through a trait conflict.
+    pub(super) fn php_lookup(&self, owner: &str, name: &str) -> Option<(&'a Symbol, bool)> {
+        let mut owner = owner;
+        let direct = |id: &str| self.methods.get(id)?.get(name).copied();
+        for depth in 0..32 {
+            if let Some(method) = direct(owner) {
+                return Some((method, depth > 0));
+            }
+            let mut methods = self
+                .php_traits(owner)?
+                .into_iter()
+                .filter_map(|t| direct(&t.id))
+                .filter(|method| !self.declared.php_requirements.contains(method.id.as_str()));
+            if let Some(first) = methods.next() {
+                return methods.next().is_none().then_some((first, depth > 0));
+            }
+            owner = self.parent.get(owner)?;
+        }
+        None
+    }
+
+    pub(in crate::edges) fn prepare_js_constructors(
+        &mut self,
+        file: &'a File,
+        modules: &modules::Modules<'a>,
+        summary: crate::syntax::js_scopes::ExportSummary,
+    ) {
+        self.declared.replaced_methods.extend(
+            summary
+                .replaced_methods
+                .into_iter()
+                .map(|pos| (file.path.as_str(), pos)),
+        );
+        if let Some(starts) = summary.commonjs_object {
+            let mut methods = HashMap::new();
+            if !starts.is_empty() {
+                for symbol in &file.symbols {
+                    if symbol.kind == "method" && starts.contains(&symbol.source_start_byte) {
+                        methods.insert(symbol.name.trim_matches(['\'', '"']), symbol);
+                    }
+                }
+            }
+            self.declared.commonjs_objects.insert(&file.path, methods);
+        }
+        if summary.instances.is_empty() {
+            return;
+        }
+        let mut bindings =
+            imports::template_bindings(file, &String::from_utf8_lossy(&file.content), modules);
+        for (name, ty) in summary.instances {
+            if let Some((local, binding)) = bindings.remove_entry(&ty) {
+                self.declared
+                    .js_constructors
+                    .entry(&file.path)
+                    .or_default()
+                    .insert(local, binding);
+            }
+            self.declared
+                .js_instances
+                .entry(name)
+                .or_default()
+                .push((&file.path, ty));
+        }
+    }
+
+    pub(in crate::edges) fn prepare_python(
+        &mut self,
+        file: &'a File,
+        initializer: Option<crate::syntax::python_scopes::Scopes>,
+    ) -> Option<crate::syntax::python_scopes::Scopes> {
+        let mut scopes = if let Some(scopes) = initializer {
+            scopes
+        } else {
+            let source = String::from_utf8_lossy(&file.content);
+            // Only pre-scan possible singleton exporters. The scope walker
+            // checks actual syntax and rejects rebindings before emitting.
+            if !re!(r"(?m)^[a-zA-Z_]\w*[ \t]*=[ \t]*[A-Z]\w*[ \t]*\(").is_match(&source) {
+                return None;
+            }
+            crate::syntax::python_scopes::Scopes::new(&source, &file.symbols)
+        };
+        for (name, ty, module) in std::mem::take(&mut scopes.singletons) {
+            self.declared
+                .python_globals
+                .entry(name)
+                .or_default()
+                .push((&file.path, ty, module));
+        }
+        Some(scopes)
+    }
+}
+
+fn php_trait_uses<'a>(
+    imports: &type_imports::Index<'a>,
+    file: &File,
+    owner: &Symbol,
+    uses: &[&str],
+) -> Option<Vec<(String, type_imports::Choice<'a>)>> {
+    let mut direct = Vec::new();
+    for usage in uses {
+        let masked = php_mask(usage);
+        let names = re!(r"(?i)^\s*use\s+([\w\\,\s]+)[;{]").captures(&masked)?;
+        for name in names[1].split(',') {
+            let spelling = type_imports::php_path(name)?;
+            let binding = imports.php_trait(file, owner.source_start_byte, &spelling);
+            direct.push((spelling, binding));
+        }
+    }
+    Some(direct)
+}
+
+impl<'a> Declarations<'a> {
+    pub(in crate::edges::full_calls) fn collect(
+        &mut self,
+        file: &'a File,
+        type_imports: &type_imports::Index<'a>,
+        budget: Option<&(u64, String)>,
+        failures: &mut Vec<Diagnostic>,
+    ) {
+        if !matches!(file.language.as_str(), "PHP" | "Java") {
+            return;
+        }
+        let source = crate::edges::edge_source(file);
+        if file.language == "Java" {
+            if (source.contains("->") || source.contains("catch"))
+                && file.symbols.iter().any(|s| s.kind == "field")
+            {
+                let params = crate::syntax::java_scopes::parameters(file, &source, budget)
+                    .map_err(|diagnostic| failures.push(diagnostic))
+                    .ok();
+                self.java_params.insert(&file.path, params);
+            }
+            if !file.symbols.iter().any(|s| s.kind == "enum") {
+                return;
+            }
+        }
+        let php = if file.language == "PHP"
+            && (source.contains("/**") || re!(r"(?i)\b(?:use\b|new\s+class\b)").is_match(&source))
+        {
+            match crate::syntax::php_scopes::Scopes::new(file, &source, budget) {
+                Ok(scopes) => Some(scopes),
+                Err(diagnostic) => {
+                    // The declaration pass still knows direct methods. Missing
+                    // composition facts cannot justify falling back to a parent
+                    // method or property that a trait may have overridden.
+                    for owner in &file.symbols {
+                        if matches!(owner.kind.as_str(), "class" | "trait" | "enum") {
+                            self.traits.insert(&owner.id, None);
+                        }
+                    }
+                    failures.push(diagnostic);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let offsets = std::iter::once(0)
+            .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+            .collect::<Vec<_>>();
+        for s in &file.symbols {
+            let Some(&start) = offsets.get(s.start_line.wrapping_sub(1)) else {
+                continue;
+            };
+            let end = offsets.get(s.end_line).copied().unwrap_or(source.len());
+            let Some(text) = source.get(start..end) else {
+                continue;
+            };
+            if file.language == "Java" {
+                if s.kind != "enum" {
+                    continue;
+                }
+                let masked = resolver::masked(text);
+                let Some((_, body)) = masked.split_once('{') else {
+                    continue;
+                };
+                let mut body = body.split(';').next().unwrap();
+                while let Some(name) = re!(r"^\s*([A-Za-z_$][\w$]*)").captures(body) {
+                    self.constants
+                        .entry(&s.id)
+                        .or_default()
+                        .insert(name[1].into());
+                    let Some(comma) = routes::delimiter(body, ',') else {
+                        break;
+                    };
+                    body = &body[comma + 1..];
+                }
+                continue;
+            }
+            let text = source
+                .get(s.source_start_byte..s.source_end_byte)
+                .filter(|t| !t.is_empty())
+                .unwrap_or(text);
+            if matches!(s.kind.as_str(), "class" | "trait" | "enum") {
+                let properties = if let Some(scopes) = &php {
+                    let Some(class) = scopes.classes.get(&s.source_start_byte) else {
+                        continue;
+                    };
+                    if !class.traits.is_empty() {
+                        // Bind each direct use at its own declaration, before
+                        // traversing any class or nested trait from a caller.
+                        self.traits
+                            .insert(&s.id, php_trait_uses(type_imports, file, s, &class.traits));
+                    }
+                    dynamic::php_properties(&class.properties.join("\n"))
+                } else {
+                    dynamic::php_properties(text)
+                };
+                self.properties.insert(
+                    &s.id,
+                    PhpProperties {
+                        owner: s,
+                        types: properties,
+                    },
+                );
+                continue;
+            }
+            if !matches!(s.kind.as_str(), "method" | "function") {
+                continue;
+            }
+            // A PHP trait method ending in a semicolon requires an
+            // implementation. PHP signatures omit the terminator.
+            if s.kind == "method" && text.trim_end().ends_with(';') {
+                self.php_requirements.insert(&s.id);
+            }
+            let code = dynamic::php_mask(text);
+            if re!(r"\breturn\s+new\s+static\s*[(;]").is_match(&code) {
+                self.late_static.insert(&s.id);
+            }
+            for doc in php
+                .as_ref()
+                .and_then(|p| p.docs.get(&s.source_start_byte))
+                .into_iter()
+                .flatten()
+            {
+                for c in re!(r"@(?:param|var)\s+\??(\\?(?:\w+\\)*[A-Z]\w*)(?:\|null)?\s+\$(\w+)")
+                    .captures_iter(doc)
+                {
+                    self.params
+                        .entry(&s.id)
+                        .or_default()
+                        .insert(c[2].into(), (c[1].into(), Source::Parameter));
+                }
+            }
+        }
+    }
+}
+
+// Python package siblings are distinct modules even when their classes
+// and exports have the same names. Relative imports resolve at the importer.
+fn python_module<'a>(from: &'a str, module: &str) -> impl Fn(&str) -> bool + 'a {
+    let relative = module
+        .starts_with('.')
+        .then(|| imports::Binding::python(module, ""));
+    let suffix = module.replace('.', "/");
+    move |path| {
+        if let Some(binding) = &relative {
+            return binding.matches(from, path);
+        }
+        let base = stem(path);
+        let base = base.strip_suffix("/__init__").unwrap_or(base);
+        base == suffix
+            || base
+                .strip_suffix(&suffix)
+                .is_some_and(|prefix| prefix.ends_with('/'))
+    }
+}
+
+impl<'a> Calls<'a> {
+    // All exporting modules are scanned before call resolution, including
+    // those later in the inventory than the importer.
+    pub(super) fn js_namespace(&self, idx: &Index<'_>, binding: &imports::Binding<'_>) -> bool {
+        binding.js_namespace
+            || binding.js_whole_require
+                && binding
+                    .resolved
+                    .iter()
+                    .any(|path| idx.declared.commonjs_objects.contains_key(path))
+    }
+
+    pub(super) fn commonjs_object<'s>(
+        &self,
+        idx: &'s Index<'a>,
+        receiver: &str,
+    ) -> Option<&'s HashMap<&'a str, &'a Symbol>> {
+        let binding = self.bindings.get(receiver)?;
+        if !binding.js_whole_require || binding.resolved.len() != 1 {
+            return None;
+        }
+        idx.declared
+            .commonjs_objects
+            .get(binding.resolved.iter().next()?)
+    }
+
+    // The declaration must be unique within the imported module. An alias
+    // refers to the exported spelling, not to a same-named local.
+    pub(super) fn js_singleton<'s>(
+        &self,
+        idx: &'s Index<'_>,
+        receiver: &str,
+    ) -> Option<(&'s str, &'s str)> {
+        let binding = self.bindings.get(receiver)?;
+        if binding.js_namespace || binding.js_whole_require {
+            return None;
+        }
+        let name = binding
+            .js_export_key
+            .as_deref()
+            .or(binding.member.as_deref())
+            .unwrap_or(receiver);
+        let mut declarations = idx
+            .declared
+            .js_instances
+            .get(name)?
+            .iter()
+            .filter(|(path, _)| binding.matches_call(&self.source.path, path));
+        match (declarations.next(), declarations.next()) {
+            (Some((path, ty)), None) => Some((ty, path)),
+            _ => None,
+        }
+    }
+
+    pub(in crate::edges::full_calls) fn python_singleton<'s>(
+        &self,
+        idx: &'s Index<'_>,
+        member: &str,
+        module: &str,
+    ) -> Option<(&'s str, &'s str, &'s str)> {
+        let candidates = idx.declared.python_globals.get(member)?;
+        let matches = python_module(&self.source.path, module);
+        let mut globals = candidates.iter().filter(|(path, _, _)| matches(path));
+        match (globals.next(), globals.next()) {
+            (Some((path, ty, module)), None) => Some((ty, path, module)),
+            _ => None,
+        }
+    }
+
+    pub(in crate::edges::full_calls) fn python_object_name(
+        &self,
+        idx: &Index<'_>,
+        receiver: &str,
+    ) -> bool {
+        let Some(binding) = self.bindings.get(receiver) else {
+            return false;
+        };
+        *binding.python_has_object.get_or_init(|| {
+            binding
+                .raw
+                .iter()
+                .any(|spec| self.python_singleton(idx, receiver, spec).is_some())
+                || binding
+                    .python_aliases
+                    .iter()
+                    .any(|(spec, member)| self.python_singleton(idx, member, spec).is_some())
+        })
+    }
+
+    pub(super) fn python_imported_class(
+        &self,
+        idx: &Index<'a>,
+        from: &Symbol,
+        member: &str,
+        module: &str,
+        method: &str,
+    ) -> Option<&'a Symbol> {
+        if member.is_empty() || self.python_singleton(idx, member, module).is_some() {
+            return None;
+        }
+        let matches = python_module(&from.file_path, module);
+        let mut classes = self.named(member).filter(|s| {
+            s.kind == "class" && !s.local && s.container_id.is_empty() && matches(&s.file_path)
+        });
+        let (Some(class), None) = (classes.next(), classes.next()) else {
+            return None;
+        };
+        idx.lookup(&class.id, method).map(|(to, _)| to)
+    }
+
+    // An associated function, including new, can return any type.
+    // Look up its signature on the actual impl.
+    fn rust_factory(&self, idx: &Index<'_>, owner: &'a Symbol, method: &str) -> Option<&'a Symbol> {
+        let (ctor, _) = idx.lookup(&owner.id, method)?;
+        let result = ctor.signature.split_once("->")?.1.trim();
+        let ty = re!(r"^(?:\w+::)*(\w+)(?:<.*>)?(?:\s+where\s+.*)?$").captures(result)?;
+        if &ty[1] == "Self" {
+            Some(owner)
+        } else {
+            self.nearest(idx, owner, &ty[1], None)
+        }
+    }
+
+    // A let binding becomes visible only after its initializer. Delimiters
+    // inside a struct literal or a call must not end the surrounding scope.
+    fn rust_locals(&self, idx: &Index<'_>, from: &Symbol, block: &str, vars: &mut Variables) {
+        if !block.contains("let") {
+            return;
+        }
+        #[derive(Default)]
+        struct Scope<'s> {
+            pending: Option<(&'s str, String, Source)>,
+            active: Vec<(&'s str, usize)>,
+        }
+        let mut scopes = vec![Scope::default()];
+        let mut tracked = HashSet::new();
+        let ctor =
+            re!(r"^((?:\w+\s*::\s*)*)([A-Z]\w*)\s*(?:::\s*(\w+)(?:\s*::\s*<[^>\n]*>)?\s*\(|\{)");
+        let returns = idx.returns.get(from.file_path.as_str());
+        for c in
+            re!(r"\blet\s+(?:mut\s+)?(\w+)\s*(?::[^=;{}]+)?=\s*|[;{}()\[\]]").captures_iter(block)
+        {
+            let token = c.get(0).unwrap();
+            if let Some(name) = c.get(1) {
+                let name = name.as_str();
+                let mut ty = String::new();
+                let mut source = Source::Local;
+                let value = &block[token.end()..];
+                if let Some(init) = ctor.captures(value) {
+                    tracked.insert(name);
+                    if let Some(method) = init.get(3) {
+                        if let Some(ret) = self
+                            .nearest(idx, from, &init[2], None)
+                            .and_then(|t| self.rust_factory(idx, t, method.as_str()))
+                        {
+                            ty = ret.name.clone();
+                            source = Source::Factory;
+                        } else {
+                            // Preserve the existing owner fallback when
+                            // the factory signature is unavailable.
+                            ty = init[2].to_owned();
+                        }
+                    } else if !rust_variant_prefix(&init[1]) {
+                        ty = init[2].to_owned();
+                    }
+                } else if let Some(ret) = returns.and_then(|types| {
+                    let factory = re!(r"^([a-z_]\w*)\s*\(").captures(value)?;
+                    types.get(&factory[1])?.first()
+                }) {
+                    tracked.insert(name);
+                    ty = ret.clone();
+                    source = Source::Factory;
+                }
+                scopes.last_mut().unwrap().pending = Some((name, ty, source));
+            } else if matches!(token.as_str(), "{" | "(" | "[") {
+                scopes.push(Scope::default());
+            } else if token.as_str() == ";" {
+                let scope = scopes.last_mut().unwrap();
+                if let Some((name, ty, source)) = scope.pending.take() {
+                    let entries = vars.shadows.entry(name.to_owned()).or_default();
+                    scope.active.push((name, entries.len()));
+                    entries.push(variables::Shadow {
+                        range: token.end()..block.len(),
+                        ty,
+                        source,
+                    });
+                }
+            } else if scopes.len() > 1 {
+                for (name, index) in scopes.pop().unwrap().active {
+                    vars.shadows.get_mut(name).unwrap()[index].range.end = token.start();
+                }
+            }
+        }
+        // Other kinds of assignments keep their existing inference. Restore
+        // parameters hidden by the file-wide assignment scan outside a let.
+        vars.shadows
+            .retain(|name, _| tracked.contains(name.as_str()));
+        if !tracked.is_empty() {
+            let mut parameters = variables::Types::new();
+            variables::parameter_types(&from.signature, &mut parameters);
+            for name in tracked {
+                vars.methods.remove(name);
+                if let Some(param) = parameters.remove(name) {
+                    vars.methods.insert(name.to_owned(), param);
+                }
+            }
+        }
+    }
+
+    pub(super) fn declared_calls(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        vars: &mut Variables,
+        emit: &mut dyn FnMut(Relation),
+    ) {
+        let lang = from.language.as_str();
+        let owner = if lang == "C++" && from.container_id.is_empty() {
+            from.cpp
+                .as_ref()
+                .and_then(|m| m.definition_name.rsplit_once("::"))
+                .and_then(|(path, _)| self.nearest(idx, from, hierarchy::last_segment(path), None))
+                .map_or("", |s| s.id.as_str())
+        } else {
+            from.container_id.as_str()
+        };
+        let mut send = |container: &str, token: regex::Match<'_>, detail: &str| {
+            let name = token.as_str();
+            let Some((to, _)) = idx.lookup(container, name) else {
+                return;
+            };
+            let to = self.definition(to);
+            if to.id == from.id {
+                return;
+            }
+            let mut r = resolved_call(
+                from,
+                to,
+                0.81,
+                "method call resolved from declared receiver type",
+                scope(from, to),
+                "type_inferred",
+            );
+            evidence(&mut r, from, "call_site", detail);
+            if let Some(output) = self.sites {
+                output.token(&r, name, offset + token.start());
+            }
+            emit(r);
+        };
+        if matches!(lang, "Java" | "C++" | "Rust") {
+            if lang == "Rust" {
+                self.rust_locals(idx, from, block, vars);
+            } else {
+                let params = idx.declared.java_params.get(from.file_path.as_str());
+                // A timeout means we cannot prove that a bare field is
+                // visible. Explicit this.field accesses remain available.
+                if !matches!(params, Some(None)) {
+                    for field in idx.fields.get(owner).into_iter().flat_map(|f| f.values()) {
+                        if let Some(ty) = extensions::field_type(field) {
+                            vars.methods
+                                .entry(field.name.clone())
+                                .or_insert((ty.to_owned(), Source::Property));
+                        }
+                    }
+                }
+                if let Some(Some(params)) = params {
+                    let start = params.partition_point(|p| p.range.start < offset);
+                    for p in params[start..]
+                        .iter()
+                        .take_while(|p| p.range.start < offset + block.len())
+                    {
+                        let ty = hierarchy::strip_generics(&p.ty);
+                        vars.shadows
+                            .entry(p.name.clone())
+                            .or_default()
+                            .push(variables::Shadow {
+                                range: p.range.start - offset..p.range.end - offset,
+                                ty: ty.split_whitespace().collect(),
+                                source: Source::Parameter,
+                            });
+                    }
+                }
+            }
+            for c in
+                re!(r"\b(\w+)\s*(?:\.|->)\s*(\w+)\s*(?:\.|->)\s*(\w+)\s*\(").captures_iter(block)
+            {
+                // A suffix of a longer chain is not a bare receiver.
+                let prefix = block[..c.get(0).unwrap().start()].trim_end();
+                if prefix.ends_with('.') || lang != "Java" && prefix.ends_with("->") {
+                    continue;
+                }
+                let parent = if matches!(&c[1], "this" | "self") {
+                    owner
+                } else {
+                    let ty = vars
+                        .shadow_at(&c[1], c.get(1).unwrap().start())
+                        .map(|p| p.0)
+                        .or_else(|| vars.methods.get(&c[1]).map(|p| p.0.as_str()))
+                        .unwrap_or(&c[1]);
+                    let Some(parent) = self.nearest(idx, from, ty, None) else {
+                        continue;
+                    };
+                    &parent.id
+                };
+                if idx
+                    .declared
+                    .constants
+                    .get(parent)
+                    .is_some_and(|values| values.contains(&c[2]))
+                {
+                    send(parent, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                } else if let Some(ty) = idx.field_declaration(parent, &c[2]).and_then(|field| {
+                    self.nearest(idx, field, extensions::field_type(field)?, None)
+                }) {
+                    send(&ty.id, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                }
+            }
+        }
+        match lang {
+            "Rust" | "C#" => {
+                let pattern = if lang == "Rust" {
+                    re!(r"\b([A-Z]\w*)\s*(?:::new\s*\([^()]*\)|\{[^{}]*\})\s*\.\s*(\w+)\s*\(")
+                } else {
+                    re!(r"\bnew\s+([A-Z]\w*)\s*<[^;{}()]+>\s*\([^()]*\)\s*\.\s*(\w+)\s*\(")
+                };
+                for c in pattern.captures_iter(block) {
+                    let name = c.get(1).unwrap();
+                    let literal =
+                        lang == "Rust" && block[name.end()..].trim_start().starts_with('{');
+                    if literal && rust_variant_prefix(&block[..name.start()]) {
+                        continue;
+                    }
+                    let Some(ty) = self.nearest(idx, from, &c[1], None) else {
+                        continue;
+                    };
+                    let ty = if lang == "Rust" && !literal {
+                        let Some(ret) = self.rust_factory(idx, ty, "new") else {
+                            continue;
+                        };
+                        ret
+                    } else {
+                        ty
+                    };
+                    send(&ty.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                }
+            }
+            "Objective-C" if block.contains("self.") => {
+                let Some((class, _)) = from.qualified_name.rsplit_once('.') else {
+                    return;
+                };
+                // Objective-C interface and implementation records have
+                // different IDs. Read the property on the interface and
+                // dispatch to the implementation which owns the selector.
+                let mut interfaces = self
+                    .named(class)
+                    .filter(|s| s.signature.starts_with("@interface "));
+                let (Some(interface), None) = (interfaces.next(), interfaces.next()) else {
+                    return;
+                };
+                for c in re!(r"\[\s*self\.(\w+)\s+(\w+)").captures_iter(block) {
+                    let ty = re!(r"@property\s*(?:\([^)]*\))?\s*([A-Z]\w*)\s*\*\s*(\w+)\s*;")
+                        .captures_iter(&interface.signature)
+                        .find(|p| p[2] == c[1]);
+                    if let Some(target) =
+                        ty.and_then(|p| self.nearest(idx, from, &p[1], Some(&c[2])))
+                    {
+                        send(&target.id, c.get(2).unwrap(), &c[0]);
+                    }
+                }
+            }
+            "C++" if from.container_id.is_empty() && !owner.is_empty() => {
+                for c in re!(r"\bthis\s*->\s*(\w+)\s*\(").captures_iter(block) {
+                    send(owner, c.get(1).unwrap(), c[0].trim_end_matches('('));
+                }
+            }
+            "PHP" => {
+                if let Some(params) = idx.declared.params.get(from.id.as_str()) {
+                    for (name, ty) in params {
+                        vars.methods
+                            .entry(name.clone())
+                            .or_insert_with(|| ty.clone());
+                    }
+                }
+                for c in re!(r"\$(\w+)\s*=\s*new\s+static\s*[(;]").captures_iter(block) {
+                    if let Some((ty, _)) = from.qualified_name.rsplit_once('.') {
+                        vars.methods.insert(
+                            c[1].into(),
+                            (hierarchy::last_segment(ty).into(), Source::Local),
+                        );
+                    }
+                }
+                for c in
+                    re!(r"\b(\w+)::(\w+)\s*\([^()]*\)\s*\??->\s*(\w+)\s*\(").captures_iter(block)
+                {
+                    let class = if matches!(&c[1], "static" | "self") {
+                        owner
+                    } else {
+                        let Some(ty) = self.nearest(idx, from, &c[1], None) else {
+                            continue;
+                        };
+                        &ty.id
+                    };
+                    if idx
+                        .lookup(class, &c[2])
+                        .is_some_and(|(m, _)| idx.declared.late_static.contains(m.id.as_str()))
+                    {
+                        send(class, c.get(3).unwrap(), c[0].trim_end_matches('('));
+                    }
+                }
+                for c in
+                    re!(r"\bnew\s+static\s*\([^()]*\)\s*\)?\s*->\s*(\w+)\s*\(").captures_iter(block)
+                {
+                    send(owner, c.get(1).unwrap(), c[0].trim_end_matches('('));
+                }
+            }
+            "JavaScript" | "TypeScript" if block.contains("this") || block.contains("new") => {
+                if let Some(scan) = self.js.get(self.source.path.as_str()) {
+                    let class = from.qualified_name.rsplit_once('.').map(|(class, _)| class);
+                    let start = offset;
+                    let end = start + block.len();
+                    for (name, entries) in &scan.aliases {
+                        let local = entries
+                            .iter()
+                            .filter(|e| start <= e.scope.start && e.scope.end <= end);
+                        let commonjs = self.commonjs_object(idx, name).is_some();
+                        if !local.clone().any(|e| {
+                            e.ty == "this" && class.is_some() || commonjs && !e.ty.is_empty()
+                        }) {
+                            continue;
+                        }
+                        vars.methods.remove(name);
+                        let shadows = vars.shadows.entry(name.clone()).or_default();
+                        for entry in local {
+                            let range = entry.scope.start - start..entry.scope.end - start;
+                            let visible = entry.initialized.saturating_sub(start).max(range.start);
+                            // The lexical binding hides an outer value even before initialization.
+                            if visible > range.start {
+                                shadows.push(variables::Shadow {
+                                    range: range.start..visible,
+                                    ty: String::new(),
+                                    source: Source::Local,
+                                });
+                            }
+                            shadows.push(variables::Shadow {
+                                range: visible..range.end,
+                                ty: match entry.ty.as_str() {
+                                    "this" if entry.this_owner == Some(from.source_start_byte) => {
+                                        class
+                                            .map(hierarchy::last_segment)
+                                            .unwrap_or_default()
+                                            .to_owned()
+                                    }
+                                    "this" => String::new(),
+                                    _ => entry.ty.clone(),
+                                },
+                                source: Source::Local,
+                            });
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if matches!(lang, "JavaScript" | "Python") && !self.bindings.is_empty() {
+            // Untyped parameters and local bindings have no inferred type,
+            // but still take precedence over an imported singleton.
+            let mut shadowed = HashSet::new();
+            if let Some(names) = from.parameter_names.as_deref().filter(|_| js(lang)) {
+                shadowed.extend(names.iter().map(String::as_str));
+            } else if let Some((_, rest)) = from.signature.split_once('(') {
+                let args = rest.split_once(')').map_or(rest, |(args, _)| args);
+                for c in re!(r"(?:^|,)\s*(?:\.\.\.|\*{1,2})?([\w$]+)").captures_iter(args) {
+                    shadowed.insert(c.get(1).unwrap().as_str());
+                }
+            }
+            let pattern = if lang == "JavaScript" {
+                js_receiver_calls()
+            } else {
+                re!(r"\b([\w$]+)\s*\.\s*([\w$]+)\s*\(")
+            };
+            for c in pattern.captures_iter(block) {
+                if selector_prefix(&block[..c.get(1).unwrap().start()])
+                    || vars.methods.contains_key(&c[1])
+                    || shadowed.contains(&c[1])
+                {
+                    continue;
+                }
+                if lang == "JavaScript" {
+                    let Some((ty, path)) = self.js_singleton(idx, &c[1]) else {
+                        continue;
+                    };
+                    let at = from.source_start_byte + c.get(1).unwrap().start();
+                    if ty.is_empty()
+                        || self
+                            .js
+                            .get(self.source.path.as_str())
+                            .is_none_or(|scan| scan.shadows_receiver(&c[1], at))
+                    {
+                        continue;
+                    }
+                    let imported = idx
+                        .declared
+                        .js_constructors
+                        .get(path)
+                        .and_then(|bindings| bindings.get(ty));
+                    let name = imported.and_then(|b| b.member.as_deref()).unwrap_or(ty);
+                    let mut targets = self.named(name).filter(|s| {
+                        is_type(s)
+                            && !s.local
+                            && imported.map_or(s.file_path == path, |b| {
+                                !self.js_namespace(idx, b) && b.matches_call(path, &s.file_path)
+                            })
+                    });
+                    if let (Some(target), None) = (targets.next(), targets.next()) {
+                        send(&target.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                    }
+                    continue;
+                }
+                let open = offset + c.get(0).unwrap().end() - 1;
+                let Some((member, spec)) = self
+                    .py
+                    .as_ref()
+                    .and_then(|py| py.imported_receiver(&from.id, open))
+                else {
+                    continue;
+                };
+                let Some((ty, path, module)) = self.python_singleton(idx, member, spec) else {
+                    continue;
+                };
+                // A Python instance can have a shadowed or unbound constructor.
+                if ty.is_empty() {
+                    continue;
+                }
+                let imported = python_module(path, module);
+                let mut targets = self.named(ty).filter(|s| {
+                    s.language == "Python"
+                        && is_type(s)
+                        && !s.local
+                        && s.container_id.is_empty()
+                        && if module.is_empty() {
+                            s.file_path == path
+                        } else {
+                            imported(&s.file_path)
+                        }
+                });
+                if let (Some(target), None) = (targets.next(), targets.next()) {
+                    send(&target.id, c.get(2).unwrap(), c[0].trim_end_matches('('));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn export_summary_retains_only_referenced_constructors() {
+    let mut source =
+        String::from("import {Worker} from './worker';\nexport const client = new Worker();\n");
+    for i in 0..256 {
+        source.push_str(&format!("import {{unused{i}}} from './lib{i}';\nfunction helper{i}(){{ const local{i} = new Other(); }}\n"));
+    }
+    let inv = Inventory {
+        full: true,
+        files: vec![File {
+            path: "api.js".into(),
+            language: "JavaScript".into(),
+            content: source.into_bytes(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut idx = Index::default();
+    let file = &inv.files[0];
+    let summary =
+        crate::syntax::js_scopes::Scan::export_summary(file, None, &mut Vec::new()).unwrap();
+    assert_eq!(
+        summary.instances,
+        [("client".to_owned(), "Worker".to_owned())]
+    );
+    idx.prepare_js_constructors(file, &modules::Modules::new(&inv), summary);
+    let bindings = &idx.declared.js_constructors["api.js"];
+    assert_eq!(bindings.len(), 1);
+    assert!(bindings.contains_key("Worker"));
+    assert!(bindings.capacity() < 8);
+}

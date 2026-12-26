@@ -1,0 +1,46 @@
+fixture-archive v1
+file "a.js" 108
+class Foo {
+  run() { return 1 }
+}
+function foo() {
+  return new Foo()
+}
+function caller() { return foo() }
+
+file "b.ts" 110
+export class Bar {}
+export function bar(): Bar { return new Bar() }
+export function useBar() { return bar() }
+
+file "c.kt" 56
+class Baz
+fun baz(): Baz = Baz()
+fun useBaz() { baz() }
+
+file "d.php" 92
+<?php
+class Qux {}
+function qux() { return new Qux(); }
+function useQux() { return qux(); }
+
+file "e.rb" 58
+class Zed
+end
+def zed
+  Zed.new
+end
+def use_zed
+  zed
+end
+
+file "f.swift" 76
+class Wob {}
+func wob() -> Wob { return Wob() }
+func useWob() { _ = wob() }
+
+file "g.cpp" 67
+class Vex {};
+Vex vex() { return Vex(); }
+void useVex() { vex(); }
+

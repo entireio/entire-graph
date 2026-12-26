@@ -1,0 +1,9 @@
+fixture-archive v1
+file "src/actions.ts" 130
+export async function lazy() { const m = await import("./modal"); return m.openModal(); }
+export function doThing() { return 1; }
+
+file "src/modal.ts" 87
+import { doThing } from "./actions";
+export function openModal() { return doThing(); }
+

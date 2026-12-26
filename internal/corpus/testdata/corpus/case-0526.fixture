@@ -1,0 +1,12 @@
+fixture-archive v1
+file "A.cs" 380
+public class Base { protected T Get<T>(string k) { return default; } protected int Plain(string k) { return 0; } }
+public class Cfg : Base {
+    T Make<T>() { return default; }
+    int Make2() { return 0; }
+    public void A() { Get<int>("port"); }
+    public void B() { this.Get<int>("port"); }
+    public void C() { Make<int>(); }
+    public void D() { Plain("x"); Make2(); }
+}
+

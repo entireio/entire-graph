@@ -1,0 +1,30 @@
+fixture-archive v1
+file "Rule.kt" 125
+package support
+class Typed {
+    fun ready(): Boolean {
+        return true
+    }
+}
+fun free(): Boolean {
+    return true
+}
+
+file "Typed.kt" 16
+package support
+
+file "use.kt" 256
+package app
+import support.Typed
+class Entry {
+    fun typedNeg(t: Typed): Boolean {
+        return !t.ready()
+    }
+    fun typedPos(t: Typed): Boolean {
+        return t.ready()
+    }
+    fun bang(t: Typed?): Boolean {
+        return t!!.ready()
+    }
+}
+

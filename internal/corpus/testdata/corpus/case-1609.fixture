@@ -1,0 +1,22 @@
+fixture-archive v1
+file "analysis/__init__.py" 0
+
+file "analysis/pump_signature.py" 31
+def find_pumps():
+    return 1
+
+file "analysis/rel.py" 70
+from . import pump_signature
+def e():
+    pump_signature.find_pumps()
+
+file "main1.py" 69
+from analysis import pump_signature as P
+def a():
+    P.find_pumps()
+
+file "main3.py" 77
+from analysis import pump_signature
+def c():
+    pump_signature.find_pumps()
+

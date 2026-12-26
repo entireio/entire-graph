@@ -13,6 +13,8 @@ import (
 	"hash/fnv"
 	"io"
 	"io/fs"
+	"iter"
+	"maps"
 	"math"
 	"os"
 	"path"
@@ -51,6 +53,143 @@ const (
 	StableSymbolIDVersion = "compound-v1"
 	// IdentityRevision is a global, opaque revision of parser identity rules across
 	// all languages. Change it when corrections re-key existing symbols.
+	//
+	// Revision 60 (trail #3480): an OCaml `let () = ...` or `let _ = ...`
+	// binds no name and is no longer a function named after the first value
+	// in its body, so a real `main` beside `let () = main ()` keeps its plain
+	// ID. Rake tasks, declarative Ruby tests, Zig tests and class static
+	// blocks become symbols, and top-level calls leave from the file. On the
+	// Rust engine a Rakefile is Ruby rather than inventory-only Rake, so its
+	// document symbol gives way to Ruby symbols, and *.rake files are read.
+	// Revision 57 is held by another trail.
+	//
+	// Revision 59: Objective-C methods are qualified by their full selector,
+	// `Cache.moveLayout:intoGroupType:` instead of `Cache.moveLayout`, so
+	// methods with keyword parameters re-key and lose their `#sig:` suffix.
+	//
+	// Revision 58: ArkTS (.ets) and Luau files the TypeScript or Lua grammar
+	// rejects are read through their dialect grammars, so their declarations
+	// are recovered whole: an ArkTS struct is a class with its members, and a
+	// Luau local function is `helper` rather than `helper<T>`. A Lua local
+	// function takes its name from its identifier node.
+	//
+	// Revision 56: Gradle task registrations use the declared task name and
+	// task kind instead of a synthetic register function.
+	//
+	// Revision 55: Python, JavaScript, TypeScript, Kotlin and PHP signatures (defaults,
+	// decorator arguments, recovered declarations) show a redaction marker in
+	// place of credential values: literals under a credential-named binding,
+	// key, pair or read fallback, or with a credential's shape. HCL settings
+	// with a URL password containing `/`, a scheme-less DSN, a computed key or
+	// a credential line in a heredoc are redacted too. IDs are unchanged (the
+	// ID digest uses the signature as written), but cached snapshots of the
+	// same tree must not keep serving the credential values the old
+	// signatures carried. Development builds of this change wrote caches under
+	// revisions 39, 48 and 53, which are therefore not reused.
+	//
+	// Revision 54: identifiers outside ASCII are read whole. The Rust engine
+	// masks non-ASCII identifier characters before parsing, so grammars that
+	// accept only ASCII or Latin-1 names (SQL, Elixir, Haskell, OCaml,
+	// Kotlin, Scala, Ruby constants) no longer drop or mangle declarations
+	// such as `CREATE TABLE 订单` or `let café_total`, and phantom symbols
+	// left by those parse errors disappear. ASCII and already-correct
+	// non-ASCII IDs are unchanged, and letters of scripts without case read
+	// as capitalised wherever case tells types from values. Development
+	// builds of this change wrote caches under revisions 45 and 51, which
+	// are therefore not reused.
+	//
+	// Revision 52 (trail #3580): a PowerShell function's scope modifier
+	// (`script:`, `global:`, `local:`, `private:`, in any case) is no longer
+	// part of its name. `function script:Write-Log` is the function
+	// `Write-Log`, so its symbol ID and qualified name drop the modifier,
+	// and so do the names of functions nested in it. The modifier stays in
+	// the symbol's signature as written. Calls written with a modifier
+	// (`script:Write-Log`) resolve to the bare name.
+	//
+	// Revision 47 (trail #3459): the Rust engine no longer turns attributes
+	// or locals into symbols, and no longer drops a declaration behind an
+	// attribute. An Objective-C class, implementation or protocol after
+	// `__attribute__((...))` is named by its own identifier instead of the
+	// attribute's argument; a C or C++ attribute (`__attribute__`,
+	// `__declspec`, `alignas`, `[[...]]`) no longer yields a symbol or hides
+	// the declaration it decorates; a Swift `let`/`var` inside a function,
+	// accessor or closure is no longer a field. Relations change with them:
+	// unbound bare calls resolve only to names in scope (Python star imports
+	// honour __all__ and private names; Go builtins, parameters and locals
+	// never bind elsewhere) and one-line members do not call each other.
+	// Development builds of this change wrote caches under revision 41,
+	// which is therefore not reused.
+	//
+	// Revision 46: the Rust engine decodes UTF-16 and UTF-32 sources with a
+	// byte-order mark, and Windows-1252 sources, before parsing. Such files
+	// gain the symbols of their UTF-8 twin, Windows-1252 identifiers keep
+	// their accented letters (re-keying their IDs), and a source whose mark
+	// its bytes contradict reports E_UNSUPPORTED_ENCODING instead of a parse
+	// error. Search caches also record which files carry a byte-order mark.
+	// Development builds of this change wrote caches under revision 40, which
+	// is therefore not reused.
+	//
+	// Revision 42: Kotlin declarations that the grammar read as annotated
+	// expressions (stacked annotations, or one annotation in some contexts)
+	// are recovered, so their classes reappear and their former free
+	// functions become methods. PHP enums that declare a constant parse,
+	// keeping the enum's later members and publishing the constant as a
+	// variable. Unchanged source yields different symbols and IDs, so cached
+	// snapshots and records must not be served.
+	//
+	// Revision 38 invalidates cached Rust snapshots that list a MATLAB .m file
+	// as Objective-C or a GLSL or Forth .fs file as F#, with a parse failure.
+	// The Rust engine now reads the source of these shared extensions.
+	//
+	// Revision 37: HCL block signatures stop at the block header and
+	// secret-shaped top-level settings show a redaction marker. IDs are
+	// unchanged, but cached snapshots of the same tree must not keep serving
+	// the credential values the old signatures carried.
+	//
+	// Revision 36: the Rust engine names Go methods on generic receivers
+	// after the receiver type, so `func (q *Queue[K, V]) Push` is `Queue.Push`
+	// rather than `V.Push`, and `Box[T]` methods are `Box.Get` rather than
+	// `Box[T.Get`. The frozen Go engine keeps the old names.
+	//
+	// Revision 35 invalidates cached snapshots that record a C++ header's
+	// `typedef Array(void) Array;` (a function-like macro in type position)
+	// as a parse failure. The Rust engine now parses it as C does.
+	//
+	// Revision 34 adds symbols for Pascal and Delphi files.
+	//
+	// Revision 33 invalidates cached Rust snapshots that list .cob files
+	// as inventory only or report Fortran as unsupported. The Rust engine
+	// extracts COBOL and Fortran symbols and relations from unchanged source.
+	//
+	// Revision 32: VB overload identities include continued parameter lists.
+	// Earlier preview builds indexed both Save(Integer) and Save(String) as
+	// "Sub Save(" when the list began on the next line. Existing snapshots
+	// of that same tree must not serve those IDs. Parallel preview branches
+	// use distinct revisions to avoid sharing incompatible records.
+	//
+	// Revision 30: Rust script declarations replace inventory and change
+	// package-qualified Lisp IDs. Parallel language branches reserve
+	// distinct revisions because the same source tree can be indexed
+	// by different Rust builds. This key is shared by both engines.
+	//
+	// Revision 28: Rust hardware declarations replace Verilog inventory
+	// records. The shared cache epoch matches the standalone writer.
+	// Values 20–27 identify other independently distributed parser changes,
+	// so reusing one would permit stale snapshots across builds.
+	//
+	// Revision 26: Rust Solidity declarations replace generic inventory symbols.
+	//
+	// Revision 24: Qualify Rust Perl subs by their package and Dart methods by their owner.
+	//
+	// Revision 23: Rust now scopes methods under Kotlin objects, JavaScript objects and TypeScript mixins.
+	//
+	// Revision 22: Dart methods now use the enclosing extension type in their Rust IDs.
+	//
+	// Revision 21: Arduino and Metal documents now yield C++ symbols,
+	// and Verilog modules in .v files no longer have V document IDs.
+	//
+	// Revision 20: the Rust preview retains Unicode in Markdown section IDs,
+	// suppresses headings in comments and metadata, and indexes whole sections.
 	//
 	// Revision 19: the Rust preview now uses the same quoted and unnamed
 	// SQL index IDs as Go. Rebuild snapshots with CockroachDB syntax support.
@@ -136,7 +275,7 @@ const (
 	// `C.helper` (kind "method"). This re-keys every Python nested-callable
 	// symbol, and it un-keys the `#sig:` suffixes that the phantom forced onto
 	// real same-named members.
-	IdentityRevision     = "19"
+	IdentityRevision     = "60"
 	defaultMaxParseBytes = 4 * 1024 * 1024
 	// defaultMaxSourceFiles bounds how many files one snapshot will list. The
 	// per-file indexes a snapshot keeps (one file record and its retained symbols)
@@ -167,6 +306,7 @@ var relationTypes = []string{
 	"READS_FIELD",
 	"WRITES_FIELD",
 	"ACCESSES",
+	goValueReference,
 	"HANDLES_ROUTE",
 	"HANDLES_GRPC",
 	"HANDLES_GRAPHQL",
@@ -209,16 +349,18 @@ var ooRelationSupport = map[string][]string{
 	// local class (`function draw(p = new Point())`) puts one there. The
 	// relation is reachable without an annotation syntax existing at all, which
 	// is why declaring it was missed.
-	"JavaScript": {"EXTENDS", "INHERITS", "USES_TYPE", "HANDLES_GRAPHQL", "HANDLES_TRPC", "ASYNC_CALLS", "DATA_FLOWS"},
+	// READS_FIELD: a read of an `export const`, in its module or through an import.
+	"JavaScript": {"EXTENDS", "INHERITS", "USES_TYPE", "READS_FIELD", "HANDLES_GRAPHQL", "HANDLES_TRPC", "ASYNC_CALLS", "DATA_FLOWS"},
 	"Kotlin":     {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "DATA_FLOWS"},
 	"C#":         {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
-	"PHP":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "DATA_FLOWS"},
-	"Python":     {"EXTENDS", "INHERITS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "HANDLES_GRAPHQL", "ASYNC_CALLS", "DATA_FLOWS"},
+	// READS_FIELD: a class constant read through its class, `Point::ORIGIN`.
+	"PHP":    {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "DATA_FLOWS"},
+	"Python": {"EXTENDS", "INHERITS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "HANDLES_GRAPHQL", "ASYNC_CALLS", "DATA_FLOWS"},
 	// OVERRIDES: a trait impl's method resolves against the trait's declaration
 	// (`impl Shape for Circle { fn area(..) }`), which the supertype pass
 	// already emits — see the rust-oo fixture.
 	"Rust": {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
-	"Go":   {"HANDLES_GRAPHQL", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
+	"Go":   {goValueReference, "IMPLEMENTS", "HANDLES_GRAPHQL", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "ASYNC_CALLS", "DATA_FLOWS"},
 	// Ruby states member acquisition with `include`/`prepend`/`extend` in the
 	// class body, which the provider now reads; header inheritance
 	// (`class A < B`) is not parsed yet, so only INHERITS is advertised.
@@ -306,7 +448,7 @@ var ooRelationSupport = map[string][]string{
 	"Make":             {"CONFIGURES"},
 }
 
-// schemaFeatures lists the optional schema 1.1 features this build emits. It
+// schemaFeatures lists the optional schema 1.x features this build emits. It
 // lets consumers detect available fields without inspecting every record. Keep
 // sorted and stable; only add entries when the field is actually populated.
 var schemaFeatures = []string{
@@ -321,6 +463,7 @@ var schemaFeatures = []string{
 	"relation_resolution",
 	"relation_scope",
 	"relation_target_kind",
+	"tests_file_source",
 }
 
 // parserVersions reports the parser/grammar libraries backing extraction. It is
@@ -360,7 +503,12 @@ type SnapshotHeader struct {
 	PartialFailures  []PartialFailure   `json:"partial_failures"`
 	Stats            ProviderStats      `json:"stats"`
 	Completeness     CompletenessReport `json:"completeness"`
-	BenchmarkProfile string             `json:"benchmark_profile,omitempty"`
+	// TotalsInSummary marks the lean header a stream starts with: its
+	// languages, language_tiers, warnings, partial_failures, stats and
+	// completeness are placeholders until the trailing summary record. A
+	// header merged with that summary leaves it unset.
+	TotalsInSummary  bool   `json:"totals_in_summary,omitempty"`
+	BenchmarkProfile string `json:"benchmark_profile,omitempty"`
 }
 
 // ProfileLimits documents the depth limits the selected profile applies.
@@ -452,6 +600,36 @@ func partialFailuresTruncated(failures []PartialFailure) bool {
 	return false
 }
 
+// runDependentFailureCodes are partial failures caused by the run that built a
+// snapshot rather than by the bytes it read. A parse budget is a clock: on
+// macOS Tree-sitter measures it in the CPU time of the whole process, so files
+// parsed side by side spend each other's budget, and a loaded machine does the
+// same to wall time elsewhere. The same tree can parse cleanly on the next run.
+var runDependentFailureCodes = map[string]bool{
+	"E_PARSE_TIMEOUT": true,
+}
+
+// snapshotRunDependent reports whether a snapshot carries a failure from
+// runDependentFailureCodes. Like a truncation, such a result is never persisted
+// as the answer for a tree: the cache key holds the tree and options only, so a
+// stored timeout would be replayed as a hit until --force while the files it
+// lost parse cleanly. Every cache writer enforces this.
+func snapshotRunDependent(summary *SnapshotSummary) bool {
+	if summary == nil {
+		return false
+	}
+	return partialFailuresRunDependent(summary.PartialFailures)
+}
+
+func partialFailuresRunDependent(failures []PartialFailure) bool {
+	for _, failure := range failures {
+		if runDependentFailureCodes[failure.Code] {
+			return true
+		}
+	}
+	return false
+}
+
 type FileRecord struct {
 	RecordType string `json:"record_type"`
 	ID         string `json:"id"`
@@ -460,6 +638,14 @@ type FileRecord struct {
 	Language   string `json:"language,omitempty"`
 	Bytes      int    `json:"bytes"`
 	Lines      int    `json:"-"`
+	// ByteOrderMarked records that the file on disk starts with a UTF-16 or
+	// UTF-32 byte-order mark, whose terms Git grep cannot match in its bytes.
+	// Search caches carry it, so a warm query needs no scan to find them.
+	ByteOrderMarked bool `json:"-"`
+	// Generated marks a file whose opening comments carry a code generator's
+	// notice. Like Lines it stays off the public wire format; search caches
+	// and stores keep it for ranking.
+	Generated bool `json:"-"`
 }
 
 type ExternalRecord struct {
@@ -500,11 +686,14 @@ type SymbolRecord struct {
 	// callable within its enclosing function, so it is excluded from cross-scope
 	// name-match call resolution. Not serialized (internal to resolution).
 	Local bool `json:"-"`
+	vue   *vueDeclaration
 	// sourceStartByte/sourceEndByte preserve the parser's exact declaration
 	// range for source-local resolution. They are deliberately private so the
 	// frozen provider schema and symbol IDs do not change.
 	sourceStartByte int
 	sourceEndByte   int
+	jsBlock         jsBlockScope
+	jsObjectOwner   uint32
 	// nameLine is Entity.nameLine: the parser's line for the declaration's name token, 0 when
 	// unknown. Private for the same reason as the byte range; search carries it to results as
 	// SearchResult.SymbolNameLine. Where it travels: the search snapshot cache keeps it in a side
@@ -576,6 +765,7 @@ type Evidence struct {
 }
 
 type CapabilityReport struct {
+	Engine                          string              `json:"engine"`
 	SchemaVersion                   string              `json:"schema_version"`
 	Provider                        string              `json:"provider"`
 	SupportedFileExtensions         []string            `json:"supported_file_extensions"`
@@ -593,6 +783,7 @@ type CapabilityReport struct {
 }
 
 type ProviderSnapshot struct {
+	Overlay   *OverlayStats `json:"-"`
 	Header    SnapshotHeader
 	Files     []FileRecord
 	Externals []ExternalRecord
@@ -600,11 +791,29 @@ type ProviderSnapshot struct {
 	Relations []RelationRecord
 }
 
+// IndexTimings measures wall time at provider and persistence boundaries.
+// Inventory, setup and finalization are outside these phases.
+type IndexTimings struct {
+	Extraction       float64 `json:"extraction"`
+	Resolution       float64 `json:"resolution"`
+	Serialization    float64 `json:"serialization"`
+	StorePublication float64 `json:"store_publication"`
+}
+
 type ProviderSnapshotOptions struct {
-	NoNetwork    bool
-	Worktree     bool
-	IgnoreFiles  []string
-	IncludeFiles []string
+	IndexTimings *IndexTimings
+	IndexStore   *IndexStoreStats
+	// IndexFilesReused receives execution telemetry only for explicit preindex calls.
+	IndexFilesReused *int
+	IndexResolution  *IndexResolutionStats
+	indexScope       string
+	IndexMisses      *[]IndexMiss
+	extraction       *indexExtraction
+	overlay          *bodyOverlay
+	NoNetwork        bool
+	Worktree         bool
+	IgnoreFiles      []string
+	IncludeFiles     []string
 	// OnlyFiles restricts parsing to these exact repository-relative paths.
 	// Empty means all discovered files. It is intended for query-time selective
 	// indexing; ignore and vendored-file rules still apply first.
@@ -619,6 +828,11 @@ type ProviderSnapshotOptions struct {
 	// default (see defaultMaxSourceFiles and ENTIRE_GRAPH_MAX_FILES); negative
 	// removes the cap. Truncation is reported as W_FILE_LIMIT, never silent.
 	MaxFiles int
+	// afterWorktreeHash is a test seam before the final stability checks.
+	afterWorktreeHash func()
+	// flowBufferBudget overrides the spill threshold for one build. Used by
+	// differential tests to exercise both providers' disk-backed reducers.
+	flowBufferBudget *int
 	// Profile selects the indexing depth: full (all relations), fast (symbol
 	// inventory, imports, shallow local calls, boundaries, IaC, no evidence), or
 	// syntax-only (file/symbol inventory and structure only). Empty means full.
@@ -634,6 +848,9 @@ type ProviderSnapshotOptions struct {
 	// can move underneath it. A caller reading the manifest itself gets none of
 	// that. Called at most once, before the summary.
 	ProjectVersion func(string)
+	// Only a complete SCIP export opts into private Rust reference frames.
+	// No site data is part of the provider records or either cache family.
+	scip *scipSiteSink
 	// Progress, when non-nil, receives coarse local-only indexing telemetry.
 	// Callbacks run synchronously and should return quickly.
 	Progress func(ProgressEvent)
@@ -663,6 +880,9 @@ type ProviderSnapshotOptions struct {
 	// cachePolicy is an immutable, bounded capture of external ignore inputs.
 	// Cache pipelines set it once and carry it through keying and construction.
 	cachePolicy *capturedIgnorePolicy
+	// engineDigest shares one lazy companion hash across cache keys in a
+	// transaction, including different profiles and ancestor trees.
+	engineDigest func() ([]byte, error)
 	// coldComplete carries what a search already knows about whether a cold
 	// selective miss may build the complete snapshot instead (see
 	// loadOrBuildSearchSnapshotPersisting). Internal wiring: it changes no
@@ -672,6 +892,14 @@ type ProviderSnapshotOptions struct {
 	// selective view was successfully derived from. A search reports coverage
 	// from it so cold and warm derived views disclose the same diagnostics.
 	onCompleteDerivation func(SnapshotHeader)
+	// cacheDamage collects the first search cache entry this call found present
+	// but unreadable, so the snapshot rebuilt in its place can say why the
+	// call was slow (CacheEntryRebuiltCode). Internal wiring, not a cache key.
+	cacheDamage *cacheDamageNote
+	// revision, set only by BuildProviderSnapshotAtRevision, names the commit
+	// a committed build reads instead of HEAD. It is unexported so no cached
+	// load, whose keys assume HEAD, can be asked for another commit.
+	revision string
 	// historyCochanges pins the local history view for a record-cache transaction.
 	// A shallow clone can have the same commit/tree but different available history.
 	historyCochanges *capturedFileCochanges
@@ -741,13 +969,42 @@ type profileSpec struct {
 	name            Profile
 	relations       map[string]bool
 	includeEvidence bool
-	callResolution  string // "full" | "shallow" | "none"
+	// testScopeMarkers keeps TESTS relations that mark their source as test
+	// code by scope, with only that marker as evidence, in a profile that
+	// emits neither TESTS nor evidence. TESTS stays a skipped family: the
+	// profile emits these markers, not the family.
+	testScopeMarkers bool
+	scipEOF          bool   // retain decoded source bounds only for SCIP exports
+	callResolution   string // "full" | "shallow" | "none"
 	// shareRelationFacts changes execution only, never emitted records. Keep
 	// the reference path available for differential tests of the full profile.
 	shareRelationFacts bool
+	flowBufferBudget   int
 }
 
 func (s profileSpec) emits(relationType string) bool { return s.relations[relationType] }
+
+// keeps reports whether the profile emits a relation and drops the evidence it
+// omits. A test-scope marker (a Rust function in a #[cfg(test)] module) is the
+// only sign that its source is test code in a production file, so a profile
+// with testScopeMarkers keeps it and its first evidence item.
+func (s profileSpec) keeps(r *RelationRecord) bool {
+	marker := s.testScopeMarkers && isTestScopeMarker(*r)
+	if !s.emits(r.Type) && !marker {
+		return false
+	}
+	if s.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
+		return false
+	}
+	if !s.includeEvidence {
+		if marker {
+			r.Evidence = r.Evidence[:1:1]
+		} else {
+			r.Evidence = nil
+		}
+	}
+	return true
+}
 
 // relationSet returns the sorted relation types this profile emits.
 func (s profileSpec) relationSet() []string {
@@ -775,7 +1032,7 @@ func (s profileSpec) skippedRelationFamilies() []string {
 // family is enabled, so the streaming path can skip re-reading file content
 // entirely for syntax-only profiles.
 func profileNeedsPerFileScan(spec profileSpec) bool {
-	for _, t := range []string{"IMPORTS", "CALLS", "ASYNC_CALLS", "HANDLES_ROUTE", "HANDLES_GRPC", "HANDLES_GRAPHQL", "HANDLES_TRPC", "HTTP_CALLS", "EMITS", "LISTENS_ON", "EXTENDS", "INHERITS", "IMPLEMENTS", "READS_FIELD", "WRITES_FIELD", "ACCESSES", "CONFIGURES", "DATA_FLOWS"} {
+	for _, t := range []string{"IMPORTS", "CALLS", "ASYNC_CALLS", "HANDLES_ROUTE", "HANDLES_GRPC", "HANDLES_GRAPHQL", "HANDLES_TRPC", "HTTP_CALLS", "EMITS", "LISTENS_ON", "EXTENDS", "INHERITS", "IMPLEMENTS", "READS_FIELD", "WRITES_FIELD", "ACCESSES", goValueReference, "CONFIGURES", "DATA_FLOWS"} {
 		if spec.relations[t] {
 			return true
 		}
@@ -835,9 +1092,9 @@ func resolveProfile(p Profile) profileSpec {
 	case ProfileSyntaxOnly:
 		return profileSpec{name: ProfileSyntaxOnly, relations: relationTypeSet("DEFINES", "CONTAINS"), includeEvidence: false, callResolution: "none"}
 	case ProfileFast:
-		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, callResolution: "shallow"}
+		return profileSpec{name: ProfileFast, relations: relationTypeSet("DEFINES", "CONTAINS", "IMPORTS", "CALLS", "CONSTRUCTS", "HANDLES_ROUTE", "HANDLES_TOOL", "CONFIGURES", "RESOURCE_DEPENDS_ON"), includeEvidence: false, testScopeMarkers: true, callResolution: "shallow"}
 	default:
-		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true}
+		return profileSpec{name: ProfileFull, relations: relationTypeSet(relationTypes...), includeEvidence: true, callResolution: "full", shareRelationFacts: true, flowBufferBudget: dataFlowBufferBudget}
 	}
 }
 
@@ -864,6 +1121,12 @@ func Capabilities() CapabilityReport {
 		languageSet[language] = struct{}{}
 		inventoryOnlyLanguageSet[language] = struct{}{}
 	}
+	if RustEngineEnabled() {
+		for _, language := range rustContentLanguages {
+			languageSet[language] = struct{}{}
+			inventoryOnlyLanguageSet[language] = struct{}{}
+		}
+	}
 	sort.Strings(extensions)
 	languages := make([]string, 0, len(languageSet))
 	for language := range languageSet {
@@ -873,7 +1136,8 @@ func Capabilities() CapabilityReport {
 	semanticLanguages := sortedSetKeys(semanticLanguageSet)
 	inventoryOnlyLanguages := sortedSetKeys(inventoryOnlyLanguageSet)
 
-	return CapabilityReport{
+	report := CapabilityReport{
+		Engine:                          selectedGraphEngine(),
 		SchemaVersion:                   SchemaVersion,
 		Provider:                        ProviderName,
 		SupportedFileExtensions:         extensions,
@@ -883,7 +1147,7 @@ func Capabilities() CapabilityReport {
 		UnsupportedButDetectedLanguages: []string{},
 		ParserVersions:                  parserVersions(),
 		SupportedRelationTypes:          append([]string(nil), relationTypes...),
-		RelationSupportByLanguage:       relationSupportByLanguage(),
+		RelationSupportByLanguage:       relationSupportForSpecs(specs),
 		RelationSupportByProfile:        relationSupportByProfile(),
 		HeuristicRelationTypes:          append([]string(nil), heuristicRelationTypes...),
 		OptionalLocalOnlyFeatures: map[string]bool{
@@ -904,6 +1168,9 @@ func Capabilities() CapabilityReport {
 			// warning, including `graph diff` warnings. Absent key: the field is
 			// not populated and the scope must be read as unknown.
 			"partial_failure_effect_scope": true,
+			// Preview Markdown uses Unicode section names and full spans.
+			// Its compound IDs can differ from the Go inventory.
+			"rust_markdown_section_identities": RustEngineEnabled(),
 		},
 		FeaturesRequiringNetworkAccess: map[string]bool{
 			"grammar_download":  false,
@@ -914,6 +1181,10 @@ func Capabilities() CapabilityReport {
 			"network_discovery": false,
 		},
 	}
+	if RustEngineEnabled() {
+		report.OptionalLocalOnlyFeatures["rust_verilog"] = true
+	}
+	return report
 }
 
 func sortedSetKeys(set map[string]struct{}) []string {
@@ -925,11 +1196,51 @@ func sortedSetKeys(set map[string]struct{}) []string {
 	return out
 }
 
+var rustComponentLanguages = []string{"Svelte", "Astro"}
+
+// RustComponentLanguage reports whether a component's script coverage
+// depends on the engine that produced the snapshot. Vue supports both.
+func RustComponentLanguage(language string) bool {
+	return slices.Contains(rustComponentLanguages, language)
+}
+
+// rustSemanticSupport lists languages that gain semantic extraction and
+// additional relations when the Rust engine is selected.
+var rustSemanticSupport = func() map[string][]string {
+	support := map[string][]string{
+		"Pascal":            {"CALLS", "IMPORTS", "EXTENDS", "INHERITS", "IMPLEMENTS", "USES_TYPE"},
+		"COBOL":             {"CALLS", "IMPORTS"},
+		"Fortran":           {"CALLS", "IMPORTS"},
+		"Visual Basic .NET": {"CALLS", "CONSTRUCTS", "IMPORTS", "EXTENDS", "IMPLEMENTS", "USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
+		"XAML":              {"CALLS", "USES_TYPE"},
+		"MSBuild Project":   {"IMPORTS"},
+		"Common Lisp":       {"CALLS", "IMPORTS"},
+		"DreamMaker":        {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		"GDScript":          {"CALLS", "IMPORTS", "EXTENDS", "INHERITS"},
+		"Robot Framework":   {"CALLS", "IMPORTS"},
+		"Verilog":           {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+		"SystemVerilog":     {"CALLS", "CONSTRUCTS", "EXTENDS", "IMPORTS"},
+		"Solidity":          {"IMPORTS", "INHERITS", "USES_TYPE", "CALLS", "EMITS"},
+	}
+	for _, language := range rustComponentLanguages {
+		support[language] = []string{"IMPORTS", "CALLS", "CONSTRUCTS"}
+	}
+	return support
+}()
+
 func supportsSemanticExtraction(spec languageSpec) bool {
+	return supportsSemanticExtractionForEngine(spec, RustEngineEnabled())
+}
+
+func supportsSemanticExtractionForEngine(spec languageSpec, rust bool) bool {
+	if _, ok := rustSemanticSupport[spec.language]; ok && rust {
+		return true
+	}
 	if spec.inventoryOnly {
 		return false
 	}
-	if spec.grammar != nil {
+	if spec.grammar != nil || spec.language == "Apex" || spec.language == "PowerShell" ||
+		rustTemplateLanguage(spec.language) || (spec.language == "Markdown" && rust) {
 		return true
 	}
 	// SQL and Groovy have no grammar in the extension table but are backed by
@@ -945,12 +1256,18 @@ func supportsSemanticExtraction(spec languageSpec) bool {
 // tier reported per-repo matches `capabilities --json`, without duplicating
 // the semantic/inventory split.
 func languageTiers(languageSet map[string]struct{}) map[string]string {
+	return languageTiersForEngine(languageSet, RustEngineEnabled())
+}
+
+func languageTiersForEngine(languageSet map[string]struct{}, rust bool) map[string]string {
 	if len(languageSet) == 0 {
 		return nil
 	}
 	semantic := make(map[string]struct{})
-	for _, language := range Capabilities().SemanticLanguages {
-		semantic[language] = struct{}{}
+	for _, spec := range languageSpecsForEngine(rust) {
+		if supportsSemanticExtractionForEngine(spec, rust) {
+			semantic[spec.language] = struct{}{}
+		}
 	}
 	tiers := make(map[string]string, len(languageSet))
 	for language := range languageSet {
@@ -971,14 +1288,18 @@ func languageTiers(languageSet map[string]struct{}) map[string]string {
 // they are detected by file-path and body patterns rather than per-language
 // grammar, so they are not attributed to individual languages here.
 func relationSupportByLanguage() map[string][]string {
+	return relationSupportForSpecs(supportedLanguageSpecs())
+}
+
+func relationSupportForSpecs(specs map[string]languageSpec) map[string][]string {
 	importCapable := map[string]bool{}
-	for ext, spec := range supportedLanguageSpecs() {
+	for ext, spec := range specs {
 		if importCapableExtension(ext) {
 			importCapable[spec.language] = true
 		}
 	}
 	support := map[string][]string{}
-	for _, spec := range supportedLanguageSpecs() {
+	for _, spec := range specs {
 		mergeLanguageSupport(support, spec.language, spec, importCapable[spec.language])
 	}
 	for _, spec := range inventoryLanguageFilenames {
@@ -987,10 +1308,41 @@ func relationSupportByLanguage() map[string][]string {
 	for _, language := range specialFilenameLanguages() {
 		mergeLanguageSupport(support, language, languageSpec{language: language}, false)
 	}
+	if RustEngineEnabled() {
+		for _, language := range rustContentLanguages {
+			mergeLanguageSupport(support, language, languageSpec{language: language, inventoryOnly: true}, false)
+		}
+	}
+	// Rust recognizes additional nominal bases, embedded Go types and Gradle relations.
+	// Advertise them only for the active engine. The shared support table
+	// also drives the Go resolver and must stay independent of this choice.
+	if RustEngineEnabled() {
+		for language, extra := range map[string][]string{
+			"Go":          {"EXTENDS", "INHERITS"},
+			"Julia":       {"EXTENDS", "INHERITS"},
+			"C++":         {"EXTENDS", "INHERITS", "OVERRIDES"},
+			"Objective-C": {"EXTENDS", "INHERITS", "IMPLEMENTS"},
+			"Dart":        {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Kotlin":      {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES", "CONFIGURES", "RESOURCE_DEPENDS_ON"},
+			"Groovy":      {"CONFIGURES", "RESOURCE_DEPENDS_ON"},
+			"Scala":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			"Swift":       {"EXTENDS", "INHERITS", "IMPLEMENTS", "OVERRIDES"},
+			// Imports and cross-file references read from each file's syntax tree.
+			"Protocol Buffers": {"USES_TYPE", "PARAM_TYPE", "RETURNS_TYPE"},
+		} {
+			relations := append(support[language], extra...)
+			sort.Strings(relations)
+			support[language] = slices.Compact(relations)
+		}
+	}
 	return support
 }
 
 func supportedLanguageSpecs() map[string]languageSpec {
+	return languageSpecsForEngine(RustEngineEnabled())
+}
+
+func languageSpecsForEngine(rust bool) map[string]languageSpec {
 	specs := make(map[string]languageSpec, len(treeSitterLanguages)+len(inventoryLanguageExtensions))
 	for ext, spec := range treeSitterLanguages {
 		specs[ext] = spec
@@ -998,11 +1350,21 @@ func supportedLanguageSpecs() map[string]languageSpec {
 	for ext, spec := range inventoryLanguageExtensions {
 		specs[ext] = spec
 	}
+	if rust {
+		for ext, spec := range rustLanguageExtensions {
+			specs[ext] = spec
+		}
+		specs[".mdx"] = specs[".md"]
+	}
 	return specs
 }
 
 func specialFilenameLanguages() []string {
-	return []string{"Dockerfile", "Kustomize", "Make"}
+	languages := []string{"Dockerfile", "Kustomize", "Make"}
+	if RustEngineEnabled() {
+		languages = append(languages, "Go Module")
+	}
+	return languages
 }
 
 func mergeLanguageSupport(support map[string][]string, language string, spec languageSpec, importCapable bool) {
@@ -1017,6 +1379,36 @@ func mergeLanguageSupport(support map[string][]string, language string, spec lan
 		// so it is available wherever calls are, and advertising one without
 		// the other under-reported it for every language.
 		set["CONSTRUCTS"] = true
+	}
+	if extra, ok := rustSemanticSupport[language]; ok && RustEngineEnabled() {
+		for _, relation := range extra {
+			set[relation] = true
+		}
+	}
+	// Templates have a dedicated resolver, independent of the generic Go
+	// call scanner and its constructor pass.
+	if !spec.inventoryOnly && rustTemplateLanguage(language) {
+		set["CALLS"] = true
+		if language == "Razor" {
+			set["USES_TYPE"] = true
+			set["IMPORTS"] = true
+		}
+	}
+	// PowerShell resolves command nodes in the Rust companion independently
+	// of the generic call and import scans. It emits no CONSTRUCTS.
+	if language == "PowerShell" {
+		set["CALLS"] = true
+		set["IMPORTS"] = true
+	}
+	// Apex has its own Rust resolver, independent of the generic Go call scan.
+	// Full-profile PARAM_TYPE, RETURNS_TYPE and TESTS come from edges/signature.rs.
+	if language == "Apex" {
+		for _, relation := range []string{"CALLS", "CONSTRUCTS", "EXTENDS", "IMPLEMENTS", "INHERITS", "PARAM_TYPE", "RETURNS_TYPE", "TESTS", "USES_TYPE"} {
+			set[relation] = true
+		}
+	}
+	if language == "Markdown" && RustEngineEnabled() {
+		set[goValueReference] = true
 	}
 	if importCapable {
 		set["IMPORTS"] = true
@@ -1111,6 +1503,8 @@ type oversizeReader func(path string) (oversizeFile, bool)
 // the file list, a per-file content reader, and git-state warnings. It holds no
 // file content itself.
 type sourceContext struct {
+	extraction *indexExtraction
+	overlay    *bodyOverlay
 	absRepo    string
 	key        string
 	commit     string
@@ -1131,6 +1525,9 @@ type sourceContext struct {
 	// worktreeMounts are the mount points a working-tree listing skipped; see
 	// openedSource.worktreeMounts.
 	worktreeMounts []string
+	// aliases and skipped are openedSource's; see there.
+	aliases map[string]string
+	skipped []SkippedPath
 }
 
 // oversizeAt reports the oversize record for path when the source has one.
@@ -1166,6 +1563,7 @@ func leanHeader(sc sourceContext, providerVersion string, spec profileSpec) Snap
 		SkippedRelations: spec.skippedRelationFamilies(),
 		Warnings:         []ProviderWarning{},
 		PartialFailures:  []PartialFailure{},
+		TotalsInSummary:  true,
 	}
 }
 
@@ -1217,6 +1615,7 @@ func BuildProviderSnapshotWithOptions(ctx context.Context, repo, providerVersion
 	snapshot.Header.PartialFailures = summary.PartialFailures
 	snapshot.Header.Stats = summary.Stats
 	snapshot.Header.Completeness = summary.Completeness
+	snapshot.Header.TotalsInSummary = false
 	if options.indexSpool.active() {
 		if err := options.indexSpool.finish(summary.Stats); err != nil {
 			return ProviderSnapshot{}, err
@@ -1514,15 +1913,35 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if err != nil {
 		return err
 	}
+	// A full pack is immutable after validation. Read and verify it during
+	// Git inventory setup when there is ample headroom. If the listing
+	// selects spooling, discard the pack without replacing it.
+	var loaded chan struct{}
+	growth := membudget.Growth()
+	if c := options.extraction; c != nil && engine != "" && !c.force && !c.retry && (growth == 0 || growth > 2*maxExtractionBytes) {
+		loaded = make(chan struct{})
+		go func() { defer close(loaded); c.start() }()
+	}
 	sc, err := prepareSource(ctx, repo, options)
+	if loaded != nil {
+		<-loaded
+	}
 	if err != nil {
 		return err
 	}
 	if sc.close != nil {
 		defer sc.close()
 	}
+	if options.overlay != nil {
+		if !options.Worktree || !options.overlay.bind(&sc, engine) {
+			return errInvalidOverlay
+		}
+	}
 	if options.indexSpool != nil {
 		options.indexSpool.start(len(sc.paths))
+		if loaded != nil && options.indexSpool.active() {
+			options.extraction.previous, options.extraction.next = nil, nil
+		}
 	}
 	fileProgressEvery := len(sc.paths) / 100
 	if fileProgressEvery < 1 {
@@ -1565,6 +1984,10 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// left unassigned.
 	startPhase()
 	spec := resolveProfile(options.Profile)
+	spec.scipEOF = options.scip != nil
+	if options.flowBufferBudget != nil {
+		spec.flowBufferBudget = *options.flowBufferBudget
+	}
 	maxParseBytes := resolveMaxParseBytes(options.MaxParseBytes)
 	workers = providerWorkersForBudget(workers, maxParseBytes, membudget.Growth())
 	if err := emit(leanHeader(sc, providerVersion, spec)); err != nil {
@@ -1597,7 +2020,13 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	var aliasesByHandler map[string][]string
 	var aliasCandidateCount map[string]int
 	if engine != "" {
-		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers)
+		if options.extraction != nil && !options.indexSpool.active() {
+			sc.extraction = options.extraction
+			if loaded == nil {
+				sc.extraction.start()
+			}
+		}
+		core, err = startRustProvider(ctx, engine, sc, spec, maxParseBytes, workers, options.scip)
 		if err != nil {
 			return err
 		}
@@ -1615,7 +2044,11 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// by its own census pass BEFORE the file loop; the candidate symbols
 		// themselves are then emitted in their own file's place, as every other
 		// symbol is.
-		aliasCandidateCount, err = registrationCandidateCounts(ctx, censusSource, spec, maxParseBytes, workers, aliasesByHandler)
+		if sc.overlay != nil {
+			aliasCandidateCount = sc.overlay.aliasCounts(aliasesByHandler)
+		} else {
+			aliasCandidateCount, err = registrationCandidateCounts(ctx, censusSource, spec, maxParseBytes, workers, aliasesByHandler)
+		}
 		if err != nil {
 			return err
 		}
@@ -1647,6 +2080,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	// polled before every reduction: reducing one more result means emitting a
 	// whole file's symbol list into the caller's sink after it was cancelled.
 	reduceFile := func(result providerFileResult) error {
+		if sc.overlay != nil && !sc.overlay.accept(result) {
+			return errInvalidOverlay
+		}
 		failures = append(failures, result.failures...)
 		fileWarnings = append(fileWarnings, result.warnings...)
 		if result.hasPrecomputedImports {
@@ -1656,6 +2092,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			return nil
 		}
 
+		options.recordIndexMiss(result, engine)
 		if collectRust {
 			decoded.paths[result.path] = result.path
 			for i := range result.symbols {
@@ -1670,10 +2107,15 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		lc := completenessLangs[result.language]
 		lc.Files++
 
+		if result.scipBounds != nil {
+			options.scip.fileEnd(result.path, *result.scipBounds)
+		}
 		if result.parsed {
 			parsedFileCount++
 			if core == nil {
-				applyCppSpecializationAliases(result.symbols)
+				if !result.reused {
+					applyCppSpecializationAliases(result.symbols)
+				}
 				for index := range result.symbols {
 					symbol := &result.symbols[index]
 					// Only a callable can carry the verb: a registration table
@@ -1732,6 +2174,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if err != nil {
 		return err
 	}
+	if sc.overlay != nil && sc.overlay.stats.FilesReparsed != len(sc.overlay.proof.edited) {
+		return errInvalidOverlay
+	}
 	if shareSymbols && symbolCount > 0 {
 		// Copy once, at exact size, in emission order. Rebind the evidence
 		// lookup to the same array so the per-file buffers can be collected.
@@ -1747,6 +2192,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			}
 		}
 		*options.rustSnapshotSymbols = symbols
+	}
+	if t := options.IndexTimings; t != nil {
+		t.Extraction += float64(time.Since(phaseStart)-phaseProgressOverhead) / float64(time.Millisecond)
 	}
 	emitProgress(BuildPhaseParse, len(sc.paths), symbolCount, relationCount)
 
@@ -1775,14 +2223,8 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 		// Profile filter: emit only relation families the profile includes; in
 		// shallow call resolution, keep only high-precision call-like relations; drop
 		// evidence when the profile omits it.
-		if !spec.emits(r.Type) {
+		if !spec.keeps(&r) {
 			return
-		}
-		if spec.callResolution == "shallow" && !shallowRelationRetained(r.Type, r.Resolution) {
-			return
-		}
-		if !spec.includeEvidence {
-			r.Evidence = nil
 		}
 		if r.WarningCodes == nil {
 			r.WarningCodes = []string{}
@@ -1855,7 +2297,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 			if err != nil {
 				return err
 			}
-			fileWarnings = append(fileWarnings, diagnostics.Warnings...)
+			fileWarnings = mergeRustWarnings(fileWarnings, diagnostics.Warnings)
 			relationFailures = diagnostics.Failures
 		} else {
 			if err := forEachRelation(ctx, sc.key, files, recordsByFile, cancellableRead, precomputedImports, spec, workers, relationsShouldStop, func(r RelationRecord) {
@@ -1902,6 +2344,9 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if t := options.IndexTimings; t != nil {
+		t.Resolution += float64(time.Since(phaseStart)-phaseProgressOverhead) / float64(time.Millisecond)
+	}
 	emitProgress(BuildPhaseRelations, len(sc.paths), symbolCount, relationCount)
 
 	startPhase()
@@ -1937,7 +2382,7 @@ func streamSnapshotWithWorkerCount(ctx context.Context, repo, providerVersion st
 	summary := SnapshotSummary{
 		RecordType:      "summary",
 		Languages:       sortedKeys(languageSet),
-		LanguageTiers:   languageTiers(languageSet),
+		LanguageTiers:   languageTiersForEngine(languageSet, engine != ""),
 		Warnings:        withWarningEffectScopes(warnings),
 		PartialFailures: withFailureEffectScopes(failures),
 		Stats: ProviderStats{
@@ -2187,9 +2632,21 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	ctx, metadataSafe := newGitMetadataValidation(ctx, absRepo)
 	if metadataSafe {
 		key = repoKey(ctx, absRepo)
-		commit, tree, headErr = resolveCommittedHEAD(ctx, absRepo)
+		if options.revision != "" {
+			commit, tree, headErr = resolveCommittedRevision(ctx, absRepo, options.revision)
+		} else {
+			commit, tree, headErr = resolveCommittedHEAD(ctx, absRepo)
+		}
 	} else {
 		headErr = gitMetadataRefusalError(absRepo)
+	}
+	if options.revision != "" && (headErr != nil || options.Worktree) {
+		// A revision build reads that revision or nothing: falling back to the
+		// working tree would describe other source under the revision's name.
+		if headErr == nil {
+			headErr = errors.New("a revision build cannot read the working tree")
+		}
+		return sourceContext{}, fmt.Errorf("resolve revision %q: %w", options.revision, headErr)
 	}
 
 	// The provider is local-only. NoNetwork is accepted to make that contract
@@ -2199,7 +2656,12 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	if !options.Worktree && headErr == nil {
 		committedRevision = commit
 	}
+	indexReaders := 0
+	if options.extraction != nil {
+		indexReaders = providerWorkersForBudget(defaultProviderWorkerCount(), resolveMaxParseBytes(options.MaxParseBytes), membudget.Growth())
+	}
 	opened, err := openSource(ctx, absRepo, committedRevision, sourceOptions{
+		indexReaders:     indexReaders,
 		ignoreFiles:      options.IgnoreFiles,
 		includeFiles:     options.IncludeFiles,
 		cachePolicy:      options.cachePolicy,
@@ -2234,6 +2696,8 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 	}
 
 	warnings := append([]ProviderWarning(nil), opened.warnings...)
+	// This warning describes actual worktree reads only. Verified cache
+	// reuse and cold committed builds both switch off Worktree before here.
 	if options.Worktree {
 		warnings = append(warnings, ProviderWarning{
 			Code:                 "W_WORKTREE_SNAPSHOT",
@@ -2264,6 +2728,8 @@ func prepareSource(ctx context.Context, repo string, options ProviderSnapshotOpt
 		// The readers above already refuse these paths; search needs them
 		// too, to keep its working-tree Git grep out of them.
 		worktreeMounts: opened.worktreeMounts,
+		aliases:        opened.aliases,
+		skipped:        opened.skipped,
 	}, nil
 }
 
@@ -2276,6 +2742,36 @@ func resolveMaxParseBytes(requested int) int {
 		return requested
 	}
 	return defaultMaxParseBytes
+}
+
+// resolveCommittedRevision binds a repository view to the commit a revision
+// names, as resolveCommittedHEAD does for HEAD.
+func resolveCommittedRevision(ctx context.Context, repo, revision string) (string, string, error) {
+	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
+		return "", "", gitMetadataRefusalError(repo)
+	}
+	commit, err := gitutil.RevParse(ctx, repo, revision+"^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	tree, err := gitutil.RevParse(ctx, repo, commit+"^{tree}")
+	if err != nil {
+		return "", "", err
+	}
+	return commit, tree, nil
+}
+
+// BuildProviderSnapshotAtRevision builds the committed snapshot of the commit
+// revision names, uncached: the snapshot caches are keyed on HEAD's view, so a
+// build of any other commit must never reach them. History-derived relations
+// (FILE_CHANGES_WITH) read the history behind that commit.
+func BuildProviderSnapshotAtRevision(ctx context.Context, repo, providerVersion, revision string, options ProviderSnapshotOptions) (ProviderSnapshot, error) {
+	if strings.TrimSpace(revision) == "" {
+		return ProviderSnapshot{}, errors.New("a revision build needs a revision")
+	}
+	options.Worktree = false
+	options.revision = revision
+	return BuildProviderSnapshotWithOptions(ctx, repo, providerVersion, options)
 }
 
 // resolveCommittedHEAD binds a repository view to one immutable commit. The
@@ -2432,8 +2928,11 @@ func entitySymbols(repoKey, path, language string, entities []Entity) []SymbolRe
 			Language:                language,
 			ContainerID:             containerID,
 			Local:                   entity.Local,
+			vue:                     entity.vue,
 			sourceStartByte:         entity.sourceStartByte,
 			sourceEndByte:           entity.sourceEndByte,
+			jsBlock:                 entity.jsBlock,
+			jsObjectOwner:           entity.jsObjectOwner,
 			nameLine:                entityNameLineWithin(entity),
 			declarationLine:         entityDeclarationLineWithin(entity),
 			bodyless:                entity.bodyless,
@@ -2578,13 +3077,20 @@ func routeBoundarySource(path, language string, fileSymbols []SymbolRecord) rout
 
 // localReachable enforces lexical nesting in name-match call resolution: a
 // function-local (nested/closure) callable is only reachable from within its
-// enclosing function — i.e. when `from` lexically contains it in the same file.
+// enclosing function. JS/TS also admits calls by siblings in that closure.
 // Non-local callables are always reachable. This kills the dominant cross-scope
 // false edges (e.g. every decorator factory's nested `decorator`/`new_func`
 // name-matching each other) without a full scope resolver.
 func localReachable(from, to SymbolRecord) bool {
 	if !to.Local {
 		return true
+	}
+	// JS function declarations are visible to siblings in the same
+	// composable or setup-store closure, even before the declaration.
+	if to.Kind == "function" && from.ContainerID != "" && to.ContainerID == from.ContainerID && jsImporterExtension(filepath.Ext(from.FilePath)) {
+		block := to.jsBlock
+		return to.FilePath == from.FilePath && (block.end == 0 ||
+			int(block.start) <= from.sourceStartByte && from.sourceStartByte < int(block.end))
 	}
 	return to.FilePath == from.FilePath && relationStartLine(from) <= relationStartLine(to) && relationStartLine(to) <= from.EndLine
 }
@@ -4763,6 +5269,9 @@ func jsExportedImportFallbackTargets(name string, from SymbolRecord, candidates 
 	if language := scriptAnalysisLanguage(from.Language); len(modules) == 0 || (language != "JavaScript" && language != "TypeScript") {
 		return nil
 	}
+	if slices.Contains(modules, missingTSPathAlias) {
+		return nil
+	}
 	var exported []SymbolRecord
 	var imported []SymbolRecord
 	for _, to := range candidates {
@@ -5597,11 +6106,22 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		}
 	}
 	manifestImports := buildManifestImportResolver(files, readContent, shouldStop)
+	templates := vueTemplates{records: recordsByFile, files: knownFiles, read: readContent, manifests: manifestImports, full: spec.name == ProfileFull}
 	// Vue merges a component's mixins and extends base into the component, so
 	// their methods answer `this.x()` unless the component defines x itself.
 	// Merging them here, before any worker reads the map, lets receiver
 	// resolution find them with no Vue-specific lookup.
-	vueParents := vueComponentParents(files, recordsByFile, readContent, readRawContent, knownFiles, manifestImports, shouldStop)
+	// script src supplies a component's instance methods. Keep lexical
+	// containers unchanged even when multiple SFCs use the same JS file.
+	vueOwners := map[string][]string{}
+	vueParents := vueComponentParents(files, recordsByFile, readContent, readRawContent, knownFiles, manifestImports, shouldStop, func(component, member SymbolRecord) {
+		emit(vueScriptRelation(component, member, "CONTAINS", "Vue script src supplies a component option", "script_src", member.FilePath))
+		if methodsByContainer[component.ID] == nil {
+			methodsByContainer[component.ID] = map[string]SymbolRecord{}
+		}
+		methodsByContainer[component.ID][member.Name] = member
+		vueOwners[member.ID] = append(vueOwners[member.ID], component.ID)
+	})
 	if needsReceiverCalls || needsOverrides {
 		vueMergeParentMethods(vueParents, methodsByContainer)
 	}
@@ -5609,13 +6129,14 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 	// helpers); nil when the repository has no Vuex store.
 	var vuex *vuexStore
 	if needsCallScan {
-		vuex = buildVuexStore(files, recordsByFile, readContent, knownFiles, manifestImports, shouldStop)
+		vuex = templates.buildRegistries(ctx, files, shouldStop)
 	}
-	// Import blocks of files OTHER than the one being scanned, which the Go
-	// interface-implementation hop needs to decide package qualifiers across the
-	// declaring files. Lazy and memoised: only files that actually reach a
-	// signature comparison are read.
+	// Build package scopes, explicit method sets and typed receiver plans once
+	// before the per-file workers start reading them.
 	goFileImportIndex := newGoFileImports(readContent, files, manifestImports.goModules)
+	if needsReceiverCalls {
+		goFileImportIndex.indexDispatch(ctx, workers, files, recordsByFile, symbolsByShortName, methodsByContainer, goRouteMasks, emit, shouldStop)
+	}
 
 	// pythonModuleExists reports whether the repo contains a Python file that the
 	// strict dotted-module matcher resolves `module` to (the module's own source
@@ -5731,10 +6252,12 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				imports = importsFor(file.Path, content)
 			}
 		}
+		var vueRaw string
 		if vueFile && readRawContent != nil {
 			// <script src="./x.js"> imports the component's script; the tag is
 			// blank in the script view, so its src comes from the raw file.
 			if raw, ok := readRawContent(file.Path); ok {
+				vueRaw = raw
 				imports = append(imports, vueScriptSources(raw)...)
 			}
 		}
@@ -5802,8 +6325,38 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				WarningCodes: warningCodes,
 			})
 		}
-		importsByName := importedNamesFor(file.Path, content)
-		importsByName = resolvedImportedNameModules(file.Path, importsByName, manifestImports, knownFiles, readContent)
+		var importsByName map[string][]string
+		var jsAliases map[string]string
+		if jsImporterExtension(filepath.Ext(file.Path)) {
+			importsByName, jsAliases = jsNamesAndAliases(content)
+		} else {
+			importsByName = importedNamesFor(file.Path, content)
+		}
+		var specModules, specAliases map[string]string
+		if jsAliases != nil && spec.emits("TESTS") && IsConventionalTestPath(file.Path) {
+			specModules = map[string]string{}
+			specAliases = maps.Clone(jsAliases)
+		}
+		importsByName, callImports := resolvedImportedNameModulesWithAliases(file.Path, importsByName, manifestImports, knownFiles, readContent, jsAliases, specModules)
+		var clientVerbs map[string]bool
+		if jsAliases != nil {
+			clientVerbs = jsClientVerbs(callImports, jsAliases, readContent)
+		}
+		// Keep evidence and module lookup keyed by the local spelling.
+		// Renamed imports may only bind the exported name in that module.
+		callCandidates := func(from SymbolRecord, name string) []SymbolRecord {
+			original := jsAliases[name]
+			if original == "" {
+				return sharedTypeCandidates(from, symbolsByShortName[name])
+			}
+			var matches []SymbolRecord
+			for _, to := range sharedTypeCandidates(from, symbolsByShortName[original]) {
+				if importedNameMatchesFile(callImports[name], file.Path, to.FilePath) {
+					matches = append(matches, to)
+				}
+			}
+			return matches
+		}
 		if needsSignatureTypeImports && len(importsByName) > 0 {
 			result.resolvedImports = importsByName
 		}
@@ -5829,7 +6382,19 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		// inventory-only `document` symbols (whose block is the whole file) and
 		// over data/markup languages, inventing cross-language call edges.
 		fileNeedsCallScan := needsCallScan && callExtractionLanguage(file.Language) && !skipFastCFamilyCallScan(spec, file.Language)
+		if file.Language == "Go" && spec.emits(goValueReference) {
+			goValueRelations(file, content, currentFileSymbols, symbolsByShortName, importsByName, manifestImports.goModules, emit)
+		}
 		var pythonBareScopes *pythonBareImportScopes
+		callInputs := func(name string, from SymbolRecord, modules map[string][]string) pythonCallImportInputs {
+			inputs := pythonCallImportBinding(name, from, file.Language, pythonBareScopes, symbolsByShortName, modules, file.Path, manifestImports, knownFiles, readContent)
+			// An unresolved export cannot bind an unrelated declaration with
+			// the spelling chosen by the importing file.
+			if jsAliases[name] != "" {
+				inputs.rawCandidates = nil
+			}
+			return inputs
+		}
 		var pythonIncompleteAliases map[string][]pythonImportContext
 		if fileNeedsCallScan && file.Language == "Python" {
 			pythonBareScopes = newPythonBareImportScopes(ctx, content, currentFileSymbols)
@@ -5928,12 +6493,34 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		}
 		var jsSymbolNamespaces map[string]string
 		var jsScan *jsScanState
+		var collisions jsCallCollisions
+		var stores *vueStoreScan
 		if fileNeedsCallScan && (file.Language == "JavaScript" || file.Language == "TypeScript") {
-			// One tree-sitter pass yields namespaces, binding scopes, and dotted
-			// call sites for the whole file; every JS/TS scope decision below
-			// shares this state instead of re-deriving it per symbol.
+			// Vue files already use the TypeScript analysis language here.
+			// Share the same scope scan for namespace receivers and bare
+			// calls that may shadow imports, including setup store calls.
 			var jsScanErr error
-			jsScan, jsScanErr = newJSScanState(ctx, file.Path, content)
+			stores = vueStoreImports(file.Path, callImports, jsAliases, symbolsByShortName, recordsByFile)
+			var specs *jsSpecScan
+			if specModules != nil {
+				specs = newJSSpecScan(importsByName, specAliases, specModules)
+			}
+			collisions = newJSCallCollisions(currentFileSymbols, importsByName)
+			jsScan, jsScanErr = scanJSWithBindings(ctx, file.Path, content, stores, specs, collisions)
+			if stores != nil && jsScanErr == nil {
+				top, ok := vueComponentRecord(recordsByFile[file.Path])
+				if !ok {
+					top = SymbolRecord{ID: fromID, FilePath: file.Path, Kind: "file"}
+				}
+				stores.emit(jsScan, top, emit)
+			}
+			if specs != nil && jsScanErr == nil {
+				resolve := func(path, module string) string {
+					target, _ := resolveImportSpecPath(path, module, manifestImports, knownFiles, readContent)
+					return target
+				}
+				specs.emit(ctx, file, jsScan, stores, recordsByFile, methodsByContainer, readContent, resolve, emit)
+			}
 			if jsScanErr != nil && recordFailure != nil {
 				// Surface the degraded relation pass the same way entity-phase
 				// parse failures are surfaced, so a timed-out or failed scope
@@ -5959,6 +6546,55 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			if len(jsScan.namespaces) > 0 {
 				jsSymbolNamespaces = jsNamespaceBySymbolID(content, currentFileSymbols, jsScan.namespaces)
 			}
+		}
+		if jsScan != nil && len(jsScan.renders) > 0 {
+			renders := jsScan.renderCalls(workerCtx, file.Path, currentFileSymbols, symbolsByShortName, manifestImports, knownFiles, readContent, spec.includeEvidence)
+			if len(renders.edges) > 0 {
+				original := emit
+				emit = func(r RelationRecord) { renders.merge(&r); original(r) }
+				defer renders.flush(original)
+			}
+		}
+		scopedCalls := jsScan.scopedUses(currentFileSymbols, importsByName, collisions)
+		// Factory calls are emitted separately. A shadowed import can only
+		// resolve to local declarations visible at the actual call sites.
+		storeLocalTargets := func(from SymbolRecord, owner, name string) []resolvedCallTarget {
+			use := scopedCalls[owner][name]
+			if use == nil {
+				return resolveCallTargets(name, from, nil, currentFileSymbols, nil, false)
+			}
+			var targets []resolvedCallTarget
+			for _, local := range use.locals {
+				targets = append(targets, resolvedCallTarget{SymbolRecord: local, Confidence: 0.92, Reason: "direct call expression resolved to same-file symbol", Resolution: "exact", Scope: "file"})
+			}
+			return targets
+		}
+		resolveCall := func(name string, from SymbolRecord, raw []SymbolRecord, modules [][]string, imports map[string][]string, methods bool, offsets []int) []resolvedCallTarget {
+			owner := from.ID
+			if from.Kind == "component" || from.Kind == "file" {
+				owner = ""
+			}
+			use := scopedCalls[owner][name].at(offsets)
+			sameFile := currentFileSymbols
+			var targets []resolvedCallTarget
+			if use != nil {
+				for _, s := range use.locals {
+					targets = append(targets, resolvedCallTarget{
+						SymbolRecord: s, Confidence: 0.92,
+						Reason:     "direct call expression resolved to same-file symbol",
+						Resolution: "exact", Scope: "file",
+					})
+				}
+				if !use.imported {
+					return targets
+				}
+				sameFile = nil
+			}
+			resolved := resolveCallTargetsWithRawImport(name, from, callCandidates(from, name), raw, modules, sameFile, imports, methods)
+			if len(targets) == 0 {
+				return resolved
+			}
+			return append(targets, resolved...)
 		}
 		var swiftTypes swiftFileTypes
 		if file.Language == "Swift" && spec.callResolution == "full" {
@@ -5993,6 +6629,12 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}},
 					WarningCodes: []string{"WEAK_PATTERN"},
 				})
+			}
+		}
+		var renders vueRenders
+		if vueRaw != "" && fileNeedsCallScan {
+			if owner, ok := vueComponentRecord(recordsByFile[file.Path]); ok {
+				renders = templates.scan(workerCtx, owner, vueRaw, content, jsScan, stores, emit, emitChannels)
 			}
 		}
 		vuexFile := vuex != nil && needsCallScan && jsImporterExtension(filepath.Ext(file.Path))
@@ -6109,6 +6751,13 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					callBlock = maskGroovyLiteralsAndComments(block)
 				}
 				callNames := callLikeIdentifiers(callBlock, file.Language)
+				// Restore suppressed names only at actual calls to the local
+				// declaration. A parameter or inner binding has no such target.
+				for name, use := range scopedCalls[from.ID] {
+					if len(use.locals) > 0 && callNameIgnored("", 0, name, file.Language) {
+						callNames[name] = struct{}{}
+					}
+				}
 				jsCallableArgumentOnly := map[string]bool{}
 				jsNamespaceCalls := map[string]struct{}{}
 				fsharpCallQualifiers := map[string]map[string]struct{}{}
@@ -6262,7 +6911,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 						callNames[name] = struct{}{}
 					}
 				}
-				callImportsByName := importsByName
+				callImportsByName := callImports
 				// Python module-qualified dotted calls (`pkg.mod.fn()`) are resolved
 				// by a dedicated, strictly module-scoped path (emitted after the
 				// generic loop below): the generic resolver ignores the module
@@ -6275,10 +6924,16 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 				}
 				for _, name := range sortedKeysOf(callNames) {
-					if name == from.Name {
+					if scopedCalls != nil && scopedCalls[from.ID][name] == nil && len(importsByName[name]) != 0 && jsNestedDeclaration(from, name, currentFileSymbols) {
 						continue
 					}
-					inputs := pythonCallImportBinding(name, from, file.Language, pythonBareScopes, symbolsByShortName, callImportsByName, file.Path, manifestImports, knownFiles, readContent)
+					if stores.handledFactory(from.ID, name) && scopedCalls[from.ID][name] == nil {
+						continue
+					}
+					if name == from.Name && !pythonBareScopes.methodCallsName(from, name, symbolsByShortName[name]) && !jsMethodCallsImport(from, callBlock, importsByName) {
+						continue
+					}
+					inputs := callInputs(name, from, callImportsByName)
 					rawCandidates := inputs.rawCandidates
 					rawImportModuleSets := inputs.rawImportModuleSets
 					importsForCall := inputs.imports
@@ -6305,12 +6960,17 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					// look like calls (e.g. `def validate(self):`). Skip the names of
 					// direct children so a class is not credited with calling its own
 					// methods; the real call site lives in the calling function.
-					if childNamesByContainer[from.ID][name] {
+					if childNamesByContainer[from.ID][name] && scopedCalls[from.ID][name] == nil {
 						continue
 					}
 					var targets []resolvedCallTarget
 					suppressExternal := false
-					if file.Language == "Python" && !pythonGenericAllowed {
+					if stores.pinia(name) {
+						// The import was shadowed. Preserve same-file callable
+						// resolution without falling back to the hidden import.
+						targets = storeLocalTargets(from, from.ID, name)
+						suppressExternal = true
+					} else if file.Language == "Python" && !pythonGenericAllowed {
 						suppressExternal = true
 					} else if _, namespaceCall := jsNamespaceCalls[name]; namespaceCall {
 						// Same-file namespace members first, then members of a
@@ -6349,7 +7009,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							}
 						}
 					} else {
-						targets = resolveCallTargetsWithRawImport(name, from, sharedTypeCandidates(from, symbolsByShortName[name]), rawCandidates, rawImportModuleSets, currentFileSymbols, importsForCall, false)
+						targets = resolveCall(name, from, rawCandidates, rawImportModuleSets, importsForCall, false, nil)
 						juliaTargets, found, blocked := resolveJuliaSameContainerMethodCallTargets(name, from, currentFileSymbols, juliaLocalBindings)
 						genericSameContainerType := len(targets) == 1 && typeLikeKind(targets[0].Kind) &&
 							targets[0].FilePath == from.FilePath && targets[0].ContainerID == from.ContainerID
@@ -6447,6 +7107,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 						}
 					}
 				}
+				if pythonBareScopes != nil && pythonBareScopes.complete && needsReceiverCalls {
+					pythonBareScopes.attributes.relations(from, symbolsByShortName, emit)
+				}
 				for _, relation := range pythonDottedRelations {
 					emit(relation)
 				}
@@ -6461,14 +7124,15 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				body = newRelationSymbolBody(block, file.Language, spec)
 			}
 			if needsAsyncCalls && callableSymbol {
-				for _, name := range asyncCallNames(body) {
+				asyncSites := asyncCallSites(body)
+				for _, name := range sortedKeysOf(asyncSites) {
 					if name == from.Name {
 						continue
 					}
-					inputs := pythonCallImportBinding(name, from, file.Language, pythonBareScopes, symbolsByShortName, importsByName, file.Path, manifestImports, knownFiles, readContent)
+					inputs := callInputs(name, from, callImports)
 					var targets []resolvedCallTarget
 					if file.Language != "Python" || inputs.genericAllowed {
-						targets = resolveCallTargetsWithRawImport(name, from, sharedTypeCandidates(from, symbolsByShortName[name]), inputs.rawCandidates, inputs.rawImportModuleSets, currentFileSymbols, inputs.imports, false)
+						targets = resolveCall(name, from, inputs.rawCandidates, inputs.rawImportModuleSets, inputs.imports, false, asyncSites[name])
 					}
 					if file.Language == "Python" && pythonBareScopes != nil && pythonBareScopes.complete {
 						aliasTargets, _, _ := resolvePythonAliasImportTargets(name, from, pythonBareScopes.importContexts(from, name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
@@ -6505,9 +7169,8 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			// (which spans its members) belongs to a member function, and that
 			// member already emits it.
 			if needsDataFlow && callableSymbol && from.Kind != "module" {
-				// Every lookup here has the same caller,
-				// imports and resolution mode. Multiple evidence items for one
-				// callee can therefore share its resolved targets (including misses).
+				// Only unscoped callees can share a name-only target cache.
+				// Distinct evidence for a shadowed name can reach different sites.
 				var flowTargets map[string][]resolvedCallTarget
 				if body.facts != nil {
 					flowTargets = map[string][]resolvedCallTarget{}
@@ -6516,17 +7179,18 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					if flow.Name == from.Name {
 						continue
 					}
+					scoped := scopedCalls[from.ID][flow.Name] != nil
 					targets, cached := flowTargets[flow.Name]
 					if !cached {
-						inputs := pythonCallImportBinding(flow.Name, from, file.Language, pythonBareScopes, symbolsByShortName, importsByName, file.Path, manifestImports, knownFiles, readContent)
+						inputs := callInputs(flow.Name, from, callImports)
 						if file.Language != "Python" || inputs.genericAllowed {
-							targets = resolveCallTargetsWithRawImport(flow.Name, from, sharedTypeCandidates(from, symbolsByShortName[flow.Name]), inputs.rawCandidates, inputs.rawImportModuleSets, currentFileSymbols, inputs.imports, true)
+							targets = resolveCall(flow.Name, from, inputs.rawCandidates, inputs.rawImportModuleSets, inputs.imports, true, flow.sites)
 						}
 						if file.Language == "Python" && pythonBareScopes != nil && pythonBareScopes.complete {
 							aliasTargets, _, _ := resolvePythonAliasImportTargets(flow.Name, from, pythonBareScopes.importContexts(from, flow.Name), symbolsByShortName, file.Path, manifestImports, knownFiles, readContent)
 							targets = unionResolvedCallTargets(targets, aliasTargets)
 						}
-						if flowTargets != nil {
+						if flowTargets != nil && !scoped {
 							flowTargets[flow.Name] = targets
 						}
 					}
@@ -6601,6 +7265,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 				routeBlock := block
 				if maskedLines != nil {
 					routeBlock = relationBlockFromLines(maskedLines, from)
+				}
+				if file.Language == "JavaScript" || file.Language == "TypeScript" {
+					routeBlock = maskJSClientCalls(routeBlock, clientVerbs, from)
 				}
 				for _, route := range routeLiteralsForSymbol(file.Path, content, routeBlock, from, routeSymbolsByID, fileStringConstants) {
 					if _, ok := handledRoutes[route]; ok {
@@ -6707,10 +7374,33 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			// symbol still reached it and matched a `x.y(...)` shape anywhere
 			// in the file against another language's methods.
 			if spec.callResolution == "full" && callExtractionLanguage(file.Language) {
-				for _, r := range receiverCallRelations(from, body, methodsByContainer, superContainerByID, implementersByContainer, symbolsByShortName, returnTypesBySymbolNameAndFile, returnTypesBySymbolNameAndDir, importsByName, manifestImports.goModules, goFileImportIndex, pkgVarTypesByDir[filepath.ToSlash(filepath.Dir(file.Path))], phpPropTypes, kotlinPropTypes, typeScriptPropTypes, fieldsByContainer, swiftTypes) {
-					emit(r)
+				owners := vueOwners[from.ID]
+				external := len(owners) > 0
+				if !external {
+					owners = []string{from.ContainerID}
 				}
-				for _, r := range importedReceiverCallRelations(from, body, importsByName, symbolsByShortName) {
+				send := emit
+				if len(owners) > 1 {
+					seen := map[[2]string]bool{}
+					send = func(r RelationRecord) {
+						key := [2]string{r.Type, r.ToID}
+						if !seen[key] {
+							seen[key] = true
+							emit(r)
+						}
+					}
+				}
+				for _, owner := range owners {
+					receiver := from
+					receiver.ContainerID = owner
+					if from.vue.componentMember() && (vueFile || external) {
+						vueOptionRelations(from, block, methodsByContainer[owner], send)
+					}
+					for _, r := range receiverCallRelations(receiver, body, methodsByContainer, superContainerByID, implementersByContainer, symbolsByShortName, returnTypesBySymbolNameAndFile, returnTypesBySymbolNameAndDir, importsByName, manifestImports.goModules, goFileImportIndex, pkgVarTypesByDir[filepath.ToSlash(filepath.Dir(file.Path))], phpPropTypes, kotlinPropTypes, typeScriptPropTypes, fieldsByContainer, swiftTypes) {
+						send(r)
+					}
+				}
+				for _, r := range importedReceiverCallRelations(from, body, importsByName, symbolsByShortName, goFileImportIndex.dispatch) {
 					emit(r)
 				}
 			}
@@ -6858,7 +7548,10 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 					}
 				}
 				for _, name := range sortedKeysOf(topLevelNames) {
-					inputs := pythonCallImportBinding(name, fileSource, file.Language, pythonBareScopes, symbolsByShortName, importsByName, file.Path, manifestImports, knownFiles, readContent)
+					if stores.handledFactory(fileSource.ID, name) && scopedCalls[""][name] == nil {
+						continue
+					}
+					inputs := callInputs(name, fileSource, callImports)
 					rawCandidates := inputs.rawCandidates
 					rawImportModuleSets := inputs.rawImportModuleSets
 					importsForCall := inputs.imports
@@ -6877,7 +7570,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 						}
 					}
 					var targets []resolvedCallTarget
-					if file.Language == "Python" && !pythonGenericAllowed {
+					if stores.pinia(name) {
+						targets = storeLocalTargets(fileSource, "", name)
+					} else if file.Language == "Python" && !pythonGenericAllowed {
 						targets = nil
 					} else if _, namespaceCall := jsNamespaceCalls[name]; namespaceCall {
 						// Same chain as the per-symbol namespace path above; the
@@ -6903,7 +7598,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 							}
 						}
 					} else {
-						targets = resolveCallTargetsWithRawImport(name, fileSource, sharedTypeCandidates(fileSource, symbolsByShortName[name]), rawCandidates, rawImportModuleSets, currentFileSymbols, importsForCall, false)
+						targets = resolveCall(name, fileSource, rawCandidates, rawImportModuleSets, importsForCall, false, nil)
 					}
 					if file.Language == "Python" {
 						targets = unionResolvedCallTargets(targets, pythonAliasTargets)
@@ -6916,7 +7611,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 						if typeLikeKind(to.Kind) {
 							relType = "CONSTRUCTS"
 						}
-						emit(RelationRecord{
+						edge := RelationRecord{
 							RecordType:    "relation",
 							FromID:        fileSource.ID,
 							ToID:          to.ID,
@@ -6932,7 +7627,9 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 								Detail:   name,
 							}},
 							WarningCodes: []string{},
-						})
+						}
+						renders.merge(&edge)
+						emit(edge)
 					}
 					for _, relation := range pythonIncompleteAliasExternal {
 						emit(relation)
@@ -6941,6 +7638,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 			}
 		}
 
+		renders.flush(emit)
 		if needsTypes {
 			for _, r := range typeRelationsForFile(repoKey, file, content, recordsByFile[file.Path], symbolsByShortName) {
 				if r.Type == "EXTENDS" || r.Type == "IMPLEMENTS" {
@@ -7006,7 +7704,7 @@ func forEachRelation(ctx context.Context, repoKey string, files []FileRecord, re
 		// reducer sees producers in file, symbol and returnFlowCalls order.
 		// Forward references may span the entire scan. Limit retained edges
 		// across all files together, including a single high-fan-in callee.
-		pending := dataFlowBuffer{budget: dataFlowBufferBudget}
+		pending := dataFlowBuffer{budget: spec.flowBufferBudget}
 		defer func() {
 			if err := pending.close(); err != nil {
 				relationErr = errors.Join(relationErr, fmt.Errorf("clean up pending data flows: %w", err))
@@ -7958,7 +8656,7 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 	// The language-specific scanners below take the text and strip it their own
 	// way, behind their own masks. Only the generic ones share body's copy.
 	block := body.text
-	calls := receiverCalls(body)
+	calls := receiverCallsForLanguage(body, from.Language)
 	allReceiverCalls := calls
 	if from.Language == "Dart" {
 		// Dart property assignment invokes a setter method when one exists
@@ -8061,7 +8759,26 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 		// class-level member types can resolve it hop by hop.
 		csChainCalls = csharpMemberChainCalls(block)
 	}
-	if len(calls) == 0 && len(allReceiverCalls) == 0 && len(chainedCalls) == 0 && len(returnedCalls) == 0 && len(chainedReturnCalls) == 0 && len(deepChainedReturnCalls) == 0 && len(returnedChainCalls) == 0 && len(returnedDeepChainCalls) == 0 && len(rubyBareCalls) == 0 && len(phpStatics) == 0 && len(phpPropCalls) == 0 && len(phpFactoryChains) == 0 && len(rustPathCalls) == 0 && len(csChainCalls) == 0 && len(kotlinChains) == 0 && len(javaChains) == 0 && len(swiftChains) == 0 {
+	// In Go, the final selector of h.child.M is not a call on a variable
+	// named child. Only pass standalone selectors to the flat scanner.
+	var inferred []RelationRecord
+	var plan goCallPlan
+	var planned bool
+	if from.Language == "Go" && goImports != nil && goImports.dispatch != nil {
+		plan, planned = goImports.dispatch.plans[from.ID]
+	}
+	if planned {
+		inferred = plan.calls[:len(plan.calls):len(plan.calls)]
+		var flat []receiverCall
+		for _, c := range calls {
+			if plan.flat[c.Receiver+"."+c.Method] {
+				flat = append(flat, c)
+			}
+		}
+		calls, allReceiverCalls = flat, flat
+		chainedCalls, returnedCalls, chainedReturnCalls, deepChainedReturnCalls, returnedChainCalls, returnedDeepChainCalls = nil, nil, nil, nil, nil, nil
+	}
+	if len(inferred) == 0 && len(calls) == 0 && len(allReceiverCalls) == 0 && len(chainedCalls) == 0 && len(returnedCalls) == 0 && len(chainedReturnCalls) == 0 && len(deepChainedReturnCalls) == 0 && len(returnedChainCalls) == 0 && len(returnedDeepChainCalls) == 0 && len(rubyBareCalls) == 0 && len(phpStatics) == 0 && len(phpPropCalls) == 0 && len(phpFactoryChains) == 0 && len(rustPathCalls) == 0 && len(csChainCalls) == 0 && len(kotlinChains) == 0 && len(javaChains) == 0 && len(swiftChains) == 0 {
 		return nil
 	}
 	varTypes := parameterVarTypes(from.Signature)
@@ -8336,13 +9053,10 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 			}
 		}
 	}
-	importedReceiverVars := importedReceiverVarTypes(from.Signature, body, importsByName, goModules)
-	// Receivers declared with an in-module package-qualified type
-	// (`comm communicator.Communicator`). parameterVarTypes cannot see these, so
-	// without this tier an interface-typed parameter — the ordinary way Go passes
-	// a collaborator — carries no receiver type at all.
-	goQualifiedReceiverVars := map[string]pkgQualType{}
-	if from.Language == "Go" {
+	// On parser recovery there may be no plan for this function. Retain
+	// the source-based package-qualified and chain tiers in that case.
+	var goQualifiedReceiverVars map[string]pkgQualType
+	if from.Language == "Go" && !planned {
 		goQualifiedReceiverVars = goInModuleQualifiedReceiverTypes(from.Signature, body, importsByName, goModules)
 	}
 	deepReturnedCallSuffixes := receiverDeepChainSuffixes(deepChainedReturnCalls, returnedDeepChainCalls)
@@ -8357,7 +9071,7 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 	for name := range localTypes {
 		delete(paramTypes, name)
 	}
-	var relations []RelationRecord
+	relations := inferred
 	methodResolved := map[string]bool{}
 	for _, call := range calls {
 		method, confidence, reason, resolution, scope, ok := receiverQualifiedMethodTarget(from, call, sharedTypeCandidates(from, symbolsByShortName[call.Method]), returnTypesBySymbolNameAndFile)
@@ -8677,62 +9391,6 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 				WarningCodes: []string{},
 			})
 		}
-	}
-	// Globally-unique method-name fallback: when receiver-type resolution did not
-	// resolve a Go receiver.method() call and exactly one method with this short
-	// name exists in the workspace, resolve to it. This is conflict-free for Go
-	// once package selectors and external receiver variables have been excluded:
-	// a unique method name means type-based and name-based resolution agree.
-	for _, call := range calls {
-		if call.Receiver == "this" || call.Receiver == "self" {
-			continue
-		}
-		if methodResolved[call.Receiver+"."+call.Method] {
-			continue
-		}
-		if from.Language != "Go" {
-			continue
-		}
-		if len(importsByName[call.Receiver]) > 0 {
-			continue
-		}
-		// Skip receivers that are values of an external/imported type: the call
-		// targets that package's method, not a same-named local one. The receiver
-		// is detected from a package-qualified binding (`buf *bytes.Buffer`,
-		// `w := json.NewEncoder()`) whose import path is external to this module
-		// (importedReceiverVarTypes excludes in-module packages). The fallback
-		// still fires for local-typed and fully-unknown receivers.
-		if _, external := importedReceiverVars[call.Receiver]; external {
-			continue
-		}
-		m, ok := uniqueMethodByShortName(sharedTypeCandidates(from, symbolsByShortName[call.Method]))
-		if !ok || m.ID == from.ID {
-			continue
-		}
-		methodResolved[call.Receiver+"."+call.Method] = true
-		scope := "file"
-		if m.FilePath != from.FilePath {
-			scope = "module"
-		}
-		relations = append(relations, RelationRecord{
-			RecordType:    "relation",
-			FromID:        from.ID,
-			ToID:          m.ID,
-			Type:          "CALLS",
-			Confidence:    0.68,
-			Reason:        "method call matched globally unique method name",
-			RelationScope: scope,
-			Resolution:    "name_only",
-			TargetKind:    "symbol",
-			Evidence: []Evidence{{
-				Kind:      "call_site",
-				FilePath:  from.FilePath,
-				StartLine: from.StartLine,
-				EndLine:   from.EndLine,
-				Detail:    call.Receiver + "." + call.Method,
-			}},
-			WarningCodes: []string{},
-		})
 	}
 	for _, call := range calls {
 		if from.Language != "Zig" || call.Receiver == "this" || call.Receiver == "self" {
@@ -9755,7 +10413,7 @@ func receiverCallRelations(from SymbolRecord, body symbolBody, methodsByContaine
 			break
 		}
 	}
-	return appendGoInterfaceImplementationCalls(relations, from, symbolsByShortName, methodsByContainer, goImports)
+	return appendGoInterfaceImplementationCalls(relations, from, symbolsByShortName, goImports)
 }
 
 func receiverQualifiedMethodTarget(from SymbolRecord, call receiverCall, candidates []SymbolRecord, returnTypesBySymbolNameAndFile map[string]map[string][]string) (SymbolRecord, float64, string, string, string, bool) {
@@ -9812,91 +10470,6 @@ const goInterfaceImplementationFanoutCap = 8
 func goInterfaceRequirementMethod(symbol SymbolRecord) bool {
 	return symbol.Language == "Go" && symbol.Kind == "method" &&
 		!strings.HasPrefix(strings.TrimSpace(symbol.Signature), "func")
-}
-
-// goInterfaceImplementationMethods carries a call that resolved onto a Go
-// interface method requirement through to the concrete methods that satisfy it.
-//
-// Go interface satisfaction is implicit — there is no `implements` clause to
-// read, so implementersByContainer (which is built from declaration syntax) is
-// empty for every Go interface. Satisfaction is recovered structurally instead: a
-// type implements the interface when it declares a method for every requirement.
-// Two guards keep that from degenerating:
-//
-//   - a single-requirement interface is satisfied by any type that happens to own
-//     a same-named method (`Close`, `String`, `Error` are everywhere), so it only
-//     carries through when the called name is unique in the workspace — the same
-//     conservative tier the pre-interface-symbol code used;
-//   - more than goInterfaceImplementationFanoutCap satisfying types means the
-//     interface edge stands alone.
-//
-// The interface-method edge itself is always emitted by the caller; this is only
-// the extra implementation hop.
-func goInterfaceImplementationMethods(ifaceMethod SymbolRecord, symbolsByShortName map[string][]SymbolRecord, methodsByContainer map[string]map[string]SymbolRecord, goImports *goFileImports) []SymbolRecord {
-	if !goInterfaceRequirementMethod(ifaceMethod) || ifaceMethod.ContainerID == "" {
-		return nil
-	}
-	members := methodsByContainer[ifaceMethod.ContainerID]
-	requirements := make([]string, 0, len(members))
-	for name, member := range members {
-		// A container mixing requirement-shaped and body-carrying methods is not
-		// an interface body (a struct with an embedded anonymous interface field,
-		// say), so it declares no satisfaction contract.
-		if !goInterfaceRequirementMethod(member) {
-			return nil
-		}
-		requirements = append(requirements, name)
-	}
-	if len(requirements) == 0 {
-		return nil
-	}
-	sort.Strings(requirements)
-	if len(requirements) == 1 {
-		if _, unique := uniqueGoConcreteMethodByShortName(sharedTypeCandidates(ifaceMethod, symbolsByShortName[ifaceMethod.Name])); !unique {
-			return nil
-		}
-	}
-	byContainer := map[string]SymbolRecord{}
-	var order []string
-	for _, candidate := range sharedTypeCandidates(ifaceMethod, symbolsByShortName[ifaceMethod.Name]) {
-		if candidate.Language != "Go" || candidate.Kind != "method" || candidate.ContainerID == "" {
-			continue
-		}
-		if candidate.ContainerID == ifaceMethod.ContainerID || goInterfaceRequirementMethod(candidate) {
-			continue
-		}
-		if _, seen := byContainer[candidate.ContainerID]; seen {
-			continue
-		}
-		implMembers := methodsByContainer[candidate.ContainerID]
-		satisfied := true
-		for _, requirement := range requirements {
-			implMember, ok := implMembers[requirement]
-			if !ok || !goImports.signaturesMatch(members[requirement], implMember) {
-				satisfied = false
-				break
-			}
-		}
-		if !satisfied {
-			continue
-		}
-		byContainer[candidate.ContainerID] = candidate
-		order = append(order, candidate.ContainerID)
-	}
-	if len(order) == 0 || len(order) > goInterfaceImplementationFanoutCap {
-		return nil
-	}
-	out := make([]SymbolRecord, 0, len(order))
-	for _, containerID := range order {
-		out = append(out, byContainer[containerID])
-	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if out[i].FilePath != out[j].FilePath {
-			return out[i].FilePath < out[j].FilePath
-		}
-		return out[i].StartLine < out[j].StartLine
-	})
-	return out
 }
 
 // goMethodSignaturesMatch compares signatures using only explicit import evidence.
@@ -10144,22 +10717,6 @@ func goCanonicalTypeText(text string, walk *goEvidenceWalk) (string, bool) {
 	return out.String(), true
 }
 
-// uniqueGoConcreteMethodByShortName is uniqueMethodByShortName restricted to Go
-// methods that carry a body, so an interface requirement of the same name does
-// not itself count as a second candidate.
-func uniqueGoConcreteMethodByShortName(candidates []SymbolRecord) (SymbolRecord, bool) {
-	var methods []SymbolRecord
-	for _, candidate := range candidates {
-		if candidate.Language == "Go" && candidate.Kind == "method" && !goInterfaceRequirementMethod(candidate) {
-			methods = append(methods, candidate)
-		}
-	}
-	if len(methods) == 1 {
-		return methods[0], true
-	}
-	return SymbolRecord{}, false
-}
-
 // goMethodSymbolByID resolves a symbol ID back to its record using only the
 // short-name index. A method's stable ID ends in `:method:<Container>.<Name>`, so
 // the trailing dotted segment gives the bucket to search; anything else (a file
@@ -10190,8 +10747,8 @@ func goMethodSymbolByID(id string, symbolsByShortName map[string][]SymbolRecord)
 // never rewritten — this is purely additive, and the interface node keeps the
 // incoming edge that used to be impossible (a Go interface had no method symbols
 // at all, so terraform's communicator.Communicator was a dead end).
-func appendGoInterfaceImplementationCalls(relations []RelationRecord, from SymbolRecord, symbolsByShortName map[string][]SymbolRecord, methodsByContainer map[string]map[string]SymbolRecord, goImports *goFileImports) []RelationRecord {
-	if from.Language != "Go" || len(relations) == 0 {
+func appendGoInterfaceImplementationCalls(relations []RelationRecord, from SymbolRecord, symbolsByShortName map[string][]SymbolRecord, goImports *goFileImports) []RelationRecord {
+	if from.Language != "Go" || len(relations) == 0 || goImports == nil || goImports.dispatch == nil {
 		return relations
 	}
 	existing := map[string]bool{}
@@ -10213,7 +10770,7 @@ func appendGoInterfaceImplementationCalls(relations []RelationRecord, from Symbo
 		if !ok {
 			continue
 		}
-		for _, impl := range goInterfaceImplementationMethods(ifaceMethod, symbolsByShortName, methodsByContainer, goImports) {
+		for _, impl := range goImports.dispatch.candidates[ifaceMethod.ID] {
 			if impl.ID == from.ID || existing[impl.ID] {
 				continue
 			}
@@ -10748,13 +11305,18 @@ func importedReceiverCallTargets(from SymbolRecord, modules []string, candidates
 	return targets
 }
 
-func importedReceiverCallRelations(from SymbolRecord, body symbolBody, importsByName map[string][]string, symbolsByShortName map[string][]SymbolRecord) []RelationRecord {
+func importedReceiverCallRelations(from SymbolRecord, body symbolBody, importsByName map[string][]string, symbolsByShortName map[string][]SymbolRecord, dispatch *goDispatch) []RelationRecord {
 	if typeLikeKind(from.Kind) {
 		return nil
 	}
 	var relations []RelationRecord
 	seen := map[string]bool{}
 	for _, call := range receiverCalls(body) {
+		if from.Language == "Go" && dispatch != nil {
+			if plan, ok := dispatch.plans[from.ID]; ok && !plan.flat[call.Receiver+"."+call.Method] {
+				continue
+			}
+		}
 		localTargets := importedReceiverCallTargets(from, importsByName[call.Receiver], symbolsByShortName[call.Method])
 		if len(localTargets) > 0 {
 			for _, target := range localTargets {
@@ -10820,9 +11382,8 @@ func importedExternalCallRelation(from SymbolRecord, target, detail string) Rela
 }
 
 func importedExternalSymbolName(module, member string) string {
-	// A resolved-path entry names a local repository file; it can never be
-	// the module of an external symbol.
-	if strings.HasPrefix(module, resolvedImportPathPrefix) {
+	// Only authored specifiers name external symbols. Skip internal tags.
+	if module == missingTSPathAlias || strings.HasPrefix(module, resolvedImportPathPrefix) {
 		return ""
 	}
 	module = strings.Trim(strings.TrimSpace(module), `"'`)
@@ -14024,6 +14585,7 @@ func externalParts(id string) (string, string) {
 
 // sourceOptions are the listing and reading bounds openSource enforces.
 type sourceOptions struct {
+	indexReaders int
 	ignoreFiles  []string
 	includeFiles []string
 	cachePolicy  *capturedIgnorePolicy
@@ -14058,6 +14620,11 @@ type openedSource struct {
 	// worktreeMounts are the mount points a working-tree listing skipped. The
 	// readers above already refuse them; see refuseWorktreeMountReads.
 	worktreeMounts []string
+	// aliases maps a committed symlink to the listed regular file it names.
+	aliases map[string]string
+	// skipped are the committed paths the listing left out without a parse
+	// diagnostic: submodules, symlinks and the built-in directory rule.
+	skipped []SkippedPath
 }
 
 // openSource lists the repository's files and returns a per-file content reader
@@ -14089,15 +14656,32 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// Regular files only. A tracked symlink is a blob whose content is its
 		// target path, so listing one as source hands that path to a parser as
 		// if it were code; the worktree branch below already refuses them.
-		paths, err := gitutil.ListRegularFiles(ctx, repo, committedRevision)
+		paths, links, err := gitutil.ListTreeFiles(ctx, repo, committedRevision)
 		if err != nil {
 			return openedSource{}, err
+		}
+		// Preserve the unfiltered tree for negative manifest probes, including
+		// excluded manifests and symlinks. The filtered paths below are mutated.
+		var listed map[string]bool
+		if options.indexReaders > 0 {
+			listed = make(map[string]bool, len(paths)+len(links))
+			for _, p := range paths {
+				listed[p] = true
+			}
+			for _, link := range links {
+				listed[link.Path] = true
+			}
 		}
 		vendorRules, err := headVendorIgnoreRules(ctx, repo, committedRevision, paths, ignores)
 		if err != nil {
 			return openedSource{}, err
 		}
-		paths = filterVendoredPaths(paths, vendorRules)
+		ignores.nested = vendorRules.byDir
+		var skipped []SkippedPath
+		// The caller's --ignore-file and --include-file rules can spare a
+		// vendored path as well as the committed .gitignore files can.
+		vendored := anyReincludes{vendorRules, ignores}
+		paths, skipped = filterVendoredPathsRecording(paths, vendored, ignores, skipped)
 		// Every path in a committed-tree listing is tracked by construction, so
 		// anything the ignore rules drop here is source Git itself would show the
 		// reader. That is precisely the set worth disclosing. A nil ledger (every
@@ -14119,9 +14703,6 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			return openedSource{}, err
 		}
 		batch.SetMaxBytes(maxReadBytes)
-		batch.SetOversizePrefixSelector(func(path string) bool {
-			return !Supported(path)
-		})
 		limited := gitutil.NewLimitedFileReader(ctx, repo, committedRevision, maxReadBytes)
 		// The oversize registry for the paths the batch reader cannot carry.
 		// batch.OversizeBlob only knows blobs that streamed past IT, so a
@@ -14129,7 +14710,41 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 		// file has no record at all and the snapshot drops it for being NAMED
 		// with a newline.
 		fallback := newFallbackOversizeRegistry(repo, committedRevision, maxReadBytes)
+		// Each cat-file stream serializes request/response pairs. Distribute
+		// the ordered inventory across bounded readers of the same revision.
+		// Always take oversized metadata from the reader that read the path.
+		batches := []*gitutil.BatchFileReader{batch}
+		var shard map[string]int
+		if count := min(options.indexReaders, len(paths)/256); count > 1 {
+			extra := make([]*gitutil.BatchFileReader, count-1)
+			var start sync.WaitGroup
+			for i := range extra {
+				start.Go(func() { extra[i], _ = gitutil.NewBatchFileReader(ctx, repo, committedRevision) })
+			}
+			start.Wait()
+			for _, other := range extra {
+				if other != nil {
+					other.SetMaxBytes(maxReadBytes)
+					batches = append(batches, other)
+				}
+			}
+		}
+		if len(batches) > 1 {
+			shard = make(map[string]int, len(paths))
+			for i, p := range paths {
+				shard[p] = i % len(batches)
+			}
+		}
+		for _, reader := range batches {
+			reader.SetOversizePrefixSelector(func(path string) bool {
+				_, known := fallback.route.forPath(path)
+				return !known
+			})
+		}
 		read := func(path string) (string, bool) {
+			if listed != nil && !listed[path] && gitutil.IsCanonicalGitTreePath(path) {
+				return "", false
+			}
 			if !batch.IsPathSafe(path) {
 				// The batch protocol is line based, so a newline-bearing Git
 				// path needs the exact-object bounded reader. Sharing it across
@@ -14159,7 +14774,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 				}
 				return result.Content, true
 			}
-			content, ok, err := batch.ReadFile(path)
+			content, ok, err := batches[shard[path]].ReadFile(path)
 			if err != nil || !ok {
 				return "", false
 			}
@@ -14169,7 +14784,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			if over, ok := fallback.lookup(ctx, path); ok {
 				return over, true
 			}
-			blob, ok := batch.TakeOversizeBlob(path)
+			blob, ok := batches[shard[path]].TakeOversizeBlob(path)
 			if !ok {
 				return oversizeFile{}, false
 			}
@@ -14188,8 +14803,13 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			return content, true
 		}
 		closeReaders := func() error {
-			return errors.Join(batch.Close(), limited.Close())
+			err := limited.Close()
+			for _, reader := range batches {
+				err = errors.Join(err, reader.Close())
+			}
+			return err
 		}
+		aliases, skipped := resolveTreeLinks(links, paths, ignores, vendored, read, skipped)
 		prime := func(paths []string) error {
 			unsafeTreePaths := make([]string, 0, len(paths))
 			for _, path := range paths {
@@ -14210,6 +14830,8 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 			close:       closeReaders,
 			warnings:    warnings,
 			repoIgnored: ledger.report(),
+			aliases:     aliases,
+			skipped:     skipped,
 		}, nil
 	}
 	ignores, err := loadWorktreeIgnoreMatcher(repo, options.ignoreFiles, options.includeFiles)
@@ -14224,7 +14846,7 @@ func openSource(ctx context.Context, repo, committedRevision string, options sou
 	if options.trackRepoIgnored {
 		worktreeLedger = &repoIgnoreLedger{listingLimit: resolveMaxSourceFiles(options.maxFiles)}
 	}
-	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, ignores, len(options.includeFiles) > 0, worktreeLedger)
+	paths, sweepWarnings, mounts, err := worktreeSourceListing(ctx, repo, &ignores, len(options.includeFiles) > 0, worktreeLedger)
 	if err != nil {
 		return openedSource{}, err
 	}
@@ -14747,6 +15369,7 @@ func openManuallyConfinedWorktreeSource(repo string, paths []string, ignores ign
 // cannot re-establish as oversized resolves to no record rather than being
 // misreported.
 type fallbackOversizeRegistry struct {
+	route    languageRouter
 	repo     string
 	rev      string
 	maxBytes int64
@@ -14758,6 +15381,7 @@ type fallbackOversizeRegistry struct {
 
 func newFallbackOversizeRegistry(repo, rev string, maxBytes int64) *fallbackOversizeRegistry {
 	return &fallbackOversizeRegistry{
+		route:    newLanguageRouter(),
 		repo:     repo,
 		rev:      rev,
 		maxBytes: maxBytes,
@@ -14793,7 +15417,7 @@ func (r *fallbackOversizeRegistry) lookup(ctx context.Context, path string) (ove
 		blob, over, err := gitutil.OversizeBlobAtRev(ctx, r.repo, r.rev, path, r.maxBytes)
 		if err == nil && over {
 			prefix := blob.Prefix
-			if Supported(path) {
+			if _, known := r.route.forPath(path); known {
 				prefix = ""
 			}
 			record = &oversizeFile{Bytes: blob.Bytes, Hash: blob.Hash, Lines: blob.Lines, Prefix: prefix}
@@ -15460,6 +16084,10 @@ type gitDirExcluder struct {
 	// OMITS, so it is the one part that has to be able to stop when the caller
 	// has stopped waiting.
 	sweepCtx context.Context
+	// Pruned trees can reopen for nested graph policies. Keep the
+	// observation result for each admitted directory so that descending
+	// through it never charges the same tree to the sweep ledger twice.
+	prunedPolicies map[string]bool
 	// sweepBudget is how many directories this query's sweep may take on and
 	// sweepDirectories is what it has spent. One ledger for the whole query —
 	// every root, every pruned subtree, both listing paths. See
@@ -16976,6 +17604,15 @@ func trimTrailingPathSeparators(value string) string {
 	return value
 }
 
+// WorktreePathExists reports whether path, absolute or relative to repo, names an existing entry.
+// It resolves path one component at a time on repo's own volume, so an ancestor that is a link
+// or junction to a network share or another filesystem is rejected before the kernel follows it;
+// os.Lstat on the whole path would follow every ancestor.
+func WorktreePathExists(repo, path string) bool {
+	_, err := lstatSameVolumePath(repo, path)
+	return err == nil
+}
+
 func lstatSameVolumePath(base, path string) (os.FileInfo, error) {
 	resolver, err := newSameVolumePathResolver(base)
 	if err != nil {
@@ -17652,7 +18289,7 @@ func (g *gitDirExcluder) observeUnlistedDirs(seen map[string]struct{}) {
 			}
 		}
 	}
-	g.descendObserving(queue, queued, observeOnce)
+	g.descendObserving(queue, queued, observeOnce, nil)
 }
 
 // descendObserving reads each queued directory, observes every subdirectory it
@@ -17688,7 +18325,7 @@ func (g *gitDirExcluder) observeUnlistedDirs(seen map[string]struct{}) {
 // instead, and running the ledger out fails closed rather than falling silent.
 // spendSweepDirectory carries the argument for why that keeps the hiding place
 // shut.
-func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]struct{}, observeOnce func(string)) {
+func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]struct{}, observeOnce func(string), pruned map[string]bool) (nestedGraphPolicy bool) {
 	repoAbs, err := filepath.Abs(g.repo)
 	if err != nil {
 		g.hiddenEvidence++
@@ -17714,6 +18351,9 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 	sort.Strings(queue)
 	for cursor := 0; cursor < len(queue); cursor++ {
 		dir := queue[cursor]
+		if pruned != nil {
+			pruned[dir] = false
+		}
 		// Every directory in this queue was already charged to the ledger when
 		// it was admitted, so the read side owes nothing — it only has to notice
 		// a caller who has stopped waiting, since a queue admitted before the
@@ -17766,6 +18406,25 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 					_ = opened.Close()
 					return
 				}
+				// The root's own policy was already entered by the caller.
+				// Report deeper policies without opening ignored files or
+				// performing a second directory sweep.
+				if cursor > 0 && entry.Name() == graphIgnoreFileName && entry.Type().IsRegular() {
+					nestedGraphPolicy = true
+					// Mark each ancestor once, stopping at the sweep root.
+					// The current directory enters its own policy before pruning.
+					for parent := dir; pruned != nil && parent != queue[0]; {
+						slash := strings.LastIndexByte(parent, '/')
+						if slash < 0 {
+							break
+						}
+						parent = parent[:slash]
+						if pruned[parent] {
+							break
+						}
+						pruned[parent] = true
+					}
+				}
 				if !entry.IsDir() {
 					continue
 				}
@@ -17806,6 +18465,7 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 		}
 		_ = opened.Close()
 	}
+	return nestedGraphPolicy
 }
 
 // observePrunedSubtree reads the directories under one tree a CALLER is about to
@@ -17828,9 +18488,15 @@ func (g *gitDirExcluder) descendObserving(queue []string, queued map[string]stru
 // (before the prune decision), so admitSweepDirectory failing here only
 // stops descending into root's children — it does not lose root's own
 // pointer.
-func (g *gitDirExcluder) observePrunedSubtree(root string) {
+func (g *gitDirExcluder) observePrunedSubtree(root string) bool {
+	if result, ok := g.prunedPolicies[root]; ok {
+		return result
+	}
+	if g.prunedPolicies == nil {
+		g.prunedPolicies = make(map[string]bool)
+	}
 	if !g.admitSweepDirectory() {
-		return
+		return false
 	}
 	seen := map[string]struct{}{}
 	observeOnce := func(dir string) {
@@ -17840,7 +18506,7 @@ func (g *gitDirExcluder) observePrunedSubtree(root string) {
 		seen[dir] = struct{}{}
 		g.observe(dir)
 	}
-	g.descendObserving([]string{root}, map[string]struct{}{root: {}}, observeOnce)
+	return g.descendObserving([]string{root}, map[string]struct{}{root: {}}, observeOnce, g.prunedPolicies)
 }
 
 // promoteUnverifiedGitDirs closes rule 2 for the pointers this run could not
@@ -20544,7 +21210,7 @@ func repositoryHasGitMetadata(repo string) bool {
 type worktreeFilesLister func(context.Context, string) ([]string, error)
 
 func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := worktreeSourceListing(ctx, repo, ignores, hasIncludeFiles, ledger)
+	paths, warnings, _, err := worktreeSourceListing(ctx, repo, &ignores, hasIncludeFiles, ledger)
 	return paths, warnings, err
 }
 
@@ -20552,7 +21218,7 @@ func worktreeSourceFiles(ctx context.Context, repo string, ignores ignoreMatcher
 // skipped, repo-relative with forward slashes. A source that reads the working
 // tree must refuse every path at or below one of them, because the listing's
 // guarantee that nothing beneath a mount point is read depends on it.
-func worktreeSourceListing(ctx context.Context, repo string, ignores ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
+func worktreeSourceListing(ctx context.Context, repo string, ignores *ignoreMatcher, hasIncludeFiles bool, ledger *repoIgnoreLedger) (paths []string, warnings []ProviderWarning, mounts []string, err error) {
 	return worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, gitutil.ListWorktreeFiles)
 }
 
@@ -20564,18 +21230,19 @@ func worktreeSourceFilesWithLister(
 	ledger *repoIgnoreLedger,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, error) {
-	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, ignores, hasIncludeFiles, ledger, listWorktreeFiles)
+	paths, warnings, _, err := worktreeSourceListingWithLister(ctx, repo, &ignores, hasIncludeFiles, ledger, listWorktreeFiles)
 	return paths, warnings, err
 }
 
 func worktreeSourceListingWithLister(
 	ctx context.Context,
 	repo string,
-	ignores ignoreMatcher,
+	effective *ignoreMatcher,
 	hasIncludeFiles bool,
 	ledger *repoIgnoreLedger,
 	listWorktreeFiles worktreeFilesLister,
 ) ([]string, []ProviderWarning, []string, error) {
+	ignores := *effective
 	if !gitMetadataSafeForSubprocessContext(ctx, repo) {
 		err := gitMetadataRefusalError(repo)
 		// No Git process is started. The fallback treats every ambiguous vendored
@@ -20639,6 +21306,11 @@ func worktreeSourceListingWithLister(
 	// vendoredScanPath drop a path Git had just re-included, so vendorRules
 	// below is built from the FULL matcher, local excludes included.
 	finalIgnores := ignores.withoutLocalExcludes()
+	// reopened holds the paths Git ignored and an explicit include file brought
+	// back. They alone are judged by the full merged rules, .gitignore included,
+	// so an include file that reopens a directory still yields to a .gitignore
+	// rule naming one file inside it.
+	var reopened map[string]struct{}
 	if hasIncludeFiles {
 		// An explicit include file's negations are allowed to reach into ignored
 		// content; nothing else is, so the ignored listing is only ever requested
@@ -20647,9 +21319,11 @@ func worktreeSourceListingWithLister(
 		if ignoredErr != nil {
 			return nil, nil, nil, fmt.Errorf("list ignored Git worktree paths for explicit includes: %w", ignoredErr)
 		}
+		reopened = make(map[string]struct{})
 		for _, rel := range ignored {
 			if finalIgnores.Reincluded(filepath.ToSlash(rel), false) {
 				listed = append(listed, rel)
+				reopened[filepath.ToSlash(rel)] = struct{}{}
 			}
 		}
 	}
@@ -20681,6 +21355,17 @@ func worktreeSourceListingWithLister(
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	finalIgnores.nested = vendorRules.byDir
+	// Every other listed path is one Git itself lists: tracked, or untracked and
+	// not ignored. Git has already applied .gitignore and info/exclude to those,
+	// and it never hides a tracked file for them, so reapplying those rules could
+	// only drop a tracked file the committed-tree listing keeps.
+	listedIgnores := finalIgnores.withoutGitAppliedRules()
+	// Keep the policy used to filter whole-tree grep hits in sync with the
+	// listing. That grep reads the committed tree, whose paths are all tracked.
+	// Do not re-read nested files after the initial enumeration.
+	effective.rules = listedIgnores.rules
+	effective.nested = vendorRules.byDir
 	// Every `gitdir:` pointer this listing can reach is resolved before any
 	// verdict is asked, so the answer cannot depend on listing order.
 	// One lstat per listed path. Git lists index entries for files staged as
@@ -20758,11 +21443,12 @@ func worktreeSourceListingWithLister(
 		}
 		// Explicit ignore/include rules still arbitrate: an include file may have
 		// pulled this path back in, and its own rules may then exclude part of
-		// what it re-included. That verdict is taken BELOW, against finalIgnores
-		// and after the ledger has counted the candidate — dropping the path here
-		// would hide from the disclosure the very exclusion it exists to report,
-		// and would take the verdict from the matcher that still carries the
-		// checkout's own .git/info/exclude.
+		// what it re-included. That verdict is taken BELOW, after the ledger has
+		// counted the candidate: against listedIgnores for a path Git listed, and
+		// against finalIgnores only for one an include file reopened. Dropping
+		// the path here would hide from the disclosure the very exclusion it
+		// exists to report, and would take the verdict from the matcher that
+		// still carries the checkout's own .git/info/exclude.
 		//
 		// Git lists index entries for files staged as deleted and can list a
 		// symlink; the snapshot reads neither. Eligibility is decided BEFORE the
@@ -20774,14 +21460,18 @@ func worktreeSourceListingWithLister(
 			continue
 		}
 		ledger.noteListingCandidate()
-		if finalIgnores.Ignored(rel, false) {
+		verdict := listedIgnores
+		if _, ok := reopened[rel]; ok {
+			verdict = finalIgnores
+		}
+		if verdict.Ignored(rel, false) {
 			// Git's listing already applied the repository's exclude stack to
 			// UNTRACKED content (`--exclude-standard`), so a path that reaches
 			// this line and is dropped here is one Git would still show — a
 			// tracked file, or one an include file reopened. Disclosing those and
 			// nothing else is what keeps the report free of the ordinary
 			// build-output noise every repository gitignores.
-			finalIgnores.noteRepoExclusion(ledger, rel, false)
+			verdict.noteRepoExclusion(ledger, rel, false)
 			continue
 		}
 		seen[rel] = struct{}{}
@@ -21179,27 +21869,29 @@ func visitWalkWorktreeFilesWithRawLimit(
 			// being scanned, so `build/` in a committed `.gitignore` hid
 			// `build/dep/.git` -> `gitdir: ../../.dep-git` and the root-level,
 			// HEAD-damaged git directory it names was indexed in full. Read the
-			// directories for pointers, then stop. Both branches still return
-			// prune, so the set of walked FILES is unchanged.
+			// directories for pointers. A deeper graph policy can reopen
+			// specific files, never a Git or caller exclusion.
 			if rel != "" && stack.Ignored(rel, true) && !stack.MayIncludeDescendant(rel) {
-				gitDirs.observePrunedSubtree(rel)
-				// Disclose before pruning: skipping this directory means no child of
-				// it ever reaches the per-file noteRepoExclusion below, so a single
-				// `hidden/` line would otherwise remove an entire source tree from
-				// the corpus with nothing recorded at all.
-				stack.notePrunedRepoExclusion(ledger, rel, dirTracked)
-				frames = frames[:len(frames)-1]
-				continue
+				nestedPolicy := gitDirs.observePrunedSubtree(rel)
+				winner, _ := stack.decidingRule(rel, true)
+				if !nestedPolicy || !winner.origin.gitInvisible || winner.origin.callerControlled || stack.ignoredByGit(rel, true) {
+					// Disclose before pruning: skipping this directory means no child of
+					// it ever reaches the per-file noteRepoExclusion below, so a single
+					// `hidden/` line would otherwise remove an entire source tree from
+					// the corpus with nothing recorded at all.
+					stack.notePrunedRepoExclusion(ledger, rel, dirTracked)
+					frames = frames[:len(frames)-1]
+					continue
+				}
 			}
 			if rel != "" && skipVendoredDir(rel, name, stack, dirTracked) {
-				// Nothing in this tree is indexed, but a `.git` pointer in it
-				// names a git directory somewhere else — `vendor/dep/.git` ->
-				// `gitdir: ../../.dep-git` names a root-level directory that is
-				// indexed, and whose damaged HEAD puts it out of every other
-				// rule's reach. Read the directories, then stop.
-				gitDirs.observePrunedSubtree(rel)
-				frames = frames[:len(frames)-1]
-				continue
+				// Reuse the pointer sweep to discover policies deeper in a
+				// vendor tree. Per-file checks below still require an opt-in.
+				nested := gitDirs.observePrunedSubtree(rel)
+				if !nested || hasGitDirComponent(rel) || stack.ignoredByGit(rel, true) {
+					frames = frames[:len(frames)-1]
+					continue
+				}
 			}
 			if hasGitIndex && rel != "" && dirTracked != nil && !dirTracked(rel) && gitDirs.nestedWorkingTree(rel) {
 				// Preflight deliberately refuses Git enumeration on nested markers.
@@ -21314,13 +22006,14 @@ func visitWalkWorktreeFilesWithRawLimit(
 			frames = append(frames, worktreeWalkFrame{rel: rel})
 			continue
 		}
-		name := entry.Name()
 		// A linked worktree's `.git` is a FILE, so the directory decision above
 		// never sees it; the same unconditional rule applies.
 		if gitDirs.excluded(rel) {
 			continue
 		}
-		if isVendoredScanFile(rel, name) {
+		// A negation permits a walk into a vendor directory. Only the
+		// descendants named by a negation belong in the file listing.
+		if vendoredScanPath(rel, stack, dirTracked) {
 			continue
 		}
 		ledger.noteListingCandidate()
@@ -21364,9 +22057,18 @@ func visitWalkWorktreeFilesWithRawLimit(
 }
 
 func filterVendoredPaths(paths []string, ignores vendorIgnoreRules) []string {
+	return filterVendoredPathsVisit(paths, ignores, nil)
+}
+
+// filterVendoredPathsVisit is filterVendoredPaths that hands each dropped path
+// to dropped when it is not nil.
+func filterVendoredPathsVisit(paths []string, ignores vendorIgnoreRules, dropped func(string)) []string {
 	filtered := paths[:0]
 	for _, rel := range paths {
 		if vendoredPath(rel, ignores) {
+			if dropped != nil {
+				dropped(rel)
+			}
 			continue
 		}
 		filtered = append(filtered, rel)
@@ -21447,7 +22149,7 @@ func nestedIgnorePathsFromListing(paths []string) ([]string, error) {
 	candidates := make([]string, 0, min(len(paths), maxNestedIgnoreFiles))
 	for _, entry := range paths {
 		rel := filepath.ToSlash(entry)
-		if path.Base(rel) != ".gitignore" || !strings.Contains(rel, "/") {
+		if (path.Base(rel) != ".gitignore" && path.Base(rel) != graphIgnoreFileName) || !strings.Contains(rel, "/") {
 			continue
 		}
 		if len(candidates) >= maxNestedIgnoreFiles {
@@ -21714,7 +22416,11 @@ func jsLocalImportCandidates(importingPath, spec string) []string {
 		case ".jsx":
 			candidates = append(candidates, stem+".tsx")
 		}
-		return candidates
+		// A suffix such as .shared or .d can be part of a module stem.
+		// Keep exact matches first and preserve explicit script extensions.
+		if jsImporterExtension(ext) || !filepath.IsLocal(base) {
+			return candidates
+		}
 	}
 	for _, ext := range exts {
 		candidates = append(candidates, base+ext)
@@ -21872,8 +22578,10 @@ type manifestImportResolver struct {
 	jsImportMap         map[string]string
 	jsImportMapScopes   []jsImportMapScope
 	jsModuleFiles       map[string]string
+	jsPaths             []string // sorted, for explicit TypeScript filenames
 	tsPathMappings      []tsPathMapping
 	tsBaseURLDirs       []string
+	tsConfigName        string
 	pythonPackages      []string
 	pythonSourceRoots   []string
 	pythonPackageDirs   []pythonPackageDirMapping
@@ -21946,11 +22654,63 @@ var manifestImportFiles = []string{
 	"go.mod",
 	"package.json",
 	"tsconfig.json",
+	"jsconfig.json",
 	"pyproject.toml",
 	"setup.cfg",
 	"Cargo.toml",
 	"composer.json",
 	"pom.xml",
+}
+
+// visitManifestInputs enumerates the inputs read outside the source inventory
+// for import resolution. Both the Rust bridge and worktree verification use
+// this list, including negative reads of inferred module manifests and of the
+// tsconfig and jsconfig files above each JavaScript source. Verification
+// also supplies listed Cargo manifests to check their implicit crate roots.
+// The Rust bridge sends those manifests as source files already.
+func visitManifestInputs(ctx context.Context, goPaths, rustPaths, cargoPaths, dartPaths, jsPaths []string, selected map[string]bool, read contentReader, send func(string, string) error) error {
+	paths := append([]string{}, manifestImportFiles...)
+	paths = append(paths, "import-map.json", "importmap.json", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts")
+	paths = append(paths, inferGoModulesFromGoPaths(goPaths, read)...)
+	paths = append(paths, cargoPaths...)
+	paths = append(paths, inferCargoManifestsFromRustPaths(rustPaths, read)...)
+	// The nearest pubspec defines a Dart package even if it is excluded
+	// from the inventory. Check negative lookups on worktree reuse too.
+	dirs := make(map[string]bool)
+	for _, file := range dartPaths {
+		for dir := path.Dir(file); !dirs[dir]; dir = path.Dir(dir) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			dirs[dir] = true
+			paths = append(paths, path.Join(dir, "pubspec.yaml"))
+		}
+	}
+	seen := map[string]bool{}
+	if err := visitTSConfigInputs(ctx, jsPaths, read, func(path, source string) error {
+		seen[path] = true
+		if selected[path] {
+			return nil
+		}
+		return send(path, source)
+	}); err != nil {
+		return err
+	}
+	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if selected[path] || seen[path] {
+			continue
+		}
+		seen[path] = true
+		if data, ok := read(path); ok {
+			if err := send(path, data); err != nil {
+				return err
+			}
+		}
+	}
+	return ctx.Err()
 }
 
 // isManifestImportFile reports whether a repo-relative path is one of those manifests.
@@ -22005,12 +22765,7 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 		}
 		return resolver.jsWorkspacePackages[i].Name < resolver.jsWorkspacePackages[j].Name
 	})
-	if _, ok := readContent("tsconfig.json"); ok {
-		resolver.tsPathMappings = tsConfigPathMappings("tsconfig.json", readContent, nil)
-		if baseURL, ok := tsConfigBaseURL("tsconfig.json", readContent, nil); ok {
-			resolver.tsBaseURLDirs = []string{baseURL}
-		}
-	}
+	resolver.tsPathMappings, resolver.tsBaseURLDirs, resolver.tsConfigName = tsConfigImports(readContent)
 	for _, importMapPath := range []string{"import-map.json", "importmap.json"} {
 		if content, ok := readContent(importMapPath); ok {
 			resolver.jsImportMap = parseJSImportMapTargets(content)
@@ -22161,6 +22916,7 @@ func buildManifestImportResolver(files []FileRecord, readContent contentReader, 
 		}
 	}
 	sort.Strings(jsPaths)
+	resolver.jsPaths = jsPaths
 	for i, path := range jsPaths {
 		if i%stopPollStride == 0 && stopped(stop) {
 			return resolver
@@ -22545,83 +23301,122 @@ func jsManifestTarget(value any) string {
 	return ""
 }
 
-func parseTSConfigPaths(content string) []tsPathMapping {
-	return parseTSConfigPathsAt(content, "")
+// tsConfigs walks local configs in decreasing precedence. A stack visits
+// the child first, then the last parent and its ancestors before earlier
+// parents. Visiting a path once handles cycles and shared ancestors. Only
+// the Go engine's root aliases use it; visitTSConfigInputs supplies the
+// configs the Rust engine and worktree verification depend on.
+func tsConfigs(readContent contentReader) iter.Seq2[string, string] {
+	return func(yield func(string, string) bool) {
+		seen := map[string]bool{}
+		stack := []string{"tsconfig.json"}
+		for len(stack) > 0 {
+			path := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			if seen[path] {
+				continue
+			}
+			seen[path] = true
+			content, ok := readContent(path)
+			if !ok {
+				// JS projects use the same paths and extends rules. Prefer
+				// the TypeScript project when both root configs exist.
+				if path == "tsconfig.json" {
+					stack = append(stack, "jsconfig.json")
+				}
+				// Try the literal path first. A dotted name such as
+				// tsconfig.base can still omit the .json extension.
+				if !strings.HasSuffix(path, ".json") {
+					stack = append(stack, path+".json")
+				}
+				continue
+			}
+			if !yield(path, content) {
+				return
+			}
+			var cfg struct {
+				Extends any `json:"extends"`
+			}
+			if json.Unmarshal([]byte(stripJSONLineComments(content)), &cfg) != nil {
+				continue
+			}
+			parents, ok := cfg.Extends.([]any)
+			if !ok {
+				parents = []any{cfg.Extends}
+			}
+			for _, parent := range parents {
+				spec, _ := parent.(string)
+				if next, ok := resolveTSConfigExtendsPath(path, spec); ok {
+					stack = append(stack, next)
+				}
+			}
+		}
+	}
 }
 
-func tsConfigPathMappings(path string, readContent contentReader, seen map[string]bool) []tsPathMapping {
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	if path == "" {
-		return nil
+func tsConfigImports(readContent contentReader) ([]tsPathMapping, []string, string) {
+	var root string
+	type mapping struct {
+		dir     string
+		targets []any
 	}
-	if seen == nil {
-		seen = map[string]bool{}
+	byPattern := map[string]mapping{}
+	var baseURLs []string
+	for path, content := range tsConfigs(readContent) {
+		if root == "" {
+			root = path
+		}
+		var cfg struct {
+			CompilerOptions struct {
+				BaseURL any `json:"baseUrl"`
+				Paths   any `json:"paths"`
+			} `json:"compilerOptions"`
+		}
+		if json.Unmarshal([]byte(stripJSONLineComments(content)), &cfg) != nil {
+			continue
+		}
+		dir := filepath.Dir(path)
+		if value, ok := cfg.CompilerOptions.BaseURL.(string); ok && baseURLs == nil {
+			// An explicit empty baseUrl means the declaring config's directory.
+			if value == "" {
+				value = "."
+			}
+			baseURLs = []string{normalizeTSConfigRelativePath(value, dir)}
+		}
+		// Ignore malformed entries independently, as the Rust resolver does.
+		paths, _ := cfg.CompilerOptions.Paths.(map[string]any)
+		// Match the Rust resolver's sorted JSON keys when two keys trim to the same pattern.
+		for _, key := range sortedKeysOf(paths) {
+			pattern := strings.TrimSpace(key)
+			targets, _ := paths[key].([]any)
+			if _, exists := byPattern[pattern]; !exists && pattern != "" && len(targets) > 0 {
+				byPattern[pattern] = mapping{dir, targets}
+			}
+		}
 	}
-	if seen[path] {
-		return nil
-	}
-	seen[path] = true
-	content, ok := readContent(path)
-	if !ok {
-		return nil
-	}
+	// The effective baseUrl can come from a different config than paths.
+	// Without baseUrl each pattern stays relative to its declaring config.
 	var mappings []tsPathMapping
-	if extendsPath, ok := resolveTSConfigExtendsPath(path, parseTSConfigExtends(content)); ok {
-		mappings = append(mappings, tsConfigPathMappings(extendsPath, readContent, seen)...)
+	for _, pattern := range sortedKeysOf(byPattern) {
+		m := byPattern[pattern]
+		if baseURLs != nil {
+			m.dir = baseURLs[0]
+		}
+		var targets []string
+		for _, value := range m.targets {
+			raw, ok := value.(string)
+			if !ok {
+				continue
+			}
+			if target := normalizeTSConfigRelativePath(raw, m.dir); target != "" {
+				targets = append(targets, target)
+			}
+		}
+		if len(targets) > 0 {
+			mappings = append(mappings, tsPathMapping{Pattern: pattern, Targets: targets})
+		}
 	}
-	mappings = append(mappings, parseTSConfigPathsAt(content, filepath.Dir(path))...)
-	return mergeTSPathMappings(mappings)
-}
-
-func parseTSConfigExtends(content string) string {
-	var data struct {
-		Extends string `json:"extends"`
-	}
-	if err := json.Unmarshal([]byte(stripJSONLineComments(content)), &data); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(data.Extends)
-}
-
-func tsConfigBaseURL(path string, readContent contentReader, seen map[string]bool) (string, bool) {
-	path = filepath.ToSlash(strings.TrimSpace(path))
-	if path == "" {
-		return "", false
-	}
-	if seen == nil {
-		seen = map[string]bool{}
-	}
-	if seen[path] {
-		return "", false
-	}
-	seen[path] = true
-	content, ok := readContent(path)
-	if !ok {
-		return "", false
-	}
-	baseURL := ""
-	found := false
-	if extendsPath, ok := resolveTSConfigExtendsPath(path, parseTSConfigExtends(content)); ok {
-		baseURL, found = tsConfigBaseURL(extendsPath, readContent, seen)
-	}
-	if current, ok := parseTSConfigBaseURLAt(content, filepath.Dir(path)); ok {
-		baseURL = current
-		found = true
-	}
-	return baseURL, found
-}
-
-func parseTSConfigBaseURLAt(content, configDir string) (string, bool) {
-	var data struct {
-		CompilerOptions struct {
-			BaseURL *string `json:"baseUrl"`
-		} `json:"compilerOptions"`
-	}
-	if err := json.Unmarshal([]byte(stripJSONLineComments(content)), &data); err != nil || data.CompilerOptions.BaseURL == nil {
-		return "", false
-	}
-	baseURL := normalizeTSConfigRelativePath(*data.CompilerOptions.BaseURL, configDir)
-	return baseURL, true
+	return mappings, baseURLs, root
 }
 
 func resolveTSConfigExtendsPath(currentPath, spec string) (string, bool) {
@@ -22634,64 +23429,10 @@ func resolveTSConfigExtendsPath(currentPath, spec string) (string, bool) {
 		baseDir = ""
 	}
 	resolved := filepath.ToSlash(filepath.Clean(filepath.Join(baseDir, spec)))
-	if filepath.Ext(resolved) == "" {
-		resolved += ".json"
-	}
 	if strings.HasPrefix(resolved, "../") || resolved == ".." {
 		return "", false
 	}
 	return strings.TrimPrefix(resolved, "./"), true
-}
-
-func mergeTSPathMappings(mappings []tsPathMapping) []tsPathMapping {
-	byPattern := map[string]tsPathMapping{}
-	for _, mapping := range mappings {
-		if mapping.Pattern == "" || len(mapping.Targets) == 0 {
-			continue
-		}
-		byPattern[mapping.Pattern] = mapping
-	}
-	out := make([]tsPathMapping, 0, len(byPattern))
-	for _, pattern := range sortedKeysOf(byPattern) {
-		out = append(out, byPattern[pattern])
-	}
-	return out
-}
-
-func parseTSConfigPathsAt(content, configDir string) []tsPathMapping {
-	var data struct {
-		CompilerOptions struct {
-			Paths map[string][]string `json:"paths"`
-		} `json:"compilerOptions"`
-	}
-	if err := json.Unmarshal([]byte(stripJSONLineComments(content)), &data); err != nil {
-		return nil
-	}
-	var mappings []tsPathMapping
-	for pattern, targets := range data.CompilerOptions.Paths {
-		pattern = strings.TrimSpace(pattern)
-		if pattern == "" || len(targets) == 0 {
-			continue
-		}
-		var cleanTargets []string
-		for _, target := range targets {
-			target = normalizeTSConfigPathTarget(target, configDir)
-			if target != "" {
-				cleanTargets = append(cleanTargets, target)
-			}
-		}
-		if len(cleanTargets) > 0 {
-			mappings = append(mappings, tsPathMapping{Pattern: pattern, Targets: cleanTargets})
-		}
-	}
-	sort.Slice(mappings, func(i, j int) bool {
-		return mappings[i].Pattern < mappings[j].Pattern
-	})
-	return mappings
-}
-
-func normalizeTSConfigPathTarget(target, configDir string) string {
-	return normalizeTSConfigRelativePath(target, configDir)
 }
 
 func normalizeTSConfigRelativePath(target, configDir string) string {
@@ -22707,9 +23448,6 @@ func normalizeTSConfigRelativePath(target, configDir string) string {
 		configDir = ""
 	}
 	configDir = strings.Trim(configDir, "/")
-	if configDir == "" {
-		return strings.TrimPrefix(target, "./")
-	}
 	resolved := filepath.ToSlash(filepath.Clean(filepath.Join(configDir, target)))
 	if resolved == "." {
 		return ""
@@ -23299,14 +24037,15 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 			}, true
 		}
 	}
-	for _, mapping := range resolver.tsPathMappings {
-		if targetModule, ok := applyTSPathMapping(mapping, spec); ok {
-			if path, resolved := resolver.resolveJSModulePath(targetModule); resolved && path != filepath.ToSlash(importingPath) {
+	if mapping, wildcard := resolver.tsPathTargets(spec); mapping.Targets != nil {
+		for _, target := range mapping.Targets {
+			targetModule := strings.Replace(target, "*", wildcard, 1)
+			if path, resolved := resolver.resolveTSModulePath(targetModule); resolved && path != filepath.ToSlash(importingPath) {
 				return manifestImportResolution{
 					Path:         path,
 					Confidence:   0.9,
 					Scope:        "module",
-					Reason:       "JS/TS path alias resolved through tsconfig.json",
+					Reason:       "JS/TS path alias resolved through " + resolver.tsConfigName,
 					EvidenceKind: "tsconfig_paths_import",
 				}, true
 			}
@@ -23314,17 +24053,29 @@ func (resolver manifestImportResolver) resolveJSImport(importingPath, spec strin
 	}
 	for _, baseURL := range resolver.tsBaseURLDirs {
 		targetModule := filepath.ToSlash(filepath.Join(baseURL, spec))
-		if path, resolved := resolver.resolveJSModulePath(targetModule); resolved && path != filepath.ToSlash(importingPath) {
+		if path, resolved := resolver.resolveTSModulePath(targetModule); resolved && path != filepath.ToSlash(importingPath) {
 			return manifestImportResolution{
 				Path:         path,
 				Confidence:   0.88,
 				Scope:        "module",
-				Reason:       "JS/TS bare module import resolved through tsconfig.json baseUrl",
+				Reason:       "JS/TS bare module import resolved through " + resolver.tsConfigName + " baseUrl",
 				EvidenceKind: "tsconfig_baseurl_import",
 			}, true
 		}
 	}
 	return manifestImportResolution{}, false
+}
+
+// An explicit TypeScript source names a file. A stem lookup could instead
+// return a sibling .js or an index file, or hide a missing target.
+func (resolver manifestImportResolver) resolveTSModulePath(module string) (string, bool) {
+	switch strings.ToLower(filepath.Ext(module)) {
+	case ".ts", ".tsx":
+		_, found := slices.BinarySearch(resolver.jsPaths, module)
+		return module, found
+	default:
+		return resolver.resolveJSModulePath(module)
+	}
 }
 
 func (resolver manifestImportResolver) resolveScopedJSImportMap(importingPath, spec string) (string, bool) {
@@ -23470,38 +24221,30 @@ func (resolver manifestImportResolver) resolveJSModulePath(module string) (strin
 	return "", false
 }
 
-func applyTSPathMapping(mapping tsPathMapping, spec string) (string, bool) {
-	pattern := filepath.ToSlash(strings.TrimSpace(mapping.Pattern))
-	spec = filepath.ToSlash(strings.TrimSpace(spec))
-	star := strings.Index(pattern, "*")
-	if star < 0 {
-		if spec != pattern {
-			return "", false
-		}
-		for _, target := range mapping.Targets {
-			target = filepath.ToSlash(strings.TrimSpace(target))
-			if target != "" {
-				return target, true
+// tsPathTargets picks the exact alias or the wildcard with the longest
+// matching prefix. Only targets of the winning pattern are alternatives.
+func (resolver manifestImportResolver) tsPathTargets(spec string) (tsPathMapping, string) {
+	var best tsPathMapping
+	var wildcard string
+	longest := -1
+	for _, mapping := range resolver.tsPathMappings {
+		prefix, suffix, star := strings.Cut(mapping.Pattern, "*")
+		if !star {
+			if spec == mapping.Pattern {
+				return mapping, ""
 			}
-		}
-		return "", false
-	}
-	prefix, suffix := pattern[:star], pattern[star+1:]
-	if !strings.HasPrefix(spec, prefix) || !strings.HasSuffix(spec, suffix) {
-		return "", false
-	}
-	wildcard := strings.TrimSuffix(strings.TrimPrefix(spec, prefix), suffix)
-	for _, target := range mapping.Targets {
-		target = filepath.ToSlash(strings.TrimSpace(target))
-		if target == "" {
 			continue
 		}
-		if strings.Contains(target, "*") {
-			return strings.Replace(target, "*", wildcard, 1), true
+		if len(prefix) <= longest {
+			continue
 		}
-		return target, true
+		if rest, ok := strings.CutPrefix(spec, prefix); ok {
+			if match, ok := strings.CutSuffix(rest, suffix); ok {
+				longest, best, wildcard = len(prefix), mapping, match
+			}
+		}
 	}
-	return "", false
+	return best, wildcard
 }
 
 func jsLikeExtension(ext string) bool {
@@ -24625,6 +25368,9 @@ func scanJSImports(content string) []string {
 			seen[module] = struct{}{}
 		}
 	}
+	for _, match := range importedJavaScriptNamesNamedImport.FindAllStringSubmatch(content, -1) {
+		add(match[2])
+	}
 	for _, module := range scanImports(content, scanJSImportsRe) {
 		add(module)
 	}
@@ -24636,6 +25382,10 @@ func scanJSImports(content string) []string {
 	}
 	return sortedKeys(seen)
 }
+
+const jsImportComments = `(?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))+`
+
+var jsImportHint = regexp.MustCompile(`^` + jsImportComments)
 
 var scanJSDynamicImportExpressionsCallRe = regexp.MustCompile(`\b(?:require|import)\s*\(`)
 
@@ -24656,7 +25406,12 @@ func scanJSDynamicImportExpressions(content string) []string {
 			continue
 		}
 		open += loc[0]
-		close := findMatchingStaticDelimiter(content, open, '(', ')')
+		// Bundler hints can contain commas, quotes and unmatched parentheses.
+		// Skip them before splitting arguments or looking for the closing ')'.
+		if hint := jsImportHint.FindStringIndex(content[open+1:]); hint != nil {
+			open += hint[1]
+		}
+		close := matchingStaticDelimiterAfterOpen(content, open+1, '(', ')')
 		if close < 0 {
 			continue
 		}
@@ -24828,30 +25583,95 @@ var (
 	importedJavaScriptNamesRequireDefaultExpr = regexp.MustCompile(`(?m)\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*([^\n)]+)\s*\)`)
 )
 
+// A method name is a property key, not a lexical binding. Ignore the
+// declaration itself when checking for a call with that same spelling.
+func jsMethodCallsImport(from SymbolRecord, block string, imports map[string][]string) bool {
+	if from.Kind != "method" || len(imports[from.Name]) == 0 || !jsImporterExtension(filepath.Ext(from.FilePath)) || symbolFlowParameterNames(from)[from.Name] {
+		return false
+	}
+	_, body, ok := strings.Cut(block, ")")
+	if !ok {
+		return false
+	}
+	_, called := callLikeIdentifiers(body, from.Language)[from.Name]
+	return called
+}
+
+// Expose static async loaders under their local component spelling.
+// The template pass decides whether the component is actually rendered.
+const jsAsyncLoader = `\(\s*\)\s*=>\s*import\s*\((?:` + jsImportComments + `)?\s*['"]([^'"]+)['"]\s*\)`
+
+var jsAsyncComponent = regexp.MustCompile(`\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*defineAsyncComponent\s*\(\s*` + jsAsyncLoader)
+var jsComponentsOption = regexp.MustCompile(`\bcomponents\s*:\s*\{([^{}]*)\}`)
+var jsAsyncOption = regexp.MustCompile(`\b([A-Za-z_$][\w$]*)\s*:\s*` + jsAsyncLoader)
+
 func importedJavaScriptNames(content string) map[string][]string {
+	imports, _ := jsNamesAndAliases(content)
+	return imports
+}
+
+func jsNamesAndAliases(content string) (map[string][]string, map[string]string) {
+	return jsImportBindings(content, false)
+}
+
+func jsImportBindings(content string, forTemplate bool) (map[string][]string, map[string]string) {
+	aliases := map[string]string{}
 	imports := map[string][]string{}
 	constants := staticJSStringConstants(content)
 	add := func(local, module string) {
 		local = strings.TrimSpace(local)
 		module = strings.TrimSpace(module)
+		if prev, exists := imports[local]; exists && prev == nil {
+			return
+		}
 		if local != "" && module != "" {
 			imports[local] = append(imports[local], module)
 		}
 	}
+	// Only a default import denotes the SFC itself. Keep other local
+	// names present but unresolved so they still shadow global tags.
+	addMember := func(original, local, module string) {
+		if forTemplate && original != "default" {
+			if local != "" {
+				imports[local] = nil
+			}
+			return
+		}
+		add(local, module)
+	}
+	if strings.Contains(content, "import") {
+		for _, m := range jsAsyncComponent.FindAllStringSubmatch(content, -1) {
+			add(m[1], m[2])
+		}
+		if !forTemplate {
+			for _, option := range jsComponentsOption.FindAllStringSubmatch(content, -1) {
+				for _, m := range jsAsyncOption.FindAllStringSubmatch(option[1], -1) {
+					add(m[1], m[2])
+				}
+			}
+		}
+	}
 	for _, match := range importedJavaScriptNamesNamedImport.FindAllStringSubmatch(content, -1) {
 		for _, item := range strings.Split(match[1], ",") {
-			add(javascriptImportedLocalName(item), match[2])
+			original, local := javascriptImportNames(item)
+			addMember(original, local, match[2])
+			if original != local {
+				aliases[local] = original
+			}
 		}
 	}
 	for _, match := range importedJavaScriptNamesDefaultImport.FindAllStringSubmatch(content, -1) {
 		add(match[1], match[2])
+		// The local spelling is not a request for a named export.
+		aliases[match[1]] = "default"
 	}
 	for _, match := range importedJavaScriptNamesNamespaceImport.FindAllStringSubmatch(content, -1) {
-		add(match[1], match[2])
+		addMember("*", match[1], match[2])
 	}
 	for _, match := range importedJavaScriptNamesRequireNamed.FindAllStringSubmatch(content, -1) {
 		for _, item := range strings.Split(match[1], ",") {
-			add(javascriptImportedLocalName(item), match[2])
+			original, local := javascriptImportNames(item)
+			addMember(original, local, match[2])
 		}
 	}
 	for _, match := range importedJavaScriptNamesRequireDefault.FindAllStringSubmatch(content, -1) {
@@ -24866,7 +25686,8 @@ func importedJavaScriptNames(content string) map[string][]string {
 			continue
 		}
 		for _, item := range strings.Split(match[1], ",") {
-			add(javascriptImportedLocalName(item), module)
+			original, local := javascriptImportNames(item)
+			addMember(original, local, module)
 		}
 	}
 	for _, match := range importedJavaScriptNamesRequireDefaultExpr.FindAllStringSubmatch(content, -1) {
@@ -24877,7 +25698,7 @@ func importedJavaScriptNames(content string) map[string][]string {
 			add(match[1], module)
 		}
 	}
-	return imports
+	return imports, aliases
 }
 
 var importedKotlinNamesImportRe = regexp.MustCompile(`(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?`)
@@ -24910,28 +25731,107 @@ func importedKotlinNames(content string) map[string][]string {
 // resolved `src/config/mod.rs` also matched `src/cli/config/mod.rs`.
 const resolvedImportPathPrefix = "\x00resolved\x00"
 
+// missingTSPathAlias marks an explicit alias with no local target. Keep
+// the authored specifier for external evidence, but never guess a local
+// file by suffix or by a matching exported name.
+const missingTSPathAlias = "\x00missing-ts-alias\x00"
+
 func resolvedImportedNameModules(importingPath string, imports map[string][]string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader) map[string][]string {
+	resolved, _ := resolvedImportedNameModulesWithAliases(importingPath, imports, manifestImports, knownFiles, readContent, nil, nil)
+	return resolved
+}
+
+// Keep the complete module graph for imports and types. A call can use
+// the final member spelling only after its explicit re-export chain, never
+// to select a private declaration in one of the forwarding modules.
+func resolvedImportedNameModulesWithAliases(importingPath string, imports map[string][]string, manifestImports manifestImportResolver, knownFiles map[string]bool, readContent contentReader, aliases, direct map[string]string) (resolved, calls map[string][]string) {
 	if len(imports) == 0 {
-		return imports
+		return imports, imports
 	}
+	forwarders := map[string][]string{}
 	readCached := cachingContentReader(readContent)
 	reexportCache := map[string][]string{}
-	resolved := make(map[string][]string, len(imports))
+	localExports := map[string]map[string]string{}
+	resolved = make(map[string][]string, len(imports))
 	for name, modules := range imports {
 		resolved[name] = append(resolved[name], modules...)
 		for _, module := range modules {
 			targetPath, _ := resolveImportSpecPath(importingPath, module, manifestImports, knownFiles, readCached)
 			if targetPath == "" {
+				// The catch-all "*" alone says nothing about whether a bare
+				// package import was intended to name a local alias.
+				if jsImporterExtension(filepath.Ext(importingPath)) && !strings.HasPrefix(module, ".") {
+					if mapping, _ := manifestImports.tsPathTargets(module); mapping.Pattern != "" && mapping.Pattern != "*" {
+						resolved[name] = append(resolved[name], missingTSPathAlias)
+					}
+				}
 				continue
 			}
 			resolved[name] = append(resolved[name], resolvedImportPathPrefix+targetPath)
-			for _, reexport := range resolvedJavaScriptReexportTargets(targetPath, name, manifestImports, knownFiles, readCached, map[string]bool{}, reexportCache, 0) {
+			member := name
+			if aliases[name] != "" {
+				member = aliases[name]
+			}
+			// Preserve the directly imported module before sorting the closure.
+			if direct != nil && len(modules) == 1 {
+				direct[name] = targetPath
+			}
+			// Follow an unambiguous named barrel chain using the spelling
+			// visible in each module, retaining the local name at the call site.
+			if aliases != nil && javaScriptReexportCandidate(targetPath) {
+				for depth := 0; depth < 8; depth++ {
+					source, ok := readCached(targetPath)
+					if !ok {
+						break
+					}
+					original, spec := jsNamedReexport(source, member)
+					if original == "" {
+						if _, seen := localExports[targetPath]; !seen {
+							localExports[targetPath] = jsLocalExportAliases(targetPath, source)
+						}
+						if local := localExports[targetPath][member]; local != "" {
+							member, aliases[name] = local, local
+						}
+						break
+					}
+					forwarders[name] = append(forwarders[name], resolvedImportPathPrefix+targetPath)
+					aliases[name] = original
+					next, ok := resolveImportSpecPath(targetPath, spec, manifestImports, knownFiles, readCached)
+					if !ok || next == "" || slices.Contains(resolved[name], resolvedImportPathPrefix+next) {
+						break
+					}
+					resolved[name] = append(resolved[name], resolvedImportPathPrefix+next)
+					targetPath = next
+					member = original
+				}
+			}
+			for _, reexport := range resolvedJavaScriptReexportTargets(targetPath, member, manifestImports, knownFiles, readCached, map[string]bool{}, reexportCache, 0) {
 				resolved[name] = append(resolved[name], resolvedImportPathPrefix+reexport)
 			}
 		}
 		resolved[name] = uniqueStrings(resolved[name])
 	}
-	return resolved
+	if len(forwarders) == 0 {
+		return resolved, resolved
+	}
+	calls = maps.Clone(resolved)
+	for name, paths := range forwarders {
+		// Keep terminal wildcard targets and authored specifiers for
+		// external evidence. Never fall back to a barrel on a broken chain.
+		var targets []string
+		var found bool
+		for _, module := range resolved[name] {
+			if !slices.Contains(paths, module) {
+				targets = append(targets, module)
+				found = found || strings.HasPrefix(module, resolvedImportPathPrefix)
+			}
+		}
+		if !found {
+			targets = append(targets, missingTSPathAlias)
+		}
+		calls[name] = targets
+	}
+	return resolved, calls
 }
 
 func cachingContentReader(readContent contentReader) contentReader {
@@ -25047,19 +25947,115 @@ func resolvedJavaScriptStarReexportClosure(path string, manifestImports manifest
 	return out
 }
 
+var jsDefaultDeclaration = regexp.MustCompile(`(?m)(?:^|[;}])\s*(?:export\s+default\s+|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)(?:async\s+)?(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)`)
+var jsDefaultBinding = regexp.MustCompile(`(?m)(?:^|[;}])\s*(?:export\s+default\b\s*|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)((?:\(\s*)*)([A-Za-z_$][\w$]*)((?:\s*\))*)[ \t\r]*(?:;|$)`)
+
+// Leave the closing brace available as the next statement's boundary.
+var jsLocalExportPattern = regexp.MustCompile(`(?m)(?:^|[;}])\s*export\s*\{([^}]+)`)
+var jsExportFrom = regexp.MustCompile(`^\s*from\b`)
 var jsNamedReexportPattern = regexp.MustCompile(`(?ms)^\s*export\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]`)
-var jsStarReexportPattern = regexp.MustCompile(`(?m)^\s*export\s+(?:type\s+)?\*\s+from\s+['"]([^'"]+)['"]`)
+var jsStarReexportPattern = regexp.MustCompile(`(?m)^\s*export\s+(?:type\s+)?(\*)\s+from\s+['"]([^'"]+)['"]`)
+
+// Export lists can follow another statement on the same line. Scan masked
+// source so comments and literals cannot introduce exports. A following
+// "from" names a different module, not a local binding.
+func jsLocalExportLists(code string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for _, match := range jsLocalExportPattern.FindAllStringSubmatchIndex(code, -1) {
+			tail, closed := strings.CutPrefix(code[match[1]:], "}")
+			if !closed || jsExportFrom.MatchString(tail) {
+				continue
+			}
+			if !yield(code[match[2]:match[3]]) {
+				return
+			}
+		}
+	}
+}
+
+// Local exports include named declarations, default bindings and CommonJS
+// assignments.
+func jsLocalExportAliases(path, source string) map[string]string {
+	if !strings.Contains(source, "export") {
+		return nil
+	}
+	defaults := strings.Contains(source, "default") || strings.Contains(source, "module")
+	if !defaults && !strings.Contains(source, " as") {
+		return nil
+	}
+	code := stripCodeLiteralsAndComments(source)
+	out := map[string]string{}
+	if name, _ := jsAnonymousDefault(path, code); name != "" {
+		out["default"] = name
+	} else if defaults {
+		if match := jsDefaultDeclaration.FindStringSubmatch(code); match != nil {
+			out["default"] = match[1]
+		} else if match := jsDefaultBinding.FindStringSubmatch(code); match != nil && strings.Count(match[1], "(") == strings.Count(match[3], ")") {
+			// Only balanced parentheses around a single identifier are transparent.
+			out["default"] = match[2]
+		}
+	}
+	for list := range jsLocalExportLists(code) {
+		for _, item := range strings.Split(list, ",") {
+			fields := strings.Fields(item)
+			if len(fields) == 3 && fields[1] == "as" && fields[0] != "type" {
+				local, name := fields[0], fields[2]
+				if _, duplicate := out[name]; duplicate {
+					local = ""
+				}
+				out[name] = local
+			}
+		}
+	}
+	return out
+}
+
+type jsReexport struct{ names, spec string }
+
+// Match the quoted path on the original source, but require a live export
+// statement and read the binding list from its byte-preserving code mask.
+func jsReexports(content string, pattern *regexp.Regexp) []jsReexport {
+	matches := pattern.FindAllStringSubmatchIndex(content, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	code := stripCodeLiteralsAndComments(content)
+	var exports []jsReexport
+	for _, match := range matches {
+		if !strings.HasPrefix(strings.TrimSpace(code[match[0]:match[1]]), "export") {
+			continue
+		}
+		exports = append(exports, jsReexport{
+			names: code[match[2]:match[3]],
+			spec:  content[match[4]:match[5]],
+		})
+	}
+	return exports
+}
+
+func jsNamedReexport(content, name string) (string, string) {
+	var member, spec string
+	for _, match := range jsReexports(content, jsNamedReexportPattern) {
+		for _, item := range strings.Split(match.names, ",") {
+			original, exported := javascriptImportNames(item)
+			if exported == name {
+				if member != "" {
+					return "", ""
+				}
+				member, spec = original, match.spec
+			}
+		}
+	}
+	return member, spec
+}
 
 func javascriptNamedReexportModulesForName(content, name string) []string {
 	var modules []string
-	for _, match := range jsNamedReexportPattern.FindAllStringSubmatch(content, -1) {
-		if len(match) != 3 {
-			continue
-		}
-		for _, item := range strings.Split(stripJSLineComments(match[1]), ",") {
+	for _, match := range jsReexports(content, jsNamedReexportPattern) {
+		for _, item := range strings.Split(match.names, ",") {
 			imported, local := javascriptImportNames(item)
 			if imported == name || local == name {
-				modules = append(modules, match[2])
+				modules = append(modules, match.spec)
 				break
 			}
 		}
@@ -25069,23 +26065,10 @@ func javascriptNamedReexportModulesForName(content, name string) []string {
 
 func javascriptStarReexportModules(content string) []string {
 	var modules []string
-	for _, match := range jsStarReexportPattern.FindAllStringSubmatch(content, -1) {
-		if len(match) == 2 {
-			modules = append(modules, match[1])
-		}
+	for _, match := range jsReexports(content, jsStarReexportPattern) {
+		modules = append(modules, match.spec)
 	}
 	return uniqueStrings(modules)
-}
-
-func stripJSLineComments(content string) string {
-	var lines []string
-	for _, line := range strings.Split(content, "\n") {
-		if i := strings.Index(line, "//"); i >= 0 {
-			line = line[:i]
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n")
 }
 
 func uniqueStrings(values []string) []string {
@@ -25498,6 +26481,24 @@ func pythonFromImportModuleSpec(module, imported string) string {
 }
 
 func importedNameMatchesFile(modules []string, importingPath, targetPath string) bool {
+	// A resolved JS/TS import (including its re-exports) takes precedence
+	// over suffix guesses from the authored specifier.
+	if jsImporterExtension(filepath.Ext(importingPath)) {
+		authoritative := false
+		for _, module := range modules {
+			if module == missingTSPathAlias {
+				authoritative = true
+			} else if path, ok := strings.CutPrefix(module, resolvedImportPathPrefix); ok {
+				if path == targetPath {
+					return true
+				}
+				authoritative = true
+			}
+		}
+		if authoritative {
+			return false
+		}
+	}
 	for _, module := range modules {
 		if importModuleMatchesFile(module, importingPath, targetPath) {
 			return true
@@ -26192,6 +27193,89 @@ func routeLiteralsWithConstants(content string, constants map[string]string) []s
 		}
 	}
 	return sortedKeys(seen)
+}
+
+var jsHTTPVerbCall = regexp.MustCompile(`\b(get|post|put|patch|delete|head|options)\s*\(`)
+var jsHTTPWrapper = regexp.MustCompile(`(?m)^\s*export\s+(?:(?:async\s+)?function\s+|(?:const|let|var)\s+)(get|post|put|patch|delete|head|options)\s*(?:=\s*(?:async\s+)?)?(?:<[^>\n]+>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::\s*[^={;\n]+)?\s*(?:=>\s*)?(?:\{\s*return\s+)?(?:await\s+)?([\w$]+)(?:\.(\w+))?\s*(?:<[^>\n]+>\s*)?\(`)
+var jsAxiosInstance = regexp.MustCompile(`(?m)^\s*(?:const|let|var)\s+([\w$]+)\s*=\s*axios\.create\s*\(`)
+
+// Use the resolved module, never a filename heuristic. A file named
+// http.js can export server registrations alongside request helpers.
+func jsClientVerbs(imports map[string][]string, aliases map[string]string, read contentReader) map[string]bool {
+	var clients map[string]bool
+	for name, modules := range imports {
+		switch name {
+		case "get", "post", "put", "patch", "delete", "head", "options":
+		default:
+			continue
+		}
+		member := name
+		if aliases[name] != "" {
+			member = aliases[name]
+		}
+		for _, m := range modules {
+			path, ok := strings.CutPrefix(m, resolvedImportPathPrefix)
+			if !ok {
+				continue
+			}
+			source, ok := read(path)
+			if !ok {
+				continue
+			}
+			// A comment or literal cannot declare a client wrapper or
+			// establish that the wrapper receiver is an Axios instance.
+			code := stripCodeLiteralsAndComments(source)
+			for _, match := range jsHTTPWrapper.FindAllStringSubmatch(code, -1) {
+				if match[1] != member {
+					continue
+				}
+				client := match[2] == "fetch" && match[3] == "" || match[2] == "axios"
+				if match[3] == member {
+					for _, instance := range jsAxiosInstance.FindAllStringSubmatch(code, -1) {
+						client = client || instance[1] == match[2]
+					}
+				}
+				if client {
+					if clients == nil {
+						clients = map[string]bool{}
+					}
+					clients[name] = true
+				}
+			}
+		}
+	}
+	return clients
+}
+
+// Ignore bare verbs imported from HTTP helpers in the route-literal
+// fallback. Keep receiver registrations and other calls on the same line.
+func maskJSClientCalls(block string, clients map[string]bool, from SymbolRecord) string {
+	if len(clients) == 0 {
+		return block
+	}
+	params := symbolFlowParameterNames(from)
+	var masked []byte
+	for _, m := range jsHTTPVerbCall.FindAllStringSubmatchIndex(block, -1) {
+		if strings.HasSuffix(strings.TrimRight(block[:m[0]], " \t\r\n"), ".") {
+			continue
+		}
+		if name := block[m[2]:m[3]]; clients[name] && !params[name] {
+			if end := findMatchingStaticDelimiter(block, m[1]-1, '(', ')'); end >= 0 {
+				if masked == nil {
+					masked = []byte(block)
+				}
+				for i := m[0]; i <= end; i++ {
+					if masked[i] != '\n' {
+						masked[i] = ' '
+					}
+				}
+			}
+		}
+	}
+	if masked == nil {
+		return block
+	}
+	return string(masked)
 }
 
 func routeLiteralsForSymbol(path, content, block string, symbol SymbolRecord, symbolsByID map[string]SymbolRecord, constants map[string]string) []string {
@@ -28392,7 +29476,11 @@ func findMatchingStaticDelimiter(expr string, start int, open, close rune) int {
 	if start < 0 || start >= len(expr) || rune(expr[start]) != open {
 		return -1
 	}
-	depth := 0
+	return matchingStaticDelimiterAfterOpen(expr, start+1, open, close)
+}
+
+func matchingStaticDelimiterAfterOpen(expr string, start int, open, close rune) int {
+	depth := 1
 	quote := rune(0)
 	escaped := false
 	templateDepth := 0
@@ -30293,30 +31381,53 @@ func directTypeBodyLines(lines []string, symbol SymbolRecord, fileSymbols []Symb
 // understanding to report. Excluding depth truncation as well would let a repo
 // whose files each carry a shallow symbol above deeply nested declarations
 // report "ok" while systematically missing those declarations.
+// E_TEMPLATE belongs here for the same reason: a YAML template, such as a Helm
+// chart template, is not YAML until rendered, and the graph does not render it,
+// so there is nothing in it to understand.
 var intentionalSkipFailureCodes = map[string]bool{
 	"E_FILE_TOO_LARGE": true,
 	"E_MINIFIED":       true,
+	"E_TEMPLATE":       true,
 }
 
 // completenessLevel takes unique flagged source files and eligible source files.
 // It also serves the recorded-file safeguards with a zero failure count.
 func completenessLevel(failures, files, parsedFiles, symbols int) string {
+	level, _ := completenessDecision(failures, files, parsedFiles, symbols)
+	return level
+}
+
+// completenessRule names the case of completenessDecision that set a level, so
+// the reason a report gives (GraphHealthReason) comes from the same decision.
+type completenessRule int
+
+const (
+	completenessRuleNone completenessRule = iota
+	completenessRuleMostUnparsed
+	completenessRuleNoSymbols
+	completenessRuleQuarterFailed
+	completenessRuleQuarterUnparsed
+	completenessRuleThreshold
+)
+
+// completenessDecision is completenessLevel with the rule that decided it.
+func completenessDecision(failures, files, parsedFiles, symbols int) (string, completenessRule) {
 	switch {
 	case files == 0:
 		// Genuinely empty repo/scope — nothing to parse, so "ok" (not "unsafe":
 		// there is no missing coverage to warn about).
-		return "ok"
+		return "ok", completenessRuleNone
 	case parsedFiles*2 < files:
 		// A majority of the discovered files were never parsed — likely an
 		// unsupported-language or mis-scoped run; the graph is missing most of
 		// the repo. Loud "unsafe" so the caller does not trust a partial graph.
-		return "unsafe"
+		return "unsafe", completenessRuleMostUnparsed
 	case parsedFiles > 0 && symbols == 0:
 		// Files were parsed but zero symbols came out — the graph is empty and
 		// unusable even though no hard parse failure occurred.
-		return "degraded"
+		return "degraded", completenessRuleNoSymbols
 	case failures*4 > files:
-		return "unsafe"
+		return "unsafe", completenessRuleQuarterFailed
 	case parsedFiles*4 < files*3:
 		// More than a quarter of the RECORDED files were never parsed. Only an
 		// intentional skip can land here — every other unparsed file leaves no
@@ -30328,11 +31439,11 @@ func completenessLevel(failures, files, parsedFiles, symbols int) string {
 		// reported "ok" with no stderr banner while every trust gate keyed on this
 		// level stayed quiet about 40% of the code. It sits AFTER the failure
 		// ratio so it can never soften an "unsafe".
-		return "degraded"
+		return "degraded", completenessRuleQuarterUnparsed
 	case failures*100 >= files*DegradationThresholdPercent:
-		return "degraded"
+		return "degraded", completenessRuleThreshold
 	default:
-		return "ok"
+		return "ok", completenessRuleNone
 	}
 }
 

@@ -1,0 +1,21 @@
+fixture-archive v1
+file "android/PunchType.java" 62
+package app;
+public class PunchType { public PunchType() {} }
+
+file "go/h.go" 35
+package h
+func helperOnlyInGo() {}
+
+file "lib/punch.dart" 110
+class Punch {
+  PunchType kind;
+  Punch(this.kind);
+  void run() { var t = PunchType(); helperOnlyInGo(); }
+}
+
+file "py/a.py" 58
+def caller():
+    helperOnlyInGo()
+    return PunchType()
+

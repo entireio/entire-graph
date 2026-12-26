@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages Python=semantic
+file "caller.py" Python
+file "lib.py" Python
+external external:import:external import "external"
+external external:import:external.actual import "external.actual"
+external external:import:lib.helper import "lib.helper"
+external external:import:lib.other import "lib.other"
+external external:symbol:external.actual symbol "external.actual"
+symbol Python:caller.py:function:use_shadow 6-7 "def use_shadow()"
+symbol Python:caller.py:function:use_param 10-11 "def use_param(helper)"
+symbol Python:caller.py:function:use_local 14-16 "def use_local()"
+symbol Python:caller.py:function:bare_unimported 19-20 "def bare_unimported()"
+symbol Python:caller.py:function:control 23-24 "def control()"
+symbol Python:lib.py:function:shadow 1-2 "def shadow()"
+symbol Python:lib.py:function:helper 5-6 "def helper()"
+symbol Python:lib.py:function:other 9-10 "def other()"
+CALLS Python:caller.py:function:control -> Python:lib.py:function:other import_resolved 0.86 module/symbol
+CALLS Python:caller.py:function:use_shadow -> external:symbol:external.actual import_external 0.78 external/external
+DATA_FLOWS Python:lib.py:function:other -> Python:caller.py:function:control import_resolved 0.75 module/symbol
+DEFINES file:caller.py -> Python:caller.py:function:bare_unimported exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:control exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:use_local exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:use_param exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:use_shadow exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:helper exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:other exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:shadow exact 1 file/symbol
+IMPORTS file:caller.py -> external:import:external name_only 0.8 external/external
+IMPORTS file:caller.py -> external:import:external.actual name_only 0.8 external/external
+IMPORTS file:caller.py -> external:import:lib.helper name_only 0.8 external/external
+IMPORTS file:caller.py -> external:import:lib.other name_only 0.8 external/external
+IMPORTS file:caller.py -> file:lib.py import_resolved 0.88 module/file
+records sha256 752f1a7461e6ef56274cce67d8490605ee416b487fabf249d10c9dfb44431791

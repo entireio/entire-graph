@@ -1,0 +1,28 @@
+stats files=4 parsed=4 symbols=4 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic
+file "copy2/m.py" Python
+file "copy2/user.py" Python
+file "live/m.py" Python
+file "live/user.py" Python
+external external:import:m.CONST import "m.CONST"
+external external:import:m.func import "m.func"
+symbol Python:copy2/m.py:function:func 4-5 "def func()"
+symbol Python:copy2/user.py:function:go 5-6 "def go()"
+symbol Python:live/m.py:function:func 4-5 "def func()"
+symbol Python:live/user.py:function:go 5-6 "def go()"
+CALLS Python:copy2/user.py:function:go -> Python:copy2/m.py:function:func import_resolved 0.86 module/symbol
+CALLS Python:live/user.py:function:go -> Python:live/m.py:function:func import_resolved 0.86 module/symbol
+DATA_FLOWS Python:copy2/m.py:function:func -> Python:copy2/user.py:function:go import_resolved 0.75 module/symbol
+DATA_FLOWS Python:live/m.py:function:func -> Python:live/user.py:function:go import_resolved 0.75 module/symbol
+DEFINES file:copy2/m.py -> Python:copy2/m.py:function:func exact 1 file/symbol
+DEFINES file:copy2/user.py -> Python:copy2/user.py:function:go exact 1 file/symbol
+DEFINES file:live/m.py -> Python:live/m.py:function:func exact 1 file/symbol
+DEFINES file:live/user.py -> Python:live/user.py:function:go exact 1 file/symbol
+IMPORTS file:copy2/user.py -> external:import:m.CONST name_only 0.8 external/external
+IMPORTS file:copy2/user.py -> external:import:m.func name_only 0.8 external/external
+IMPORTS file:copy2/user.py -> file:copy2/m.py import_resolved 0.88 module/file
+IMPORTS file:live/user.py -> external:import:m.CONST name_only 0.8 external/external
+IMPORTS file:live/user.py -> external:import:m.func name_only 0.8 external/external
+IMPORTS file:live/user.py -> file:live/m.py import_resolved 0.88 module/file
+SIMILAR_TO Python:copy2/user.py:function:go -> Python:live/user.py:function:go pattern 1 workspace/symbol
+records sha256 294a7845729fee6dc8bc19c5a524df29fc7e5e9f27fdb9cce683667527abd5c1

@@ -1,0 +1,20 @@
+fixture-archive v1
+file "caller.py" 31
+def run(x):
+    return x.get()
+
+file "r1.py" 49
+class Repo1:
+    def get(self):
+        return 1
+
+file "r2.py" 49
+class Repo2:
+    def get(self):
+        return 2
+
+file "r3.py" 49
+class Repo3:
+    def get(self):
+        return 3
+

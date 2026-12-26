@@ -1,0 +1,62 @@
+fixture-archive v1
+file "Other.cs" 115
+namespace App.Legacy {
+    public class Repo {
+        public void Save() {}
+        public void Load() {}
+    }
+}
+
+file "Repo.cs" 212
+namespace App.Data {
+    public class Repo {
+        public void Save() {}
+        public void Load() {}
+    }
+    public class BaseSvc {
+        protected Repo _baseRepo;
+        public void Common() {}
+    }
+}
+
+file "Svc.cs" 907
+using App.Data;
+namespace App.Core {
+    public class Svc : BaseSvc {
+        private readonly Repo _repo;
+        public Repo Prop { get; set; }
+        public Svc(Repo repo) {
+            _repo = repo;
+        }
+        public void ViaField() {
+            _repo.Save();
+        }
+        public void ViaProp() {
+            Prop.Save();
+        }
+        public void ViaParam(Repo r) {
+            r.Save();
+        }
+        public void ViaLocal() {
+            var l = new Repo();
+            l.Save();
+        }
+        public void ViaTyped() {
+            Repo l2 = null;
+            l2.Load();
+        }
+        public void ViaThis() {
+            this._repo.Save();
+        }
+        public void ViaBase() {
+            base.Common();
+        }
+        public void ViaImplicit() {
+            Common();
+        }
+        public void ViaInherited() {
+            _baseRepo.Load();
+        }
+    }
+}
+

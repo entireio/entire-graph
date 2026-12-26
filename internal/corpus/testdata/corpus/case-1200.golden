@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:enum:Color 1-1 "const Color = enum { red, green, blue }"
+symbol Zig:a.zig:enum:Dir 2-2 "const Dir = enum(u8) { north = 0, south }"
+symbol Zig:a.zig:struct:Point 3-3 "const Point = struct { x: i32, y: i32 }"
+DEFINES file:a.zig -> Zig:a.zig:enum:Color exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:enum:Dir exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:struct:Point exact 1 file/symbol
+records sha256 09eb7cf890d104992e1a2044ba37e208321d1fbe58fc0c4b1eb072f27ed9e63b

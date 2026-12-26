@@ -1,0 +1,62 @@
+stats files=4 parsed=4 symbols=14 relations=41 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "client.go" Go
+file "fake_test.go" Go
+file "go.mod" Go Module
+file "worker.go" Go
+symbol Go:client.go:type:Client 3-3 "Client struct{}"
+symbol Go:client.go:method:Client.Containers 4-4 "func (*Client) Containers() []int" qualified "Client.Containers" in Go:client.go:type:Client
+symbol Go:client.go:method:Client.ImageContainers 5-5 "func (*Client) ImageContainers(string) []int" qualified "Client.ImageContainers" in Go:client.go:type:Client
+symbol Go:fake_test.go:type:Fake 3-3 "Fake struct{}"
+symbol Go:fake_test.go:method:Fake.Containers 4-4 "func (*Fake) Containers() []int" qualified "Fake.Containers" in Go:fake_test.go:type:Fake
+symbol Go:fake_test.go:method:Fake.ImageContainers 5-5 "func (*Fake) ImageContainers(string) []int" qualified "Fake.ImageContainers" in Go:fake_test.go:type:Fake
+symbol Go Module:go.mod:module:example.test/interface-repro 1-1 "module example.test/interface-repro"
+symbol Go:worker.go:type:API 3-6 "API interface { Containers() []int ImageContainers(string) []int }"
+symbol Go:worker.go:method:API.Containers 4-4 "Containers() []int" qualified "API.Containers" in Go:worker.go:type:API
+symbol Go:worker.go:method:API.ImageContainers 5-5 "ImageContainers(string) []int" qualified "API.ImageContainers" in Go:worker.go:type:API
+symbol Go:worker.go:type:Worker 7-7 "Worker struct { api API }"
+symbol Go:worker.go:field:Worker.api 7-7 "api API" qualified "Worker.api" in Go:worker.go:type:Worker
+symbol Go:worker.go:method:Worker.Inventory 8-8 "func (w Worker) Inventory() []int" qualified "Worker.Inventory" in Go:worker.go:type:Worker
+symbol Go:worker.go:method:Worker.Recheck 9-9 "func (w Worker) Recheck(name string) []int" qualified "Worker.Recheck" in Go:worker.go:type:Worker
+CALLS Go:worker.go:method:Worker.Inventory -> Go:client.go:method:Client.Containers type_inferred 0.7 module/symbol
+CALLS Go:worker.go:method:Worker.Inventory -> Go:fake_test.go:method:Fake.Containers type_inferred 0.7 module/symbol
+CALLS Go:worker.go:method:Worker.Inventory -> Go:worker.go:method:API.Containers type_inferred 0.77 file/symbol
+CALLS Go:worker.go:method:Worker.Recheck -> Go:client.go:method:Client.ImageContainers type_inferred 0.7 module/symbol
+CALLS Go:worker.go:method:Worker.Recheck -> Go:fake_test.go:method:Fake.ImageContainers type_inferred 0.7 module/symbol
+CALLS Go:worker.go:method:Worker.Recheck -> Go:worker.go:method:API.ImageContainers type_inferred 0.77 file/symbol
+CONTAINS Go:client.go:type:Client -> Go:client.go:method:Client.Containers exact 1 file/symbol
+CONTAINS Go:client.go:type:Client -> Go:client.go:method:Client.ImageContainers exact 1 file/symbol
+CONTAINS Go:fake_test.go:type:Fake -> Go:fake_test.go:method:Fake.Containers exact 1 file/symbol
+CONTAINS Go:fake_test.go:type:Fake -> Go:fake_test.go:method:Fake.ImageContainers exact 1 file/symbol
+CONTAINS Go:worker.go:type:API -> Go:worker.go:method:API.Containers exact 1 file/symbol
+CONTAINS Go:worker.go:type:API -> Go:worker.go:method:API.ImageContainers exact 1 file/symbol
+CONTAINS Go:worker.go:type:Worker -> Go:worker.go:field:Worker.api exact 1 file/symbol
+CONTAINS Go:worker.go:type:Worker -> Go:worker.go:method:Worker.Inventory exact 1 file/symbol
+CONTAINS Go:worker.go:type:Worker -> Go:worker.go:method:Worker.Recheck exact 1 file/symbol
+DATA_FLOWS Go:worker.go:method:Worker.Recheck -> Go:worker.go:method:API.ImageContainers exact 0.7 file/symbol
+DEFINES file:client.go -> Go:client.go:method:Client.Containers exact 1 file/symbol
+DEFINES file:client.go -> Go:client.go:method:Client.ImageContainers exact 1 file/symbol
+DEFINES file:client.go -> Go:client.go:type:Client exact 1 file/symbol
+DEFINES file:fake_test.go -> Go:fake_test.go:method:Fake.Containers exact 1 file/symbol
+DEFINES file:fake_test.go -> Go:fake_test.go:method:Fake.ImageContainers exact 1 file/symbol
+DEFINES file:fake_test.go -> Go:fake_test.go:type:Fake exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.test/interface-repro exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:field:Worker.api exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:API.Containers exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:API.ImageContainers exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Worker.Inventory exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:method:Worker.Recheck exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:type:API exact 1 file/symbol
+DEFINES file:worker.go -> Go:worker.go:type:Worker exact 1 file/symbol
+IMPLEMENTS Go:client.go:type:Client -> Go:worker.go:type:API type_inferred 0.85 module/symbol
+IMPLEMENTS Go:fake_test.go:type:Fake -> Go:worker.go:type:API type_inferred 0.85 module/symbol
+READS_FIELD Go:worker.go:method:Worker.Inventory -> Go:worker.go:field:Worker.api type_inferred 0.9 file/symbol
+READS_FIELD Go:worker.go:method:Worker.Recheck -> Go:worker.go:field:Worker.api type_inferred 0.9 file/symbol
+USES_TYPE Go:client.go:method:Client.Containers -> Go:client.go:type:Client exact 0.85 file/symbol
+USES_TYPE Go:client.go:method:Client.ImageContainers -> Go:client.go:type:Client exact 0.85 file/symbol
+USES_TYPE Go:fake_test.go:method:Fake.Containers -> Go:fake_test.go:type:Fake exact 0.85 file/symbol
+USES_TYPE Go:fake_test.go:method:Fake.ImageContainers -> Go:fake_test.go:type:Fake exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Worker.Inventory -> Go:worker.go:type:Worker exact 0.85 file/symbol
+USES_TYPE Go:worker.go:method:Worker.Recheck -> Go:worker.go:type:Worker exact 0.85 file/symbol
+USES_TYPE Go:worker.go:type:Worker -> Go:worker.go:type:API exact 0.85 file/symbol
+records sha256 9a0bbfaf300033cf9befb163e535b74d29c5c4376ebc8ffc6b4aaf35e50d913c

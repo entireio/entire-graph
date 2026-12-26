@@ -3,6 +3,12 @@ use crate::model::*;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
+
+/// The identity revision the standalone stream header reports. It must equal
+/// IdentityRevision in internal/sem/provider.go;
+/// TestRustStreamIdentityRevisionMatchesProvider checks both.
+pub(crate) const IDENTITY_REVISION: &str = "60";
+
 pub struct Stream<W> {
     out: W,
     buf: Vec<u8>,
@@ -62,6 +68,7 @@ impl<W: Write> Stream<W> {
             partial_failures: &'a [Diagnostic],
             stats: Stats,
             completeness: Completeness<'a>,
+            totals_in_summary: bool,
         }
         #[derive(Serialize)]
         struct Limits {
@@ -72,7 +79,7 @@ impl<W: Write> Stream<W> {
             schema_version: "1.6",
             provider: "entire-graph",
             provider_version: "dev",
-            identity_revision: "11",
+            identity_revision: IDENTITY_REVISION,
             repo_root: &inv.root,
             repo_key: &inv.key,
             commit: &inv.commit,
@@ -96,6 +103,7 @@ impl<W: Write> Stream<W> {
                 "relation_resolution",
                 "relation_scope",
                 "relation_target_kind",
+                "tests_file_source",
             ],
             language_versions: BTreeMap::from([(
                 "go-tree-sitter",
@@ -138,6 +146,7 @@ impl<W: Write> Stream<W> {
                     "TESTS",
                     "USES_TYPE",
                     "WRITES_FIELD",
+                    "X-ENTIRE:REFERENCES",
                 ]
             } else {
                 &[
@@ -177,12 +186,14 @@ impl<W: Write> Stream<W> {
                     "TESTS",
                     "USES_TYPE",
                     "WRITES_FIELD",
+                    "X-ENTIRE:REFERENCES",
                 ]
             },
             warnings: &[],
             partial_failures: &[],
             stats: Stats::default(),
             completeness: Completeness::default(),
+            totals_in_summary: true,
         })
     }
     pub fn externals(
@@ -310,7 +321,10 @@ impl<W: Write> Stream<W> {
                 continue;
             }
             let s = sources.entry(&d.file_path).or_insert((lang, false, false));
-            if matches!(d.code.as_str(), "E_MINIFIED" | "E_FILE_TOO_LARGE") {
+            if matches!(
+                d.code.as_str(),
+                "E_MINIFIED" | "E_FILE_TOO_LARGE" | crate::yaml::TEMPLATE_CODE
+            ) {
                 s.2 = true
             } else {
                 s.1 = true
@@ -412,13 +426,21 @@ fn level(fail: usize, n: usize, parsed: usize, syms: usize) -> &'static str {
 fn tier(l: &str) -> &'static str {
     if matches!(
         l,
-        "Go" | "JavaScript"
+        "Apex"
+            | "Go"
+            | "JavaScript"
             | "TypeScript"
             | "C"
             | "C++"
+            | "Verilog"
+            | "SystemVerilog"
             | "YAML"
+            | "COBOL"
+            | "Fortran"
+            | "Markdown"
             | "Rust"
             | "Python"
+            | "PowerShell"
             | "Protocol Buffers"
             | "Bash"
             | "Perl"
@@ -427,8 +449,15 @@ fn tier(l: &str) -> &'static str {
             | "Java"
             | "Ruby"
             | "SQL"
+            | "Solidity"
             | "Zsh"
             | "C#"
+            | "Visual Basic .NET"
+            | "MSBuild Project"
+            | "XAML"
+            | "Razor"
+            | "Blade"
+            | "Liquid"
             | "CUE"
             | "Clojure"
             | "ClojureScript"
@@ -442,11 +471,19 @@ fn tier(l: &str) -> &'static str {
             | "Julia"
             | "Kotlin"
             | "OCaml"
+            | "Pascal"
             | "PHP"
             | "R"
             | "Scala"
             | "Swift"
+            | "Svelte"
+            | "Astro"
+            | "Vue"
             | "Zig"
+            | "Common Lisp"
+            | "DreamMaker"
+            | "Robot Framework"
+            | "GDScript"
     ) {
         "semantic"
     } else {
@@ -456,7 +493,8 @@ fn tier(l: &str) -> &'static str {
 fn eligible(l: &str) -> bool {
     !matches!(
         l,
-        "" | "Markdown"
+        "" | "Go Module"
+            | "Markdown"
             | "reStructuredText"
             | "Textile"
             | "TeX"
@@ -503,6 +541,12 @@ fn eligible(l: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn go_modules_are_inventory_only() {
+        assert!(!eligible("Go Module"));
+        assert!(eligible("Go"));
+    }
+
     #[test]
     fn escaped_strings_and_integral_confidence() {
         let mut out = Stream::new(Vec::new());

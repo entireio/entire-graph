@@ -1,0 +1,14 @@
+stats files=3 parsed=3 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "nettacker.py" Python
+file "nettacker/__init__.py" Python
+symbol Python:app.py:function:run 3-4 "def run()"
+symbol Python:nettacker.py:function:top 1-2 "def top()"
+symbol Python:nettacker/__init__.py:function:top 1-2 "def top()"
+CALLS Python:app.py:function:run -> Python:nettacker/__init__.py:function:top import_resolved 0.84 module/symbol
+DEFINES file:app.py -> Python:app.py:function:run exact 1 file/symbol
+DEFINES file:nettacker.py -> Python:nettacker.py:function:top exact 1 file/symbol
+DEFINES file:nettacker/__init__.py -> Python:nettacker/__init__.py:function:top exact 1 file/symbol
+IMPORTS file:app.py -> file:nettacker/__init__.py import_resolved 0.88 module/file
+records sha256 f958a1dea300a94640f65d7e4b9ce1d29517e8dfce8c5b86edf9dbfa264369ed

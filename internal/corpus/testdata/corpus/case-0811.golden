@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "d.go" Go
+file "go.mod" Go Module
+symbol Go:d.go:type:ReadCloser 3-6 "ReadCloser interface { Read() int Close() int }"
+symbol Go:d.go:method:ReadCloser.Read 4-4 "Read() int" qualified "ReadCloser.Read" in Go:d.go:type:ReadCloser
+symbol Go:d.go:method:ReadCloser.Close 5-5 "Close() int" qualified "ReadCloser.Close" in Go:d.go:type:ReadCloser
+symbol Go:d.go:type:Full 8-8 "Full struct{}"
+symbol Go:d.go:method:Full.Read 10-10 "func (f *Full) Read() int" qualified "Full.Read" in Go:d.go:type:Full
+symbol Go:d.go:method:Full.Close 11-11 "func (f *Full) Close() int" qualified "Full.Close" in Go:d.go:type:Full
+symbol Go:d.go:function:Use 13-15 "func Use(rc ReadCloser) int"
+symbol Go Module:go.mod:module:ex.com/d 1-1 "module ex.com/d"
+CALLS Go:d.go:function:Use -> Go:d.go:method:Full.Close type_inferred 0.7 file/symbol
+CALLS Go:d.go:function:Use -> Go:d.go:method:Full.Read type_inferred 0.7 file/symbol
+CALLS Go:d.go:function:Use -> Go:d.go:method:ReadCloser.Close type_inferred 0.85 file/symbol
+CALLS Go:d.go:function:Use -> Go:d.go:method:ReadCloser.Read type_inferred 0.85 file/symbol
+CONTAINS Go:d.go:type:Full -> Go:d.go:method:Full.Close exact 1 file/symbol
+CONTAINS Go:d.go:type:Full -> Go:d.go:method:Full.Read exact 1 file/symbol
+CONTAINS Go:d.go:type:ReadCloser -> Go:d.go:method:ReadCloser.Close exact 1 file/symbol
+CONTAINS Go:d.go:type:ReadCloser -> Go:d.go:method:ReadCloser.Read exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:function:Use exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:Full.Close exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:Full.Read exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:ReadCloser.Close exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:method:ReadCloser.Read exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:type:Full exact 1 file/symbol
+DEFINES file:d.go -> Go:d.go:type:ReadCloser exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex.com/d exact 1 file/symbol
+IMPLEMENTS Go:d.go:type:Full -> Go:d.go:type:ReadCloser type_inferred 0.85 file/symbol
+PARAM_TYPE Go:d.go:function:Use -> Go:d.go:type:ReadCloser exact 0.85 file/symbol
+USES_TYPE Go:d.go:function:Use -> Go:d.go:type:ReadCloser exact 0.85 file/symbol
+USES_TYPE Go:d.go:method:Full.Close -> Go:d.go:type:Full exact 0.85 file/symbol
+USES_TYPE Go:d.go:method:Full.Read -> Go:d.go:type:Full exact 0.85 file/symbol
+records sha256 e2e2155b0c82f5bee3829d95a788f5f345ffbb9fd55a9a761a4c29becac652cf

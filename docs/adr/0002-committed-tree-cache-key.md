@@ -4,7 +4,8 @@ Status: Accepted. [ADR 0003](0003-working-tree-search-snapshot-cache.md)
 temporarily replaced this document's "working-tree mode stays uncached"
 consequence for the search snapshot cache;
 [ADR 0004](0004-working-tree-cache-security-boundary.md) (2026-08-21) restores
-that bypass. The committed-tree key-totality decision below is unchanged.
+that bypass. [ADR 0005](0005-verified-working-tree-reuse.md) allows verified
+working-tree queries to use committed readers. The key decision is unchanged.
 Date: 2026-07-28
 
 ## Context
@@ -207,7 +208,10 @@ The deferred sharing win is taken. Neither key hashes the checkout path any long
   source through it.
 - **Opaque record bytes.** The envelope records the root the stream was built in, and a hit from
   another checkout rewrites that one `"repo_root":` field in the header line, the first line in both
-  the native and compact encodings. Anything other than exactly one match is a miss.
+  the native and compact encodings. Anything other than exactly one match is a miss. Streams
+  stored since the header became portable (`repo_root` is `"."`, see snapshot-format.md) carry no
+  path to rewrite and replay unchanged; an entry with an absolute root is rewritten to `"."`
+  before it is written as command output.
 
 Repository identity stays in both keys. For the search cache, every `local/<basename>` key hashes
 to one term and the loader rewrites the ID namespace (`symbolID`/`fileID` are `key:` plus a

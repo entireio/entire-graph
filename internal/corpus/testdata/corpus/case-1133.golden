@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=9 relations=22 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "a.swift" Swift
+symbol Swift:a.swift:class:Validator 1-10 "final class Validator"
+symbol Swift:a.swift:field:Validator.base 2-2 "base" qualified "Validator.base" in Swift:a.swift:class:Validator
+symbol Swift:a.swift:method:Validator.isEmpty 3-3 "func isEmpty() -> Bool" qualified "Validator.isEmpty" in Swift:a.swift:class:Validator
+symbol Swift:a.swift:method:Validator.bonus 4-4 "func bonus() -> Int" qualified "Validator.bonus" in Swift:a.swift:class:Validator
+symbol Swift:a.swift:method:Validator.factor 5-5 "func factor() -> Int" qualified "Validator.factor" in Swift:a.swift:class:Validator
+symbol Swift:a.swift:method:Validator.check 6-6 "func check() -> Bool" qualified "Validator.check" in Swift:a.swift:class:Validator
+symbol Swift:a.swift:method:Validator.total 7-7 "func total() -> Int" qualified "Validator.total" in Swift:a.swift:class:Validator
+symbol Swift:a.swift:method:Validator.scaled 8-8 "func scaled() -> Int" qualified "Validator.scaled" in Swift:a.swift:class:Validator
+symbol Swift:a.swift:method:Validator.plain 9-9 "func plain() -> Int" qualified "Validator.plain" in Swift:a.swift:class:Validator
+CALLS Swift:a.swift:method:Validator.check -> Swift:a.swift:method:Validator.isEmpty exact 0.92 file/symbol
+CALLS Swift:a.swift:method:Validator.plain -> Swift:a.swift:method:Validator.bonus exact 0.92 file/symbol
+CALLS Swift:a.swift:method:Validator.scaled -> Swift:a.swift:method:Validator.factor type_inferred 0.9 file/symbol
+CALLS Swift:a.swift:method:Validator.total -> Swift:a.swift:method:Validator.bonus exact 0.92 file/symbol
+CONTAINS Swift:a.swift:class:Validator -> Swift:a.swift:field:Validator.base exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Validator -> Swift:a.swift:method:Validator.bonus exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Validator -> Swift:a.swift:method:Validator.check exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Validator -> Swift:a.swift:method:Validator.factor exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Validator -> Swift:a.swift:method:Validator.isEmpty exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Validator -> Swift:a.swift:method:Validator.plain exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Validator -> Swift:a.swift:method:Validator.scaled exact 1 file/symbol
+CONTAINS Swift:a.swift:class:Validator -> Swift:a.swift:method:Validator.total exact 1 file/symbol
+DATA_FLOWS Swift:a.swift:method:Validator.bonus -> Swift:a.swift:method:Validator.plain exact 0.75 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Validator exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Validator.base exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Validator.bonus exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Validator.check exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Validator.factor exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Validator.isEmpty exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Validator.plain exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Validator.scaled exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:Validator.total exact 1 file/symbol
+records sha256 277961438f509003f74edef1874a9aa26a37e1296871e881c7084669bda4b1a4

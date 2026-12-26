@@ -1,6 +1,6 @@
 use super::*;
 
-fn derived(path: &str) -> bool {
+pub(in crate::edges) fn derived(path: &str) -> bool {
     path.rsplit('/').next().is_some_and(|s| s.contains("--"))
         || path.split('/').any(|part| {
             matches!(

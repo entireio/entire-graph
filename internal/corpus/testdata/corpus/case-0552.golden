@@ -1,0 +1,17 @@
+stats files=1 parsed=1 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:type:BinOp 1-1 "public delegate int BinOp(int a, int b)"
+symbol C#:A.cs:class:Calc 2-5 "public class Calc"
+symbol C#:A.cs:field:Calc.Op 3-3 "Op BinOp" qualified "Calc.Op" in C#:A.cs:class:Calc
+symbol C#:A.cs:method:Calc.Apply 4-4 "public int Apply(BinOp f, int a)" qualified "Calc.Apply" in C#:A.cs:class:Calc
+CONTAINS C#:A.cs:class:Calc -> C#:A.cs:field:Calc.Op exact 1 file/symbol
+CONTAINS C#:A.cs:class:Calc -> C#:A.cs:method:Calc.Apply exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Calc exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Calc.Op exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Calc.Apply exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:type:BinOp exact 1 file/symbol
+PARAM_TYPE C#:A.cs:method:Calc.Apply -> C#:A.cs:type:BinOp exact 0.85 file/symbol
+USES_TYPE C#:A.cs:class:Calc -> C#:A.cs:type:BinOp exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:Calc.Apply -> C#:A.cs:type:BinOp exact 0.85 file/symbol
+records sha256 44e61b872d1c61cf2451b84f227d38c487a7f4fb750c7bcb68d2256996cc29a4

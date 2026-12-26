@@ -1,0 +1,21 @@
+stats files=2 parsed=2 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cc" C++
+file "b.cc" C++
+external external:import:chrono import "chrono"
+external external:import:string import "string"
+symbol C++:a.cc:class:string 1-1 "class string"
+symbol C++:a.cc:function:local 2-2 "int local()"
+symbol C++:b.cc:struct:Timer 3-3 "struct Timer"
+symbol C++:b.cc:field:Timer.d 3-3 "d std::chrono::seconds" qualified "Timer.d" in C++:b.cc:struct:Timer
+symbol C++:b.cc:field:Timer.name 3-3 "name std::string" qualified "Timer.name" in C++:b.cc:struct:Timer
+CONTAINS C++:b.cc:struct:Timer -> C++:b.cc:field:Timer.d exact 1 file/symbol
+CONTAINS C++:b.cc:struct:Timer -> C++:b.cc:field:Timer.name exact 1 file/symbol
+DEFINES file:a.cc -> C++:a.cc:class:string exact 1 file/symbol
+DEFINES file:a.cc -> C++:a.cc:function:local exact 1 file/symbol
+DEFINES file:b.cc -> C++:b.cc:field:Timer.d exact 1 file/symbol
+DEFINES file:b.cc -> C++:b.cc:field:Timer.name exact 1 file/symbol
+DEFINES file:b.cc -> C++:b.cc:struct:Timer exact 1 file/symbol
+IMPORTS file:b.cc -> external:import:chrono name_only 0.8 external/external
+IMPORTS file:b.cc -> external:import:string name_only 0.8 external/external
+records sha256 0681dee740ebb068d22bdae8214b6b6385a19c947207d660ef3a93dd03b8d433

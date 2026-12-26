@@ -1,0 +1,17 @@
+fixture-archive v1
+file "s2.js" 139
+class JStore { static get() { return this._i || (this._i = new JStore()); } find() {} }
+function f() { const s = JStore.get(); s.find(); }
+
+file "store.ts" 190
+export class VectorStore {
+  static _i: VectorStore;
+  static getSharedInstance(dir: string): VectorStore { return this._i || (this._i = new VectorStore()); }
+  searchHybrid(q: string) {}
+}
+
+file "use.ts" 219
+import { VectorStore } from './store';
+export function search() { const store = VectorStore.getSharedInstance('d'); store.searchHybrid('q'); }
+export function ctl() { const s = new VectorStore(); s.searchHybrid('q'); }
+

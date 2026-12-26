@@ -1,0 +1,21 @@
+stats files=4 parsed=4 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "a/a.go" Go
+file "b/b.go" Go
+file "c/c.go" Go
+file "go.mod" Go Module
+symbol Go:a/a.go:function:Helper 3-3 "func Helper() int"
+symbol Go:a/a.go:function:UseA 5-5 "func UseA() int"
+symbol Go:b/b.go:function:Helper 3-3 "func Helper() int"
+symbol Go:c/c.go:function:Far 5-5 "func Far() int"
+symbol Go Module:go.mod:module:ex 1-1 "module ex"
+CALLS Go:a/a.go:function:UseA -> Go:a/a.go:function:Helper exact 0.92 file/symbol
+CALLS Go:c/c.go:function:Far -> Go:b/b.go:function:Helper import_resolved 0.84 module/symbol
+DATA_FLOWS Go:a/a.go:function:Helper -> Go:a/a.go:function:UseA exact 0.75 file/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:Helper exact 1 file/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:UseA exact 1 file/symbol
+DEFINES file:b/b.go -> Go:b/b.go:function:Helper exact 1 file/symbol
+DEFINES file:c/c.go -> Go:c/c.go:function:Far exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:ex exact 1 file/symbol
+IMPORTS file:c/c.go -> file:b/b.go import_resolved 0.93 module/file
+records sha256 e126aa816fecee509e11dd8ac7e86b3a13903f09e2f849f277c98607826ae385

@@ -1,0 +1,36 @@
+stats files=2 parsed=2 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "store.py" Python
+external external:import:store.CachedStore import "store.CachedStore"
+external external:import:store.Plain import "store.Plain"
+symbol Python:app.py:function:build 4-5 "def build()"
+symbol Python:app.py:function:build_plain 8-9 "def build_plain()"
+symbol Python:store.py:function:open_db 1-2 "def open_db()"
+symbol Python:store.py:class:Store 5-7 "class Store"
+symbol Python:store.py:method:Store.__init__ 6-7 "def __init__(self)" qualified "Store.__init__" in Python:store.py:class:Store
+symbol Python:store.py:class:CachedStore 10-11 "class CachedStore(Store)"
+symbol Python:store.py:class:Plain 14-16 "class Plain"
+symbol Python:store.py:method:Plain.__init__ 15-16 "def __init__(self, x)" qualified "Plain.__init__" in Python:store.py:class:Plain
+CALLS Python:app.py:function:build -> Python:store.py:method:Store.__init__ type_inferred 0.82 module/symbol
+CALLS Python:store.py:method:Store.__init__ -> Python:store.py:function:open_db exact 0.92 file/symbol
+CONSTRUCTS Python:app.py:function:build_plain -> Python:store.py:class:Plain import_resolved 0.86 module/symbol
+CONSTRUCTS Python:app.py:function:build -> Python:store.py:class:CachedStore import_resolved 0.86 module/symbol
+CONTAINS Python:store.py:class:Plain -> Python:store.py:method:Plain.__init__ exact 1 file/symbol
+CONTAINS Python:store.py:class:Store -> Python:store.py:method:Store.__init__ exact 1 file/symbol
+DATA_FLOWS Python:store.py:class:CachedStore -> Python:app.py:function:build import_resolved 0.75 module/symbol
+DATA_FLOWS Python:store.py:class:Plain -> Python:app.py:function:build_plain import_resolved 0.75 module/symbol
+DEFINES file:app.py -> Python:app.py:function:build exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:build_plain exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:class:CachedStore exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:class:Plain exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:class:Store exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:function:open_db exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:method:Plain.__init__ exact 1 file/symbol
+DEFINES file:store.py -> Python:store.py:method:Store.__init__ exact 1 file/symbol
+EXTENDS Python:store.py:class:CachedStore -> Python:store.py:class:Store exact 0.9 file/symbol
+IMPORTS file:app.py -> external:import:store.CachedStore name_only 0.8 external/external
+IMPORTS file:app.py -> external:import:store.Plain name_only 0.8 external/external
+IMPORTS file:app.py -> file:store.py import_resolved 0.88 module/file
+INHERITS Python:store.py:class:CachedStore -> Python:store.py:class:Store exact 0.9 file/symbol
+records sha256 565b095a7e04835cc8e9dae6c31dc23fd15c422a0678469fa137be4dbc1325a4

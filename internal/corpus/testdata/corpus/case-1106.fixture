@@ -1,0 +1,17 @@
+fixture-archive v1
+file "envs/prod/main.tf" 240
+variable "region" {}
+locals { cidr = "10.0.0.0/16" }
+module "vpc" {
+  source = "../../modules/vpc"
+  cidr   = var.region
+  name   = local.cidr
+}
+resource "aws_eip" "x" { tag = local.cidr }
+resource "aws_eip" "y" { vpc = module.vpc.vpc_id }
+
+file "modules/vpc/main.tf" 117
+variable "cidr" {}
+resource "aws_vpc" "inner" { cidr_block = var.cidr }
+output "vpc_id" { value = aws_vpc.inner.id }
+

@@ -1,0 +1,18 @@
+stats files=1 parsed=1 symbols=4 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:helper 1-2 "def helper(x)"
+symbol Python:a.py:function:user 4-7 "def user()"
+symbol Python:a.py:class:Box 9-10 "class Box"
+symbol Python:a.py:function:make 12-13 "def make(b: Box) -> Box"
+CALLS Python:a.py:function:user -> Python:a.py:function:helper exact 0.92 file/symbol
+CONSTRUCTS Python:a.py:function:make -> Python:a.py:class:Box exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:class:Box -> Python:a.py:function:make exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Box exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:helper exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:make exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:user exact 1 file/symbol
+PARAM_TYPE Python:a.py:function:make -> Python:a.py:class:Box exact 0.85 file/symbol
+RETURNS_TYPE Python:a.py:function:make -> Python:a.py:class:Box exact 0.85 file/symbol
+USES_TYPE Python:a.py:function:make -> Python:a.py:class:Box exact 0.85 file/symbol
+records sha256 817a7eb7ac545c0407b3a2027aa93b6910b609a19c82e5c450fa6625d46a1bb4

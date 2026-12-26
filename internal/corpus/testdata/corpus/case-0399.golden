@@ -1,0 +1,64 @@
+stats files=9 parsed=9 symbols=18 relations=34 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a/__init__.py" Python
+file "a/b/__init__.py" Python
+file "a/b/c.py" Python
+file "caller.py" Python
+file "pkg/__init__.py" Python
+file "pkg/mod.py" Python
+file "pkg/sub/__init__.py" Python
+file "pkg/sub/deep.py" Python
+file "top.py" Python
+symbol Python:a/b/c.py:function:compute 1-2 "def compute()"
+symbol Python:caller.py:function:dotted 11-12 "def dotted()"
+symbol Python:caller.py:function:dotted_deep 15-16 "def dotted_deep()"
+symbol Python:caller.py:function:dotted_abc 19-20 "def dotted_abc()"
+symbol Python:caller.py:function:aliased 23-24 "def aliased()"
+symbol Python:caller.py:function:control_top 27-28 "def control_top()"
+symbol Python:caller.py:function:from_mod 31-32 "def from_mod()"
+symbol Python:caller.py:function:from_alias 35-36 "def from_alias()"
+symbol Python:caller.py:function:cls_direct 39-40 "def cls_direct()"
+symbol Python:caller.py:function:cls_via_mod 43-44 "def cls_via_mod()"
+symbol Python:caller.py:function:cls_build_via_mod 47-48 "def cls_build_via_mod()"
+symbol Python:caller.py:function:shadow 51-52 "def shadow(pkg)"
+symbol Python:pkg/mod.py:function:fn 1-2 "def fn()"
+symbol Python:pkg/mod.py:class:Cls 5-12 "class Cls"
+symbol Python:pkg/mod.py:method:Cls.static 6-8 "def static()" qualified "Cls.static" in Python:pkg/mod.py:class:Cls
+symbol Python:pkg/mod.py:method:Cls.build 10-12 "def build(cls)" qualified "Cls.build" in Python:pkg/mod.py:class:Cls
+symbol Python:pkg/sub/deep.py:function:helper 1-2 "def helper()"
+symbol Python:top.py:function:topfn 1-2 "def topfn()"
+CALLS Python:caller.py:function:aliased -> Python:pkg/mod.py:function:fn import_resolved 0.86 module/symbol
+CALLS Python:caller.py:function:cls_direct -> Python:pkg/mod.py:method:Cls.static type_inferred 0.82 module/symbol
+CALLS Python:caller.py:function:control_top -> Python:top.py:function:topfn import_resolved 0.84 module/symbol
+CALLS Python:caller.py:function:dotted_abc -> Python:a/b/c.py:function:compute import_resolved 0.86 module/symbol
+CALLS Python:caller.py:function:dotted_deep -> Python:pkg/sub/deep.py:function:helper import_resolved 0.86 module/symbol
+CALLS Python:caller.py:function:dotted -> Python:pkg/mod.py:function:fn import_resolved 0.86 module/symbol
+CALLS Python:caller.py:function:from_alias -> Python:pkg/sub/deep.py:function:helper import_resolved 0.86 module/symbol
+CALLS Python:caller.py:function:from_mod -> Python:pkg/mod.py:function:fn import_resolved 0.86 module/symbol
+CONTAINS Python:pkg/mod.py:class:Cls -> Python:pkg/mod.py:method:Cls.build exact 1 file/symbol
+CONTAINS Python:pkg/mod.py:class:Cls -> Python:pkg/mod.py:method:Cls.static exact 1 file/symbol
+DEFINES file:a/b/c.py -> Python:a/b/c.py:function:compute exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:aliased exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:cls_build_via_mod exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:cls_direct exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:cls_via_mod exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:control_top exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:dotted exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:dotted_abc exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:dotted_deep exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:from_alias exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:from_mod exact 1 file/symbol
+DEFINES file:caller.py -> Python:caller.py:function:shadow exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:class:Cls exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:function:fn exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:method:Cls.build exact 1 file/symbol
+DEFINES file:pkg/mod.py -> Python:pkg/mod.py:method:Cls.static exact 1 file/symbol
+DEFINES file:pkg/sub/deep.py -> Python:pkg/sub/deep.py:function:helper exact 1 file/symbol
+DEFINES file:top.py -> Python:top.py:function:topfn exact 1 file/symbol
+IMPORTS file:caller.py -> file:a/b/c.py import_resolved 0.88 module/file
+IMPORTS file:caller.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:caller.py -> file:pkg/mod.py import_resolved 0.88 module/file
+IMPORTS file:caller.py -> file:pkg/sub/__init__.py import_resolved 0.88 module/file
+IMPORTS file:caller.py -> file:pkg/sub/deep.py import_resolved 0.88 module/file
+IMPORTS file:caller.py -> file:top.py import_resolved 0.88 module/file
+records sha256 f4e1de46075185abac89c10f08aa2645315a8e7310695749a05f932b7ffe060b

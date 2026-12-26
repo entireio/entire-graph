@@ -142,6 +142,21 @@ fn set_block(entity: &mut Entity, block: &[u8]) {
     entity.fingerprint = fingerprint(entity, &text);
 }
 
+// Declaration recovery and import resolution must agree on the synthetic
+// name, including the first-dot rule for files such as loader.worker.ts.
+pub(crate) fn anonymous_default<'p, 's>(
+    path: &'p str,
+    masked: &'s [u8],
+) -> Option<(&'p str, regex::bytes::Captures<'s>)> {
+    let captures = DEFAULT.captures(masked)?;
+    let base = path.rsplit('/').next()?;
+    let name = base
+        .split_once('.')
+        .filter(|(head, _)| !head.is_empty())
+        .map_or(base, |(head, _)| head);
+    (!name.is_empty()).then_some((name, captures))
+}
+
 pub(super) fn supplement(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
     let mut seen: HashSet<_> = entities
         .iter()
@@ -186,18 +201,13 @@ pub(super) fn supplement(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
         set_block(&mut e, &src[start..end]);
         entities.push(e);
     }
-    if let Some(m) = DEFAULT.captures(&masked) {
-        let base = path.rsplit('/').next().unwrap_or_default();
-        let name = base
-            .split_once('.')
-            .filter(|(head, _)| !head.is_empty())
-            .map_or(base, |(head, _)| head);
+    if let Some((name, m)) = anonymous_default(path, &masked) {
         let kind = if m[2].ends_with(b"{") {
             "class"
         } else {
             "function"
         };
-        if !name.is_empty() && seen.insert((kind.into(), name.into())) {
+        if seen.insert((kind.into(), name.into())) {
             let whole = m.get(0).unwrap();
             let start = whole.start();
             let mut end = whole.end();
@@ -247,6 +257,12 @@ pub(super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
         .filter(|e| e.kind == "method")
         .map(|e| e.name.clone())
         .collect();
+    // A method the declaration walk already read keeps its name.
+    let read: HashSet<_> = entities
+        .iter()
+        .filter(|e| e.kind == "method")
+        .map(|e| e.start_line)
+        .collect();
     let mut offset = 0;
     let lines: Vec<_> = src
         .split_inclusive(|&b| b == b'\n')
@@ -267,7 +283,7 @@ pub(super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
             owner.clear();
             continue;
         }
-        if !text.starts_with(b"- (") && !text.starts_with(b"+ (") {
+        if !text.starts_with(b"- (") && !text.starts_with(b"+ (") || read.contains(&(i + 1)) {
             continue;
         }
         let mut header = Vec::new();
@@ -288,7 +304,11 @@ pub(super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
         let Some(selector) = SELECTOR.captures(&header) else {
             continue;
         };
-        let mut name = String::from_utf8_lossy(&selector[1]).into_owned();
+        // Name it by its full selector, as the declaration walk does, when
+        // the header parses on its own; otherwise by its first part.
+        let head = header.split(|&b| b == b'{').next().unwrap_or_default();
+        let mut name = super::objc::header_selector(head)
+            .unwrap_or_else(|| String::from_utf8_lossy(&selector[1]).into_owned());
         if !owner.is_empty() {
             name = format!("{owner}.{name}")
         }
@@ -316,41 +336,16 @@ pub(super) fn objc_methods(src: &[u8], entities: &mut Vec<Entity>) {
     }
 }
 
-fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
-    pattern!(ROOT, r"\b([A-Z][A-Za-z0-9_]*)\s*:\s*\{");
-    pattern!(
-        EXPORTED,
-        r"(?m)\b(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Za-z0-9_]*)\s*=\s*\{"
-    );
-    pattern!(CONTEXT, r"(?i)\b(graphql|resolvers?)\b");
-    pattern!(OBJECT, r"\b(?:subscribe|resolve)\s*:");
-    pattern!(
-        REFERENCE,
-        r"^([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)*(?:\s*\([^{};]*\))?\s*$"
-    );
-    pattern!(KEY, r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*([:(])");
-    let base = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
-    let relevant = ["resolver", "schema", "graphql"]
-        .iter()
-        .any(|s| base.contains(s));
-    if !relevant && !CONTEXT.is_match(src) {
-        return;
-    }
-    let mut seen = HashSet::new();
-    for root in ROOT.captures_iter(src).chain(EXPORTED.captures_iter(src)) {
-        let m = root.get(0).unwrap();
-        let Some(end) = delimiter(src, m.end() - 1, b'{', b'}') else {
-            continue;
-        };
-        if !relevant
-            && !CONTEXT.is_match(
-                &src[m.start().saturating_sub(300)..end.saturating_add(80).min(src.len())],
-            )
-        {
-            continue;
-        }
-        let mut i = m.end();
-        let mut start = i;
+// Yield one top-level property at a time, including its original
+// byte range for resolver evidence. Nested resolver maps and arguments
+// can themselves contain commas and quoted braces.
+fn object_properties(
+    src: &[u8],
+    mut start: usize,
+    end: usize,
+) -> impl Iterator<Item = (usize, &[u8])> {
+    let mut i = start;
+    std::iter::from_fn(move || {
         let mut depth = 0u32;
         let mut quote = 0;
         while i <= end {
@@ -382,13 +377,148 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
             let raw = &src[start..i - 1];
             let offset = start;
             start = i;
+            return Some((offset, raw));
+        }
+        None
+    })
+}
+
+fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
+    pattern!(ROOT, r"\b([A-Z][A-Za-z0-9_]*)\s*:\s*\{");
+    pattern!(
+        EXPORTED,
+        r"(?m)\b(?:export\s+)?(?:const|let|var)\s+([A-Z][A-Za-z0-9_]*)\s*(?::\s*[\w$.]+(?:\s*<[^;={}]+>)?\s*)?=\s*\{"
+    );
+    pattern!(CONTEXT, r"(?i)\b(graphql|resolvers?)\b");
+    pattern!(OBJECT, r"\b(?:subscribe|resolve)\s*:");
+    pattern!(
+        REFERENCE,
+        r"^([A-Za-z_$][A-Za-z0-9_$]*)(?:\s*\.\s*[A-Za-z_$][A-Za-z0-9_$]*)*(?:\s*\([^{};]*\))?\s*$"
+    );
+    pattern!(KEY, r"\b([A-Za-z_$][A-Za-z0-9_$]*)\s*([:(]|$)");
+    let base = path.rsplit('/').next().unwrap_or("").to_ascii_lowercase();
+    let resolver_path =
+        base.contains("resolver") || path.split('/').any(|s| s.eq_ignore_ascii_case("resolvers"));
+    let relevant = resolver_path || base.contains("schema") || base.contains("graphql");
+    if !relevant && !CONTEXT.is_match(src) {
+        return;
+    }
+    // An explicit registration is stronger evidence than the path. It
+    // also covers unexported bindings assembled in an application module.
+    pattern!(
+        REGISTRATIONS,
+        r"\bresolvers\s*(?::\s*[\w$.]+(?:\s*<[^;={}]+>)?\s*=\s*|[:=]\s*)\{"
+    );
+    let mut registered = HashSet::new();
+    for m in REGISTRATIONS.find_iter(src) {
+        if let Some(end) = delimiter(src, m.end() - 1, b'{', b'}') {
+            for (_, pair) in object_properties(src, m.end(), end) {
+                let binding = trim(pair.splitn(2, |&b| b == b':').last().unwrap());
+                if binding
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'$'))
+                {
+                    registered.insert(binding);
+                }
+            }
+        }
+    }
+    // Standalone maps can be exported next to arbitrary configuration.
+    // For shorthand fields, require a function binding or registration.
+    pattern!(
+        CALLABLE,
+        r"\b(?:function\s+([A-Za-z_$][\w$]*)\s*\(|(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;{}]+)?=\s*(?:async\s*)?(?:function\b|(?:\([^;{}]*\)|[\w$]+)\s*(?::[^;{}=]+)?=>))"
+    );
+    let callables: HashSet<_> = CALLABLE
+        .captures_iter(src)
+        .filter_map(|m| m.get(1).or_else(|| m.get(2)).map(|v| v.as_bytes()))
+        .collect();
+    // Track local names of value imports. Unregistered shorthand fields
+    // need a matching type path, a field or resolver module, or a getter.
+    pattern!(
+        IMPORT,
+        r#"\bimport\s+(?:\{([^{}]+)\}|([\w$]+))\s+from\s*["']([^"']+)["']"#
+    );
+    pattern!(
+        DATA_MODULE,
+        r"(?i)(?:^|/)(?:config(?:uration)?|settings|constants|env|flags)(?:[./]|$)"
+    );
+    pattern!(
+        DATA_FIELD,
+        r#"(?m)(?:^|,)\s*[\w$]+\s*:\s*(?:['"\x60\d]|(?:true|false|null|undefined|[A-Z][A-Z0-9_]+)\b)"#
+    );
+    pattern!(
+        FIELD_MODULE,
+        r"(?i)(?:^|[./])(?:fields?|resolvers?)(?:[./]|$)"
+    );
+    pattern!(GETTER, r"^(?:get|fetch|resolve|load)[A-Z]");
+    let mut imported = HashMap::new();
+    for group in IMPORT.captures_iter(src) {
+        if DATA_MODULE.is_match(&group[3]) {
+            continue;
+        }
+        let names = group.get(1).or_else(|| group.get(2)).unwrap().as_bytes();
+        for item in names.split(|&b| b == b',') {
+            let mut words = trim(item)
+                .split(|b| b.is_ascii_whitespace())
+                .filter(|s| !s.is_empty());
+            if let Some(name) = words.next().filter(|s| *s != b"type") {
+                imported.insert(
+                    words.next_back().unwrap_or(name),
+                    FIELD_MODULE.is_match(&group[3]) || GETTER.is_match(name),
+                );
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    for root in ROOT.captures_iter(src).chain(EXPORTED.captures_iter(src)) {
+        let m = root.get(0).unwrap();
+        // Standalone type maps can be exported together in a shared resolver
+        // file. Require a resolver context and callable-looking fields there.
+        let type_map = m.as_bytes().contains(&b'=')
+            && !matches!(&root[1], b"Query" | b"Mutation" | b"Subscription");
+        let registered_type = registered.contains(&root[1]);
+        let matching_type = base
+            .split('.')
+            .next()
+            .is_some_and(|stem| stem.as_bytes().eq_ignore_ascii_case(&root[1]));
+        if type_map
+            && !registered_type
+            && !(resolver_path && (m.as_bytes().starts_with(b"export") || matching_type))
+        {
+            continue;
+        }
+        let Some(end) = delimiter(src, m.end() - 1, b'{', b'}') else {
+            continue;
+        };
+        if !relevant
+            && !registered_type
+            && !CONTEXT.is_match(
+                &src[m.start().saturating_sub(300)..end.saturating_add(80).min(src.len())],
+            )
+        {
+            continue;
+        }
+        let imported_fields = resolver_path && !DATA_FIELD.is_match(&src[m.end()..end]);
+        for (offset, raw) in object_properties(src, m.end(), end) {
             let Some(cap) = KEY.captures(raw) else {
                 continue;
             };
             let key = cap.get(1).unwrap();
             let field = String::from_utf8_lossy(key.as_bytes());
             let value = trim(&raw[cap.get(0).unwrap().end()..]);
-            let eligible = if &cap[2] == b"("
+            let eligible = if cap[2].is_empty() {
+                // Object shorthand forwards the field's own binding.
+                trim(raw) == key.as_bytes()
+                    && key.as_bytes()[0].is_ascii_lowercase()
+                    && (!type_map
+                        || registered_type
+                        || callables.contains(key.as_bytes())
+                        || (imported_fields
+                            && imported
+                                .get(key.as_bytes())
+                                .is_some_and(|&field| field || matching_type)))
+            } else if &cap[2] == b"("
                 || value.starts_with(b"function")
                 || value.starts_with(b"async function")
             {
@@ -398,9 +528,13 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
             } else if value.windows(2).take(80).any(|s| s == b"=>") {
                 true
             } else {
-                REFERENCE
-                    .captures(value)
-                    .is_some_and(|r| !matches!(&r[1], b"false" | b"null" | b"true" | b"undefined"))
+                REFERENCE.captures(value).is_some_and(|r| {
+                    !matches!(&r[1], b"false" | b"null" | b"true" | b"undefined")
+                        && (!type_map
+                            || !r[1][0].is_ascii_uppercase()
+                            || (registered_type
+                                && trim(&value[r.get(1).unwrap().end()..]).starts_with(b".")))
+                })
             };
             if !eligible {
                 continue;
@@ -411,7 +545,7 @@ fn graph_fields(path: &str, src: &[u8], entities: &mut Vec<Entity>) {
                 continue;
             }
             let from = offset + key.start();
-            let until = i - 1;
+            let until = offset + raw.len();
             let mut e = Entity {
                 kind: "graphql_resolver".into(),
                 name,

@@ -27,18 +27,19 @@ permissions:
 
 jobs:
   boundary-gits:
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       GIT_CONFIG_GLOBAL: /dev/null
       GIT_CONFIG_SYSTEM: /dev/null
       BOUNDARY_GITS: "2.45.0 2.44.1"
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
+      - run: python3 scripts/graph-core.py build
       - name: Build boundary Git releases from source
         working-directory: ${{ runner.temp }}
         run: |
@@ -63,6 +64,7 @@ jobs:
           set -euo pipefail
           gits=""
           for v in $BOUNDARY_GITS; do gits="$gits${gits:+:}$RUNNER_TEMP/git-install-$v/bin/git"; done
+          export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"
           export ENTIRE_GRAPH_TEST_GITS="$gits"
           go test -count=1 -v -run 'TestLazyFetchGuardMatchesObservedGitBehaviour' ./internal/gitutil | tee gitutil.log
           go test -count=1 -v -run 'TestNoProviderCommandStartsALazyFetchWhicheverGitIsOnPath' ./internal/cli | tee cli.log

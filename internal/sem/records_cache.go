@@ -61,7 +61,25 @@ import (
 // before and after the fix, so only the namespace can keep it from being
 // replayed.
 // v27 retires streams missing evidence from a second DATA_FLOWS producer.
-const providerRecordsCacheVersion = "provider-records-v27-" + IdentityRevision
+// v28 and v30–v42 are skipped here to avoid reusing cache keys from
+// parallel development branches with different parser changes.
+// v29 retires Kotlin separator errors and missing Python calls and Go value references.
+// v43 retires incomplete TypeScript import and call targets.
+// v44 retires entries predating Go method-set and receiver resolution.
+// v45 resolves default export lists and re-exported defaults.
+// v46 includes JSX and TSX component render calls.
+// v47 retires incomplete Vue script ownership, symbols and calls.
+// v48 retires incomplete Vue store declarations and member targets.
+// v49 adds Vue template calls and events.
+// v50 retires snapshots with missing or incorrect Jest and Vitest TESTS edges.
+// v51 retires false calls to shadowed JavaScript and TypeScript imports.
+// v52 includes corrected Go dispatch paths and the TESTS feature in the header.
+// v53 retires snapshots missing TESTS edges from Rust #[cfg(test)] modules,
+// marks every function in such a module as a test or test support, and limits
+// an inner #![cfg(test)] in an inline module to that module.
+// v54 retires snapshots listed before submodules, symlinks and the built-in
+// directory rule were reported, and before a rule could re-include that directory.
+const providerRecordsCacheVersion = "provider-records-v54-" + IdentityRevision
 
 // cachedProviderRecords is the on-disk envelope for a cached record stream. The
 // key alone is authoritative (sha256 over version+commit+tree+mode+profile+
@@ -133,7 +151,7 @@ func providerRecordsKeyForVersions(cacheVersion, schemaVersion, absRepo, reposit
 	}
 	hash := sha256.New()
 	writeCacheKeyString(hash, "cache-version", cacheVersion)
-	if err := writeCacheEngine(hash); err != nil {
+	if err := writeCacheEngine(hash, options.engineDigest); err != nil {
 		return "", err
 	}
 	// The record bytes are replayed VERBATIM, so the schema that shaped them is
@@ -345,6 +363,32 @@ func (transaction *ProviderRecordsCacheTransaction) Load() ([]byte, *SnapshotSum
 	return records, cache.Summary, true
 }
 
+// LoadPortable is Load for a stream about to be written as command output:
+// the header's repo_root is PortableRepoRoot whether the entry was stored
+// with one (current builds) or with the checkout's absolute path (earlier
+// builds, restamped to this checkout by Load).
+func (transaction *ProviderRecordsCacheTransaction) LoadPortable() ([]byte, *SnapshotSummary, bool) {
+	records, summary, hit := transaction.Load()
+	if !hit {
+		return nil, nil, false
+	}
+	portable, ok := restampProviderRecordsRepoRoot(records, transaction.absRepo, PortableRepoRoot)
+	if !ok {
+		return nil, nil, false
+	}
+	return portable, summary, true
+}
+
+// PortableRepoRoot is the repo_root the snapshot, symbols and edges streams
+// carry in place of the checkout's absolute path: every path in them is
+// relative to the repository root, and a stream written to a file or shared
+// does not disclose where the repository was checked out.
+const PortableRepoRoot = "."
+
+// PortableRepoRootFeature is the schema_features entry that announces a
+// header whose repo_root is PortableRepoRoot.
+const PortableRepoRootFeature = "portable_repo_root"
+
 // restampProviderRecordsRepoRoot rewrites the header line's repo_root from the
 // checkout a stream was built in to the one replaying it, the only absolute path
 // a stream carries. Every other record is repository-relative.
@@ -365,6 +409,11 @@ func restampProviderRecordsRepoRoot(records []byte, from, to string) ([]byte, bo
 	end := bytes.IndexByte(records, '\n')
 	if end < 0 {
 		return nil, false
+	}
+	// A header that names no checkout (PortableRepoRoot) holds no path to
+	// restamp, so it is replayed as stored under any root.
+	if portable := providerRecordsRepoRootField(PortableRepoRoot); bytes.Count(records[:end], portable) == 1 {
+		return records, true
 	}
 	oldField, newField := providerRecordsRepoRootField(from), providerRecordsRepoRootField(to)
 	if oldField == nil || newField == nil || bytes.Count(records[:end], oldField) != 1 {
@@ -409,6 +458,14 @@ func (transaction *ProviderRecordsCacheTransaction) Store(spool *ProviderRecords
 		// Not an error: persistence here is best effort by contract, and the
 		// caller already has the (correctly self-describing) records in hand.
 		return nil
+	}
+	if snapshotRunDependent(summary) {
+		// A parse timeout belongs to this run, not to the tree: the next run
+		// may parse the same file cleanly, so it rebuilds rather than replays.
+		// The caller drops its spool after Store, so it is discarded here, and
+		// the error is what the CLI prints as "not stored".
+		spool.Abandon()
+		return ErrRunDependentSnapshotNotCacheable
 	}
 	if observed.SchemaVersion != SchemaVersion ||
 		observed.Tree != transaction.tree ||

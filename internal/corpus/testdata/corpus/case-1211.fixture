@@ -1,0 +1,16 @@
+fixture-archive v1
+file "docker-compose.yml" 161
+x-base: &base
+  depends_on:
+    - db
+services:
+  web:
+    <<: *base
+    image: nginx
+  api:
+    image: node
+    depends_on:
+      - db
+  db:
+    image: postgres
+

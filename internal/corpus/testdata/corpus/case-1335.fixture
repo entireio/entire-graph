@@ -1,0 +1,14 @@
+fixture-archive v1
+file "empty/a.xyz" 19
+function foo() end
+
+file "empty/v.phtml" 44
+<?php function phtmlFunc() { return 1; } ?>
+
+file "ph/a.php" 49
+<?php function phpFunc() { return phtmlFunc(); }
+
+file "ph/view.phtml" 54
+<?php function phtmlFunc() { return 1; } ?>
+<p>hi</p>
+

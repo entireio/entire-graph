@@ -1,0 +1,35 @@
+fixture-archive v1
+file "lib/shop.dart" 494
+library shop;
+part 'src/cart.dart';
+
+class Item {
+  final String sku;
+  final int qty;
+  Item(this.sku, this.qty);
+  factory Item.empty() => Item('', 0);
+  String get label => '$sku x$qty';
+  bool get isEmpty => qty == 0;
+  static const int maxQty = 99;
+  (String, int) asRecord() => (sku, qty);
+  void apply(void Function(String sku, int qty) cb) { cb(sku, qty); }
+}
+mixin Loggable { void log(String m) {} }
+class Order with Loggable {
+  final _ = 0;
+  Item first() { return Item.empty(); }
+}
+
+file "lib/src/cart.dart" 229
+part of 'package:shop/shop.dart';
+
+class Cart {
+  final List<Item> items = [];
+  int total() { return count(items); }
+}
+int count(List<Item> xs) { return xs.length; }
+extension StrX on String { String shout() => toUpperCase(); }
+
+file "pubspec.yaml" 11
+name: shop
+

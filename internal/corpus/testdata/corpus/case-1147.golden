@@ -1,0 +1,19 @@
+stats files=2 parsed=2 symbols=6 relations=8 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "mod.ts" TypeScript
+file "t.ts" TypeScript
+symbol TypeScript:mod.ts:class:Foo 1-1 "class Foo"
+symbol TypeScript:t.ts:function:f 1-1 "function f<T>(): T"
+symbol TypeScript:t.ts:function:before 2-2 "function before()"
+symbol TypeScript:t.ts:function:after1 5-5 "function after1()"
+symbol TypeScript:t.ts:class:After2 6-6 "class After2"
+symbol TypeScript:t.ts:method:After2.m 6-6 "m()" qualified "After2.m" in TypeScript:t.ts:class:After2
+CONTAINS TypeScript:t.ts:class:After2 -> TypeScript:t.ts:method:After2.m exact 1 file/symbol
+DEFINES file:mod.ts -> TypeScript:mod.ts:class:Foo exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:After2 exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:after1 exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:before exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:f exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:After2.m exact 1 file/symbol
+IMPORTS file:t.ts -> file:mod.ts import_resolved 0.95 module/file
+records sha256 5d80d34ac5daa61c1c30deb3a8206d0a9f02d816c9b50b6fe32fd71faa666fc2

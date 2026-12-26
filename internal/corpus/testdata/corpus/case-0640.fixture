@@ -1,0 +1,45 @@
+fixture-archive v1
+file "src/Box.java" 113
+package a;
+public class Box<T extends Money> {
+  T value;
+  <Payload> Payload convert(Payload p) { return p; }
+}
+
+file "src/CheckoutService.java" 91
+package a;
+@Audited(Money.class)
+public class CheckoutService {
+  @Audited void pay() {}
+}
+
+file "src/Money.java" 33
+package a;
+public class Money {}
+
+file "src/Order.java" 152
+package a;
+public class Order {
+  private PaymentStatus status;
+  private Money total;
+  boolean done() { return status == PaymentStatus.GAME_DONE; }
+}
+
+file "src/Payload.java" 35
+package a;
+public class Payload {}
+
+file "src/Rec.java" 89
+package a;
+import java.util.List;
+public record Rec(Money gateway, List<Order> items) {}
+
+file "src/T.java" 29
+package a;
+public class T {}
+
+file "src/TypeDeclarations.java" 118
+package a;
+public enum PaymentStatus { OK, GAME_DONE; }
+@interface Audited { Class<?> value() default Object.class; }
+

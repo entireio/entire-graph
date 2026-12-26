@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "main.js" JavaScript
+symbol JavaScript:main.js:function:helper 1-1 "function helper()"
+symbol JavaScript:main.js:function:other 2-2 "function other()"
+CALLS file:main.js -> JavaScript:main.js:function:helper exact 0.8 file/symbol
+CALLS file:main.js -> JavaScript:main.js:function:other exact 0.8 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:function:helper exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:function:other exact 1 file/symbol
+records sha256 e724af7c82d9a1d4d4c4ca3b1c6df82bc2eae867b0b874fe3f677f5b214236ad

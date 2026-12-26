@@ -1,0 +1,13 @@
+fixture-archive v1
+file "u.pas" 103
+unit u;
+interface
+type TA = class
+  procedure Go;
+end;
+implementation
+procedure TA.Go;
+begin
+end;
+end.
+

@@ -14,6 +14,7 @@ import (
 // that is not shadowed at that call site. The raw FFI import exception consults
 // only this view; ordinary call resolution continues to use its existing rules.
 type pythonBareImportScopes struct {
+	attributes     pythonAttributes
 	imports        map[string]map[string][][]string
 	module         map[string][][]string
 	contexts       map[string]map[string][]pythonImportContext
@@ -52,6 +53,15 @@ func newPythonBareImportScopes(ctx context.Context, content string, symbols []Sy
 		return state
 	}
 	walker.publish(module)
+	// Deferred methods can run after any module-level rebinding, even
+	// one below the class. Keep only unambiguous constructor names.
+	for _, fields := range state.attributes.types {
+		for field, typ := range fields {
+			if count := len(module.bindings[typ.local]); count > 1 || (typ.module == "" && count == 0) {
+				delete(fields, field)
+			}
+		}
+	}
 	state.complete = true
 	return state
 }
@@ -116,6 +126,25 @@ func (s *pythonBareImportScopes) importContexts(from SymbolRecord, name string) 
 	return s.contexts[from.ID][name]
 }
 
+func (s *pythonBareImportScopes) methodCallsName(from SymbolRecord, name string, candidates []SymbolRecord) bool {
+	// A definition itself also looks like a call to the text scanner.
+	// Require an actual bare call in the method, with a visible binding.
+	if s == nil || !s.complete || from.Kind != "method" {
+		return false
+	}
+	if len(s.contexts[from.ID][name]) > 0 {
+		return true
+	}
+	if s.genericAllowed[from.ID][name] {
+		for _, target := range candidates {
+			if target.FilePath == from.FilePath && target.Kind == "function" && !target.Local && target.ContainerID == "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // genericCallAllowed is true when at least one call for this owner/name can
 // use ordinary bare-name resolution. Alias and module-object bindings are
 // deliberately not generic, while an unbound name or an ordinary `from ...
@@ -155,19 +184,22 @@ type pythonBindingScope struct {
 	header         bool
 	// hiddenName is one binding this view cannot see at hiddenAt: the definition's
 	// own synthetic event, invisible while its statement is being evaluated.
-	hiddenName string
-	hiddenAt   int
-	bindings   map[string][]pythonBindingEvent
-	locals     map[string]bool // function-local declarations shadow enclosing bindings everywhere
-	globals    map[string]bool
-	nonlocals  map[string]bool
-	calls      []pythonScopedCall
+	hiddenName     string
+	hiddenAt       int
+	bindings       map[string][]pythonBindingEvent
+	locals         map[string]bool // function-local declarations shadow enclosing bindings everywhere
+	globals        map[string]bool
+	nonlocals      map[string]bool
+	calls          []pythonScopedCall
+	attributeOwner *pythonBindingScope
+	attributeNodes []*sitter.Node
 }
 
 type pythonBindingEvent struct {
-	byteOffset int
-	modules    []string // nil = ordinary assignment/declaration
-	member     string   // original member for `from module import member as local`
+	classDefinition bool
+	byteOffset      int
+	modules         []string // nil = ordinary assignment/declaration
+	member          string   // original member for `from module import member as local`
 }
 
 type pythonImportContext struct {
@@ -302,6 +334,7 @@ func (w *pythonScopeWalker) walk(node *sitter.Node, scope *pythonBindingScope, d
 			w.publish(header)
 			child := w.functionScopeForSymbol(node, scope, matched)
 			w.walk(node.ChildByFieldName("body"), child, depth+1)
+			w.methodAttributes(node, matched, header, child)
 			w.publish(child)
 		}
 		return
@@ -311,8 +344,11 @@ func (w *pythonScopeWalker) walk(node *sitter.Node, scope *pythonBindingScope, d
 			// Bases and executable class-body code run before the class name is
 			// bound. Use a view that hides this definition's event for that code;
 			// deferred method bodies use the completed enclosing scope instead.
-			scope.addName(w.fieldName(node, "name"), int(node.StartByte()), false)
-			pre := scope.preDefinitionView(w.fieldName(node, "name"), int(node.StartByte()))
+			name := w.fieldName(node, "name")
+			if name != "" {
+				scope.bindings[name] = append(scope.bindings[name], pythonBindingEvent{byteOffset: int(node.StartByte()), classDefinition: true})
+			}
+			pre := scope.preDefinitionView(name, int(node.StartByte()))
 			for i := 0; i < int(node.NamedChildCount()); i++ {
 				child := node.NamedChild(i)
 				if !samePythonNode(child, body) {
@@ -357,6 +393,9 @@ func (w *pythonScopeWalker) walk(node *sitter.Node, scope *pythonBindingScope, d
 			}
 			w.addParameters(child, parameters)
 			w.collectFunctionBindings(body, child, 0)
+			if !child.locals["self"] {
+				child.attributeOwner = scope.attributeOwner
+			}
 			w.walk(body, child, depth+1)
 			w.publish(child)
 		}
@@ -366,6 +405,9 @@ func (w *pythonScopeWalker) walk(node *sitter.Node, scope *pythonBindingScope, d
 		return
 	case "call":
 		if scope != nil {
+			if scope.attributeOwner == scope {
+				scope.attributeNodes = append(scope.attributeNodes, node)
+			}
 			fn := node.ChildByFieldName("function")
 			if validNode(fn) && fn.Type() == "identifier" {
 				scope.calls = append(scope.calls, pythonScopedCall{name: fn.Content(w.src), byteOffset: int(fn.StartByte())})
@@ -376,7 +418,13 @@ func (w *pythonScopeWalker) walk(node *sitter.Node, scope *pythonBindingScope, d
 			// Tree-sitter represents annotations as assignments with a `type`
 			// child. A bare annotation declares a name but does not rebind it.
 			if !validNode(node.ChildByFieldName("type")) || validNode(node.ChildByFieldName("right")) {
-				w.addTargetFrom(scope, node.ChildByFieldName("left"), int(node.EndByte()))
+				left := node.ChildByFieldName("left")
+				if scope.attributeOwner == scope && w.selfField(left) != "" {
+					// Only direct assignments in this method can infer a type.
+					scope.attributeNodes = append(scope.attributeNodes, node)
+				} else {
+					w.addTargetFrom(scope, left, int(node.EndByte()))
+				}
 			}
 		}
 	case "augmented_assignment":
@@ -492,6 +540,7 @@ func (w *pythonScopeWalker) walkComprehension(node *sitter.Node, parent *pythonB
 	}
 	child := newPythonBindingScope(parent.owner, compParent)
 	child.comp = true
+	child.attributeOwner = parent.attributeOwner
 	if compParent != deferredAmbient {
 		child.deferredParent = deferredAmbient
 	}
@@ -559,6 +608,13 @@ func (w *pythonScopeWalker) functionScopeForSymbol(node *sitter.Node, parent *py
 	scope := newPythonBindingScope(matched.ID, parent.lexicalContainer())
 	w.addParameters(scope, node.ChildByFieldName("parameters"))
 	w.collectFunctionBindings(node.ChildByFieldName("body"), scope, 0)
+	if matched.Kind == "method" {
+		scope.attributeOwner = scope
+	} else if parent != nil && !scope.locals["self"] && !scope.globals["self"] {
+		// A nested function can capture the method receiver and replace a
+		// field. Keep its writes only, never its calls, on the owning method.
+		scope.attributeOwner = parent.attributeOwner
+	}
 	return scope
 }
 
@@ -612,29 +668,29 @@ func (s *pythonBindingScope) blocksImport(name string, byteOffset int) bool {
 	if s == nil {
 		return false
 	}
+	event, bound := s.eventAt(name, byteOffset)
+	// A visible class can be constructed from a closure. A later assignment
+	// replaces that event, so it still shadows the constructor.
+	if bound && event.classDefinition {
+		return false
+	}
 	if s.nonlocals[name] {
-		if context, bound := s.contextAt(name, byteOffset); bound {
-			return len(context.modules) == 0
+		if bound {
+			return len(event.modules) == 0
 		}
 		return s.lexicalParent().blocksImport(name, byteOffset)
 	}
 	if s.globals[name] {
-		if context, bound := s.contextAt(name, byteOffset); bound {
-			return len(context.modules) == 0
+		if bound {
+			return len(event.modules) == 0
 		}
 		return s.moduleScope().blocksImport(name, byteOffset)
 	}
 	if s.locals[name] {
-		context, bound := s.contextAt(name, byteOffset)
-		return !bound || len(context.modules) == 0
+		return !bound || len(event.modules) == 0
 	}
-	if context, bound := s.contextAt(name, byteOffset); bound {
-		// A module-level definition is a real workspace binding (classes in
-		// particular are constructor targets), not a function-local shadow.
-		if s.owner == "" && len(context.modules) == 0 {
-			return false
-		}
-		return len(context.modules) == 0
+	if bound {
+		return s.owner != "" && len(event.modules) == 0
 	}
 	if s.header {
 		return s.parent.blocksImport(name, byteOffset)
@@ -692,12 +748,17 @@ func (s *pythonBindingScope) bindingAt(name string, byteOffset int) []string {
 }
 
 func (s *pythonBindingScope) contextAt(name string, byteOffset int) (pythonImportContext, bool) {
+	event, bound := s.eventAt(name, byteOffset)
+	return pythonImportContext{modules: event.modules, member: event.member}, bound
+}
+
+func (s *pythonBindingScope) eventAt(name string, byteOffset int) (pythonBindingEvent, bool) {
 	for events := s.bindings[name]; len(events) > 0; events = events[:len(events)-1] {
 		if event := events[len(events)-1]; event.byteOffset <= byteOffset && !s.hides(name, event) {
-			return pythonImportContext{modules: event.modules, member: event.member}, true
+			return event, true
 		}
 	}
-	return pythonImportContext{}, false
+	return pythonBindingEvent{}, false
 }
 
 func (s *pythonBindingScope) hasBindingAt(name string, byteOffset int) bool {
@@ -782,10 +843,15 @@ func (w *pythonScopeWalker) addTargetFrom(scope *pythonBindingScope, node *sitte
 	// Assignment targets may be destructured, but an attribute or subscription
 	// writes through an existing object and binds no identifier in this scope.
 	if node.Type() == "attribute" || node.Type() == "subscript" {
+		// Other writes (including unpacking, loops, with and del) can
+		// only invalidate a previously inferred receiver.
+		if owner := scope.attributeOwner; owner != nil && w.selfField(node) != "" {
+			owner.attributeNodes = append(owner.attributeNodes, node)
+		}
 		return
 	}
 	switch node.Type() {
-	case "tuple", "list", "pattern_list", "list_pattern", "tuple_pattern", "parenthesized_expression", "starred_expression", "list_splat_pattern", "dictionary_splat_pattern", "as_pattern_target":
+	case "tuple", "list", "expression_list", "pattern_list", "list_pattern", "tuple_pattern", "parenthesized_expression", "starred_expression", "list_splat_pattern", "dictionary_splat_pattern", "as_pattern_target":
 		for i := 0; i < int(node.NamedChildCount()); i++ {
 			w.addTargetFrom(scope, node.NamedChild(i), boundFrom)
 		}

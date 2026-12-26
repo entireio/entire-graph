@@ -1,0 +1,38 @@
+stats files=2 parsed=2 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "Bag.php" PHP
+file "Mailer.php" PHP
+symbol PHP:Bag.php:class:Bag 2-9 "class Bag"
+symbol PHP:Bag.php:method:Bag.empty 3-3 "public function empty()" qualified "Bag.empty" in PHP:Bag.php:class:Bag
+symbol PHP:Bag.php:method:Bag.isset 4-4 "public function isset()" qualified "Bag.isset" in PHP:Bag.php:class:Bag
+symbol PHP:Bag.php:method:Bag.list 5-5 "public function list()" qualified "Bag.list" in PHP:Bag.php:class:Bag
+symbol PHP:Bag.php:method:Bag.add 6-6 "public function add($x)" qualified "Bag.add" in PHP:Bag.php:class:Bag
+symbol PHP:Bag.php:method:Bag.real 7-7 "public function real()" qualified "Bag.real" in PHP:Bag.php:class:Bag
+symbol PHP:Bag.php:method:Bag.viaList 8-8 "public function viaList()" qualified "Bag.viaList" in PHP:Bag.php:class:Bag
+symbol PHP:Mailer.php:class:Mailer 2-5 "class Mailer"
+symbol PHP:Mailer.php:method:Mailer.deliver 3-3 "public function deliver()" qualified "Mailer.deliver" in PHP:Mailer.php:class:Mailer
+symbol PHP:Mailer.php:method:Mailer.send 4-4 "public function send($to)" qualified "Mailer.send" in PHP:Mailer.php:class:Mailer
+CALLS PHP:Bag.php:method:Bag.real -> PHP:Bag.php:method:Bag.empty type_inferred 0.9 file/symbol
+CALLS PHP:Bag.php:method:Bag.viaList -> PHP:Bag.php:method:Bag.list type_inferred 0.9 file/symbol
+CALLS PHP:Mailer.php:method:Mailer.send -> PHP:Mailer.php:method:Mailer.deliver type_inferred 0.9 file/symbol
+CONTAINS PHP:Bag.php:class:Bag -> PHP:Bag.php:method:Bag.add exact 1 file/symbol
+CONTAINS PHP:Bag.php:class:Bag -> PHP:Bag.php:method:Bag.empty exact 1 file/symbol
+CONTAINS PHP:Bag.php:class:Bag -> PHP:Bag.php:method:Bag.isset exact 1 file/symbol
+CONTAINS PHP:Bag.php:class:Bag -> PHP:Bag.php:method:Bag.list exact 1 file/symbol
+CONTAINS PHP:Bag.php:class:Bag -> PHP:Bag.php:method:Bag.real exact 1 file/symbol
+CONTAINS PHP:Bag.php:class:Bag -> PHP:Bag.php:method:Bag.viaList exact 1 file/symbol
+CONTAINS PHP:Mailer.php:class:Mailer -> PHP:Mailer.php:method:Mailer.deliver exact 1 file/symbol
+CONTAINS PHP:Mailer.php:class:Mailer -> PHP:Mailer.php:method:Mailer.send exact 1 file/symbol
+DATA_FLOWS PHP:Bag.php:method:Bag.add -> PHP:Bag.php:method:Bag.empty exact 0.7 file/symbol
+DATA_FLOWS PHP:Bag.php:method:Bag.add -> PHP:Bag.php:method:Bag.isset exact 0.7 file/symbol
+DEFINES file:Bag.php -> PHP:Bag.php:class:Bag exact 1 file/symbol
+DEFINES file:Bag.php -> PHP:Bag.php:method:Bag.add exact 1 file/symbol
+DEFINES file:Bag.php -> PHP:Bag.php:method:Bag.empty exact 1 file/symbol
+DEFINES file:Bag.php -> PHP:Bag.php:method:Bag.isset exact 1 file/symbol
+DEFINES file:Bag.php -> PHP:Bag.php:method:Bag.list exact 1 file/symbol
+DEFINES file:Bag.php -> PHP:Bag.php:method:Bag.real exact 1 file/symbol
+DEFINES file:Bag.php -> PHP:Bag.php:method:Bag.viaList exact 1 file/symbol
+DEFINES file:Mailer.php -> PHP:Mailer.php:class:Mailer exact 1 file/symbol
+DEFINES file:Mailer.php -> PHP:Mailer.php:method:Mailer.deliver exact 1 file/symbol
+DEFINES file:Mailer.php -> PHP:Mailer.php:method:Mailer.send exact 1 file/symbol
+records sha256 0cb9a1ebc14f70a83980273a12cca9d8d22b4abc0254829ed2caa4f65f96350e

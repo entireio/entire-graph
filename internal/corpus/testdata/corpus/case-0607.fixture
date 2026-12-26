@@ -1,0 +1,9 @@
+fixture-archive v1
+file "d.swift" 221
+protocol Repo { func save() }
+class SqlRepo: Repo { func save() {} }
+class MemRepo: Repo { func save() {} }
+protocol Solo { func go() }
+class OnlyOne: Solo { func go() {} }
+func run(r: Repo, s: Solo) { r.save(); s.go() }
+

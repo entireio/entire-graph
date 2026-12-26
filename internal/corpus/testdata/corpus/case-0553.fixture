@@ -1,0 +1,22 @@
+fixture-archive v1
+file "lib/t.dart" 348
+class Repo {
+}
+typedef Callback = void Function(int);
+typedef JsonMap = Map<String, dynamic>;
+typedef Lookup = Repo;
+typedef int Compare(Object a, Object b);
+typedef int Function(int) Make();
+extension on String {
+  int twice() {
+    return 2;
+  }
+}
+extension Named on Repo {
+  int thrice() {
+    return 3;
+  }
+}
+void use(Callback c, Lookup l) {
+}
+

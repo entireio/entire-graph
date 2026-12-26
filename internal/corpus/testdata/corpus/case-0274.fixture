@@ -1,0 +1,17 @@
+fixture-archive v1
+file "Main.java" 249
+import pkg.Status;
+public class Main {
+    public void viaLocal() { Status s = Status.ERR; s.log(); }
+    public void viaParam(Status s) { s.log(); }
+    public void imported() { Status.OK.log(); }
+    public void valid() { pkg.Status.OK.log(); }
+}
+
+file "pkg/Status.java" 74
+package pkg;
+public enum Status {
+    OK, ERR;
+    public void log() {}
+}
+

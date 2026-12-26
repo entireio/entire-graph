@@ -1,0 +1,18 @@
+stats files=3 parsed=3 symbols=3 relations=9 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "lazy.js" JavaScript
+file "top.js" JavaScript
+file "x.js" JavaScript
+symbol JavaScript:lazy.js:function:f 1-4 "function f()"
+symbol JavaScript:top.js:function:ctl 2-4 "function ctl()"
+symbol JavaScript:x.js:function:go 1-1 "function go()"
+CALLS JavaScript:lazy.js:function:f -> JavaScript:x.js:function:go import_resolved 0.86 module/symbol
+CALLS JavaScript:top.js:function:ctl -> JavaScript:x.js:function:go import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:x.js:function:go -> JavaScript:lazy.js:function:f import_resolved 0.75 module/symbol
+DATA_FLOWS JavaScript:x.js:function:go -> JavaScript:top.js:function:ctl import_resolved 0.75 module/symbol
+DEFINES file:lazy.js -> JavaScript:lazy.js:function:f exact 1 file/symbol
+DEFINES file:top.js -> JavaScript:top.js:function:ctl exact 1 file/symbol
+DEFINES file:x.js -> JavaScript:x.js:function:go exact 1 file/symbol
+IMPORTS file:lazy.js -> file:x.js import_resolved 0.95 module/file
+IMPORTS file:top.js -> file:x.js import_resolved 0.95 module/file
+records sha256 abb5d5131ede50d024ea42da1d9f475195a233896417d025f5edac09c5d548ce

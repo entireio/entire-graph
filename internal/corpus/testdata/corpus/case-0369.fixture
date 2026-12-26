@@ -1,0 +1,11 @@
+fixture-archive v1
+file "calc.ex" 167
+defmodule Calc do
+  def add(a, b), do: a + b
+  def line_caller(x), do: add(x, 1)
+  defp priv_caller(x), do: add(x, 3)
+  def block_caller(x) do
+    add(x, 2)
+  end
+end
+

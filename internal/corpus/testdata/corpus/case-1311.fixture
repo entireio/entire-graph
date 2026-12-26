@@ -1,0 +1,127 @@
+fixture-archive v1
+file "c/main.c" 55
+#include "util.h"
+int main(void) { return add(1, 2); }
+
+file "c/util.c" 58
+#include "util.h"
+int add(int a, int b) { return a + b; }
+
+file "c/util.h" 129
+#ifndef UTIL_H
+#define UTIL_H
+struct point { int x; int y; };
+typedef enum { RED, GREEN } color_t;
+int add(int a, int b);
+#endif
+
+file "cpp/main.cpp" 109
+#include "shape.hpp"
+int main() {
+  geo::Square sq(2.0);
+  return static_cast<int>(geo::twice(sq.area()));
+}
+
+file "cpp/shape.hpp" 317
+#pragma once
+namespace geo {
+class Shape { public: virtual double area() const = 0; virtual ~Shape() {} };
+class Square : public Shape {
+ public:
+  explicit Square(double s) : s_(s) {}
+  double area() const override { return s_ * s_; }
+ private:
+  double s_;
+};
+template <typename T> T twice(T v) { return v + v; }
+}
+
+file "cs/Program.cs" 194
+using App.Data;
+namespace App {
+    public class Program {
+        public static void Main() {
+            var r = new Repo();
+            System.Console.WriteLine(r.Count());
+        }
+    }
+}
+
+file "cs/Repo.cs" 242
+namespace App.Data {
+    public interface IRepo { int Count(); }
+    public struct Pair { public int A; public int B; }
+    public class Repo : IRepo {
+        public int Size { get; set; }
+        public int Count() { return Size; }
+    }
+}
+
+file "dart/lib/main.dart" 93
+import 'widgets.dart';
+void main() {
+  final b = Button('ok');
+  print(b.build().shout());
+}
+
+file "dart/lib/widgets.dart" 295
+abstract class Widget { String build(); }
+mixin Loggable { void log(String m) {} }
+class Button extends Widget with Loggable {
+  final String label;
+  Button(this.label);
+  @override
+  String build() { log(label); return label; }
+}
+extension Shout on String { String shout() => toUpperCase(); }
+
+file "dart/pubspec.yaml" 10
+name: app
+
+file "go/go.mod" 19
+module ex
+
+go 1.22
+
+file "go/main.go" 84
+package main
+
+import "ex/util"
+
+func main() {
+	s := util.NewStore()
+	_ = s.Read()
+}
+
+file "go/util/util.go" 165
+package util
+
+type Store struct{ n int }
+
+type Reader interface{ Read() int }
+
+func NewStore() *Store { return &Store{} }
+
+func (s *Store) Read() int { return s.n }
+
+file "java/com/ex/App.java" 159
+package com.ex;
+public class App {
+    public static void main(String[] args) {
+        Shape s = new Circle(2);
+        System.out.println(s.area());
+    }
+}
+
+file "java/com/ex/Circle.java" 182
+package com.ex;
+public class Circle implements Shape {
+    private final double r;
+    public Circle(double r) { this.r = r; }
+    public double area() { return Math.PI * r * r; }
+}
+
+file "java/com/ex/Shape.java" 58
+package com.ex;
+public interface Shape { double area(); }
+

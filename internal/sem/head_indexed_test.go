@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // headKeyRepo is a checkout HeadKeyWithoutGit accepts, laid out by hand without git: .git/HEAD
@@ -139,5 +140,45 @@ func TestHeadKeyWithoutGitFollowsPackedRefs(t *testing.T) {
 	}
 	if _, unborn := key(t, ""); !unborn {
 		t.Error("a ref with neither a loose file nor packed-refs is not unborn")
+	}
+}
+
+func TestHeadKeyWithoutGitUsesCompanionMetadata(t *testing.T) {
+	repo := headKeyRepo(t, nil)
+	path := filepath.Join(t.TempDir(), "engine")
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", path)
+	key := func() string {
+		t.Helper()
+		key, _, ok := HeadKeyWithoutGit(repo)
+		if !ok {
+			t.Fatal("missing status line key")
+		}
+		return key
+	}
+	stamp := time.Unix(1700000000, 0)
+	rewrite := func(name, contents string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(contents), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(name, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rewrite(path, "build A")
+	initial := key()
+	// The status line only needs metadata. Real caches detect even an
+	// in-place rewrite (TestCacheEngineTracksCompanionContents).
+	rewrite(path, "build B")
+	if key() != initial {
+		t.Fatal("status line key unexpectedly depends on executable contents")
+	}
+	rewrite(path+".new", "build B")
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	if key() == initial {
+		t.Fatal("same-size atomic replacement must change the status line key")
 	}
 }

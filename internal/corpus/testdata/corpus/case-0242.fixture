@@ -1,0 +1,16 @@
+fixture-archive v1
+file ".gitignore" 8
+corpus/
+
+file "corpus/nested/n.py" 22
+def nested_fn(): pass
+
+file "corpus/top.py" 19
+def top_fn(): pass
+
+file "src/s.py" 19
+def src_fn(): pass
+
+file "untracked_dir/nested/u.py" 18
+def ut_fn(): pass
+

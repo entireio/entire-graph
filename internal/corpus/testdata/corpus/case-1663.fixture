@@ -1,0 +1,25 @@
+fixture-archive v1
+file ".gitignore" 33
+.claude/worktrees/
+secret_gen.ts
+
+file "a.ts" 157
+/** Waits before retry; capped at 5 seconds by the gateway. */
+export function backoff(n: number) { return n * 100 }
+
+export function retries() { return 6 }
+
+file "b.go" 141
+package b
+
+// Backoff waits, capped at 5 seconds by the gateway.
+func Backoff(n int) int { return n * 100 }
+
+func Retries() int { return 4 }
+
+file "local_only.ts" 43
+export function localOnlyFn() { return 1 }
+
+file "secret_gen.ts" 48
+export function retriesGenerated() { return 1 }
+

@@ -19,22 +19,115 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Compile in parallel with the Go test inventory. Every consumer gets
+  # the companion for this run, even on a cold Actions cache.
+  linux-test-core:
+    name: Rust companion (linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/graph-core
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-core
+          path: dist/core/standalone-graph*
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-test-core:
+    name: Rust companion (windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/graph-core
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-core
+          path: dist/core/standalone-graph*
+          if-no-files-found: error
+          retention-days: 1
+
+  macos-test-core:
+    name: Rust companion (macos)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/graph-core
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-core
+          path: dist/core/standalone-graph*
+          if-no-files-found: error
+          retention-days: 1
+
+  rust-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version-file: go.mod, cache: false }
+      - run: rustup component add rustfmt
+      - run: python3 scripts/graph-core.py test
+
   locate-benchmark-guards:
-    runs-on: depot-ubuntu-24.04-4
+    needs: linux-test-core
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
     env:
       GIT_CONFIG_GLOBAL: /dev/null
       GIT_CONFIG_SYSTEM: /dev/null
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "3.12" }
       - run: sudo apt-get update && sudo apt-get install -y ripgrep
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-core
+          path: ${{ runner.temp }}/core
+      - shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/core/standalone-graph"
+          echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - run: go build -o entire-graph ./cmd/entire-graph
       - run: python3 -m unittest discover -s bench/locate -p 'test_*.py'
+      - run: python3 -B -m unittest discover -s bench/scip -p 'test_*.py'
       - run: python3 bench/locate/head_to_head.py --test --require-orchestration
         env:
           ENTIRE_GRAPH_BIN: ${{ github.workspace }}/entire-graph
@@ -42,12 +135,14 @@ jobs:
       - run: python3 bench/locate/seal_run.py --test
 
   lint:
-    runs-on: depot-ubuntu-24.04-4
+    needs: linux-test-core
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - run: go vet ./...
       - run: |
@@ -61,6 +156,14 @@ jobs:
       # streaming cache encoder (cache_encode_jsonv2.go) and
       # TestDefaultBuildCompilesStreamingCacheEncoder fails if one ever does not. This step
       # keeps the buffering fallback (cache_encode_legacy.go) compiled and byte-identical.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-core
+          path: ${{ runner.temp }}/core
+      - shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/core/standalone-graph"
+          echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - name: cache encoder fallback (GOEXPERIMENT=nojsonv2)
         env: { GOEXPERIMENT: nojsonv2 }
         run: go test -count=1 -run 'Cache|EncodeCacheValue' ./internal/sem
@@ -70,12 +173,12 @@ jobs:
   # the vendored license files and the resolved module graph and fails on any
   # drift.
   notices:
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - run: sh scripts/gen-notices.sh --check
 
@@ -83,68 +186,328 @@ jobs:
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        # macOS stays GitHub-hosted: Depot's org-wide macOS concurrency cap is
-        # already contended (entire-brain queues on it).
         include:
           - os: ubuntu-latest
-            runner: depot-ubuntu-24.04-4
+            runner: ubuntu-24.04
           - os: macos-latest
             runner: macos-latest
           - os: windows-latest
-            runner: depot-windows-2025-4
+            runner: windows-2025
     # The explicit name keeps matrix.runner out of the default display name:
     # "build (<os>)" is a required check on main.
     name: build (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
       - run: go build ./...
 
-  # Linux is the only target still tested as one job. Windows and macOS are
-  # sharded below; their aggregate jobs keep the "test (<os>)" check names.
-  test:
-    strategy:
-      matrix:
-        os: [ubuntu-latest]
-        include:
-          - os: ubuntu-latest
-            runner: depot-ubuntu-24.04-8
-    # The explicit name keeps matrix.runner out of the default display name:
-    # "test (<os>)" is a required check on main.
-    name: test (${{ matrix.os }})
-    runs-on: ${{ matrix.runner }}
+  # Linux uses the same compile-once plan and coverage verifier as macOS.
+  # Seed the first plan with macOS timings until Linux measurements are available.
+  linux-test-prepare:
+    name: test (ubuntu-latest) / compile and plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      shard-matrix: ${{ steps.shard-matrix.outputs.value }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
-        with: { go-version-file: go.mod }
-      # Keep the named package budget consistent with the shard policy.
-      - run: go test -timeout 30m ./...
+      # The shared setup-go cache may have been populated by a job that
+      # never compiled these test packages. Keep a dedicated cache for
+      # compile-and-plan. Every push to main saves a fresh entry
+      # under its commit, and every run restores the newest one, falling back to
+      # an older go.sum, then to any entry of this job, then to a setup-go entry
+      # (same two directories, so the archive is compatible; that key format is
+      # setup-go's, and if it changes this merely compiles cold). Pull requests
+      # only restore, so they do not pile up entries. Go's build cache is
+      # content-addressed: a stale or missing entry costs time, never
+      # correctness.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        id: setup-go
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Locate the Go caches
+        id: go-caches
+        shell: bash
+        run: |
+          echo "modcache=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          echo "buildcache=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      - name: Restore the newest compile-and-plan build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-caches.outputs.modcache }}
+            ${{ steps.go-caches.outputs.buildcache }}
+          key: test-prepare-Linux-x64-ubuntu24-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            test-prepare-Linux-x64-ubuntu24-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
+            test-prepare-Linux-x64-ubuntu24-go-${{ steps.setup-go.outputs.go-version }}-
+            setup-go-Linux-x64-ubuntu24-go-${{ steps.setup-go.outputs.go-version }}-
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Compile once and inventory default-runnable roots
+        shell: bash
+        run: |
+          python -B tools/ci-bench/windows-production/prepare.py \
+            --target linux/amd64 \
+            --repository "$PWD" \
+            --output "$RUNNER_TEMP/linux-test-bundle" \
+            --settings tools/ci-bench/windows-production/settings.linux-amd64.json \
+            --weights tools/ci-bench/windows-production/historical-weights.darwin-arm64.json \
+            --expected-repository-sha '${{ github.sha }}'
+      - name: Export the authoritative shard matrix
+        id: shard-matrix
+        shell: bash
+        run: |
+          matrix="$(python -B -c '
+          import json, sys
+          plan = json.load(open(sys.argv[1], encoding="utf-8"))
+          indexes = [shard["index"] for shard in plan["shards"]]
+          if not indexes or len(indexes) != plan["shardCount"]:
+              raise SystemExit("plan shard indexes do not match shardCount")
+          print(json.dumps(indexes, separators=(",", ":")))
+          ' "$RUNNER_TEMP/linux-test-bundle/plan.json")"
+          echo "value=$matrix" >> "$GITHUB_OUTPUT"
+      # The artifact ZIP drops POSIX modes, so the test binaries arrive without
+      # their execute bit; the shard runner restores it after matching each binary's
+      # SHA-256 to the plan.
+      - name: Upload immutable Linux test bundle
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-test-bundle
+          path: ${{ runner.temp }}/linux-test-bundle
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+      # Saved after the bundle is uploaded. Shards wait for this job to finish, so
+      # on main this costs them the few seconds the save takes.
+      - name: Save the build cache for later runs
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go-caches.outputs.modcache }}
+            ${{ steps.go-caches.outputs.buildcache }}
+          key: test-prepare-Linux-x64-ubuntu24-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+
+  linux-test-shards:
+    name: test (ubuntu-latest) / shard ${{ matrix.shard }}
+    needs: [linux-test-prepare, linux-test-core]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        shard: ${{ fromJSON(needs.linux-test-prepare.outputs.shard-matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-test-bundle
+          path: ${{ runner.temp }}/linux-test-bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-core
+          path: ${{ runner.temp }}/core
+      - shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/core/standalone-graph"
+          echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
+      - name: Execute the assigned compiled roots
+        shell: bash
+        run: |
+          python -B tools/ci-bench/windows-production/run_shard.py \
+            --target linux/amd64 \
+            --repository "$PWD" \
+            --bundle "$RUNNER_TEMP/linux-test-bundle" \
+            --output "$RUNNER_TEMP/linux-test-shard-${{ matrix.shard }}" \
+            --shard-index '${{ matrix.shard }}' \
+            --expected-repository-sha '${{ github.sha }}'
+      - name: Upload shard evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-test-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/linux-test-shard-${{ matrix.shard }}
+          if-no-files-found: error
+          retention-days: 3
+
+  linux-test-other:
+    name: test (ubuntu-latest) / non-heavy packages and vet
+    needs: [linux-test-prepare, linux-test-core]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-test-bundle
+          path: ${{ runner.temp }}/linux-test-bundle
+      # The harness unit tests run natively here, not in compile-and-plan: this
+      # job is far shorter than a shard, so they cost the workflow no wall time.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-core
+          path: ${{ runner.temp }}/core
+      - shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/core/standalone-graph"
+          echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
+      - name: Validate the sharding harness
+        shell: bash
+        run: python -B -m unittest discover -s tools/ci-bench/windows-production/tests -p "test_*.py" -v
+      - name: Run every target-Linux non-heavy package once
+        shell: bash
+        run: |
+          python -B tools/ci-bench/windows-production/run_other.py \
+            --target linux/amd64 \
+            --repository "$PWD" \
+            --bundle "$RUNNER_TEMP/linux-test-bundle" \
+            --output "$RUNNER_TEMP/linux-test-other" \
+            --expected-repository-sha '${{ github.sha }}'
+      - name: Upload non-heavy package evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-test-other
+          path: ${{ runner.temp }}/linux-test-other
+          if-no-files-found: error
+          retention-days: 3
+      # Keep native vet in the required check because shards use -vet=off.
+      - name: Vet the linux-selected files natively
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: go vet ./...
+
+  # The aggregate keeps the former matrix check identity: "test (ubuntu-latest)" is a
+  # required check on main. It also runs the verifier itself rather than waiting
+  # for a separate verify job, which saves one runner start at the end of the
+  # critical path. The verifier runs whenever the plan exists, so a failed shard
+  # still gets a coverage report; the last step then requires every component.
+  linux-test:
+    name: test (ubuntu-latest)
+    needs:
+      [linux-test-prepare, linux-test-core, linux-test-shards, linux-test-other]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ci-bench/windows-production
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        with:
+          name: linux-test-bundle
+          path: ${{ runner.temp }}/linux-test-bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        with:
+          pattern: linux-test-shard-*
+          path: ${{ runner.temp }}/linux-test-shards
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        with:
+          name: linux-test-other
+          path: ${{ runner.temp }}/linux-test-other
+      - name: Verify exact root, package, process, and artifact coverage
+        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        run: |
+          python -B tools/ci-bench/windows-production/verify_results.py \
+            --target linux/amd64 \
+            --bundle "${{ runner.temp }}/linux-test-bundle" \
+            --shard-results "${{ runner.temp }}/linux-test-shards" \
+            --other-results "${{ runner.temp }}/linux-test-other" \
+            --output "${{ runner.temp }}/linux-test-verification.json" \
+            --expected-repository-sha '${{ github.sha }}'
+      - name: Upload verification report
+        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-test-verification
+          path: ${{ runner.temp }}/linux-test-verification.json
+          if-no-files-found: error
+          retention-days: 3
+      - name: Require the fixture corpus replay
+        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}
+        run: |
+          python -B tools/ci-bench/windows-production/corpus_replay.py \
+            --shard-results "${{ runner.temp }}/linux-test-shards" \
+            --other-results "${{ runner.temp }}/linux-test-other"
+      - name: Require every Linux test component
+        if: always()
+        env:
+          PREPARE_RESULT: ${{ needs.linux-test-prepare.result }}
+          CORE_RESULT: ${{ needs.linux-test-core.result }}
+          SHARDS_RESULT: ${{ needs.linux-test-shards.result }}
+          OTHER_RESULT: ${{ needs.linux-test-other.result }}
+        run: |
+          for result in "$PREPARE_RESULT" "$CORE_RESULT" "$SHARDS_RESULT" "$OTHER_RESULT"; do
+            if [ "$result" != success ]; then
+              echo "A required Linux test component ended with: $result" >&2
+              exit 1
+            fi
+          done
 
   # The sidecar/full-load equivalence guard runs every lookup verb concurrently
   # in one process, and no other job runs it under -race (-short skips it, and
   # the test job has no -race). It runs alone here so its time is visible.
   equivalence-guard-race:
+    needs: linux-test-core
+    if: always() && !cancelled()
     name: equivalence guard (-race)
-    runs-on: depot-ubuntu-24.04-8
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       GIT_CONFIG_GLOBAL: /dev/null
       GIT_CONFIG_SYSTEM: /dev/null
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: linux-core
+          path: ${{ runner.temp }}/core
+      - shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/core/standalone-graph"
+          echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - run: go test -race -count=1 -timeout 25m -run '^TestLookupsAnswerIdenticallyFromSidecarAndFullLoad$' ./internal/cli
 
-  # Job timeouts on the sharded targets (Windows here, macOS below) bound how
+  # Job timeouts on all three sharded targets bound how
   # long a hang can hold a required check without ever killing a slow but
   # passing run:
   #   - A shard launches its packages' test binaries one after another, each
@@ -159,13 +522,6 @@ jobs:
   #     packages that take under a minute, so it gets the same 35.
   #   - compile-and-plan and vet have no package budget; 15 and 10 minutes are
   #     several times their cold-cache worst case (about four and three).
-  # Runners: the Windows test chain and both aggregate jobs run on GitHub-hosted
-  # runners. Depot's Windows machines ran the tests about 1.5 times faster, but
-  # each job waited 80 to 90 seconds for a runner and the chain pays that twice
-  # (compile and plan, then a shard). Over five interleaved pairs of runs the
-  # hosted chain finished about 95 seconds earlier (median 409 s against 494 s
-  # after trigger). The aggregates are hosted for the same reason: they sit at
-  # the tail of the chain and waited up to 185 s for a Depot runner.
   windows-test-prepare:
     name: test (windows-latest) / compile and plan
     runs-on: windows-latest
@@ -173,13 +529,12 @@ jobs:
     outputs:
       shard-matrix: ${{ steps.shard-matrix.outputs.value }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Build cache for this job only. setup-go's own cache is keyed on go.sum
-      # alone, is saved once by whichever job finishes first, and is never
-      # refreshed, so it drifts away from the code and may never have held
-      # compiled test packages. Instead: every push to main saves a fresh entry
+      # The shared setup-go cache may have been populated by a job that
+      # never compiled these test packages. Keep a dedicated cache for
+      # compile-and-plan. Every push to main saves a fresh entry
       # under its commit, and every run restores the newest one, falling back to
       # an older go.sum, then to any entry of this job, then to a setup-go entry
       # (same two directories, so the archive is compatible; that key format is
@@ -187,7 +542,7 @@ jobs:
       # only restore, so they do not pile up entries. Go's build cache is
       # content-addressed: a stale or missing entry costs time, never
       # correctness.
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: setup-go
         with:
           go-version-file: go.mod
@@ -210,7 +565,7 @@ jobs:
             test-prepare-Windows-x64-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
             test-prepare-Windows-x64-go-${{ steps.setup-go.outputs.go-version }}-
             setup-go-Windows-x64-go-${{ steps.setup-go.outputs.go-version }}-
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Compile once and inventory default-runnable roots
@@ -261,7 +616,7 @@ jobs:
 
   windows-test-shards:
     name: test (windows-latest) / shard ${{ matrix.shard }}
-    needs: windows-test-prepare
+    needs: [windows-test-prepare, windows-test-core]
     runs-on: windows-latest
     timeout-minutes: 35
     strategy:
@@ -270,20 +625,28 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.windows-test-prepare.outputs.shard-matrix) }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - uses: actions/setup-python@v7.1.0
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: windows-test-bundle
           path: ${{ runner.temp }}/windows-test-bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-core
+          path: ${{ runner.temp }}/core
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "ENTIRE_GRAPH_RUST_BINARY=$env:RUNNER_TEMP/core/standalone-graph.exe" >> $env:GITHUB_ENV
       - name: Execute the assigned compiled roots
         shell: pwsh
         run: |
@@ -309,18 +672,17 @@ jobs:
 
   windows-test-other:
     name: test (windows-latest) / non-heavy packages
-    needs: windows-test-prepare
+    needs: [windows-test-prepare, windows-test-core]
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -329,6 +691,14 @@ jobs:
           path: ${{ runner.temp }}/windows-test-bundle
       # The harness unit tests run natively here, not in compile-and-plan: this
       # job is far shorter than a shard, so they cost the workflow no wall time.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-core
+          path: ${{ runner.temp }}/core
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "ENTIRE_GRAPH_RUST_BINARY=$env:RUNNER_TEMP/core/standalone-graph.exe" >> $env:GITHUB_ENV
       - name: Validate the sharding harness
         run: python -B -m unittest discover -s tools/ci-bench/windows-production/tests -p "test_*.py" -v
       - name: Run every target-Windows non-heavy package once
@@ -358,13 +728,12 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
       - run: go vet ./...
 
   # The aggregate keeps the former matrix check identity: "test (windows-latest)" is a
@@ -375,16 +744,16 @@ jobs:
   windows-test:
     name: test (windows-latest)
     needs:
-      [windows-test-prepare, windows-test-shards, windows-test-other, windows-test-vet]
+      [windows-test-prepare, windows-test-core, windows-test-shards, windows-test-other, windows-test-vet]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: tools/ci-bench/windows-production
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -419,15 +788,22 @@ jobs:
           path: ${{ runner.temp }}/windows-test-verification.json
           if-no-files-found: error
           retention-days: 3
+      - name: Require the fixture corpus replay
+        if: ${{ always() && needs.windows-test-prepare.result == 'success' }}
+        run: |
+          python -B tools/ci-bench/windows-production/corpus_replay.py \
+            --shard-results "${{ runner.temp }}/windows-test-shards" \
+            --other-results "${{ runner.temp }}/windows-test-other"
       - name: Require every Windows test component
         if: always()
         env:
           PREPARE_RESULT: ${{ needs.windows-test-prepare.result }}
+          CORE_RESULT: ${{ needs.windows-test-core.result }}
           SHARDS_RESULT: ${{ needs.windows-test-shards.result }}
           OTHER_RESULT: ${{ needs.windows-test-other.result }}
           VET_RESULT: ${{ needs.windows-test-vet.result }}
         run: |
-          for result in "$PREPARE_RESULT" "$SHARDS_RESULT" "$OTHER_RESULT" "$VET_RESULT"; do
+          for result in "$PREPARE_RESULT" "$CORE_RESULT" "$SHARDS_RESULT" "$OTHER_RESULT" "$VET_RESULT"; do
             if [ "$result" != success ]; then
               echo "A required Windows test component ended with: $result" >&2
               exit 1
@@ -437,15 +813,14 @@ jobs:
   # macOS runs the same sharding harness as Windows, for darwin/arm64, so the
   # slowest leg no longer sets CI wall time as one 17-20 minute job.
   #
-  # Capacity: these jobs stay on GitHub-hosted macos-latest (see the Depot note
-  # on the build matrix), where concurrent macOS jobs are capped per account.
-  # Once the plan exists the workflow runs the shards plus one job for the
-  # non-heavy packages and vet, and nothing else on macOS. Change the shard
-  # count in tools/ci-bench/windows-production/settings.darwin-arm64.json
-  # together with max-parallel below, and check each shard job's queued-to-
-  # started gap afterwards: a shard that queues costs more than it saves. With
-  # twelve shards, thirteen macOS jobs started within two seconds of the plan
-  # (runs 42840857648 and 42843364246), so the cap is above that.
+  # GitHub caps concurrent macos-latest jobs per account.
+  # Runs 42840857648 and 42843364246 started all 12 shards and the non-heavy
+  # job within four seconds of planning. That establishes capacity for at
+  # least 13 concurrent jobs in those runs. Other PRs share the same pool.
+  # The non-heavy job includes vet. The optional shadow job and the prompt
+  # hook also share runner capacity. If changing the shard count, update
+  # tools/ci-bench/windows-production/settings.darwin-arm64.json alongside
+  # max-parallel below and compare queue times under concurrent PR load.
   macos-test-prepare:
     name: test (macos-latest) / compile and plan
     runs-on: macos-latest
@@ -453,13 +828,12 @@ jobs:
     outputs:
       shard-matrix: ${{ steps.shard-matrix.outputs.value }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Build cache for this job only. setup-go's own cache is keyed on go.sum
-      # alone, is saved once by whichever job finishes first, and is never
-      # refreshed, so it drifts away from the code and may never have held
-      # compiled test packages. Instead: every push to main saves a fresh entry
+      # The shared setup-go cache may have been populated by a job that
+      # never compiled these test packages. Keep a dedicated cache for
+      # compile-and-plan. Every push to main saves a fresh entry
       # under its commit, and every run restores the newest one, falling back to
       # an older go.sum, then to any entry of this job, then to a setup-go entry
       # (same two directories, so the archive is compatible; that key format is
@@ -467,7 +841,7 @@ jobs:
       # only restore, so they do not pile up entries. Go's build cache is
       # content-addressed: a stale or missing entry costs time, never
       # correctness.
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         id: setup-go
         with:
           go-version-file: go.mod
@@ -489,7 +863,7 @@ jobs:
             test-prepare-macOS-arm64-go-${{ steps.setup-go.outputs.go-version }}-${{ hashFiles('go.sum') }}-
             test-prepare-macOS-arm64-go-${{ steps.setup-go.outputs.go-version }}-
             setup-go-macOS-arm64-go-${{ steps.setup-go.outputs.go-version }}-
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - name: Compile once and inventory default-runnable roots
@@ -540,7 +914,7 @@ jobs:
 
   macos-test-shards:
     name: test (macos-latest) / shard ${{ matrix.shard }}
-    needs: macos-test-prepare
+    needs: [macos-test-prepare, macos-test-core]
     runs-on: macos-latest
     timeout-minutes: 35
     strategy:
@@ -549,20 +923,28 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.macos-test-prepare.outputs.shard-matrix) }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - uses: actions/setup-python@v7.1.0
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-test-bundle
           path: ${{ runner.temp }}/macos-test-bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-core
+          path: ${{ runner.temp }}/core
+      - shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/core/standalone-graph"
+          echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - name: Execute the assigned compiled roots
         shell: bash
         run: |
@@ -584,18 +966,17 @@ jobs:
 
   macos-test-other:
     name: test (macos-latest) / non-heavy packages and vet
-    needs: macos-test-prepare
+    needs: [macos-test-prepare, macos-test-core]
     runs-on: macos-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-          cache-dependency-path: go.sum
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -604,6 +985,14 @@ jobs:
           path: ${{ runner.temp }}/macos-test-bundle
       # The harness unit tests run natively here, not in compile-and-plan: this
       # job is far shorter than a shard, so they cost the workflow no wall time.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-core
+          path: ${{ runner.temp }}/core
+      - shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/core/standalone-graph"
+          echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - name: Validate the sharding harness
         shell: bash
         run: python -B -m unittest discover -s tools/ci-bench/windows-production/tests -p "test_*.py" -v
@@ -643,16 +1032,16 @@ jobs:
   macos-test:
     name: test (macos-latest)
     needs:
-      [macos-test-prepare, macos-test-shards, macos-test-other]
+      [macos-test-prepare, macos-test-core, macos-test-shards, macos-test-other]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: tools/ci-bench/windows-production
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -688,14 +1077,21 @@ jobs:
           path: ${{ runner.temp }}/macos-test-verification.json
           if-no-files-found: error
           retention-days: 3
+      - name: Require the fixture corpus replay
+        if: ${{ always() && needs.macos-test-prepare.result == 'success' }}
+        run: |
+          python -B tools/ci-bench/windows-production/corpus_replay.py \
+            --shard-results "${{ runner.temp }}/macos-test-shards" \
+            --other-results "${{ runner.temp }}/macos-test-other"
       - name: Require every macOS test component
         if: always()
         env:
           PREPARE_RESULT: ${{ needs.macos-test-prepare.result }}
+          CORE_RESULT: ${{ needs.macos-test-core.result }}
           SHARDS_RESULT: ${{ needs.macos-test-shards.result }}
           OTHER_RESULT: ${{ needs.macos-test-other.result }}
         run: |
-          for result in "$PREPARE_RESULT" "$SHARDS_RESULT" "$OTHER_RESULT"; do
+          for result in "$PREPARE_RESULT" "$CORE_RESULT" "$SHARDS_RESULT" "$OTHER_RESULT"; do
             if [ "$result" != success ]; then
               echo "A required macOS test component ended with: $result" >&2
               exit 1
@@ -711,21 +1107,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python -B tools/ci-bench/windows-production/mutation_check.py
 
   bm25-adapter:
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python -B -m pip install --disable-pip-version-check rank-bm25==0.2.2
@@ -734,12 +1130,12 @@ jobs:
   # The LoCoMo nightly's scoreability gate is Python and carries its own suite;
   # `go test` never runs it, so nothing exercised it until this job.
   locomo-summary-gate:
-    runs-on: depot-ubuntu-24.04-4
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v7.1.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python -B -m unittest bench.memory.ci.test_summarize_run
@@ -754,7 +1150,7 @@ jobs:
         os: [ubuntu-latest, macos-latest]
         include:
           - os: ubuntu-latest
-            runner: depot-ubuntu-24.04-4
+            runner: ubuntu-24.04
           - os: macos-latest
             runner: macos-latest
     # The explicit name keeps matrix.runner out of the default display name:
@@ -762,7 +1158,7 @@ jobs:
     name: statusline (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: sh scripts/entire-graph-statusline_test.sh
@@ -771,23 +1167,105 @@ jobs:
   # No windows-latest: the tests build fake binaries as /bin/sh scripts and use `kill -9`.
   # python3 ships on both runners, so no setup-python.
   prompt-context-hook:
+    needs: [linux-test-core, macos-test-core]
+    if: always() && !cancelled()
     strategy:
       matrix:
         os: [ubuntu-latest, macos-latest]
         include:
           - os: ubuntu-latest
-            runner: depot-ubuntu-24.04-4
+            runner: ubuntu-24.04
+            core: linux
           - os: macos-latest
             runner: macos-latest
+            core: macos
     name: prompt-context-hook (${{ matrix.os }})
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@v7.1.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version-file: go.mod }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.core }}-core
+          path: ${{ runner.temp }}/core
+      - shell: bash
+        run: |
+          chmod +x "$RUNNER_TEMP/core/standalone-graph"
+          echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"
       - run: go build -o entire-graph ./cmd/entire-graph
       - run: python3 scripts/graph-evidence_test.py
       - run: python3 scripts/entire-graph-prompt-context_test.py
       - run: ENTIRE_GRAPH_TEST_BIN=./entire-graph python3 scripts/entire-graph-prompt-context_integration_test.py
+
+  # Sample PRs explicitly so the experiment does not compete for native
+  # runners on every push. Neither required aggregate consumes shadow evidence.
+  windows-shadow:
+    name: native shadow (windows)
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'native-shadow'))
+    needs: [windows-test-prepare, windows-test-core]
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-test-bundle
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-core
+          path: ${{ runner.temp }}/core
+      - run: python -B tools/ci-bench/windows-production/native_shadow.py --target windows/amd64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-shadow
+          path: ${{ runner.temp }}/shadow
+          if-no-files-found: error
+          retention-days: 3
+
+  macos-shadow:
+    name: native shadow (macos)
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'native-shadow'))
+    needs: [macos-test-prepare, macos-test-core]
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-test-bundle
+          path: ${{ runner.temp }}/bundle
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-core
+          path: ${{ runner.temp }}/core
+      - run: python -B tools/ci-bench/windows-production/native_shadow.py --target darwin/arm64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: macos-shadow
+          path: ${{ runner.temp }}/shadow
+          if-no-files-found: error
+          retention-days: 3

@@ -1,0 +1,20 @@
+fixture-archive v1
+file "app.py" 175
+import mod
+
+def top():
+    return mod.func()
+
+class K:
+    def meth(self):
+        return mod.func()
+
+def outer():
+    def inner():
+        return mod.func()
+    return inner
+
+file "mod.py" 25
+def func():
+    return 1
+

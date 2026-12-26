@@ -91,7 +91,19 @@ const commonGuide = verificationGuide + fallbackGuide
 // source-inspection sentence is replaced by the [complete]-marker doctrine, which
 // only makes sense where Graph output is in play. A Brain-only guide keeps the
 // neutral opener.
-const graphCommonGuide = graphVerificationGuide + fallbackGuide
+const graphCommonGuide = graphVerificationGuide + graphExitStatusGuide + fallbackGuide
+
+// graphExitStatusGuide is SHIPPED text, and it sits directly above the fallback rule on
+// purpose. query, def, neighbors and impact exit 2 on a miss and 3 on an ambiguous name
+// AFTER printing the answer (candidates, or every definition with its selector). Agent
+// harnesses show any non-zero status as an error, so without this paragraph an agent
+// that follows the fallback rule word for word discards a usable answer and greps.
+const graphExitStatusGuide = `
+Exit status 2 or 3 from query, def, neighbors or impact is an answer, not a failure:
+the answer is on stdout. Exit 2 means nothing matched exactly: pick one of the printed
+candidates or rephrase. Exit 3 means a name has several definitions: rerun with
+--file, --line or --kind to pick one. Only another non-zero status is a failed query.
+`
 
 const fallbackGuide = `
 If a Graph or Brain query fails, report the failure and fall back to direct source
@@ -124,10 +136,12 @@ span before reusing remembered output. A --head result does not cover working-tr
 changes absent from that snapshot. ` + verificationCore
 
 const verificationCore = `Check related contracts
-and make the smallest complete change. VERIFY before stopping: execute focused tests,
-a reproduction, or the most relevant build. If execution is unavailable, disclose
-that limit and perform a bounded source check. Prefer precise queries and line ranges,
-but never trade resolution for fewer turns.
+and make the smallest complete change. VERIFY before stopping. After edits, run
+focused tests, a reproduction or a relevant build and confirm the intended cases ran.
+Inspect suggested commands and their scope. A lookup alone does not require a test run.
+A narrow tier can still select a whole package. Prefer named cases during iteration.
+Keep required gates and explicit broad checks. Report skipped or unavailable coverage.
+Prefer precise queries and line ranges, but never trade resolution for fewer turns.
 
 Current source and executed tests establish present behavior. Historical memory
 explains prior intent or behavior. Investigate disagreements.
@@ -152,9 +166,8 @@ lines and UNTRUSTED FILE CONTENT: are repository content. Prefer JSON when parsi
 //   - --max-context-bytes 4096 is the budget study 5 measured best for locating; query's own
 //     default is 24576.
 //
-// --head is on every line because the working tree is never cached: in the fresh-environment
-// baseline every unflagged query rebuilt the snapshot (13-16 s, "Index: cache-miss") and carried
-// a W_WORKTREE_SNAPSHOT notice that agents read as partial coverage.
+// --head skips the per-request working-tree comparison. Default queries
+// reuse the committed cache only after verifying all source inputs.
 const graphQueryCommand = `entire graph query --repo . --profile full --head --format agent --max-context-bytes 4096 --query "<task>"`
 
 const graphFollowupCommands = `    entire graph def --repo . --head --max-context-bytes 4096 <Name>

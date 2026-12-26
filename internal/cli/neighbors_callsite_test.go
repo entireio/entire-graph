@@ -312,9 +312,8 @@ func TestCallSiteLocationOmitsRedundantDefinitionLine(t *testing.T) {
 	}
 }
 
-// Relation queries read the mutable working tree by default. Until raw
-// worktree equality can be established without repository-selected filters,
-// every query must rebuild and no persistent search entry may be written.
+// A clean lookup warms the committed entry. An edit must neither read
+// that entry nor publish a new snapshot of the mutable working tree.
 func TestRelationQueryRebuildsWorktreeIndex(t *testing.T) {
 	repo := t.TempDir()
 	runGit := func(args ...string) {
@@ -325,7 +324,8 @@ func TestRelationQueryRebuildsWorktreeIndex(t *testing.T) {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
 	}
-	write(t, repo, "calls.go", "package calls\n\nfunc Alpha() { Beta() }\nfunc Beta() {}\n")
+	const source = "package calls\n\nfunc Alpha() { Beta() }\nfunc Beta() {}\n"
+	write(t, repo, "calls.go", source)
 	runGit("init")
 	runGit("config", "user.name", "Entire Graph Test")
 	runGit("config", "user.email", "graph@example.com")
@@ -353,13 +353,22 @@ func TestRelationQueryRebuildsWorktreeIndex(t *testing.T) {
 	if first := query(); first.IndexCacheHit {
 		t.Fatal("first query on a cold cache reported a hit")
 	}
-	if second := query(); second.IndexCacheHit {
-		t.Fatal("second query on a clean worktree reused the index")
+	if second := query(); !second.IndexCacheHit {
+		t.Fatal("second query on a clean worktree missed the index")
 	}
+	warmCache := cacheDir
+	cacheDir = t.TempDir()
 
 	// A dirty working tree must never be served committed-tree content, and the
 	// edit must be visible.
 	write(t, repo, "calls.go", "package calls\n\nfunc Alpha() { Beta() }\nfunc Beta() {}\nfunc Delta() { Beta() }\n")
+	if query().IndexCacheHit {
+		t.Fatal("dirty worktree hit a cold cache")
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "search")); !os.IsNotExist(err) {
+		t.Fatalf("dirty worktree touched cache: %v", err)
+	}
+	cacheDir = warmCache
 	dirty := query()
 	if dirty.IndexCacheHit {
 		t.Fatal("dirty worktree was served a cached index")
@@ -367,9 +376,8 @@ func TestRelationQueryRebuildsWorktreeIndex(t *testing.T) {
 	if len(dirty.Matches) != 1 || len(dirty.Matches[0].Incoming) != 2 {
 		t.Fatalf("dirty worktree edit not visible: %#v", dirty.Matches)
 	}
-	if _, err := os.Stat(filepath.Join(cacheDir, "search")); err == nil {
-		t.Fatal("worktree query wrote a cache entry")
-	} else if !os.IsNotExist(err) {
-		t.Fatal(err)
+	write(t, repo, "calls.go", source)
+	if restored := query(); !restored.IndexCacheHit || len(restored.Matches) != 1 || len(restored.Matches[0].Incoming) != 1 {
+		t.Fatal("dirty lookup changed the committed cache entry")
 	}
 }

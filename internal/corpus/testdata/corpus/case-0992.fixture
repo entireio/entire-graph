@@ -1,0 +1,7 @@
+fixture-archive v1
+file "ops.R" 146
+`%||%` <- function(a, b) if (is.null(a)) b else a
+`%+%` <- function(a, b) paste0(a, b)
+plain <- function(x) x %||% 1
+use2 <- function(x) plain(x)
+

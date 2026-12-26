@@ -1,0 +1,37 @@
+stats files=3 parsed=3 symbols=12 relations=19 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic
+file "bot.js" JavaScript
+file "dyn.py" Python
+file "lib.py" Python
+symbol JavaScript:bot.js:class:Bot 1-5 "class Bot"
+symbol JavaScript:bot.js:method:Bot.greet 2-2 "greet(m)" qualified "Bot.greet" in JavaScript:bot.js:class:Bot
+symbol JavaScript:bot.js:method:Bot.bye 3-3 "bye(m)" qualified "Bot.bye" in JavaScript:bot.js:class:Bot
+symbol JavaScript:bot.js:method:Bot.run 4-4 "run(kind, m)" qualified "Bot.run" in JavaScript:bot.js:class:Bot
+symbol JavaScript:bot.js:function:lonely 6-6 "function lonely()"
+symbol Python:dyn.py:class:Bot 3-9 "class Bot"
+symbol Python:dyn.py:method:Bot._greet 4-5 "def _greet(self, m)" qualified "Bot._greet" in Python:dyn.py:class:Bot
+symbol Python:dyn.py:method:Bot._bye 6-7 "def _bye(self, m)" qualified "Bot._bye" in Python:dyn.py:class:Bot
+symbol Python:dyn.py:method:Bot.run 8-9 "def run(self, kind, m)" qualified "Bot.run" in Python:dyn.py:class:Bot
+symbol Python:dyn.py:function:dispatch 11-12 "def dispatch(name, x)"
+symbol Python:lib.py:function:_hidden 1-2 "def _hidden(x)"
+symbol Python:lib.py:function:only_dyn 4-5 "def only_dyn(x)"
+CONTAINS JavaScript:bot.js:class:Bot -> JavaScript:bot.js:method:Bot.bye exact 1 file/symbol
+CONTAINS JavaScript:bot.js:class:Bot -> JavaScript:bot.js:method:Bot.greet exact 1 file/symbol
+CONTAINS JavaScript:bot.js:class:Bot -> JavaScript:bot.js:method:Bot.run exact 1 file/symbol
+CONTAINS Python:dyn.py:class:Bot -> Python:dyn.py:method:Bot._bye exact 1 file/symbol
+CONTAINS Python:dyn.py:class:Bot -> Python:dyn.py:method:Bot._greet exact 1 file/symbol
+CONTAINS Python:dyn.py:class:Bot -> Python:dyn.py:method:Bot.run exact 1 file/symbol
+DEFINES file:bot.js -> JavaScript:bot.js:class:Bot exact 1 file/symbol
+DEFINES file:bot.js -> JavaScript:bot.js:function:lonely exact 1 file/symbol
+DEFINES file:bot.js -> JavaScript:bot.js:method:Bot.bye exact 1 file/symbol
+DEFINES file:bot.js -> JavaScript:bot.js:method:Bot.greet exact 1 file/symbol
+DEFINES file:bot.js -> JavaScript:bot.js:method:Bot.run exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:class:Bot exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:function:dispatch exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:method:Bot._bye exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:method:Bot._greet exact 1 file/symbol
+DEFINES file:dyn.py -> Python:dyn.py:method:Bot.run exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:_hidden exact 1 file/symbol
+DEFINES file:lib.py -> Python:lib.py:function:only_dyn exact 1 file/symbol
+IMPORTS file:dyn.py -> file:lib.py import_resolved 0.88 module/file
+records sha256 cd5570fdb8cb3e002310c179e75070981e73e6c4ec9c17114d57235d5aba2093

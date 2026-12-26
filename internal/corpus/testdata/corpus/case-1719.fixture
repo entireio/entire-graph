@@ -1,0 +1,4 @@
+fixture-archive v1
+file "api/api.ts" 27
+export function apiFn() {}
+

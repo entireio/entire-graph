@@ -1,0 +1,4 @@
+fixture-archive v1
+file "f.py" 18
+def f(): return 1
+

@@ -638,3 +638,31 @@ func TestRepoLineReaderKeepsSizeAndBinaryRefusals(t *testing.T) {
 		t.Error("oversized file was accepted")
 	}
 }
+
+func TestTemplateCallSiteEvidence(t *testing.T) {
+	tag := sem.Evidence{Kind: "render_site", FilePath: "App.tsx", StartLine: 7}
+	next := sem.Evidence{Kind: "render_site", FilePath: "App.tsx", StartLine: 19}
+	script := sem.Evidence{Kind: "call_site", FilePath: "App.tsx", StartLine: 28}
+	for _, tc := range []struct {
+		name     string
+		evidence []sem.Evidence
+		script   bool
+	}{
+		{"script first", []sem.Evidence{script, tag}, true},
+		{"script last", []sem.Evidence{tag, next, script}, true},
+		{"repeated tags", []sem.Evidence{tag, next}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := templateCallSite(tc.evidence, 0)
+			if tc.script {
+				if got != nil {
+					t.Fatalf("expected ordinary call lookup, got %+v", got)
+				}
+				return
+			}
+			if got == nil || got.FilePath != tag.FilePath || got.Line != tag.StartLine || got.AdditionalSites != 1 {
+				t.Fatalf("expected first tag with one more site, got %+v", got)
+			}
+		})
+	}
+}

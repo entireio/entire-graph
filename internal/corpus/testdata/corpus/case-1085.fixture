@@ -1,0 +1,22 @@
+fixture-archive v1
+file "frontier_cache.py" 221
+class FrontierCache:
+    """Frontier cache with invalidation contract."""
+    def invalidate(self, key):
+        return key
+
+def how_much_pension(the_value):
+    return the_value
+
+def working_order(does):
+    return does
+
+file "graph-first-guard.py" 100
+def enforce_policy(event):
+    """Block reads until the lookup ran."""
+    return event is not None
+
+file "other.py" 36
+def unrelated_thing():
+    return 1
+

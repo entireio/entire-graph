@@ -1,0 +1,32 @@
+stats files=1 parsed=1 symbols=6 relations=22 partial_failures=0 completeness=ok
+languages Zig=semantic
+file "a.zig" Zig
+symbol Zig:a.zig:function:helper 1-1 "fn helper() i32"
+symbol Zig:a.zig:enum:Color 2-5 "const Color = enum { red, green, pub fn score(self: Color) i32 { return helper(); } }"
+symbol Zig:a.zig:function:score 4-4 "pub fn score(self: Color) i32" in Zig:a.zig:enum:Color
+symbol Zig:a.zig:struct:St 6-9 "const St = struct { x: i32, pub fn score(self: St) i32 { return helper(); } }"
+symbol Zig:a.zig:method:St.score 8-8 "pub fn score(self: St) i32" qualified "St.score" in Zig:a.zig:struct:St
+symbol Zig:a.zig:function:use 10-10 "fn use(c: Color, s: St) i32"
+CALLS Zig:a.zig:function:score -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CALLS Zig:a.zig:function:use -> Zig:a.zig:function:score exact 0.92 file/symbol
+CALLS Zig:a.zig:function:use -> Zig:a.zig:method:St.score type_inferred 0.83 file/symbol
+CALLS Zig:a.zig:method:St.score -> Zig:a.zig:function:helper exact 0.92 file/symbol
+CONTAINS Zig:a.zig:enum:Color -> Zig:a.zig:function:score exact 1 file/symbol
+CONTAINS Zig:a.zig:struct:St -> Zig:a.zig:method:St.score exact 1 file/symbol
+DATA_FLOWS Zig:a.zig:function:helper -> Zig:a.zig:function:score exact 0.75 file/symbol
+DATA_FLOWS Zig:a.zig:function:helper -> Zig:a.zig:method:St.score exact 0.75 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:enum:Color exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:helper exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:score exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:function:use exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:method:St.score exact 1 file/symbol
+DEFINES file:a.zig -> Zig:a.zig:struct:St exact 1 file/symbol
+PARAM_TYPE Zig:a.zig:function:score -> Zig:a.zig:enum:Color exact 0.85 file/symbol
+PARAM_TYPE Zig:a.zig:function:use -> Zig:a.zig:enum:Color exact 0.85 file/symbol
+PARAM_TYPE Zig:a.zig:function:use -> Zig:a.zig:struct:St exact 0.85 file/symbol
+PARAM_TYPE Zig:a.zig:method:St.score -> Zig:a.zig:struct:St exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:function:score -> Zig:a.zig:enum:Color exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:function:use -> Zig:a.zig:enum:Color exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:function:use -> Zig:a.zig:struct:St exact 0.85 file/symbol
+USES_TYPE Zig:a.zig:method:St.score -> Zig:a.zig:struct:St exact 0.85 file/symbol
+records sha256 7e43b04d88fc8908ff5472db44bce674ae1bc4a78fd21450379a677a5767df06

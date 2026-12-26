@@ -1,0 +1,29 @@
+stats files=1 parsed=1 symbols=6 relations=18 partial_failures=1 completeness=unsafe
+languages Swift=semantic
+failure E_PARSE_ERROR "a.swift"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 1 near \"struct Rings {}\\nactor Box {\\n    var rings: Rings? = nil\\n}\\nfunc mint() async thro...\"; error ERROR at line 16 column 1 near \"}\\nfunc viaWhile\"; error ERROR at line 17 column 6 near \"viaWhile\"; error ERROR at line 17 column 25 near \"async\"; error ERROR at line 21 column 1 near \"}\\nfunc tail\""
+file "a.swift" Swift
+symbol Swift:a.swift:struct:Rings 1-1 "struct Rings"
+symbol Swift:a.swift:class:Box 2-4 "actor Box"
+symbol Swift:a.swift:field:Box.rings 3-3 "rings Rings?" qualified "Box.rings" in Swift:a.swift:class:Box
+symbol Swift:a.swift:function:mint 5-5 "func mint() async throws -> Rings?"
+symbol Swift:a.swift:function:consume 6-6 "func consume(_ r: Rings)"
+symbol Swift:a.swift:function:viaTry 7-11 "func viaTry() async throws"
+ASYNC_CALLS Swift:a.swift:function:viaTry -> Swift:a.swift:function:mint exact 0.85 file/symbol
+CALLS Swift:a.swift:function:viaTry -> Swift:a.swift:function:consume exact 0.92 file/symbol
+CALLS Swift:a.swift:function:viaTry -> Swift:a.swift:function:mint exact 0.92 file/symbol
+CALLS file:a.swift -> Swift:a.swift:function:consume exact 0.8 file/symbol
+CONSTRUCTS Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.92 file/symbol
+CONSTRUCTS file:a.swift -> Swift:a.swift:struct:Rings exact 0.8 file/symbol
+CONTAINS Swift:a.swift:class:Box -> Swift:a.swift:field:Box.rings exact 1 file/symbol
+DATA_FLOWS Swift:a.swift:struct:Rings -> Swift:a.swift:function:mint exact 0.75 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:Box exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Box.rings exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:consume exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:mint exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:viaTry exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:Rings exact 1 file/symbol
+PARAM_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:class:Box -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:consume -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:mint -> Swift:a.swift:struct:Rings exact 0.85 file/symbol
+records sha256 a98017937080adbed3fc3a4b4a56257aaeb611dc7547e822af8588d060a52b52

@@ -1,0 +1,30 @@
+stats files=2 parsed=2 symbols=8 relations=17 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "ns.js" JavaScript
+file "use.js" JavaScript
+symbol JavaScript:ns.js:variable:MN 1-1 "MN = {}"
+symbol JavaScript:ns.js:method:MN.helper 3-3 "MN.helper = function (g) { return g; };" qualified "MN.helper" in JavaScript:ns.js:variable:MN
+symbol JavaScript:ns.js:function:Foo 5-5 "function Foo()"
+symbol JavaScript:ns.js:method:Foo.prototype.bar 6-6 "Foo.prototype.bar = function () { return this.baz(); };" qualified "Foo.prototype.bar"
+symbol JavaScript:ns.js:method:Foo.prototype.baz 7-7 "Foo.prototype.baz = function () { return 1; };" qualified "Foo.prototype.baz"
+symbol JavaScript:ns.js:function:control 8-8 "function control()"
+symbol JavaScript:ns.js:function:plainArrow 9-9 "plainArrow = (a) =>"
+symbol JavaScript:use.js:function:caller 2-9 "function caller()"
+CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:Foo import_resolved 0.86 module/symbol
+CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:control import_resolved 0.86 module/symbol
+CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:function:plainArrow import_resolved 0.86 module/symbol
+CALLS JavaScript:use.js:function:caller -> JavaScript:ns.js:method:MN.helper name_only 0.66 module/symbol
+CONTAINS JavaScript:ns.js:variable:MN -> JavaScript:ns.js:method:MN.helper exact 1 file/symbol
+DEFINES file:ns.js -> JavaScript:ns.js:function:Foo exact 1 file/symbol
+DEFINES file:ns.js -> JavaScript:ns.js:function:control exact 1 file/symbol
+DEFINES file:ns.js -> JavaScript:ns.js:function:plainArrow exact 1 file/symbol
+DEFINES file:ns.js -> JavaScript:ns.js:method:Foo.prototype.bar exact 1 file/symbol
+DEFINES file:ns.js -> JavaScript:ns.js:method:Foo.prototype.baz exact 1 file/symbol
+DEFINES file:ns.js -> JavaScript:ns.js:method:MN.helper exact 1 file/symbol
+DEFINES file:ns.js -> JavaScript:ns.js:variable:MN exact 1 file/symbol
+DEFINES file:use.js -> JavaScript:use.js:function:caller exact 1 file/symbol
+IMPORTS file:use.js -> file:ns.js import_resolved 0.95 module/file
+READS_FIELD JavaScript:ns.js:method:MN.helper -> JavaScript:ns.js:variable:MN exact 0.85 file/symbol
+READS_FIELD JavaScript:use.js:function:caller -> JavaScript:ns.js:variable:MN import_resolved 0.85 module/symbol
+READS_FIELD file:ns.js -> JavaScript:ns.js:variable:MN exact 0.85 file/symbol
+records sha256 cf48a8bfe0aab30f3e8a9a0c7bebb6e43536e2f7b8420d604328ff99a9d02573

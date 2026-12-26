@@ -1,0 +1,10 @@
+fixture-archive v1
+file "app.js" 162
+const Plugin = require('some-plugin');
+const { helper } = require('other-pkg');
+function make() {
+  helper();
+  return new Plugin();
+}
+module.exports = { make };
+

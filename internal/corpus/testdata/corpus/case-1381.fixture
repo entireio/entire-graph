@@ -1,0 +1,16 @@
+fixture-archive v1
+file "bad.py" 82 base64
+ZnJvbSBnb29kIGltcG9ydCB0YXJnZXQKIyBjYWbpIP/+IGJhZCBieXRlcwpkZWYgY2FsbGVyX2Jh
+ZCgpOgogICAgcmV0dXJuIHRhcmdldCgpCg==
+file "empty.py" 0
+
+file "good.py" 27
+def target():
+    return 1
+
+file "ok.py" 62
+from good import target
+
+def caller_ok():
+    return target()
+

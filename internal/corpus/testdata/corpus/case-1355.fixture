@@ -1,0 +1,39 @@
+fixture-archive v1
+file "Cargo.toml" 56
+[package]
+name = "t"
+version = "0.1.0"
+edition = "2021"
+
+file "src/core.rs" 184
+pub fn compute(x: u32) -> u32 { x }
+pub fn caller() -> u32 { compute(1) }
+#[cfg(test)]
+mod inline {
+    use super::*;
+    #[test]
+    fn inline_test() { assert_eq!(compute(1), 1); }
+}
+
+file "src/core_tests.rs" 86
+use crate::core::compute;
+#[test]
+fn from_core_tests() { assert_eq!(compute(3), 3); }
+
+file "src/lib.rs" 67
+pub mod core;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod core_tests;
+
+file "src/tests.rs" 84
+use crate::core::compute;
+#[test]
+fn from_tests_rs() { assert_eq!(compute(2), 2); }
+
+file "tests/it.rs" 78
+use t::core::compute;
+#[test]
+fn integration() { assert_eq!(compute(4), 4); }
+

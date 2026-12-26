@@ -1,0 +1,7 @@
+fixture-archive v1
+file "main.js" 92
+function helper() { return 1; }
+function other() { return 2; }
+helper();
+const x = other();
+

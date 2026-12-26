@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=5 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic YAML=semantic
+file "app.py" Python
+file "template.yaml" YAML
+symbol Python:app.py:function:handler 1-2 "def handler(event, context)"
+symbol YAML:template.yaml:section:AWSTemplateFormatVersion 1-1 "section AWSTemplateFormatVersion"
+symbol YAML:template.yaml:section:Transform 2-2 "section Transform"
+symbol YAML:template.yaml:section:Conditions 3-4 "section Conditions"
+symbol YAML:template.yaml:section:Resources 5-21 "section Resources"
+DEFINES file:app.py -> Python:app.py:function:handler exact 1 file/symbol
+DEFINES file:template.yaml -> YAML:template.yaml:section:AWSTemplateFormatVersion exact 1 file/symbol
+DEFINES file:template.yaml -> YAML:template.yaml:section:Conditions exact 1 file/symbol
+DEFINES file:template.yaml -> YAML:template.yaml:section:Resources exact 1 file/symbol
+DEFINES file:template.yaml -> YAML:template.yaml:section:Transform exact 1 file/symbol
+records sha256 85efe29c81b6b67d2bda2a9477ded1095f663d750a219203249ae580fa894574

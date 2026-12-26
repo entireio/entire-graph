@@ -6,13 +6,29 @@ use std::ops::Range;
 #[derive(Default)]
 pub(crate) struct View {
     pub script: Vec<u8>,
-    markup: Vec<u8>,
+    pub markup: Vec<u8>,
+    pub blocks: Vec<TemplateBlock>,
+    pub setup: Option<Range<usize>>,
     pub sources: Vec<String>,
     language: Option<&'static str>,
     unsupported: bool,
 }
 
-fn tag(text: &str, at: usize) -> Option<(&str, &str, usize)> {
+#[derive(Debug)]
+pub(crate) struct TemplateBlock {
+    pub body: Range<usize>,
+    pub pug: bool,
+}
+
+pub(crate) fn attributes() -> &'static regex::Regex {
+    re!(r#"([^\s=/"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?"#)
+}
+
+pub(crate) fn pre(attrs: &str) -> bool {
+    attrs.contains("v-pre") && attributes().captures_iter(attrs).any(|a| &a[1] == "v-pre")
+}
+
+pub(crate) fn tag(text: &str, at: usize) -> Option<(&str, &str, usize)> {
     let rest = &text[at + 1..];
     let name = re!(r"^[A-Za-z][A-Za-z0-9-]*").find(rest)?.as_str();
     let rest = &rest[name.len()..];
@@ -35,12 +51,69 @@ fn tag(text: &str, at: usize) -> Option<(&str, &str, usize)> {
     }
     None
 }
-fn comment(text: &str, at: usize) -> usize {
+pub(crate) fn comment(text: &str, at: usize) -> usize {
     text[at + 4..]
         .find("-->")
         .map_or(text.len(), |i| at + 7 + i)
 }
-fn body(text: &str, name: &str, start: usize) -> (Range<usize>, usize) {
+pub(crate) fn void_element(name: &str) -> bool {
+    matches!(
+        name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
+// Keep PascalCase components such as <Title> distinct from native tags.
+pub(crate) fn raw_text(name: &str) -> bool {
+    matches!(
+        name,
+        "textarea"
+            | "title"
+            | "script"
+            | "style"
+            | "iframe"
+            | "noscript"
+            | "xmp"
+            | "noembed"
+            | "noframes"
+    )
+}
+
+pub(crate) fn raw_text_end(text: &str, name: &str, start: usize) -> usize {
+    raw_text_close(text, name, start).map_or(text.len(), |close| close.end)
+}
+
+// Astro expressions also need the start of the closing tag to mask just
+// the literal body before scanning the surrounding TSX bindings.
+pub(crate) fn raw_text_close(text: &str, name: &str, mut start: usize) -> Option<Range<usize>> {
+    while let Some(offset) = text[start..].find("</") {
+        start += offset + 2;
+        let end = start + name.len();
+        if text
+            .get(start..end)
+            .is_some_and(|s| s.eq_ignore_ascii_case(name))
+            && text[end..].starts_with(['>', '/', ' ', '\t', '\r', '\n'])
+        {
+            return Some(start - 2..end + text[end..].find('>')? + 1);
+        }
+    }
+    None
+}
+
+fn body(raw: &str, text: &str, name: &str, start: usize) -> (Range<usize>, usize) {
     let mut depth = 1;
     let mut pos = start;
     let mut template = name == "template";
@@ -68,10 +141,18 @@ fn body(text: &str, name: &str, start: usize) -> (Range<usize>, usize) {
             pos += end + 1;
         } else if !matches!(name, "script" | "style") && rest.starts_with('<') {
             if let Some((child, attrs, end)) = tag(text, pos) {
-                if child == name && !attrs.trim_end().ends_with('/') {
+                let closed = attrs.trim_end().ends_with('/');
+                if child == name && !closed {
                     depth += 1;
                 }
-                pos = end;
+                pos = if name == "template"
+                    && !closed
+                    && raw_text(&raw[pos + 1..pos + 1 + child.len()])
+                {
+                    raw_text_end(text, child, end)
+                } else {
+                    end
+                };
             } else {
                 pos += 1
             }
@@ -109,10 +190,23 @@ pub(crate) fn view(src: &[u8]) -> View {
         let (range, next) = if attrs.trim_end().ends_with('/') {
             (end..end, end)
         } else {
-            body(&lower, name, end)
+            body(&raw, &lower, name, end)
         };
         pos = next;
         if name == "template" {
+            let dialect = re!(r#"(?:^|\s)lang\s*=\s*["']?([^"'\s>/]+)"#)
+                .captures(attrs)
+                .and_then(|m| m.get(1))
+                .map_or("html", |m| m.as_str());
+            // The opening tag was parsed from the lowercase view. Only
+            // the original spelling determines whether v-pre is present.
+            let original = &raw[end - 1 - attrs.len()..end - 1];
+            if matches!(dialect, "html" | "pug") && !pre(original) {
+                v.blocks.push(TemplateBlock {
+                    body: range.clone(),
+                    pug: dialect == "pug",
+                });
+            }
             v.markup[range.clone()].copy_from_slice(&raw.as_bytes()[range]);
             continue;
         }
@@ -122,6 +216,12 @@ pub(crate) fn view(src: &[u8]) -> View {
         let original = &raw[end - 1 - attrs.len()..end - 1];
         if let Some(c) = re!(r#"(?:^|\s)(?i:src)\s*=\s*["']([^"']+)["']"#).captures(original) {
             v.sources.push(c[1].to_owned());
+        }
+        if attributes()
+            .captures_iter(original)
+            .any(|a| &a[1] == "setup")
+        {
+            v.setup = Some(range.clone());
         }
         v.script[range.clone()].copy_from_slice(&raw.as_bytes()[range.clone()]);
         if raw[range].trim().is_empty() {
@@ -152,11 +252,11 @@ pub(crate) fn view(src: &[u8]) -> View {
     }
     v
 }
-fn macro_types(src: &str) -> String {
+fn script_type_arguments(src: &str) -> String {
     let code = crate::edges::resolver::masked(src);
     let mut parts = vec![];
     let mut end = 0;
-    for m in re!(r"\bdefine(?:Props|Emits|Model|Slots)\s*<").find_iter(&code) {
+    for m in re!(r"\b(?:define(?:Props|Emits|Model|Slots)|reactive|ref|shallowRef|shallowReactive|computed)\s*<").find_iter(&code) {
         if m.start() < end {
             continue;
         }
@@ -189,7 +289,8 @@ pub(super) fn component(path: &str, src: &[u8], mut component: Entity) -> Parsed
         } else {
             "JavaScript"
         };
-        let mut scripts = crate::syntax::parse(&format!("{path}.{ext}"), lang, &v.script);
+        let mut scripts =
+            crate::syntax::parse_source(&format!("{path}.{ext}"), lang, &v.script, true);
         for d in scripts.failures.iter_mut().chain(&mut scripts.warnings) {
             d.file_path = path.into();
         }
@@ -198,7 +299,7 @@ pub(super) fn component(path: &str, src: &[u8], mut component: Entity) -> Parsed
         {
             return scripts;
         }
-        let types = macro_types(&String::from_utf8_lossy(&v.script));
+        let types = script_type_arguments(&String::from_utf8_lossy(&v.script));
         if !types.is_empty() {
             component.signature_types = Some(Box::new((types, String::new())));
         }

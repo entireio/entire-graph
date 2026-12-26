@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file "p1/.gitignore" Git Ignore
+file "p2/src/keep.py" Python
+file "p3/gen/out.py" Python
+file "p3/src/keep.py" Python
+symbol Git Ignore:p1/.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:p2/src/keep.py:function:keep_p2 1-1 "def keep_p2()"
+symbol Python:p3/gen/out.py:function:gen_p3 1-1 "def gen_p3()"
+symbol Python:p3/src/keep.py:function:keep_p3 1-1 "def keep_p3()"
+DEFINES file:p1/.gitignore -> Git Ignore:p1/.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:p2/src/keep.py -> Python:p2/src/keep.py:function:keep_p2 exact 1 file/symbol
+DEFINES file:p3/gen/out.py -> Python:p3/gen/out.py:function:gen_p3 exact 1 file/symbol
+DEFINES file:p3/src/keep.py -> Python:p3/src/keep.py:function:keep_p3 exact 1 file/symbol
+records sha256 706e2307a04e8351c74a4123b7fa6dca02d8b70859a9d0e1df71a5a78fc0b76f

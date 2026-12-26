@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.py" 119
+class Animal:
+    def speak(self):
+        return 1
+class Dog(Animal):
+    def bark(self):
+        return self.speak()
+

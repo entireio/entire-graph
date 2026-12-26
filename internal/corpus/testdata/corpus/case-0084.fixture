@@ -1,0 +1,4 @@
+fixture-archive v1
+file "a.dart" 29
+(int, int) pair() => (1, 2);
+

@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn php_mask(source: &str) -> String {
+pub(in crate::edges) fn php_mask(source: &str) -> String {
     let mut masked = String::with_capacity(source.len());
     let mut delim: Option<&str> = None;
     for line in source.split_inclusive('\n') {
@@ -20,8 +20,12 @@ pub(super) fn php_mask(source: &str) -> String {
             masked.push_str(line);
         }
     }
-    re!(r"#[^\n\r]*")
-        .replace_all(&resolver::masked(&masked), " ")
+    // Preserve offsets into the original source, including after non-ASCII
+    // comments. PHP's #[...] attributes do not start line comments.
+    re!(r"#(?:[^\[\n\r][^\n\r]*)?")
+        .replace_all(&resolver::masked(&masked), |c: &regex::Captures| {
+            " ".repeat(c[0].len())
+        })
         .into_owned()
 }
 
@@ -55,18 +59,18 @@ fn package_file(path: &str, package: &str) -> bool {
             .rsplit('/')
             .next()
             .unwrap_or("")
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_uppercase)
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_uppercase() || crate::unicode::caseless(c))
 }
 
 pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<String, String> {
     let code = php_mask(source);
     let mut props = HashMap::new();
-    for c in re!(r"\b(?:public|private|protected)(?:\s+(?:static|readonly))*\s+\??\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s+\$(\w+)").captures_iter(&code){
+    for c in re!(r"\b(?:public|private|protected)(?:\s+(?:static|readonly))*\s+\??(\\?(?:[A-Za-z_]\w*\\)*[A-Z]\w*)\s+\$(\w+)").captures_iter(&code){
         props.insert(c[2].into(),c[1].into());
     }
-    for c in re!(r"@var\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*\*/\s*(?:(?:public|protected|private|static|readonly)\s+)+\$(\w+)").captures_iter(source){
+    for c in re!(r"@var\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Z]\w*)\s*\*/\s*(?:(?:public|protected|private|static|readonly)\s+)+\$(\w+)").captures_iter(source){
         props.entry(c[2].into()).or_insert_with(||c[1].into());
     }
     for c in re!(r"\bfunction\s+__construct\s*\(([^)]*)\)\s*\{([^}]*)").captures_iter(&code) {
@@ -85,11 +89,21 @@ pub(in crate::edges::full_calls) fn php_properties(source: &str) -> HashMap<Stri
 }
 
 impl Calls<'_> {
-    pub(super) fn rust_paths(&self, from: &Symbol, block: &str, emit: &mut dyn FnMut(Relation)) {
+    pub(in crate::edges) fn rust_paths(
+        &self,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        emit: &mut dyn FnMut(Relation),
+    ) {
         for c in re!(r"\b([a-z_]\w*)\s*::\s*([A-Za-z_]\w*)\s*\(").captures_iter(block) {
             let Some(bound) = self.bindings.get(&c[1]) else {
                 continue;
             };
+            if self.rust_scope_declares(&from.file_path, &c[1], offset + c.get(1).unwrap().start())
+            {
+                continue;
+            }
             for to in self.named(&c[2]).filter(|s| {
                 s.id != from.id
                     && s.kind != "field"
@@ -107,6 +121,111 @@ impl Calls<'_> {
                 evidence(&mut r, from, "call_site", &format!("{}::{}", &c[1], &c[2]));
                 emit(r);
             }
+        }
+        // A longer path, or one rooted at crate, self, super or a child
+        // module, names its module file. Resolve the item only there; an
+        // unresolved module leaves the call to the other resolvers.
+        for c in
+            re!(r"(?:^|[^\w:])((?:[A-Za-z_]\w*\s*::\s*)+)([A-Za-z_]\w*)\s*\(").captures_iter(block)
+        {
+            let segments: Vec<_> = c[1]
+                .split("::")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            let head = segments[0];
+            let bound = self.bindings.get(head).filter(|b| b.raw.len() == 1);
+            // The loop above resolves a bound module; a type path needs its type.
+            if segments.len() == 1 && bound.is_some() && !head.starts_with(char::is_uppercase) {
+                continue;
+            }
+            // The scope chain at the call site: a local, parameter, generic or
+            // item of an enclosing block or inline module named like the head
+            // binds it, before any `use`, child module or crate.
+            let inside = offset + c.get(1).unwrap().start();
+            if self.rust_scope_declares(&from.file_path, head, inside) {
+                continue;
+            }
+            // In an inline module a relative path starts from that module,
+            // which has no file of its own. `crate::` and an external crate
+            // resolve as anywhere; `super::` from a module directly in the
+            // file names the file's module; anything else stays unresolved.
+            // Every fact this decision combines comes from one source, the
+            // file's lexical scopes: the depth, the file's own modules and
+            // the `use super::*` of each enclosing inline module. Without a
+            // syntax tree the scope check above has already withheld the call.
+            let Some(scopes) = self.lexical(&from.file_path) else {
+                continue;
+            };
+            let depth = scopes.enclosing(inside).filter(|c| c.module).count();
+            let file_module = scopes.top_module(head);
+            let mut segments = segments;
+            if depth > 0 {
+                match head {
+                    "crate" => {}
+                    "super" if depth == 1 => segments[0] = "self",
+                    "self" | "super" => continue,
+                    // `use super::*` in every inline module around the call
+                    // brings the file's own modules into scope.
+                    _ if bound.is_none() && file_module && scopes.parent_names_visible(inside) => {
+                        segments.insert(0, "self");
+                    }
+                    _ if bound.is_some() || file_module => continue,
+                    _ => {}
+                }
+            }
+            let mut spec = segments.join("::");
+            if let Some(b) = bound {
+                spec.replace_range(..head.len(), &b.raw[0]);
+            }
+            // The module is the whole path, or the path before a type name.
+            let (module, owner) = match spec.rsplit_once("::") {
+                Some((module, ty)) if ty.starts_with(char::is_uppercase) => (module, Some(ty)),
+                None if spec.starts_with(char::is_uppercase) => continue,
+                _ => (spec.as_str(), None),
+            };
+            let Some(file) = self.modules.rust_module(&from.file_path, module) else {
+                continue;
+            };
+            let path = self.modules.path(file);
+            // A function-local item is not a module member.
+            let mut targets = self.named(&c[2]).filter(|s| {
+                s.id != from.id
+                    && !s.local
+                    && s.file_path == path
+                    && match owner {
+                        Some(ty) => {
+                            s.kind == "method"
+                                && s.qualified_name.rsplit_once('.').is_some_and(
+                                    |(container, _)| container.rsplit('.').next() == Some(ty),
+                                )
+                        }
+                        // A function of an inline `mod` block belongs to that module.
+                        None => {
+                            s.kind == "function"
+                                && s.container_id.is_empty()
+                                && self.rust_module_depth(path, s.source_start_byte) == 0
+                        }
+                    }
+            });
+            let (Some(to), None) = (targets.next(), targets.next()) else {
+                continue;
+            };
+            let mut r = resolved_call(
+                from,
+                to,
+                0.86,
+                "Rust path call resolved through module files",
+                scope(from, to),
+                "import_resolved",
+            );
+            evidence(
+                &mut r,
+                from,
+                "call_site",
+                &format!("{}::{}", segments.join("::"), &c[2]),
+            );
+            emit(r);
         }
     }
     pub(super) fn php_calls(
@@ -132,7 +251,7 @@ impl Calls<'_> {
                     (parent, 0.85, "PHP parent:: call resolved to the superclass")
                 }
                 _ => {
-                    let Some(ty) = self.nearest(idx, class, None) else {
+                    let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                         continue;
                     };
                     (
@@ -142,7 +261,7 @@ impl Calls<'_> {
                     )
                 }
             };
-            let Some((to, inherited)) = idx.lookup(owner, &c[2]) else {
+            let Some((to, inherited)) = idx.php_lookup(owner, &c[2]) else {
                 continue;
             };
             if to.id == from.id {
@@ -160,16 +279,54 @@ impl Calls<'_> {
             evidence(&mut r, from, "call_site", &format!("{}::{}", &c[1], &c[2]));
             emit(r);
         }
-        for c in re!(r"\$this\s*->\s*(\w+)\s*->\s*(\w+)\s*\(").captures_iter(block) {
-            let Some(ty) = idx
-                .php_properties
-                .get(from.file_path.as_str())
-                .and_then(|m| m.get(&c[1]))
-                .and_then(|name| self.nearest(idx, name, None))
-            else {
+        // Resolve each spelling where the property was declared. Two
+        // traits can spell the type identically but import different classes.
+        let property = |name: &str, factory: bool| {
+            let resolve = |declaration: &Symbol, spelling: &str| {
+                let ty = if factory {
+                    spelling.strip_suffix("Factory")?
+                } else {
+                    spelling
+                };
+                self.nearest(idx, declaration, ty, None)
+            };
+            let mut owner = from.container_id.as_str();
+            if owner.is_empty() {
+                let ty = idx.php_properties.get(from.file_path.as_str())?.get(name)?;
+                return resolve(from, ty);
+            }
+            let declared = |id: &str| {
+                let props = idx.declared.properties.get(id)?;
+                Some((props.owner, props.types.get(name)?))
+            };
+            for _ in 0..32 {
+                if let Some((declaration, ty)) = declared(owner) {
+                    return resolve(declaration, ty);
+                }
+                let mut found = None;
+                for (declaration, ty) in idx
+                    .php_traits(owner)?
+                    .into_iter()
+                    .filter_map(|t| declared(&t.id))
+                {
+                    let target = resolve(declaration, ty)?;
+                    if found.is_some_and(|other: &Symbol| other.id != target.id) {
+                        return None;
+                    }
+                    found = Some(target);
+                }
+                if found.is_some() {
+                    return found;
+                }
+                owner = idx.parent.get(owner)?;
+            }
+            None
+        };
+        for c in re!(r"\$this\s*\??->\s*(\w+)\s*\??->\s*(\w+)\s*\(").captures_iter(block) {
+            let Some(ty) = property(&c[1], false) else {
                 continue;
             };
-            let Some((to, inherited)) = idx.lookup(&ty.id, &c[2]) else {
+            let Some((to, inherited)) = idx.php_lookup(&ty.id, &c[2]) else {
                 continue;
             };
             if to.id == from.id {
@@ -194,12 +351,7 @@ impl Calls<'_> {
         }
         // A generated FooFactory.create() is a constructor for Foo.
         for c in re!(r"\$this\s*->\s*(\w+)\s*->\s*create\s*\(").captures_iter(block) {
-            let Some(name) = idx
-                .php_properties
-                .get(from.file_path.as_str())
-                .and_then(|p| p.get(&c[1]))
-                .and_then(|s| s.strip_suffix("Factory"))
-            else {
+            let Some(owner) = property(&c[1], true) else {
                 continue;
             };
             let Some(end) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
@@ -208,10 +360,7 @@ impl Calls<'_> {
             let Some(tail) = re!(r"^\s*->\s*(\w+)\s*\(").captures(&block[end..]) else {
                 continue;
             };
-            let Some(owner) = self.nearest(idx, name, None) else {
-                continue;
-            };
-            let Some((to, inherited)) = idx.lookup(&owner.id, &tail[1]) else {
+            let Some((to, inherited)) = idx.php_lookup(&owner.id, &tail[1]) else {
                 continue;
             };
             if to.id == from.id {
@@ -231,17 +380,18 @@ impl Calls<'_> {
             );
             emit(r);
         }
-        for c in re!(r"\bnew\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*\(").captures_iter(block) {
+        for c in re!(r"\b(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*\(").captures_iter(block)
+        {
             let Some(next) = idioms::after_args(block, c.get(0).unwrap().end() - 1) else {
                 continue;
             };
             let Some(m) = re!(r"^\s*\)?\s*->\s*(\w+)\s*\(").captures(&block[next..]) else {
                 continue;
             };
-            let Some(ty) = self.nearest(idx, &c[1], None) else {
+            let Some(ty) = self.nearest(idx, from, &c[1], None) else {
                 continue;
             };
-            let Some((to, _)) = idx.lookup(&ty.id, &m[1]) else {
+            let Some((to, _)) = idx.php_lookup(&ty.id, &m[1]) else {
                 continue;
             };
             if to.id == from.id {

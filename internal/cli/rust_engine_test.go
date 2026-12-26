@@ -3,14 +3,15 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
-func engineComparisonRepo(t *testing.T) string {
+func engineFixtureRepo(t *testing.T) string {
 	t.Helper()
 	repo := t.TempDir()
 	git(t, repo, "init", "-q")
@@ -56,62 +57,73 @@ func runEngineCommand(t *testing.T, repo, engine string, args []string) ([]byte,
 }
 
 func TestRustEngineRequiresCompanion(t *testing.T) {
-	repo := engineComparisonRepo(t)
+	repo := engineFixtureRepo(t)
 	t.Setenv("ENTIRE_GRAPH_RUST_BINARY", filepath.Join(t.TempDir(), "missing-companion"))
-	// A missing companion must not interfere with a Go-only installation
-	// or prevent a rollback to the Go engine.
-	args := []string{"symbols", "--worktree"}
-	for _, engine := range []string{"", "go"} {
-		out, _, err := runEngineCommand(t, repo, engine, args)
-		if err != nil || !bytes.Contains(out, []byte("Callee")) {
-			t.Fatalf("engine %q failed without companion: %v, output = %q", engine, err, out)
-		}
+	// Only explicit rollback works without the installed companion.
+	out, _, err := runEngineCommand(t, repo, "go", []string{"symbols", "--worktree"})
+	if err != nil || !bytes.Contains(out, []byte("Callee")) {
+		t.Fatalf("Go rollback: %v, output = %q", err, out)
 	}
 	for _, args := range engineCommands() {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			out, _, err := runEngineCommand(t, repo, "rust", args)
-			if err == nil || !strings.Contains(err.Error(), "missing-companion") || len(out) != 0 {
-				t.Fatalf("missing Rust companion produced %d bytes, error = %v", len(out), err)
+			for _, engine := range []string{"", "rust"} {
+				out, _, err := runEngineCommand(t, repo, engine, args)
+				if err == nil || !strings.Contains(err.Error(), "missing-companion") || len(out) != 0 {
+					t.Fatalf("missing Rust companion produced %d bytes, error = %v", len(out), err)
+				}
 			}
 		})
 	}
 }
 
-func TestRustEngineCLIParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
+func TestRustEngineCLIDialects(t *testing.T) {
+	repo := t.TempDir()
+	write(t, repo, "typed.luau", "function keep() end\nlocal x: number = 42\n")
+	write(t, repo, "broken.luau", "function keep() end\nlocal x: = 42\n")
+	write(t, repo, "lib.metal", "void target() {}\nvoid caller() { target(); }\n")
+	write(t, repo, "chip.v", "module chip(input a); endmodule\n")
+	out, stderr, err := runEngineCommand(t, repo, "", []string{"snapshot", "--worktree", "--no-cache", "--profile", "full"})
+	if err != nil {
+		t.Fatalf("snapshot: %v, stderr = %s", err, stderr)
 	}
-	repo := engineComparisonRepo(t)
+	var summary sem.SnapshotSummary
+	var kept, verilog, call bool
+	for _, record := range decodeNativeSnapshotRecords(t, out) {
+		switch r := record.(type) {
+		case sem.FileRecord:
+			verilog = verilog || r.Path == "chip.v" && r.Language == "Verilog"
+		case sem.SymbolRecord:
+			kept = kept || r.FilePath == "typed.luau" && r.Name == "keep" && r.Language == "Lua"
+		case sem.RelationRecord:
+			call = call || r.Type == "CALLS" && r.Resolution == "exact" && strings.HasSuffix(r.ToID, ":C++:lib.metal:function:target")
+		case sem.SnapshotSummary:
+			summary = r
+		}
+	}
+	if !kept || !verilog || !call {
+		t.Fatalf("missing recovered Luau function, Verilog classification or Metal call in %s", out)
+	}
+	// Valid Luau is read through its projection onto Lua; invalid Luau
+	// still reports its syntax error.
+	if f := summary.PartialFailures; len(f) != 1 || f[0].FilePath != "broken.luau" || f[0].Code != "E_PARSE_ERROR" {
+		t.Fatalf("unexpected dialect failures: %+v", f)
+	}
+}
+
+func TestDefaultEngineCommands(t *testing.T) {
+	repo := engineFixtureRepo(t)
 	for _, args := range engineCommands() {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
-			want, wantErr, err := runEngineCommand(t, repo, "go", args)
-			if err != nil || len(want) == 0 {
-				t.Fatalf("Go command returned %d bytes, error = %v, stderr = %s", len(want), err, wantErr)
+			got, diag, err := runEngineCommand(t, repo, "", args)
+			if err != nil || len(got) == 0 {
+				t.Fatalf("command returned %d bytes, error = %v, stderr = %s", len(got), err, diag)
 			}
-			if slices.Contains(args, "--json") && (!json.Valid(want) || !bytes.Contains(want, []byte("Callee"))) {
-				t.Fatalf("missing Callee change in Go reference: %s", want)
+			if slices.Contains(args, "--json") && (!json.Valid(got) || !bytes.Contains(got, []byte("Callee"))) {
+				t.Fatalf("missing Callee change: %s", got)
 			}
-			if slices.Contains(args, "scip") && !json.Valid(wantErr) {
-				t.Fatalf("missing SCIP omission note in Go reference: %s", wantErr)
+			if slices.Contains(args, "scip") && !json.Valid(diag) {
+				t.Fatalf("missing SCIP omission note: %s", diag)
 			}
-			got, gotErr, err := runEngineCommand(t, repo, "rust", args)
-			if err != nil {
-				t.Fatalf("Rust command failed: %v, stderr = %s", err, gotErr)
-			}
-			check := func(stream string, goBytes, rustBytes []byte) {
-				t.Helper()
-				if bytes.Equal(goBytes, rustBytes) {
-					return
-				}
-				i := 0
-				for i < min(len(goBytes), len(rustBytes)) && goBytes[i] == rustBytes[i] {
-					i++
-				}
-				t.Errorf("%s differs at byte %d: Go %q Rust %q", stream, i,
-					goBytes[i:min(i+100, len(goBytes))], rustBytes[i:min(i+100, len(rustBytes))])
-			}
-			check("stdout", want, got)
-			check("stderr", wantErr, gotErr)
 		})
 	}
 }

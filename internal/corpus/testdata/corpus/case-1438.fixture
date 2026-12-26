@@ -1,0 +1,10 @@
+fixture-archive v1
+file "rules.py" 231
+def умови_правил(x):
+    """Оцінка умов правил сповіщення. Bedingungsprüfung der Größe. 条件評価"""
+    return x
+
+def rule_conditions(x):
+    """Evaluate rule conditions."""
+    return x
+

@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=9 relations=17 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "concerns.rb" Ruby
+file "model.rb" Ruby
+file "nested.rb" Ruby
+external external:type:Chargeable type "Chargeable"
+symbol Ruby:concerns.rb:module:Billing::Chargeable 1-5 "module Billing::Chargeable"
+symbol Ruby:concerns.rb:method:Billing::Chargeable.charge 2-4 "def charge" qualified "Billing::Chargeable.charge" in Ruby:concerns.rb:module:Billing::Chargeable
+symbol Ruby:concerns.rb:module:Concern 7-11 "module Concern"
+symbol Ruby:concerns.rb:method:Concern.local_concern 8-10 "def local_concern" qualified "Concern.local_concern" in Ruby:concerns.rb:module:Concern
+symbol Ruby:model.rb:class:Invoice 1-9 "class Invoice"
+symbol Ruby:model.rb:method:Invoice.total 6-8 "def total" qualified "Invoice.total" in Ruby:model.rb:class:Invoice
+symbol Ruby:nested.rb:module:Billing 1-7 "module Billing"
+symbol Ruby:nested.rb:module:Refundable 2-6 "module Refundable" in Ruby:nested.rb:module:Billing
+symbol Ruby:nested.rb:method:Refundable.refund 3-5 "def refund" qualified "Refundable.refund" in Ruby:nested.rb:module:Refundable
+CONTAINS Ruby:concerns.rb:module:Billing::Chargeable -> Ruby:concerns.rb:method:Billing::Chargeable.charge exact 1 file/symbol
+CONTAINS Ruby:concerns.rb:module:Concern -> Ruby:concerns.rb:method:Concern.local_concern exact 1 file/symbol
+CONTAINS Ruby:model.rb:class:Invoice -> Ruby:model.rb:method:Invoice.total exact 1 file/symbol
+CONTAINS Ruby:nested.rb:module:Billing -> Ruby:nested.rb:module:Refundable exact 1 file/symbol
+CONTAINS Ruby:nested.rb:module:Refundable -> Ruby:nested.rb:method:Refundable.refund exact 1 file/symbol
+DEFINES file:concerns.rb -> Ruby:concerns.rb:method:Billing::Chargeable.charge exact 1 file/symbol
+DEFINES file:concerns.rb -> Ruby:concerns.rb:method:Concern.local_concern exact 1 file/symbol
+DEFINES file:concerns.rb -> Ruby:concerns.rb:module:Billing::Chargeable exact 1 file/symbol
+DEFINES file:concerns.rb -> Ruby:concerns.rb:module:Concern exact 1 file/symbol
+DEFINES file:model.rb -> Ruby:model.rb:class:Invoice exact 1 file/symbol
+DEFINES file:model.rb -> Ruby:model.rb:method:Invoice.total exact 1 file/symbol
+DEFINES file:nested.rb -> Ruby:nested.rb:method:Refundable.refund exact 1 file/symbol
+DEFINES file:nested.rb -> Ruby:nested.rb:module:Billing exact 1 file/symbol
+DEFINES file:nested.rb -> Ruby:nested.rb:module:Refundable exact 1 file/symbol
+INHERITS Ruby:model.rb:class:Invoice -> external:type:Chargeable name_only 0.8 external/external
+INHERITS Ruby:model.rb:class:Invoice -> Ruby:concerns.rb:module:Concern name_only 0.85 module/symbol
+INHERITS Ruby:model.rb:class:Invoice -> Ruby:nested.rb:module:Refundable name_only 0.85 module/symbol
+records sha256 2676cdff3f6e3c0aad2c728755ae932398d4a7e75b8b2010be38bebc0202f141

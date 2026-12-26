@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "consumer.js" JavaScript
+file "declaration.js" JavaScript
+symbol JavaScript:consumer.js:function:findNamed 1-8 "function findNamed(entries)"
+symbol JavaScript:consumer.js:function:ctl 9-11 "function ctl()"
+symbol JavaScript:declaration.js:function:entry 1-1 "function entry()"
+symbol JavaScript:declaration.js:function:other 2-2 "function other()"
+DEFINES file:consumer.js -> JavaScript:consumer.js:function:ctl exact 1 file/symbol
+DEFINES file:consumer.js -> JavaScript:consumer.js:function:findNamed exact 1 file/symbol
+DEFINES file:declaration.js -> JavaScript:declaration.js:function:entry exact 1 file/symbol
+DEFINES file:declaration.js -> JavaScript:declaration.js:function:other exact 1 file/symbol
+records sha256 3d3dd0affaa8a3ca2bda222583d1c76a473732f8752b4a9b8d3204fc1a2e1025

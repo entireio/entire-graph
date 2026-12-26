@@ -190,7 +190,8 @@ impl Index {
         let find = |s: &[u8]| self.files.get(s).copied();
         let dir = directory(path);
         match extension(path).to_ascii_lowercase().as_slice() {
-            b".c" | b".h" | b".cc" | b".cpp" | b".cxx" | b".hh" | b".hpp" | b".hxx" => {
+            b".c" | b".h" | b".cc" | b".cpp" | b".cxx" | b".hh" | b".hpp" | b".hxx" | b".cu"
+            | b".cuh" | b".ino" | b".metal" => {
                 if extension(spec).is_empty() {
                     return None;
                 }
@@ -205,7 +206,8 @@ impl Index {
                         }
                     })
             }
-            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" => {
+            b".ts" | b".tsx" | b".js" | b".jsx" | b".vue" | b".mts" | b".cts" | b".mjs"
+            | b".cjs" | b".ets" | b".astro" | b".svelte" => {
                 if !spec.starts_with(b"./") && !spec.starts_with(b"../") {
                     return None;
                 }
@@ -213,15 +215,36 @@ impl Index {
                 let ext = extension(&base);
                 if !ext.is_empty() {
                     let stem = &base[..base.len() - ext.len()];
-                    return find(&base).or_else(|| match ext.to_ascii_lowercase().as_slice() {
-                        b".js" => find(&[stem, b".ts"].concat())
-                            .or_else(|| find(&[stem, b".tsx"].concat())),
-                        b".jsx" => find(&[stem, b".tsx"].concat()),
-                        _ => None,
-                    });
+                    if let Some(i) = find(&base) {
+                        return Some(i);
+                    }
+                    match ext.to_ascii_lowercase().as_slice() {
+                        b".js" => {
+                            return find(&[stem, b".ts"].concat())
+                                .or_else(|| find(&[stem, b".tsx"].concat()))
+                        }
+                        b".mjs" => return find(&[stem, b".mts"].concat()),
+                        b".cjs" => return find(&[stem, b".cts"].concat()),
+                        b".jsx" => return find(&[stem, b".tsx"].concat()),
+                        b".ts" | b".tsx" | b".vue" | b".mts" | b".cts" | b".ets" => return None,
+                        _ if base.starts_with(b"../") || base == b".." => return None,
+                        // Other suffixes may be part of the stem, e.g. foo.shared.ts.
+                        _ => {}
+                    }
                 }
                 for prefix in [base.clone(), join(&base, b"index")] {
-                    for suffix in [b".ts".as_slice(), b".tsx", b".js", b".jsx", b".vue"] {
+                    for suffix in [
+                        b".ts".as_slice(),
+                        b".tsx",
+                        b".js",
+                        b".jsx",
+                        b".vue",
+                        b".mts",
+                        b".cts",
+                        b".mjs",
+                        b".cjs",
+                        b".ets",
+                    ] {
                         if let Some(i) = find(&[prefix.as_slice(), suffix].concat()) {
                             return Some(i);
                         }
@@ -229,7 +252,15 @@ impl Index {
                 }
                 None
             }
-            b".py" if spec.starts_with(b".") => {
+            b".luau" if spec.starts_with(b"./") || spec.starts_with(b"../") => {
+                let base = join(dir, spec);
+                find(&base)
+                    .or_else(|| find(&[base.as_slice(), b".luau"].concat()))
+                    .or_else(|| find(&[base.as_slice(), b".lua"].concat()))
+                    .or_else(|| find(&join(&base, b"init.luau")))
+                    .or_else(|| find(&join(&base, b"init.lua")))
+            }
+            b".py" | b".pyi" if spec.starts_with(b".") => {
                 let dots = spec.iter().take_while(|&&b| b == b'.').count();
                 let mut parent = dir;
                 for _ in 1..dots {
@@ -244,6 +275,8 @@ impl Index {
                 let base = join(parent, &module);
                 find(&[base.as_slice(), b".py"].concat())
                     .or_else(|| find(&join(&base, b"__init__.py")))
+                    .or_else(|| find(&[base.as_slice(), b".pyi"].concat()))
+                    .or_else(|| find(&join(&base, b"__init__.pyi")))
             }
             _ => None,
         }
@@ -282,20 +315,45 @@ impl Index {
             if !suffix.contains(&b'/') {
                 break;
             }
+            // A symlink alias registers a second path for the same file;
+            // only a different file makes the suffix ambiguous.
             self.suffixes
                 .entry(suffix.to_vec())
-                .and_modify(|v| *v = 0)
+                .and_modify(|v| {
+                    if *v != n {
+                        *v = 0
+                    }
+                })
                 .or_insert(n);
         }
     }
     // Standalone callers pass zero-based ordinals. Keep zero reserved for
     // ambiguous includes internally in both variants.
+    // A path recorded in another normal form is also registered composed;
+    // lookups compose the importer and specifier, so either spelling finds it.
     #[cfg(feature = "standalone")]
     pub(crate) fn push_file(&mut self, path: &str, ordinal: usize) {
         self.add_file(path.as_bytes(), ordinal + 1);
+        if let std::borrow::Cow::Owned(composed) = crate::unicode::nfc(path) {
+            if !self.files.contains_key(composed.as_bytes()) {
+                self.add_file(composed.as_bytes(), ordinal + 1);
+            }
+        }
+    }
+    #[cfg(feature = "standalone")]
+    pub(crate) fn file(&self, path: &str) -> Option<usize> {
+        self.files
+            .get(path.as_bytes())
+            .or_else(|| self.files.get(crate::unicode::nfc(path).as_bytes()))?
+            .checked_sub(1)
     }
     #[cfg(feature = "standalone")]
     pub(crate) fn import(&self, path: &str, spec: &str) -> Option<usize> {
-        self.local(path.as_bytes(), spec.as_bytes())?.checked_sub(1)
+        self.local(path.as_bytes(), spec.as_bytes())
+            .or_else(|| {
+                let (path, spec) = (crate::unicode::nfc(path), crate::unicode::nfc(spec));
+                self.local(path.as_bytes(), spec.as_bytes())
+            })?
+            .checked_sub(1)
     }
 }

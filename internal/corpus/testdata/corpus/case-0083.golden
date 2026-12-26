@@ -1,0 +1,9 @@
+stats files=1 parsed=1 symbols=2 relations=2 partial_failures=1 completeness=unsafe
+languages Dart=semantic
+failure E_PARSE_ERROR "a.dart"  "tree-sitter syntax error nodes present: error ERROR at line 1 column 12 near \"pair()\"; error ERROR at line 1 column 23 near \"1,\"; error ERROR at line 2 column 11 near \"var (a, b) =\"; error ERROR at line 3 column 8 near \"class Shape\"; error ERROR at line 4 column 7 near \"class Sq extends Shape\""
+file "a.dart" Dart
+symbol Dart:a.dart:function:g 2-2 "int g()"
+symbol Dart:a.dart:function:area 6-6 "int area(Shape s)"
+DEFINES file:a.dart -> Dart:a.dart:function:area exact 1 file/symbol
+DEFINES file:a.dart -> Dart:a.dart:function:g exact 1 file/symbol
+records sha256 7563eabf40cbaa53e3f22a91181a587b093a5e8f96fda333a1a9ba4d720f6ee0

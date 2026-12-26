@@ -1,0 +1,45 @@
+stats files=3 parsed=3 symbols=10 relations=29 partial_failures=0 completeness=ok
+languages Swift=semantic
+file "ItemModel.swift" Swift
+file "RemoteStore.swift" Swift
+file "Store.swift" Swift
+symbol Swift:ItemModel.swift:class:ItemModel 1-5 "final class ItemModel"
+symbol Swift:ItemModel.swift:field:ItemModel.store 2-2 "store Store" qualified "ItemModel.store" in Swift:ItemModel.swift:class:ItemModel
+symbol Swift:ItemModel.swift:method:ItemModel.init 3-3 "init(store: Store)" qualified "ItemModel.init" in Swift:ItemModel.swift:class:ItemModel
+symbol Swift:ItemModel.swift:method:ItemModel.load 4-4 "func load() -> [Item]" qualified "ItemModel.load" in Swift:ItemModel.swift:class:ItemModel
+symbol Swift:RemoteStore.swift:struct:RemoteStore 1-4 "struct RemoteStore: Store"
+symbol Swift:RemoteStore.swift:method:RemoteStore.fetch 2-2 "func fetch() -> [Item]" qualified "RemoteStore.fetch" in Swift:RemoteStore.swift:struct:RemoteStore
+symbol Swift:RemoteStore.swift:method:RemoteStore.decode 3-3 "func decode() -> [Item]" qualified "RemoteStore.decode" in Swift:RemoteStore.swift:struct:RemoteStore
+symbol Swift:Store.swift:struct:Item 1-1 "struct Item"
+symbol Swift:Store.swift:protocol:Store 2-2 "protocol Store"
+symbol Swift:Store.swift:method:Store.fetch 2-2 "func fetch() -> [Item]" qualified "Store.fetch" in Swift:Store.swift:protocol:Store
+CALLS Swift:ItemModel.swift:method:ItemModel.load -> Swift:RemoteStore.swift:method:RemoteStore.fetch name_only 0.7 module/symbol
+CALLS Swift:RemoteStore.swift:method:RemoteStore.fetch -> Swift:RemoteStore.swift:method:RemoteStore.decode exact 0.92 file/symbol
+CONTAINS Swift:ItemModel.swift:class:ItemModel -> Swift:ItemModel.swift:field:ItemModel.store exact 1 file/symbol
+CONTAINS Swift:ItemModel.swift:class:ItemModel -> Swift:ItemModel.swift:method:ItemModel.init exact 1 file/symbol
+CONTAINS Swift:ItemModel.swift:class:ItemModel -> Swift:ItemModel.swift:method:ItemModel.load exact 1 file/symbol
+CONTAINS Swift:RemoteStore.swift:struct:RemoteStore -> Swift:RemoteStore.swift:method:RemoteStore.decode exact 1 file/symbol
+CONTAINS Swift:RemoteStore.swift:struct:RemoteStore -> Swift:RemoteStore.swift:method:RemoteStore.fetch exact 1 file/symbol
+CONTAINS Swift:Store.swift:protocol:Store -> Swift:Store.swift:method:Store.fetch exact 1 file/symbol
+DATA_FLOWS Swift:RemoteStore.swift:method:RemoteStore.decode -> Swift:RemoteStore.swift:method:RemoteStore.fetch exact 0.75 file/symbol
+DEFINES file:ItemModel.swift -> Swift:ItemModel.swift:class:ItemModel exact 1 file/symbol
+DEFINES file:ItemModel.swift -> Swift:ItemModel.swift:field:ItemModel.store exact 1 file/symbol
+DEFINES file:ItemModel.swift -> Swift:ItemModel.swift:method:ItemModel.init exact 1 file/symbol
+DEFINES file:ItemModel.swift -> Swift:ItemModel.swift:method:ItemModel.load exact 1 file/symbol
+DEFINES file:RemoteStore.swift -> Swift:RemoteStore.swift:method:RemoteStore.decode exact 1 file/symbol
+DEFINES file:RemoteStore.swift -> Swift:RemoteStore.swift:method:RemoteStore.fetch exact 1 file/symbol
+DEFINES file:RemoteStore.swift -> Swift:RemoteStore.swift:struct:RemoteStore exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:method:Store.fetch exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:protocol:Store exact 1 file/symbol
+DEFINES file:Store.swift -> Swift:Store.swift:struct:Item exact 1 file/symbol
+IMPLEMENTS Swift:RemoteStore.swift:struct:RemoteStore -> Swift:Store.swift:protocol:Store name_only 0.85 module/symbol
+OVERRIDES Swift:RemoteStore.swift:method:RemoteStore.fetch -> Swift:Store.swift:method:Store.fetch exact 0.85 module/symbol
+PARAM_TYPE Swift:ItemModel.swift:method:ItemModel.init -> Swift:Store.swift:protocol:Store name_only 0.75 module/symbol
+USES_TYPE Swift:ItemModel.swift:class:ItemModel -> Swift:Store.swift:protocol:Store name_only 0.75 module/symbol
+USES_TYPE Swift:ItemModel.swift:method:ItemModel.init -> Swift:Store.swift:protocol:Store name_only 0.75 module/symbol
+USES_TYPE Swift:ItemModel.swift:method:ItemModel.load -> Swift:Store.swift:struct:Item name_only 0.75 module/symbol
+USES_TYPE Swift:RemoteStore.swift:method:RemoteStore.decode -> Swift:Store.swift:struct:Item name_only 0.75 module/symbol
+USES_TYPE Swift:RemoteStore.swift:method:RemoteStore.fetch -> Swift:Store.swift:struct:Item name_only 0.75 module/symbol
+USES_TYPE Swift:Store.swift:method:Store.fetch -> Swift:Store.swift:struct:Item exact 0.85 file/symbol
+WRITES_FIELD Swift:ItemModel.swift:method:ItemModel.init -> Swift:ItemModel.swift:field:ItemModel.store type_inferred 0.9 file/symbol
+records sha256 a3a3e4a052894ebe994a4c3ba88250e588c57897ea9266faaec194bf62ef8632

@@ -1,0 +1,37 @@
+stats files=2 parsed=2 symbols=9 relations=23 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "p/p.go" Go
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+symbol Go:p/p.go:type:T 3-3 "T struct{}"
+symbol Go:p/p.go:type:Item 4-4 "Item struct{}"
+symbol Go:p/p.go:function:Map 6-6 "func Map[T any, R any](xs []T, f func(T) R) []R"
+symbol Go:p/p.go:type:Box 8-8 "Box[T any] struct{ val T }"
+symbol Go:p/p.go:field:Box.val 8-8 "val T" qualified "Box.val" in Go:p/p.go:type:Box
+symbol Go:p/p.go:method:Box.Get 10-10 "func (b *Box[T]) Get() T" qualified "Box.Get" in Go:p/p.go:type:Box
+symbol Go:p/p.go:method:Box.Put 12-12 "func (b *Box[T]) Put(i Item)" qualified "Box.Put" in Go:p/p.go:type:Box
+symbol Go:p/p.go:function:UseBox 14-14 "func UseBox(b *Box[Item]) Item"
+CALLS Go:p/p.go:function:UseBox -> Go:p/p.go:method:Box.Get type_inferred 0.85 file/symbol
+CONTAINS Go:p/p.go:type:Box -> Go:p/p.go:field:Box.val exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Box -> Go:p/p.go:method:Box.Get exact 1 file/symbol
+CONTAINS Go:p/p.go:type:Box -> Go:p/p.go:method:Box.Put exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:field:Box.val exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:Map exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:function:UseBox exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Box.Get exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:method:Box.Put exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Box exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:Item exact 1 file/symbol
+DEFINES file:p/p.go -> Go:p/p.go:type:T exact 1 file/symbol
+PARAM_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Box exact 0.85 file/symbol
+PARAM_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Item exact 0.85 file/symbol
+PARAM_TYPE Go:p/p.go:method:Box.Put -> Go:p/p.go:type:Item exact 0.85 file/symbol
+READS_FIELD Go:p/p.go:method:Box.Get -> Go:p/p.go:field:Box.val type_inferred 0.9 file/symbol
+RETURNS_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Item exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Box exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:function:UseBox -> Go:p/p.go:type:Item exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Box.Get -> Go:p/p.go:type:Box exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Box.Put -> Go:p/p.go:type:Box exact 0.85 file/symbol
+USES_TYPE Go:p/p.go:method:Box.Put -> Go:p/p.go:type:Item exact 0.85 file/symbol
+records sha256 d766fcfe0bce69386854d618cebad582df2181de071dacd8d7a68388d5724be2

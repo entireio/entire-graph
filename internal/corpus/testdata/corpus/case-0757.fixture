@@ -1,0 +1,26 @@
+fixture-archive v1
+file "defs.hrl" 42
+-define(MAX, 3).
+-record(person, {name}).
+
+file "srv.erl" 251
+-module(srv).
+-behaviour(gen_server).
+-export([init/1, start/0]).
+-include("defs.hrl").
+-type id() :: integer().
+-spec start() -> ok.
+-define(LOCAL, 1).
+start() -> util:fmt(?MAX), lists:map(fun util:fmt/1, []), ok.
+init(_) -> {ok, #person{name = x}}.
+
+file "tool.escript" 47
+#!/usr/bin/env escript
+main(_) -> util:fmt(1).
+
+file "util.erl" 78
+-module(util).
+-export([fmt/1, fmt/2]).
+fmt(X) -> fmt(X, 1).
+fmt(X, _Y) -> X.
+

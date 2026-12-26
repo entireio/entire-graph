@@ -1,0 +1,30 @@
+fixture-archive v1
+file "src/a.ts" 442
+export function invoiceTotal(items: number[]): number {
+  let invoice = 0;
+  for (const i of items) invoice += i;
+  return invoice;
+}
+export function invoiceTax(invoiceAmount: number): number {
+  return invoiceAmount * 0.2;
+}
+export function invoiceDiscount(invoiceAmount: number, pct: number): number {
+  return invoiceAmount * (1 - pct);
+}
+export function invoiceRound(invoiceAmount: number): number {
+  return Math.round(invoiceAmount);
+}
+
+file "src/b.ts" 86
+export function sendInvoice(to: string, body: string): string {
+  return to + body;
+}
+
+file "src/c.ts" 80
+export function archiveInvoice(id: string): boolean {
+  return id.length > 0;
+}
+
+file "src/d.ts" 55
+export function unrelatedThing(): number { return 1; }
+

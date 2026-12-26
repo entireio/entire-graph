@@ -1,0 +1,42 @@
+stats files=2 parsed=2 symbols=12 relations=25 partial_failures=0 completeness=ok
+languages Go=semantic Rust=semantic
+file "dir.rs" Rust
+file "rw.go" Go
+symbol Rust:dir.rs:struct:Ignore 1-1 "pub struct Ignore"
+symbol Rust:dir.rs:field:Ignore.x 1-1 "x i32" qualified "Ignore.x" in Rust:dir.rs:struct:Ignore
+symbol Rust:dir.rs:function:ignore 2-2 "pub fn ignore() -> i32"
+symbol Rust:dir.rs:function:helper 3-3 "fn helper() -> i32"
+symbol Rust:dir.rs:function:messages 5-5 "fn messages() -> i32"
+symbol Go:rw.go:type:ResponseWriter 2-4 "ResponseWriter interface { Status() int }"
+symbol Go:rw.go:method:ResponseWriter.Status 3-3 "Status() int" qualified "ResponseWriter.Status" in Go:rw.go:type:ResponseWriter
+symbol Go:rw.go:type:responseWriter 5-5 "responseWriter struct{ status int }"
+symbol Go:rw.go:field:responseWriter.status 5-5 "status int" qualified "responseWriter.status" in Go:rw.go:type:responseWriter
+symbol Go:rw.go:method:responseWriter.Status 6-6 "func (w *responseWriter) Status() int" qualified "responseWriter.Status" in Go:rw.go:type:responseWriter
+symbol Go:rw.go:method:responseWriter.reset 7-7 "func (w *responseWriter) reset()" qualified "responseWriter.reset" in Go:rw.go:type:responseWriter
+symbol Go:rw.go:function:use 8-8 "func use(w *responseWriter)"
+CALLS Go:rw.go:function:use -> Go:rw.go:method:responseWriter.reset type_inferred 0.85 file/symbol
+CALLS Rust:dir.rs:function:ignore -> Rust:dir.rs:function:helper exact 0.92 file/symbol
+CONTAINS Go:rw.go:type:ResponseWriter -> Go:rw.go:method:ResponseWriter.Status exact 1 file/symbol
+CONTAINS Go:rw.go:type:responseWriter -> Go:rw.go:field:responseWriter.status exact 1 file/symbol
+CONTAINS Go:rw.go:type:responseWriter -> Go:rw.go:method:responseWriter.Status exact 1 file/symbol
+CONTAINS Go:rw.go:type:responseWriter -> Go:rw.go:method:responseWriter.reset exact 1 file/symbol
+CONTAINS Rust:dir.rs:struct:Ignore -> Rust:dir.rs:field:Ignore.x exact 1 file/symbol
+DEFINES file:dir.rs -> Rust:dir.rs:field:Ignore.x exact 1 file/symbol
+DEFINES file:dir.rs -> Rust:dir.rs:function:helper exact 1 file/symbol
+DEFINES file:dir.rs -> Rust:dir.rs:function:ignore exact 1 file/symbol
+DEFINES file:dir.rs -> Rust:dir.rs:function:messages exact 1 file/symbol
+DEFINES file:dir.rs -> Rust:dir.rs:struct:Ignore exact 1 file/symbol
+DEFINES file:rw.go -> Go:rw.go:field:responseWriter.status exact 1 file/symbol
+DEFINES file:rw.go -> Go:rw.go:function:use exact 1 file/symbol
+DEFINES file:rw.go -> Go:rw.go:method:ResponseWriter.Status exact 1 file/symbol
+DEFINES file:rw.go -> Go:rw.go:method:responseWriter.Status exact 1 file/symbol
+DEFINES file:rw.go -> Go:rw.go:method:responseWriter.reset exact 1 file/symbol
+DEFINES file:rw.go -> Go:rw.go:type:ResponseWriter exact 1 file/symbol
+DEFINES file:rw.go -> Go:rw.go:type:responseWriter exact 1 file/symbol
+IMPLEMENTS Go:rw.go:type:responseWriter -> Go:rw.go:type:ResponseWriter type_inferred 0.85 file/symbol
+PARAM_TYPE Go:rw.go:function:use -> Go:rw.go:type:responseWriter exact 0.85 file/symbol
+READS_FIELD Go:rw.go:method:responseWriter.Status -> Go:rw.go:field:responseWriter.status type_inferred 0.9 file/symbol
+USES_TYPE Go:rw.go:function:use -> Go:rw.go:type:responseWriter exact 0.85 file/symbol
+USES_TYPE Go:rw.go:method:responseWriter.Status -> Go:rw.go:type:responseWriter exact 0.85 file/symbol
+USES_TYPE Go:rw.go:method:responseWriter.reset -> Go:rw.go:type:responseWriter exact 0.85 file/symbol
+records sha256 30848606de3fd34084327545931a8b62b0ff53d2b2932c7e79447518d02b18f2

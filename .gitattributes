@@ -17,6 +17,9 @@
 # tells a contributor to run, and a blocking CI check, cannot pass there at all.
 *.go text eol=lf
 
+# Compare the CLI default query output byte for byte on Windows, too.
+/internal/cli/testdata/query-current.golden text eol=lf
+
 # A script the kernel starts from its `#!` line cannot have a CR on that line:
 # the CR becomes part of the interpreter's name. Measured here, a CRLF
 # `#!/usr/bin/env python3` file exits 127 with
@@ -36,8 +39,15 @@
 *.py text eol=lf
 *.zsh text eol=lf
 
-# Nothing else is pinned, and that is a finding rather than an omission. The
-# NDJSON goldens are compared through normalizeSnapshotText
+# Impact compares the rendered bytes directly, including line endings.
+/internal/cli/testdata/impact_default.json.golden text eol=lf
+/internal/cli/testdata/impact_default.text.golden text eol=lf
+
+# The grammar-pin corpus pins declarations by byte span and line, and a CR
+# changes what a grammar sees, so every corpus file checks out as written.
+/rust/graph-core/tests/testdata/grammar-pin/** text eol=lf
+
+# The NDJSON goldens are compared through normalizeSnapshotText
 # (internal/sem/golden_test.go), which strips CR before the comparison, and the
 # verify-block goldens hold hashes of freshly rendered output in JSON that is
 # parsed rather than hashed, so neither depends on its file's line endings.
@@ -45,3 +55,8 @@
 # a CR, and Git leaves it alone as binary. `git add --renormalize .` therefore
 # rewrites nothing under these rules, which is the proof that they change
 # checkout only and never content.
+
+# The fixture corpus (internal/corpus) is byte-exact: each archive states the
+# length of every file it holds, and each golden is compared byte for byte.
+# A CRLF checkout would change both, so Git must never convert them.
+/internal/corpus/testdata/** -text

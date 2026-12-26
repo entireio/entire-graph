@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=9 relations=22 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:Repo 2-2 "class Repo"
+symbol PHP:a.php:method:Repo.save 2-2 "public function save()" qualified "Repo.save" in PHP:a.php:class:Repo
+symbol PHP:a.php:class:Plain 3-3 "class Plain"
+symbol PHP:a.php:method:Plain.__construct 3-3 "public function __construct(Repo $r)" qualified "Plain.__construct" in PHP:a.php:class:Plain
+symbol PHP:a.php:class:Service 4-7 "class Service"
+symbol PHP:a.php:method:Service.__construct 5-5 "public function __construct(private Repo $repo)" qualified "Service.__construct" in PHP:a.php:class:Service
+symbol PHP:a.php:method:Service.run 6-6 "public function run()" qualified "Service.run" in PHP:a.php:class:Service
+symbol PHP:a.php:class:Field 8-8 "class Field"
+symbol PHP:a.php:method:Field.run 8-8 "public function run()" qualified "Field.run" in PHP:a.php:class:Field
+CALLS PHP:a.php:method:Field.run -> PHP:a.php:method:Repo.save type_inferred 0.8 file/symbol
+CALLS PHP:a.php:method:Service.run -> PHP:a.php:method:Repo.save type_inferred 0.8 file/symbol
+CONTAINS PHP:a.php:class:Field -> PHP:a.php:method:Field.run exact 1 file/symbol
+CONTAINS PHP:a.php:class:Plain -> PHP:a.php:method:Plain.__construct exact 1 file/symbol
+CONTAINS PHP:a.php:class:Repo -> PHP:a.php:method:Repo.save exact 1 file/symbol
+CONTAINS PHP:a.php:class:Service -> PHP:a.php:method:Service.__construct exact 1 file/symbol
+CONTAINS PHP:a.php:class:Service -> PHP:a.php:method:Service.run exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Field exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Plain exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Repo exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Service exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Field.run exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Plain.__construct exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Repo.save exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Service.__construct exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Service.run exact 1 file/symbol
+PARAM_TYPE PHP:a.php:method:Plain.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:a.php:method:Service.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:class:Field -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:class:Service -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:Plain.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:Service.__construct -> PHP:a.php:class:Repo import_resolved 0.85 module/symbol
+records sha256 7f3e37a07bfb5d2265dbc6252e8151ad1057a90a3701369b380085deb9a9a003

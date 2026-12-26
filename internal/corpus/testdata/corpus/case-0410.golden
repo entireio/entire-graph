@@ -1,0 +1,17 @@
+stats files=4 parsed=4 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages Python=semantic SQL=semantic TypeScript=semantic
+file "db.ts" TypeScript
+file "repo.py" Python
+file "routes.ts" TypeScript
+file "schema.sql" SQL
+symbol TypeScript:db.ts:variable:db 1-1 "db = { query: async (q: string) => [] as unknown[] }"
+symbol Python:repo.py:function:list_invoices 1-2 "def list_invoices(conn)"
+symbol TypeScript:routes.ts:function:listInvoices 2-4 "async function listInvoices()"
+symbol SQL:schema.sql:table:invoices 1-1 "CREATE TABLE invoices (id INTEGER PRIMARY KEY, total NUMERIC)"
+DEFINES file:db.ts -> TypeScript:db.ts:variable:db exact 1 file/symbol
+DEFINES file:repo.py -> Python:repo.py:function:list_invoices exact 1 file/symbol
+DEFINES file:routes.ts -> TypeScript:routes.ts:function:listInvoices exact 1 file/symbol
+DEFINES file:schema.sql -> SQL:schema.sql:table:invoices exact 1 file/symbol
+IMPORTS file:routes.ts -> file:db.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:routes.ts:function:listInvoices -> TypeScript:db.ts:variable:db import_resolved 0.85 module/symbol
+records sha256 1b55d0a7001447eaaede01bc4c0e05162bb532fbfa11dc7d5f119c4abc26e0bd

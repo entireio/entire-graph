@@ -1,0 +1,13 @@
+fixture-archive v1
+file "lib/index.ts" 21
+export * from './z';
+
+file "lib/z.ts" 102
+export function x() { return 1; }
+export function y() { return 1; }
+export function w() { return 1; }
+
+file "main.ts" 65
+import { x } from './lib';
+export function run() { return x(); }
+

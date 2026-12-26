@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:эвристика_оболочки 1-3 "def эвристика_оболочки(x)"
+symbol Python:a.py:function:cafe_resume 5-7 "def cafe_resume()"
+symbol Python:a.py:function:validate_auth_token 9-11 "def validate_auth_token()"
+CALLS Python:a.py:function:validate_auth_token -> Python:a.py:function:эвристика_оболочки exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:эвристика_оболочки -> Python:a.py:function:validate_auth_token exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:cafe_resume exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:validate_auth_token exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:эвристика_оболочки exact 1 file/symbol
+records sha256 c6beee833d60d238cce83594e28dd3123933221284c9649c7929d3dcad35a919

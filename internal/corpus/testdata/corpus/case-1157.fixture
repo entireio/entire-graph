@@ -1,0 +1,19 @@
+fixture-archive v1
+file "repo.ts" 46
+export class Repo { findById(id: string) {} }
+
+file "svc.ts" 320
+import { Repo } from './repo';
+export class Svc {
+  repo: Repo;
+  opt?: Repo;
+  maybe: Repo | undefined;
+  #root: Repo;
+  constructor() {}
+  a() { this.repo?.findById('1'); }
+  b() { this.opt.findById('1'); }
+  c() { this.maybe!.findById('1'); }
+  e() { this.#root.findById('1'); }
+  f() { this.repo!.findById('1'); }
+}
+

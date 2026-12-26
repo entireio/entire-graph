@@ -1,0 +1,90 @@
+stats files=2 parsed=2 symbols=27 relations=57 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Helper.cs" C#
+file "Widget.cs" C#
+external external:type:Exception type "Exception"
+symbol C#:Helper.cs:class:Helper 2-2 "public class Helper"
+symbol C#:Helper.cs:method:Helper.Work 2-2 "public void Work()" qualified "Helper.Work" in C#:Helper.cs:class:Helper
+symbol C#:Helper.cs:class:Other 3-3 "public class Other"
+symbol C#:Helper.cs:method:Other.Work 3-3 "public void Work()" qualified "Other.Work" in C#:Helper.cs:class:Other
+symbol C#:Widget.cs:interface:IFoo 2-2 "public interface IFoo"
+symbol C#:Widget.cs:method:IFoo.Bar 2-2 "void Bar()" qualified "IFoo.Bar" in C#:Widget.cs:interface:IFoo
+symbol C#:Widget.cs:class:Base 3-3 "public class Base"
+symbol C#:Widget.cs:method:Base.Run 3-3 "public virtual void Run()" qualified "Base.Run" in C#:Widget.cs:class:Base
+symbol C#:Widget.cs:class:Point 4-4 "public record Point(int X, int Y)"
+symbol C#:Widget.cs:class:PointC 5-5 "public record class PointC(int X)"
+symbol C#:Widget.cs:class:PointS 6-6 "public record struct PointS(int X)"
+symbol C#:Widget.cs:struct:Plain 7-7 "public struct Plain"
+symbol C#:Widget.cs:field:Plain.V 7-7 "V int" qualified "Plain.V" in C#:Widget.cs:struct:Plain
+symbol C#:Widget.cs:enum:Color 8-8 "public enum Color"
+symbol C#:Widget.cs:field:Color.Green 8-8 "Green" qualified "Color.Green" in C#:Widget.cs:enum:Color
+symbol C#:Widget.cs:field:Color.Red 8-8 "Red" qualified "Color.Red" in C#:Widget.cs:enum:Color
+symbol C#:Widget.cs:type:Op 9-9 "public delegate int Op(int a)"
+symbol C#:Widget.cs:class:Widget 10-24 "public class Widget : Base, IFoo"
+symbol C#:Widget.cs:field:Widget._h 12-12 "_h Helper" qualified "Widget._h" in C#:Widget.cs:class:Widget
+symbol C#:Widget.cs:field:Widget.Size 13-13 "Size int" qualified "Widget.Size" in C#:Widget.cs:class:Widget
+symbol C#:Widget.cs:method:Widget.Widget 14-14 "public Widget()" qualified "Widget.Widget" in C#:Widget.cs:class:Widget
+symbol C#:Widget.cs:method:Widget.Bar#sig:2110ccaa36ede6ea 16-16 "void IFoo.Bar()" qualified "Widget.Bar" in C#:Widget.cs:class:Widget
+symbol C#:Widget.cs:method:Widget.Bar#sig:0a5ccdc075f7f438 17-17 "public void Bar()" qualified "Widget.Bar" in C#:Widget.cs:class:Widget
+symbol C#:Widget.cs:method:Widget.Internal 18-18 "void Internal()" qualified "Widget.Internal" in C#:Widget.cs:class:Widget
+symbol C#:Widget.cs:method:Widget.Outer 19-22 "public void Outer()" qualified "Widget.Outer" in C#:Widget.cs:class:Widget
+symbol C#:Widget.cs:method:Widget.Param 23-23 "public void Param(Helper p)" qualified "Widget.Param" in C#:Widget.cs:class:Widget
+symbol C#:Widget.cs:class:Ext 25-25 "public class Ext : System.Exception"
+CALLS C#:Widget.cs:method:Widget.Bar#sig:0a5ccdc075f7f438 -> C#:Widget.cs:method:Widget.Internal exact 0.92 file/symbol
+CALLS C#:Widget.cs:method:Widget.Bar#sig:2110ccaa36ede6ea -> C#:Widget.cs:method:IFoo.Bar type_inferred 0.82 file/symbol
+CALLS C#:Widget.cs:method:Widget.Internal -> C#:Helper.cs:method:Helper.Work type_inferred 0.8 module/symbol
+CALLS C#:Widget.cs:method:Widget.Param -> C#:Helper.cs:method:Helper.Work type_inferred 0.83 module/symbol
+CONSTRUCTS C#:Widget.cs:field:Widget._h -> C#:Helper.cs:class:Helper import_resolved 0.86 module/symbol
+CONSTRUCTS C#:Widget.cs:method:Widget.Param -> C#:Helper.cs:class:Helper import_resolved 0.86 module/symbol
+CONTAINS C#:Helper.cs:class:Helper -> C#:Helper.cs:method:Helper.Work exact 1 file/symbol
+CONTAINS C#:Helper.cs:class:Other -> C#:Helper.cs:method:Other.Work exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Base -> C#:Widget.cs:method:Base.Run exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Widget -> C#:Widget.cs:field:Widget.Size exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Widget -> C#:Widget.cs:field:Widget._h exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Widget -> C#:Widget.cs:method:Widget.Bar#sig:0a5ccdc075f7f438 exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Widget -> C#:Widget.cs:method:Widget.Bar#sig:2110ccaa36ede6ea exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Widget -> C#:Widget.cs:method:Widget.Internal exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Widget -> C#:Widget.cs:method:Widget.Outer exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Widget -> C#:Widget.cs:method:Widget.Param exact 1 file/symbol
+CONTAINS C#:Widget.cs:class:Widget -> C#:Widget.cs:method:Widget.Widget exact 1 file/symbol
+CONTAINS C#:Widget.cs:enum:Color -> C#:Widget.cs:field:Color.Green exact 1 file/symbol
+CONTAINS C#:Widget.cs:enum:Color -> C#:Widget.cs:field:Color.Red exact 1 file/symbol
+CONTAINS C#:Widget.cs:interface:IFoo -> C#:Widget.cs:method:IFoo.Bar exact 1 file/symbol
+CONTAINS C#:Widget.cs:struct:Plain -> C#:Widget.cs:field:Plain.V exact 1 file/symbol
+DEFINES file:Helper.cs -> C#:Helper.cs:class:Helper exact 1 file/symbol
+DEFINES file:Helper.cs -> C#:Helper.cs:class:Other exact 1 file/symbol
+DEFINES file:Helper.cs -> C#:Helper.cs:method:Helper.Work exact 1 file/symbol
+DEFINES file:Helper.cs -> C#:Helper.cs:method:Other.Work exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:class:Base exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:class:Ext exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:class:Point exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:class:PointC exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:class:PointS exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:class:Widget exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:enum:Color exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:field:Color.Green exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:field:Color.Red exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:field:Plain.V exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:field:Widget.Size exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:field:Widget._h exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:interface:IFoo exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:method:Base.Run exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:method:IFoo.Bar exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:method:Widget.Bar#sig:0a5ccdc075f7f438 exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:method:Widget.Bar#sig:2110ccaa36ede6ea exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:method:Widget.Internal exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:method:Widget.Outer exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:method:Widget.Param exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:method:Widget.Widget exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:struct:Plain exact 1 file/symbol
+DEFINES file:Widget.cs -> C#:Widget.cs:type:Op exact 1 file/symbol
+EXTENDS C#:Widget.cs:class:Ext -> external:type:Exception name_only 0.7 external/external
+EXTENDS C#:Widget.cs:class:Widget -> C#:Widget.cs:class:Base exact 0.7 file/symbol
+IMPLEMENTS C#:Widget.cs:class:Widget -> C#:Widget.cs:interface:IFoo exact 0.7 file/symbol
+INHERITS C#:Widget.cs:class:Ext -> external:type:Exception name_only 0.7 external/external
+INHERITS C#:Widget.cs:class:Widget -> C#:Widget.cs:class:Base exact 0.7 file/symbol
+OVERRIDES C#:Widget.cs:method:Widget.Bar#sig:2110ccaa36ede6ea -> C#:Widget.cs:method:IFoo.Bar exact 0.85 module/symbol
+PARAM_TYPE C#:Widget.cs:method:Widget.Param -> C#:Helper.cs:class:Helper import_resolved 0.85 module/symbol
+USES_TYPE C#:Widget.cs:class:Widget -> C#:Helper.cs:class:Helper import_resolved 0.85 module/symbol
+USES_TYPE C#:Widget.cs:method:Widget.Param -> C#:Helper.cs:class:Helper import_resolved 0.85 module/symbol
+records sha256 6afc1c72064fb8f7e1d13df0f186c570ce678c31285bc58eed4201b6ebc15ff2

@@ -1,0 +1,47 @@
+stats files=1 parsed=1 symbols=12 relations=30 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "sample.dart" Dart
+external external:type:Comparable type "Comparable"
+symbol Dart:sample.dart:type:IntMapper 1-1 "typedef IntMapper = int Function(int)"
+symbol Dart:sample.dart:class:Animal 3-5 "abstract class Animal"
+symbol Dart:sample.dart:method:Animal.speak 4-4 "void speak()" qualified "Animal.speak" in Dart:sample.dart:class:Animal
+symbol Dart:sample.dart:trait:Walker 7-9 "mixin Walker"
+symbol Dart:sample.dart:method:Walker.walk 8-8 "void walk()" qualified "Walker.walk" in Dart:sample.dart:trait:Walker
+symbol Dart:sample.dart:class:Dog 11-22 "class Dog extends Animal with Walker implements Comparable<Dog>"
+symbol Dart:sample.dart:method:Dog.Dog 12-12 "Dog()" qualified "Dog.Dog" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:method:Dog.named 13-13 "factory Dog.named(String n)" qualified "Dog.named" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:method:Dog.speak 16-18 "void speak()" qualified "Dog.speak" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:method:Dog.compareTo 21-21 "int compareTo(Dog other)" qualified "Dog.compareTo" in Dart:sample.dart:class:Dog
+symbol Dart:sample.dart:type:DogExt 24-26 "extension DogExt on Dog"
+symbol Dart:sample.dart:method:DogExt.bark 25-25 "void bark()" qualified "DogExt.bark" in Dart:sample.dart:type:DogExt
+CALLS Dart:sample.dart:method:Dog.speak -> Dart:sample.dart:method:Walker.walk exact 0.92 file/symbol
+CALLS Dart:sample.dart:method:DogExt.bark -> Dart:sample.dart:method:Dog.speak name_only 0.62 file/symbol
+CONSTRUCTS Dart:sample.dart:method:Dog.named -> Dart:sample.dart:class:Dog exact 0.92 file/symbol
+CONTAINS Dart:sample.dart:class:Animal -> Dart:sample.dart:method:Animal.speak exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.Dog exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.compareTo exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.named exact 1 file/symbol
+CONTAINS Dart:sample.dart:class:Dog -> Dart:sample.dart:method:Dog.speak exact 1 file/symbol
+CONTAINS Dart:sample.dart:trait:Walker -> Dart:sample.dart:method:Walker.walk exact 1 file/symbol
+CONTAINS Dart:sample.dart:type:DogExt -> Dart:sample.dart:method:DogExt.bark exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:class:Animal exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:class:Dog exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Animal.speak exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.Dog exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.compareTo exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.named exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Dog.speak exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:DogExt.bark exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:method:Walker.walk exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:trait:Walker exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:type:DogExt exact 1 file/symbol
+DEFINES file:sample.dart -> Dart:sample.dart:type:IntMapper exact 1 file/symbol
+EXTENDS Dart:sample.dart:class:Dog -> Dart:sample.dart:class:Animal exact 0.9 file/symbol
+IMPLEMENTS Dart:sample.dart:class:Dog -> external:type:Comparable name_only 0.8 external/external
+IMPLEMENTS Dart:sample.dart:class:Dog -> Dart:sample.dart:trait:Walker exact 0.9 file/symbol
+INHERITS Dart:sample.dart:class:Dog -> Dart:sample.dart:class:Animal exact 0.9 file/symbol
+OVERRIDES Dart:sample.dart:method:Dog.speak -> Dart:sample.dart:method:Animal.speak exact 0.85 module/symbol
+PARAM_TYPE Dart:sample.dart:method:Dog.compareTo -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
+USES_TYPE Dart:sample.dart:method:Dog.compareTo -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
+USES_TYPE Dart:sample.dart:method:Dog.named -> Dart:sample.dart:class:Dog exact 0.85 file/symbol
+records sha256 afbed24bbe9bd42124fd1f7c1d35f6c0c5a72e4c7c729d8530b696a59ea135bf

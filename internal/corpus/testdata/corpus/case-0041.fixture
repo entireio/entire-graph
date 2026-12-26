@@ -1,0 +1,69 @@
+fixture-archive v1
+file "a.go" 335
+package demo
+
+type GoBase struct{ ID int }
+type GoArg struct{}
+type GoRet struct{}
+type GoReader interface{ Read() }
+type GoRW interface {
+	GoReader
+	Write()
+}
+type GoImpl struct {
+	GoBase
+	Field GoArg
+}
+
+func GoRun(a GoArg, b *GoArg) (GoRet, error) { return GoRet{}, nil }
+func (g *GoImpl) M(a GoArg) *GoRet            { return nil }
+
+file "a.kt" 258
+package demo
+interface KtNamed { fun name(): String }
+open class KtBase
+class KtArg
+class KtRet
+class KtImpl : KtBase(), KtNamed {
+    val prop: KtArg = KtArg()
+    override fun name(): String { return "a" }
+    fun run(a: KtArg): KtRet { return KtRet() }
+}
+
+file "a.php" 378
+<?php
+namespace Demo;
+interface PhNamed { public function name(): string; }
+trait PhLogs { public function log(): void {} }
+class PhBase {}
+class PhArg {}
+class PhRet {}
+class PhImpl extends PhBase implements PhNamed {
+    use PhLogs;
+    private PhArg $prop;
+    public function name(): string { return "a"; }
+    public function run(PhArg $a): PhRet { return new PhRet(); }
+}
+
+file "a.rs" 308
+pub trait RsNamed { fn name(&self) -> String; }
+pub trait RsChild: RsNamed { }
+pub struct RsArg;
+pub struct RsRet;
+pub struct RsImpl { pub field: RsArg, pub many: Vec<RsArg> }
+impl RsNamed for RsImpl { fn name(&self) -> String { String::new() } }
+pub fn rs_run(a: RsArg, b: Option<RsArg>) -> RsRet { RsRet }
+
+file "a.swift" 346
+protocol SwNamed { func name() -> String }
+protocol SwChild: SwNamed { }
+class SwBase { }
+struct SwArg { }
+struct SwRet { }
+class SwImpl: SwBase, SwNamed {
+    var prop: SwArg = SwArg()
+    func name() -> String { return "a" }
+    func run(a: SwArg) -> SwRet { return SwRet() }
+}
+extension SwArg: SwNamed { func name() -> String { return "b" } }
+

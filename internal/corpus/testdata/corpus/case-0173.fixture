@@ -1,0 +1,21 @@
+fixture-archive v1
+file "c.vb" 87
+Public Class C
+  Public Sub A()
+    B()
+  End Sub
+  Public Sub B()
+  End Sub
+End Class
+
+file "f.frm" 2
+x
+
+file "m.bas" 49
+Attribute VB_Name = "M"
+Public Sub Foo()
+End Sub
+
+file "w.srw" 2
+x
+

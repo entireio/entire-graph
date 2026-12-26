@@ -1,0 +1,15 @@
+fixture-archive v1
+file "store.ts" 115
+export interface Store {
+  save(key: string): void;
+}
+export function persist(store: Store) {
+  store.save("a");
+}
+
+file "two.ts" 199
+export interface Sink { put(k: string): void; }
+export class A implements Sink { put(k: string) {} }
+export class B implements Sink { put(k: string) {} }
+export function use(s: Sink) { s.put("x"); }
+

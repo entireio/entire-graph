@@ -1,0 +1,35 @@
+stats files=1 parsed=1 symbols=9 relations=21 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+external external:import:System.Collections.Generic import "System.Collections.Generic"
+symbol C#:A.cs:class:Widget 3-3 "public class Widget"
+symbol C#:A.cs:method:Widget.Run 3-3 "public void Run()" qualified "Widget.Run" in C#:A.cs:class:Widget
+symbol C#:A.cs:class:Owner 4-8 "public class Owner"
+symbol C#:A.cs:field:Owner.Main 5-5 "Main Widget" qualified "Owner.Main" in C#:A.cs:class:Owner
+symbol C#:A.cs:field:Owner.Items 6-6 "Items List<Widget>" qualified "Owner.Items" in C#:A.cs:class:Owner
+symbol C#:A.cs:field:Owner._w 7-7 "_w Widget" qualified "Owner._w" in C#:A.cs:class:Owner
+symbol C#:A.cs:class:Ctl 9-12 "public class Ctl"
+symbol C#:A.cs:method:Ctl.Make 10-10 "public Widget Make()" qualified "Ctl.Make" in C#:A.cs:class:Ctl
+symbol C#:A.cs:method:Ctl.Take 11-11 "public void Take(Widget w)" qualified "Ctl.Take" in C#:A.cs:class:Ctl
+CONTAINS C#:A.cs:class:Ctl -> C#:A.cs:method:Ctl.Make exact 1 file/symbol
+CONTAINS C#:A.cs:class:Ctl -> C#:A.cs:method:Ctl.Take exact 1 file/symbol
+CONTAINS C#:A.cs:class:Owner -> C#:A.cs:field:Owner.Items exact 1 file/symbol
+CONTAINS C#:A.cs:class:Owner -> C#:A.cs:field:Owner.Main exact 1 file/symbol
+CONTAINS C#:A.cs:class:Owner -> C#:A.cs:field:Owner._w exact 1 file/symbol
+CONTAINS C#:A.cs:class:Widget -> C#:A.cs:method:Widget.Run exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Owner exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Widget exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Owner.Items exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Owner.Main exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:Owner._w exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Ctl.Make exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Ctl.Take exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Widget.Run exact 1 file/symbol
+IMPORTS file:A.cs -> external:import:System.Collections.Generic name_only 0.8 external/external
+PARAM_TYPE C#:A.cs:method:Ctl.Take -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:A.cs:method:Ctl.Make -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:class:Owner -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:method:Ctl.Make -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
+USES_TYPE C#:A.cs:method:Ctl.Take -> C#:A.cs:class:Widget import_resolved 0.85 module/symbol
+records sha256 69b2ae08f8a9138e67449351e770fee2a5f8182e5e5302882337b1137c646728

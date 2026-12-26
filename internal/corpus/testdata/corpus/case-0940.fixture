@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.php" 310
+<?php
+class Repo { public function save() {} }
+class Plain { public function __construct(Repo $r) {} }
+class Service {
+    public function __construct(private Repo $repo) {}
+    public function run() { $this->repo->save(); }
+}
+class Field { private Repo $repo; public function run() { $this->repo->save(); } }
+

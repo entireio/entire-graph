@@ -1,0 +1,10 @@
+fixture-archive v1
+file "main.py" 65
+def helper():
+    return 1
+
+def unused():
+    return 2
+
+helper()
+

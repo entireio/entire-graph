@@ -1,0 +1,41 @@
+fixture-archive v1
+file "entity.h" 108
+#pragma once
+namespace game { class Base { public: virtual void tick(); }; class Entity : public Base {}; }
+
+file "physics.cpp" 411
+#include "physics.h"
+namespace game {
+void update(float dt) { Physics p; p.step(dt); Physics* q = &p; q->step(dt); }
+float Physics::step(float dt) { return secret() + dt; }
+Physics::~Physics() {}
+bool Physics::operator==(const Physics& o) const { return true; }
+int Physics::secret() { return 1; }
+int Physics::prot() { return game::helper(); }
+int helper() { return 2; }
+float Vec::len() const { return x; }
+}
+
+file "physics.h" 439
+#pragma once
+#include <vector>
+#include "entity.h"
+namespace game {
+class Entity;
+void update(float dt);
+template<typename T> class Pool { public: T* take(); };
+class Physics : public Base {
+public:
+  float step(float dt);
+  ~Physics();
+  bool operator==(const Physics& o) const;
+  inline int fast() { return 1; }
+private:
+  int secret();
+protected:
+  int prot();
+};
+struct Vec { float x; float len() const; };
+enum class Mode { A, B };
+}
+

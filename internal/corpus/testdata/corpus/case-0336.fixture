@@ -1,0 +1,25 @@
+fixture-archive v1
+file "base.ts" 83
+export class Animal { speak() { return 1; } }
+export function util() { return 2; }
+
+file "main.ts" 416
+import { Animal, util } from "./base";
+export function make() {
+  class Local extends Animal {
+    run() { return util(); }
+  }
+  return new Local();
+}
+export function Mixin(Base: any) {
+  return class Mixed extends Base {
+    extra() { return util(); }
+  };
+}
+export const Expr = class Named extends Animal {
+  go() { return util(); }
+};
+export class Dog extends Mixin(Animal) {
+  bark() { return this.extra(); }
+}
+

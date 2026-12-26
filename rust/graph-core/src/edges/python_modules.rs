@@ -5,8 +5,12 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct Registry {
-    modules: HashMap<String, (usize, bool)>,
+    modules: HashMap<String, Vec<(usize, bool)>>,
     packages: Vec<String>,
+}
+
+fn module_path(path: &str) -> &str {
+    path.strip_suffix("/__init__").unwrap_or(path)
 }
 
 impl Registry {
@@ -16,12 +20,27 @@ impl Registry {
             .files
             .iter()
             .enumerate()
-            .filter_map(|(i, f)| f.path.strip_suffix(".py").map(|path| (path, i)))
+            .filter_map(|(i, f)| {
+                f.path
+                    .strip_suffix(".py")
+                    .or_else(|| f.path.strip_suffix(".pyi"))
+                    .map(|path| (path, i))
+            })
             .collect();
         if paths.is_empty() {
             return result;
         }
-        paths.sort_unstable();
+        // Within one search root, a regular package precedes a sibling
+        // module. Prefer source over stubs and leave distinct roots for
+        // importer-relative selection below.
+        paths.sort_unstable_by_key(|&(path, i)| {
+            (
+                module_path(path),
+                inv.files[i].path.ends_with(".pyi"),
+                !path.ends_with("/__init__"),
+            )
+        });
+        paths.dedup_by_key(|(path, _)| module_path(path));
         let mut roots = HashSet::from(["src".to_owned()]);
         let mut mappings = Vec::new();
         for name in ["pyproject.toml", "setup.cfg"] {
@@ -101,11 +120,15 @@ impl Registry {
             }
         }
         for (path, i) in paths {
-            let base = path.strip_suffix("/__init__").unwrap_or(path);
+            let base = module_path(path);
             let mut add = |name: &str, ns| {
                 let key = name.trim_matches('.').replace('/', ".");
                 if !key.is_empty() {
-                    result.modules.entry(key).or_insert((i, ns));
+                    let entries = result.modules.entry(key).or_default();
+                    // Multiple source root mappings can expose the same file.
+                    if entries.last().is_none_or(|(prior, _)| *prior != i) {
+                        entries.push((i, ns));
+                    }
                 }
             };
             add(base, false);
@@ -130,12 +153,41 @@ impl Registry {
                 }
             }
         }
+        // A module file named in another normal form is also found composed.
+        let decomposed: Vec<_> = result
+            .modules
+            .iter()
+            .filter_map(|(key, entries)| match crate::unicode::nfc(key) {
+                std::borrow::Cow::Owned(composed) => Some((composed, entries.clone())),
+                std::borrow::Cow::Borrowed(_) => None,
+            })
+            .collect();
+        for (composed, entries) in decomposed {
+            result.modules.entry(composed).or_insert(entries);
+        }
         result
     }
 
-    pub fn resolve(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
+    pub fn resolve(
+        &self,
+        inv: &Inventory,
+        from: &str,
+        spec: &str,
+    ) -> Option<(usize, f64, &'static str)> {
         let spec = spec.trim().trim_matches('.');
-        let &(i, namespace) = self.modules.get(spec)?;
+        let entries = self
+            .modules
+            .get(spec)
+            .or_else(|| self.modules.get(crate::unicode::nfc(spec).as_ref()))?;
+        let (i, namespace) = match entries.as_slice() {
+            [only] => *only,
+            _ => type_imports::nearest(
+                from,
+                entries
+                    .iter()
+                    .map(|&(i, ns)| (inv.files[i].path.as_str(), (i, ns))),
+            )?,
+        };
         if self
             .packages
             .iter()

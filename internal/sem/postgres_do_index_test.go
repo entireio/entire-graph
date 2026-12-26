@@ -197,8 +197,24 @@ func TestPostgresRiverMigrationCorpus(t *testing.T) {
 	if len(want) != 0 {
 		t.Errorf("missing declarations: %v", want)
 	}
-	if len(snapshot.Relations) != 33 {
-		t.Errorf("relation count = %d, want 33", len(snapshot.Relations))
+	wantCount := 33
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
+		// Both migrations update river_job, declared in migration 002.
+		for _, source := range []string{"003_river_job_tags_non_null.up.sql", "004_pending_and_more.up.sql"} {
+			found := false
+			for _, edge := range snapshot.Relations {
+				if edge.Type == "USES_TYPE" && edge.FromID == snapshot.Header.RepoKey+":file:"+source && edge.ToID == snapshot.Header.RepoKey+":SQL:002_initial_schema.up.sql:table:river_job" {
+					found = true
+				}
+			}
+			if !found {
+				t.Errorf("%s missing dependency on river_job", source)
+			}
+			wantCount++
+		}
+	}
+	if len(snapshot.Relations) != wantCount {
+		t.Errorf("relation count = %d, want %d", len(snapshot.Relations), wantCount)
 	}
 }
 

@@ -1,0 +1,132 @@
+stats files=4 parsed=4 symbols=32 relations=89 partial_failures=0 completeness=ok
+languages C#=semantic Java=semantic Python=semantic TypeScript=semantic
+file "J.java" Java
+file "S.cs" C#
+file "m.py" Python
+file "t.ts" TypeScript
+external external:import:System import "System"
+external external:import:typing import "typing"
+external external:import:typing.Optional import "typing.Optional"
+external external:type:Attribute type "Attribute"
+symbol Java:J.java:interface:JProc 2-2 "interface JProc"
+symbol Java:J.java:method:JProc.go 2-2 "void go()" qualified "JProc.go" in Java:J.java:interface:JProc
+symbol Java:J.java:class:JBase 3-3 "class JBase"
+symbol Java:J.java:class:JResult 4-4 "class JResult<T>"
+symbol Java:J.java:class:JClient 5-5 "class JClient"
+symbol Java:J.java:annotation:JMark 6-6 "@interface JMark"
+symbol Java:J.java:class:JImpl 7-11 "class JImpl extends JBase implements JProc"
+symbol Java:J.java:method:JImpl.go 8-8 "public void go()" qualified "JImpl.go" in Java:J.java:class:JImpl
+symbol Java:J.java:method:JImpl.build 9-10 "@JMark public JResult<JImpl> build(JClient c)" qualified "JImpl.build" in Java:J.java:class:JImpl
+symbol C#:S.cs:interface:ICsProc 3-3 "public interface ICsProc"
+symbol C#:S.cs:method:ICsProc.Go 3-3 "void Go()" qualified "ICsProc.Go" in C#:S.cs:interface:ICsProc
+symbol C#:S.cs:class:CsBase 4-4 "public class CsBase"
+symbol C#:S.cs:class:CsResult 5-5 "public class CsResult<T>"
+symbol C#:S.cs:class:CsClient 6-6 "public class CsClient"
+symbol C#:S.cs:class:CsMarkAttribute 7-7 "public class CsMarkAttribute : Attribute"
+symbol C#:S.cs:class:CsProc 8-12 "public class CsProc : CsBase, ICsProc"
+symbol C#:S.cs:method:CsProc.Go 9-9 "public void Go()" qualified "CsProc.Go" in C#:S.cs:class:CsProc
+symbol C#:S.cs:method:CsProc.Build 10-11 "[CsMark] public CsResult<CsProc> Build(CsClient c)" qualified "CsProc.Build" in C#:S.cs:class:CsProc
+symbol Python:m.py:class:PyPayload 4-5 "class PyPayload"
+symbol Python:m.py:class:PyResult 8-9 "class PyResult"
+symbol Python:m.py:function:py_run 12-13 "def py_run(p: PyPayload, items: list[PyPayload], o: Optional[PyPayload]) -> PyResult"
+symbol TypeScript:t.ts:interface:TsShape 1-1 "interface TsShape"
+symbol TypeScript:t.ts:class:TsBase 2-2 "abstract class TsBase"
+symbol TypeScript:t.ts:method:TsBase.id 2-2 "abstract id(): string" qualified "TsBase.id" in TypeScript:t.ts:class:TsBase
+symbol TypeScript:t.ts:class:TsPayload 3-3 "class TsPayload"
+symbol TypeScript:t.ts:class:TsBox 4-4 "class TsBox<T>"
+symbol TypeScript:t.ts:field:TsBox.v 4-4 "v : T" qualified "TsBox.v" in TypeScript:t.ts:class:TsBox
+symbol TypeScript:t.ts:class:TsImpl 5-10 "class TsImpl extends TsBase implements TsShape"
+symbol TypeScript:t.ts:field:TsImpl.field 6-6 "field : TsPayload" qualified "TsImpl.field" in TypeScript:t.ts:class:TsImpl
+symbol TypeScript:t.ts:method:TsImpl.id 7-7 "id(): string" qualified "TsImpl.id" in TypeScript:t.ts:class:TsImpl
+symbol TypeScript:t.ts:method:TsImpl.area 8-8 "area(): number" qualified "TsImpl.area" in TypeScript:t.ts:class:TsImpl
+symbol TypeScript:t.ts:method:TsImpl.run 9-9 "run(p: TsPayload, q: TsBox<TsPayload>): TsBox<TsPayload>" qualified "TsImpl.run" in TypeScript:t.ts:class:TsImpl
+CONSTRUCTS Python:m.py:function:py_run -> Python:m.py:class:PyResult exact 0.92 file/symbol
+CONSTRUCTS TypeScript:t.ts:field:TsImpl.field -> TypeScript:t.ts:class:TsPayload exact 0.92 file/symbol
+CONTAINS C#:S.cs:class:CsProc -> C#:S.cs:method:CsProc.Build exact 1 file/symbol
+CONTAINS C#:S.cs:class:CsProc -> C#:S.cs:method:CsProc.Go exact 1 file/symbol
+CONTAINS C#:S.cs:interface:ICsProc -> C#:S.cs:method:ICsProc.Go exact 1 file/symbol
+CONTAINS Java:J.java:class:JImpl -> Java:J.java:method:JImpl.build exact 1 file/symbol
+CONTAINS Java:J.java:class:JImpl -> Java:J.java:method:JImpl.go exact 1 file/symbol
+CONTAINS Java:J.java:interface:JProc -> Java:J.java:method:JProc.go exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:TsBase -> TypeScript:t.ts:method:TsBase.id exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:TsBox -> TypeScript:t.ts:field:TsBox.v exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:field:TsImpl.field exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:method:TsImpl.area exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:method:TsImpl.id exact 1 file/symbol
+CONTAINS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:method:TsImpl.run exact 1 file/symbol
+DATA_FLOWS Python:m.py:class:PyResult -> Python:m.py:function:py_run exact 0.75 file/symbol
+DEFINES file:J.java -> Java:J.java:annotation:JMark exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:class:JBase exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:class:JClient exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:class:JImpl exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:class:JResult exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:interface:JProc exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:method:JImpl.build exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:method:JImpl.go exact 1 file/symbol
+DEFINES file:J.java -> Java:J.java:method:JProc.go exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:class:CsBase exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:class:CsClient exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:class:CsMarkAttribute exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:class:CsProc exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:class:CsResult exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:interface:ICsProc exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:CsProc.Build exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:CsProc.Go exact 1 file/symbol
+DEFINES file:S.cs -> C#:S.cs:method:ICsProc.Go exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:PyPayload exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:PyResult exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:py_run exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:TsBase exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:TsBox exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:TsImpl exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:TsPayload exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:TsBox.v exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:field:TsImpl.field exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:interface:TsShape exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:TsBase.id exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:TsImpl.area exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:TsImpl.id exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:method:TsImpl.run exact 1 file/symbol
+EXTENDS C#:S.cs:class:CsMarkAttribute -> external:type:Attribute name_only 0.7 external/external
+EXTENDS C#:S.cs:class:CsProc -> C#:S.cs:class:CsBase exact 0.7 file/symbol
+EXTENDS Java:J.java:class:JImpl -> Java:J.java:class:JBase exact 0.9 file/symbol
+EXTENDS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:class:TsBase exact 0.9 file/symbol
+IMPLEMENTS C#:S.cs:class:CsProc -> C#:S.cs:interface:ICsProc exact 0.7 file/symbol
+IMPLEMENTS Java:J.java:class:JImpl -> Java:J.java:interface:JProc exact 0.9 file/symbol
+IMPLEMENTS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:interface:TsShape exact 0.9 file/symbol
+IMPORTS file:S.cs -> external:import:System name_only 0.8 external/external
+IMPORTS file:m.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:m.py -> external:import:typing.Optional name_only 0.8 external/external
+INHERITS C#:S.cs:class:CsMarkAttribute -> external:type:Attribute name_only 0.7 external/external
+INHERITS C#:S.cs:class:CsProc -> C#:S.cs:class:CsBase exact 0.7 file/symbol
+INHERITS Java:J.java:class:JImpl -> Java:J.java:class:JBase exact 0.9 file/symbol
+INHERITS TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:class:TsBase exact 0.9 file/symbol
+OVERRIDES C#:S.cs:method:CsProc.Go -> C#:S.cs:method:ICsProc.Go exact 0.85 module/symbol
+OVERRIDES Java:J.java:method:JImpl.go -> Java:J.java:method:JProc.go exact 0.85 module/symbol
+OVERRIDES TypeScript:t.ts:method:TsImpl.id -> TypeScript:t.ts:method:TsBase.id exact 0.85 module/symbol
+PARAM_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsClient import_resolved 0.85 module/symbol
+PARAM_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JClient import_resolved 0.85 module/symbol
+PARAM_TYPE Python:m.py:function:py_run -> Python:m.py:class:PyPayload exact 0.85 file/symbol
+PARAM_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsBox exact 0.85 file/symbol
+PARAM_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsPayload exact 0.85 file/symbol
+RETURNS_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsProc import_resolved 0.85 module/symbol
+RETURNS_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsResult import_resolved 0.85 module/symbol
+RETURNS_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JImpl import_resolved 0.85 module/symbol
+RETURNS_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JResult import_resolved 0.85 module/symbol
+RETURNS_TYPE Python:m.py:function:py_run -> Python:m.py:class:PyResult exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsBox exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsPayload exact 0.85 file/symbol
+USES_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsClient import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsMarkAttribute import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsProc import_resolved 0.85 module/symbol
+USES_TYPE C#:S.cs:method:CsProc.Build -> C#:S.cs:class:CsResult import_resolved 0.85 module/symbol
+USES_TYPE Java:J.java:method:JImpl.build -> Java:J.java:annotation:JMark import_resolved 0.85 module/symbol
+USES_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JClient import_resolved 0.85 module/symbol
+USES_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JImpl import_resolved 0.85 module/symbol
+USES_TYPE Java:J.java:method:JImpl.build -> Java:J.java:class:JResult import_resolved 0.85 module/symbol
+USES_TYPE Python:m.py:function:py_run -> Python:m.py:class:PyPayload exact 0.85 file/symbol
+USES_TYPE Python:m.py:function:py_run -> Python:m.py:class:PyResult exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:class:TsImpl -> TypeScript:t.ts:class:TsPayload exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsBox exact 0.85 file/symbol
+USES_TYPE TypeScript:t.ts:method:TsImpl.run -> TypeScript:t.ts:class:TsPayload exact 0.85 file/symbol
+records sha256 fc56133ee0d2b4f1845e82c1c67c8a2fbbf78d9fd778e0b72d25c56dd0024035

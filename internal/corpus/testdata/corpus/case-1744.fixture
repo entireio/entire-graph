@@ -1,0 +1,13 @@
+fixture-archive v1
+file "package.json" 61
+{"name":"root","private":true,"workspaces":["./packages/*"]}
+
+file "packages/api/package.json" 41
+{"name":"api","scripts":{"test":"jest"}}
+
+file "packages/api/src/invoice.ts" 65
+export function computeInvoiceTotal(a: number) { return a * 2; }
+
+file "yarn.lock" 19
+# yarn lockfile v1
+

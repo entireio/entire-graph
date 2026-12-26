@@ -1,0 +1,38 @@
+fixture-archive v1
+file "U.java" 118
+class U {
+  int café() { return 1; }
+  int 计算() { return 1; }
+  int javaCaller() { café(); return 计算(); }
+}
+
+file "u.go" 125
+package demo
+
+func café() int { return 1 }
+func 计算() int  { return 1 }
+func goCaller() int { café(); return 计算() }
+
+file "u.js" 113
+function café() { return 1; }
+function 计算() { return 1; }
+function jsCaller() { café(); return 计算(); }
+
+file "u.py" 103
+def café():
+    return 1
+
+
+def 计算():
+    return 1
+
+
+def caller():
+    café()
+    return 计算()
+
+file "u.rs" 93
+fn café() -> i32 { 1 }
+fn 计算() -> i32 { 1 }
+fn rs_caller() -> i32 { café(); 计算() }
+

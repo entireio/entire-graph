@@ -14,7 +14,7 @@ import tempfile
 import time
 
 
-def run(args, timeout=180):
+def run(args, timeout=180, ok_codes=(0,)):
     if os.name != "posix":
         raise OSError("this bounded benchmark runner currently requires POSIX process groups")
     process = subprocess.Popen(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -31,7 +31,7 @@ def run(args, timeout=180):
         process.stdout.close()
         process.stderr.close()
         raise
-    if process.returncode:
+    if process.returncode not in ok_codes:
         raise RuntimeError(f"command failed: {args!r}\n{stderr}")
     return stdout
 
@@ -39,7 +39,10 @@ def run(args, timeout=180):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", required=True)
+    comparison = parser.add_mutually_exclusive_group(required=True)
+    comparison.add_argument("--baseline")
+    comparison.add_argument("--compare-rankings", action="store_true",
+                            help="Run the candidate binary with both current and graph ranking")
     parser.add_argument("--candidate", required=True)
     parser.add_argument("--manifest", required=True)
     parser.add_argument("--repo", action="append", default=[], metavar="NAME=PATH")
@@ -58,8 +61,9 @@ def main():
             if case["repo"] == name:
                 for gold in case["gold"]:
                     run(["git", "-C", repo, "cat-file", "-e", f"{commit}:{gold}"])
-    binaries = {label: str(Path(path).resolve(strict=True))
-                for label, path in [("baseline", args.baseline), ("candidate", args.candidate)]}
+    control, treatment = ("current", "graph") if args.compare_rankings else ("baseline", "candidate")
+    binaries = {control: str(Path(args.baseline or args.candidate).resolve(strict=True)),
+                treatment: str(Path(args.candidate).resolve(strict=True))}
     report = {"metric": "file-level first relevant rank within top 10, including normal result sections",
               "limits": "Small developer-authored local corpus cohort; not an unbiased general relevance benchmark. Scoring is isolated on filesystem exports of pinned Git trees, with working-tree mode, a fixed 96-file semantic parse limit and GOMAXPROCS=4. Git preselection is not part of this metric; a separate baseline Git probe timed out. Wall times are not a speed benchmark.",
               "manifest_sha256": hashlib.sha256(Path(args.manifest).read_bytes()).hexdigest(),
@@ -87,13 +91,18 @@ def main():
                 row = dict(case, profile=profile)
                 def evaluate(item):
                     label, binary = item
+                    ranking = ["--ranking", label] if args.compare_rankings else []
                     before = time.monotonic()
-                    data = json.loads(run([binary, "query", "--repo", snapshots[case["repo"]],
+                    data = json.loads(run([binary, "query", *ranking, "--repo", snapshots[case["repo"]],
                         "--query", case["query"], "--profile", profile, "--worktree", "--no-cache",
-                        "--max-indexed-files", "96", "--format", "json", "--top-k", "10", "--max-context-bytes", "24576"]))
+                        "--max-indexed-files", "96", "--format", "json", "--top-k", "10", "--max-context-bytes", "24576"],
+                        # Exit 2 is graph's "no match": the JSON answer on stdout has no results and
+                        # scores as a miss. json.loads still refuses an exit 2 that printed nothing.
+                        ok_codes=(0, 2)))
                     paths = [r["file_path"] for r in data["results"]]
                     rank = next((i + 1 for i, path in enumerate(paths[:10]) if path in case["gold"]), None)
                     return label, {"rank":rank, "paths":paths, "seconds":round(time.monotonic()-before, 3),
+                        **({"ranking": data["stats"].get("ranking")} if args.compare_rankings else {}),
                         "backend":data.get("stats", {}).get("preselection_backend"),
                         "files_indexed":data.get("stats", {}).get("files_indexed"),
                         "completeness":data.get("completeness"), "partial_failures":data.get("partial_failures", [])}
@@ -101,7 +110,7 @@ def main():
                     row.update(dict(pool.map(evaluate, binaries.items())))
                 report["results"].append(row)
                 print(json.dumps({"repo":case["repo"], "query":case["query"], "profile":profile,
-                                  "baseline":row["baseline"]["rank"], "candidate":row["candidate"]["rank"]}), flush=True)
+                                  control:row[control]["rank"], treatment:row[treatment]["rank"]}), flush=True)
                 Path(args.output).write_text(json.dumps(report, indent=2) + "\n")
     rows = report["results"]
     report["summary"] = {}
@@ -110,8 +119,8 @@ def main():
         report["summary"][label] = {"cases":len(ranks), "mrr_at_10":sum(1/r if r else 0 for r in ranks)/len(ranks),
             **{f"recall_at_{k}":sum(r is not None and r <= k for r in ranks)/len(ranks) for k in [1,5,10]}}
     report["regressions"] = [dict(repo=r["repo"], query=r["query"], profile=r["profile"],
-         baseline=r["baseline"]["rank"], candidate=r["candidate"]["rank"]) for r in rows
-         if (r["candidate"]["rank"] or 11) > (r["baseline"]["rank"] or 11)]
+         **{control:r[control]["rank"], treatment:r[treatment]["rank"]}) for r in rows
+         if (r[treatment]["rank"] or 11) > (r[control]["rank"] or 11)]
     Path(args.output).write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report["summary"]), flush=True)
 

@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages Python=semantic
+file "*bold*_<b>.py" Python
+file "auth.py" Python
+file "od|d/we`ird [x](y).py" Python
+symbol Python:*bold*_<b>.py:function:star 1-2 "def star()"
+symbol Python:auth.py:class:DigestAuth 1-3 "class DigestAuth"
+symbol Python:auth.py:method:DigestAuth.sign 2-3 "def sign(self)" qualified "DigestAuth.sign" in Python:auth.py:class:DigestAuth
+symbol Python:auth.py:class:BasicAuth 5-7 "class BasicAuth"
+symbol Python:auth.py:method:BasicAuth.sign 6-7 "def sign(self)" qualified "BasicAuth.sign" in Python:auth.py:class:BasicAuth
+symbol Python:auth.py:function:helper 9-10 "def helper()"
+symbol Python:od|d/we`ird [x](y).py:function:piped 1-2 "def piped()"
+CALLS Python:auth.py:method:BasicAuth.sign -> Python:auth.py:function:helper exact 0.92 file/symbol
+CALLS Python:auth.py:method:DigestAuth.sign -> Python:auth.py:function:helper exact 0.92 file/symbol
+CONTAINS Python:auth.py:class:BasicAuth -> Python:auth.py:method:BasicAuth.sign exact 1 file/symbol
+CONTAINS Python:auth.py:class:DigestAuth -> Python:auth.py:method:DigestAuth.sign exact 1 file/symbol
+DATA_FLOWS Python:auth.py:function:helper -> Python:auth.py:method:BasicAuth.sign exact 0.75 file/symbol
+DATA_FLOWS Python:auth.py:function:helper -> Python:auth.py:method:DigestAuth.sign exact 0.75 file/symbol
+DEFINES file:*bold*_<b>.py -> Python:*bold*_<b>.py:function:star exact 1 file/symbol
+DEFINES file:auth.py -> Python:auth.py:class:BasicAuth exact 1 file/symbol
+DEFINES file:auth.py -> Python:auth.py:class:DigestAuth exact 1 file/symbol
+DEFINES file:auth.py -> Python:auth.py:function:helper exact 1 file/symbol
+DEFINES file:auth.py -> Python:auth.py:method:BasicAuth.sign exact 1 file/symbol
+DEFINES file:auth.py -> Python:auth.py:method:DigestAuth.sign exact 1 file/symbol
+DEFINES file:od|d/we`ird [x](y).py -> Python:od|d/we`ird [x](y).py:function:piped exact 1 file/symbol
+SIMILAR_TO Python:auth.py:method:BasicAuth.sign -> Python:auth.py:method:DigestAuth.sign pattern 1 workspace/symbol
+records sha256 4245847322cd6931b36e704900cc65c07f70a9c4b844ab872bf56969b43e0439

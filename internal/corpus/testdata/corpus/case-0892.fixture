@@ -1,0 +1,24 @@
+fixture-archive v1
+file "a.kt" 522
+package p
+interface Greeter { fun greet() }
+class Hello : Greeter { override fun greet() {} }
+class Hi : Greeter { override fun greet() {} }
+class Other { fun greet() {} }
+class User(private val g: Greeter) {
+    fun use(x: Greeter) { x.greet() }
+    fun prop() { g.greet() }
+    fun thisProp() { this.g.greet() }
+    fun local() { val h: Hello = Hello(); h.greet() }
+    fun constructed() { val h = Hi(); h.greet() }
+}
+class Holder { fun bind() {} }
+class Adapter(val holder: Holder) {
+    fun bind() { holder.bind() }
+}
+
+file "b.kt" 76
+package q
+import p.Other
+class Far(val o: Other) { fun go() { o.greet() } }
+

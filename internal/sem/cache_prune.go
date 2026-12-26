@@ -38,6 +38,7 @@ var cacheVersionFamilies = []struct {
 	current string
 	prefix  string
 }{
+	{family: "extraction", current: extractionVersion, prefix: ""},
 	{family: "search", current: searchSnapshotCacheVersion, prefix: "search-snapshot-"},
 	{family: "records", current: providerRecordsCacheVersion, prefix: "provider-records-"},
 }
@@ -62,61 +63,92 @@ func cacheVersionMaintenanceDue(key string, now time.Time) bool {
 // artifact and never build (`graph store`, `graph context`): they are exactly
 // the hit-only use a directory mtime does not show.
 func noteCacheVersionRead(cacheDir, family, version string) {
+	noteCacheVersionReadAt(cacheDir, family, version, time.Now())
+}
+
+// noteCacheVersionReadAt reports whether it refreshed (or created) the use
+// marker, which happens at most once per cacheVersionUseMarkInterval across
+// every process sharing the cache.
+func noteCacheVersionReadAt(cacheDir, family, version string, now time.Time) bool {
+	if cacheDir == "" {
+		return false
+	}
+	if cacheVersionMaintenanceDue("mark\x00"+cacheDir+"\x00"+family+"\x00"+version, now) {
+		return markCacheVersionUsed(cacheDir, family, version, now)
+	}
+	return false
+}
+
+// noteCacheVersionUse is called once a command has committed to the cache for a
+// family: it records the use, then reclaims older, idle version directories.
+// Both halves are best-effort and throttled per process. When recording the use
+// actually refreshed the use marker, which happens at most once per
+// cacheVersionUseMarkInterval across processes, it also sweeps the staging
+// files killed runs left (sweepStaleCacheStaging): the marker is the
+// cross-process throttle, so a one-shot command served a hit does not walk the
+// cache, and the sweep writes no file of its own.
+func noteCacheVersionUse(cacheDir, family, version string) {
+	noteCacheVersionUseSweeping(cacheDir, family, version, false)
+}
+
+// noteIndexCacheVersionUse is noteCacheVersionUse for `index`, which sweeps
+// stale staging files every time, whatever the use marker says: `index` is the
+// explicit maintenance-time write that promises a clean cache, and it pays a
+// full build anyway, so the walk is not a hit-path cost.
+func noteIndexCacheVersionUse(cacheDir, family, version string) {
+	noteCacheVersionUseSweeping(cacheDir, family, version, true)
+}
+
+func noteCacheVersionUseSweeping(cacheDir, family, version string, alwaysSweep bool) {
 	if cacheDir == "" {
 		return
 	}
 	now := time.Now()
-	if cacheVersionMaintenanceDue("mark\x00"+cacheDir+"\x00"+family+"\x00"+version, now) {
-		markCacheVersionUsed(cacheDir, family, version, now)
-	}
-}
-
-// noteCacheVersionUse is called once a command has committed to the cache for a
-// family: it records the use and then reclaims older, idle version directories.
-// Both halves are best-effort and throttled per process.
-func noteCacheVersionUse(cacheDir, family, version string) {
-	if cacheDir == "" {
-		return
-	}
-	noteCacheVersionRead(cacheDir, family, version)
-	if cacheVersionMaintenanceDue("prune\x00"+cacheDir, time.Now()) {
+	refreshed := noteCacheVersionReadAt(cacheDir, family, version, now)
+	if cacheVersionMaintenanceDue("prune\x00"+cacheDir, now) {
 		PruneStaleCacheVersions(cacheDir)
+	}
+	if refreshed || alwaysSweep {
+		sweepStaleCacheStaging(cacheDir, now)
 	}
 }
 
 // markCacheVersionUsed touches the use marker in an existing version directory,
-// at most once per cacheVersionUseMarkInterval across processes. It never
-// creates the directory: a version with no entries yet has nothing to protect,
-// and the write that creates it gives it a fresh mtime.
-func markCacheVersionUsed(cacheDir, family, version string, now time.Time) {
+// at most once per cacheVersionUseMarkInterval across processes, and reports
+// whether it touched or created it. It never creates the directory: a version
+// with no entries yet has nothing to protect, and the write that creates it
+// gives it a fresh mtime.
+func markCacheVersionUsed(cacheDir, family, version string, now time.Time) bool {
 	root, err := os.OpenRoot(cacheDir)
 	if err != nil {
-		return
+		return false
 	}
 	defer root.Close()
 	familyDirectory, err := openExistingCacheComponent(root, family)
 	if err != nil {
-		return
+		return false
 	}
 	defer familyDirectory.Close()
 	directory, err := openExistingCacheComponent(familyDirectory, version)
 	if err != nil {
-		return
+		return false
 	}
 	defer directory.Close()
 	info, err := directory.Lstat(cacheVersionUseMarkerName)
 	switch {
 	case err == nil && info.Mode().IsRegular():
 		if now.Sub(info.ModTime()) >= cacheVersionUseMarkInterval {
-			_ = directory.Chtimes(cacheVersionUseMarkerName, now, now)
+			return directory.Chtimes(cacheVersionUseMarkerName, now, now) == nil
 		}
 	case errors.Is(err, fs.ErrNotExist):
 		// O_EXCL: a link planted at the marker name is refused, not followed.
 		file, err := directory.OpenFile(cacheVersionUseMarkerName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err == nil {
 			_ = file.Close()
+			return true
 		}
 	}
+	return false
 }
 
 // openExistingCacheComponent opens the directory name beneath parent under the

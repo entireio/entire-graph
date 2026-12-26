@@ -1,0 +1,19 @@
+stats files=1 parsed=1 symbols=6 relations=9 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "G.kt" Kotlin
+symbol Kotlin:G.kt:class:Box 1-4 "class Box<T>(val item: T)"
+symbol Kotlin:G.kt:method:Box.constructor 1-1 "<T>(val item: T)" qualified "Box.constructor" in Kotlin:G.kt:class:Box
+symbol Kotlin:G.kt:method:Box.get 2-2 "fun get(): T" qualified "Box.get" in Kotlin:G.kt:class:Box
+symbol Kotlin:G.kt:method:Box.map 3-3 "fun <R> map(f: (T) -> R): R" qualified "Box.map" in Kotlin:G.kt:class:Box
+symbol Kotlin:G.kt:class:T 5-5 "class T"
+symbol Kotlin:G.kt:class:R 6-6 "class R"
+CONTAINS Kotlin:G.kt:class:Box -> Kotlin:G.kt:method:Box.constructor exact 1 file/symbol
+CONTAINS Kotlin:G.kt:class:Box -> Kotlin:G.kt:method:Box.get exact 1 file/symbol
+CONTAINS Kotlin:G.kt:class:Box -> Kotlin:G.kt:method:Box.map exact 1 file/symbol
+DEFINES file:G.kt -> Kotlin:G.kt:class:Box exact 1 file/symbol
+DEFINES file:G.kt -> Kotlin:G.kt:class:R exact 1 file/symbol
+DEFINES file:G.kt -> Kotlin:G.kt:class:T exact 1 file/symbol
+DEFINES file:G.kt -> Kotlin:G.kt:method:Box.constructor exact 1 file/symbol
+DEFINES file:G.kt -> Kotlin:G.kt:method:Box.get exact 1 file/symbol
+DEFINES file:G.kt -> Kotlin:G.kt:method:Box.map exact 1 file/symbol
+records sha256 705c0984da1e77c8ce1383c27f8ede5b5096e86c365e2839ce7ceaebd00f7368

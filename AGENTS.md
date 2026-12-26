@@ -17,7 +17,7 @@ relying on command defaults.
 
 A precomputed code graph is available through the `entire graph` command — functions, classes, methods, types, routes, and the calls/inheritance/field/service relations between them, parsed with tree-sitter. Built-in analysis is local and no-egress (no network, no model, no keys). Use it for every code-location or relationship question, including when you already know the file. The same repository view and options yield the same graph, but static relations can be heuristic or incomplete; inspect focused source and verify the resulting change. Some commands write derivative caches or explicitly requested setup/report files; inspect command help when filesystem writes matter.
 
-Default flags to remember: pass `--repo .` when you're not inside an Entire session. The interactive query family (`query`, `def`, `explain`, `neighbors`, and `impact`) reads your **working tree by default** so uncommitted edits are visible; `--head` switches those commands to committed-tree semantics. Other command families have different defaults.
+Default flags to remember: pass `--repo .` when you're not inside an Entire session. The interactive query family (`query`, `def`, `explain`, `neighbors`, and `impact`) reads your **working tree by default** so uncommitted edits are visible; `--head` switches those commands to committed-tree semantics, and names each answered file that differs in the working tree (`W_HEAD_WORKTREE_DIFFERS`). Other command families have different defaults.
 
 ---
 
@@ -34,7 +34,7 @@ entire graph query --repo . --query "<the task or bug in one plain sentence>" --
 
 - `--format agent` for compact ranked output with latency telemetry; `json`/`ndjson` for the full schema (completeness, partial failures, diagnostics).
 - `--top-k N` result count; `--max-context-bytes N` byte budget (`0` = unbounded).
-- Working tree by default (always rebuilt and never cached); add `--head` for cached committed-tree semantics.
+- Working-tree queries can reuse a committed snapshot after verifying raw inputs. Add `--head` to read the committed tree directly.
 - `--profile syntax-only|fast|full` (default `fast`); `--index-all-files` or `--max-indexed-files N` to widen/bound cold-search parsing.
 
 **When:** every task that requires finding code, including when a task or Brain brief supplies locations.
@@ -56,16 +56,28 @@ entire graph neighbors --repo . --symbol NAME --relation CALLS --direction out  
 **When:** "what breaks if I change X", "who uses this", tracing a call chain — after query has given you a concrete symbol name.
 
 ### 💥 impact — *one-shot blast radius for a change*
-Everything the graph knows about changing **one** symbol, in a single bounded explanation: direct + transitive callers (depth ≤ 2), callees, type consumers (`USES_TYPE`/`PARAM_TYPE`/`RETURNS_TYPE`), data flows, files that historically change together with the symbol's file, and same-container siblings. Text output is sectioned, `file:line` per entry, capped per section and ~4 KB total.
+Everything the graph knows about changing **one** symbol, in a single bounded explanation: direct + transitive callers (two hops by default), callees, type consumers (`USES_TYPE`/`PARAM_TYPE`/`RETURNS_TYPE`, including the types that hold the focus in a field), readers of a constant (`READS_FIELD`), data flows, files that historically change together with the symbol's file, same-container siblings, and the files that import it (for example the importers of a manifest's `dependency` record). Text output is sectioned, `file:line` per entry, capped per section and ~4 KB total.
 
 ```sh
-entire graph impact --repo . --symbol NAME [--file path] [--depth 1|2] [--format text|json]
+entire graph impact --repo . --symbol NAME [--file path] [--depth N|all] [--format text|json]
 ```
 
-- Ambiguous names return the definition list — rerun with `--file` to pick one.
-- `--depth` 1|2 (default: 2); `--limit N` per-section entry cap; `--max-context-bytes N` total text budget; `--exclude-tests`; `--head` / `--profile` as in `neighbors`.
+- Ambiguous names return the definition list and exit 3 — rerun with `--file`, `--line` or `--kind` to pick one.
+- `--depth` N|all (default: 2). Above two hops or with `all`, inspect dependency paths and covering tests. Budget stops mean counts are lower bounds.
+- `--limit N` per-section entry cap; `--max-context-bytes N` total text budget; `--exclude-tests`; `--head` / `--profile` as in `neighbors`.
 
 **When:** before changing behavior of a specific function/type — "you're changing ordering: here is every place results are ordered, limited, or consumed downstream" — one command instead of chaining neighbors + edges + git log.
+
+### 🧭 file / path / entry-points — *whole-graph lookups*
+Three direct answers that would otherwise take a chain of `neighbors` calls. All read the working tree by default (`--head` for the committed tree) and take `--format text|json`.
+
+```sh
+entire graph file --repo . internal/cli/root.go          # what it defines and imports, who imports it
+entire graph path --repo . --from A --to B               # shortest recorded call chain (reverse shown if only B reaches A)
+entire graph entry-points --repo . [--kind route,main,job,tool]
+```
+
+`entire graph neighbors --symbol A --symbol B` answers several symbols in one call, as does `entire graph impact --symbol A --symbol B`, and JSON answers from `def`, `neighbors`, `impact` and these lookups carry `next_steps`.
 
 ### 📇 symbols — *definitions*
 Full stream of symbol records (stable `compound-v1` ID, kind, qualified name, source range, signature, language, container). This is a **bulk NDJSON stream of the whole repo**, filtered to the symbol record type — there is **no positional name argument** and no server-side name filter; grep the stream client-side, or prefer `query`/`neighbors` for a targeted single-symbol lookup.
@@ -81,7 +93,10 @@ Full stream of relation records across all 30 types (`CALLS`, `IMPORTS`, `EXTEND
 
 ```sh
 entire graph edges --repo . --format ndjson [--worktree] [--to ID|NAME] [--from ID|NAME] [--relation TYPE[,TYPE...]]
+entire graph edges --repo . --relation CALLS --confidence-below 0.8 [--resolution name_only] [--provenance AMBIGUOUS]
 ```
+
+`--min-confidence`, `--confidence-below`, `--resolution` and `--provenance` filter by how certain each relation is; every filter given must hold.
 
 **When:** you want every relation (bulk export / ingestion) or a filtered relation stream. For a targeted one-symbol question, use `neighbors`.
 
@@ -129,9 +144,10 @@ provenance is marked in the note rather than in the version.
 **When:** ingesting the full graph into agent memory or a store such as Entire Brain, or exporting a navigation-oriented index to a SCIP consumer.
 
 ### 🧬 diff / analyze / commit / checkpoint — *what changed + risk*
-Entity-level change list (added / removed / renamed / signature-changed / body-changed) with a heuristic **dependent count**, so a signature change with many dependents stands out.
+Entity-level change list (added / removed / renamed / signature-changed / body-changed / decoration-changed) with a heuristic **dependent count**, so a signature change with many dependents stands out. `entire graph relation-diff --base A --head B` is the relation-level counterpart: relations added, removed or changed between two revisions, by default HEAD and the working tree.
 
 ```sh
+entire graph relation-diff --repo .                 # what uncommitted edits did to the relations
 entire graph commit HEAD --json                     # a commit vs its first parent
 entire graph diff --base main --head HEAD --json    # between two refs (analyze is an alias)
 entire graph checkpoint <id> --json                 # the commit behind an Entire-Checkpoint trailer
@@ -236,10 +252,15 @@ Use Graph for discovery, structural analysis, and semantic revision comparisons,
 Brain for retained knowledge, prior decisions, and checkpoint/session history.
 
 Current source and executed tests establish present behavior; historical answers
-explain prior intent. Investigate disagreements. A failed query is reported and falls
+explain prior intent. Investigate disagreements. Exit status 2 or 3 from `query`,
+`def`, `neighbors` or `impact` is an answer, not a failure: the answer is on stdout.
+On 2 nothing matched exactly, so pick one of the printed candidates or rephrase; on 3
+a name has several definitions, so rerun with `--file`, `--line` or `--kind`. Only
+another non-zero status is a failed query. A failed query is reported and falls
 back to direct source inspection for that query only — it does not retire the tool for
 the session — and does not authorize automatic installation, configuration, or repair.
-See [the contract](docs/agent-coordination.md).
+See [the contract](docs/agent-coordination.md) and the
+[exit-status table](docs/commands.md#exit-status).
 
 ## Operating doctrine
 
@@ -247,7 +268,7 @@ See [the contract](docs/agent-coordination.md).
 2. **Treat results as evidence, not truth.** Read focused source around the result and widen the check when behavior, aliases, generated code, or dynamic dispatch could matter.
 3. **Use graph follow-ups when they answer a real question.** `impact`, `callers`, and `neighbors` are appropriate for blast radius and related-site checks; avoid exploratory whole-graph dumps.
 4. **Make the smallest complete change.** Check sibling sites and contracts when the task implies them.
-5. **Verify before stopping.** Run the `VERIFY:` command when query prints one; it may be a whole-suite fallback when no narrow command exists. Never report that tests pass without having run them. If execution is unavailable, perform a bounded source-level verification and disclose the limitation.
+5. **Verify before stopping.** After edits, inspect the suggested `VERIFY:` command and run relevant named regressions or the nearest focused check. A lookup alone does not trigger tests. A `narrow` tier can select an entire package. Check the scope, expected cases and runtime before starting. Reserve package and suite runs for required gates, explicit requests or changes that need that breadth. Confirm the cases ran, keep complete logs and report failures, skips and unverified coverage. Do not repeat an unchanged successful check solely to recover output.
 6. **Optimize context after correctness.** Prefer precise queries and line ranges, but never trade resolution for fewer turns.
 7. **Account for semantic coverage.** Inventory-only files have file records but no semantic relations; verify incomplete results against current source.
 
@@ -269,17 +290,70 @@ report  →  entire graph stats --repo .                  (human-facing: graph v
 If your task is modifying this repository (not just using it), the build/test surface is in `mise.toml`:
 
 ```sh
-mise run build   # go build -o entire-graph ./cmd/entire-graph  (needs CGO for tree-sitter)
-mise run test    # go test ./...
-mise run check   # fmt + vet + race tests + build
+mise run test:focus -- ./internal/sem TestRev2FinderLanguages   # one package and exact names
+mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
+mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
+mise run test    # Go suite against the native companion
+mise run check   # fmt + vet + the Go tests CI runs + Rust tests and lints + build
+mise run compare:merge-base   # corpus records of the working tree vs its merge base with origin/main
 ```
 
-Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump `IdentityRevision` (`internal/sem/provider.go`) in the same commit — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. All logic lives under `internal/` (`sem` = parsing/graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
+`check` runs the Go tests CI runs and no more: the plain suite (`test`), the
+one race test CI runs (`test:race:guard`, the sidecar/full-load equivalence
+guard) and the cache-encoder step without the jsonv2 experiment
+(`test:nojsonv2`). The whole suite under the race detector is the opt-in
+`mise run test:race`; it takes over 30 minutes on an 8-core machine. Run it
+when you change Go code that shares state across goroutines.
+
+For local iteration, pass one package and one or more literal Go test names to
+`test:focus`. It compiles once, checks the roots, shows available historical CI
+timings and reports the complete local log path. Use `--plan` before the package
+to preview without executing cases. Slash-separated subtests are checked at
+runtime. The corpus also accepts fixture paths without the `.fixture` suffix.
+Empty matches, missing cases and explicitly selected skips fail. After a
+timeout, keep the log and rerun just the unfinished or failed cases. A partial
+run cannot satisfy the full gate. Check docs-only work against the affected
+documents.
+
+Before pushing a parser or resolver change, run `mise run compare:merge-base`.
+It builds the merge base with `origin/main` and the working tree, replays the
+fixture corpus through both in every profile, and fails on a symbol or
+relation the merge base records and the working tree drops. CI runs the same
+check as `merge-base compare` on every pull request. A removal you intend goes
+into `tools/mergebasecompare/intended-removals.txt` with its reason, in the
+same change; see `tools/mergebasecompare/README.md`.
+
+Select by behavior. Go tests cover CLI output, caching, Git and the maintained
+Rust engine as well as explicit Go rollback. For a language change, include
+the affected fixtures and a control from another language. Review golden
+changes and rerun without `-update`. For a new expensive test, document the
+regression it catches and why a smaller fixture or lower-level assertion would
+miss it. Keep subprocess checks for crashes and real Git checks for repository
+behavior. See the [engine guide](docs/rust-engine.md#build-and-verify).
+
+For direct Go test commands on Unix, first run `mise run build:rust` and
+`export ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph"`. On Windows,
+use the absolute path with the `.exe` suffix.
+
+Contract rules that must not break: schema `1.x` is frozen and additive-only (`docs/adr/0001-ga-schema-contract.md`); the provider is **no-egress** (never add remote fetches, hosted API calls, telemetry, or runtime grammar downloads); `compound-v1` symbol IDs must stay stable across ordinary edits, and any parser change that RE-KEYS existing symbols must bump `IdentityRevision` (`internal/sem/provider.go`) in the same commit — the record and search caches are keyed on the git tree of the source, which a parser edit does not change, so without the bump upgraded users keep being served the old symbols from a stale cache and the fix is invisible; unsupported/unparseable files must surface as machine-readable partial failures, never silent drops. The maintained parser and relation engine lives in `rust/graph-core`. The Go engine is frozen for explicit rollback. Go host logic lives under `internal/` (`sem` = graph/search, `cli` = hand-rolled dispatch, `gitutil` = git subprocess); `cmd/entire-graph/main.go` is a thin entry point. The plugin manifest (`entire-plugin.yml`) registers the subcommand `graph`, so users type `entire graph ...`. This project was **previously named `entire-sem`** — do not reintroduce the old name. **Entire Brain** (`entire-brain`) is the separate downstream consumer of this provider's NDJSON — not an old name for this project.
 
 For C++ member functions declared without a body, the ID includes a hash of
 the emitted `signature` even for a lone declaration. Inserting or reordering
 distinct overloads preserves existing IDs. Changing the emitted `signature`
 changes that declaration’s ID.
+
+### Changelog entries
+
+Do not edit `CHANGELOG.md`. A user-visible change adds one file,
+`changelog.d/<section>/<name>.md`, where `<section>` is `removed`, `added`,
+`changed`, `deprecated`, `fixed`, `security` or `documentation` and `<name>`
+starts with the trail or pull request number. The file holds the entry text
+without the leading `- `, wrapped as it should appear. `python3
+scripts/changelog.py check` validates it. A change users cannot see instead
+puts a line `Changelog: none` in the pull request description. The
+`changelog` check enforces both; `mise run changelog:release <version>`
+assembles the fragments at a release. Details are in
+[`changelog.d/README.md`](changelog.d/README.md).
 
 ### Analyze every PR locally with Graph
 

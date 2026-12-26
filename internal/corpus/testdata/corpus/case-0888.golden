@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "a.kt" Kotlin
+symbol Kotlin:a.kt:function:helper 2-2 "fun helper()"
+symbol Kotlin:a.kt:function:other 3-3 "fun other()"
+symbol Kotlin:a.kt:class:Foo 4-9 "class Foo"
+symbol Kotlin:a.kt:method:Foo.bar 5-5 "fun bar()" qualified "Foo.bar" in Kotlin:a.kt:class:Foo
+symbol Kotlin:a.kt:method:Foo._bar 6-6 "private fun _bar()" qualified "Foo._bar" in Kotlin:a.kt:class:Foo
+symbol Kotlin:a.kt:method:Foo.Bar 7-7 "fun Bar()" qualified "Foo.Bar" in Kotlin:a.kt:class:Foo
+symbol Kotlin:a.kt:method:Foo.caller 8-8 "fun caller()" qualified "Foo.caller" in Kotlin:a.kt:class:Foo
+CALLS Kotlin:a.kt:method:Foo.Bar -> Kotlin:a.kt:function:other exact 0.92 file/symbol
+CALLS Kotlin:a.kt:method:Foo._bar -> Kotlin:a.kt:function:other exact 0.92 file/symbol
+CALLS Kotlin:a.kt:method:Foo.bar -> Kotlin:a.kt:function:helper exact 0.92 file/symbol
+CALLS Kotlin:a.kt:method:Foo.caller -> Kotlin:a.kt:method:Foo._bar exact 0.92 file/symbol
+CALLS Kotlin:a.kt:method:Foo.caller -> Kotlin:a.kt:method:Foo.bar exact 0.92 file/symbol
+CONTAINS Kotlin:a.kt:class:Foo -> Kotlin:a.kt:method:Foo.Bar exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Foo -> Kotlin:a.kt:method:Foo._bar exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Foo -> Kotlin:a.kt:method:Foo.bar exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:Foo -> Kotlin:a.kt:method:Foo.caller exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:Foo exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:helper exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:function:other exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Foo.Bar exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Foo._bar exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Foo.bar exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:Foo.caller exact 1 file/symbol
+records sha256 7871bdaefb3364d0a3f41167d267e9f21b8ea1ea6c37bd61560b07afb710ddbc

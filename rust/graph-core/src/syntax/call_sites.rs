@@ -1,0 +1,695 @@
+//! Byte ranges excluded from call scans, collected while the declaration
+//! parser still owns the syntax tree. Never change declaration text or IDs.
+use super::*;
+use std::ops::Range;
+mod ocaml;
+mod specialists;
+mod types;
+pub(crate) use types::TypeToken;
+
+// Private validation facts are allocated only on measured exports. Keep
+// the native case the size of its existing Vec and its masks unchanged.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Exclusions {
+    Native(Vec<Range<usize>>),
+    Measured(Box<Validation>),
+}
+
+impl Default for Exclusions {
+    fn default() -> Self {
+        Self::Native(Vec::new())
+    }
+}
+
+impl Exclusions {
+    pub(crate) fn native(&self) -> &[Range<usize>] {
+        match self {
+            Self::Native(ranges) => ranges,
+            Self::Measured(facts) => &facts.native,
+        }
+    }
+
+    pub(crate) fn validation(&self) -> Option<&Validation> {
+        match self {
+            Self::Native(_) => None,
+            Self::Measured(facts) => Some(facts),
+        }
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Validation {
+    native: Vec<Range<usize>>,
+    pub excluded: Vec<Range<usize>>,
+    // Only shadowed calls need an override. None means the binding is
+    // a parameter, local value, or other unsupported target.
+    pub bindings: std::collections::HashMap<usize, Option<usize>>,
+    // Parameters have no symbol ID. The lexical scope still distinguishes
+    // two same-spelling receivers in a group of calls.
+    pub receiver_scopes: std::collections::HashMap<usize, usize>,
+    pub go: Option<Box<go_dispatch::sites::Facts>>,
+    pub types: types::Index,
+    pub specialists: specialists::Index,
+}
+
+pub(crate) fn needs_validation(language: &str) -> bool {
+    matches!(
+        language,
+        "Python"
+            | "Erlang"
+            | "Haskell"
+            | "Julia"
+            | "OCaml"
+            | "Java"
+            | "PHP"
+            | "C#"
+            | "Go"
+            | "Elixir"
+            | "Lua"
+            | "Perl"
+            | "R"
+            | "Rust"
+            | "JavaScript"
+            | "TypeScript"
+    )
+}
+
+pub(super) fn scip_exclusions(root: Node, src: &[u8], lang: Language) -> Exclusions {
+    let mut facts = Validation {
+        native: collect(root, src, lang),
+        ..Default::default()
+    };
+    match lang {
+        Language::Go => go_dispatch::validate_calls(root, src, &mut facts),
+        Language::JavaScript | Language::TypeScript => {
+            js_scopes::validate_calls(root, src, &mut facts)
+        }
+        Language::Rust => rust_calls(root, src, &mut facts),
+        Language::Erlang | Language::Haskell | Language::OCaml | Language::Julia => {
+            facts.specialists.collect(root, src, lang, &facts.native)
+        }
+        _ => facts.excluded = trivia(root),
+    }
+    facts.types.collect(root, src, lang);
+    Exclusions::Measured(Box::new(facts))
+}
+
+// Rust let bindings enter scope after the initializer. Parameters and
+// closure arguments cover their body. Preserve the byte ranges of nested
+// functions separately from the local values they may shadow.
+fn rust_calls(root: Node, src: &[u8], facts: &mut Validation) {
+    let mut locals = std::collections::HashMap::<&[u8], Vec<Range<usize>>>::new();
+    let mut stack = vec![(root, root.end())];
+    while let Some((node, mut end)) = stack.pop() {
+        let mut bind = |pattern: Node, scope: Range<usize>| {
+            let mut parts = vec![pattern];
+            while let Some(part) = parts.pop() {
+                match part.ty() {
+                    b"identifier" | b"shorthand_field_identifier" => {
+                        locals
+                            .entry(part.text(src))
+                            .or_default()
+                            .push(scope.clone());
+                    }
+                    b"parameter" => parts.extend(part.field(b"pattern")),
+                    _ => parts.extend(part.children()),
+                }
+            }
+        };
+        match node.ty() {
+            b"block" => end = node.end(),
+            b"function_item" | b"closure_expression" => {
+                if let Some(name) = node.field(b"name") {
+                    facts.excluded.push(name.start()..name.end());
+                }
+                if let (Some(params), Some(body)) = (node.field(b"parameters"), node.field(b"body"))
+                {
+                    bind(params, body.start()..body.end());
+                }
+            }
+            b"let_declaration" => {
+                if let Some(pattern) = node.field(b"pattern") {
+                    bind(pattern, node.end()..end);
+                }
+            }
+            b"let_condition" => {
+                // The initializer can still call the outer name. A successful
+                // match binds the rest of a let chain and the true branch,
+                // never the else branch or code following the loop.
+                let Some(pattern) = node.field(b"pattern") else {
+                    continue;
+                };
+                let mut parent = node.parent();
+                if parent.is_some_and(|n| n.ty() == b"let_chain") {
+                    parent = parent.and_then(Node::parent);
+                }
+                if let Some(body) = parent.and_then(|n| match n.ty() {
+                    b"if_expression" => n.field(b"consequence"),
+                    b"while_expression" => n.field(b"body"),
+                    _ => None,
+                }) {
+                    bind(pattern, node.end()..body.end());
+                }
+            }
+            b"for_expression" | b"match_arm" => {
+                if let (Some(pattern), Some(body)) = (
+                    node.field(b"pattern"),
+                    node.field(b"body").or_else(|| node.field(b"value")),
+                ) {
+                    bind(pattern, body.start()..body.end());
+                }
+            }
+            b"call_expression" => {
+                if let Some(mut callee) = node.field(b"function") {
+                    if callee.ty() == b"generic_function" {
+                        if let Some(function) = callee.field(b"function") {
+                            callee = function;
+                        }
+                    }
+                    if callee.ty() == b"identifier" {
+                        if let Some(scopes) = locals.get_mut(callee.text(src)) {
+                            while scopes
+                                .last()
+                                .is_some_and(|range| range.end <= callee.start())
+                            {
+                                scopes.pop();
+                            }
+                            if scopes
+                                .iter()
+                                .rev()
+                                .any(|range| range.contains(&callee.start()))
+                            {
+                                facts.bindings.insert(callee.start(), None);
+                            }
+                        }
+                    } else if callee.ty() == b"scoped_identifier" {
+                        facts.excluded.push(callee.start()..callee.end());
+                    }
+                }
+            }
+            b"line_comment"
+            | b"block_comment"
+            | b"string_literal"
+            | b"raw_string_literal"
+            | b"char_literal"
+            | b"macro_definition" => {
+                facts.excluded.push(node.start()..node.end());
+                continue;
+            }
+            _ => {}
+        }
+        stack.extend(node.children().into_iter().rev().map(|child| (child, end)));
+    }
+    facts.excluded.sort_unstable_by_key(|r| r.end);
+}
+
+fn trivia(root: Node) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut todo = vec![root];
+    while let Some(n) = todo.pop() {
+        let kind = n.ty();
+        if kind.ends_with(b"comment")
+            || kind.ends_with(b"string")
+            || kind.ends_with(b"string_literal")
+            // Lua aliases the comment node to its enclosing body.
+            || matches!(kind, b"comment_content" | b"function_name" | b"heredoc" | b"sigil" | b"pod" | b"regex")
+        {
+            ranges.push(n.start()..n.end());
+        } else {
+            todo.extend(n.all_children().into_iter().rev());
+        }
+    }
+    ranges
+}
+
+pub(super) fn c_exclusions(root: Node) -> Vec<Range<usize>> {
+    let mut ranges = Vec::new();
+    let mut todo = vec![root];
+    while let Some(node) = todo.pop() {
+        match node.ty() {
+            // A definition's parameter types are needed for receiver and
+            // field resolution. Only a prototype should be excluded.
+            b"function_definition" => todo.extend(node.field(b"body")),
+            b"function_declarator" => {
+                // In void (*callbacks[n()])(void), n() sizes a local array.
+                // Follow only the declarator spine: bounds in a prototype's
+                // parameter list are not evaluated. Outer array dimensions
+                // come last in the source, so mask backwards around them.
+                let mut end = node.end();
+                let mut declarator = node.field(b"declarator");
+                while let Some(part) = declarator {
+                    if part.ty() == b"array_declarator" {
+                        if let Some(size) = part.field(b"size") {
+                            ranges.push(size.end()..end);
+                            end = size.start();
+                        }
+                    }
+                    declarator = if part.ty() == b"parenthesized_declarator" {
+                        part.children()
+                            .into_iter()
+                            .find(|child| child.ty().ends_with(b"declarator"))
+                    } else {
+                        part.field(b"declarator")
+                    };
+                }
+                ranges.push(node.start()..end);
+            }
+            b"compound_statement" => {
+                // Only a direct return terminates this block. A label can be
+                // reached by a jump even if it follows that return.
+                let mut dead = false;
+                for child in node.children() {
+                    if matches!(child.ty(), b"labeled_statement" | b"case_statement")
+                        || child.ty().starts_with(b"preproc_")
+                    {
+                        dead = false;
+                    }
+                    if dead {
+                        // A goto may enter a nested statement. Preserve the
+                        // reachable suffix and still scan it for further returns.
+                        let mut nested = vec![child];
+                        let mut resume = child.end();
+                        let mut loops = Vec::new();
+                        while let Some(n) = nested.pop() {
+                            if matches!(n.ty(), b"labeled_statement" | b"case_statement") {
+                                resume = n.start();
+                                break;
+                            }
+                            if matches!(n.ty(), b"while_statement" | b"for_statement") {
+                                loops.push(n);
+                            }
+                            nested.extend(n.children().into_iter().rev());
+                        }
+                        // A jump into a loop bypasses its initializer but
+                        // reaches the update and condition on the back edge.
+                        let mut start = child.start();
+                        for enclosing in loops.into_iter().filter(|n| n.end() > resume) {
+                            for field in [b"condition".as_slice(), b"update"] {
+                                if let Some(part) = enclosing.field(field) {
+                                    if part.start() >= start && part.end() <= resume {
+                                        ranges.push(start..part.start());
+                                        start = part.end();
+                                    }
+                                }
+                            }
+                        }
+                        ranges.push(start..resume);
+                        if resume < child.end() {
+                            dead = false;
+                            todo.push(child);
+                        }
+                    } else {
+                        todo.push(child);
+                        dead = child.ty() == b"return_statement";
+                    }
+                }
+            }
+            b"return_statement" | b"expression_statement" | b"initializer_list" => (),
+            _ => todo.extend(node.children()),
+        }
+    }
+    ranges
+}
+
+static IMPORT: std::sync::LazyLock<regex::bytes::Regex> =
+    std::sync::LazyLock::new(|| regex::bytes::Regex::new(r"\b(?:require|import)\s*\(").unwrap());
+
+pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
+    match lang {
+        Language::Clojure | Language::Go | Language::OCaml => true,
+        Language::Ruby => src.windows(3).any(|s| s == b"def"),
+        Language::TypeScript => IMPORT.is_match(src),
+        Language::Kotlin => src.windows(2).any(|s| s == b"->"),
+        Language::Php => src.windows(3).any(|s| s == b"..."),
+        _ => false,
+    }
+}
+
+// A syntax quote contains executable islands. Each unquote cancels one
+// level of quoting. Leave those islands for the ordinary traversal.
+fn syntax_quote(node: Node, ranges: &mut Vec<Range<usize>>, todo: &mut Vec<Node>) {
+    let mut stack = vec![(node, 0usize)];
+    let mut start = node.start();
+    while let Some((n, depth)) = stack.pop() {
+        let depth = match n.ty() {
+            b"syn_quoting_lit" => depth + 1,
+            b"unquoting_lit" | b"unquote_splicing_lit" => depth - 1,
+            b"dis_expr" => continue,
+            _ => depth,
+        };
+        if depth == 0 {
+            ranges.push(start..n.start());
+            start = n.end();
+            todo.push(n);
+        } else {
+            stack.extend(n.children().into_iter().rev().map(|child| (child, depth)));
+        }
+    }
+    ranges.push(start..node.end());
+}
+
+pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize>> {
+    if !needed(lang, src) {
+        return Vec::new();
+    }
+    let mut ranges = Vec::new();
+    let mut todo = vec![root];
+    // Depth-first order keeps a parameter active through nested lambdas,
+    // and expires it before scanning the next sibling.
+    // (name, active from, scope end). A Go local is active only after its
+    // own declaration, so `cb := func() { cb() }` still calls the outer cb.
+    let mut params = Vec::<(&[u8], usize, usize)>::new();
+    while let Some(n) = todo.pop() {
+        if lang == Language::Clojure && n.ty() == b"syn_quoting_lit" {
+            syntax_quote(n, &mut ranges, &mut todo);
+            continue;
+        }
+        // Expire the preceding lambda before a sibling pushes a new binding.
+        while params.last().is_some_and(|(_, _, end)| *end <= n.start()) {
+            params.pop();
+        }
+        let children = n.children();
+        let exclude = match (lang, n.ty()) {
+            (
+                Language::Clojure,
+                b"quoting_lit" | b"dis_expr" | b"comment" | b"str_lit" | b"regex_lit",
+            ) => true,
+            (Language::Clojure, b"list_lit") => children
+                .iter()
+                .find(|c| !matches!(c.ty(), b"comment" | b"dis_expr"))
+                .is_some_and(|c| {
+                    matches!(
+                        c.text(src),
+                        b"comment" | b"quote" | b"clojure.core/comment" | b"clojure.core/quote"
+                    )
+                }),
+            (Language::Ruby, b"method" | b"singleton_method") => {
+                // Keep calls inside computed receivers and default values.
+                // A bare receiver left before the parameter list would turn
+                // def Invoice.render() into an apparent Invoice() call.
+                if let Some(name) = n.field(b"name") {
+                    let mut start = n.start();
+                    if n.ty() == b"singleton_method" {
+                        // The receiver parentheses are direct children of the
+                        // declaration. Parameter parentheses belong to its list.
+                        for token in n.all_children() {
+                            if token.start() >= name.start() {
+                                break;
+                            }
+                            match token.ty() {
+                                b"(" => ranges.push(start..token.start()),
+                                b")" => start = token.end(),
+                                _ => {}
+                            }
+                        }
+                    }
+                    ranges.push(start..name.end());
+                }
+                false
+            }
+            (Language::TypeScript, b"comment" | b"string_fragment") => IMPORT.is_match(n.text(src)),
+            (Language::Php, b"arguments") => {
+                children.iter().any(|c| c.ty() == b"variadic_placeholder")
+            }
+            (Language::OCaml, _) => ocaml::exclude(n, src, &children, &mut params, &mut ranges),
+            (Language::Kotlin, b"lambda_literal") => {
+                if let Some(list) = children.iter().find(|c| c.ty() == b"lambda_parameters") {
+                    for param in list.children() {
+                        for id in param
+                            .children()
+                            .into_iter()
+                            .filter(|c| c.ty() == b"simple_identifier")
+                        {
+                            params.push((id.text(src), 0, n.end()));
+                        }
+                    }
+                }
+                false
+            }
+            (Language::Kotlin, b"call_expression") => {
+                // Only a bare callee can be mistaken for a member call.
+                // Retain receiver, declaration and argument text for inference.
+                if let Some(callee) = children.first().filter(|c| c.ty() == b"simple_identifier") {
+                    if params.iter().any(|&(name, _, _)| name == callee.text(src)) {
+                        ranges.push(callee.start()..callee.end());
+                    }
+                }
+                false
+            }
+            // A method signature inside an interface type is never a call.
+            (Language::Go, b"interface_type") => true,
+            (Language::Go, b"function_declaration" | b"method_declaration" | b"func_literal") => {
+                // Parameters, the receiver and named results shadow
+                // package-level and imported functions in the body.
+                for list in children.iter().filter(|c| c.ty() == b"parameter_list") {
+                    for param in list.children() {
+                        for id in param
+                            .children()
+                            .into_iter()
+                            .filter(|c| c.ty() == b"identifier")
+                        {
+                            params.push((id.text(src), n.start(), n.end()));
+                        }
+                    }
+                }
+                false
+            }
+            // `switch v := x.(type)` binds v in every case of the switch.
+            (Language::Go, b"type_switch_statement") => {
+                if let Some(alias) = n.field(b"alias") {
+                    // The alias is bound in the case clauses, after the
+                    // operand: `switch v := v().(type)` calls the outer v.
+                    let from = n.field(b"value").map_or(alias.end(), |value| value.end());
+                    for id in alias
+                        .children()
+                        .into_iter()
+                        .filter(|c| c.ty() == b"identifier")
+                    {
+                        params.push((id.text(src), from, n.end()));
+                    }
+                }
+                false
+            }
+            (
+                Language::Go,
+                b"short_var_declaration" | b"var_spec" | b"range_clause" | b"receive_statement",
+            ) => {
+                let names = if n.ty() == b"var_spec" {
+                    children
+                        .iter()
+                        .filter(|c| c.ty() == b"identifier")
+                        .copied()
+                        .collect()
+                } else {
+                    n.field(b"left")
+                        .map(|left| {
+                            left.children()
+                                .into_iter()
+                                .filter(|c| c.ty() == b"identifier")
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default()
+                };
+                if let Some(end) = go_scope_end(n) {
+                    for id in names {
+                        params.push((id.text(src), n.end(), end));
+                    }
+                }
+                false
+            }
+            (Language::Go, b"call_expression") => {
+                if let Some(callee) = n.field(b"function").filter(|c| c.ty() == b"identifier") {
+                    if params
+                        .iter()
+                        .any(|&(name, from, _)| name == callee.text(src) && from <= callee.start())
+                    {
+                        ranges.push(callee.start()..callee.end());
+                    }
+                }
+                false
+            }
+            _ => false,
+        };
+        if exclude {
+            ranges.push(n.start()..n.end())
+        } else {
+            todo.extend(children.into_iter().rev())
+        }
+    }
+    ranges
+}
+
+// The end of the block a Go local belongs to. A package-level var has
+// none: it is a package member, which the resolver handles.
+fn go_scope_end(n: Node) -> Option<usize> {
+    let mut p = n.parent();
+    while let Some(node) = p {
+        match node.ty() {
+            b"source_file" => return None,
+            b"block"
+            | b"for_statement"
+            | b"if_statement"
+            | b"expression_switch_statement"
+            | b"type_switch_statement"
+            | b"select_statement"
+            | b"expression_case"
+            | b"type_case"
+            | b"default_case"
+            | b"communication_case"
+            | b"func_literal"
+            | b"function_declaration"
+            | b"method_declaration" => return Some(node.end()),
+            _ => p = node.parent(),
+        }
+    }
+    None
+}
+
+// Cached inputs already have symbols. Rebuild only the transient syntax
+// ranges, in the same worker pool as newly parsed inputs.
+pub(crate) fn restore(f: &mut File, full: bool) {
+    let parsed = match f.language.as_str() {
+        "C" if full => c_family::parse(f),
+        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" | "OCaml" => {
+            parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
+        }
+        _ => return,
+    };
+    f.call_exclusions = parsed.call_exclusions;
+    // The host already owns cached diagnostics. Restore only the skip ranges.
+}
+
+pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
+    if f.language == "SQL" {
+        return Some(super::sql::calls(source));
+    }
+    if f.call_exclusions.native().is_empty() || source.len() != f.content.len() {
+        return None;
+    }
+    let mut code = source.as_bytes().to_vec();
+    for range in f.call_exclusions.native() {
+        let excluded = &mut code[range.clone()];
+        for b in excluded.iter_mut() {
+            if !matches!(*b, b'\n' | b'\r') {
+                *b = b' ';
+            }
+        }
+        // Retain an argument in `outer local` so masking a shadowed
+        // value cannot also erase the call to outer.
+        if f.language == "OCaml" && excluded.first() == Some(&b' ') {
+            excluded[0] = b'0';
+        }
+        // A whitespace-only Ruby declaration would let the preceding
+        // expression bind to the parameter list across a newline.
+        if f.language == "Ruby" && excluded.first() == Some(&b' ') {
+            excluded[0] = b';';
+        }
+    }
+    String::from_utf8(code).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_masks_preserve_live_calls_offsets_and_line_breaks() {
+        for (path, language, src, excluded) in [
+            (
+                "scope.ml",
+                "OCaml",
+                "let f ghost = (ghost 1, live ghost)",
+                "ghost",
+            ),
+            (
+                "unit.rb",
+                "Ruby",
+                "class Invoice\n  def self.ghost(amount = live())\n  end\nend",
+                "ghost",
+            ),
+            (
+                "test.ts",
+                "TypeScript",
+                "// 😀 import('./ghost')\r\nconst s=\"require('./ghost')\";\nimport('./live');",
+                "ghost",
+            ),
+            (
+                "test.clj",
+                "Clojure",
+                "(defn f [] '(ghost) (live))",
+                "ghost",
+            ),
+            (
+                "test.cljs",
+                "ClojureScript",
+                "(defn f [] #_(ghost) (live))",
+                "ghost",
+            ),
+            (
+                "test.php",
+                "PHP",
+                "<?php function run(){ $x = ghost(...); live(); }",
+                "...",
+            ),
+            (
+                "App.kt",
+                "Kotlin",
+                "class App {\nfun run() { list.forEach { ghost -> ghost() }; live() }\n}\n",
+                "ghost()",
+            ),
+            (
+                "unit.c",
+                "C",
+                "void f(){ live(); return; ghost(); }",
+                "ghost",
+            ),
+        ] {
+            for full in [false, true] {
+                let mut file = File {
+                    path: path.into(),
+                    language: language.into(),
+                    content: src.into(),
+                    ..Default::default()
+                };
+                let cold = if language == "C" && full {
+                    c_family::parse(&file)
+                } else {
+                    crate::parse(&file)
+                };
+                file.cached = true;
+                restore(&mut file, full);
+                if language == "C" && !full {
+                    assert!(file.call_exclusions.native().is_empty());
+                    continue;
+                }
+                assert_eq!(file.call_exclusions, cold.call_exclusions, "{path}");
+                let code = filtered(&file, src).unwrap();
+                assert_eq!(code.len(), src.len());
+                assert_eq!(code.find("live"), src.find("live"));
+                if language == "Ruby" {
+                    assert!(!code.contains("self"), "{path}: {code}");
+                }
+                assert!(!code.contains(excluded), "{path}: {code}");
+                for (i, b) in src.bytes().enumerate() {
+                    if matches!(b, b'\r' | b'\n') {
+                        assert_eq!(code.as_bytes()[i], b);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn filtered_declines_split_utf8_and_mismatched_source_sizes() {
+        let src = "😀xyz\n";
+        let mut file = File {
+            content: src.into(),
+            ..Default::default()
+        };
+        file.call_exclusions = Exclusions::Native(vec![1..3]);
+        assert!(filtered(&file, src).is_none());
+        file.call_exclusions = Exclusions::Native(vec![0..4]);
+        assert_eq!(filtered(&file, src).as_deref(), Some("    xyz\n"));
+        assert!(filtered(&file, "short").is_none());
+    }
+}

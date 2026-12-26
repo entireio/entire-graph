@@ -1,0 +1,76 @@
+stats files=2 parsed=2 symbols=20 relations=51 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "s.go" Go
+symbol Go Module:go.mod:module:example.com/e 1-1 "module example.com/e"
+symbol Go:s.go:type:A 2-2 "A struct{}"
+symbol Go:s.go:method:A.Hello 3-3 "func (a A) Hello()" qualified "A.Hello" in Go:s.go:type:A
+symbol Go:s.go:type:B 4-4 "B struct{}"
+symbol Go:s.go:method:B.Hello 5-5 "func (b B) Hello()" qualified "B.Hello" in Go:s.go:type:B
+symbol Go:s.go:type:Both 6-6 "Both struct{ A; B }"
+symbol Go:s.go:type:Greeter 7-7 "Greeter interface{ Greet() }"
+symbol Go:s.go:method:Greeter.Greet 7-7 "Greet()" qualified "Greeter.Greet" in Go:s.go:type:Greeter
+symbol Go:s.go:type:Loud 8-8 "Loud interface{ Greeter; Shout() }"
+symbol Go:s.go:method:Loud.Shout 8-8 "Shout()" qualified "Loud.Shout" in Go:s.go:type:Loud
+symbol Go:s.go:type:Impl 9-9 "Impl struct{}"
+symbol Go:s.go:method:Impl.Greet 10-10 "func (i Impl) Greet()" qualified "Impl.Greet" in Go:s.go:type:Impl
+symbol Go:s.go:type:Named 11-11 "Named struct{ base A }"
+symbol Go:s.go:field:Named.base 11-11 "base A" qualified "Named.base" in Go:s.go:type:Named
+symbol Go:s.go:function:amb 12-12 "func amb(x Both)"
+symbol Go:s.go:function:viaIface 13-13 "func viaIface(l Loud)"
+symbol Go:s.go:function:viaNamed 14-14 "func viaNamed(n Named)"
+symbol Go:s.go:type:Deep 15-15 "Deep struct{ Both2 }"
+symbol Go:s.go:type:Both2 16-16 "Both2 struct{ *A }"
+symbol Go:s.go:function:deep 17-17 "func deep(d Deep)"
+CALLS Go:s.go:function:viaNamed -> Go:s.go:method:A.Hello type_inferred 0.77 file/symbol
+CONTAINS Go:s.go:type:A -> Go:s.go:method:A.Hello exact 1 file/symbol
+CONTAINS Go:s.go:type:B -> Go:s.go:method:B.Hello exact 1 file/symbol
+CONTAINS Go:s.go:type:Greeter -> Go:s.go:method:Greeter.Greet exact 1 file/symbol
+CONTAINS Go:s.go:type:Impl -> Go:s.go:method:Impl.Greet exact 1 file/symbol
+CONTAINS Go:s.go:type:Loud -> Go:s.go:method:Loud.Shout exact 1 file/symbol
+CONTAINS Go:s.go:type:Named -> Go:s.go:field:Named.base exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/e exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:field:Named.base exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:amb exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:deep exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:viaIface exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:function:viaNamed exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:A.Hello exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:B.Hello exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Greeter.Greet exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Impl.Greet exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:method:Loud.Shout exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:A exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:B exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Both exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Both2 exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Deep exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Greeter exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Impl exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Loud exact 1 file/symbol
+DEFINES file:s.go -> Go:s.go:type:Named exact 1 file/symbol
+EXTENDS Go:s.go:type:Both2 -> Go:s.go:type:A exact 0.9 file/symbol
+EXTENDS Go:s.go:type:Both -> Go:s.go:type:A exact 0.9 file/symbol
+EXTENDS Go:s.go:type:Both -> Go:s.go:type:B exact 0.9 file/symbol
+EXTENDS Go:s.go:type:Deep -> Go:s.go:type:Both2 exact 0.9 file/symbol
+EXTENDS Go:s.go:type:Loud -> Go:s.go:type:Greeter exact 0.9 file/symbol
+IMPLEMENTS Go:s.go:type:Impl -> Go:s.go:type:Greeter type_inferred 0.85 file/symbol
+INHERITS Go:s.go:type:Both2 -> Go:s.go:type:A exact 0.9 file/symbol
+INHERITS Go:s.go:type:Both -> Go:s.go:type:A exact 0.9 file/symbol
+INHERITS Go:s.go:type:Both -> Go:s.go:type:B exact 0.9 file/symbol
+INHERITS Go:s.go:type:Deep -> Go:s.go:type:Both2 exact 0.9 file/symbol
+INHERITS Go:s.go:type:Loud -> Go:s.go:type:Greeter exact 0.9 file/symbol
+PARAM_TYPE Go:s.go:function:amb -> Go:s.go:type:Both exact 0.85 file/symbol
+PARAM_TYPE Go:s.go:function:deep -> Go:s.go:type:Deep exact 0.85 file/symbol
+PARAM_TYPE Go:s.go:function:viaIface -> Go:s.go:type:Loud exact 0.85 file/symbol
+PARAM_TYPE Go:s.go:function:viaNamed -> Go:s.go:type:Named exact 0.85 file/symbol
+READS_FIELD Go:s.go:function:viaNamed -> Go:s.go:field:Named.base type_inferred 0.83 file/symbol
+USES_TYPE Go:s.go:function:amb -> Go:s.go:type:Both exact 0.85 file/symbol
+USES_TYPE Go:s.go:function:deep -> Go:s.go:type:Deep exact 0.85 file/symbol
+USES_TYPE Go:s.go:function:viaIface -> Go:s.go:type:Loud exact 0.85 file/symbol
+USES_TYPE Go:s.go:function:viaNamed -> Go:s.go:type:Named exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:A.Hello -> Go:s.go:type:A exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:B.Hello -> Go:s.go:type:B exact 0.85 file/symbol
+USES_TYPE Go:s.go:method:Impl.Greet -> Go:s.go:type:Impl exact 0.85 file/symbol
+USES_TYPE Go:s.go:type:Named -> Go:s.go:type:A exact 0.85 file/symbol
+records sha256 a86e81f983311eda67359cbe915f43c040a3c1ef56dbf743ad36e4edddee5151

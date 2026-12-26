@@ -22,7 +22,7 @@ func TestChangeParseProtocol(t *testing.T) {
 	reply := `{"sequence":1,"language":"Go","entities":[],"warnings":[],"failures":[{"code":"E_PARSE_DEPTH_EXCEEDED","detail":"depth limit"}]}`
 	w := &parsePipe{stdin: &input, out: json.NewDecoder(strings.NewReader(reply + "\n" + reply))}
 	path, src := "odd\n\xff.go", "package p\n// \xff\x00\n"
-	_, status, err := w.request(path, "Go", src)
+	_, _, status, err := w.request(path, "Go", src)
 	if err != nil || !status.ParseError || !status.Partial || !status.DepthExceeded || status.Detail != "depth limit" {
 		t.Fatalf("status = %+v, err = %v", status, err)
 	}
@@ -32,18 +32,15 @@ func TestChangeParseProtocol(t *testing.T) {
 			t.Fatalf("bad framing for %q", want)
 		}
 	}
-	if _, _, err := w.request(path, "Go", src); err == nil {
+	if _, _, _, err := w.request(path, "Go", src); err == nil {
 		t.Fatal("accepted replayed response")
 	}
-	if _, _, err := w.request(path, "Go", src); !errors.Is(err, io.EOF) {
+	if _, _, _, err := w.request(path, "Go", src); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected broken pipe to fail the scan, got %v", err)
 	}
 }
 
-func TestRustChangeParserParity(t *testing.T) {
-	if os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" && os.Getenv("ENTIRE_GRAPH_ENGINE") != "rust" {
-		t.Skip("set ENTIRE_GRAPH_RUST_BINARY to the built companion")
-	}
+func TestRustChangeParserGolden(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	ctx := context.Background()
 	p, err := newChangeParser(ctx, time.Time{})
@@ -51,6 +48,9 @@ func TestRustChangeParserParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.abort()
+	var golden bytes.Buffer
+	encoder := json.NewEncoder(&golden)
+	encoder.SetIndent("", "  ")
 	for _, tc := range []struct{ path, src string }{
 		{"lib.h", "namespace lib { int read(int x) { return x; } }\n"},
 		{"lib.h", "@interface Widget : NSObject\n@end\n"},
@@ -68,22 +68,26 @@ func TestRustChangeParserParity(t *testing.T) {
 		{"sample.ts", "function f(x: number): number;\nfunction f(x: number) { return x; }\n"},
 		{"path\n\xff.py", "# \xff\n" + strings.Repeat("# padding\n", 8000) + "def greet():\n    pass\n"},
 	} {
-		want, wantLang, wantStatus := (TreeSitterParser{}).ParseWithStatus(tc.path, tc.src)
 		got, lang, status, err := p.parse(ctx, tc.path, tc.src)
-		if err != nil || lang != wantLang || status != wantStatus {
-			t.Errorf("%q: got %q %+v err=%v, want %q %+v", tc.path, lang, status, err, wantLang, wantStatus)
-			continue
+		if err != nil {
+			t.Fatalf("%q: %v", tc.path, err)
 		}
-		actual, _ := json.Marshal(got)
-		expected, _ := json.Marshal(want)
-		if !bytes.Equal(actual, expected) {
-			t.Errorf("%q: got %s, want %s", tc.path, actual, expected)
-			continue
+		type metadata struct {
+			DeclarationLine, NameLine int
+			SimilaritySource          string
+			Local, Bodyless           bool
 		}
-		for i, e := range got {
-			if e.declarationLine != want[i].declarationLine || e.nameLine != want[i].nameLine || e.similaritySource != want[i].similaritySource || e.Local != want[i].Local || e.bodyless != want[i].bodyless {
-				t.Errorf("%q: different private metadata on %q", tc.path, e.Name)
-			}
+		var private []metadata
+		for _, e := range got {
+			private = append(private, metadata{e.declarationLine, e.nameLine, e.similaritySource, e.Local, e.bodyless})
+		}
+		if err := encoder.Encode(struct {
+			Path, Language string
+			Status         ParseStatus
+			Entities       []Entity
+			Metadata       []metadata
+		}{tc.path, lang, status, got, private}); err != nil {
+			t.Fatal(err)
 		}
 	}
 	if len(p.idle) != 1 {
@@ -91,5 +95,87 @@ func TestRustChangeParserParity(t *testing.T) {
 	}
 	if err := p.finish(); err != nil {
 		t.Fatal(err)
+	}
+	const path = "testdata/rust-change-parser.golden"
+	if *updateGolden {
+		if err := os.WriteFile(path, golden.Bytes(), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if golden.String() != strings.ReplaceAll(string(want), "\r\n", "\n") {
+		t.Fatalf("Rust change parser differs from %s (inspect before regenerating with -update)\n%s", path, golden.Bytes())
+	}
+}
+
+func TestRustChangeParserVerilog(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	for _, tc := range []struct{ src, want string }{{"module chip; endmodule", "Verilog"}, {"module main\nfn main() {}", "V"}} {
+		_, language, _, err := p.parse(t.Context(), "chip.v", tc.src)
+		if err != nil || language != tc.want {
+			t.Fatalf("got %q err=%v want %q", language, err, tc.want)
+		}
+	}
+	if _, language, status, err := p.parse(t.Context(), "broken.V", "module chip(input clk);"); err != nil || language != "Verilog" || !status.ParseError || status.Code != "E_PARSE_ERROR" {
+		t.Fatalf("incomplete module: language=%s status=%+v err=%v", language, status, err)
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRustChangeParserSharedExtensions(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "")
+	p, err := newChangeParser(t.Context(), time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.abort()
+	for _, tc := range []struct{ path, src, want string }{
+		{"foo.m", "function y = foo(x)\n  y = x;\nend\n", "MATLAB"},
+		{"ctrl.m", "@implementation Foo\n- (int)bar { return 1; }\n@end\n", "Objective-C"},
+		{"shader.fs", "#version 330\nvoid main() {}\n", "GLSL"},
+		{"forth.fs", ": square ( n -- n ) dup * ;\n", "Forth"},
+		{"a.fs", "module M\nlet f x = x + 1\n", "F#"},
+	} {
+		_, language, status, err := p.parse(t.Context(), tc.path, tc.src)
+		if err != nil || language != tc.want || status.ParseError {
+			t.Fatalf("%s: language=%q status=%+v err=%v want %q", tc.path, language, status, err, tc.want)
+		}
+	}
+	if err := p.finish(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRustRefinedLanguageIsBoundToExtension(t *testing.T) {
+	for _, tc := range []struct {
+		path, requested, replied string
+		want                     bool
+	}{
+		{"a.go", "Go", "Go", true},
+		{"chip.V", "V", "Verilog", true},
+		{"a.pp", "Puppet", "Pascal", true},
+		{"foo.M", "Objective-C", "MATLAB", true},
+		{"a.fs", "F#", "GLSL", true},
+		{"a.fs", "F#", "Forth", true},
+		{"a.h", "Objective-C", "MATLAB", false},
+		{"a.fsx", "F#", "GLSL", false},
+		{"a.m", "Objective-C", "GLSL", false},
+		{"a.fs", "F#", "MATLAB", false},
+		{"a.go", "Go", "Rust", false},
+	} {
+		if got := rustRefinedLanguage(tc.path, tc.requested, tc.replied); got != tc.want {
+			t.Errorf("rustRefinedLanguage(%q, %q, %q) = %v, want %v", tc.path, tc.requested, tc.replied, got, tc.want)
+		}
 	}
 }

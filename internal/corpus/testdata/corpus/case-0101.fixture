@@ -1,0 +1,9 @@
+fixture-archive v1
+file "lib.zsh" 21
+helper() { echo hi }
+
+file "main.zsh" 39
+source ./lib.zsh
+run() { helper; }
+run
+

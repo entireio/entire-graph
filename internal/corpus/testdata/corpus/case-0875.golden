@@ -1,0 +1,25 @@
+stats files=3 parsed=3 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Ctl.kt" Kotlin
+file "Foo.kt" Kotlin
+file "base/Base.kt" Kotlin
+external external:import:com.example.Iface import "com.example.Iface"
+symbol Kotlin:Ctl.kt:class:Ctl 4-4 "class Ctl : Base(), Iface"
+symbol Kotlin:Foo.kt:class:Foo 2-2 "class Foo : com.example.Base(), com.example.Iface"
+symbol Kotlin:base/Base.kt:class:Base 2-2 "open class Base"
+symbol Kotlin:base/Base.kt:interface:Iface 3-3 "interface Iface"
+symbol Kotlin:base/Base.kt:class:Container 4-4 "class Container<T>"
+DEFINES file:Ctl.kt -> Kotlin:Ctl.kt:class:Ctl exact 1 file/symbol
+DEFINES file:Foo.kt -> Kotlin:Foo.kt:class:Foo exact 1 file/symbol
+DEFINES file:base/Base.kt -> Kotlin:base/Base.kt:class:Base exact 1 file/symbol
+DEFINES file:base/Base.kt -> Kotlin:base/Base.kt:class:Container exact 1 file/symbol
+DEFINES file:base/Base.kt -> Kotlin:base/Base.kt:interface:Iface exact 1 file/symbol
+EXTENDS Kotlin:Ctl.kt:class:Ctl -> Kotlin:base/Base.kt:class:Base name_only 0.85 module/symbol
+EXTENDS Kotlin:Foo.kt:class:Foo -> Kotlin:base/Base.kt:class:Base name_only 0.85 module/symbol
+IMPLEMENTS Kotlin:Ctl.kt:class:Ctl -> Kotlin:base/Base.kt:interface:Iface name_only 0.85 module/symbol
+IMPLEMENTS Kotlin:Foo.kt:class:Foo -> Kotlin:base/Base.kt:interface:Iface name_only 0.85 module/symbol
+IMPORTS file:Ctl.kt -> external:import:com.example.Iface name_only 0.8 external/external
+IMPORTS file:Ctl.kt -> file:base/Base.kt import_resolved 0.9 module/file
+INHERITS Kotlin:Ctl.kt:class:Ctl -> Kotlin:base/Base.kt:class:Base name_only 0.85 module/symbol
+INHERITS Kotlin:Foo.kt:class:Foo -> Kotlin:base/Base.kt:class:Base name_only 0.85 module/symbol
+records sha256 7b4ed59d7fd2d112c0a0d2643907d9f868c555c04d98af70b3a47f3ed0ca8cab

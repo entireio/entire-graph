@@ -1,0 +1,52 @@
+stats files=1 parsed=1 symbols=14 relations=34 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:class:Base 1-5 "class Base"
+symbol Python:a.py:method:Base.__init__ 2-3 "def __init__(self)" qualified "Base.__init__" in Python:a.py:class:Base
+symbol Python:a.py:method:Base.render_data 4-5 "def render_data(self)" qualified "Base.render_data" in Python:a.py:class:Base
+symbol Python:a.py:class:Client 7-13 "class Client(Base)"
+symbol Python:a.py:method:Client.__init__ 8-9 "def __init__(self)" qualified "Client.__init__" in Python:a.py:class:Client
+symbol Python:a.py:method:Client.get 10-11 "def get(self)" qualified "Client.get" in Python:a.py:class:Client
+symbol Python:a.py:method:Client.request 12-13 "def request(self)" qualified "Client.request" in Python:a.py:class:Client
+symbol Python:a.py:class:AsyncClient 15-21 "class AsyncClient(Base)"
+symbol Python:a.py:method:AsyncClient.__init__ 16-17 "def __init__(self)" qualified "AsyncClient.__init__" in Python:a.py:class:AsyncClient
+symbol Python:a.py:method:AsyncClient.get 18-19 "def get(self)" qualified "AsyncClient.get" in Python:a.py:class:AsyncClient
+symbol Python:a.py:method:AsyncClient.request 20-21 "def request(self)" qualified "AsyncClient.request" in Python:a.py:class:AsyncClient
+symbol Python:a.py:class:Last 23-27 "class Last"
+symbol Python:a.py:method:Last.__init__ 24-25 "def __init__(self)" qualified "Last.__init__" in Python:a.py:class:Last
+symbol Python:a.py:method:Last.request 26-27 "def request(self)" qualified "Last.request" in Python:a.py:class:Last
+CALLS Python:a.py:method:AsyncClient.get -> Python:a.py:method:AsyncClient.request type_inferred 0.9 file/symbol
+CALLS Python:a.py:method:Client.get -> Python:a.py:method:Client.request type_inferred 0.9 file/symbol
+CONTAINS Python:a.py:class:AsyncClient -> Python:a.py:method:AsyncClient.__init__ exact 1 file/symbol
+CONTAINS Python:a.py:class:AsyncClient -> Python:a.py:method:AsyncClient.get exact 1 file/symbol
+CONTAINS Python:a.py:class:AsyncClient -> Python:a.py:method:AsyncClient.request exact 1 file/symbol
+CONTAINS Python:a.py:class:Base -> Python:a.py:method:Base.__init__ exact 1 file/symbol
+CONTAINS Python:a.py:class:Base -> Python:a.py:method:Base.render_data exact 1 file/symbol
+CONTAINS Python:a.py:class:Client -> Python:a.py:method:Client.__init__ exact 1 file/symbol
+CONTAINS Python:a.py:class:Client -> Python:a.py:method:Client.get exact 1 file/symbol
+CONTAINS Python:a.py:class:Client -> Python:a.py:method:Client.request exact 1 file/symbol
+CONTAINS Python:a.py:class:Last -> Python:a.py:method:Last.__init__ exact 1 file/symbol
+CONTAINS Python:a.py:class:Last -> Python:a.py:method:Last.request exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:AsyncClient exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Base exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Client exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:class:Last exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:AsyncClient.__init__ exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:AsyncClient.get exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:AsyncClient.request exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Base.__init__ exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Base.render_data exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Client.__init__ exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Client.get exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Client.request exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Last.__init__ exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:method:Last.request exact 1 file/symbol
+EXTENDS Python:a.py:class:AsyncClient -> Python:a.py:class:Base exact 0.9 file/symbol
+EXTENDS Python:a.py:class:Client -> Python:a.py:class:Base exact 0.9 file/symbol
+INHERITS Python:a.py:class:AsyncClient -> Python:a.py:class:Base exact 0.9 file/symbol
+INHERITS Python:a.py:class:Client -> Python:a.py:class:Base exact 0.9 file/symbol
+OVERRIDES Python:a.py:method:AsyncClient.__init__ -> Python:a.py:method:Base.__init__ exact 0.85 module/symbol
+OVERRIDES Python:a.py:method:Client.__init__ -> Python:a.py:method:Base.__init__ exact 0.85 module/symbol
+SIMILAR_TO Python:a.py:method:AsyncClient.__init__ -> Python:a.py:method:Client.__init__ pattern 1 workspace/symbol
+SIMILAR_TO Python:a.py:method:AsyncClient.get -> Python:a.py:method:Client.get pattern 1 workspace/symbol
+records sha256 bc3b963c186eb24c252d3082e7ea0aaeadf6a5d41e49682b11e5443bf3261543

@@ -1,0 +1,50 @@
+stats files=2 parsed=2 symbols=14 relations=31 partial_failures=0 completeness=ok
+languages C#=semantic
+file "F.cs" C#
+file "U.cs" C#
+symbol C#:F.cs:interface:IReport 1-1 "public interface IReport"
+symbol C#:F.cs:method:IReport.Build 1-1 "void Build()" qualified "IReport.Build" in C#:F.cs:interface:IReport
+symbol C#:F.cs:class:Widget 2-2 "public class Widget"
+symbol C#:F.cs:method:Widget.Spin 2-2 "public void Spin()" qualified "Widget.Spin" in C#:F.cs:class:Widget
+symbol C#:F.cs:class:Other 3-3 "public class Other"
+symbol C#:F.cs:method:Other.Build 3-3 "public void Build()" qualified "Other.Build" in C#:F.cs:class:Other
+symbol C#:F.cs:method:Other.Spin 3-3 "public void Spin()" qualified "Other.Spin" in C#:F.cs:class:Other
+symbol C#:F.cs:class:ServiceFactory 4-7 "public static class ServiceFactory"
+symbol C#:F.cs:method:ServiceFactory.Get 5-5 "public static T Get<T>(object scope)" qualified "ServiceFactory.Get" in C#:F.cs:class:ServiceFactory
+symbol C#:F.cs:method:ServiceFactory.Make 6-6 "public static Widget Make()" qualified "ServiceFactory.Make" in C#:F.cs:class:ServiceFactory
+symbol C#:U.cs:class:Consumer 1-5 "public class Consumer"
+symbol C#:U.cs:method:Consumer.Run 2-2 "public void Run(object scope)" qualified "Consumer.Run" in C#:U.cs:class:Consumer
+symbol C#:U.cs:method:Consumer.Run2 3-3 "public void Run2()" qualified "Consumer.Run2" in C#:U.cs:class:Consumer
+symbol C#:U.cs:method:Consumer.Ctl 4-4 "public void Ctl(object scope)" qualified "Consumer.Ctl" in C#:U.cs:class:Consumer
+CALLS C#:U.cs:method:Consumer.Ctl -> C#:F.cs:method:ServiceFactory.Get name_only 0.66 module/symbol
+CALLS C#:U.cs:method:Consumer.Run2 -> C#:F.cs:method:ServiceFactory.Make name_only 0.66 module/symbol
+CALLS C#:U.cs:method:Consumer.Run -> C#:F.cs:method:ServiceFactory.Get name_only 0.66 module/symbol
+CONTAINS C#:F.cs:class:Other -> C#:F.cs:method:Other.Build exact 1 file/symbol
+CONTAINS C#:F.cs:class:Other -> C#:F.cs:method:Other.Spin exact 1 file/symbol
+CONTAINS C#:F.cs:class:ServiceFactory -> C#:F.cs:method:ServiceFactory.Get exact 1 file/symbol
+CONTAINS C#:F.cs:class:ServiceFactory -> C#:F.cs:method:ServiceFactory.Make exact 1 file/symbol
+CONTAINS C#:F.cs:class:Widget -> C#:F.cs:method:Widget.Spin exact 1 file/symbol
+CONTAINS C#:F.cs:interface:IReport -> C#:F.cs:method:IReport.Build exact 1 file/symbol
+CONTAINS C#:U.cs:class:Consumer -> C#:U.cs:method:Consumer.Ctl exact 1 file/symbol
+CONTAINS C#:U.cs:class:Consumer -> C#:U.cs:method:Consumer.Run exact 1 file/symbol
+CONTAINS C#:U.cs:class:Consumer -> C#:U.cs:method:Consumer.Run2 exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:class:Other exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:class:ServiceFactory exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:class:Widget exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:interface:IReport exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:IReport.Build exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:Other.Build exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:Other.Spin exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:ServiceFactory.Get exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:ServiceFactory.Make exact 1 file/symbol
+DEFINES file:F.cs -> C#:F.cs:method:Widget.Spin exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:class:Consumer exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:Consumer.Ctl exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:Consumer.Run exact 1 file/symbol
+DEFINES file:U.cs -> C#:U.cs:method:Consumer.Run2 exact 1 file/symbol
+RETURNS_TYPE C#:F.cs:method:ServiceFactory.Make -> C#:F.cs:class:Widget exact 0.85 file/symbol
+SIMILAR_TO C#:F.cs:method:Other.Build -> C#:F.cs:method:Other.Spin pattern 1 workspace/symbol
+USES_TYPE C#:F.cs:method:ServiceFactory.Make -> C#:F.cs:class:Widget exact 0.85 file/symbol
+USES_TYPE C#:U.cs:method:Consumer.Ctl -> C#:F.cs:interface:IReport name_only 0.75 module/symbol
+USES_TYPE C#:U.cs:method:Consumer.Run -> C#:F.cs:interface:IReport name_only 0.75 module/symbol
+records sha256 96f619368b846e135cddbb94e420c9a2d12f6267e206b04938573a2c088776df

@@ -355,3 +355,54 @@ func TestNoFocusMatchMessageOffersAWorkingNextStep(t *testing.T) {
 		})
 	}
 }
+
+// A name or path typed in one Unicode normal form selects the definition
+// recorded in the other, and the fuzzy ladder never trades the accent away
+// for an ASCII namesake.
+func TestFocusLookupIgnoresUnicodeNormalForm(t *testing.T) {
+	t.Parallel()
+	composed, decomposed := "caf\u00e9_total", "cafe\u0301_total"
+	// One file recorded composed, another decomposed.
+	composedPath, decomposedPath := "caf\u00e9/a.py", "nai\u0308ve/b.py"
+	symbols := []sem.SymbolRecord{
+		{ID: "nfc", Name: composed, QualifiedName: composed, FilePath: composedPath, Kind: "function", StartLine: 1, EndLine: 2},
+		{ID: "nfd", Name: "helper", QualifiedName: "helper", FilePath: decomposedPath, Kind: "function", StartLine: 1, EndLine: 2},
+		{ID: "ascii", Name: "cafe_total", QualifiedName: "cafe_total", FilePath: "cafe/a.py", Kind: "function", StartLine: 4, EndLine: 5},
+	}
+	paths := []string{composedPath, decomposedPath, "cafe/a.py"}
+	cases := []struct {
+		name, symbol, file string
+		wantIDs            []string
+	}{
+		{name: "decomposed name finds composed definition", symbol: decomposed, wantIDs: []string{"nfc"}},
+		{name: "composed name control", symbol: composed, wantIDs: []string{"nfc"}},
+		{name: "ASCII twin control", symbol: "cafe_total", wantIDs: []string{"ascii"}},
+		{name: "decomposed file finds composed path", symbol: composed, file: "cafe\u0301/a.py", wantIDs: []string{"nfc"}},
+		{name: "composed file finds decomposed path", symbol: "helper", file: "na\u00efve/b.py", wantIDs: []string{"nfd"}},
+		{name: "positional ref in the other form", symbol: "na\u00efve/b.py:1", wantIDs: []string{"nfd"}},
+		{name: "positional basename in the other form", symbol: "cafe\u0301/a.py:1", wantIDs: []string{"nfc"}},
+		{name: "another accent is another name", symbol: "caf\u00e8_total"},
+		{name: "case folds across decomposition", symbol: "CAFE\u0301_TOTAL", wantIDs: []string{"nfc"}},
+	}
+	for _, tc := range cases {
+		ref := parseSymbolRef(tc.symbol, tc.file, 0, "", "", paths)
+		var got []string
+		for _, symbol := range resolveFocusSymbols(symbols, ref) {
+			got = append(got, symbol.ID)
+		}
+		if strings.Join(got, ",") != strings.Join(tc.wantIDs, ",") {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.wantIDs)
+		}
+	}
+	if !sameSpelling("J\u030c_total", "\u01f0_total") {
+		t.Fatal("J with a combining caron must match the precomposed lowercase")
+	}
+	fuzzy, _, isFuzzy := resolveFocusSymbolsOrFuzzy(symbols, symbolRef{Name: "cafe\u0301total"}, 3)
+	if !isFuzzy || len(fuzzy) == 0 || fuzzy[0].ID != "nfc" {
+		t.Fatalf("fuzzy match for a decomposed spelling = %+v, want the accented definition first", fuzzy)
+	}
+	// The focused load keeps non-ASCII names: the store folds names in NFC.
+	if neighborLookupFocus(neighborFlags{Symbol: decomposed}, ".").focus.Names == nil {
+		t.Fatal("a non-ASCII lookup lost the focused store")
+	}
+}

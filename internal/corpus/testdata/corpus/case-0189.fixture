@@ -1,0 +1,21 @@
+fixture-archive v1
+file "m.py" 151
+def target():
+    return 1
+
+
+def a():
+    return target()
+
+
+def b():
+    return target()
+
+
+def from_a():
+    return a()
+
+
+def from_b():
+    return b()
+

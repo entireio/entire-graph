@@ -1,0 +1,194 @@
+stats files=5 parsed=5 symbols=52 relations=134 partial_failures=0 completeness=ok
+languages Go=semantic Kotlin=semantic PHP=semantic Rust=semantic Swift=semantic
+file "a.go" Go
+file "a.kt" Kotlin
+file "a.php" PHP
+file "a.rs" Rust
+file "a.swift" Swift
+symbol Go:a.go:type:GoBase 3-3 "GoBase struct{ ID int }"
+symbol Go:a.go:field:GoBase.ID 3-3 "ID int" qualified "GoBase.ID" in Go:a.go:type:GoBase
+symbol Go:a.go:type:GoArg 4-4 "GoArg struct{}"
+symbol Go:a.go:type:GoRet 5-5 "GoRet struct{}"
+symbol Go:a.go:type:GoReader 6-6 "GoReader interface{ Read() }"
+symbol Go:a.go:method:GoReader.Read 6-6 "Read()" qualified "GoReader.Read" in Go:a.go:type:GoReader
+symbol Go:a.go:type:GoRW 7-10 "GoRW interface { GoReader Write() }"
+symbol Go:a.go:method:GoRW.Write 9-9 "Write()" qualified "GoRW.Write" in Go:a.go:type:GoRW
+symbol Go:a.go:type:GoImpl 11-14 "GoImpl struct { GoBase Field GoArg }"
+symbol Go:a.go:field:GoImpl.Field 13-13 "Field GoArg" qualified "GoImpl.Field" in Go:a.go:type:GoImpl
+symbol Go:a.go:function:GoRun 16-16 "func GoRun(a GoArg, b *GoArg) (GoRet, error)"
+symbol Go:a.go:method:GoImpl.M 17-17 "func (g *GoImpl) M(a GoArg) *GoRet" qualified "GoImpl.M" in Go:a.go:type:GoImpl
+symbol Kotlin:a.kt:interface:KtNamed 2-2 "interface KtNamed"
+symbol Kotlin:a.kt:method:KtNamed.name 2-2 "fun name(): String" qualified "KtNamed.name" in Kotlin:a.kt:interface:KtNamed
+symbol Kotlin:a.kt:class:KtBase 3-3 "open class KtBase"
+symbol Kotlin:a.kt:class:KtArg 4-4 "class KtArg"
+symbol Kotlin:a.kt:class:KtRet 5-5 "class KtRet"
+symbol Kotlin:a.kt:class:KtImpl 6-10 "class KtImpl : KtBase(), KtNamed"
+symbol Kotlin:a.kt:field:KtImpl.prop 7-7 "prop KtArg" qualified "KtImpl.prop" in Kotlin:a.kt:class:KtImpl
+symbol Kotlin:a.kt:method:KtImpl.name 8-8 "override fun name(): String" qualified "KtImpl.name" in Kotlin:a.kt:class:KtImpl
+symbol Kotlin:a.kt:method:KtImpl.run 9-9 "fun run(a: KtArg): KtRet" qualified "KtImpl.run" in Kotlin:a.kt:class:KtImpl
+symbol PHP:a.php:interface:PhNamed 3-3 "interface PhNamed"
+symbol PHP:a.php:method:PhNamed.name 3-3 "public function name(): string" qualified "PhNamed.name" in PHP:a.php:interface:PhNamed
+symbol PHP:a.php:trait:PhLogs 4-4 "trait PhLogs"
+symbol PHP:a.php:method:PhLogs.log 4-4 "public function log(): void" qualified "PhLogs.log" in PHP:a.php:trait:PhLogs
+symbol PHP:a.php:class:PhBase 5-5 "class PhBase"
+symbol PHP:a.php:class:PhArg 6-6 "class PhArg"
+symbol PHP:a.php:class:PhRet 7-7 "class PhRet"
+symbol PHP:a.php:class:PhImpl 8-13 "class PhImpl extends PhBase implements PhNamed"
+symbol PHP:a.php:method:PhImpl.name 11-11 "public function name(): string" qualified "PhImpl.name" in PHP:a.php:class:PhImpl
+symbol PHP:a.php:method:PhImpl.run 12-12 "public function run(PhArg $a): PhRet" qualified "PhImpl.run" in PHP:a.php:class:PhImpl
+symbol Rust:a.rs:trait:RsNamed 1-1 "pub trait RsNamed"
+symbol Rust:a.rs:method:RsNamed.name 1-1 "fn name(&self) -> String" qualified "RsNamed.name" in Rust:a.rs:trait:RsNamed
+symbol Rust:a.rs:trait:RsChild 2-2 "pub trait RsChild: RsNamed"
+symbol Rust:a.rs:struct:RsArg 3-3 "pub struct RsArg"
+symbol Rust:a.rs:struct:RsRet 4-4 "pub struct RsRet"
+symbol Rust:a.rs:struct:RsImpl 5-5 "pub struct RsImpl"
+symbol Rust:a.rs:field:RsImpl.field 5-5 "field RsArg" qualified "RsImpl.field" in Rust:a.rs:struct:RsImpl
+symbol Rust:a.rs:field:RsImpl.many 5-5 "many Vec<RsArg>" qualified "RsImpl.many" in Rust:a.rs:struct:RsImpl
+symbol Rust:a.rs:method:RsImpl.name 6-6 "fn name(&self) -> String" qualified "RsImpl.name" in Rust:a.rs:struct:RsImpl
+symbol Rust:a.rs:function:rs_run 7-7 "pub fn rs_run(a: RsArg, b: Option<RsArg>) -> RsRet"
+symbol Swift:a.swift:protocol:SwNamed 1-1 "protocol SwNamed"
+symbol Swift:a.swift:method:SwNamed.name 1-1 "func name() -> String" qualified "SwNamed.name" in Swift:a.swift:protocol:SwNamed
+symbol Swift:a.swift:protocol:SwChild 2-2 "protocol SwChild: SwNamed"
+symbol Swift:a.swift:class:SwBase 3-3 "class SwBase"
+symbol Swift:a.swift:struct:SwArg 4-4 "struct SwArg"
+symbol Swift:a.swift:struct:SwRet 5-5 "struct SwRet"
+symbol Swift:a.swift:class:SwImpl 6-10 "class SwImpl: SwBase, SwNamed"
+symbol Swift:a.swift:field:SwImpl.prop 7-7 "prop SwArg" qualified "SwImpl.prop" in Swift:a.swift:class:SwImpl
+symbol Swift:a.swift:method:SwImpl.name 8-8 "func name() -> String" qualified "SwImpl.name" in Swift:a.swift:class:SwImpl
+symbol Swift:a.swift:method:SwImpl.run 9-9 "func run(a: SwArg) -> SwRet" qualified "SwImpl.run" in Swift:a.swift:class:SwImpl
+symbol Swift:a.swift:method:SwArg.name 11-11 "func name() -> String" qualified "SwArg.name" in Swift:a.swift:struct:SwArg
+CONSTRUCTS Kotlin:a.kt:field:KtImpl.prop -> Kotlin:a.kt:class:KtArg exact 0.92 file/symbol
+CONSTRUCTS Kotlin:a.kt:method:KtImpl.run -> Kotlin:a.kt:class:KtRet exact 0.92 file/symbol
+CONSTRUCTS PHP:a.php:method:PhImpl.run -> PHP:a.php:class:PhRet import_resolved 0.86 module/symbol
+CONSTRUCTS Swift:a.swift:field:SwImpl.prop -> Swift:a.swift:struct:SwArg exact 0.92 file/symbol
+CONSTRUCTS Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwRet exact 0.92 file/symbol
+CONTAINS Go:a.go:type:GoBase -> Go:a.go:field:GoBase.ID exact 1 file/symbol
+CONTAINS Go:a.go:type:GoImpl -> Go:a.go:field:GoImpl.Field exact 1 file/symbol
+CONTAINS Go:a.go:type:GoImpl -> Go:a.go:method:GoImpl.M exact 1 file/symbol
+CONTAINS Go:a.go:type:GoRW -> Go:a.go:method:GoRW.Write exact 1 file/symbol
+CONTAINS Go:a.go:type:GoReader -> Go:a.go:method:GoReader.Read exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:KtImpl -> Kotlin:a.kt:field:KtImpl.prop exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:KtImpl -> Kotlin:a.kt:method:KtImpl.name exact 1 file/symbol
+CONTAINS Kotlin:a.kt:class:KtImpl -> Kotlin:a.kt:method:KtImpl.run exact 1 file/symbol
+CONTAINS Kotlin:a.kt:interface:KtNamed -> Kotlin:a.kt:method:KtNamed.name exact 1 file/symbol
+CONTAINS PHP:a.php:class:PhImpl -> PHP:a.php:method:PhImpl.name exact 1 file/symbol
+CONTAINS PHP:a.php:class:PhImpl -> PHP:a.php:method:PhImpl.run exact 1 file/symbol
+CONTAINS PHP:a.php:interface:PhNamed -> PHP:a.php:method:PhNamed.name exact 1 file/symbol
+CONTAINS PHP:a.php:trait:PhLogs -> PHP:a.php:method:PhLogs.log exact 1 file/symbol
+CONTAINS Rust:a.rs:struct:RsImpl -> Rust:a.rs:field:RsImpl.field exact 1 file/symbol
+CONTAINS Rust:a.rs:struct:RsImpl -> Rust:a.rs:field:RsImpl.many exact 1 file/symbol
+CONTAINS Rust:a.rs:struct:RsImpl -> Rust:a.rs:method:RsImpl.name exact 1 file/symbol
+CONTAINS Rust:a.rs:trait:RsNamed -> Rust:a.rs:method:RsNamed.name exact 1 file/symbol
+CONTAINS Swift:a.swift:class:SwImpl -> Swift:a.swift:field:SwImpl.prop exact 1 file/symbol
+CONTAINS Swift:a.swift:class:SwImpl -> Swift:a.swift:method:SwImpl.name exact 1 file/symbol
+CONTAINS Swift:a.swift:class:SwImpl -> Swift:a.swift:method:SwImpl.run exact 1 file/symbol
+CONTAINS Swift:a.swift:protocol:SwNamed -> Swift:a.swift:method:SwNamed.name exact 1 file/symbol
+CONTAINS Swift:a.swift:struct:SwArg -> Swift:a.swift:method:SwArg.name exact 1 file/symbol
+DATA_FLOWS Kotlin:a.kt:class:KtRet -> Kotlin:a.kt:method:KtImpl.run exact 0.75 file/symbol
+DATA_FLOWS Swift:a.swift:struct:SwRet -> Swift:a.swift:method:SwImpl.run exact 0.75 file/symbol
+DEFINES file:a.go -> Go:a.go:field:GoBase.ID exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:field:GoImpl.Field exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:GoRun exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:method:GoImpl.M exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:method:GoRW.Write exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:method:GoReader.Read exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:GoArg exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:GoBase exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:GoImpl exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:GoRW exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:GoReader exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:type:GoRet exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:KtArg exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:KtBase exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:KtImpl exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:class:KtRet exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:field:KtImpl.prop exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:interface:KtNamed exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:KtImpl.name exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:KtImpl.run exact 1 file/symbol
+DEFINES file:a.kt -> Kotlin:a.kt:method:KtNamed.name exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:PhArg exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:PhBase exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:PhImpl exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:PhRet exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:interface:PhNamed exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:PhImpl.name exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:PhImpl.run exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:PhLogs.log exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:PhNamed.name exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:trait:PhLogs exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:field:RsImpl.field exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:field:RsImpl.many exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:function:rs_run exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:method:RsImpl.name exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:method:RsNamed.name exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:struct:RsArg exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:struct:RsImpl exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:struct:RsRet exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:trait:RsChild exact 1 file/symbol
+DEFINES file:a.rs -> Rust:a.rs:trait:RsNamed exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:SwBase exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:class:SwImpl exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:SwImpl.prop exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:SwArg.name exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:SwImpl.name exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:SwImpl.run exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:method:SwNamed.name exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:protocol:SwChild exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:protocol:SwNamed exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:SwArg exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:struct:SwRet exact 1 file/symbol
+EXTENDS Go:a.go:type:GoImpl -> Go:a.go:type:GoBase exact 0.9 file/symbol
+EXTENDS Go:a.go:type:GoRW -> Go:a.go:type:GoReader exact 0.9 file/symbol
+EXTENDS Kotlin:a.kt:class:KtImpl -> Kotlin:a.kt:class:KtBase exact 0.9 file/symbol
+EXTENDS PHP:a.php:class:PhImpl -> PHP:a.php:class:PhBase exact 0.9 file/symbol
+EXTENDS Rust:a.rs:trait:RsChild -> Rust:a.rs:trait:RsNamed exact 0.85 file/symbol
+EXTENDS Swift:a.swift:class:SwImpl -> Swift:a.swift:class:SwBase exact 0.9 file/symbol
+EXTENDS Swift:a.swift:protocol:SwChild -> Swift:a.swift:protocol:SwNamed exact 0.9 file/symbol
+IMPLEMENTS Kotlin:a.kt:class:KtImpl -> Kotlin:a.kt:interface:KtNamed exact 0.9 file/symbol
+IMPLEMENTS PHP:a.php:class:PhImpl -> PHP:a.php:interface:PhNamed exact 0.9 file/symbol
+IMPLEMENTS Rust:a.rs:struct:RsImpl -> Rust:a.rs:trait:RsNamed exact 0.9 file/symbol
+IMPLEMENTS Swift:a.swift:class:SwImpl -> Swift:a.swift:protocol:SwNamed exact 0.9 file/symbol
+INHERITS Go:a.go:type:GoImpl -> Go:a.go:type:GoBase exact 0.9 file/symbol
+INHERITS Go:a.go:type:GoRW -> Go:a.go:type:GoReader exact 0.9 file/symbol
+INHERITS Kotlin:a.kt:class:KtImpl -> Kotlin:a.kt:class:KtBase exact 0.9 file/symbol
+INHERITS PHP:a.php:class:PhImpl -> PHP:a.php:class:PhBase exact 0.9 file/symbol
+INHERITS PHP:a.php:class:PhImpl -> PHP:a.php:trait:PhLogs exact 0.85 file/symbol
+INHERITS Rust:a.rs:trait:RsChild -> Rust:a.rs:trait:RsNamed exact 0.85 file/symbol
+INHERITS Swift:a.swift:class:SwImpl -> Swift:a.swift:class:SwBase exact 0.9 file/symbol
+INHERITS Swift:a.swift:protocol:SwChild -> Swift:a.swift:protocol:SwNamed exact 0.9 file/symbol
+OVERRIDES Kotlin:a.kt:method:KtImpl.name -> Kotlin:a.kt:method:KtNamed.name exact 0.85 module/symbol
+OVERRIDES PHP:a.php:method:PhImpl.name -> PHP:a.php:method:PhNamed.name exact 0.85 module/symbol
+OVERRIDES Rust:a.rs:method:RsImpl.name -> Rust:a.rs:method:RsNamed.name exact 0.85 module/symbol
+OVERRIDES Swift:a.swift:method:SwImpl.name -> Swift:a.swift:method:SwNamed.name exact 0.85 module/symbol
+PARAM_TYPE Go:a.go:function:GoRun -> Go:a.go:type:GoArg exact 0.85 file/symbol
+PARAM_TYPE Go:a.go:method:GoImpl.M -> Go:a.go:type:GoArg exact 0.85 file/symbol
+PARAM_TYPE Kotlin:a.kt:method:KtImpl.run -> Kotlin:a.kt:class:KtArg exact 0.85 file/symbol
+PARAM_TYPE PHP:a.php:method:PhImpl.run -> PHP:a.php:class:PhArg import_resolved 0.85 module/symbol
+PARAM_TYPE Rust:a.rs:function:rs_run -> Rust:a.rs:struct:RsArg exact 0.85 file/symbol
+PARAM_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
+RETURNS_TYPE Go:a.go:function:GoRun -> Go:a.go:type:GoRet exact 0.85 file/symbol
+RETURNS_TYPE Go:a.go:method:GoImpl.M -> Go:a.go:type:GoRet exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:a.kt:method:KtImpl.run -> Kotlin:a.kt:class:KtRet exact 0.85 file/symbol
+RETURNS_TYPE PHP:a.php:method:PhImpl.run -> PHP:a.php:class:PhRet import_resolved 0.85 module/symbol
+RETURNS_TYPE Rust:a.rs:function:rs_run -> Rust:a.rs:struct:RsRet exact 0.85 file/symbol
+RETURNS_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwRet exact 0.85 file/symbol
+USES_TYPE Go:a.go:function:GoRun -> Go:a.go:type:GoArg exact 0.85 file/symbol
+USES_TYPE Go:a.go:function:GoRun -> Go:a.go:type:GoRet exact 0.85 file/symbol
+USES_TYPE Go:a.go:method:GoImpl.M -> Go:a.go:type:GoArg exact 0.85 file/symbol
+USES_TYPE Go:a.go:method:GoImpl.M -> Go:a.go:type:GoImpl exact 0.85 file/symbol
+USES_TYPE Go:a.go:method:GoImpl.M -> Go:a.go:type:GoRet exact 0.85 file/symbol
+USES_TYPE Go:a.go:type:GoImpl -> Go:a.go:type:GoArg exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:class:KtImpl -> Kotlin:a.kt:class:KtArg exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:KtImpl.run -> Kotlin:a.kt:class:KtArg exact 0.85 file/symbol
+USES_TYPE Kotlin:a.kt:method:KtImpl.run -> Kotlin:a.kt:class:KtRet exact 0.85 file/symbol
+USES_TYPE PHP:a.php:class:PhImpl -> PHP:a.php:class:PhArg import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:PhImpl.run -> PHP:a.php:class:PhArg import_resolved 0.85 module/symbol
+USES_TYPE PHP:a.php:method:PhImpl.run -> PHP:a.php:class:PhRet import_resolved 0.85 module/symbol
+USES_TYPE Rust:a.rs:function:rs_run -> Rust:a.rs:struct:RsArg exact 0.85 file/symbol
+USES_TYPE Rust:a.rs:function:rs_run -> Rust:a.rs:struct:RsRet exact 0.85 file/symbol
+USES_TYPE Rust:a.rs:struct:RsImpl -> Rust:a.rs:struct:RsArg exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:class:SwImpl -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwArg exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:method:SwImpl.run -> Swift:a.swift:struct:SwRet exact 0.85 file/symbol
+records sha256 991e497f78a41e0ac15c62636493b5dca6b1b0e8ac9be02c55b3bcc286b2b8bc

@@ -246,6 +246,11 @@ type ParseStatus struct {
 	GrammarGap bool
 	Code       string
 	Detail     string
+	// contentKey is the Rust change worker's hash of the file's tokens with
+	// comments and the whitespace between tokens left out. The diff compares
+	// it instead of the raw bytes to decide whether a file with no changed
+	// entity changed at module scope. Empty when the worker sent no key.
+	contentKey string
 }
 
 // GoGrammarGapCode is the warning code for a Go file that go/parser accepts but
@@ -417,7 +422,14 @@ func parseStoppedStatus(ctx context.Context, where string) ParseStatus {
 // rawParserLanguage resolves the content-sensitive language of a raw parse.
 // Both change-analysis engines use it, including on an absent side of a diff.
 func rawParserLanguage(path, content string) (languageSpec, bool) {
-	spec, ok := languageForContent(path, content)
+	return rawParserLanguageWithEngine(path, content, RustEngineEnabled)
+}
+
+func rawParserLanguageWithEngine(path, content string, rustEnabled func() bool) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, rustEnabled)
+	if !ok {
+		spec, ok = languageForShebangWithEngine(content, rustEnabled())
+	}
 	if !ok {
 		return languageSpec{}, false
 	}
@@ -706,6 +718,9 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 		entities = appendMissingEntities(entities, javascriptAssignmentMethodEntities(content)...)
 		entities = appendMissingEntities(entities, javascriptDefaultExportEntities(path, content)...)
 		entities = append(entities, graphqlResolverEntities(path, content)...)
+		if mayHaveVueDeclarations(path, content) {
+			entities = vueScriptDeclarations(root, entitySrc, isVuePath(path), entities)
+		}
 	}
 	if stopped(stop) {
 		return nil, spec.language, parseStoppedStatus(ctx, "supplemental entity recovery")
@@ -820,6 +835,8 @@ func parseWithSpec(ctx context.Context, path, content string, spec languageSpec,
 			Code:          "E_PARSE_DEPTH_EXCEEDED",
 			Detail:        fmt.Sprintf("AST nesting exceeded the %d-level walk limit; declarations nested deeper than that were not extracted", maxParseWalkDepth),
 		}
+	case root.HasError() && spec.language == "Kotlin" && kotlinMissingMemberSeparators(parseCtx, parser, root, parseSrc):
+		// The complete original tree is safe to use.
 	case root.HasError():
 		status = ParseStatus{ParseError: true, Code: "E_PARSE_ERROR", Detail: parseErrorDetailWithLineOffset(root, entitySrc, entityLineOffset)}
 		// Every consumer turns this status into its diagnostic, so deciding the
@@ -3829,8 +3846,7 @@ func maskLineText(text string) string {
 }
 
 func Supported(path string) bool {
-	_, ok := languageForPath(path)
-	return ok
+	return languageRouter(RustEngineEnabled).supports(path)
 }
 
 var (
@@ -3899,8 +3915,108 @@ func looksLikeCPlusPlusHeader(content string) bool {
 		strings.Contains(content, "::")
 }
 
+// The host filters paths before dispatch. Reuse the host language's tier
+// for Rust dialects without changing the Go engine's extension tables.
+var rustLanguageExtensions = map[string]languageSpec{
+	".cbl":      {language: "COBOL"},
+	".cob":      {language: "COBOL"},
+	".cobol":    {language: "COBOL"},
+	".cpy":      {language: "COBOL"},
+	".f":        {language: "Fortran"},
+	".f90":      {language: "Fortran"},
+	".f95":      {language: "Fortran"},
+	".f03":      {language: "Fortran"},
+	".f08":      {language: "Fortran"},
+	".vb":       {language: "Visual Basic .NET"},
+	".xaml":     {language: "XAML"},
+	".csproj":   {language: "MSBuild Project"},
+	".vbproj":   {language: "MSBuild Project"},
+	".fsproj":   {language: "MSBuild Project"},
+	".sln":      {language: "MSBuild Project"},
+	".slnx":     {language: "MSBuild Project"},
+	".lisp":     {language: "Common Lisp"},
+	".cl":       {language: "Common Lisp"},
+	".lsp":      {language: "Common Lisp"},
+	".asd":      {language: "Common Lisp"},
+	".dm":       {language: "DreamMaker"},
+	".dme":      {language: "DreamMaker"},
+	".robot":    {language: "Robot Framework"},
+	".resource": {language: "Robot Framework"},
+	".gd":       {language: "GDScript"},
+	// Google Apps Script. The companion may refine a GLSL, Gosu or Genie source.
+	".gs":  treeSitterLanguages[".js"],
+	".vhd": {language: "VHDL", inventoryOnly: true},
+	".lhs": {language: "Literate Haskell", inventoryOnly: true},
+	".pks": {language: "PLSQL", inventoryOnly: true},
+	".pkb": {language: "PLSQL", inventoryOnly: true},
+	// The companion may refine a Babashka script to Clojure.
+	".bb":    {language: "BitBake", inventoryOnly: true},
+	".qmd":   treeSitterLanguages[".md"],
+	".phtml": treeSitterLanguages[".php"],
+	".mjs":   treeSitterLanguages[".js"],
+	".cjs":   treeSitterLanguages[".js"],
+	".mts":   treeSitterLanguages[".ts"],
+	".cts":   treeSitterLanguages[".ts"],
+	".pyi":   treeSitterLanguages[".py"],
+	// The companion checks .inc content and may refine a Puppet .pp file to Pascal.
+	".pas": {language: "Pascal"},
+	".dpr": {language: "Pascal"},
+	".dpk": {language: "Pascal"},
+	".lpr": {language: "Pascal"},
+	".inc": {language: "Pascal"},
+	".dfm": {language: "Pascal"},
+	".lfm": {language: "Pascal"},
+	// Rust inspects .cls content before emitting a file or parsing a change.
+	".cls":       {language: "Apex"},
+	".trigger":   {language: "Apex"},
+	".ps1":       {language: "PowerShell"},
+	".psm1":      {language: "PowerShell"},
+	".psd1":      {language: "PowerShell"},
+	".razor":     {language: "Razor"},
+	".cshtml":    {language: "Razor"},
+	".blade.php": {language: "Blade"},
+	".liquid":    {language: "Liquid"},
+	".luau":      treeSitterLanguages[".lua"],
+	".ets":       treeSitterLanguages[".ts"],
+	".cu":        treeSitterLanguages[".cpp"],
+	".cuh":       treeSitterLanguages[".cpp"],
+	".ino":       treeSitterLanguages[".cpp"],
+	".metal":     treeSitterLanguages[".cpp"],
+	// .v starts as V. The Rust companion checks the source for HDL.
+	".vh":  {language: "Verilog"},
+	".sv":  {language: "SystemVerilog"},
+	".svh": {language: "SystemVerilog"},
+}
+
+// rustContentLanguages are inventory languages the companion selects from a
+// shared extension's content alone; no table entry names them.
+var rustContentLanguages = []string{"Genie", "Gosu"}
+
+func rustTemplateLanguage(language string) bool {
+	return language == "Razor" || language == "Blade" || language == "Liquid"
+}
+
 func languageForPath(path string) (languageSpec, bool) {
-	base := strings.ToLower(filepath.Base(path))
+	return languageRouter(RustEngineEnabled).forPath(path)
+}
+
+// A shared extension is sufficient to request content, but cannot supply a
+// language for diagnostics or health when there is no source to inspect.
+func (r languageRouter) forPath(path string) (languageSpec, bool) {
+	spec, ok := languageForPathWithEngine(path, r)
+	if pascalInclude(path, spec.language) || sharedScriptExtension(path, spec.language) {
+		return languageSpec{}, false
+	}
+	return spec, ok
+}
+
+// Providers reuse the engine selected for this snapshot.
+func languageForPathWithEngine(path string, rustEnabled func() bool) (languageSpec, bool) {
+	base := filepath.Base(path)
+	if base == "go.mod" && rustEnabled() {
+		return languageSpec{language: "Go Module"}, true
+	}
+	base = strings.ToLower(base)
 	if base == "dockerfile" || strings.HasPrefix(base, "dockerfile.") {
 		return languageSpec{language: "Dockerfile"}, true
 	}
@@ -3910,10 +4026,26 @@ func languageForPath(path string) (languageSpec, bool) {
 	if base == "kustomization.yaml" || base == "kustomization.yml" || base == "kustomization" {
 		return languageSpec{language: "Kustomize"}, true
 	}
+	if (base == "jenkinsfile" || strings.HasSuffix(base, ".jenkinsfile")) && rustEnabled() {
+		return treeSitterLanguages[".groovy"], true
+	}
+	// Rake files are Ruby on the Rust engine, which reads their task blocks.
+	if (base == "rakefile" || strings.HasSuffix(base, ".rake")) && rustEnabled() {
+		return treeSitterLanguages[".rb"], true
+	}
 	if spec, ok := inventoryLanguageForSuffix(base); ok {
+		if rustTemplateLanguage(spec.language) && rustEnabled() {
+			spec.inventoryOnly = false
+		}
 		return spec, true
 	}
-	ext := strings.ToLower(filepath.Ext(path))
+	ext := filepath.Ext(base)
+	if spec, ok := rustLanguageExtensions[ext]; ok && rustEnabled() {
+		return spec, true
+	}
+	if ext == ".mdx" && rustEnabled() {
+		return treeSitterLanguages[".md"], true
+	}
 	if spec, ok := treeSitterLanguages[ext]; ok {
 		return spec, true
 	}
@@ -4993,6 +5125,13 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if entity.Kind == "function" || entity.Kind == "method" {
 			if language == "JavaScript" || language == "TypeScript" {
+				if node.Type() == "method_definition" {
+					if body := node.Parent(); validNode(body) && body.Type() == "object" {
+						if decl := body.Parent(); validNode(decl) && decl.Type() == "variable_declarator" {
+							entity.jsObjectOwner = decl.StartByte()
+						}
+					}
+				}
 				entity.parameterNames = jsEntityParameterNames(node, src)
 				entity.parameterNamesKnown = true
 			} else if names, known := astParameterNames(node, src); known {
@@ -5010,6 +5149,9 @@ func walkEntitiesScoped(ctx context.Context, node *sitter.Node, src []byte, lang
 		}
 		if inFunc && (entity.Kind == "function" || entity.Kind == "method") {
 			entity.Local = true // nested inside another function
+			if entity.Kind == "function" && (language == "JavaScript" || language == "TypeScript") {
+				entity.jsBlock = enclosingJSBlock(node)
+			}
 		}
 		*entities = append(*entities, entity)
 		// A C/C++ typedef can bind several names at once; entityFromNode
@@ -7071,15 +7213,18 @@ func entityFromNode(ctx context.Context, node *sitter.Node, src []byte, language
 		}
 		kind = "class"
 		name = nodeName(node, src)
-	// Java `annotation_type_declaration` (`@interface Foo`) is deliberately NOT
-	// extracted. It is a type, so emitting it looks correct, but it is a
-	// declaration with no executable body, and its name is the noun the issue
-	// prose repeats ("@NonNull on a primitive array field isn't working"). On a
-	// 43-instance Java locate measurement, emitting it took rank 1 from the fix
-	// site on 6 instances (lombok's @NonNull/@SuperBuilder/@UtilityClass/
-	// @Generated/@Helper marker files, each a one-symbol file whose base name is
-	// also the query term) and improved none. The handler that implements the
-	// annotation is the fix site; the marker never is.
+	// Java `annotation_type_declaration` (`@interface Foo`) is NOT extracted by
+	// this frozen Go engine. It is a declaration with no executable body whose
+	// name is the noun the issue prose repeats ("@NonNull on a primitive array
+	// field isn't working"); on a 43-instance Java locate measurement, ranking
+	// it took rank 1 from the fix site on 6 instances (lombok's marker files)
+	// and improved none. The maintained Rust engine does emit it, as kind
+	// "annotation", so `@NonNull` relates to it for def, neighbors and impact.
+	// Search guarantees the measured ranking cannot move: searchRankedView
+	// (search_excluded.go) removes the kind and every relation touching it
+	// before candidates, preselection, expansion or counts see the graph, and
+	// TestQueryRanksAsIfAnnotationTypesWereAbsent pins query output against
+	// the build that emitted no annotation type.
 	case "constructor_declaration", "compact_constructor_declaration":
 		// Java constructors had no case at all, so a constructor was not a
 		// symbol: it could not be located by search, it had no container, and
@@ -9296,6 +9441,20 @@ func javascriptExportedVariableEntities(content string, stop func() bool) []Enti
 // its signature.
 var jsDefaultExportPattern = regexp.MustCompile(`(?m)^[ \t]*export\s+default\s+(async\s+)?(function\s*\*?\s*\(|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>|class\s*\{)`)
 
+// Declaration extraction and import resolution use the same synthetic
+// name, including the first-dot rule for files such as loader.worker.ts.
+func jsAnonymousDefault(path, stripped string) (string, []int) {
+	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
+	if loc == nil {
+		return "", nil
+	}
+	base := filepath.Base(path)
+	if dot := strings.IndexByte(base, '.'); dot > 0 {
+		base = base[:dot]
+	}
+	return base, loc
+}
+
 func javascriptDefaultExportEntities(path, content string) []Entity {
 	// Match on comment- and literal-stripped source, exactly as the SQL regex
 	// fallbacks above do and for the same reason: this pattern is line-anchored
@@ -9307,14 +9466,7 @@ func javascriptDefaultExportEntities(path, content string) []Entity {
 	// index the ORIGINAL content and the signature, block and hashes are cut
 	// from real source.
 	stripped := stripCodeLiteralsAndComments(content)
-	loc := jsDefaultExportPattern.FindStringSubmatchIndex(stripped)
-	if loc == nil {
-		return nil
-	}
-	base := filepath.Base(path)
-	if dot := strings.IndexByte(base, '.'); dot > 0 {
-		base = base[:dot]
-	}
+	base, loc := jsAnonymousDefault(path, stripped)
 	if base == "" {
 		return nil
 	}
@@ -11205,4 +11357,46 @@ func entityFingerprintSource(entity Entity, block string) string {
 func hash(value string) string {
 	sum := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// The Kotlin grammar expects a hidden automatic semicolon even between a
+// complete member and the closing class brace. Validate that boundary with
+// one retry, keeping all entities and byte offsets from the original tree.
+func kotlinMissingMemberSeparators(ctx context.Context, parser *sitter.Parser, root *sitter.Node, src []byte) bool {
+	var patched []byte
+	last := 0
+	var visit func(*sitter.Node, int)
+	visit = func(node *sitter.Node, depth int) {
+		if depth >= maxParseWalkDepth || !node.HasError() || ctx.Err() != nil {
+			return
+		}
+		for i := 0; i < int(node.NamedChildCount()); i++ {
+			visit(node.NamedChild(i), depth+1)
+		}
+		if node.Type() != "class_body" || node.ChildCount() < 3 {
+			return
+		}
+		close := node.Child(int(node.ChildCount()) - 1)
+		i := int(node.ChildCount()) - 2
+		for i > 0 && node.Child(i).Type() == "multiline_comment" {
+			i--
+		}
+		member := node.Child(i)
+		if close.Type() != "}" || close.IsMissing() || member.Type() != "function_declaration" || member.HasError() || member.EndPoint().Row != close.StartPoint().Row {
+			return
+		}
+		at := int(member.EndByte())
+		patched = append(patched, src[last:at]...)
+		patched = append(patched, ';')
+		last = at
+	}
+	visit(root, 0)
+	if last == 0 || ctx.Err() != nil {
+		return false
+	}
+	next, err := parser.ParseCtx(ctx, nil, append(patched, src[last:]...))
+	if next != nil {
+		defer next.Close()
+	}
+	return err == nil && next != nil && validNode(next.RootNode()) && !next.RootNode().HasError()
 }

@@ -1,0 +1,18 @@
+fixture-archive v1
+file "dir.rs" 150
+pub struct Ignore { x: i32 }
+pub fn ignore() -> i32 { helper() }
+fn helper() -> i32 { 1 }
+static MESSAGES: i32 = 1;
+fn messages() -> i32 { MESSAGES }
+
+file "rw.go" 237
+package gin
+type ResponseWriter interface {
+	Status() int
+}
+type responseWriter struct{ status int }
+func (w *responseWriter) Status() int { return w.status }
+func (w *responseWriter) reset() {}
+func use(w *responseWriter) { w.reset() }
+

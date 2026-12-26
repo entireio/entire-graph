@@ -1,0 +1,23 @@
+stats files=4 parsed=4 symbols=5 relations=11 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "consumer.js" JavaScript
+file "direct.js" JavaScript
+file "index.js" JavaScript
+file "source.js" JavaScript
+symbol JavaScript:consumer.js:function:create 2-2 "function create()"
+symbol JavaScript:direct.js:function:createDirect 2-2 "function createDirect()"
+symbol JavaScript:source.js:class:SourceCode 1-1 "class SourceCode"
+symbol JavaScript:source.js:method:SourceCode.constructor 1-1 "constructor()" qualified "SourceCode.constructor" in JavaScript:source.js:class:SourceCode
+symbol JavaScript:source.js:method:SourceCode.run 1-1 "run()" qualified "SourceCode.run" in JavaScript:source.js:class:SourceCode
+CONTAINS JavaScript:source.js:class:SourceCode -> JavaScript:source.js:method:SourceCode.constructor exact 1 file/symbol
+CONTAINS JavaScript:source.js:class:SourceCode -> JavaScript:source.js:method:SourceCode.run exact 1 file/symbol
+DEFINES file:consumer.js -> JavaScript:consumer.js:function:create exact 1 file/symbol
+DEFINES file:direct.js -> JavaScript:direct.js:function:createDirect exact 1 file/symbol
+DEFINES file:source.js -> JavaScript:source.js:class:SourceCode exact 1 file/symbol
+DEFINES file:source.js -> JavaScript:source.js:method:SourceCode.constructor exact 1 file/symbol
+DEFINES file:source.js -> JavaScript:source.js:method:SourceCode.run exact 1 file/symbol
+IMPORTS file:consumer.js -> file:index.js import_resolved 0.95 module/file
+IMPORTS file:direct.js -> file:source.js import_resolved 0.95 module/file
+IMPORTS file:index.js -> file:source.js import_resolved 0.95 module/file
+SIMILAR_TO JavaScript:source.js:method:SourceCode.constructor -> JavaScript:source.js:method:SourceCode.run pattern 1 workspace/symbol
+records sha256 6960129d289f1cbb95c098700af95fa70bc5c69e246a6768c1c68f54e0098b1b

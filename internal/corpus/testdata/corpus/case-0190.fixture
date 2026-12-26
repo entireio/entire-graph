@@ -1,0 +1,5 @@
+fixture-archive v1
+file "moved/a.py" 24
+def old():
+    return 1
+

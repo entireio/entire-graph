@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=7 relations=17 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "f.ts" TypeScript
+symbol TypeScript:f.ts:function:createApp 1-8 "function createApp(db: string)"
+symbol TypeScript:f.ts:function:load 2-2 "load = () =>" in TypeScript:f.ts:function:createApp
+symbol TypeScript:f.ts:function:save 3-3 "save = function ()" in TypeScript:f.ts:function:createApp
+symbol TypeScript:f.ts:method:read 5-5 "read()" in TypeScript:f.ts:function:createApp
+symbol TypeScript:f.ts:function:helper 9-9 "function helper()"
+symbol TypeScript:f.ts:function:makeSvc 10-10 "makeSvc = () =>"
+symbol TypeScript:f.ts:method:ping 10-10 "ping()"
+CALLS TypeScript:f.ts:function:createApp -> TypeScript:f.ts:function:helper exact 0.92 file/symbol
+CALLS TypeScript:f.ts:function:load -> TypeScript:f.ts:function:helper exact 0.92 file/symbol
+CALLS TypeScript:f.ts:function:makeSvc -> TypeScript:f.ts:function:helper exact 0.92 file/symbol
+CALLS TypeScript:f.ts:function:save -> TypeScript:f.ts:function:load exact 0.92 file/symbol
+CALLS TypeScript:f.ts:method:ping -> TypeScript:f.ts:function:helper exact 0.92 file/symbol
+CALLS TypeScript:f.ts:method:read -> TypeScript:f.ts:function:save exact 0.92 file/symbol
+CONTAINS TypeScript:f.ts:function:createApp -> TypeScript:f.ts:function:load exact 1 file/symbol
+CONTAINS TypeScript:f.ts:function:createApp -> TypeScript:f.ts:function:save exact 1 file/symbol
+CONTAINS TypeScript:f.ts:function:createApp -> TypeScript:f.ts:method:read exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:createApp exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:helper exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:load exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:makeSvc exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:save exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:method:ping exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:method:read exact 1 file/symbol
+SIMILAR_TO TypeScript:f.ts:function:makeSvc -> TypeScript:f.ts:method:ping pattern 1 workspace/symbol
+records sha256 668387197213530b72d2841acdeeac668427c93983c93c74c934e8aaefc175da

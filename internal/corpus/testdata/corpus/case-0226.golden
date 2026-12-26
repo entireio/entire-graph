@@ -1,0 +1,78 @@
+stats files=2 parsed=2 symbols=19 relations=54 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Repo.cs" C#
+file "Svc.cs" C#
+symbol C#:Repo.cs:class:Repo 2-5 "public class Repo"
+symbol C#:Repo.cs:method:Repo.Save 3-3 "public void Save()" qualified "Repo.Save" in C#:Repo.cs:class:Repo
+symbol C#:Repo.cs:method:Repo.Load 4-4 "public void Load()" qualified "Repo.Load" in C#:Repo.cs:class:Repo
+symbol C#:Repo.cs:class:BaseSvc 6-9 "public class BaseSvc"
+symbol C#:Repo.cs:field:BaseSvc._baseRepo 7-7 "_baseRepo Repo" qualified "BaseSvc._baseRepo" in C#:Repo.cs:class:BaseSvc
+symbol C#:Repo.cs:method:BaseSvc.Common 8-8 "public void Common()" qualified "BaseSvc.Common" in C#:Repo.cs:class:BaseSvc
+symbol C#:Svc.cs:class:Svc 3-38 "public class Svc : BaseSvc"
+symbol C#:Svc.cs:field:Svc._repo 4-4 "_repo Repo" qualified "Svc._repo" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:field:Svc.Prop 5-5 "Prop Repo" qualified "Svc.Prop" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.Svc 6-8 "public Svc(Repo repo)" qualified "Svc.Svc" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaField 9-11 "public void ViaField()" qualified "Svc.ViaField" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaProp 12-14 "public void ViaProp()" qualified "Svc.ViaProp" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaParam 15-17 "public void ViaParam(Repo r)" qualified "Svc.ViaParam" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaLocal 18-21 "public void ViaLocal()" qualified "Svc.ViaLocal" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaTyped 22-25 "public void ViaTyped()" qualified "Svc.ViaTyped" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaThis 26-28 "public void ViaThis()" qualified "Svc.ViaThis" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaBase 29-31 "public void ViaBase()" qualified "Svc.ViaBase" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaImplicit 32-34 "public void ViaImplicit()" qualified "Svc.ViaImplicit" in C#:Svc.cs:class:Svc
+symbol C#:Svc.cs:method:Svc.ViaInherited 35-37 "public void ViaInherited()" qualified "Svc.ViaInherited" in C#:Svc.cs:class:Svc
+CALLS C#:Svc.cs:method:Svc.ViaBase -> C#:Repo.cs:method:BaseSvc.Common type_inferred 0.88 module/symbol
+CALLS C#:Svc.cs:method:Svc.ViaField -> C#:Repo.cs:method:Repo.Save type_inferred 0.8 module/symbol
+CALLS C#:Svc.cs:method:Svc.ViaImplicit -> C#:Repo.cs:method:BaseSvc.Common name_only 0.68 workspace/symbol
+CALLS C#:Svc.cs:method:Svc.ViaInherited -> C#:Repo.cs:method:Repo.Load type_inferred 0.8 module/symbol
+CALLS C#:Svc.cs:method:Svc.ViaLocal -> C#:Repo.cs:method:Repo.Save type_inferred 0.85 module/symbol
+CALLS C#:Svc.cs:method:Svc.ViaParam -> C#:Repo.cs:method:Repo.Save type_inferred 0.83 module/symbol
+CALLS C#:Svc.cs:method:Svc.ViaProp -> C#:Repo.cs:method:Repo.Save type_inferred 0.8 module/symbol
+CALLS C#:Svc.cs:method:Svc.ViaThis -> C#:Repo.cs:method:Repo.Save type_inferred 0.75 module/symbol
+CONSTRUCTS C#:Svc.cs:method:Svc.ViaLocal -> C#:Repo.cs:class:Repo import_resolved 0.86 module/symbol
+CONTAINS C#:Repo.cs:class:BaseSvc -> C#:Repo.cs:field:BaseSvc._baseRepo exact 1 file/symbol
+CONTAINS C#:Repo.cs:class:BaseSvc -> C#:Repo.cs:method:BaseSvc.Common exact 1 file/symbol
+CONTAINS C#:Repo.cs:class:Repo -> C#:Repo.cs:method:Repo.Load exact 1 file/symbol
+CONTAINS C#:Repo.cs:class:Repo -> C#:Repo.cs:method:Repo.Save exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:field:Svc.Prop exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:field:Svc._repo exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.Svc exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaBase exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaField exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaImplicit exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaInherited exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaLocal exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaParam exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaProp exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaThis exact 1 file/symbol
+CONTAINS C#:Svc.cs:class:Svc -> C#:Svc.cs:method:Svc.ViaTyped exact 1 file/symbol
+DEFINES file:Repo.cs -> C#:Repo.cs:class:BaseSvc exact 1 file/symbol
+DEFINES file:Repo.cs -> C#:Repo.cs:class:Repo exact 1 file/symbol
+DEFINES file:Repo.cs -> C#:Repo.cs:field:BaseSvc._baseRepo exact 1 file/symbol
+DEFINES file:Repo.cs -> C#:Repo.cs:method:BaseSvc.Common exact 1 file/symbol
+DEFINES file:Repo.cs -> C#:Repo.cs:method:Repo.Load exact 1 file/symbol
+DEFINES file:Repo.cs -> C#:Repo.cs:method:Repo.Save exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:class:Svc exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:field:Svc.Prop exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:field:Svc._repo exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.Svc exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaBase exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaField exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaImplicit exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaInherited exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaLocal exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaParam exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaProp exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaThis exact 1 file/symbol
+DEFINES file:Svc.cs -> C#:Svc.cs:method:Svc.ViaTyped exact 1 file/symbol
+EXTENDS C#:Svc.cs:class:Svc -> C#:Repo.cs:class:BaseSvc name_only 0.7 module/symbol
+IMPORTS file:Svc.cs -> file:Repo.cs import_resolved 0.86 module/file
+INHERITS C#:Svc.cs:class:Svc -> C#:Repo.cs:class:BaseSvc name_only 0.7 module/symbol
+PARAM_TYPE C#:Svc.cs:method:Svc.Svc -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
+PARAM_TYPE C#:Svc.cs:method:Svc.ViaParam -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
+READS_FIELD C#:Svc.cs:method:Svc.ViaThis -> C#:Svc.cs:field:Svc._repo type_inferred 0.9 file/symbol
+USES_TYPE C#:Repo.cs:class:BaseSvc -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE C#:Svc.cs:class:Svc -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE C#:Svc.cs:method:Svc.Svc -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
+USES_TYPE C#:Svc.cs:method:Svc.ViaParam -> C#:Repo.cs:class:Repo import_resolved 0.85 module/symbol
+records sha256 bad14d0e18fad615fa40960660fbd5f64311c5e6eb0d5391eb91353693ee3242

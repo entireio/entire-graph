@@ -1,0 +1,42 @@
+stats files=7 parsed=7 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/bin/b.rs" Rust
+file "src/c.rs" Rust
+file "src/de.rs" Rust
+file "src/dev.rs" Rust
+file "src/lib.rs" Rust
+file "src/util.rs" Rust
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:import:serde::de::{self} import "serde::de::{self}"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:src/bin/b.rs:function:main 2-2 "fn main()"
+symbol Rust:src/c.rs:function:c 4-4 "pub fn c()"
+symbol Rust:src/de.rs:function:local_de 1-1 "pub fn local_de()"
+symbol Rust:src/dev.rs:struct:SystemRunner 1-1 "pub struct SystemRunner"
+symbol Rust:src/dev.rs:function:start 2-2 "pub fn start()"
+symbol Rust:src/util.rs:function:helper 1-1 "pub fn helper()"
+CALLS Rust:src/bin/b.rs:function:main -> Rust:src/dev.rs:function:start import_resolved 0.84 module/symbol
+CALLS Rust:src/c.rs:function:c -> Rust:src/dev.rs:function:start name_only 0.68 workspace/symbol
+CALLS Rust:src/c.rs:function:c -> Rust:src/util.rs:function:helper import_resolved 0.84 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/bin/b.rs -> Rust:src/bin/b.rs:function:main exact 1 file/symbol
+DEFINES file:src/c.rs -> Rust:src/c.rs:function:c exact 1 file/symbol
+DEFINES file:src/de.rs -> Rust:src/de.rs:function:local_de exact 1 file/symbol
+DEFINES file:src/dev.rs -> Rust:src/dev.rs:function:start exact 1 file/symbol
+DEFINES file:src/dev.rs -> Rust:src/dev.rs:struct:SystemRunner exact 1 file/symbol
+DEFINES file:src/util.rs -> Rust:src/util.rs:function:helper exact 1 file/symbol
+IMPORTS file:src/bin/b.rs -> file:src/dev.rs import_resolved 0.88 module/file
+IMPORTS file:src/c.rs -> external:import:serde::de::{self} name_only 0.8 external/external
+IMPORTS file:src/c.rs -> file:src/dev.rs import_resolved 0.88 module/file
+IMPORTS file:src/c.rs -> file:src/util.rs import_resolved 0.88 module/file
+records sha256 670c81be16e2926c25d8cc057516cd1c87a8c25132932ec1e2012bc88e88db3e

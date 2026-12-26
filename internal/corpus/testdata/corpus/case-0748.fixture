@@ -1,0 +1,11 @@
+fixture-archive v1
+file "ctl.ts" 64
+import {run} from './runner';
+export function c(){return run()}
+
+file "main.ts" 81
+export async function go(){ const m = await import('./runner'); return m.run() }
+
+file "runner.ts" 32
+export function run(){return 1}
+

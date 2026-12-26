@@ -1,0 +1,23 @@
+fixture-archive v1
+file "a.py" 390
+class Base:
+    def over(self):
+        return 0
+    @classmethod
+    def make(cls):
+        return cls()
+    def plain(self):
+        return 1
+
+class Child(Base):
+    def over(self):
+        return super().over()
+    @classmethod
+    def build(cls):
+        return cls.make()
+    @classmethod
+    def own(cls):
+        return cls.build()
+    def viaself(self):
+        return self.plain()
+

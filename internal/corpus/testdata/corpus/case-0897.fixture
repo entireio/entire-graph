@@ -1,0 +1,25 @@
+fixture-archive v1
+file "a/ctl.ts" 127
+import { requestId } from '../b/spec';
+export function run3() {
+  function inner() { return requestId(); }
+  return inner();
+}
+
+file "a/job.ts" 182
+export function run(today: string) {
+  const requestId = `job-${today}`;
+  function inner() { submit({ requestId }); submit(requestId); }
+  inner();
+}
+function submit(x: unknown) {}
+
+file "a/job2.ts" 111
+export function run2(requestId: () => string) {
+  function inner() { return requestId(); }
+  return inner();
+}
+
+file "b/spec.ts" 52
+export function requestId(): string { return 'x'; }
+

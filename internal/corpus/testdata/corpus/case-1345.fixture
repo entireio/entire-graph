@@ -1,0 +1,16 @@
+fixture-archive v1
+file "A.kt" 377
+package com.x
+
+open class Base { open fun run() {} }
+interface Greeter { fun greet() }
+class Plain : Base() { override fun run() {} }
+class Impl : Greeter { override fun greet() {} }
+@Deprecated("x")
+class Annotated : Base() { override fun run() {} }
+@AndroidEntryPoint
+class Marked : Base()
+object Single { fun go() = 1 }
+data class P(val x: Int)
+fun caller() { Single.go() }
+

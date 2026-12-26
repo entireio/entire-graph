@@ -1,0 +1,22 @@
+stats files=3 parsed=3 symbols=7 relations=9 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+file "control.cpp" C++
+file "lam.cpp" C++
+symbol C++:a.cpp:function:real 1-1 "void real()"
+symbol C++:a.cpp:function:caller 2-4 "void caller()"
+symbol C++:a.cpp:function:caller2 5-7 "void caller2(int (*real)(int))"
+symbol C++:control.cpp:function:real2 1-1 "void real2()"
+symbol C++:control.cpp:function:callerc 2-4 "void callerc()"
+symbol C++:lam.cpp:function:process 1-1 "void process()"
+symbol C++:lam.cpp:function:lamcaller 2-5 "void lamcaller()"
+CALLS C++:control.cpp:function:callerc -> C++:control.cpp:function:real2 exact 0.92 file/symbol
+CALLS C++:lam.cpp:function:lamcaller -> C++:lam.cpp:function:process exact 0.92 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:caller exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:caller2 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:real exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:function:callerc exact 1 file/symbol
+DEFINES file:control.cpp -> C++:control.cpp:function:real2 exact 1 file/symbol
+DEFINES file:lam.cpp -> C++:lam.cpp:function:lamcaller exact 1 file/symbol
+DEFINES file:lam.cpp -> C++:lam.cpp:function:process exact 1 file/symbol
+records sha256 a4a2a0baa5a19e2d6cf65e8d2b08c749440702494a1f4e48be5e5139b2d624c6

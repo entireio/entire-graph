@@ -3,25 +3,53 @@ use serde_json::Value;
 
 #[path = "csharp.rs"]
 mod csharp;
+pub(super) use csharp::namespace_changes as csharp_namespaces;
+#[path = "module_calls.rs"]
+mod module_calls;
 #[path = "packages.rs"]
 mod packages;
 #[path = "rust_modules.rs"]
 mod rust_modules;
 pub(super) use rust_modules::{mask_codegen, rust_bindings};
 
+// Scan masked source at statement boundaries. Re-exports with a following
+// "from" cannot make a same-named private declaration visible.
+pub(super) fn local_export_lists(code: &str) -> impl Iterator<Item = &str> {
+    // Leave '}' available as the next statement's boundary.
+    re!(r"(?m)(?:^|[;}])\s*export\s*\{([^}]+)")
+        .captures_iter(code)
+        .filter_map(|cap| {
+            let tail = code[cap.get(0)?.end()..].strip_prefix('}')?;
+            if re!(r"^\s*from\b").is_match(tail) {
+                return None;
+            }
+            Some(cap.get(1)?.as_str())
+        })
+}
+
+type PythonExports = HashMap<String, Option<(usize, String)>>;
+
 pub struct Modules<'a> {
+    pub(super) type_imports: type_imports::Index<'a>,
     local: structure::Index,
+    declared: HashMap<(&'a str, &'a str), Option<usize>>,
+    pubspecs: HashMap<&'a str, &'a str>,
     inv: &'a Inventory,
     go: HashMap<String, usize>,
     packages_by_name: packages::Packages,
     python: python_modules::Registry,
+    // None is a package attribute defined here, Some forwards to another module.
+    python_exports: HashMap<usize, std::sync::OnceLock<PythonExports>>,
     python_suffixes: HashSet<&'a str>,
     csharp: csharp::Registry,
     rust: rust_modules::Registry,
-    js_maps: js_maps::Maps,
+    pub(super) js_maps: js_maps::Maps,
     javascript: HashMap<&'a str, usize>,
     packages: Vec<Package>,
+    pub(super) reexports: HashMap<&'a str, Vec<String>>,
     exports: HashMap<usize, HashMap<String, Vec<usize>>>,
+    local_exports: HashMap<usize, HashMap<String, String>>,
+    named_exports: HashMap<usize, HashMap<String, Vec<(usize, String)>>>,
 }
 
 struct Package {
@@ -29,27 +57,45 @@ struct Package {
     name: String,
     exports: Value,
 }
-pub(super) fn target(value: &Value) -> Option<&str> {
+pub(super) fn target<'a>(value: &'a Value, conditions: &[String]) -> Option<&'a str> {
     match value {
         Value::String(s) => Some(s.trim()).filter(|s| !s.is_empty()),
-        Value::Array(values) => values.iter().find_map(target),
-        Value::Object(m) => ["import", "module", "browser", "default", "types", "require"]
+        Value::Array(values) => values.iter().find_map(|v| target(v, conditions)),
+        // Conditional exports and imports are ordered by the manifest.
+        // customConditions only enables additional branches.
+        Value::Object(m) => m
             .iter()
-            .filter_map(|&k| m.get(k))
-            .chain(m.values())
-            .find_map(target),
+            .filter(|(key, _)| {
+                matches!(key.as_str(), "import" | "node" | "default") || conditions.contains(key)
+            })
+            .find_map(|(_, value)| target(value, conditions))
+            .or_else(|| {
+                ["module", "browser", "require"]
+                    .iter()
+                    .filter_map(|key| m.get(*key))
+                    .find_map(|v| target(v, conditions))
+            })
+            // Declaration files describe types, not executable calls. Prefer
+            // implementation targets and retain the existing last-resort
+            // lookup for packages publishing only custom conditions.
+            .or_else(|| {
+                m.iter()
+                    .filter(|(key, _)| *key != "types" && !key.starts_with('.'))
+                    .find_map(|(_, v)| target(v, conditions))
+            })
+            .or_else(|| m.get("types").and_then(|v| target(v, conditions))),
         _ => None,
     }
 }
 
-fn lookup_export(exports: &Value, key: &str) -> Option<String> {
+fn lookup_export(exports: &Value, key: &str, conditions: &[String]) -> Option<String> {
     if exports
         .as_object()
         .is_some_and(|m| m.keys().any(|k| k.starts_with('.')))
     {
-        js_maps::mapped(exports, key)
+        js_maps::mapped(exports, key, conditions)
     } else if key == "." {
-        target(exports).map(str::to_owned)
+        target(exports, conditions).map(str::to_owned)
     } else {
         None
     }
@@ -68,12 +114,79 @@ pub fn clean(root: &str, module: &str) -> String {
     }
     parts.join("/")
 }
-fn go_module(content: &[u8]) -> Option<&str> {
-    std::str::from_utf8(content).ok()?.lines().find_map(|s| {
-        s.trim()
-            .strip_prefix("module ")
-            .map(|s| s.trim().trim_matches('"'))
-    })
+// Keep file-level imports and the full call pass on the same module roots.
+pub(super) fn go_roots(inv: &Inventory) -> HashMap<&str, &str> {
+    inv.manifests
+        .iter()
+        .filter(|(path, _)| path.as_str() == "go.mod" || path.ends_with("/go.mod"))
+        .filter_map(|(path, bytes)| {
+            let (_, name) = crate::inventory::go_module(bytes)?;
+            Some((directory(path), name))
+        })
+        .collect()
+}
+
+pub(super) fn go_package(roots: &HashMap<&str, &str>, dir: &str) -> Option<String> {
+    let mut root = dir;
+    loop {
+        if let Some(module) = roots.get(root) {
+            let sub = dir[root.len()..].trim_start_matches('/');
+            return Some(if sub.is_empty() {
+                module.to_string()
+            } else {
+                format!("{module}/{sub}")
+            });
+        }
+        if root.is_empty() {
+            return None;
+        }
+        root = directory(root);
+    }
+}
+
+// Include both the line-based IMPORTS spelling and the expanded CALLS
+// bindings. A crate item can bind to its enclosing module, including
+// through a re-export. Tracking only the last path component misses that.
+pub(crate) fn rust_import_names(content: &[u8]) -> std::collections::BTreeSet<String> {
+    let text = String::from_utf8_lossy(content);
+    let mut specs = std::collections::BTreeSet::new();
+    for line in text.lines() {
+        if let Some(c) = imports::rust_use_pattern().captures(line) {
+            specs.insert(c[1].trim().to_owned());
+        }
+    }
+    rust_bindings(&text, &mut |_, spec| {
+        specs.insert(spec.to_owned());
+    });
+    specs
+}
+
+pub(crate) fn rust_targets<'a>(inv: &'a Inventory) -> impl Fn(&str, &str) -> Option<&'a str> {
+    let registry = rust_modules::Registry::new(inv);
+    move |path, spec| {
+        registry
+            .resolve(path, spec)
+            .map(|i| inv.files[i].path.as_str())
+    }
+}
+
+// File IMPORTS edges use the first package member in inventory order,
+// preferring a non-test file. Cache validation must use exactly that choice.
+pub(crate) fn go_targets(inv: &Inventory) -> HashMap<String, usize> {
+    let roots = go_roots(inv);
+    let mut go = HashMap::new();
+    for (i, f) in inv.files.iter().enumerate() {
+        if f.path.ends_with(".go") {
+            if let Some(key) = go_package(&roots, directory(&f.path)) {
+                let key = crate::unicode::nfc(&key).into_owned();
+                let old = go.entry(key).or_insert(i);
+                if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
+                    *old = i;
+                }
+            }
+        }
+    }
+    go
 }
 
 // A selective inventory may omit a manifest while retaining sources whose
@@ -91,6 +204,29 @@ pub(super) fn manifest_sources(inv: &Inventory) -> impl Iterator<Item = (&str, &
 }
 
 impl<'a> Modules<'a> {
+    // Keep stub-only declarations, but do not let a duplicate stub
+    // displace an implementation in the workspace call and type indexes.
+    // Build one temporary set per paired stub, not a scan per declaration.
+    pub(super) fn workspace_symbols(&self, file: &'a File) -> impl Iterator<Item = &'a Symbol> {
+        let implemented = file
+            .path
+            .strip_suffix(".pyi")
+            .and_then(|stem| self.file(&format!("{stem}.py")))
+            .map(|source| {
+                source
+                    .symbols
+                    .iter()
+                    .filter(|s| !s.local)
+                    .map(|s| (&s.qualified_name, &s.kind))
+                    .collect::<HashSet<_>>()
+            });
+        file.symbols.iter().filter(move |s| {
+            !implemented
+                .as_ref()
+                .is_some_and(|known| known.contains(&(&s.qualified_name, &s.kind)))
+        })
+    }
+
     pub(super) fn python_module_exists(&self, spec: &str) -> bool {
         self.python_suffixes
             .contains(spec.replace('.', "/").as_str())
@@ -100,24 +236,50 @@ impl<'a> Modules<'a> {
         self.inv.full
     }
 
+    pub(super) fn scope_timeout_us(&self) -> Option<u64> {
+        self.inv.scope_timeout.as_ref().map(|(micros, _)| *micros)
+    }
+
     pub fn new(inv: &'a Inventory) -> Self {
+        let type_imports = type_imports::Index::new(inv);
         let mut this = Self {
             local: Default::default(),
+            declared: HashMap::new(),
+            pubspecs: HashMap::new(),
             inv,
-            go: HashMap::new(),
-            packages_by_name: packages::Packages::new(inv),
+            go: go_targets(inv),
+            packages_by_name: packages::Packages::new(inv, &type_imports),
             python: python_modules::Registry::new(inv),
+            python_exports: HashMap::new(),
             python_suffixes: HashSet::new(),
-            csharp: csharp::Registry::new(inv),
+            csharp: csharp::Registry::new(inv, &type_imports),
+            type_imports,
             rust: rust_modules::Registry::new(inv),
             js_maps: js_maps::Maps::new(inv),
             javascript: HashMap::new(),
             packages: Vec::new(),
             exports: HashMap::new(),
+            reexports: HashMap::new(),
+            named_exports: HashMap::new(),
+            local_exports: HashMap::new(),
         };
-        let module = inv.manifests.get("go.mod").and_then(|s| go_module(s));
         for (i, f) in inv.files.iter().enumerate() {
             this.local.push_file(&f.path, i);
+            if f.language == "Python" && stem(&f.path).ends_with("/__init__") {
+                this.python_exports.insert(i, Default::default());
+            }
+            if matches!(f.language.as_str(), "Perl" | "Elixir") {
+                for s in f.symbols.iter().filter(|s| s.kind == "module") {
+                    this.declared
+                        .entry((&f.language, &s.qualified_name))
+                        .and_modify(|prev| {
+                            if *prev != Some(i) {
+                                *prev = None
+                            }
+                        })
+                        .or_insert(Some(i));
+                }
+            }
             // Strict dotted Python calls accept any source root. Index
             // borrowed suffixes once instead of rescanning all repository
             // paths for each "from pkg import sub" binding.
@@ -134,22 +296,8 @@ impl<'a> Modules<'a> {
                     }
                 }
             }
-            let dir = directory(&f.path);
-            if f.path.ends_with(".go") {
-                if let Some(module) = module {
-                    let key = if dir.is_empty() {
-                        module.to_owned()
-                    } else {
-                        format!("{module}/{dir}")
-                    };
-                    let old = this.go.entry(key).or_insert(i);
-                    if inv.files[*old].path.ends_with("_test.go") && !f.path.ends_with("_test.go") {
-                        *old = i;
-                    }
-                }
-            }
             if js(&f.language) {
-                let key = if f.language == "Vue" {
+                let key = if matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
                     f.path.as_str()
                 } else {
                     stem(&f.path)
@@ -160,7 +308,37 @@ impl<'a> Modules<'a> {
                 }
             }
         }
+        // A committed symlink to a listed file resolves to that file, so an
+        // import through the link names the target. Links to anything else
+        // were never sent.
+        for (alias, target) in &inv.aliases {
+            let Some(i) = this.local.file(target) else {
+                continue;
+            };
+            this.local.push_file(alias, i);
+            let f = &inv.files[i];
+            if js(&f.language) {
+                let key = if matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
+                    alias.as_str()
+                } else {
+                    stem(alias)
+                };
+                this.javascript.entry(key).or_insert(i);
+                if let Some(root) = key.strip_suffix("/index") {
+                    this.javascript.entry(root).or_insert(i);
+                }
+            }
+        }
         for (path, content) in manifest_sources(inv) {
+            if path == "pubspec.yaml" || path.ends_with("/pubspec.yaml") {
+                // A nested pubspec starts a new package even if its name
+                // cannot be read. Never fall through to the parent's lib/.
+                let name = std::str::from_utf8(content).ok().and_then(|text| {
+                    re!(r#"(?m)^name:[ \t]*['"]?([a-zA-Z_][a-zA-Z_0-9]*)['"]?[ \t]*(?:#.*)?\r?$"#)
+                        .captures(text)?.get(1).map(|v|v.as_str())
+                }).unwrap_or("");
+                this.pubspecs.insert(directory(path), name);
+            }
             if path == "package.json" || path.ends_with("/package.json") {
                 if let Ok(mut v) = serde_json::from_slice::<Value>(content) {
                     if let Some(name) = v
@@ -190,18 +368,89 @@ impl<'a> Modules<'a> {
             if !source.contains("export") {
                 continue;
             }
+            let defaults = source.contains("default") || source.contains("module");
+            let local_lists = defaults || source.contains(" as");
+            if !local_lists && !source.contains("from") {
+                continue;
+            }
+            // Use one byte-preserving mask for declarations, CommonJS
+            // assignments and export lists. Quoted module paths still come
+            // from the original source at the same offsets.
+            let code = resolver::masked(&source);
+            if let Some((name, _)) = crate::syntax::anonymous_default(&file.path, code.as_bytes()) {
+                this.local_exports
+                    .entry(i)
+                    .or_default()
+                    .insert("default".into(), name.to_owned());
+            } else if defaults {
+                let name = re!(
+                    r"(?m)(?:^|[;}])\s*(?:export\s+default\s+|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)(?:async\s+)?(?:function\s*\*?|class)\s+([A-Za-z_$][\w$]*)"
+                ).captures(&code).and_then(|m| m.get(1)).or_else(|| {
+                    // Only balanced parentheses around a single identifier are transparent.
+                    let m = re!(
+                        r"(?m)(?:^|[;}])\s*(?:export\s+default\b\s*|(?:module\s*\.\s*exports(?:\s*\.\s*default)?|exports\s*\.\s*default)\s*=\s*)((?:\(\s*)*)([A-Za-z_$][\w$]*)((?:\s*\))*)[ \t\r]*(?:;|$)"
+                    ).captures(&code)?;
+                    if m[1].matches('(').count() != m[3].matches(')').count() {
+                        return None;
+                    }
+                    m.get(2)
+                });
+                if let Some(name) = name {
+                    this.local_exports
+                        .entry(i)
+                        .or_default()
+                        .insert("default".into(), name.as_str().to_owned());
+                }
+            }
+            // Local lists map a public name to a declaration in the same file.
+            if local_lists {
+                for list in local_export_lists(&code) {
+                    for item in list.split(',') {
+                        let mut parts = item.split_whitespace();
+                        if let (Some(local), Some("as"), Some(public), None) =
+                            (parts.next(), parts.next(), parts.next(), parts.next())
+                        {
+                            if local != "type" {
+                                this.local_exports
+                                    .entry(i)
+                                    .or_default()
+                                    .entry(public.to_owned())
+                                    .and_modify(String::clear)
+                                    .or_insert_with(|| local.to_owned());
+                            }
+                        }
+                    }
+                }
+            }
             for cap in
-                re!(r#"(?m)^\s*export\s+(?:type\s+)?(?:\{([^}]+)\}|\*)\s+from\s+['"]([^'"]+)['"]"#)
+                re!(r#"(?m)(?:^|[;}])\s*(export)\s+(?:type\s+)?(?:\{([^}]*)\}|\*(?:\s+as\s+([A-Za-z_$][\w$]*))?)\s*from\s*['"]([^'"]+)['"]"#)
                     .captures_iter(&source)
             {
-                let Some((to, ..)) = this.resolve(&file.path, &cap[2]) else {
+                if !code
+                    .get(cap.get(1).unwrap().range())
+                    .is_some_and(|text| text == "export")
+                {
+                    continue;
+                }
+                this.reexports.entry(&file.path).or_default().push(cap[4].to_owned());
+                let Some((to, ..)) = this.resolve(&file.path, &cap[4]) else {
                     continue;
                 };
                 let entries = this.exports.entry(i).or_default();
-                if let Some(names) = cap.get(1) {
-                    let names = re!(r"//[^\n]*").replace_all(names.as_str(), "");
+                if let Some(namespace)=cap.get(3) {
+                    this.named_exports.entry(i).or_default().entry(namespace.as_str().into()).or_default().push((to,"*".into()));
+                } else if let Some(names) = cap.get(2) {
+                    let Some(names) = code.get(names.range()) else {
+                        continue;
+                    };
                     for item in names.split(',') {
                         let (original, local) = imports::names(item);
+                        this.named_exports
+                            .entry(i)
+                            .or_default()
+                            .entry(local.to_owned())
+                            .or_default()
+                            .push((to, original.to_owned()));
                         for name in [original, local] {
                             if !name.is_empty() {
                                 entries.entry(name.to_owned()).or_default().push(to);
@@ -218,7 +467,18 @@ impl<'a> Modules<'a> {
 
     fn javascript_target(&self, pkg: &Package, module: &str) -> Option<usize> {
         let module = module.trim().strip_prefix("./").unwrap_or(module);
-        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx") {
+        if matches!(extension(module), "mjs" | "cjs" | "mts" | "cts") {
+            let target = clean(&pkg.root, module);
+            return self
+                .local
+                .file(&target)
+                .or_else(|| match extension(module) {
+                    "mjs" => self.local.file(&format!("{}.mts", stem(&target))),
+                    "cjs" => self.local.file(&format!("{}.cts", stem(&target))),
+                    _ => None,
+                });
+        }
+        let module = if matches!(extension(module), "js" | "jsx" | "ts" | "tsx" | "ets") {
             stem(module)
         } else {
             module
@@ -236,17 +496,114 @@ impl<'a> Modules<'a> {
             .copied()
     }
 
+    // Whether a JVM file in this repository declares the package.
+    pub fn jvm_package(&self, name: &str) -> bool {
+        self.packages_by_name.jvm_package(name)
+    }
+
+    // PHP searches the include path, then the including file's directory.
+    // Without a configured include path, try that directory, then the root.
+    // A ./ or ../ path is relative to the including file only.
+    fn php_include(&self, path: &str, spec: &str) -> Option<usize> {
+        let spec = spec.trim();
+        let lower = spec.to_ascii_lowercase();
+        if !spec.contains('/')
+            && ![".php", ".inc", ".phtml"]
+                .iter()
+                .any(|e| lower.ends_with(e))
+        {
+            return None;
+        }
+        if spec.contains("://") || spec.starts_with('/') {
+            return None;
+        }
+        let near = self.local.file(&clean(directory(path), spec));
+        if spec.starts_with("./") || spec.starts_with("../") {
+            return near;
+        }
+        near.or_else(|| self.local.file(&clean("", spec)))
+    }
+
+    // The file declaring a C# type, else the namespace of that name.
+    pub(super) fn csharp_type(&self, spec: &str) -> Option<(usize, f64, &'static str)> {
+        self.csharp
+            .resolve_type(spec)
+            .or_else(|| self.csharp.resolve(spec))
+    }
+
+    // The local file of the Rust module that a whole path names, if any.
+    pub(super) fn rust_module(&self, path: &str, spec: &str) -> Option<usize> {
+        self.rust.module(path, spec)
+    }
+
+    // Files a PHP source includes. Their functions are global once loaded.
+    // Includes are followed transitively, with cycle detection and a bound,
+    // so a namespaced function loaded through another file is not missed.
+    pub(super) fn php_included(&self, f: &File) -> Vec<usize> {
+        let mut found = vec![];
+        let mut seen = HashSet::new();
+        let mut queue = vec![(f.path.as_str(), f.content.as_slice())];
+        while let Some((path, content)) = queue.pop() {
+            if found.len() >= 256 {
+                break;
+            }
+            for spec in imports::php_includes(&String::from_utf8_lossy(content)) {
+                let Some(i) = self.php_include(path, &spec) else {
+                    continue;
+                };
+                let file = &self.inv.files[i];
+                if file.path != f.path && seen.insert(i) {
+                    found.push(i);
+                    queue.push((file.path.as_str(), file.content.as_slice()));
+                }
+            }
+        }
+        found.sort_unstable();
+        found
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<(usize, f64, &'static str)> {
+        let ext = extension(path);
+        if ext.eq_ignore_ascii_case("razor") || ext.eq_ignore_ascii_case("cshtml") {
+            return self.csharp.resolve(spec);
+        }
+        if let Some(f) = self
+            .local
+            .file(path)
+            .map(|i| &self.inv.files[i])
+            .filter(|f| f.module_sites.is_some())
+        {
+            return self
+                .module_file(f, spec)
+                .filter(|&i| self.inv.files[i].path != path)
+                .map(|i| (i, 0.9, "module reference resolved to local file"));
+        }
         if let Some(i) = self.local.import(path, spec) {
             return Some((i, 0.95, "relative import resolved to local file"));
         }
         let different = |&i: &usize| self.inv.files[i].path != path;
-        match extension(path) {
+        if ext == "php" {
+            if let Some(i) = self.php_include(path, spec).filter(different) {
+                return Some((i, 0.9, "PHP include resolved to local file"));
+            }
+        }
+        match ext {
             "java" | "kt" | "kts" | "scala" | "sc" | "php" => self
                 .packages_by_name
                 .resolve(path, spec)
                 .filter(|(i, _, _)| different(i)),
-            "py" => self.python.resolve(spec).filter(|(i, _, _)| different(i)),
+            "py" | "pyi" if !spec.starts_with('.') => self
+                .python
+                .resolve(self.inv, path, spec)
+                .or_else(|| {
+                    if self.in_python_package(path) {
+                        return None;
+                    }
+                    let sibling = clean(directory(path), &spec.replace('.', "/"));
+                    self.python
+                        .resolve(self.inv, path, &sibling.replace('/', "."))
+                })
+                .filter(|(i, _, _)| different(i)),
             "cs" => self.csharp.resolve(spec).filter(|(i, _, _)| different(i)),
             "rs" => self.rust.resolve(path, spec).filter(different).map(|i| {
                 (
@@ -257,11 +614,11 @@ impl<'a> Modules<'a> {
             }),
             "go" => self
                 .go
-                .get(spec.trim())
+                .get(crate::unicode::nfc(spec.trim()).as_ref())
                 .copied()
                 .filter(different)
                 .map(|i| (i, 0.93, "Go module import resolved through go.mod")),
-            "js" | "jsx" | "ts" | "tsx" | "vue" if !spec.starts_with('.') => {
+            _ if js_importer(path) && !spec.starts_with('.') => {
                 for pkg in &self.packages {
                     let Some(rest) = spec.strip_prefix(&pkg.name) else {
                         continue;
@@ -271,9 +628,13 @@ impl<'a> Modules<'a> {
                     }
                     let key = format!(".{rest}");
                     let root = pkg.root.is_empty();
-                    if let Some(i) = lookup_export(&pkg.exports, &key)
-                        .and_then(|v| self.javascript_target(pkg, &v))
-                        .filter(different)
+                    if let Some(i) = lookup_export(
+                        &pkg.exports,
+                        &key,
+                        self.js_maps.conditions.as_deref().unwrap_or_default(),
+                    )
+                    .and_then(|v| self.javascript_target(pkg, &v))
+                    .filter(different)
                     {
                         return Some(if root {
                             (
@@ -300,18 +661,145 @@ impl<'a> Modules<'a> {
                         });
                     }
                 }
-                self.js_maps.resolve(path, spec, |key| {
-                    self.javascript
-                        .get(key)
-                        .or_else(|| self.javascript.get(format!("{key}.vue").as_str()))
-                        .copied()
-                        .filter(different)
-                })
+                self.js_maps.resolve(
+                    path,
+                    spec,
+                    |key| {
+                        self.javascript
+                            .get(key)
+                            .or_else(|| self.javascript.get(format!("{key}.vue").as_str()))
+                            .copied()
+                            .filter(different)
+                    },
+                    |file| self.local.file(file).filter(different),
+                )
             }
             _ => None,
         }
     }
 
+    pub(super) fn in_python_package(&self, path: &str) -> bool {
+        let dir = directory(path);
+        ["__init__.py", "__init__.pyi"]
+            .iter()
+            .any(|name| self.local.file(&clean(dir, name)).is_some())
+    }
+
+    fn scan_python_initializer(
+        &self,
+        i: usize,
+        sites: bool,
+    ) -> (PythonExports, crate::syntax::python_scopes::Scopes) {
+        let file = &self.inv.files[i];
+        let mut exports = HashMap::new();
+        let content = String::from_utf8_lossy(&file.content);
+        let scopes = crate::syntax::python_scopes::Scopes::with_module_bindings(
+            &content,
+            &file.symbols,
+            sites,
+            |public, binding| {
+                // "from . import util" exposes the submodule itself.
+                if binding.is_some_and(|(member, module)| module == "." && public == member) {
+                    return;
+                }
+                let forwarded = binding.and_then(|(member, module)| {
+                    let (to, ..) = self.resolve(&file.path, module)?;
+                    Some((to, member.to_owned()))
+                });
+                exports.insert(public.to_owned(), forwarded);
+            },
+        );
+        (exports, scopes)
+    }
+
+    // Call resolution consumes each scope when it reaches the file. Other
+    // indexes (notably signatures) only need exports for queried packages.
+    pub(super) fn python_initializers(
+        &self,
+        sites: bool,
+    ) -> HashMap<usize, crate::syntax::python_scopes::Scopes> {
+        let mut initializers = HashMap::new();
+        for (&i, slot) in &self.python_exports {
+            slot.get_or_init(|| {
+                let (exports, scopes) = self.scan_python_initializer(i, sites);
+                initializers.insert(i, scopes);
+                exports
+            });
+        }
+        initializers
+    }
+
+    fn python_bindings(&self, i: usize) -> Option<&PythonExports> {
+        Some(
+            self.python_exports
+                .get(&i)?
+                .get_or_init(|| self.scan_python_initializer(i, false).0),
+        )
+    }
+
+    pub(super) fn python_attribute(&self, i: usize, name: &str) -> bool {
+        self.python_bindings(i)
+            .is_some_and(|exports| exports.contains_key(name))
+    }
+
+    pub(super) fn python_origin(
+        &self,
+        path: &str,
+        module: &str,
+        name: &str,
+    ) -> Option<(&'a str, &str)> {
+        let (mut i, ..) = self.resolve(path, module)?;
+        let mut member = name;
+        for _ in 0..8 {
+            let (to, original) = self.python_bindings(i)?.get(member)?.as_ref()?;
+            if !self
+                .python_bindings(*to)
+                .is_some_and(|exports| exports.get(original).is_some_and(Option::is_some))
+            {
+                return Some((self.path(*to), original));
+            }
+            i = *to;
+            member = original;
+        }
+        None
+    }
+
+    pub(super) fn local_export(&self, i: usize, name: &str) -> Option<&str> {
+        self.local_exports
+            .get(&i)?
+            .get(name)
+            .filter(|s| !s.is_empty())
+            .map(String::as_str)
+    }
+
+    pub(super) fn named_export(&self, i: usize, name: &str) -> Option<(usize, &str)> {
+        let [(target, original)] = self.named_exports.get(&i)?.get(name)?.as_slice() else {
+            return None;
+        };
+        Some((*target, original))
+    }
+    pub(super) fn default_binding(&self, path: &str) -> Option<&str> {
+        self.local_export(self.local.file(path)?, "default")
+    }
+    pub(super) fn js_symbols(&self, path: &str) -> &'a [Symbol] {
+        self.local
+            .file(path)
+            .map_or(&[], |i| self.inv.files[i].symbols.as_slice())
+    }
+    pub(super) fn js_source(&self, path: &str) -> Option<&str> {
+        // This path is already resolved. A stem may name a different sibling.
+        self.local.file(path).map(|i| self.source(i))
+    }
+    pub(super) fn file(&self, path: &str) -> Option<&'a File> {
+        self.inv.files.get(self.local.file(path)?)
+    }
+    pub(super) fn source(&self, i: usize) -> &str {
+        std::str::from_utf8(&self.inv.files[i].content).unwrap_or_default()
+    }
+    pub(super) fn php_function(&self, spec: &str) -> Option<&'a Symbol> {
+        let (file, symbol) = self.packages_by_name.php_function(spec)?;
+        Some(&self.inv.files[file].symbols[symbol])
+    }
     pub fn path(&self, i: usize) -> &'a str {
         &self.inv.files[i].path
     }
@@ -337,5 +825,118 @@ impl<'a> Modules<'a> {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn python_exports_only_scan_requested_packages_outside_call_resolution() {
+    let inv = Inventory {
+        files: ["pkg/__init__.py", "other/__init__.pyi"]
+            .into_iter()
+            .map(|path| File {
+                path: path.into(),
+                language: "Python".into(),
+                content: b"value = 1\n".to_vec(),
+                ..Default::default()
+            })
+            .collect(),
+        ..Default::default()
+    };
+    let modules = Modules::new(&inv);
+    assert!(modules
+        .python_exports
+        .values()
+        .all(|slot| slot.get().is_none()));
+    assert!(modules.python_attribute(0, "value"));
+    assert!(modules.python_exports[&0].get().is_some());
+    assert!(modules.python_exports[&1].get().is_none());
+
+    let calls = Modules::new(&inv);
+    assert_eq!(calls.python_initializers(false).len(), 2);
+    assert!(calls
+        .python_exports
+        .values()
+        .all(|slot| slot.get().is_some()));
+}
+
+#[cfg(test)]
+mod alias_tests {
+    use crate::model::*;
+
+    fn imports(aliases: &[(&str, &str)]) -> Vec<String> {
+        let mut inv = Inventory::default();
+        for (path, src) in [
+            (
+                "app.ts",
+                "import { target } from \"./pkg/link\";\nexport function use() { return target() }\n",
+            ),
+            ("src/real.ts", "export function target() { return 1 }\n"),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "TypeScript".into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.aliases = aliases
+            .iter()
+            .map(|(link, target)| (link.to_string(), target.to_string()))
+            .collect();
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut out = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" {
+                out.push(r.to_id)
+            }
+        });
+        out
+    }
+
+    #[test]
+    fn symlink_alias_keeps_c_include_suffix_unambiguous() {
+        let mut inv = Inventory::default();
+        for (path, language, src) in [
+            ("src/include/foo.h", "C", "int foo(void);\n"),
+            (
+                "main.c",
+                "C",
+                "#include <include/foo.h>\nint main(void) { return foo(); }\n",
+            ),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: language.into(),
+                content: src.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        inv.aliases
+            .insert("mirror/include/foo.h".into(), "src/include/foo.h".into());
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut out = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "IMPORTS" {
+                out.push(r.to_id)
+            }
+        });
+        assert_eq!(out, ["file:src/include/foo.h"]);
+    }
+
+    #[test]
+    fn symlink_alias_resolves_import_to_target() {
+        assert_eq!(
+            imports(&[("pkg/link.ts", "src/real.ts")]),
+            ["file:src/real.ts"]
+        );
+        // Control: without the alias the import names no file.
+        assert_eq!(imports(&[]), ["external:import:./pkg/link"]);
+        // An alias to a file that was not sent resolves nothing.
+        assert_eq!(
+            imports(&[("pkg/link.ts", "src/missing.ts")]),
+            ["external:import:./pkg/link"]
+        );
     }
 }

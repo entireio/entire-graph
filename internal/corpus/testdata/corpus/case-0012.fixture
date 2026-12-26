@@ -1,0 +1,19 @@
+fixture-archive v1
+file "src/direct.ts" 79
+import { alpha } from './util/a';
+export function direct() { return alpha(); }
+
+file "src/main.ts" 90
+import { alpha, beta } from './util';
+export function main() { return alpha() + beta(); }
+
+file "src/util/a.ts" 46
+export function alpha(): number { return 1; }
+
+file "src/util/b.ts" 45
+export function beta(): number { return 2; }
+
+file "src/util/index.ts" 49
+export * from './a';
+export { beta } from './b';
+

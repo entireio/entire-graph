@@ -6,12 +6,22 @@ use std::io::{self, BufRead, Write};
 
 #[derive(Deserialize)]
 struct Request {
+    #[serde(default)]
+    capture_facts: bool,
+    #[serde(default)]
+    capture_resolution: bool,
+    #[serde(default)]
+    compact_relations: bool,
     version: u32,
     key: String,
     profile: String,
     workers: usize,
+    #[serde(default)]
+    scip_sites: bool,
     scope_timeout_us: Option<u64>,
     scope_timeout_label: Option<String>,
+    #[serde(default)]
+    aliases: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -21,15 +31,84 @@ struct Source {
     language: String,
     size: usize,
     skip: bool,
+    // Only supplied for verified, unchanged inputs. Read the private
+    // metadata one symbol at a time after the source bytes.
+    cached: Option<usize>,
+    facts: Option<Box<LocalFacts>>,
+    #[serde(default)]
+    resolution_size: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Cached {
+    vue: Option<Box<VueDeclaration>>,
+    symbol: Symbol,
+    local: bool,
+    bodyless: bool,
+    start: usize,
+    end: usize,
+    line: usize,
+    declaration: usize,
+    #[serde(rename = "js_block")]
+    js_block: [u32; 2],
+    #[serde(default, rename = "js_object_owner")]
+    js_object_owner: u32,
+    params: Option<Box<[String]>>,
+    types: Option<Box<(String, String)>>,
+    linkage: bool,
+    owners: Option<Vec<String>>,
+    definition: String,
+}
+
+// Restore declaration frames on the same bounded workers as the parse misses.
+pub(crate) fn restore_declarations(f: &mut File) -> serde_json::Result<()> {
+    let data = std::mem::take(&mut f.declaration_frame);
+    for line in data.split_inclusive(|&b| b == b'\n') {
+        f.symbols
+            .push(serde_json::from_slice::<Cached>(line)?.restore());
+    }
+    Ok(())
+}
+
+impl Cached {
+    fn restore(self) -> Symbol {
+        let mut s = self.symbol;
+        s.vue = self.vue;
+        s.local = self.local;
+        s.bodyless = self.bodyless;
+        s.source_start_byte = self.start;
+        s.source_end_byte = self.end;
+        s.name_line = self.line;
+        s.declaration_line = self.declaration;
+        s.js_block = self.js_block[0]..self.js_block[1];
+        s.js_object_owner = self.js_object_owner;
+        s.parameter_names = self.params;
+        s.signature_types = self.types;
+        if self.linkage || self.owners.is_some() || !self.definition.is_empty() {
+            s.cpp = Some(Box::new(CppMetadata {
+                c_linkage: self.linkage,
+                owners: self.owners.unwrap_or_default(),
+                definition_name: self.definition,
+            }));
+        }
+        s
+    }
 }
 
 #[derive(Serialize)]
 struct Metadata<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vue: Option<&'a VueDeclaration>,
     symbol: &'a Symbol,
     local: bool,
     bodyless: bool,
     start: usize,
     end: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    js_block: Option<[u32; 2]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    js_object_owner: Option<u32>,
     line: usize,
     declaration: usize,
     params: Option<&'a [String]>,
@@ -37,6 +116,41 @@ struct Metadata<'a> {
     linkage: bool,
     owners: &'a [String],
     definition: &'a str,
+}
+
+// The private index transport can avoid JSON field discovery for the
+// common case. NUL separates fields, LF ends the frame. Use ordinary JSON
+// for arbitrary source text containing either delimiter or for rich rows.
+fn index_relation(out: &mut impl Write, r: &Relation, buf: &mut Vec<u8>) -> io::Result<()> {
+    if !r.warning_codes.is_empty() || r.evidence_dropped != 0 || r.evidence.len() > 1 {
+        return row(out, r);
+    }
+    buf.clear();
+    write!(
+        buf,
+        "\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
+        r.flow_file,
+        r.from_id,
+        r.to_id,
+        r.kind,
+        r.confidence,
+        r.reason,
+        r.relation_scope,
+        r.resolution,
+        r.target_kind
+    )?;
+    if let Some(e) = r.evidence.first() {
+        write!(
+            buf,
+            "\0{}\0{}\0{}\0{}\0{}",
+            e.kind, e.file_path, e.start_line, e.end_line, e.detail
+        )?;
+    }
+    if buf.contains(&b'\n') || buf.iter().filter(|&&b| b == 0).count() != 9 + 5 * r.evidence.len() {
+        return row(out, r);
+    }
+    buf.push(b'\n');
+    out.write_all(buf)
 }
 
 fn row(out: &mut impl Write, value: impl Serialize) -> io::Result<()> {
@@ -52,14 +166,20 @@ pub(crate) fn run() -> io::Result<()> {
     if req.version != 2 || !matches!(req.profile.as_str(), "full" | "fast" | "syntax-only") {
         return Err(io::Error::other("unsupported provider request"));
     }
+    if req.scip_sites && req.profile != "full" {
+        return Err(io::Error::other("SCIP sites require the full profile"));
+    }
     let syntax_only = req.profile == "syntax-only";
     let mut inv = Inventory {
         key: req.key,
         stream_flows: true,
         scope_timeout: req.scope_timeout_us.zip(req.scope_timeout_label),
         full: req.profile == "full",
+        aliases: req.aliases,
         ..Default::default()
     };
+    let mut raw = sha2::Sha256::default();
+    let mut cached = Vec::new();
     loop {
         line.clear();
         input.read_line(&mut line)?;
@@ -71,44 +191,284 @@ pub(crate) fn run() -> io::Result<()> {
         if src.id.is_empty() {
             inv.manifests.insert(src.path, content);
         } else {
+            // Cached declarations were parsed from the same decoding, so
+            // their byte offsets still match the decoded source.
+            if req.capture_resolution
+                && (src.skip || !crate::incremental::supports_language(&src.language))
+            {
+                crate::incremental::raw_input(&mut raw, &src.path, &content);
+            }
+            let mut failures = Vec::new();
+            if !src.skip {
+                match crate::encoding::decode(&content) {
+                    Ok(None) => {}
+                    Ok(Some(text)) => content = text,
+                    Err(problem) if problem.marked => {
+                        failures.push(crate::encoding::diagnostic(&src.path, problem))
+                    }
+                    Err(problem) => inv
+                        .warnings
+                        .push(crate::encoding::diagnostic(&src.path, problem)),
+                }
+            }
+            let undecodable = !failures.is_empty();
+            let mut symbols = Vec::new();
+            let mut declaration_frame = Vec::new();
+            if let Some(count) = src.cached {
+                if !undecodable {
+                    cached.push(inv.files.len());
+                }
+                for _ in 0..count {
+                    if src.resolution_size > 0 {
+                        input.read_until(b'\n', &mut declaration_frame)?;
+                        continue;
+                    }
+                    line.clear();
+                    input.read_line(&mut line)?;
+                    let row: Cached = serde_json::from_str(&line)?;
+                    if !undecodable {
+                        symbols.push(row.restore());
+                    }
+                }
+            }
+            let mut resolution_frame = Vec::new();
+            if src.resolution_size > 0 {
+                if !req.capture_resolution
+                    || !inv.full
+                    || src.cached.is_none()
+                    || src.skip
+                    || undecodable
+                {
+                    return Err(io::Error::other("unexpected resolution frame"));
+                }
+                input.read_until(b'\n', &mut resolution_frame)?;
+                if resolution_frame.len().checked_sub(1) != Some(src.resolution_size) {
+                    return Err(io::Error::other("invalid resolution frame"));
+                }
+            }
+            // Preserve frame order through the file response. An unclassified
+            // ambiguous extension has no public file or resolver entry.
+            // For skipped .inc files the host sends the minified source or
+            // the bounded prefix retained when streaming an oversized blob.
+            let unclassified = if src.cached.is_some() || undecodable {
+                false
+            } else if src.language == "Pascal" {
+                crate::pascal::unrelated_include(&src.path, &content)
+            } else {
+                !src.skip
+                    && ((src.language == "Apex"
+                        && crate::syntax::apex::unrelated_class(&src.path, &content))
+                        || crate::fallback::scripts::unclassified(
+                            &src.path,
+                            &src.language,
+                            &content,
+                        ))
+            };
+            let language = if unclassified {
+                String::new()
+            } else if src.skip || src.cached.is_some() {
+                src.language
+            } else {
+                crate::inventory::classify_content(&src.path, &src.language, &content).to_owned()
+            };
             inv.files.push(File {
+                declaration_frame,
+                resolution_frame,
+                facts: (req.capture_facts && inv.full && !src.skip)
+                    .then(|| src.facts.unwrap_or_default()),
+                symbols,
                 id: src.id,
                 path: src.path,
-                language: if src.skip {
-                    src.language
-                } else {
-                    crate::inventory::classify_content(&src.language, &content).to_owned()
-                },
+                language,
                 record_type: "file",
                 bytes: src.size,
                 content,
-                skip: src.skip,
+                skip: unclassified || undecodable || (src.skip && src.cached.is_none()),
+                cached: src.cached.is_some() && !undecodable,
+                failures,
                 ..Default::default()
             });
         }
     }
-    crate::populate_with_options(&mut inv, req.workers.clamp(1, 8), syntax_only);
+    crate::populate_for_provider(
+        &mut inv,
+        req.workers.clamp(1, 8),
+        syntax_only,
+        req.scip_sites,
+    );
+    // The resolver needs source views and scripts even when the entity
+    // parser was skipped. Diagnostics for cached parses stay with the host.
+    for &index in &cached {
+        let f = &mut inv.files[index];
+        if !f.cached {
+            return Err(io::Error::other("invalid cached declarations"));
+        }
+        // The host caches declarations, but command nodes belong to the source view.
+        if !syntax_only && f.language == "PowerShell" {
+            f.powershell = crate::parse(f).powershell;
+        }
+        if f.language == "Vue" {
+            crate::apply_vue_view(f, syntax_only);
+        } else if !syntax_only && matches!(f.language.as_str(), "Svelte" | "Astro") {
+            crate::fallback::components::view(f).apply(f);
+        }
+        if !syntax_only {
+            if matches!(f.language.as_str(), "COBOL" | "Fortran") {
+                f.legacy = Some(crate::legacy::cached_references(f)?);
+            } else if f.language == "Solidity" {
+                // Import bindings and call sites are private to the AST walk,
+                // outside the provider's cached declaration metadata.
+                let parsed = crate::syntax::solidity::parse(&f.path, &f.content);
+                f.solidity = parsed.solidity;
+                if f.solidity.is_none() {
+                    f.failures.extend(parsed.failures);
+                }
+            }
+            crate::syntax::js_scopes::check_truncation(f);
+            inv.failures.append(&mut f.failures);
+        }
+    }
     crate::symbols::registration_aliases(&mut inv);
     let mut out = io::BufWriter::with_capacity(256 * 1024, io::stdout().lock());
-    row(&mut out, (2, inv.files.len()))?;
+    if req.scip_sites {
+        // Confirm range support before sending declarations. A v2 companion
+        // unaware of the request can silently ignore unknown fields.
+        row(&mut out, (2, inv.files.len(), cached.len(), 1))?;
+    } else if cached.is_empty() {
+        row(&mut out, (2, inv.files.len()))?;
+    } else {
+        row(&mut out, (2, inv.files.len(), cached.len()))?;
+    }
+    // Validate cached dependencies while the host consumes declaration
+    // rows. Complete both before changing the inventory or resolving edges.
+    let capture = req.capture_resolution && inv.full && !req.scip_sites;
+    let plan = if capture && !cached.is_empty() && inv.workers > 1 {
+        std::thread::scope(|scope| -> io::Result<_> {
+            let task = scope.spawn(|| crate::incremental::prepare(&inv, raw));
+            declarations(&inv, &mut out)?;
+            Ok(Some(task.join().unwrap()))
+        })?
+    } else {
+        declarations(&inv, &mut out)?;
+        capture.then(|| crate::incremental::prepare(&inv, raw))
+    };
+    inv.files.retain(|f| !f.language.is_empty());
     for f in &mut inv.files {
         if syntax_only {
             f.content = Vec::new();
         }
+        for s in &mut f.symbols {
+            s.release_wire_fields();
+        }
+    }
+    let mut summary = plan.map(|plan| plan.apply(&mut inv));
+    let mut captured = std::collections::BTreeMap::new();
+    let mut stream = Records {
+        out: &mut out,
+        status: Ok(()),
+        compact: (req.compact_relations && capture).then(Vec::new),
+    };
+    if syntax_only {
+        crate::symbols::syntax_only(&inv, &mut |r| stream.relation(r));
+    } else {
+        if req.scip_sites {
+            // Both synchronous callbacks write to the same stream. Only the
+            // opt-in export needs a second callback or a checked borrow.
+            let writer = std::cell::RefCell::new(&mut stream);
+            crate::resolve_with_sites(
+                &mut inv,
+                |r| writer.borrow_mut().relation(r),
+                Some(&|frame| writer.borrow_mut().send(frame)),
+            );
+        } else {
+            crate::resolve_base_relations(&mut inv, |r| stream.relation(r));
+        }
+        if inv.full {
+            // Propagate a partial write before emitting any cache frames or
+            // installing the similarity sink.
+            if stream.status.is_err() {
+                return stream.status;
+            }
+            if req.capture_facts {
+                for f in &mut inv.files {
+                    if let Some(facts) = f.facts.take() {
+                        if !f.cached
+                            && (facts.values.get().is_some() || facts.scopes.get().is_some())
+                        {
+                            captured.insert(f.path.clone(), facts);
+                        }
+                    }
+                }
+            }
+            if let Some(summary) = &mut summary {
+                summary.files_resolved = inv
+                    .files
+                    .iter()
+                    .filter(|f| !f.skip && !crate::incremental::reused(f))
+                    .count();
+                #[derive(Serialize)]
+                struct Frame<'a> {
+                    record_type: &'static str,
+                    path: &'a str,
+                    resolution_data: Option<&'a crate::incremental::Resolution>,
+                }
+                for f in &inv.files {
+                    if let Some(state) = f.resolution.as_ref().filter(|s| !s.reused) {
+                        stream.send(Frame {
+                            record_type: "resolution",
+                            path: &f.path,
+                            resolution_data: (!state.overflowed()).then_some(state),
+                        });
+                    }
+                }
+            }
+            // The provider only needs diagnostics after similarity.
+            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut |r| {
+                stream.relation(r)
+            });
+        }
+    }
+    stream.status?;
+    for (path, facts) in captured {
         row(
             &mut out,
-            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len()}),
+            serde_json::json!({"record_type":"facts","path":path,"facts":facts}),
         )?;
-        for s in &mut f.symbols {
+    }
+    row(
+        &mut out,
+        serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings,"resolution_stats":summary}),
+    )?;
+    out.flush()
+}
+
+fn declarations(inv: &Inventory, out: &mut impl Write) -> io::Result<()> {
+    for f in &inv.files {
+        if f.language.is_empty() {
+            row(
+                out,
+                serde_json::json!({"id":f.id,"unclassified":true,"count":0}),
+            )?;
+            continue;
+        }
+        row(
+            out,
+            serde_json::json!({"id":f.id,"language":f.language,"count":f.symbols.len(),"vue_metadata":true}),
+        )?;
+        for s in &f.symbols {
             let cpp = s.cpp.as_deref();
             row(
-                &mut out,
+                out,
                 Metadata {
                     symbol: s,
+                    vue: s.vue.as_deref(),
                     local: s.local,
                     bodyless: s.bodyless,
                     start: s.source_start_byte,
                     end: s.source_end_byte,
+                    js_block: (!s.js_block.is_empty())
+                        .then_some([s.js_block.start, s.js_block.end]),
+                    js_object_owner: (s.js_object_owner != 0).then_some(s.js_object_owner),
                     line: s.name_line,
                     declaration: s.declaration_line,
                     params: s.parameter_names.as_deref(),
@@ -118,37 +478,36 @@ pub(crate) fn run() -> io::Result<()> {
                     definition: cpp.map_or("", |c| c.definition_name.as_str()),
                 },
             )?;
-            s.release_wire_fields();
         }
     }
-    out.flush()?;
-    let mut status = Ok(());
-    let mut emit = |mut r: Relation| {
-        if status.is_ok() {
-            if r.record_type == "flow_end" {
-                status = row(
-                    &mut out,
-                    serde_json::json!({"record_type":"flow_end","flow_file":r.flow_file}),
-                );
-                return;
-            }
-            r.record_type = if r.flow_file > 0 { "flow" } else { "relation" };
-            status = row(&mut out, r);
-        }
-    };
-    if syntax_only {
-        crate::symbols::syntax_only(&inv, &mut emit);
-    } else {
-        crate::resolve_base_relations(&mut inv, &mut emit);
-        if inv.full {
-            // The provider only needs diagnostics after similarity.
-            crate::similarity::resolve_owned(std::mem::take(&mut inv.files), &mut emit);
-        }
-    }
-    status?;
-    row(
-        &mut out,
-        serde_json::json!({"record_type":"done","failures":inv.failures,"warnings":inv.warnings}),
-    )?;
     out.flush()
+}
+
+struct Records<W> {
+    out: W,
+    status: io::Result<()>,
+    compact: Option<Vec<u8>>,
+}
+
+impl<W: Write> Records<W> {
+    fn send(&mut self, value: impl Serialize) {
+        if self.status.is_ok() {
+            self.status = row(&mut self.out, value);
+        }
+    }
+
+    fn relation(&mut self, mut r: Relation) {
+        if r.record_type == "flow_end" {
+            self.send(serde_json::json!({"record_type":"flow_end","flow_file":r.flow_file}));
+            return;
+        }
+        r.record_type = if r.flow_file > 0 { "flow" } else { "relation" };
+        if let Some(buf) = &mut self.compact {
+            if self.status.is_ok() {
+                self.status = index_relation(&mut self.out, &r, buf);
+            }
+        } else {
+            self.send(r);
+        }
+    }
 }

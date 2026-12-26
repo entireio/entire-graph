@@ -1,0 +1,21 @@
+fixture-archive v1
+file "repo.ts" 344
+export interface Repo { find(id: number): string; }
+export class SqlRepo implements Repo {
+  find(id: number): string { return "x"; }
+}
+export class MemRepo implements Repo {
+  find(id: number): string { return "y"; }
+}
+export abstract class Shape {
+  abstract area(): number;
+}
+export class Sq extends Shape {
+  area(): number { return 1; }
+}
+
+file "svc.ts" 141
+import { Repo, Shape } from './repo';
+export function get(r: Repo) { return r.find(1); }
+export function size(s: Shape) { return s.area(); }
+

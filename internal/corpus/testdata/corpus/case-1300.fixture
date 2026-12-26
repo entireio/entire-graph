@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Painter.m" 101
+#import "Types.h"
+@implementation Painter
+- (void)paint:(MYColor)c { if (c == MYColorRed) { } }
+@end
+
+file "Types.h" 309
+#import <Foundation/Foundation.h>
+typedef NS_ENUM(NSInteger, MYColor) {
+    MYColorRed,
+    MYColorGreen = 2,
+};
+typedef NS_OPTIONS(NSUInteger, MYFlags) {
+    MYFlagsNone = 0,
+    MYFlagsFast = 1 << 0,
+};
+typedef enum { PlainA, PlainB } PlainKind;
+@interface Painter : NSObject
+- (void)paint:(MYColor)c;
+@end
+

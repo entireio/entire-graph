@@ -1,0 +1,17 @@
+fixture-archive v1
+file "src/mypkg/__init__.py" 0
+
+file "src/mypkg/api/__init__.py" 0
+
+file "src/mypkg/api/routes/__init__.py" 0
+
+file "src/mypkg/api/routes/health.py" 74
+from ...graphs import build_graph
+
+def health():
+    return build_graph()
+
+file "src/mypkg/graphs/__init__.py" 33
+def build_graph():
+    return {}
+

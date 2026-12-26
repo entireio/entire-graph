@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 )
 
 const Path = ".entire/agent-guide.md"
@@ -60,8 +61,25 @@ var errContainedFileTooLarge = errors.New("file is larger than the read limit")
 // until after filesystem preflight; it must be read-only and return the same
 // bytes as Preview. No sibling initializer is invoked.
 func Install(root string, render func() (string, error), out io.Writer) error {
+	_, err := install(root, render, out, nil)
+	return err
+}
+
+// installResult is what install did beyond the lines it prints: whether the guide it replaced
+// held text this binary never writes (InstallReport.GuideEditsOverwritten).
+type installResult struct {
+	guideEdited bool
+}
+
+// install is Install with its result. A target whose rendered bytes equal what is already on disk
+// is never rewritten, so a second run keeps every inode, mtime and alias exactly as it was.
+//
+// With a plan, install is setup --dry-run: every check and decision runs as written, and each
+// write site records its target in plan instead of writing it (PlanInstall).
+func install(root string, render func() (string, error), out io.Writer, plan *Plan) (installResult, error) {
+	var result installResult
 	if info, err := os.Stat(root); err != nil || !info.IsDir() {
-		return fmt.Errorf("agent instructions: %s is not a directory", root)
+		return result, fmt.Errorf("agent instructions: %s is not a directory", root)
 	}
 
 	// setup is the only command that writes into the repository tree, and
@@ -73,7 +91,7 @@ func Install(root string, render func() (string, error), out io.Writer) error {
 	// needs — while one that escapes, is absolute, or crosses an escaping directory is refused.
 	repoRoot, err := os.OpenRoot(root)
 	if err != nil {
-		return fmt.Errorf("agent instructions: %w", err)
+		return result, fmt.Errorf("agent instructions: %w", err)
 	}
 	defer repoRoot.Close()
 
@@ -99,11 +117,11 @@ func Install(root string, render func() (string, error), out io.Writer) error {
 		{claudeName, claudePath, false},
 	} {
 		if err := ensureContainedInRepo(repoRoot, target.name, target.path, target.createsParents, guideDirName); err != nil {
-			return fmt.Errorf("agent instructions: %w", err)
+			return result, fmt.Errorf("agent instructions: %w", err)
 		}
 	}
 	if err := validateManagedTargetTopology(repoRoot, guideDirName, guideName, agentsName, claudeName); err != nil {
-		return fmt.Errorf("agent instructions: %w", err)
+		return result, fmt.Errorf("agent instructions: %w", err)
 	}
 
 	// The hard-link refusal is enforced on the WRITE, because an open handle is the only thing
@@ -115,30 +133,30 @@ func Install(root string, render func() (string, error), out io.Writer) error {
 	// a link swapped in afterwards is still refused by the write that finds it.
 	for _, name := range []string{guideName, agentsName, claudeName} {
 		if err := ensureNoSharedInode(repoRoot, name, guideName, agentsName, claudeName); err != nil {
-			return fmt.Errorf("agent instructions: %w", err)
+			return result, fmt.Errorf("agent instructions: %w", err)
 		}
 	}
 
 	agentsInfo, err := inspectInstructionFile(repoRoot, agentsName, agentsPath)
 	if err != nil {
-		return fmt.Errorf("agent instructions: %w", err)
+		return result, fmt.Errorf("agent instructions: %w", err)
 	}
 	claudeInfo, err := inspectInstructionFile(repoRoot, claudeName, claudePath)
 	if err != nil {
-		return fmt.Errorf("agent instructions: %w", err)
+		return result, fmt.Errorf("agent instructions: %w", err)
 	}
 
 	sharedInstructions := agentsInfo != nil && claudeInfo != nil && os.SameFile(agentsInfo, claudeInfo)
-	agentsSource, agentsBegin, agentsEnd, err := readAndValidateInstructionFile(repoRoot, agentsName, agentsPath)
+	agentsRaw, agentsSource, agentsBegin, agentsEnd, err := readInstructionFile(repoRoot, agentsName, agentsPath)
 	if err != nil {
-		return fmt.Errorf("agent instructions: %w", err)
+		return result, fmt.Errorf("agent instructions: %w", err)
 	}
-	var claudeSource []byte
+	var claudeRaw, claudeSource []byte
 	claudeBegin, claudeEnd := -1, -1
 	if !sharedInstructions {
-		claudeSource, claudeBegin, claudeEnd, err = readAndValidateInstructionFile(repoRoot, claudeName, claudePath)
+		claudeRaw, claudeSource, claudeBegin, claudeEnd, err = readInstructionFile(repoRoot, claudeName, claudePath)
 		if err != nil {
-			return fmt.Errorf("agent instructions: %w", err)
+			return result, fmt.Errorf("agent instructions: %w", err)
 		}
 	}
 
@@ -155,6 +173,16 @@ func Install(root string, render func() (string, error), out io.Writer) error {
 		claudeContent = renderPointerBlock(claudeSource, claudeBegin, claudeEnd, claudeBlock)
 	}
 
+	// The next run must find the block where this one puts it, outside Markdown code.
+	if err := ensureRenderedBlockIsLive(agentsPath, agentsContent); err != nil {
+		return result, fmt.Errorf("agent instructions: %w", err)
+	}
+	if !sharedInstructions {
+		if err := ensureRenderedBlockIsLive(claudePath, claudeContent); err != nil {
+			return result, fmt.Errorf("agent instructions: %w", err)
+		}
+	}
+
 	// The read bound accepts a file sitting exactly on the limit, but the managed
 	// block is APPENDED to it, so the rendered result can land past the bound the
 	// read enforces. Writing that would leave the repository holding an instruction
@@ -164,27 +192,47 @@ func Install(root string, render func() (string, error), out io.Writer) error {
 	// read, and the refusal has to land here — every byte is computed and nothing
 	// has been created or modified yet.
 	if err := ensureRenderedInstructionFits(agentsPath, agentsSource, agentsContent); err != nil {
-		return fmt.Errorf("agent instructions: %w", err)
+		return result, fmt.Errorf("agent instructions: %w", err)
 	}
 	if !sharedInstructions {
 		if err := ensureRenderedInstructionFits(claudePath, claudeSource, claudeContent); err != nil {
-			return fmt.Errorf("agent instructions: %w", err)
+			return result, fmt.Errorf("agent instructions: %w", err)
 		}
 	}
 
 	guide, err := render()
 	if err != nil {
-		return err
+		return result, err
 	}
 	legacy, err := preflightLegacy(repoRoot, root)
 	if err != nil {
-		return err
+		return result, err
 	}
 	guideResolvedName, guideInfo, err := resolvedManagedTarget(repoRoot, guideName, false)
 	if err != nil {
-		return fmt.Errorf("agent instructions: %w", err)
+		return result, fmt.Errorf("agent instructions: %w", err)
 	}
 	guideWasMissing := guideInfo == nil
+	guideCurrent := false
+	if !guideWasMissing {
+		// The guide is regenerated in full, so text someone added to it is lost on every run. Say
+		// so (installResult.guideEdited) rather than overwrite it without a word, and leave a guide
+		// that already holds these exact bytes alone.
+		// Line endings are compared loosely: git with core.autocrlf checks a committed guide out
+		// with CRLF, which is the same guide.
+		existing, readErr := readContainedFile(repoRoot, guideName, maxManagedLandingBytes)
+		existing = bytes.ReplaceAll(existing, []byte("\r\n"), []byte("\n"))
+		guideCurrent = readErr == nil && bytes.Equal(existing, []byte(guide))
+		result.guideEdited = !guideCurrent && (readErr != nil || !isGeneratedGuide(existing))
+	}
+	// Every write decision is settled here, before the first write, and both the run below and a
+	// dry run act on these same values.
+	agentsWrite := agentsRaw == nil || !bytes.Equal(agentsRaw, agentsContent)
+	claudeWrite := claudeRaw == nil || !bytes.Equal(claudeRaw, claudeContent)
+	if plan != nil {
+		return result, planInstallWrites(plan, repoRoot, guideDirName, guideName, !guideCurrent, legacy,
+			agentsName, agentsWrite, claudeName, claudeWrite && !sharedInstructions)
+	}
 	var createdGuideDirs []createdManagedTarget
 	rollback := func(cause error, createdGuide os.FileInfo) error {
 		cleanupErr := rollbackManagedTargets(repoRoot, guideResolvedName, createdGuide, createdGuideDirs)
@@ -196,67 +244,88 @@ func Install(root string, render func() (string, error), out io.Writer) error {
 
 	createdGuideDirs, err = mkdirAllContained(repoRoot, guideDirName, 0o755)
 	if err != nil {
-		return rollback(err, nil)
+		return result, rollback(err, nil)
 	}
 	// Name equality is a filesystem operation, not a portable string operation: for
 	// example, APFS may identify two Unicode normalizations, and Win32 aliases trailing
 	// dots and spaces. Materializing the planned directory lets the filesystem expose a
 	// directory/file collision before the first file write.
 	if err := validateManagedTargetTopology(repoRoot, guideDirName, guideName, agentsName, claudeName); err != nil {
-		return fmt.Errorf("agent instructions: %w", rollback(err, nil))
+		return result, fmt.Errorf("agent instructions: %w", rollback(err, nil))
 	}
 	var guideCreated os.FileInfo
-	if guideWasMissing {
+	switch {
+	case guideWasMissing:
 		guideCreated, err = writeNewContainedFile(repoRoot, guideName, []byte(guide), 0o644)
-	} else {
+	case !guideCurrent:
 		err = writeContainedFile(repoRoot, guideName, []byte(guide), 0o644, guideName, agentsName, claudeName)
 	}
 	if err != nil {
-		return rollback(err, guideCreated)
+		return result, rollback(err, guideCreated)
 	}
 	// A missing guide and instruction target can have distinct spellings but become the
 	// same inode only once one is created. Ask the filesystem again now, before reporting
 	// or writing either instruction file, and roll the new guide back on collision.
 	if err := validateManagedTargetTopology(repoRoot, guideDirName, guideName, agentsName, claudeName); err != nil {
-		return fmt.Errorf("agent instructions: %w", rollback(err, guideCreated))
+		return result, fmt.Errorf("agent instructions: %w", rollback(err, guideCreated))
 	}
-	fmt.Fprintf(out, "wrote %s\n", guidePath)
+	if !guideCurrent {
+		fmt.Fprintf(out, "wrote %s\n", guidePath)
+	}
 	// From here on, a write may publish a redirect or instruction pointer.
 	// Keep its guide on failure: rollback only removes newly created targets,
 	// so it cannot undo migration and would leave published pointers dangling.
-	if err := writeLegacy(repoRoot, legacy); err != nil {
-		return fmt.Errorf("agent instructions: migrate legacy guides: %w", err)
+	if err := writeLegacy(repoRoot, legacy, nil); err != nil {
+		return result, fmt.Errorf("agent instructions: migrate legacy guides: %w", err)
 	}
 
-	if err := writeContainedFile(repoRoot, agentsName, agentsContent, 0o644, guideName, agentsName, claudeName); err != nil {
-		return fmt.Errorf("agent instructions: AGENTS.md: %w", err)
+	if agentsWrite {
+		if err := writeContainedFile(repoRoot, agentsName, agentsContent, 0o644, guideName, agentsName, claudeName); err != nil {
+			return result, fmt.Errorf("agent instructions: AGENTS.md: %w", err)
+		}
+		fmt.Fprintf(out, "updated %s\n", agentsPath)
 	}
-	fmt.Fprintf(out, "updated %s\n", agentsPath)
 
 	if sharedInstructions {
 		// A symlink or hard link already gives Claude the AGENTS.md pointer. Updating the
 		// same inode a second time could replace that pointer with an inheritance notice
 		// that no longer has anything to inherit from.
-		return nil
+		return result, nil
 	}
 	// Preserve the existing first-run behavior for a dangling AGENTS.md/CLAUDE.md alias:
 	// writing AGENTS.md may have created the shared target that did not exist at preflight.
 	agentsInfo, err = statContainedFile(repoRoot, agentsName)
 	if err != nil {
-		return fmt.Errorf("agent instructions: AGENTS.md: %w", err)
+		return result, fmt.Errorf("agent instructions: AGENTS.md: %w", err)
 	}
 	claudeInfo, err = statContainedFile(repoRoot, claudeName)
 	if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("agent instructions: CLAUDE.md: %w", err)
+		return result, fmt.Errorf("agent instructions: CLAUDE.md: %w", err)
 	}
 	if err == nil && os.SameFile(agentsInfo, claudeInfo) {
-		return nil
+		return result, nil
+	}
+	if !claudeWrite {
+		return result, nil
 	}
 	if err := writeContainedFile(repoRoot, claudeName, claudeContent, 0o644, guideName, agentsName, claudeName); err != nil {
-		return fmt.Errorf("agent instructions: CLAUDE.md: %w", err)
+		return result, fmt.Errorf("agent instructions: CLAUDE.md: %w", err)
 	}
 	fmt.Fprintf(out, "updated %s\n", claudePath)
-	return nil
+	return result, nil
+}
+
+// isGeneratedGuide reports whether content is a guide this binary writes for some activation and
+// mode. Anything else in the guide's place was edited by hand or written by another version.
+func isGeneratedGuide(content []byte) bool {
+	for _, mode := range []Mode{ModeNormal, ModeStrict} {
+		for _, active := range []map[string]bool{{"graph": true}, {"brain": true}, {"graph": true, "brain": true}} {
+			if string(content) == renderActivation(active, mode) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ensureContainedInRepo refuses a write target whose resolution leaves the repository. It is a
@@ -1800,11 +1869,11 @@ var errSharedInodeManagedTarget = errors.New("refusing to write through a hard l
 
 // ensureNoSharedInode is refuseSharedInode asked of a target that is not being written yet, so
 // that the refusal lands in the preflight rather than after the guide has already been created or
-// overwritten. It opens write-only because a pre-existing guide may deliberately be owner-write-
-// only: regeneration needs that permission, but preflight must not reject it merely because it
-// cannot be read. The open has neither create nor truncate flags, so it is non-mutating; the
-// write-time guard remains the race-safe enforcement point. A missing target has no inode to
-// share and is left for the write to create.
+// overwritten. It opens read-only, so an unchanged read-only target that setup will not write
+// passes, and falls back to write-only for a target that cannot be read: a pre-existing guide may
+// deliberately be owner-write-only, and regeneration needs only that permission. Neither open
+// creates or truncates, so it is non-mutating; the write-time guard remains the race-safe
+// enforcement point. A missing target has no inode to share and is left for the write to create.
 func ensureNoSharedInode(root *os.Root, name string, managed ...string) error {
 	resolved, err := resolveContainedName(root, name)
 	if err != nil {
@@ -1813,7 +1882,14 @@ func ensureNoSharedInode(root *os.Root, name string, managed ...string) error {
 		}
 		return err
 	}
-	file, err := root.OpenFile(resolved, os.O_WRONLY, 0)
+	// Any handle can be asked about the inode. A read handle comes first: opening for writing made
+	// setup fail on a read-only target it had nothing to write to. A write-only target (mode 0200)
+	// falls back to the write handle. The write itself still opens for writing and repeats this
+	// check on that handle.
+	file, err := root.Open(resolved)
+	if errors.Is(err, fs.ErrPermission) {
+		file, err = root.OpenFile(resolved, os.O_WRONLY, 0)
+	}
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
@@ -1898,30 +1974,61 @@ func fileTypeName(mode os.FileMode) string {
 }
 
 func readAndValidateInstructionFile(root *os.Root, name, path string) ([]byte, int, int, error) {
-	content, err := readContainedFile(root, name, maxInstructionFileBytes)
+	_, content, begin, end, err := readInstructionFile(root, name, path)
+	return content, begin, end, err
+}
+
+// readInstructionFile is readAndValidateInstructionFile that also returns the bytes as read, before
+// legacy markers are migrated, so install can tell a rendering identical to the file from one that
+// needs writing. raw is nil when the file does not exist.
+func readInstructionFile(root *os.Root, name, path string) (raw, content []byte, begin, end int, err error) {
+	raw, err = readContainedFile(root, name, maxInstructionFileBytes)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, -1, -1, nil
+			return nil, nil, -1, -1, nil
 		}
 		if errors.Is(err, errContainedFileTooLarge) {
-			return nil, -1, -1, fmt.Errorf(
+			return nil, nil, -1, -1, fmt.Errorf(
 				"%s: file is larger than the %d-byte limit setup will read; "+
 					"an instruction file this size is not one this command can safely rewrite, "+
 					"so reduce it (or move its bulk into a file it imports) and rerun setup",
 				path, maxInstructionFileBytes,
 			)
 		}
-		return nil, -1, -1, fmt.Errorf("%s: read file: %w", path, err)
+		return nil, nil, -1, -1, fmt.Errorf("%s: read file: %w", path, err)
 	}
-	content, err = migrateMarkers(content)
+	if err := ensureUTF8Text(path, raw); err != nil {
+		return nil, nil, -1, -1, err
+	}
+	content, err = migrateMarkers(raw)
 	if err != nil {
-		return nil, -1, -1, fmt.Errorf("%s: %w", path, err)
+		return nil, nil, -1, -1, fmt.Errorf("%s: %w", path, err)
 	}
-	begin, end, err := validatePointerMarkers(path, content)
+	begin, end, err = validatePointerMarkers(path, content)
 	if err != nil {
-		return nil, -1, -1, err
+		return nil, nil, -1, -1, err
 	}
-	return content, begin, end, nil
+	return raw, content, begin, end, nil
+}
+
+// ensureUTF8Text refuses an instruction file setup cannot append to without corrupting it. The
+// managed block is UTF-8, so appending it to a UTF-16 CLAUDE.md (which Windows editors write)
+// leaves a file that is neither encoding. A NUL byte is refused too: UTF-16 text without a
+// byte-order mark is valid UTF-8 byte for byte (ASCII interleaved with NULs), and no Markdown
+// instruction file holds one. A UTF-8 byte-order mark is valid UTF-8 and kept.
+func ensureUTF8Text(path string, content []byte) error {
+	var found string
+	switch {
+	case bytes.HasPrefix(content, []byte{0xff, 0xfe}) || bytes.HasPrefix(content, []byte{0xfe, 0xff}):
+		found = "a UTF-16 byte-order mark"
+	case bytes.IndexByte(content, 0) >= 0:
+		found = "a NUL byte (UTF-16 or binary content)"
+	case !utf8.Valid(content):
+		found = "bytes that are not valid UTF-8"
+	default:
+		return nil
+	}
+	return fmt.Errorf("%s: not UTF-8 text (found %s); setup only edits UTF-8 instruction files, so convert it to UTF-8 and rerun setup", path, found)
 }
 
 // ensureRenderedInstructionFits keeps setup from writing an instruction file
@@ -1940,25 +2047,33 @@ func ensureRenderedInstructionFits(path string, source, rendered []byte) error {
 	)
 }
 
-// validatePointerMarkers intentionally counts the raw marker tokens. Markers in examples,
-// comments, or other Markdown regions are still managed-marker tokens and must not make the
-// replacement range ambiguous.
+// validatePointerMarkers finds the managed block among the marker tokens that lie outside
+// Markdown code. A marker shown in a fenced or indented code sample documents the block; it is
+// user text, so it neither counts toward the pair nor gets replaced, and with only samples
+// present the block is appended outside them. Every marker outside code still counts, inline
+// code spans included, so an unbalanced or repeated pair stays refused rather than guessed at.
+// A fence that is never closed cannot be told apart from one closed by mistake, so a marker
+// inside it is refused too; ensureRenderedBlockIsLive refuses a block appended inside one.
 func validatePointerMarkers(path string, content []byte) (int, int, error) {
-	beginToken := []byte(agentPointerBegin)
-	endToken := []byte(agentPointerEnd)
-	beginCount := bytes.Count(content, beginToken)
-	endCount := bytes.Count(content, endToken)
-	begin := bytes.Index(content, beginToken)
-	end := bytes.Index(content, endToken)
+	lines := scanMarkdownCode(content)
+	begins, openBegin := liveTokens(content, lines, agentPointerBegin)
+	ends, openEnd := liveTokens(content, lines, agentPointerEnd)
+	if markerLine := minPositive(openBegin, openEnd); markerLine > 0 {
+		return -1, -1, fmt.Errorf(
+			"%s: the Entire agent managed marker on line %d is inside the code fence opened on line %d, which is never closed, so setup cannot tell whether it is the managed block or a sample of it; nothing was changed. Close the fence (or remove the marker), then rerun setup",
+			path, markerLine, lines[markerLine-1].fence+1,
+		)
+	}
+	beginCount, endCount := len(begins), len(ends)
 
 	if beginCount == 0 && endCount == 0 {
 		return -1, -1, nil
 	}
-	if beginCount == 1 && endCount == 1 && begin < end {
-		return begin, end, nil
+	if beginCount == 1 && endCount == 1 && begins[0] < ends[0] {
+		return begins[0], ends[0], nil
 	}
 
-	reason := fmt.Sprintf("found %d begin marker(s) and %d end marker(s)", beginCount, endCount)
+	reason := fmt.Sprintf("found %d begin marker(s) and %d end marker(s) outside code blocks", beginCount, endCount)
 	if beginCount == 1 && endCount == 1 {
 		reason = "the end marker appears before the begin marker"
 	}
@@ -1968,22 +2083,54 @@ func validatePointerMarkers(path string, content []byte) (int, int, error) {
 	)
 }
 
+// ensureRenderedBlockIsLive rereads the rendered file the way the next run will. A block that
+// would land inside Markdown code, such as one appended after a fence that is never closed,
+// would not be found again: the next run would refuse it or add another, and agents would read
+// it as a code sample. The refusal lands before anything is written.
+func ensureRenderedBlockIsLive(path string, rendered []byte) error {
+	if begin, _, err := validatePointerMarkers(path, rendered); err == nil && begin >= 0 {
+		return nil
+	}
+	if fenceLine := endsInOpenFence(scanMarkdownCode(rendered)); fenceLine > 0 {
+		return fmt.Errorf(
+			"%s: the code fence opened on line %d is never closed, so the Entire agent managed block appended at the end of the file would be read as code; nothing was changed. Close the fence, then rerun setup",
+			path, fenceLine,
+		)
+	}
+	return fmt.Errorf(
+		"%s: the Entire agent managed block would be read as Markdown code where setup places it; nothing was changed. Move or close the surrounding code block, then rerun setup",
+		path,
+	)
+}
+
+func minPositive(a, b int) int {
+	if a <= 0 || (b > 0 && b < a) {
+		return b
+	}
+	return a
+}
+
 // claudeDirectlyImportsAgents recognizes a standalone @path directive outside the Markdown
 // regions where Claude suppresses imports. Ambiguous syntax returns false so the direct pointer
 // remains in place.
 func claudeDirectlyImportsAgents(content []byte, claudePath, agentsPath string) bool {
-	var found, fence bool
+	var found bool
 	var until string
-	var fenceChar byte
-	var fenceWidth int
 	var codeTicks int
-	for _, raw := range strings.Split(string(content), "\n") {
+	for _, md := range scanMarkdownCode(content) {
+		if md.kind == mdOpenFence {
+			return false
+		}
+		raw := string(bytes.TrimSuffix(content[md.start:md.end], []byte("\r")))
 		indent := markdownIndent(raw)
 		line := strings.TrimSpace(raw)
 		if until != "" {
 			if strings.Contains(line, until) {
 				until = ""
 			}
+			continue
+		}
+		if md.kind == mdCode {
 			continue
 		}
 		if strings.Contains(line, agentPointerBegin) {
@@ -2003,18 +2150,6 @@ func claudeDirectlyImportsAgents(content []byte, claudePath, agentsPath string) 
 		}
 		if strings.Contains(line, "-->") {
 			return false
-		}
-		if fence {
-			width := len(line) - len(strings.TrimLeft(line, string(fenceChar)))
-			if indent <= 3 && width >= fenceWidth && strings.TrimSpace(line[width:]) == "" {
-				fence = false
-			}
-			continue
-		}
-		if indent <= 3 && len(line) >= 3 && (strings.HasPrefix(line, "```") || strings.HasPrefix(line, "~~~")) {
-			fence, fenceChar = true, line[0]
-			fenceWidth = len(line) - len(strings.TrimLeft(line, string(fenceChar)))
-			continue
 		}
 		if codeTicks != 0 || strings.Contains(line, "`") {
 			codeTicks = nextCodeSpanWidth(line, codeTicks)
@@ -2040,7 +2175,7 @@ func claudeDirectlyImportsAgents(content []byte, claudePath, agentsPath string) 
 			found = true
 		}
 	}
-	return found && until == "" && !fence
+	return found && until == ""
 }
 
 func markdownIndent(line string) int {
@@ -2081,6 +2216,9 @@ func nextCodeSpanWidth(line string, open int) int {
 func renderPointerBlock(existing []byte, begin, end int, block string) []byte {
 	content := string(existing)
 	switch {
+	case begin >= 0 && end > begin && sameManagedBlock(content[begin:end+len(agentPointerEnd)], block):
+		// A Markdown formatter may pad the block with blank lines or convert its line endings.
+		// Rewriting it back would fight the formatter on every run, so an equal block is kept.
 	case begin >= 0 && end > begin:
 		content = content[:begin] + strings.TrimSuffix(block, "\n") + content[end+len(agentPointerEnd):]
 	case len(content) == 0:
@@ -2092,6 +2230,28 @@ func renderPointerBlock(existing []byte, begin, end int, block string) []byte {
 		content += "\n" + block
 	}
 	return []byte(content)
+}
+
+// sameManagedBlock reports whether the existing managed block (begin marker through end marker)
+// carries the same lines as block, ignoring blank lines at its edges and a carriage return at the
+// end of each line. Lines inside the block are compared exactly.
+func sameManagedBlock(existing, block string) bool {
+	lines := func(text string) []string {
+		text = strings.TrimSuffix(strings.TrimPrefix(text, agentPointerBegin), "\n")
+		text = strings.TrimSuffix(text, agentPointerEnd)
+		var out []string
+		for _, line := range strings.Split(text, "\n") {
+			out = append(out, strings.TrimSuffix(line, "\r"))
+		}
+		for len(out) > 0 && strings.TrimSpace(out[0]) == "" {
+			out = out[1:]
+		}
+		for len(out) > 0 && strings.TrimSpace(out[len(out)-1]) == "" {
+			out = out[:len(out)-1]
+		}
+		return out
+	}
+	return slices.Equal(lines(existing), lines(block))
 }
 
 // AgentsWired reports whether the agent instructions have been installed in
@@ -2126,7 +2286,7 @@ func AgentsWired(root string) (bool, []string) {
 	}
 	pointed := false
 	for _, name := range []string{"AGENTS.md", "CLAUDE.md"} {
-		if fileContains(repoRoot, name, agentPointerBegin) {
+		if fileCarriesLiveMarker(repoRoot, name, agentPointerBegin) {
 			pointed = true
 			break
 		}
@@ -2142,9 +2302,10 @@ func regularFileExists(root *os.Root, name string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// fileContains uses the same contained read bound as setup. Existing
-// instructions can place the managed pointer anywhere within that bound.
-func fileContains(root *os.Root, name, needle string) bool {
+// fileCarriesLiveMarker uses the same contained read bound as setup. Existing
+// instructions can place the managed pointer anywhere within that bound, but a marker
+// shown in a Markdown code sample is not the managed block.
+func fileCarriesLiveMarker(root *os.Root, name, marker string) bool {
 	content, err := readContainedFile(root, name, maxInstructionFileBytes)
-	return err == nil && bytes.Contains(content, []byte(needle))
+	return err == nil && hasLiveToken(content, marker)
 }

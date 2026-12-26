@@ -1,0 +1,55 @@
+stats files=2 parsed=2 symbols=13 relations=37 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a.ts" TypeScript
+file "base.ts" TypeScript
+symbol TypeScript:a.ts:function:named 2-5 "function named()"
+symbol TypeScript:a.ts:class:Local 3-3 "class Local extends Base" in TypeScript:a.ts:function:named
+symbol TypeScript:a.ts:method:Local.get 3-3 "get(): Result" qualified "Local.get" in TypeScript:a.ts:class:Local
+symbol TypeScript:a.ts:class:CbLocal 6-6 "class CbLocal extends Base"
+symbol TypeScript:a.ts:variable:cb 6-6 "cb = [1].map(() => { class CbLocal extends Base {} return CbLocal; })"
+symbol TypeScript:a.ts:class:Abs 7-7 "abstract class Abs"
+symbol TypeScript:a.ts:method:Abs.concrete 7-7 "concrete(): Result" qualified "Abs.concrete" in TypeScript:a.ts:class:Abs
+symbol TypeScript:a.ts:method:Abs.make 7-7 "abstract make(): Result" qualified "Abs.make" in TypeScript:a.ts:class:Abs
+symbol TypeScript:a.ts:class:Visible 8-8 "class Visible extends Base"
+symbol TypeScript:a.ts:method:Visible.method 8-8 "method(): Result" qualified "Visible.method" in TypeScript:a.ts:class:Visible
+symbol TypeScript:base.ts:class:Base 1-1 "class Base"
+symbol TypeScript:base.ts:method:Base.m 1-1 "m(): Result" qualified "Base.m" in TypeScript:base.ts:class:Base
+symbol TypeScript:base.ts:class:Result 2-2 "class Result"
+CONSTRUCTS TypeScript:a.ts:function:named -> TypeScript:base.ts:class:Result import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:a.ts:method:Abs.concrete -> TypeScript:base.ts:class:Result import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:a.ts:method:Local.get -> TypeScript:base.ts:class:Result import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:a.ts:method:Visible.method -> TypeScript:base.ts:class:Result import_resolved 0.86 module/symbol
+CONSTRUCTS TypeScript:base.ts:method:Base.m -> TypeScript:base.ts:class:Result exact 0.92 file/symbol
+CONTAINS TypeScript:a.ts:class:Abs -> TypeScript:a.ts:method:Abs.concrete exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Abs -> TypeScript:a.ts:method:Abs.make exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Local -> TypeScript:a.ts:method:Local.get exact 1 file/symbol
+CONTAINS TypeScript:a.ts:class:Visible -> TypeScript:a.ts:method:Visible.method exact 1 file/symbol
+CONTAINS TypeScript:a.ts:function:named -> TypeScript:a.ts:class:Local exact 1 file/symbol
+CONTAINS TypeScript:base.ts:class:Base -> TypeScript:base.ts:method:Base.m exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Abs exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:CbLocal exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Local exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:class:Visible exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:named exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Abs.concrete exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Abs.make exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Local.get exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:method:Visible.method exact 1 file/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:variable:cb exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Base exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:class:Result exact 1 file/symbol
+DEFINES file:base.ts -> TypeScript:base.ts:method:Base.m exact 1 file/symbol
+EXTENDS TypeScript:a.ts:class:CbLocal -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+EXTENDS TypeScript:a.ts:class:Local -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+EXTENDS TypeScript:a.ts:class:Visible -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+IMPORTS file:a.ts -> file:base.ts import_resolved 0.95 module/file
+INHERITS TypeScript:a.ts:class:CbLocal -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+INHERITS TypeScript:a.ts:class:Local -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+INHERITS TypeScript:a.ts:class:Visible -> TypeScript:base.ts:class:Base name_only 0.85 module/symbol
+SIMILAR_TO TypeScript:a.ts:method:Abs.concrete -> TypeScript:a.ts:method:Abs.make pattern 1 workspace/symbol
+USES_TYPE TypeScript:a.ts:method:Abs.concrete -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:a.ts:method:Abs.make -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:a.ts:method:Local.get -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:a.ts:method:Visible.method -> TypeScript:base.ts:class:Result import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:base.ts:method:Base.m -> TypeScript:base.ts:class:Result exact 0.85 file/symbol
+records sha256 97a8e06a05b2cdd5c083aac6cb459ba8bae44de3e4c846904048e9f1abd96de6

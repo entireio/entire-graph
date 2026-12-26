@@ -58,7 +58,13 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             _ => None,
         };
         if let Some(mut kind) = kind {
+            let selector;
             let name = match n.ty() {
+                // An Objective-C method is named by its full selector.
+                b"method_definition" if lang == Language::ObjectiveC => {
+                    selector = objc::method_selector(n, src);
+                    &selector[..]
+                }
                 b"method_definition" => children
                     .iter()
                     .find(|c| c.ty() == b"identifier")
@@ -74,6 +80,17 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                     .rev()
                     .find(|c| c.ty() == b"type_identifier" || c.ty().ends_with(b"declarator"))
                     .map_or_else(|| n.name(src, LIMIT), |c| c.first_name(src, LIMIT)),
+                // An Objective-C class, implementation or protocol is named
+                // by its own identifier. A leading __attribute__((...)) is
+                // part of the node and must not lend its argument as a name.
+                b"class_interface" | b"class_implementation" | b"protocol_declaration"
+                    if lang == Language::ObjectiveC =>
+                {
+                    children
+                        .iter()
+                        .find(|c| c.ty() == b"identifier")
+                        .map_or(&b""[..], |c| trim(c.text(src)))
+                }
                 b"struct_specifier" | b"enum_specifier" if lang == Language::ObjectiveC => n
                     .field(b"name")
                     .map_or(&b""[..], |name| trim(name.text(src))),
@@ -123,6 +140,23 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
                 scopes.push(ty.to_vec());
                 callable = false;
             }
+        }
+        // A semicolon package declaration governs subsequent siblings up
+        // to the next package or the end of this lexical block. A braced
+        // package only owns its own children and does not change siblings.
+        if lang == Language::Perl && children.iter().any(|c| c.ty() == b"package_statement") {
+            let begin = stack.len();
+            for child in children {
+                stack.push((child, depth + 1, scope, callable, local, false));
+                if child.ty() == b"package_statement" && child.text(src).ends_with(b";") {
+                    if let Some(name) = child.field(b"name") {
+                        scope = Some(scopes.len());
+                        scopes.push(name.text(src).to_vec());
+                    }
+                }
+            }
+            stack[begin..].reverse();
+            continue;
         }
         let overload = n.ty() == b"decorated_definition" && overloaded(&children, src);
         stack.extend(

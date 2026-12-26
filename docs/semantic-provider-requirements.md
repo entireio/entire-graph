@@ -87,7 +87,7 @@ profile never silently drops a relation family.
 - `full` — the complete relation graph: `DEFINES`, `CONTAINS`, `IMPORTS`,
   `CALLS`, `CONSTRUCTS`, `ASYNC_CALLS`, `EXTENDS`, `INHERITS`, `IMPLEMENTS`,
   `OVERRIDES`, `USES_TYPE`, `PARAM_TYPE`, `RETURNS_TYPE`, `READS_FIELD`,
-  `WRITES_FIELD`, `ACCESSES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
+  `WRITES_FIELD`, `ACCESSES`, `X-ENTIRE:REFERENCES`, `HANDLES_ROUTE`, `HANDLES_GRPC`,
   `HANDLES_GRAPHQL`, `HANDLES_TRPC`, `HTTP_CALLS`, `EMITS`, `LISTENS_ON`,
   `HANDLES_TOOL`, `CONFIGURES`, `SIMILAR_TO`, `TESTS`,
   `RESOURCE_DEPENDS_ON`, `DATA_FLOWS`, and `FILE_CHANGES_WITH`, with full
@@ -99,8 +99,14 @@ profile never silently drops a relation family.
   `import_resolved`; name-only and pattern fanouts stay full-only. It also emits
   `HANDLES_ROUTE`, `HANDLES_TOOL`, and
   `RESOURCE_DEPENDS_ON`. Evidence is omitted and the deep families
-  (type/field/similarity/HTTP/channel/test/uses-type/override) are skipped and
-  their content scans avoided. **Speed/throughput claims belong to `fast`.**
+  (type/field/similarity/HTTP/channel/uses-type/override) are skipped and
+  their content scans avoided. `TESTS` is limited to the Rust test-scope
+  markers: a function in a `#[cfg(test)]` module keeps its `TESTS` relation,
+  with only the first evidence item, of kind `test_scope` or `test_support`
+  (see [Rust tests](language-support.md#rust-tests)), so consumers can tell it
+  from production code. The header still lists `TESTS` among the skipped
+  families, since the family itself is not computed.
+  **Speed/throughput claims belong to `fast`.**
 - `syntax-only` — file/symbol inventory and structure (`DEFINES`, `CONTAINS`)
   only, plus warnings, partial failures, and freshness metadata. No relation
   resolution and no per-file content re-read.
@@ -114,6 +120,32 @@ closed with a clear error. Callers may also pass repeatable `--include-file
 applied after `.gitignore` and `--ignore-file`, so they can reopen otherwise
 ignored paths. Configuration-derived `core.excludesFile` is deliberately empty
 at the Git subprocess boundary and is not part of the effective ignore policy.
+
+A `.graphignore` applies to its own directory and descendants. Patterns can
+use `*`, `**`, `?`, character classes such as `[a-z]` or `[!0-9]`, and backslash
+escapes such as `\!` and `\*`. A leading slash anchors a pattern at the file's
+directory. A deeper matching `.graphignore` can reopen a path with `!`. As in
+Git, no `!` rule re-includes a path below a directory that a rule excluded:
+with `gen/` then `!gen/keep.py`, `gen/keep.py` stays out, while `gen/*` then
+`!gen/keep.py` keeps it. An `--include-file` is the exception and can reopen
+paths inside an excluded directory. Also as in Git, a later negation
+re-includes a file that an earlier basename rule hid, at any depth: with
+`secret.go` then `!*`, `secret.go`, `d/secret.go` and `d/d/secret.go` are all
+listed. To keep such a file hidden, put its rule after the negation
+(`!*` then `secret.go`) or exclude its directory. Built-in credential
+exclusions still win over every `!` rule in `.graphignore` and `.gitignore`;
+only a positive `--include-file` line re-admits one deliberately.
+
+A tracked file stays in the working-tree view when `.gitignore` or
+`.git/info/exclude` matches it, because Git does not hide tracked files and the
+committed listing keeps them. `.graphignore` and caller policy apply to tracked
+files in both views.
+
+The root `.graphignore` remains a checkout override in both views. Nested
+policies come from the selected revision for committed listings and from disk
+for working-tree listings. An explicit `--repo` below an ignored directory
+reopens the path to that directory for untracked discovery. Rules inside it
+still apply.
 
 ## Schema Contract
 
@@ -154,6 +186,20 @@ Symbols should include:
 Common kinds: `function`, `method`, `class`, `interface`, `struct`, `type`,
 `enum`, `trait`, `field`, plus boundary kinds (`route`, `tool`, `workflow`) and
 language-specific kinds (`message`, `service`, `rpc`, `table`, `block`, ...).
+
+A named block that runs code without being a declaration is a symbol, so the
+calls inside it have a caller: a Rake `task` (kind `task`, named with its
+namespaces, as in `ops:fix`), a declarative Ruby `test "..."` and a Zig
+`test "..."` (kind `test`; dots in these names are literal), and a JavaScript
+or TypeScript class `static {}` block (a `block` named `static` in its class, never a call target).
+A block whose name is not a literal gets no symbol. `Rakefile` and `*.rake`
+files are read as Ruby. Calls outside every symbol come from the file record
+with `top_level_call_site` evidence. Receiver calls such as Ruby's
+`Widget.tally` are taken from the syntax tree in Ruby, Python, Swift, Kotlin,
+Scala, Julia and PHP: a call in a string interpolation counts, text in a string, regular expression or
+comment does not, and a statement with a syntax error gives none. Swift
+multi-line strings are blanked whole before parsing, so a call interpolated in
+one gives no edge.
 
 `field` is the canonical kind for declared data members of a struct, class,
 interface, or record. Properties (e.g. C# properties, TypeScript accessors) map
@@ -282,12 +328,18 @@ Relation vocabulary:
 - `DEFINES`
 - `CONTAINS`
 - `IMPORTS`
-- `CALLS`
+- `CALLS` — includes JSX and TSX renders from the enclosing symbol to the
+  component declaration. `render_site` evidence identifies the opening tag.
 - `CONSTRUCTS` — a call expression constructs a known local type.
 - `EXTENDS` — class extends class, interface extends interface, Rust supertrait.
 - `INHERITS` — normalized inheritance edge emitted alongside language-specific
-  `EXTENDS` or `IMPLEMENTS` facts where applicable.
-- `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`.
+  `EXTENDS` or `IMPLEMENTS` facts where applicable. A Kotlin class supertype
+  written without a constructor call takes `EXTENDS` or `IMPLEMENTS` from the
+  declaration its imports, aliases included, or its package make visible, or
+  from every same-named candidate when they agree; otherwise `INHERITS` alone
+  names the unresolved supertype and its reason says the kind is undetermined.
+- `IMPLEMENTS` — class implements interface, Rust `impl Trait for Type`,
+  or a Go type satisfies a named interface.
 - `OVERRIDES` — a method that redefines a same-named method on a resolved
   supertype (derived from EXTENDS/IMPLEMENTS; only when both the supertype and
   its methods are known local symbols).
@@ -297,10 +349,42 @@ Relation vocabulary:
   a Go method receiver variable, or a constructor-assigned local). Accesses with
   an unresolved/dynamic receiver, or to a name that is not a known field, are
   skipped — no guessed edges. Bare implicit-`this` access (no `receiver.`) is
-  not resolved in this pass.
-- `USES_TYPE` — a function/method references a local type in its signature
+  not resolved in this pass. In full-profile snapshots `READS_FIELD` also
+  records a read of a constant: a top-level `const` in Go, JavaScript or
+  TypeScript (by bare name in its own package or module, through an import or
+  re-exporting barrel, or as `pkg.Name` and `ns.Name`), a Java `static final`
+  or C# `const` or `static readonly` field (as `Owner.NAME` or bare inside the
+  owner), and a PHP class constant (`Owner::NAME`, `self::NAME`). A local or
+  parameter of the same name hides the constant, and an ambiguous name is
+  skipped.
+- `X-ENTIRE:REFERENCES` — a Go function passes a method value as an argument,
+  or a package variable initializer references a function value. The source
+  of an initializer reference is its file. The resolver requires a unique
+  target and a known receiver type for methods. It supports one declared
+  field in the selector and skips ambiguous bindings and indirect calls.
+- `USES_TYPE` — a Go file references a type in a package variable initializer,
+  or a function/method references a local type in its signature
   (resolved against known type symbols, so primitives and library types are
-  excluded). This is the broad signature edge.
+  excluded). In full-profile snapshots a type also uses the type of each of
+  its fields, from the holding type to the field type: field and property
+  symbols, PHP typed and promoted properties, Python class-body annotations,
+  Dart and Scala fields, Scala class parameters, and Rust tuple-struct,
+  Rust enum-variant and Swift enum-case payloads. Type arguments in a type's
+  header (`class Tests : IClassFixture<App>`) count too. An annotation or
+  attribute (Java, Kotlin, C#, PHP, Dart, Scala, Groovy) relates the
+  declaration it marks to the annotation type, including a Java
+  `@interface`, which the Rust engine emits as a symbol of kind
+  `annotation` (search never ranks that kind, see `search_excluded.go`); a TypeScript decorator, and a Python
+  decorator written without a call, do the same, as `CALLS` when the
+  decorator is a function. A Python decorator factory call, `@register("x")`,
+  stays a call from the module. Class
+  literals (`X.class`, `X::class`), PHP `instanceof`, `catch` types and
+  `X::CONST` or `X::$static` access, and C# `typeof(X)` and type arguments in
+  code (`Get<X>()`, `new List<X>()`) relate the enclosing declaration. In full-profile Rust snapshots, a SQL table, view or routine
+  also uses this edge for a referenced table. The file owns standalone
+  statements. Evidence distinguishes foreign keys (`sql_foreign_key`),
+  reads (`sql_read`) and writes (`sql_write`). A unique schema definition
+  takes precedence over migration copies. Ambiguous targets are skipped.
 - `PARAM_TYPE` / `RETURNS_TYPE` — a function/method references a local type in
   parameter or return position. These positional edges are emitted only when the
   parser captured enough signature text to classify the reference.
@@ -340,17 +424,38 @@ Relation vocabulary:
   that handler/boundary symbol.
 - `EMITS` / `LISTENS_ON` — pub/sub and event-emitter calls
   (`emit`/`publish`/`dispatch` and `on`/`subscribe`/`addEventListener`). Emitter
-  and listener of the same name share an `external:channel:<name>` node. Weak
-  naming-pattern detections: low confidence (0.6) with a `WEAK_PATTERN` code.
+  and listener of the same name share an `external:channel:<name>` node. In Vue
+  templates, static `@event` and `v-on:event` listeners on custom tags yield
+  `LISTENS_ON` from the enclosing component. Dynamic names and `.native`
+  listeners are excluded. A literal `$emit('saved')` in a handler yields
+  `EMITS` from that component. Weak naming patterns carry confidence 0.6
+  and a `WEAK_PATTERN` code.
 - `HANDLES_TOOL`
 - `RESOURCE_DEPENDS_ON` — a Terraform/HCL block (resource/module) that
   references another block (e.g. `aws_vpc.main.id`, `var.cidr`) depends on it.
-  Blocks are indexed by their referenceable name and references resolved within
-  the module.
+  Blocks are indexed by their referenceable name and references resolve only
+  within the module directory that declares them; `local.NAME` resolves to the
+  `locals` block declaring `NAME`. Modules connect only through a `module`
+  block with a local (`./`, `../`) source: its arguments depend on the child's
+  variables, and `module.NAME.OUT` depends on the child's output. Names declared
+  twice in one module, and remote module sources, get no edge; `override.tf`
+  and `*_override.tf` files declare nothing of their own.
+  In `build.gradle` and `build.gradle.kts`, literal project dependencies link
+  the build files of modules included by the nearest Gradle settings file,
+  using the default directory layout. A leading colon selects the build root.
+  Other paths start at the declaring module. Competing settings scripts
+  suppress project links. Projects with overridden directories are excluded.
+  Literal `tasks.register` declarations
+  define `task` symbols. Their `dependsOn` edges target local task symbols or
+  module-scoped external config nodes for names such as `compileJava`.
+  Qualified task paths containing a colon are skipped. The root module uses
+  `.` as its external task namespace. The provider neither runs Gradle nor
+  resolves library coordinates.
 - `CONFIGURES` — configuration artifacts point at stable external config nodes:
   HCL blocks, Dockerfile stages, Kubernetes-looking YAML sections, and GitHub
   Actions workflow jobs, Kustomize sections, common JSON/TOML/XML project
-  configuration, and Make targets.
+  configuration, and Make targets. Gradle build files point to
+  `external:config:gradle:plugin:<id>` for applied literal plugin IDs.
 - `DATA_FLOWS` — high-confidence local return-flow edge from a callee to a
   caller when a callable returns the result of another resolved callable, plus
   direct, branch, conditional/fallback, and expression-assigned local
@@ -367,9 +472,15 @@ Relation vocabulary:
   rename detection), the snapshot has none of these edges and says so with a
   `W_COCHANGE_HISTORY_UNAVAILABLE` warning carrying Git's reason, so an empty
   co-change answer reads as unknown rather than uncoupled.
-- `TESTS` — a test function maps to the unit it covers by naming convention
-  (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`)
-  when the subject resolves to a non-test function/method/type.
+- `TESTS` — `to_id` identifies the subject symbol. Consumers must resolve
+  `from_id` against both symbol and file records.
+  - With `test_name` evidence, `from_id` identifies a test function or method
+    whose name maps to a non-test function, method or type
+    (`TestFoo`/`testFoo` → `Foo`, `test_foo` → `foo`, `FooTest`/`FooSpec` → `Foo`).
+  - For Jest and Vitest, `from_id` identifies the spec file for both inline
+    and named callbacks. The provider emits one `import_resolved` edge per
+    spec file and resolved subject. The `test_call` evidence points to the
+    line where the callback exercises the imported subject.
 - `SIMILAR_TO` — near-duplicate symbol bodies, found by MinHash+LSH over
   normalized function/method bodies. Tiny bodies are suppressed and only pairs
   above an estimated-Jaccard threshold are emitted, with the estimate as
@@ -381,6 +492,38 @@ resolved to a local type symbol when one exists or an external `type` endpoint
 otherwise. C# cannot syntactically separate a base class from interfaces, so it
 uses the `I<Upper>` naming heuristic at lower confidence. Per-language support
 is reported in `capabilities` under `relation_support_by_language`.
+
+### Go method sets and receiver calls
+
+In the full profile, the provider compares the signatures of every explicit
+method of a nonempty named Go interface with methods declared on a concrete
+type in the repository. Unexported methods must belong to the same package.
+An inferred `IMPLEMENTS` edge (confidence 0.85) runs from the concrete type to
+the interface. Its `method_set` evidence names `T` when values satisfy the
+interface and `*T` when any required method needs a pointer. Both share the
+existing type symbol.
+
+An interface call keeps its edge to the requirement. With one to eight matching
+types, it also gets a `CALLS` candidate per implementing method at confidence
+at most 0.7. Candidates are considered in file, line and symbol ID order.
+Above eight matches the call stays on the requirement alone. The cap does
+not truncate `IMPLEMENTS` edges.
+
+Receiver inference follows named fields, package variables, conversions,
+composite literals and functions or methods with a single declared result.
+A value temporary cannot call a pointer method directly. An addressable
+local can. Closures inherit outer bindings and may shadow them. The resolver
+checks one level of promotion through embedded fields. Ties and unresolved
+field paths yield no inferred target. These edges use `type_inferred` and
+`call_site` evidence. The walk stops at expression depth 16 or closure depth
+64. Functions without a syntax plan retain the source-based receiver and
+import passes.
+
+The provider recognizes methods on an explicitly named generic receiver but
+does not instantiate type arguments, track function values or predict the
+runtime type. It skips interfaces with embedded requirements or type sets
+to avoid matching only part of a contract. Promoted methods do not count
+toward the explicit method set used for `IMPLEMENTS`.
 
 Relation extraction continues to grow. Remaining known expansion areas are
 deeper fallback-format semantics and deeper flow analysis; the current contract

@@ -1,0 +1,12 @@
+fixture-archive v1
+file "a.swift" 292
+import Foundation
+protocol Shape { func area() -> Double }
+struct Sq: Shape {
+    let s: Double
+    init(s: Double) { self.s = s }
+    func area() -> Double { return helper(s) }
+}
+class Box { func run() { let q = Sq(s: 2); _ = q.area() } }
+func helper(_ x: Double) -> Double { return x * x }
+

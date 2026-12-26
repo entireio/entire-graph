@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Widget.kt" Kotlin
+symbol Kotlin:Widget.kt:class:Widget 1-17 "class Widget"
+symbol Kotlin:Widget.kt:method:Widget.render 2-4 "fun render(x: Int): Int" qualified "Widget.render" in Kotlin:Widget.kt:class:Widget
+symbol Kotlin:Widget.kt:method:Widget.viaParam 6-8 "fun viaParam(render: (Int) -> Int): Int" qualified "Widget.viaParam" in Kotlin:Widget.kt:class:Widget
+symbol Kotlin:Widget.kt:method:Widget.viaMember 10-12 "fun viaMember(): Int" qualified "Widget.viaMember" in Kotlin:Widget.kt:class:Widget
+symbol Kotlin:Widget.kt:method:Widget.viaThis 14-16 "fun viaThis(render: (Int) -> Int): Int" qualified "Widget.viaThis" in Kotlin:Widget.kt:class:Widget
+CALLS Kotlin:Widget.kt:method:Widget.viaMember -> Kotlin:Widget.kt:method:Widget.render exact 0.92 file/symbol
+CALLS Kotlin:Widget.kt:method:Widget.viaParam -> Kotlin:Widget.kt:method:Widget.render exact 0.92 file/symbol
+CALLS Kotlin:Widget.kt:method:Widget.viaThis -> Kotlin:Widget.kt:method:Widget.render type_inferred 0.9 file/symbol
+CONTAINS Kotlin:Widget.kt:class:Widget -> Kotlin:Widget.kt:method:Widget.render exact 1 file/symbol
+CONTAINS Kotlin:Widget.kt:class:Widget -> Kotlin:Widget.kt:method:Widget.viaMember exact 1 file/symbol
+CONTAINS Kotlin:Widget.kt:class:Widget -> Kotlin:Widget.kt:method:Widget.viaParam exact 1 file/symbol
+CONTAINS Kotlin:Widget.kt:class:Widget -> Kotlin:Widget.kt:method:Widget.viaThis exact 1 file/symbol
+DATA_FLOWS Kotlin:Widget.kt:method:Widget.render -> Kotlin:Widget.kt:method:Widget.viaMember exact 0.75 file/symbol
+DATA_FLOWS Kotlin:Widget.kt:method:Widget.render -> Kotlin:Widget.kt:method:Widget.viaParam exact 0.75 file/symbol
+DEFINES file:Widget.kt -> Kotlin:Widget.kt:class:Widget exact 1 file/symbol
+DEFINES file:Widget.kt -> Kotlin:Widget.kt:method:Widget.render exact 1 file/symbol
+DEFINES file:Widget.kt -> Kotlin:Widget.kt:method:Widget.viaMember exact 1 file/symbol
+DEFINES file:Widget.kt -> Kotlin:Widget.kt:method:Widget.viaParam exact 1 file/symbol
+DEFINES file:Widget.kt -> Kotlin:Widget.kt:method:Widget.viaThis exact 1 file/symbol
+records sha256 8dd3ba3ce8a5c1e51d5c2097ca8e1b07debf4e4fdabbdfc54507d14dacab1b6e

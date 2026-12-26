@@ -1,0 +1,28 @@
+stats files=2 parsed=2 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "server.go" Go
+symbol Go Module:go.mod:module:example.com/app 1-1 "module example.com/app"
+symbol Go:server.go:type:Base 3-3 "Base struct{}"
+symbol Go:server.go:method:Base.Hello 5-5 "func (b *Base) Hello()" qualified "Base.Hello" in Go:server.go:type:Base
+symbol Go:server.go:type:Server 7-10 "Server struct { Base name string }"
+symbol Go:server.go:field:Server.name 9-9 "name string" qualified "Server.name" in Go:server.go:type:Server
+symbol Go:server.go:method:Server.Start 12-12 "func (s *Server) Start()" qualified "Server.Start" in Go:server.go:type:Server
+symbol Go:server.go:function:run 14-17 "func run()"
+CALLS Go:server.go:function:run -> Go:server.go:method:Base.Hello type_inferred 0.85 file/symbol
+CALLS Go:server.go:method:Server.Start -> Go:server.go:method:Base.Hello type_inferred 0.85 file/symbol
+CONTAINS Go:server.go:type:Base -> Go:server.go:method:Base.Hello exact 1 file/symbol
+CONTAINS Go:server.go:type:Server -> Go:server.go:field:Server.name exact 1 file/symbol
+CONTAINS Go:server.go:type:Server -> Go:server.go:method:Server.Start exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/app exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:field:Server.name exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:function:run exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Base.Hello exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:method:Server.Start exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:type:Base exact 1 file/symbol
+DEFINES file:server.go -> Go:server.go:type:Server exact 1 file/symbol
+EXTENDS Go:server.go:type:Server -> Go:server.go:type:Base exact 0.9 file/symbol
+INHERITS Go:server.go:type:Server -> Go:server.go:type:Base exact 0.9 file/symbol
+USES_TYPE Go:server.go:method:Base.Hello -> Go:server.go:type:Base exact 0.85 file/symbol
+USES_TYPE Go:server.go:method:Server.Start -> Go:server.go:type:Server exact 0.85 file/symbol
+records sha256 7b9bc5b1ac3e58fcd423f88de135b76ddfc5821c181b938e9b031be54be767b5

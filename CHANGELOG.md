@@ -14,6 +14,59 @@ auto-generated notes on
 
 ### Added
 
+- Exit codes say whether a lookup found anything. `query`, `def`,
+  `neighbors` and `impact` exit 2 when nothing matches exactly and 3 when a
+  name matches more than one definition. The answer is still printed in every
+  format, and stderr gets a one-line reason. `index --strict` and
+  `health --strict` exit 4 when any file failed to analyze or health is not
+  `ok`; the partial graph is still cached and reported. Errors stay at 1.
+
+- Flags accept `--flag=value`. A flag that takes one value is an error when
+  given twice instead of silently keeping the last one. `query` takes its
+  positional query anywhere among the flags. `--format json` works on every
+  command with JSON output, and `--json` is accepted as its alias, including
+  on `query` and `neighbors`.
+
+- Outside a Git repository, or where HEAD has no commit yet, commands say so and
+  name `--repo` instead of printing a raw Git command line.
+
+- `impact --depth N` for N above two and `impact --depth all` trace incoming
+  dependencies and show paths to covering tests. Depths one and two keep
+  the existing overview. Use `--max-nodes`, `--max-edges`, `--max-paths` and
+  `--max-path-steps` to bound the walk. When a budget stops the search,
+  JSON reports the reason and marks counts as lower bounds.
+
+- Experimental `query --ranking graph` uses personalized PageRank over calls
+  and type references to rerank semantic matches. Exact symbol and path hits
+  keep their positions. `--ranking current` remains the default.
+
+- The full profile infers Go `IMPLEMENTS` edges from method signatures.
+  Interface calls still point to the interface method. With one to eight
+  matching types, they also get candidate `CALLS` edges to the implementations.
+  Graph can follow receivers through fields, package variables and factory
+  functions with a single result.
+
+- Vue components now own setup bindings such as `defineModel` and link to
+  methods in external `<script src>` files through `CONTAINS`. Graph follows
+  Pinia, Vuex and composable bindings to record calls and property reads.
+
+- Vue templates now link components to handlers and rendered children with
+  `CALLS` edges. Full snapshots include `render_site` evidence for resolved
+  tags. Parent listeners emit `LISTENS_ON` edges and inline event emissions
+  produce `EMITS` edges.
+
+- The full profile links Jest and Vitest spec files to the symbols their
+  tests exercise. Each `TESTS` edge starts at the file ID and records the
+  call as `test_call` evidence. `query` and `context` can suggest the spec
+  at that line, including calls inside named callbacks and local helpers.
+
+- In JSX and TSX, `neighbors` and `impact` now show the enclosing symbol
+  that renders a component. Resolved tags share a `CALLS` edge with any
+  ordinary call to the same declaration. Full snapshots keep ordinary call
+  evidence first, followed by `render_site` entries in source order with
+  the opening line and tag name. The eight-entry limit reports omitted
+  sites through `EVIDENCE_TRUNCATED` and `evidence_dropped`.
+
 - Go functions and methods now emit `HANDLES_GRAPHQL` edges for operations
   and root fields in direct `graphql.NewRequest` string arguments and in
   literals marked `#graphql` on the first line.
@@ -83,6 +136,18 @@ auto-generated notes on
 
 ### Changed
 
+- Rust is now the default graph engine. Release archives include the Go CLI
+  and its required Rust companion. Set `ENTIRE_GRAPH_ENGINE=go` for the
+  frozen Go fallback. The first Rust lookup uses a separate cache.
+  Windows arm64 release builds have ended.
+
+- Default working-tree queries and lookups can reuse the committed cache
+  and SQLite store after checking the file list, source bytes and other
+  inputs against HEAD. For verified body-only edits, Graph can reparse just
+  the edited files and rebuild relations in memory. This counts as a cache
+  miss. Graph rebuilds from scratch if verification fails or declarations
+  change. Working-tree edits stay out of the committed cache.
+
 - On a warm SQLite store, `query --head` selects candidate files before
   loading symbols and relations. Selective searches use less memory and
   existing stores remain usable. Indexing now streams signature relations
@@ -137,14 +202,14 @@ auto-generated notes on
   keep working. It runs `entire graph statusline` when `entire` is on PATH, else
   `$ENTIRE_GRAPH_BIN statusline`, else an `entire-graph` on PATH; the
   `ENTIRE_GRAPH_STATUSLINE_*` variables no longer apply.
-- `neighbors` (with `--direction in` or `both`) and `impact` on a Go function or
-  method now disclose that references to it as a value are not modelled: being
-  assigned to a variable, passed as an argument, or stored in a struct field or
-  map creates no edge, so code that reaches the function only that way is missing
-  from its callers. JSON carries a `W_VALUE_REFERENCES_UNMODELLED` warning, and
-  agent and text output print one line beside the callers with a `grep` the
-  reader can run to find those references. A degenerate `impact` ("no callers")
-  keeps its marker line and prints the disclosure after it.
+- For Go functions and methods, `neighbors` (incoming or both directions)
+  and `impact` now clarify that uses as values are excluded from callers.
+  JSON keeps `W_VALUE_REFERENCES_UNMODELLED`. Text and agent output include
+  a `grep` check, even after the “no callers” marker. In the full profile,
+  `neighbors --relation X-ENTIRE:REFERENCES --direction in` finds method
+  values passed as arguments and function values referenced by package
+  variable initializers. Those initializers also produce file-level
+  `USES_TYPE` edges for resolved types.
 - `stats` JSON gains `gross_covered_bytes` and `gross_covered_est_tokens`: the
   size of the distinct existing files each graph locate result names, less the
   result's own bytes, summed over results (tokens are bytes / 4). It assumes
@@ -184,6 +249,97 @@ auto-generated notes on
   `setup` last.
 
 ### Fixed
+
+- OCaml calls through parameters, patterns, local `let` bindings and loop
+  variables no longer create `CALLS` edges to outer functions of the same
+  name. Local functions no longer make `def` ambiguous.
+
+- Ruby method declarations such as `def initialize(amount)` no longer create
+  false `CALLS` edges from enclosing modules. The full profile still resolves
+  `Invoice.new` to `Invoice.initialize`.
+
+- Terraform `RESOURCE_DEPENDS_ON` edges stay inside the module directory
+  that declares their target. `var.cidr` in one module no longer binds to a
+  variable of the same name in another, and a resource reference no longer
+  binds to a resource declared in another module. `local.NAME` now resolves to
+  the `locals` block in the same module that declares `NAME`. A `module` block
+  with a local `./` or `../` source links its arguments to the child module's
+  variables, and `module.NAME.OUT` (or `module.NAME[KEY].OUT`) links to the
+  child module's output. A name declared twice in one module gets no edge;
+  `override.tf` and `*_override.tf` files do not count as declarations, and a
+  module whose `source` an override replaces links to no child module.
+
+- `diff A B` now compares the two revisions, as `--base A --head B` does.
+  It used to read them as path filters that matched nothing, and printed
+  "No semantic entity changes detected" with exit 0. A positional argument
+  that names no path, such as an unknown revision, is now an error that
+  points to `--base` and `--head`. A filter after `--` that matches no file
+  changed in the range, or only files excluded by `.graphignore` or the
+  vendored-tree rule, gets a `W_PATH_FILTER_NO_MATCH` warning.
+
+- `risk` no longer prints a risk level when it had nothing to judge. An
+  empty range, or a change whose entities are all in languages Graph only
+  inventories (CoffeeScript or CSS, for example), reports `NOT ASSESSED` with
+  the reason. JSON reports `overall_risk: "not_assessed"` and
+  `not_assessed_reason`. A mixed change is judged on its analyzable entities,
+  and `entities_not_assessed` counts the rest. A range that changes only files
+  Graph has no parser for says how many it skipped. `risk` also accepts a
+  `BASE..HEAD` range. JSON consumers that switch on `overall_risk` must
+  handle the new `not_assessed` value; `format_version` stays 1 because the
+  report only gains a value and fields.
+- Tests are no longer counted as callers. `risk` reports them as
+  `test_callers` and recommends their files, but they do not raise the level:
+  `direct_callers` and `transitive_callers` now count production callers only,
+  and the direct test callers the graph resolves are discounted from the
+  short-name dependent count `risk` classifies by.
+  `neighbors` lists them under `Test callers` (marked `[test]` in its
+  byte-limited agent form), `impact` under `Tests`, and both drop them with
+  `--exclude-tests`. JSON endpoints carry `test: true`.
+  Rust functions inside a `#[cfg(test)]` module (or the module an inner
+  `#![cfg(test)]` sits in) and files named `*_tests.rs` or `*_test.rs` are now
+  test code, whatever they call. In the full profile
+  each function in such a module gets a `TESTS` edge to its file: `test_scope`
+  evidence for a `#[test]`-style function, `test_support` for any other, such
+  as a setup helper. A test also gets `test_scope` `TESTS` edges to the code
+  it calls through resolved calls. A test that reaches a symbol only through a
+  helper is a test caller, and the helper is listed under `Test helpers`
+  (`test_support: true` in JSON), never as a test to run.
+- `diff` dependent counts only include references from the changed entity's
+  language family. A TypeScript `parse()` no longer counts as a dependent of a
+  Rust `parse()`.
+
+- A file that ran out of parse time while other files were parsing is parsed
+  once more on its own before the timeout is reported, for at most eight
+  files per run. On macOS the parse
+  budget counts the CPU time of the whole process, so files parsed in
+  parallel spent each other's budget and lost their symbols.
+
+- A snapshot carrying `E_PARSE_TIMEOUT` is no longer stored in the search or
+  records cache. Previously the next `index` replayed the timeout as a cache
+  hit until `--force`. `index` reports such a snapshot with the run warning
+  `W_SNAPSHOT_NOT_CACHED`.
+
+- A cache entry that is present but cannot be read is still rebuilt, and the
+  result now carries the run warning `W_CACHE_ENTRY_REBUILT` saying why the
+  call was slow. `index` text output names run warnings below the warning
+  count.
+
+- Kotlin methods in single-line classes no longer trigger spurious parse
+  errors. Python now resolves calls through typed `self` attributes, calls
+  to functions that share a method’s name and constructors captured by
+  closures, while respecting local shadowing.
+
+- JavaScript, TypeScript and Vue imports now use root `jsconfig.json` when
+  `tsconfig.json` is absent. Graph resolves multiline named imports, renamed
+  calls and lazy imports with bundler comments. Sibling functions in a
+  composable can call each other, and a method can call a same-named import.
+  Method parameters no longer count as callback arguments. Bare HTTP verbs
+  imported from client helpers no longer count as route registrations.
+
+- TypeScript imports and calls now follow local `tsconfig.json` `extends`
+  arrays, resolve path aliases against the effective `baseUrl` and find
+  files such as `foo.shared.ts` for `./foo.shared`. For duplicate aliases,
+  the child config wins, followed by later parents in the array.
 
 - SQL migrations can use CockroachDB `table@index` references and table
   locality clauses (`LOCALITY GLOBAL` and `LOCALITY REGIONAL BY TABLE IN
@@ -425,6 +581,28 @@ auto-generated notes on
   shell suite (`sh scripts/entire-graph-statusline_test.sh`) died at its second
   line with exit 2. The pin changes checkout only, never committed content, and
   no CI runner could see the problem because all of them check out LF.
+- `impact` no longer says "no callers" for a method called only through its
+  base type or interface, or for a class called only through its methods. A
+  method's callers now include those of every method it overrides or
+  implements, marked `through base`, and a type's include those of its
+  methods, marked `through member`. A caller reached through a partial hop is
+  no longer labelled confirmed. The Rust engine now emits `OVERRIDES` to a
+  grandparent's method when the parent does not redeclare it, links calls
+  through an interface to its implementations at lower confidence in Java,
+  Kotlin, C#, Python and TypeScript (with two or more implementers, not only
+  one), and resolves a Java or Kotlin interface default method called on an
+  implementing class.
+
+- `risk` names the files the graph could not fully read, once per report and
+  whatever the size of the diff, in text under `PARTIAL FAILURES` and in JSON
+  as `partial_failures` (capped at ten, with `partial_failures_omitted`). An
+  entity carries the "evidence may be incomplete" limitation only when a
+  failed file shares its language family or is related to its file; other
+  failures are reported as repository-wide instead of qualifying every entity.
+  The C++ parser now accepts `typedef Array(void) Array;`, a function-like
+  macro in type position, as the C parser does, so tree-sitter's vendored
+  `array.h` headers no longer report `E_PARSE_ERROR`. The streamed snapshot
+  header marks its empty totals with `totals_in_summary: true`.
 
 ## [0.5.0] - 2026-10-23
 

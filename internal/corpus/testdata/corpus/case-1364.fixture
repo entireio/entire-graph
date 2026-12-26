@@ -1,0 +1,11 @@
+fixture-archive v1
+file "A.java" 203
+class JBase { String shared() { return "b"; } int compute() { return 1; } }
+class JMiddle extends JBase { int compute() { return 2; } }
+class JDerived extends JMiddle { String shared() { return "d"; } }
+
+file "a.ts" 229
+export class Base { shared(): string { return "b"; } compute(): number { return 1; } }
+export class Middle extends Base { compute(): number { return 2; } }
+export class Derived extends Middle { shared(): string { return "d"; } }
+

@@ -1,0 +1,27 @@
+fixture-archive v1
+file "p/Ann.java" 76
+package p;
+public @interface Ann { String value(); int count() default 1; }
+
+file "p/Err.java" 81
+package p;
+public class Err extends RuntimeException { public void report() {} }
+
+file "p/Foo.java" 100
+package p;
+public class Foo implements AutoCloseable { public void go() {} public void close() {} }
+
+file "p/Use.java" 476
+package p;
+import java.util.List;
+public class Use {
+  void varLocal() { var f = new Foo(); f.go(); }
+  void typed() { Foo f = new Foo(); f.go(); }
+  void varargs(Foo... args) { args[0].go(); }
+  void twr() { try (Foo r = new Foo()) { r.go(); } }
+  void twrVar() { try (var r = new Foo()) { r.go(); } }
+  void each(List<Foo> xs) { for (Foo x : xs) { x.go(); } }
+  void caught() { try { } catch (Err e) { e.report(); } }
+  void arr(Foo[] fs) { for (Foo x : fs) { x.go(); } }
+}
+

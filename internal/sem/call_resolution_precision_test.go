@@ -2,6 +2,7 @@ package sem
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 )
@@ -10,8 +11,16 @@ import (
 // given name.
 func runCallsFrom(snapshot ProviderSnapshot, from string) []RelationRecord {
 	var out []RelationRecord
+	// Perl package qualifiers change only Perl IDs. In particular, keep
+	// compound names and overload suffixes intact in all other languages.
+	perl := make(map[string]bool)
+	for _, s := range snapshot.Symbols {
+		if s.Language == "Perl" && s.Name == from {
+			perl[s.ID] = true
+		}
+	}
 	for _, r := range snapshot.Relations {
-		if r.Type == "CALLS" && lastSegment(r.FromID) == from {
+		if r.Type == "CALLS" && (lastSegment(r.FromID) == from || perl[r.FromID]) {
 			out = append(out, r)
 		}
 	}
@@ -326,8 +335,12 @@ sub run {
 	if err != nil {
 		t.Fatal(err)
 	}
+	renderName := "render"
+	if os.Getenv("ENTIRE_GRAPH_ENGINE") != "go" {
+		renderName = "Foo.render"
+	}
 	for _, r := range runCallsFrom(nestedSnap, "run") {
-		if r.Resolution == "type_inferred" && lastSegment(r.ToID) == "render" {
+		if r.Resolution == "type_inferred" && lastSegment(r.ToID) == renderName {
 			t.Fatalf("stale $w type fabricated a type_inferred CALLS run -> render: %#v", r)
 		}
 	}
@@ -353,7 +366,7 @@ sub run {
 	}
 	found := false
 	for _, r := range runCallsFrom(cleanSnap, "run") {
-		if r.Resolution == "type_inferred" && lastSegment(r.ToID) == "render" {
+		if r.Resolution == "type_inferred" && lastSegment(r.ToID) == renderName {
 			found = true
 		}
 	}

@@ -1,0 +1,25 @@
+fixture-archive v1
+file "lib/a.dart" 201
+import 'src/b.dart';
+import 'src/stub.dart' if (dart.library.io) 'src/io.dart';
+import 'package:http/http.dart';
+export 'src/c.dart';
+part 'src/part.dart';
+void main() { helperB(); ioFn(); partFn(); }
+
+file "lib/src/b.dart" 18
+void helperB() {}
+
+file "lib/src/c.dart" 14
+void cFn() {}
+
+file "lib/src/io.dart" 15
+void ioFn() {}
+
+file "lib/src/part.dart" 38
+part of '../a.dart';
+void partFn() {}
+
+file "lib/src/stub.dart" 15
+void ioFn() {}
+

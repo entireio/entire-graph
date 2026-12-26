@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+symbol Python:a.py:function:alpha 1-2 "def alpha()"
+symbol Python:a.py:function:helper_one 4-5 "def helper_one()"
+symbol Python:a.py:function:helper_two 7-8 "def helper_two()"
+CALLS Python:a.py:function:alpha -> Python:a.py:function:helper_two exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:helper_two -> Python:a.py:function:alpha exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:alpha exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:helper_one exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:helper_two exact 1 file/symbol
+records sha256 2f428ab64fb6cb8228f0e11d7eef7f1bd60ec18651a191b8e6ba4b734a58e189

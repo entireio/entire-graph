@@ -4,12 +4,12 @@ use hierarchy::{last_segment, strip_generics};
 /// TypeScript allows the same property name across several classes in a
 /// file. A conflicting short name is deliberately left unresolved.
 #[derive(Default)]
-struct Annotations {
+pub(super) struct Annotations {
     inferred: HashMap<String, String>,
     conflict: HashSet<String>,
 }
 impl Annotations {
-    fn record(&mut self, name: &str, raw: &str) {
+    pub(super) fn record(&mut self, name: &str, raw: &str) {
         let t = raw.trim();
         let t = t
             .strip_prefix("readonly ")
@@ -18,16 +18,17 @@ impl Annotations {
             .trim_end_matches(['?', '!']);
         let t = strip_generics(t);
         let ty = last_segment(&t);
-        if !ty.as_bytes().first().is_some_and(u8::is_ascii_uppercase) || name.is_empty() {
+        if !crate::unicode::capitalised(ty) || name.is_empty() {
             return;
         }
+        let ty = if t.contains('.') { t.as_str() } else { ty };
         if self.inferred.get(name).is_some_and(|s| s != ty) {
             self.conflict.insert(name.into());
         } else {
             self.inferred.insert(name.into(), ty.into());
         }
     }
-    fn finish(mut self) -> HashMap<String, String> {
+    pub(super) fn finish(mut self) -> HashMap<String, String> {
         self.inferred
             .retain(|name, _| !self.conflict.contains(name));
         self.inferred
@@ -91,9 +92,17 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
     };
     for param in body.split(',') {
         let param = param.split('=').next().unwrap().trim();
+        if param.contains('\\') || param.starts_with('?') {
+            if let Some(c) =
+                re!(r"^\??(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s+&?\$(\w+)\b").captures(param)
+            {
+                types.insert(c[2].into(), (c[1].into(), Source::Parameter));
+                continue;
+            }
+        }
         for (i,pattern) in [
-            re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??([A-Z][A-Za-z0-9_]*)\b"),
-            re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
+            re!(r"^\s*([A-Za-z_$][A-Za-z0-9_$]*)\??\s*:\s*(?:&\s*)*(?:'[A-Za-z_]\w*\s+)?(?:mut\s+)?\??((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\b"),
+            re!(r"^\s*(?:(?:final|out|ref|in|params|this|scoped|readonly)\s+)*(?:[*&]\s*)?((?:[A-Za-z_]\w*\.)*[A-Z][A-Za-z0-9_]*)\s*\??\s+\$?([A-Za-z_][A-Za-z0-9_]*)\b"),
             re!(r"^\s*\$?([A-Za-z_][A-Za-z0-9_]*)\s+(?:[*&]\s*)?([A-Z][A-Za-z0-9_]*)\b")
         ].into_iter().enumerate(){
             if let Some(c)=pattern.captures(param){
@@ -105,16 +114,44 @@ pub(in crate::edges) fn parameter_types(signature: &str, types: &mut Types) {
     }
 }
 
+pub(in crate::edges) struct Shadow {
+    pub range: std::ops::Range<usize>,
+    pub ty: String,
+    pub source: Source,
+}
+pub(in crate::edges) type Shadows = HashMap<String, Vec<Shadow>>;
+
 pub(super) struct Variables {
     pub fields: Types,
     pub methods: Types,
+    pub shadows: Shadows,
+    // Kotlin class properties, own and inherited, the nearest owner first;
+    // an empty type when the declaration names none.
+    pub properties: Types,
 }
 impl Variables {
+    pub(super) fn shadow_at(&self, name: &str, pos: usize) -> Option<(&str, Source)> {
+        self.shadows
+            .get(name)?
+            .iter()
+            .rev()
+            .find(|s| s.range.contains(&pos))
+            .map(|s| (s.ty.as_str(), s.source))
+    }
+
     pub(super) fn infer(index: &Index<'_>, from: &Symbol, block: &str) -> Self {
         let (fields, local) = field_types(from, block);
         let mut methods = fields.clone();
+        let mut shadows = HashMap::new();
         if from.language == "C++" {
-            super::super::full_c::cpp_locals(block, &mut methods);
+            let args = strip_generics(&from.signature);
+            for c in re!(
+                r"(?:\(|,)\s*(?:const\s+)?(?:\w+::)*([A-Za-z_]\w*)\s*(?:const\s*)?[*&]+\s*(\w+)\b"
+            )
+            .captures_iter(&args)
+            {
+                methods.insert(c[2].into(), (c[1].into(), Source::Parameter));
+            }
         }
         if from.language == "Rust" {
             let mut annotations = Annotations::default();
@@ -126,11 +163,6 @@ impl Variables {
             }
         }
         if from.language == "PHP" {
-            for c in re!(r"\$([A-Za-z_]\w*)\s*=\s*new\s+\\?(?:[A-Za-z_]\w*\\)*([A-Z]\w*)\s*[(;]")
-                .captures_iter(block)
-            {
-                methods.insert(c[1].into(), (c[2].into(), Source::Local));
-            }
             if let Some(returns) = index.returns.get(from.file_path.as_str()) {
                 for c in re!(r"\$([A-Za-z_]\w*)\s*=\s*\$this\s*->\s*([A-Za-z_]\w*)\s*\(")
                     .captures_iter(block)
@@ -145,12 +177,26 @@ impl Variables {
         }
         if from.language == "Java" {
             let mut annotations = Annotations::default();
-            for c in re!(r"(?m)^\s*(?:final\s+)?([A-Z]\w*(?:\.[A-Z]\w*)*(?:<[^<>;={}]*>)?(?:\[\])?)\s+([a-z_$][\w$]*)\s*[=;]").captures_iter(block){
+            for c in re!(r"(?m)(?:^|[;{}])\s*(?:final\s+)?([A-Z]\w*(?:\.[A-Z]\w*)*(?:<[^<>;={}]*>)?(?:\[\])?)\s+([a-z_$][\w$]*)\s*[=;]").captures_iter(block){
                 annotations.record(&c[2], c[1].trim_end_matches("[]"));
             }
             for (name, ty) in annotations.finish() {
                 methods.entry(name).or_insert((ty, Source::Local));
             }
+        }
+        let has_fields = index.fields.contains_key(from.container_id.as_str());
+        if from.language == "C++" || from.language == "Java" && has_fields {
+            shadows = super::super::full_c::scoped_locals(
+                block,
+                &mut methods,
+                &from.language,
+                has_fields
+                    || index.properties.contains_key(from.file_path.as_str())
+                    || from
+                        .cpp
+                        .as_ref()
+                        .is_some_and(|cpp| cpp.definition_name.contains("::")),
+            );
         }
         if from.language == "Ruby" {
             let mut annotations = Annotations::default();
@@ -187,15 +233,41 @@ impl Variables {
         }
         if let Some(returns) = index.returns.get(from.file_path.as_str()) {
             for c in re!(r"([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?\s*(?::=|=)\s*(?:await\s+)?([A-Za-z_$][\w$]*)\s*\(").captures_iter(block){
-                let name=c[1].trim_start_matches('$');
-                let factory=c[2].trim_start_matches('$');
-                if factory=="new"||factory.as_bytes().first().is_some_and(u8::is_ascii_uppercase){continue}
+                let name=receiver_name(&from.language, &c[1]);
+                let factory=receiver_name(&from.language, &c[2]);
+                if factory=="new"||factory.starts_with(char::is_uppercase){continue}
                 if let Some(ty)=returns.get(factory).and_then(|v|v.first()){
-                    methods.entry(name.into()).and_modify(|v|v.1=Source::Factory).or_insert((ty.clone(),Source::Factory));
+                    if matches!(from.language.as_str(), "C++" | "Java") {
+                        if let Some(shadow) = shadows.get_mut(name).and_then(|locals| locals.iter_mut().rev().find(|s| s.range.contains(&c.get(1).unwrap().start()))) {
+                            if shadow.ty.is_empty() && shadow.range.start == c.get(1).unwrap().start() {
+                                shadow.ty.clone_from(ty);
+                                shadow.source = Source::Factory;
+                            }
+                            continue;
+                        }
+                    }
+                    // `v = 合计()` may also have read the call as a constructor of
+                    // a type named after the function; the function's result wins.
+                    methods.entry(name.into()).and_modify(|v|{if v.0==factory{v.0.clone_from(ty);}v.1=Source::Factory}).or_insert((ty.clone(),Source::Factory));
                 }
             }
         }
-        Self { fields, methods }
+        Self {
+            fields,
+            methods,
+            shadows,
+            properties: Types::new(),
+        }
+    }
+}
+
+// A dollar sign is part of a JS identifier, including in TypeScript
+// and Vue. Other frontends use the sigil-free variable spelling.
+pub(super) fn receiver_name<'a>(language: &str, name: &'a str) -> &'a str {
+    if js(language) {
+        name
+    } else {
+        name.trim_start_matches('$')
     }
 }
 
@@ -206,13 +278,29 @@ pub(in crate::edges) fn field_types(
     let mut fields = Types::new();
     parameter_types(&from.signature, &mut fields);
     let mut local = HashMap::new();
-    for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*)").captures_iter(block) {
-        local.insert(c[1].trim_start_matches('$').to_owned(), c[2].to_owned());
+    // Keep PHP namespace paths intact until lookup in the declaring scope.
+    // Scanning a dotted-name pattern first would also bind a partial prefix.
+    let constructor = if from.language == "PHP" {
+        re!(r"\$([A-Za-z_]\w*)\s*=\s*(?i:new)\s+(\\?(?:[A-Za-z_]\w*\\)*[A-Za-z_]\w*)\s*[(;]")
+    } else {
+        re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*new\s+([A-Za-z_]\w*(?:\.[A-Z]\w*)*)")
+    };
+    for c in constructor.captures_iter(block) {
+        local.insert(
+            receiver_name(&from.language, &c[1]).to_owned(),
+            c[2].to_owned(),
+        );
     }
-    for c in re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block) {
-        local
-            .entry(c[1].trim_start_matches('$').to_owned())
-            .or_insert_with(|| c[2].to_owned());
+    // Python constructor bindings come from the syntax walker. A
+    // keyword argument is not an assignment, even at a line boundary.
+    if from.language != "Python" {
+        for c in
+            re!(r"([A-Za-z_$][\w$]*)\s*:?=\s*&?([A-Z][A-Za-z0-9_]*)\s*[({]").captures_iter(block)
+        {
+            local
+                .entry(receiver_name(&from.language, &c[1]).to_owned())
+                .or_insert_with(|| c[2].to_owned());
+        }
     }
     for pat in [
         re!(r"\bout\s+([A-Z][A-Za-z0-9_]*)(?:<[^;()<>]*>)?\s*\??\s+([A-Za-z_]\w*)\b"),
@@ -222,6 +310,28 @@ pub(in crate::edges) fn field_types(
             local
                 .entry(c[2].to_owned())
                 .or_insert_with(|| c[1].to_owned());
+        }
+    }
+    // Nested definition headers execute in the enclosing function.
+    // The body still inherits the types of its own parameter defaults.
+    if from.language == "Python" {
+        let signature = crate::edges::python::mask(&from.signature);
+        if let Some((_, mut params)) = signature.split_once('(') {
+            // A keyword argument inside another default is not a parameter.
+            while !params.is_empty() {
+                let end = routes::delimiter(params, ',').unwrap_or(params.len());
+                if let Some(c) =
+                    re!(r"^\s*([A-Za-z_]\w*)\s*=\s*([A-Z]\w*)\s*\(").captures(&params[..end])
+                {
+                    local
+                        .entry(c[1].to_owned())
+                        .or_insert_with(|| c[2].to_owned());
+                }
+                if end == params.len() {
+                    break;
+                }
+                params = &params[end + 1..];
+            }
         }
     }
     fields.extend(

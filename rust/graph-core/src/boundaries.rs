@@ -156,6 +156,15 @@ fn is_tool(s: &Symbol) -> bool {
     {
         return true;
     }
+    // A generic handler type can just be a holder or interface. Keep
+    // callable handlers and explicit SDK request signatures above.
+    if matches!(s.kind.as_str(), "class" | "struct" | "type")
+        && own
+            .last()
+            .is_some_and(|word| matches!(word.as_str(), "handler" | "handlers"))
+    {
+        return false;
+    }
     let tool = |word: &String| matches!(word.as_str(), "tool" | "tools");
     let action = |word: &String| {
         matches!(
@@ -265,6 +274,23 @@ mod tests {
         }
         assert!(web_route("src/app/components/card.tsx").is_none());
     }
+    #[test]
+    fn handler_type_is_not_a_tool_boundary() {
+        for (kind, name, expected) in [
+            ("class", "ToolHandler", false),
+            ("class", "ToolExecutor", true),
+            ("function", "searchToolHandler", true),
+        ] {
+            let s = Symbol {
+                qualified_name: name.into(),
+                name: name.into(),
+                kind: kind.into(),
+                ..Default::default()
+            };
+            assert_eq!(is_tool(&s), expected);
+        }
+    }
+
     #[test]
     fn only_handler_identifiers() {
         for (name, expected) in [

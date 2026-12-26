@@ -1,0 +1,35 @@
+stats files=2 parsed=2 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages Python=semantic
+file "sessions.py" Python
+file "use.py" Python
+external external:import:sessions.Session import "sessions.Session"
+external external:import:sessions.session import "sessions.session"
+symbol Python:sessions.py:class:Session 1-3 "class Session"
+symbol Python:sessions.py:method:Session.get 2-3 "def get(self)" qualified "Session.get" in Python:sessions.py:class:Session
+symbol Python:sessions.py:function:session 5-6 "def session()"
+symbol Python:sessions.py:class:Foo 8-9 "class Foo"
+symbol Python:sessions.py:class:FOO 11-12 "class FOO"
+symbol Python:sessions.py:class:Pair 14-15 "class Pair"
+symbol Python:sessions.py:class:_Pair 17-18 "class _Pair"
+symbol Python:use.py:function:a 3-4 "def a()"
+symbol Python:use.py:function:b 6-7 "def b()"
+CALLS Python:use.py:function:a -> Python:sessions.py:function:session import_resolved 0.86 module/symbol
+CONSTRUCTS Python:sessions.py:function:session -> Python:sessions.py:class:Session exact 0.92 file/symbol
+CONSTRUCTS Python:use.py:function:b -> Python:sessions.py:class:Session import_resolved 0.86 module/symbol
+CONTAINS Python:sessions.py:class:Session -> Python:sessions.py:method:Session.get exact 1 file/symbol
+DATA_FLOWS Python:sessions.py:class:Session -> Python:sessions.py:function:session exact 0.75 file/symbol
+DATA_FLOWS Python:sessions.py:class:Session -> Python:use.py:function:b import_resolved 0.75 module/symbol
+DATA_FLOWS Python:sessions.py:function:session -> Python:use.py:function:a import_resolved 0.75 module/symbol
+DEFINES file:sessions.py -> Python:sessions.py:class:FOO exact 1 file/symbol
+DEFINES file:sessions.py -> Python:sessions.py:class:Foo exact 1 file/symbol
+DEFINES file:sessions.py -> Python:sessions.py:class:Pair exact 1 file/symbol
+DEFINES file:sessions.py -> Python:sessions.py:class:Session exact 1 file/symbol
+DEFINES file:sessions.py -> Python:sessions.py:class:_Pair exact 1 file/symbol
+DEFINES file:sessions.py -> Python:sessions.py:function:session exact 1 file/symbol
+DEFINES file:sessions.py -> Python:sessions.py:method:Session.get exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:a exact 1 file/symbol
+DEFINES file:use.py -> Python:use.py:function:b exact 1 file/symbol
+IMPORTS file:use.py -> external:import:sessions.Session name_only 0.8 external/external
+IMPORTS file:use.py -> external:import:sessions.session name_only 0.8 external/external
+IMPORTS file:use.py -> file:sessions.py import_resolved 0.88 module/file
+records sha256 3c8fe961bdc3889fbaeeb71394e9d08b2682b09190969b354572864daeccedc9

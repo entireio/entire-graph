@@ -1,0 +1,11 @@
+fixture-archive v1
+file "Helper.php" 333
+<?php
+namespace App;
+class Helper { public static function format() {} public static function other() {} }
+class P { public static function base() {} }
+class K extends P {
+    public static function mine() {}
+    public function run() { Helper::format(); self::mine(); static::mine(); parent::base(); $v = 'Helper'; $v::other(); }
+}
+

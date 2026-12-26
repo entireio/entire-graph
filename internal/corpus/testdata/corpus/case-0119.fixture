@@ -1,0 +1,15 @@
+fixture-archive v1
+file "docs/adr/0011-retry-budget.md" 63
+# ADR-0011: Retry budget
+
+We cap retries at three per request.
+
+file "net.py" 122
+# Per ADR-0011 the budget is fixed.
+def send(x):
+    """Send. See RFC 793."""
+    return x
+
+def unrelated():
+    return 2
+

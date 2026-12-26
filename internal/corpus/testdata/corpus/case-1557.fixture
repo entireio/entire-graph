@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.php" 281
+<?php
+#[Attribute]
+class Route { public function __construct(public string $p) {} }
+#[Attribute]
+class Marker {}
+
+#[Route('/api')]
+#[Marker]
+class Ctl {
+    #[Marker]
+    public function plain(): void {}
+    #[Marker]
+    public int $prop = 1;
+}
+#[Marker]
+function free(): void {}
+

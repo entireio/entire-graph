@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=7 relations=16 partial_failures=0 completeness=ok
+languages TypeScript=semantic Vue=semantic
+file "src/Hello.vue" Vue
+file "src/Setup.vue" Vue
+file "src/util.ts" TypeScript
+symbol Vue:src/Hello.vue:document:Hello 1-13 "html document Hello"
+symbol Vue:src/Hello.vue:component:Hello 1-13 "Vue component Hello"
+symbol Vue:src/Hello.vue:function:greet 9-11 "function greet(): number" in Vue:src/Hello.vue:component:Hello
+symbol Vue:src/Setup.vue:document:Setup 1-7 "html document Setup"
+symbol Vue:src/Setup.vue:component:Setup 1-7 "Vue component Setup"
+symbol Vue:src/Setup.vue:function:local 4-4 "function local()" in Vue:src/Setup.vue:component:Setup
+symbol TypeScript:src/util.ts:function:helper 1-1 "function helper(): number"
+CALLS Vue:src/Hello.vue:function:greet -> TypeScript:src/util.ts:function:helper import_resolved 0.86 module/symbol
+CALLS Vue:src/Setup.vue:component:Setup -> TypeScript:src/util.ts:function:helper import_resolved 0.8 module/symbol
+CALLS Vue:src/Setup.vue:function:local -> TypeScript:src/util.ts:function:helper import_resolved 0.86 module/symbol
+CONTAINS Vue:src/Hello.vue:component:Hello -> Vue:src/Hello.vue:function:greet exact 1 file/symbol
+CONTAINS Vue:src/Setup.vue:component:Setup -> Vue:src/Setup.vue:function:local exact 1 file/symbol
+DATA_FLOWS TypeScript:src/util.ts:function:helper -> Vue:src/Hello.vue:function:greet import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:src/util.ts:function:helper -> Vue:src/Setup.vue:function:local import_resolved 0.75 module/symbol
+DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:component:Hello exact 1 file/symbol
+DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:document:Hello exact 1 file/symbol
+DEFINES file:src/Hello.vue -> Vue:src/Hello.vue:function:greet exact 1 file/symbol
+DEFINES file:src/Setup.vue -> Vue:src/Setup.vue:component:Setup exact 1 file/symbol
+DEFINES file:src/Setup.vue -> Vue:src/Setup.vue:document:Setup exact 1 file/symbol
+DEFINES file:src/Setup.vue -> Vue:src/Setup.vue:function:local exact 1 file/symbol
+DEFINES file:src/util.ts -> TypeScript:src/util.ts:function:helper exact 1 file/symbol
+IMPORTS file:src/Hello.vue -> file:src/util.ts import_resolved 0.95 module/file
+IMPORTS file:src/Setup.vue -> file:src/util.ts import_resolved 0.95 module/file
+records sha256 10df16acea0138af2c38720dac82edf33d97c374f1662866e03afe77cd57afbb

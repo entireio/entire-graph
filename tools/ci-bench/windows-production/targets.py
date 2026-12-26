@@ -97,8 +97,23 @@ DARWIN_ARM64 = Target(
     command_line_limit_maximum=DARWIN_ARG_MAX // 2,
 )
 
+LINUX_AMD64 = Target(
+    name="linux/amd64",
+    goos="linux",
+    goarch="amd64",
+    host_platform="linux",
+    host_label="Linux",
+    binary_suffix=".test",
+    weight_source="historical-darwin",
+    posix=True,
+    command_line_metric="commandLineArgvBytes",
+    command_line_unit="argv bytes",
+    # Bound all argv strings together by Linux's single-string limit, including NUL.
+    command_line_limit_maximum=131072,
+)
+
 DEFAULT = WINDOWS_AMD64
-TARGETS = {target.name: target for target in (WINDOWS_AMD64, DARWIN_ARM64)}
+TARGETS = {target.name: target for target in (WINDOWS_AMD64, DARWIN_ARM64, LINUX_AMD64)}
 
 
 def resolve(name: Any) -> Target:

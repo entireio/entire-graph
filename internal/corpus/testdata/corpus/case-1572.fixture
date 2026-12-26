@@ -1,0 +1,22 @@
+fixture-archive v1
+file "a.ml" 306
+let helper x = x + 1
+
+let rec even n = if n = 0 then true else odd (n - 1)
+and odd n = if n = 0 then false else even (n - 1)
+
+let f = fun x -> helper x
+
+let g = function
+  | 0 -> helper 0
+  | n -> even n
+
+type a = A | B
+and b = C of a
+
+module M = struct
+  let inner y = helper y
+end
+
+let use z = M.inner z
+

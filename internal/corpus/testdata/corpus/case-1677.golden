@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=2 relations=2 partial_failures=2 completeness=unsafe
+languages Go=semantic Python=semantic
+failure E_PARSE_ERROR "bad.go"  "tree-sitter syntax error nodes present: error ERROR at line 3 column 1 near \"func a( {\""
+failure E_PARSE_ERROR "bad.py"  "tree-sitter syntax error nodes present: missing ) at line 1 column 12 near \"def broken(:\"; error ERROR at line 2 column 5 near \"return ((((\\nclass X(\\n  def y(self:\"; error ERROR at line 3 column 7 near \"X\"; error ERROR at line 4 column 7 near \"y\""
+file "bad.go" Go
+file "bad.py" Python
+file "ok.py" Python
+symbol Python:bad.py:function:broken 1-4 "def broken(: return (((( class X( def y(self"
+symbol Python:ok.py:function:ok 1-2 "def ok()"
+DEFINES file:bad.py -> Python:bad.py:function:broken exact 1 file/symbol
+DEFINES file:ok.py -> Python:ok.py:function:ok exact 1 file/symbol
+records sha256 2d49476a5977474e6e48088fa61b4b126646c5973cdbaf52e60dea03c44a8e24

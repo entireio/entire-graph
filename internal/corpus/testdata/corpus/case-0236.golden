@@ -1,0 +1,15 @@
+stats files=4 parsed=4 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file ".gitignore" Git Ignore
+file "m.py" Python
+file "sub/.gitignore" Git Ignore
+file "sub/keep.gen.py" Python
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:m.py:function:m 1-1 "def m()"
+symbol Git Ignore:sub/.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:sub/keep.gen.py:function:sub_keep 1-1 "def sub_keep()"
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:m exact 1 file/symbol
+DEFINES file:sub/.gitignore -> Git Ignore:sub/.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:sub/keep.gen.py -> Python:sub/keep.gen.py:function:sub_keep exact 1 file/symbol
+records sha256 19d333f558c57e1d84b80e69794eee77792ee190d63e11d5be60ca4c86b559f0

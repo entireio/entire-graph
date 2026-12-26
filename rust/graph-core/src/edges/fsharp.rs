@@ -16,7 +16,7 @@ pub(super) struct Project<'a> {
     module_members: HashMap<&'a str, Vec<(&'a str, &'a Symbol)>>,
 }
 
-#[derive(Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Eq, Ord, PartialEq, PartialOrd)]
 enum Scope {
     Exact(String),
     Suffix(String),
@@ -42,6 +42,64 @@ fn indent(line: &str) -> usize {
     line.len() - line.trim_start().len()
 }
 
+// F# symbols don't include their namespace in the emitted name. Share
+// the same namespace and module chain for F# calls and C# type references.
+pub(super) fn visit_scopes<'a>(
+    f: &'a File,
+    symbols: impl Iterator<Item = &'a Symbol>,
+    mut visit: impl FnMut(&'a Symbol, &str, String, Option<&'a Symbol>),
+) {
+    let src = String::from_utf8_lossy(&f.content);
+    let text = if src.contains("namespace") {
+        mask(&src)
+    } else {
+        String::new()
+    };
+    let mut namespaces = text
+        .lines()
+        .enumerate()
+        .filter_map(|(i, l)| {
+            Some((
+                i + 1,
+                re!(r"^namespace[ \t]+(?:rec[ \t]+)?([A-Za-z_][A-Za-z0-9_'.]*)[ \t]*$")
+                    .captures(l)?
+                    .get(1)?
+                    .as_str(),
+            ))
+        })
+        .peekable();
+    let mut ns = "";
+    // Match the explicit containment chain. A same-line declaration
+    // can share the module's range without being its child.
+    let by_id: HashMap<_, _> = f.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
+    for s in symbols {
+        while namespaces.peek().is_some_and(|(n, _)| *n <= s.start_line) {
+            ns = namespaces.next().unwrap().1;
+        }
+        let mut modules = Vec::new();
+        let mut direct_module = None;
+        let mut parent_id = s.container_id.as_str();
+        for depth in 0..f.symbols.len() {
+            let Some(parent) = by_id.get(parent_id) else {
+                break;
+            };
+            if parent.kind == "module" {
+                modules.push(parent.name.as_str());
+                if depth == 0 {
+                    direct_module = Some(*parent);
+                }
+            }
+            parent_id = &parent.container_id;
+        }
+        let namespace = if ns == "global" { "" } else { ns };
+        if !namespace.is_empty() {
+            modules.push(ns);
+        }
+        modules.reverse();
+        visit(s, namespace, modules.join("."), direct_module);
+    }
+}
+
 impl<'a> Project<'a> {
     pub fn new(inv: &'a Inventory) -> Self {
         let mut project = Self {
@@ -57,62 +115,25 @@ impl<'a> Project<'a> {
             );
         }
         for f in inv.files.iter().filter(|f| f.language == "F#") {
-            let src = String::from_utf8_lossy(&f.content);
-            let text = if src.contains("namespace") {
-                mask(&src)
-            } else {
-                String::new()
-            };
-            let mut namespaces = text
-                .lines()
-                .enumerate()
-                .filter_map(|(i, l)| {
-                    Some((
-                        i + 1,
-                        re!(r"^namespace[ \t]+(?:rec[ \t]+)?([A-Za-z_][A-Za-z0-9_'.]*)[ \t]*$")
-                            .captures(l)?
-                            .get(1)?
-                            .as_str(),
-                    ))
-                })
-                .peekable();
-            let mut ns = "";
-            // Match the explicit containment chain. A same-line declaration
-            // can share the module's range without being its child.
-            let by_id: HashMap<_, _> = f.symbols.iter().map(|s| (s.id.as_str(), s)).collect();
-            for s in &f.symbols {
-                while namespaces.peek().is_some_and(|(n, _)| *n <= s.start_line) {
-                    ns = namespaces.next().unwrap().1;
-                }
-                let mut modules = Vec::new();
-                let mut parent_id = s.container_id.as_str();
-                for depth in 0..f.symbols.len() {
-                    let Some(parent) = by_id.get(parent_id) else {
-                        break;
-                    };
-                    if parent.kind == "module" {
-                        modules.push(parent.name.as_str());
-                        if callable(s) && inv.full && depth == 0 {
-                            project
-                                .module_members
-                                .entry(short_name(parent))
-                                .or_default()
-                                .push((&parent.name, s));
-                        }
+            visit_scopes(f, f.symbols.iter(), |s, _, path, direct_module| {
+                if callable(s) && inv.full {
+                    if let Some(parent) = direct_module {
+                        project
+                            .module_members
+                            .entry(short_name(parent))
+                            .or_default()
+                            .push((&parent.name, s));
                     }
-                    parent_id = &parent.container_id;
                 }
-                if !ns.is_empty() && ns != "global" {
-                    modules.push(ns);
-                }
-                modules.reverse();
                 if s.kind == "module" {
-                    modules.push(&s.name);
-                    project.declared.insert(modules.join("."));
-                    modules.pop();
+                    project.declared.insert(if path.is_empty() {
+                        s.name.clone()
+                    } else {
+                        format!("{path}.{}", s.name)
+                    });
                 }
-                project.scopes.insert(&s.id, modules.join("."));
-            }
+                project.scopes.insert(&s.id, path);
+            });
         }
         project
     }
@@ -219,6 +240,7 @@ impl<'a> Project<'a> {
         index_file: usize,
         pending: &mut flows::Pending<'_>,
         emit: &mut dyn FnMut(Relation),
+        positions: Option<&scip::Sites<'_>>,
     ) {
         let text = mask(source);
         let direct = source
@@ -302,11 +324,30 @@ impl<'a> Project<'a> {
                     .join("\n")
             });
             let direct_code = bare.as_deref().unwrap_or(&code);
-            let mut names = resolver::scan_names(direct_code, false, false, false);
-            if !top {
-                application::scan(direct_code, &callable_names, &mut names);
-            }
+            // Module and file scans replace nested lines with empty strings.
+            // Their line numbers and byte columns survive, absolute bytes do not.
+            let block_lines = positions.map(|_| {
+                std::iter::once(0)
+                    .chain(direct_code.match_indices('\n').map(|(i, _)| i + 1))
+                    .collect::<Vec<_>>()
+            });
+            let mut tokens = positions.map(|_| scip::Tokens::default());
+            let mut names = resolver::scan_names_with_sites(
+                direct_code,
+                false,
+                false,
+                false,
+                None,
+                tokens.as_mut(),
+            );
+            let bound = if top {
+                None
+            } else {
+                application::scan(direct_code, &callable_names, &mut names, tokens.as_mut())
+            };
             let mut sites = BTreeSet::new();
+            let mut qualified =
+                positions.map(|_| std::collections::BTreeMap::<_, Vec<usize>>::new());
             for name in names.keys() {
                 if !file.symbols.iter().any(|s| {
                     s.local
@@ -330,15 +371,33 @@ impl<'a> Project<'a> {
                 let current = before.rsplit('\n').next().unwrap();
                 let path = shadow(&lines, line, current, qualifier);
                 let caller = self.scopes.get(from.id.as_str()).map_or("", String::as_str);
-                sites.insert((name, path.and_then(|q| self.scope(caller, &q))));
+                let scope = path.and_then(|q| self.scope(caller, &q));
+                if let (Some(measured), Some(scope)) = (&mut qualified, &scope) {
+                    let token = cap.get(2).unwrap();
+                    if code[token.end()..].trim_start().starts_with('(') {
+                        measured
+                            .entry((name, scope.clone()))
+                            .or_default()
+                            .push(token.start());
+                    }
+                }
+                sites.insert((name, scope));
             }
             for c in re!(r"(?:^|[^!%&*+./<=>?@^|~:$-])\|{1,3}>\s*([\w']+\b|``[^`\r\n]+``)")
                 .captures_iter(&code)
             {
                 let m = c.get(1).unwrap();
                 if !code[m.end()..].starts_with('.') {
+                    if let Some(tokens) = &mut tokens {
+                        tokens.push(m.as_str(), m.start());
+                    }
                     sites.insert((m.as_str(), None));
                 }
+            }
+            // An application can also match a pipeline or parenthesized
+            // expression. Count it once, including beyond the export cap.
+            if let Some(tokens) = &mut tokens {
+                tokens.sort_dedup();
             }
             for (name, scope) in sites {
                 if name == from.name {
@@ -356,24 +415,42 @@ impl<'a> Project<'a> {
                 } else {
                     Evidence::symbol("call_site", from, name)
                 });
+                if let (Some(output), Some(starts), Some(tokens)) =
+                    (positions, &block_lines, &tokens)
+                {
+                    let positions = match scope {
+                        Some(scope) => qualified
+                            .as_ref()
+                            .and_then(|m| m.get(&(name, scope)))
+                            .map_or(&[][..], Vec::as_slice),
+                        None if bound.as_ref().is_some_and(|names| names.contains(name)) => &[],
+                        None => tokens.offsets(name),
+                    };
+                    let offsets = positions.iter().filter_map(|&pos| {
+                        let row = starts.partition_point(|&start| start <= pos) - 1;
+                        let base = output.line_start(from.start_line - 1 + row)?;
+                        Some(base + (pos - starts[row]))
+                    });
+                    output.record_offsets(&r, name, 0, offsets);
+                }
                 emit(r);
             }
             if self.full && !top && from.kind != "module" {
                 // Forwarding resolves the terminal call name independently
                 // of module qualifiers, as in the provider's data-flow pass.
                 let body = raw[from.start_line - 1..from.end_line].join("\n");
-                let targets = |n: &str| {
+                let targets = |n: &str, _: &[usize], _: &str| {
                     self.resolve(index, from, n, None, true)
                         .into_iter()
                         .collect()
                 };
-                flows::scan(from, &body, targets, &mut |r| {
+                flows::scan(from, &body, |_| false, targets, &mut |r| {
                     pending.add(index_file, from, r, emit)
                 });
                 full_calls::async_calls(
                     from,
                     &body,
-                    |n| {
+                    |n, _| {
                         self.resolve(index, from, n, None, false)
                             .into_iter()
                             .collect()

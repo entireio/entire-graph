@@ -1,0 +1,26 @@
+stats files=5 parsed=5 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/lib.rs" Rust
+file "src/more.rs" Rust
+file "src/nested.rs" Rust
+file "src/selfgrp.rs" Rust
+file "src/util.rs" Rust
+external external:import:crate::{util::{parse, render}, more::extra} import "crate::{util::{parse, render}, more::extra}"
+symbol Rust:src/more.rs:function:extra 1-1 "pub fn extra()"
+symbol Rust:src/nested.rs:function:go3 2-2 "pub fn go3()"
+symbol Rust:src/selfgrp.rs:function:go4 2-2 "pub fn go4()"
+symbol Rust:src/util.rs:function:parse 1-1 "pub fn parse()"
+symbol Rust:src/util.rs:function:render 2-2 "pub fn render()"
+CALLS Rust:src/nested.rs:function:go3 -> Rust:src/more.rs:function:extra import_resolved 0.86 module/symbol
+CALLS Rust:src/nested.rs:function:go3 -> Rust:src/util.rs:function:parse import_resolved 0.86 module/symbol
+CALLS Rust:src/nested.rs:function:go3 -> Rust:src/util.rs:function:render import_resolved 0.86 module/symbol
+CALLS Rust:src/selfgrp.rs:function:go4 -> Rust:src/util.rs:function:parse import_resolved 0.86 module/symbol
+CALLS Rust:src/selfgrp.rs:function:go4 -> Rust:src/util.rs:function:render import_resolved 0.84 module/symbol
+DEFINES file:src/more.rs -> Rust:src/more.rs:function:extra exact 1 file/symbol
+DEFINES file:src/nested.rs -> Rust:src/nested.rs:function:go3 exact 1 file/symbol
+DEFINES file:src/selfgrp.rs -> Rust:src/selfgrp.rs:function:go4 exact 1 file/symbol
+DEFINES file:src/util.rs -> Rust:src/util.rs:function:parse exact 1 file/symbol
+DEFINES file:src/util.rs -> Rust:src/util.rs:function:render exact 1 file/symbol
+IMPORTS file:src/nested.rs -> external:import:crate::{util::{parse, render}, more::extra} name_only 0.8 external/external
+IMPORTS file:src/selfgrp.rs -> file:src/util.rs import_resolved 0.88 module/file
+records sha256 d5d85be32c43b6c9461064e8c16709d3bf374cedbcc672e9b5bf3b522d721138

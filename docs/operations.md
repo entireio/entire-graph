@@ -25,8 +25,10 @@ To install a local development build instead, use:
 scripts/install-local.sh
 ```
 
-The script builds `./entire-graph`, installs it with `entire plugin install
-./entire-graph --force`, and prints `entire graph version`. It fails before
+The script builds `./standalone-graph` and `./entire-graph`, installs the CLI with `entire plugin install
+./entire-graph --force`, prints `entire graph version` and verifies a real parse through the
+installed command. The CLI embeds the worker so both linked and copied
+installations work. The script fails before
 writing anything if the parent `entire` CLI is not on `PATH`. The helper
 injects `git describe --tags --always --dirty` as the version. A raw `go build`
 without version linker flags reports `dev`.
@@ -36,8 +38,9 @@ without version linker flags reports `dev`.
 - The Entire CLI (0.10.0 or later) must be on `PATH`.
 - Git 2.36 or later must be on `PATH`; committed-tree readers use its
   single-session `cat-file --batch-command` protocol.
-- Building from source requires Go 1.27.5 or later. Tree-sitter bindings
-  require CGO and a working C compiler for the target platform.
+- Building from source requires Go 1.27.5 or later with CGO, stable Rust,
+  Cargo, Python 3.9 or later and C and C++ compilers. See the
+  [Rust engine guide](rust-engine.md) for build and rollback instructions.
 - Local release builds require `tar` for non-Windows archives, `zip` or `7z`
   for Windows archives, and either `sha256sum` or `shasum`. Signing additionally
   requires `cosign` or `gpg` and a configured local key.
@@ -45,7 +48,9 @@ without version linker flags reports `dev`.
 ## Cache
 
 Queries build a snapshot of the repository graph and cache it as compressed
-derivative state. Nothing in the cache modifies repository files, and deleting
+derivative state. Nothing in the cache modifies repository files (a cache root
+inside the work tree adds one line to the clone-local `.git/info/exclude`, see
+below), and deleting
 the cache directory costs a rebuild, nothing else.
 
 ### Location
@@ -58,6 +63,16 @@ and `edges`. Of the interactive commands, only `explain` stops at
 `ENTIRE_PLUGIN_DATA_DIR` and
 rebuilds when neither the flag nor the variable is set. Repositories and
 worktrees sharing a cache root use keys to separate entries.
+
+For these repository commands a relative cache path, from the flag or the
+variable, is resolved against the checkout's top level rather than the
+directory the command runs from or a subdirectory named by `--repo`, so
+`index` at the root warms `query --repo ..` run from a subfolder. A cache root
+inside the repository's work tree is added to the repository's `info/exclude`
+(the common one for linked worktrees): `git status` stays clean and working-tree reads never index cache files as source. That
+file is local to the clone and never committed. Checkouts whose Git metadata
+the provider refuses get no entry. `statusline` resolves a relative cache path
+against the session's checkout; `stats` takes it as given.
 
 The caller-selected cache root is the filesystem trust boundary and may itself
 be a symlink. Beneath it, Entire Graph owns the family and version directories;
@@ -80,7 +95,7 @@ through the same writable namespace.
 
 - The **search snapshot cache** backs committed-tree lookups by `query`,
   `def`, `explain`, `neighbors`, and `impact`, as well as `index` and `health`.
-  Working-tree queries always bypass it. The associated SQLite
+  Working-tree queries can reuse verified entries. The associated SQLite
   [store](store-contract.md) serves read-only `store` and `context` requests.
 - The **provider records cache** backs the bulk streams (`snapshot`,
   `symbols`, `edges`). It is committed-tree only; `--worktree` streams always
@@ -121,8 +136,10 @@ with the checkout's IDs. `graph context` can also translate the shared
 store's IDs when that checkout has no separate store yet.
 
 A provider-record entry binds the same graph-shaping inputs plus the exact
-commit and output mode, keyed on the full repository key; its header line's
-`repo_root` is restamped for the checkout replaying it. Exact commit identity is required because the cached
+commit and output mode, keyed on the full repository key. Its header line's
+`repo_root` is the portable `"."` (see
+[snapshot-format.md](snapshot-format.md)); an entry an earlier build stored with
+an absolute root is rewritten to `"."` when it is replayed. Exact commit identity is required because the cached
 opaque NDJSON header records it; unlike a structured search snapshot, that
 stream cannot be safely restamped on a same-tree cache hit.
 Full-profile record entries also bind the captured co-change evidence from the
@@ -154,32 +171,130 @@ can load the records into memory to answer the query.
 
 ### Working-tree queries
 
-Interactive queries default to the working tree and always build a fresh
-snapshot. They neither load nor store search-snapshot cache entries, even when
-the checkout is clean. Git's status/diff machinery cannot establish raw
-worktree equality safely here because it may run repository-selected clean or
-process filters.
+Interactive queries default to the working tree. Graph compares the provider's
+file list and hashes the raw bytes of each input against a pinned HEAD tree.
+It also checks ignore policy and manifests used for import resolution. A match
+uses the committed cache and store for the selected engine and options.
 
-Use `--head` when committed-tree semantics are acceptable and repeated queries
-should reuse a cache entry. [ADR 0004](adr/0004-working-tree-cache-security-boundary.md)
-records the security decision; [ADR 0003](adr/0003-working-tree-search-snapshot-cache.md)
-is the superseded clean-tree reuse design.
+For body-only edits, Graph can reuse parsed declarations from a complete
+committed entry. It verifies the edited files’ signatures, owners, imports,
+exports and other declarations, then rebuilds relations from the selected
+sources. The overlay lasts for one request. Graph never stores working-tree
+bytes in the committed cache. A changed interface, inventory or policy,
+missing parser metadata, an edit outside the selected corpus, or uncertain
+verification triggers a fresh build. The overlay accepts up to 32 edited
+files and 4 MiB of combined old and new source.
+
+An overlay reports a cache miss and carries the usual working-tree warning.
+JSON responses report execution separately under `stats.worktree_overlay`
+for `query` and `worktree_overlay` for `def`, `neighbors` and `impact`.
+`files_reparsed` and `files_reused` count file-level entity extraction.
+`resolution_files` counts the selected inventory passed to the resolver.
+Resolution can include further source and scope scans. Use `--no-cache`
+to force a fresh comparison.
+
+Git status can invoke conversion filters and conceal raw edits. Graph avoids
+it and repeats verification on each request. See
+[ADR 0005](adr/0005-verified-working-tree-reuse.md). Use `--head` to read
+committed objects directly and skip verification.
 
 ### Prewarming with `index`
 
-`entire graph index` builds one committed-`HEAD` snapshot entry and verifies
-it was written. It warms exactly one cache variant: later queries reuse it
-only when they run with `--head` and matching profile, cache directory,
-ordered ignore/include inputs, and unchanged `.graphignore`. Two defaults make
-this easy to get wrong: `index` defaults to `--profile full` while `query`
-defaults to `--profile fast`, and `index` cannot warm the default
-working-tree path at all. The installed agent guide explicitly asks
+`entire graph index` builds and verifies one committed snapshot. Both
+`--head` and verified working-tree queries can reuse it with the same engine,
+profile, cache directory, ordered ignore/include inputs and unchanged
+`.graphignore`. The default profile is `full` for `index` and `fast` for
+`query`. The installed agent guide explicitly asks
 for `--profile full --head --format agent --max-context-bytes 4096`, so its
 queries can reuse the default `index` entry. Drop `--head` when the answer
 depends on uncommitted changes.
 
+On a new tree, the native indexer can reuse declarations from the previous
+index across commits and branches. A local pack under `extraction/v2-<identity revision>`
+matches each path, language and SHA-256 of the source bytes within the same
+repository, engine and index settings. It also retains type parameter scopes and Go
+value references before target lookup. Files with diagnostics, registration aliases
+or unsupported private metadata may need a fresh parse. Spooling builds skip
+this optimization. Each repository and engine/settings variant keeps one
+uncompressed pack with up to 192 MiB of payload plus framing. Allow room
+for a second copy during atomic replacement. The previous 64 MiB pack
+used gzip, so disk usage can grow by more than three times. Cache pruning
+removes old variants.
+
+For a full native index, the pack also stores outgoing relations in file and
+pass order. Go and Rust edits can reuse unchanged files when their declaration
+and lookup digests match. The lookup digest includes names with no candidates.
+Shared inputs such as method sets and module metadata can invalidate multiple
+files. An unchanged Python or Markdown file can replay its file passes while
+the other languages stay unchanged. Editing a language outside Go and Rust
+requires full resolution. Global passes, the ordered reducer and commit
+history still use the current inventory.
+
+`files_resolved` counts parsed files whose file passes ran. It includes files
+outside the replay set. `resolution_fallback` reports full resolution when
+the pack is missing, incompatible or bypassed, including on a cold or forced
+build. A complete snapshot hit reports zero files resolved and no fallback.
+
+The text summary and JSON `files_reused` count reused files.
+`files_not_reused` lists the remaining paths and reasons, including files
+retained for inventory only. The terminal shows a bounded sample and points to JSON for the full list. A complete hit reports all files and sets
+`index_cache_hit`. Partial reuse leaves that flag false. `--force` bypasses
+both reads and refreshes the caches after a successful build.
+
+`phase_timings_ms` measures extraction through the last symbol, resolution
+through the last relation (including on-demand syntax scans), serialization
+of the snapshot and extraction pack including verification, and SQLite
+store publication or repair. Setup, inventory and finalization are outside
+these intervals. Run `python3 scripts/benchmark-commit-index.py` after
+`mise run build` to compare a one-line commit and a branch switch against
+forced builds in a disposable clone. Both cases must take less than a quarter
+of the cold index time. Store publication after the edit must take less than one fifth
+of the corresponding forced publication.
+
+The index summary reports SQLite publication in `store_publication`. A
+`full` write builds every file, external, symbol and relation. The optional
+`reason` identifies the fallback, including an error if a transaction failed. An
+`incremental` write starts from a private copy of a compatible preceding
+store and updates changed records in snapshot order. `records_written`
+counts new or replacement rows, `records_kept` counts unchanged rows,
+and `records_deleted` includes the old rows of replacements. Counts
+exclude metadata and SQL indexes. A `cache_hit` leaves the store alone.
+`disabled`, `skipped` and `failed` report why no store was published.
+See the [store contract](store-contract.md) for the fallback rules.
+
+A `--head` answer from `query`, `def`, `explain`, `neighbors` or `impact`
+names each file it located or quoted that differs in the working tree, with
+the run warning `W_HEAD_WORKTREE_DIFFERS` (one per file, in `warnings`, and
+printed after the text or agent answer). The code shown for such a file is
+the committed version. The check hashes the raw bytes as working-tree
+verification does: it runs no Git status or conversion filter, and a
+line-ending-only difference does not count. It compares at most 512 files
+and 64 MiB per answer; files it could not compare are counted in one
+`W_HEAD_DRIFT_UNCHECKED` run warning.
+
+`def`, `neighbors` and `impact` also add the run warning
+`W_QUOTED_SOURCE_REWRITTEN`, one per file, when the source they quote from
+that file was rewritten before it was shown: credential values masked, bidi
+controls or chat-template tokens neutralised (see
+[trust-and-security.md](trust-and-security.md)). Like the drift warnings it
+is printed after the text or agent answer and never counts toward coverage;
+the quoted lines are then not the file's own bytes, so read the file before
+using one as an edit anchor.
+
 `index --report <path>` additionally writes a Markdown summary of the built
 graph for human review.
+
+A parse timeout (`E_PARSE_TIMEOUT`) depends on the run, not on the tree, so
+a snapshot that carries one is never stored, whether built by `index`, a
+lookup, a query or `snapshot`; `snapshot`, `symbols` and `edges` say so on
+stderr. `index` still succeeds, reports the timeout, and adds the run
+warning `W_SNAPSHOT_NOT_CACHED`; the next run parses the tree again instead
+of replaying the timeout. Before a timeout is reported, a file that ran out
+of time while other files were parsing is parsed once more on its own, for
+at most eight files per run. A cache entry that is present but cannot be
+read is rebuilt, and the rebuilt answer carries the run warning
+`W_CACHE_ENTRY_REBUILT`, which `index` names in its text summary and lookups
+print after the answer.
 
 ### Memory and temporary storage
 
@@ -198,7 +313,11 @@ large input or the retained graph can exceed available RAM. When the OS
 cannot supply a memory estimate, Graph keeps its usual scheduling and GC
 settings.
 
-For full-profile NDJSON exports with the Rust preview, the CLI streams
+The native resolver shares the parser worker budget. See the [resolution pass
+order and benchmark](resolution.md) for dependencies, concurrent work and
+output ordering.
+
+For full-profile NDJSON exports with the Rust engine, the CLI streams
 symbols and keeps a smaller lookup of the source fields needed for
 external endpoints, such as route handlers. Memory still grows with the
 number of symbols and distinct relations. The Rust process also retains
@@ -231,6 +350,38 @@ require a full snapshot in memory during repair.
 - `query --format text` and `explain`: no cache state is reported.
 - `def`: JSON field only.
 
+### Size, staging files and pruning
+
+`entire graph doctor` reports the cache root it would use (`--cache-dir`
+selects another, resolved like the repository commands' cache), whether it
+exists, its total bytes and files, the staging files in it, and bytes per
+family (`cache` in `--json`). It only reads, follows no link, and stops after
+one million files with `truncated` set.
+
+A writer fills a `.<prefix>-<random>.json.gz` staging file and renames it into
+place, so a killed run can leave one behind. The next command that writes the
+cache removes staging files older than 24 hours from the `search`, `records`
+and `stats` families. It runs only when the command refreshes the version
+directory's `last-used.marker`, which happens at most once per hour across
+every process sharing the cache, so a cache hit does not pay for the walk.
+`index` sweeps on every run, whatever the marker says. A live writer keeps touching its staging file, so it is
+never that old.
+
+`entire graph cache prune` removes key-addressed artifacts no write has touched
+for `--older-than` (`<n>h`, `<n>d` or `<n>w`, default `30d`), staging files
+older than the smaller of that age and 24 hours, derived directories left
+empty, and older idle version directories under the automatic rules above.
+Reads do not refresh an entry's age, so an entry still in use can be removed;
+the next command that needs it rebuilds it. A version directory with a lock
+another process holds is skipped. `--dry-run` reports without removing;
+`--format json` prints the counts.
+
+Both the sweep and `prune` stay beneath the cache root, open every directory
+with the redirect checks above, never follow a link, and touch only the
+families, version directories and file names Entire Graph generates, so a cache root that also
+holds other files loses none of them. A cache inside a checkout whose Git
+metadata the provider refuses is not swept, and `prune` refuses it.
+
 ## Updating and troubleshooting
 
 `entire plugin upgrade graph` installs the current indexed release;
@@ -238,7 +389,7 @@ require a full snapshot in memory during repair.
 query per repository is cold because cache entries embed the provider version.
 Old entries simply stop matching and can be deleted at leisure.
 
-Working-tree queries always rebuild. If a `--head` query rebuilds when you
+Working-tree queries rebuild when verification fails. If `--head` also rebuilds when you
 expect a hit, check in order: a changed committed tree or `.graphignore`, a
 profile or ignore/include policy mismatch, and a different cache root. For
 `explain`, also check that `--cache-dir` or `ENTIRE_PLUGIN_DATA_DIR` is set.
@@ -366,29 +517,23 @@ and a `checksums.txt` manifest. Non-Windows targets use `.tar.gz`; Windows
 targets use `.zip`. `VERSION=<value>` overrides the version; otherwise the
 script uses `git describe --tags --always --dirty`.
 
-Each archive carries the binary plus `README.md`, `LICENSE`, `NOTICES`, and
-`entire-plugin.yml`. `NOTICES` is the third-party attribution for everything
-statically linked into the binary: the tree-sitter parser sources vendored
-under `internal/sem/` and the Go modules the six released platforms reach. It
-is generated by `scripts/gen-notices.sh` from those license files and the
-resolved module graph, committed to the repository, and checked for drift in
-CI; `scripts/gen-notices.sh --check` runs the same check locally. The release
-script refuses to build an archive when any of the four files is missing,
-because a published release asset cannot be corrected in place.
+Each archive carries `entire-graph`, `standalone-graph`, `README.md`,
+`LICENSE`, `NOTICES`, `NOTICES-RUST` and `entire-plugin.yml`. The binaries
+have an `.exe` suffix on Windows. For single-file plugin installations,
+the release CLI carries a Zstandard-compressed copy of the matching
+companion. It verifies the uncompressed size and SHA-256 digest before
+installing it locally. A matching sibling works without extraction.
+See the [engine guide](rust-engine.md). Run `scripts/gen-notices.sh --check` to
+verify attribution for the grammars and Go dependencies. The release build
+generates `NOTICES-RUST` from the locked Cargo dependency licenses.
 
-By default the script builds the current host target. Set
-`ENTIRE_RELEASE_TARGETS` to a space-separated list of `GOOS/GOARCH` targets to
-request more builds:
+Build on the target host. If set, `ENTIRE_RELEASE_TARGET` must name that
+single native `GOOS/GOARCH` pair. Release targets are Linux and macOS on
+amd64 and arm64, and Windows on amd64. Windows arm64 no longer has an
+archive because it lacks a supported Rust companion.
 
-```sh
-ENTIRE_RELEASE_TARGETS="darwin/arm64 linux/amd64" scripts/release.sh
-```
-
-`entire-graph` includes native tree-sitter parser bindings, so cross-platform
-artifacts require the matching cgo-capable compiler/toolchain for each
-requested target. The script records checksums for artifacts it successfully
-builds; it also signs archives when a local signing key is explicitly
-configured:
+The script writes checksums and signs archives when configured with
+one of the following keys.
 
 - `COSIGN_KEY=<key-ref>` with `cosign` on `PATH` writes `<archive>.sig`.
 - `GPG_SIGNING_KEY=<key-id>` with `gpg` on `PATH` writes `<archive>.asc`.
@@ -397,11 +542,44 @@ If both signing variables are set and both tools are available, cosign takes
 precedence and the script writes only the `.sig` file.
 
 The script does not publish artifacts. The GitHub `release` workflow builds and
-verifies six platform archives. A manual workflow run on a branch only validates
+verifies five platform archives. A manual workflow run on a branch only validates
 them; pushing a `v*` tag also publishes the GitHub release and `checksums.txt`.
+
 Release notes come from the tag's `CHANGELOG.md` section when one exists, and
 fall back to auto-generated commit notes otherwise, which is the path nightly
-prereleases take.
+prereleases take. Before tagging, run `mise run changelog:release <version>`
+in the release pull request: it moves the fragments under `changelog.d/` into
+a new `CHANGELOG.md` section and deletes them (see
+[`changelog.d/README.md`](../changelog.d/README.md)).
+
+Linux archives need glibc 2.28 or later on amd64 and arm64. That covers
+RHEL 8 and 9 and their rebuilds, Debian 12 and Ubuntu 22.04. The workflow
+builds them in a Rocky Linux 8 container. `scripts/release-glibc.sh`
+fails the build when either binary has a strong reference to a newer glibc
+symbol. Optional newer symbols, which load only when present, are allowed.
+
+The workflow checks every archive before it publishes. A fresh runner per
+platform, without the build toolchain, unpacks the archive and runs
+`scripts/release-smoke.sh`. That script answers one query through the
+companion, both as unpacked and as a host-only installation. It also requires
+a query to fail when the companion cannot load. `scripts/release-distro-smoke.sh`
+repeats the check for each Linux archive in Rocky Linux 8 and 9,
+Debian 12 and Ubuntu 22.04 containers. Run either script locally on a
+downloaded archive. The container check needs Docker.
+
+The publish job attests build provenance for each archive with GitHub
+artifact attestations, and verifies the attestations before upload.
+Every action in the release workflow is pinned to a commit SHA, and its
+build container to an image digest. `scripts/check-action-pins.py` parses the
+workflow as YAML and fails it on any `uses:` that is not a commit SHA with a
+version comment, and on any `docker://`, container or service image without
+an `@sha256:` digest. Check a
+download with the GitHub CLI:
+
+```sh
+gh attestation verify entire-graph_<version>_linux_amd64.tar.gz --repo entireio/entire-graph
+```
+
 ## Graph health
 
 `entire graph health` always reports indexing health, including `ok`. The default
@@ -418,11 +596,15 @@ Health is shared by indexes, snapshot summaries and query summaries in
 `intentional_skipped_files`, `status`, and a per-language breakdown. Existing
 `stats.completeness_level` (index/health: `counts.completeness_level`) agrees with
 that status. Existing fields and full diagnostic arrays remain available.
+Below `ok`, `health` gives the reason (`Reason:` in text, `health_reason` in
+JSON), such as "only 1 of 3 recorded files were parsed", and `index --strict`
+adds it to its error. It is derived from the stored counts when the report is
+rendered, so a cached index has one too.
 
 The percentage is `100 × unique flagged source files / eligible source files`.
 The inclusive degradation threshold is 5%; status comparisons use integer counts
 without rounding. A file with several diagnostic categories or failures in both
-parser phases contributes once. `E_MINIFIED` and `E_FILE_TOO_LARGE` are intentional
+parser phases contributes once. `E_MINIFIED`, `E_FILE_TOO_LARGE` and `E_TEMPLATE` are intentional
 skips, excluded from the numerator and reported separately. Eligible skipped
 files remain in the denominator. Unsupported recognized source and source read
 failures count even when no file record could be emitted.
@@ -456,6 +638,44 @@ them (timeouts and read failures may have no line/column). Its JSON additionally
 contains `diagnostic_categories` and `intentional_skips`, without removing the
 original `partial_failures` or `warnings` arrays. Language percentages cover
 eligible source; categories and diagnostic lists also retain non-source failures.
+
+`health` and `index` also report `skipped_paths`: every committed path the graph
+leaves out, with `total`, counts in `by_reason`, and a `paths` list of `path`,
+`reason` and `detail`. The reasons are `submodule`, `symlink`,
+`nested_repository` (an untracked clone inside the checkout),
+`builtin_directory_rule` (`vendor`, `node_modules`, `third_party` and the other
+built-in dependency directories), `unrecognized_extension` (also a shared
+suffix such as `.cl` whose content is not the registered language), `size`,
+`minified` and `template` (a YAML template, such as a Helm chart template, that
+is not YAML until rendered). Each path is counted once. Apart from size, minified
+and template skips, which
+keep a file record, and paths the ignore rules exclude (credential stores among
+them, which are never named), every committed tree entry is either a file
+record or a skipped path. `paths` holds at most 1000 entries, with
+`paths_truncated` set when there are more; `total` and `by_reason` still count
+every path. Health text names the first 50. A committed symlink to a regular
+file inside the repository is still reported, and with the Rust engine imports
+through it resolve to that file. A failure to list the report is a
+`W_SKIP_REPORT_UNAVAILABLE` warning rather than a failed command.
+
+The built-in directory rule yields to a rule that names the directory with a
+literal name: an `--include-file` rule such as `vendor/`, or a directory
+negation such as `!vendor/` in `--ignore-file`, `.graphignore` or a committed
+`.gitignore`. File globs (`*.go`) and wildcard-led rules (`!*/`) do not bring
+a dependency tree back. In an include file `!` excludes, so `!vendor/` there
+keeps the directory out.
+
+When `def`, `neighbors`, `impact` or a one-word `query` finds nothing, it names
+up to five files at committed HEAD that contain the name as a whole word but
+whose definitions the lookup could not see, since it may be defined there:
+files skipped by the built-in directory rule or for an unrecognised extension,
+files too large (`size`) or minified, files whose parse failed
+(`partial_failure`, with the diagnostic code), and files the repository's own
+ignore rules excluded (`repo_ignored`, with the rule). Rules passed with
+`--ignore-file` are not the repository's, and their files are never named.
+When more files match, the text says how many and `skipped_mentions_total`
+counts them. `def`, `neighbors` and `impact` JSON carry the list as
+`skipped_mentions`; `query` gives the hint in text and agent output only.
 
 `cache_freshness` is `matching_index`, `built`, or `rebuilt`; `index_cache_hit`,
 `commit`, `tree`, `profile` and `index_latency_ms` provide the underlying evidence.

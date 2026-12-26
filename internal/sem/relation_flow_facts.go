@@ -149,16 +149,18 @@ func (facts *relationFacts) collectFlows(text string, boundaries []int) {
 // Argument splitting is shared as well as call matching: eight whole-body forwarding
 // extractors previously searched and split the same call sites independently.
 type flowCallFact struct {
-	name string
-	args []string
+	start int
+	name  string
+	args  []string
 }
 
 func flowCallsFromMatches(text string, matches [][]int) []flowCallFact {
 	var calls []flowCallFact
 	for _, match := range matches {
 		calls = append(calls, flowCallFact{
-			name: strings.TrimPrefix(text[match[2]:match[3]], "$"),
-			args: splitSimpleArguments(text[match[4]:match[5]]),
+			start: match[2],
+			name:  strings.TrimPrefix(text[match[2]:match[3]], "$"),
+			args:  splitSimpleArguments(text[match[4]:match[5]]),
 		})
 	}
 	return calls

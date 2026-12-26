@@ -1,0 +1,14 @@
+fixture-archive v1
+file "public/app.bundle.js" 286
+/******/ (() => { // webpackBootstrap
+/******/ 	"use strict";
+var __webpack_exports__ = {};
+// CONCATENATED MODULE: ./src/cart.js
+function addItem(cart, item) { cart.push(item); return total(cart); }
+function total(cart) { return cart.reduce((a, b) => a + b.price, 0); }
+/******/ })();
+
+file "src/cart.js" 155
+export function addItem(cart, item) { cart.push(item); return total(cart); }
+export function total(cart) { return cart.reduce((a, b) => a + b.price, 0); }
+

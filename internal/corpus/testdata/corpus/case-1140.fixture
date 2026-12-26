@@ -1,0 +1,13 @@
+fixture-archive v1
+file "report.py" 79
+class SelectionReport:
+    @staticmethod
+    def render(x):
+        return "x"
+
+file "tests/test_report.py" 85
+import report
+
+def test_render():
+    assert report.SelectionReport.render(1) == "x"
+

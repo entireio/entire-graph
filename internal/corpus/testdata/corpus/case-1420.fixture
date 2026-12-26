@@ -1,0 +1,46 @@
+fixture-archive v1
+file "src/Color.php" 157
+<?php
+namespace App;
+
+enum Color: string {
+    case RED = 'red';
+    case BLUE = 'blue';
+
+    public static function warm(): array { return [self::RED]; }
+}
+
+file "src/Decorator.php" 129
+<?php
+namespace App;
+
+use App\Color as C;
+
+class Decorator {
+    public function decorate(): string { return C::BLUE->value; }
+}
+
+file "src/Painter.php" 372
+<?php
+namespace App;
+
+use App\Color;
+
+class Painter {
+    public ?Color $favourite = null;
+
+    public function paint(Color $c): string {
+        return $c->value . implode('', array_map(fn($x) => $x->value, Color::warm()));
+    }
+    public function isColor($x): bool { return $x instanceof Color; }
+    public function make(): Widget { $w = new Widget(); return $w; }
+}
+
+file "src/Widget.php" 85
+<?php
+namespace App;
+
+class Widget {
+    public function size(): int { return 1; }
+}
+

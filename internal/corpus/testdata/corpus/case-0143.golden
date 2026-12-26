@@ -1,0 +1,28 @@
+stats files=3 parsed=3 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "crates/core/Cargo.toml" TOML
+file "crates/core/src/lib.rs" Rust
+external external:config:toml/members config "toml/members"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+external external:config:toml/workspace config "toml/workspace"
+symbol TOML:Cargo.toml:section:workspace 1-1 "section workspace"
+symbol TOML:Cargo.toml:setting:members 2-2 "setting members"
+symbol TOML:crates/core/Cargo.toml:section:package 1-1 "section package"
+symbol TOML:crates/core/Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:crates/core/Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:crates/core/src/lib.rs:function:f 1-1 "pub fn f() -> i32"
+CONFIGURES TOML:Cargo.toml:section:workspace -> external:config:toml/workspace pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:members -> external:config:toml/members pattern 0.7 external/config
+CONFIGURES TOML:crates/core/Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:crates/core/Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:crates/core/Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:workspace exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:members exact 1 file/symbol
+DEFINES file:crates/core/Cargo.toml -> TOML:crates/core/Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:crates/core/Cargo.toml -> TOML:crates/core/Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:crates/core/Cargo.toml -> TOML:crates/core/Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:crates/core/src/lib.rs -> Rust:crates/core/src/lib.rs:function:f exact 1 file/symbol
+records sha256 8738c886f6843e077b19fe6f58a8f5d84d805659642ee9127a5869b9f859fa6c

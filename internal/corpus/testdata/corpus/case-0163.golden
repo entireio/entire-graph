@@ -1,0 +1,25 @@
+stats files=4 parsed=4 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "pkg/__init__.py" Python
+file "pkg/cache.py" Python
+file "pkg/other.py" Python
+symbol Python:app.py:function:run 2-3 "def run()"
+symbol Python:pkg/cache.py:function:save 1-2 "def save(x)"
+symbol Python:pkg/cache.py:function:load 3-4 "def load()"
+symbol Python:pkg/other.py:function:cache 2-4 "def cache()"
+symbol Python:pkg/other.py:function:cache_all 5-6 "def cache_all()"
+CALLS Python:app.py:function:run -> Python:pkg/cache.py:function:load import_resolved 0.86 module/symbol
+CALLS Python:pkg/other.py:function:cache_all -> Python:pkg/other.py:function:cache exact 0.92 file/symbol
+CALLS Python:pkg/other.py:function:cache -> Python:pkg/cache.py:function:save import_resolved 0.86 module/symbol
+DATA_FLOWS Python:pkg/cache.py:function:load -> Python:app.py:function:run import_resolved 0.75 module/symbol
+DATA_FLOWS Python:pkg/cache.py:function:save -> Python:pkg/other.py:function:cache import_resolved 0.75 module/symbol
+DATA_FLOWS Python:pkg/other.py:function:cache -> Python:pkg/other.py:function:cache_all exact 0.75 file/symbol
+DEFINES file:app.py -> Python:app.py:function:run exact 1 file/symbol
+DEFINES file:pkg/cache.py -> Python:pkg/cache.py:function:load exact 1 file/symbol
+DEFINES file:pkg/cache.py -> Python:pkg/cache.py:function:save exact 1 file/symbol
+DEFINES file:pkg/other.py -> Python:pkg/other.py:function:cache exact 1 file/symbol
+DEFINES file:pkg/other.py -> Python:pkg/other.py:function:cache_all exact 1 file/symbol
+IMPORTS file:app.py -> file:pkg/cache.py import_resolved 0.88 module/file
+IMPORTS file:pkg/other.py -> file:pkg/cache.py import_resolved 0.88 module/file
+records sha256 ae9458b79929222ea3298945228b65dd4884c353181823e20f13cb543b5e8214

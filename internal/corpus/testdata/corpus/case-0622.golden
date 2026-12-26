@@ -1,0 +1,36 @@
+stats files=5 parsed=5 symbols=10 relations=18 partial_failures=0 completeness=ok
+languages Elixir=semantic
+file "lib/brace.ex" Elixir
+file "lib/foo/bar.ex" Elixir
+file "lib/foo/baz.ex" Elixir
+file "lib/full.ex" Elixir
+file "lib/single.ex" Elixir
+symbol Elixir:lib/brace.ex:module:Brace 1-7 "defmodule Brace"
+symbol Elixir:lib/brace.ex:method:Brace.call 3-6 "def call(x)" qualified "Brace.call" in Elixir:lib/brace.ex:module:Brace
+symbol Elixir:lib/foo/bar.ex:module:Foo.Bar 1-5 "defmodule Foo.Bar" qualified "Foo.Bar"
+symbol Elixir:lib/foo/bar.ex:method:Foo.Bar.run 2-4 "def run(x)" qualified "Foo.Bar.run" in Elixir:lib/foo/bar.ex:module:Foo.Bar
+symbol Elixir:lib/foo/baz.ex:module:Foo.Baz 1-5 "defmodule Foo.Baz" qualified "Foo.Baz"
+symbol Elixir:lib/foo/baz.ex:method:Foo.Baz.go 2-4 "def go(x)" qualified "Foo.Baz.go" in Elixir:lib/foo/baz.ex:module:Foo.Baz
+symbol Elixir:lib/full.ex:module:Full 1-5 "defmodule Full"
+symbol Elixir:lib/full.ex:method:Full.call 2-4 "def call(x)" qualified "Full.call" in Elixir:lib/full.ex:module:Full
+symbol Elixir:lib/single.ex:module:Single 1-6 "defmodule Single"
+symbol Elixir:lib/single.ex:method:Single.call 3-5 "def call(x)" qualified "Single.call" in Elixir:lib/single.ex:module:Single
+CALLS Elixir:lib/full.ex:method:Full.call -> Elixir:lib/foo/bar.ex:method:Foo.Bar.run import_resolved 0.9 module/symbol
+CALLS Elixir:lib/single.ex:method:Single.call -> Elixir:lib/foo/bar.ex:method:Foo.Bar.run import_resolved 0.9 module/symbol
+CONTAINS Elixir:lib/brace.ex:module:Brace -> Elixir:lib/brace.ex:method:Brace.call exact 1 file/symbol
+CONTAINS Elixir:lib/foo/bar.ex:module:Foo.Bar -> Elixir:lib/foo/bar.ex:method:Foo.Bar.run exact 1 file/symbol
+CONTAINS Elixir:lib/foo/baz.ex:module:Foo.Baz -> Elixir:lib/foo/baz.ex:method:Foo.Baz.go exact 1 file/symbol
+CONTAINS Elixir:lib/full.ex:module:Full -> Elixir:lib/full.ex:method:Full.call exact 1 file/symbol
+CONTAINS Elixir:lib/single.ex:module:Single -> Elixir:lib/single.ex:method:Single.call exact 1 file/symbol
+DEFINES file:lib/brace.ex -> Elixir:lib/brace.ex:method:Brace.call exact 1 file/symbol
+DEFINES file:lib/brace.ex -> Elixir:lib/brace.ex:module:Brace exact 1 file/symbol
+DEFINES file:lib/foo/bar.ex -> Elixir:lib/foo/bar.ex:method:Foo.Bar.run exact 1 file/symbol
+DEFINES file:lib/foo/bar.ex -> Elixir:lib/foo/bar.ex:module:Foo.Bar exact 1 file/symbol
+DEFINES file:lib/foo/baz.ex -> Elixir:lib/foo/baz.ex:method:Foo.Baz.go exact 1 file/symbol
+DEFINES file:lib/foo/baz.ex -> Elixir:lib/foo/baz.ex:module:Foo.Baz exact 1 file/symbol
+DEFINES file:lib/full.ex -> Elixir:lib/full.ex:method:Full.call exact 1 file/symbol
+DEFINES file:lib/full.ex -> Elixir:lib/full.ex:module:Full exact 1 file/symbol
+DEFINES file:lib/single.ex -> Elixir:lib/single.ex:method:Single.call exact 1 file/symbol
+DEFINES file:lib/single.ex -> Elixir:lib/single.ex:module:Single exact 1 file/symbol
+IMPORTS file:lib/single.ex -> file:lib/foo/bar.ex import_resolved 0.9 module/file
+records sha256 17994663ff109d65f10d8cb41a6bfe4e9914cbc59c977bc95fff7d82cabd168a

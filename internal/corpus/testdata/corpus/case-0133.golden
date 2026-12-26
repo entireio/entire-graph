@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "Code.gs" JavaScript
+file "util.js" JavaScript
+symbol JavaScript:Code.gs:function:readAll_ 1-1 "function readAll_(sheet)"
+symbol JavaScript:Code.gs:function:requireRole_ 2-2 "function requireRole_(role)"
+symbol JavaScript:Code.gs:function:onOpen 3-3 "function onOpen()"
+symbol JavaScript:util.js:function:helperJs 1-1 "function helperJs()"
+symbol JavaScript:util.js:function:controlCaller 2-2 "function controlCaller()"
+CALLS JavaScript:Code.gs:function:onOpen -> JavaScript:Code.gs:function:requireRole_ exact 0.92 file/symbol
+CALLS JavaScript:Code.gs:function:onOpen -> JavaScript:util.js:function:helperJs name_only 0.68 workspace/symbol
+CALLS JavaScript:Code.gs:function:requireRole_ -> JavaScript:Code.gs:function:readAll_ exact 0.92 file/symbol
+CALLS JavaScript:util.js:function:controlCaller -> JavaScript:util.js:function:helperJs exact 0.92 file/symbol
+DATA_FLOWS JavaScript:Code.gs:function:readAll_ -> JavaScript:Code.gs:function:requireRole_ exact 0.75 file/symbol
+DATA_FLOWS JavaScript:Code.gs:function:requireRole_ -> JavaScript:Code.gs:function:readAll_ exact 0.7 file/symbol
+DATA_FLOWS JavaScript:util.js:function:helperJs -> JavaScript:util.js:function:controlCaller exact 0.75 file/symbol
+DEFINES file:Code.gs -> JavaScript:Code.gs:function:onOpen exact 1 file/symbol
+DEFINES file:Code.gs -> JavaScript:Code.gs:function:readAll_ exact 1 file/symbol
+DEFINES file:Code.gs -> JavaScript:Code.gs:function:requireRole_ exact 1 file/symbol
+DEFINES file:util.js -> JavaScript:util.js:function:controlCaller exact 1 file/symbol
+DEFINES file:util.js -> JavaScript:util.js:function:helperJs exact 1 file/symbol
+records sha256 6c2a02e35d36395680c95001b105bd2d2ee3a3613a2b74aa970e08a41456e5b2

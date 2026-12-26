@@ -1,0 +1,27 @@
+fixture-archive v1
+file "a.c" 176
+#define FOR_EACH_ITEM(it) for (int it = 0; it < 3; it++)
+void work(int x){}
+void log_done(void){}
+void process_all(void){
+    FOR_EACH_ITEM(it) { work(it); }
+    log_done();
+}
+
+file "b.cpp" 146
+#include <vector>
+void work2(int x){}
+void done2(){}
+void process2(std::vector<int>& v){
+    BOOST_FOREACH(int x, v) { work2(x); }
+    done2();
+}
+
+file "c.c" 110
+void work3(int x){}
+void done3(void){}
+void ctl(void){
+    for (int i=0;i<3;i++) { work3(i); }
+    done3();
+}
+

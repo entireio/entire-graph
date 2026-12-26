@@ -1,0 +1,13 @@
+fixture-archive v1
+file "template.yaml" 239
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  ExampleFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: app.handler
+      Role:
+        Fn::GetAtt: [ExampleRole, Arn]
+  ExampleRole:
+    Type: AWS::IAM::Role
+

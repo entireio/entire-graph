@@ -1,0 +1,75 @@
+stats files=8 parsed=8 symbols=26 relations=38 partial_failures=0 completeness=ok
+languages C#=semantic Go=semantic Kotlin=semantic Python=semantic Rust=semantic TypeScript=semantic
+file "Box.cs" C#
+file "box.go" Go
+file "box.py" Python
+file "box.rs" Rust
+file "box.ts" TypeScript
+file "other/Box.kt" Kotlin
+file "other2/Elem.kt" Kotlin
+file "t.ts" TypeScript
+symbol C#:Box.cs:class:BoxC 1-4 "class BoxC<T>"
+symbol C#:Box.cs:field:BoxC.item 2-2 "item T" qualified "BoxC.item" in C#:Box.cs:class:BoxC
+symbol C#:Box.cs:method:BoxC.Get 3-3 "T Get()" qualified "BoxC.Get" in C#:Box.cs:class:BoxC
+symbol C#:Box.cs:class:T 5-5 "class T"
+symbol Go:box.go:type:Box 2-2 "Box[T any] struct{ item T }"
+symbol Go:box.go:field:Box.item 2-2 "item T" qualified "Box.item" in Go:box.go:type:Box
+symbol Go:box.go:method:Box.Get 3-3 "func (b Box[T]) Get() T" qualified "Box.Get" in Go:box.go:type:Box
+symbol Go:box.go:function:Ident 4-4 "func Ident[K any](k K) K"
+symbol Go:box.go:type:T 5-5 "T struct{}"
+symbol Go:box.go:type:K 6-6 "K struct{}"
+symbol Python:box.py:class:T 1-2 "class T"
+symbol Python:box.py:function:ident 3-4 "def ident[T](k: T) -> T"
+symbol Rust:box.rs:struct:T 1-1 "pub struct T"
+symbol Rust:box.rs:struct:BoxR 2-2 "pub struct BoxR<T>"
+symbol Rust:box.rs:field:BoxR.item 2-2 "item T" qualified "BoxR.item" in Rust:box.rs:struct:BoxR
+symbol Rust:box.rs:function:ident 3-3 "pub fn ident<T>(k: T) -> T"
+symbol TypeScript:box.ts:class:Box 1-4 "class Box<T>"
+symbol TypeScript:box.ts:field:Box.item 2-2 "item : T" qualified "Box.item" in TypeScript:box.ts:class:Box
+symbol TypeScript:box.ts:method:Box.get 3-3 "get(): T" qualified "Box.get" in TypeScript:box.ts:class:Box
+symbol TypeScript:box.ts:function:ident 5-5 "function ident<K>(k: K): K"
+symbol Kotlin:other/Box.kt:class:KBox 2-4 "class KBox<Elem>(val item: Elem)"
+symbol Kotlin:other/Box.kt:method:KBox.constructor 2-2 "<Elem>(val item: Elem)" qualified "KBox.constructor" in Kotlin:other/Box.kt:class:KBox
+symbol Kotlin:other/Box.kt:method:KBox.get 3-3 "fun get(): Elem" qualified "KBox.get" in Kotlin:other/Box.kt:class:KBox
+symbol Kotlin:other2/Elem.kt:class:Elem 2-2 "class Elem"
+symbol TypeScript:t.ts:class:T 1-1 "class T"
+symbol TypeScript:t.ts:class:K 2-2 "class K"
+CONTAINS C#:Box.cs:class:BoxC -> C#:Box.cs:field:BoxC.item exact 1 file/symbol
+CONTAINS C#:Box.cs:class:BoxC -> C#:Box.cs:method:BoxC.Get exact 1 file/symbol
+CONTAINS Go:box.go:type:Box -> Go:box.go:field:Box.item exact 1 file/symbol
+CONTAINS Go:box.go:type:Box -> Go:box.go:method:Box.Get exact 1 file/symbol
+CONTAINS Kotlin:other/Box.kt:class:KBox -> Kotlin:other/Box.kt:method:KBox.constructor exact 1 file/symbol
+CONTAINS Kotlin:other/Box.kt:class:KBox -> Kotlin:other/Box.kt:method:KBox.get exact 1 file/symbol
+CONTAINS Rust:box.rs:struct:BoxR -> Rust:box.rs:field:BoxR.item exact 1 file/symbol
+CONTAINS TypeScript:box.ts:class:Box -> TypeScript:box.ts:field:Box.item exact 1 file/symbol
+CONTAINS TypeScript:box.ts:class:Box -> TypeScript:box.ts:method:Box.get exact 1 file/symbol
+DEFINES file:Box.cs -> C#:Box.cs:class:BoxC exact 1 file/symbol
+DEFINES file:Box.cs -> C#:Box.cs:class:T exact 1 file/symbol
+DEFINES file:Box.cs -> C#:Box.cs:field:BoxC.item exact 1 file/symbol
+DEFINES file:Box.cs -> C#:Box.cs:method:BoxC.Get exact 1 file/symbol
+DEFINES file:box.go -> Go:box.go:field:Box.item exact 1 file/symbol
+DEFINES file:box.go -> Go:box.go:function:Ident exact 1 file/symbol
+DEFINES file:box.go -> Go:box.go:method:Box.Get exact 1 file/symbol
+DEFINES file:box.go -> Go:box.go:type:Box exact 1 file/symbol
+DEFINES file:box.go -> Go:box.go:type:K exact 1 file/symbol
+DEFINES file:box.go -> Go:box.go:type:T exact 1 file/symbol
+DEFINES file:box.py -> Python:box.py:class:T exact 1 file/symbol
+DEFINES file:box.py -> Python:box.py:function:ident exact 1 file/symbol
+DEFINES file:box.rs -> Rust:box.rs:field:BoxR.item exact 1 file/symbol
+DEFINES file:box.rs -> Rust:box.rs:function:ident exact 1 file/symbol
+DEFINES file:box.rs -> Rust:box.rs:struct:BoxR exact 1 file/symbol
+DEFINES file:box.rs -> Rust:box.rs:struct:T exact 1 file/symbol
+DEFINES file:box.ts -> TypeScript:box.ts:class:Box exact 1 file/symbol
+DEFINES file:box.ts -> TypeScript:box.ts:field:Box.item exact 1 file/symbol
+DEFINES file:box.ts -> TypeScript:box.ts:function:ident exact 1 file/symbol
+DEFINES file:box.ts -> TypeScript:box.ts:method:Box.get exact 1 file/symbol
+DEFINES file:other/Box.kt -> Kotlin:other/Box.kt:class:KBox exact 1 file/symbol
+DEFINES file:other/Box.kt -> Kotlin:other/Box.kt:method:KBox.constructor exact 1 file/symbol
+DEFINES file:other/Box.kt -> Kotlin:other/Box.kt:method:KBox.get exact 1 file/symbol
+DEFINES file:other2/Elem.kt -> Kotlin:other2/Elem.kt:class:Elem exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:K exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:class:T exact 1 file/symbol
+READS_FIELD Go:box.go:method:Box.Get -> Go:box.go:field:Box.item type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:box.ts:method:Box.get -> TypeScript:box.ts:field:Box.item type_inferred 0.9 file/symbol
+USES_TYPE Go:box.go:method:Box.Get -> Go:box.go:type:Box exact 0.85 file/symbol
+records sha256 07c6a0aaffcfe5ec8115a195e9f30ba0f312fcbb7548d68cf534472cf3fbc0f3

@@ -1,0 +1,29 @@
+stats files=4 parsed=4 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "barrel.ts" TypeScript
+file "control.ts" TypeScript
+file "types.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:barrel.ts:function:afterBarrel 3-3 "function afterBarrel(): number"
+symbol TypeScript:control.ts:function:afterControl 2-2 "function afterControl(): number"
+symbol TypeScript:types.ts:interface:User 1-1 "interface User"
+symbol TypeScript:types.ts:field:User.id 1-1 "id : number" qualified "User.id" in TypeScript:types.ts:interface:User
+symbol TypeScript:types.ts:function:makeUser 2-2 "function makeUser(): User"
+symbol TypeScript:use.ts:function:consume 3-3 "function consume(u: User): number"
+CALLS TypeScript:use.ts:function:consume -> TypeScript:barrel.ts:function:afterBarrel import_resolved 0.86 module/symbol
+CONTAINS TypeScript:types.ts:interface:User -> TypeScript:types.ts:field:User.id exact 1 file/symbol
+DATA_FLOWS TypeScript:barrel.ts:function:afterBarrel -> TypeScript:use.ts:function:consume import_resolved 0.75 module/symbol
+DEFINES file:barrel.ts -> TypeScript:barrel.ts:function:afterBarrel exact 1 file/symbol
+DEFINES file:control.ts -> TypeScript:control.ts:function:afterControl exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:User.id exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:makeUser exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:User exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:consume exact 1 file/symbol
+IMPORTS file:barrel.ts -> file:types.ts import_resolved 0.95 module/file
+IMPORTS file:control.ts -> file:types.ts import_resolved 0.95 module/file
+IMPORTS file:use.ts -> file:barrel.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:use.ts:function:consume -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+RETURNS_TYPE TypeScript:types.ts:function:makeUser -> TypeScript:types.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:types.ts:function:makeUser -> TypeScript:types.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:use.ts:function:consume -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+records sha256 31d5e1ecc98432c44d51e92cbdac4f6463591ecd859e5a32dd9b78443c674960

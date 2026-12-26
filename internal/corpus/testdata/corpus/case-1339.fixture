@@ -1,0 +1,15 @@
+fixture-archive v1
+file "billing/session.py" 283
+def get_authenticated(user):
+    """Return the current principal for the request."""
+    return user
+
+
+def zz_compute(amount: Decimal, currency_code: str) -> Invoice:
+    """Summarise quarterly reconciliation totals."""
+    return amount
+
+
+def parseHTTPResponseBody(x):
+    return x
+

@@ -1,0 +1,28 @@
+stats files=1 parsed=1 symbols=8 relations=16 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "a.php" PHP
+symbol PHP:a.php:class:StringHelper 2-5 "class StringHelper"
+symbol PHP:a.php:method:StringHelper.slugify 3-3 "public static function slugify(string $s): string" qualified "StringHelper.slugify" in PHP:a.php:class:StringHelper
+symbol PHP:a.php:method:StringHelper.trim 4-4 "public static function trim(string $s): string" qualified "StringHelper.trim" in PHP:a.php:class:StringHelper
+symbol PHP:a.php:class:OtherHelper 6-8 "class OtherHelper"
+symbol PHP:a.php:method:OtherHelper.slugify 7-7 "public static function slugify(string $s): string" qualified "OtherHelper.slugify" in PHP:a.php:class:OtherHelper
+symbol PHP:a.php:class:SlugGenerator 9-12 "class SlugGenerator"
+symbol PHP:a.php:method:SlugGenerator.gen 10-10 "public function gen(string $t): string" qualified "SlugGenerator.gen" in PHP:a.php:class:SlugGenerator
+symbol PHP:a.php:method:SlugGenerator.clean 11-11 "public function clean(string $t): string" qualified "SlugGenerator.clean" in PHP:a.php:class:SlugGenerator
+CALLS PHP:a.php:method:SlugGenerator.clean -> PHP:a.php:method:StringHelper.trim type_inferred 0.82 file/symbol
+CALLS PHP:a.php:method:SlugGenerator.gen -> PHP:a.php:method:StringHelper.slugify type_inferred 0.82 file/symbol
+CONTAINS PHP:a.php:class:OtherHelper -> PHP:a.php:method:OtherHelper.slugify exact 1 file/symbol
+CONTAINS PHP:a.php:class:SlugGenerator -> PHP:a.php:method:SlugGenerator.clean exact 1 file/symbol
+CONTAINS PHP:a.php:class:SlugGenerator -> PHP:a.php:method:SlugGenerator.gen exact 1 file/symbol
+CONTAINS PHP:a.php:class:StringHelper -> PHP:a.php:method:StringHelper.slugify exact 1 file/symbol
+CONTAINS PHP:a.php:class:StringHelper -> PHP:a.php:method:StringHelper.trim exact 1 file/symbol
+DATA_FLOWS PHP:a.php:method:SlugGenerator.clean -> PHP:a.php:method:StringHelper.trim exact 0.7 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:OtherHelper exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:SlugGenerator exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:StringHelper exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:OtherHelper.slugify exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:SlugGenerator.clean exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:SlugGenerator.gen exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:StringHelper.slugify exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:StringHelper.trim exact 1 file/symbol
+records sha256 3a0d47e4bb3e911eaf544f933ff7b0cb9a29ff0462926508cd220f879c208013

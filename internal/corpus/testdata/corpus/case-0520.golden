@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:interface:IEpsilon 1-1 "public interface IEpsilon"
+symbol C#:A.cs:class:Reg 2-2 "public class Reg"
+symbol C#:A.cs:method:Reg.Do 2-2 "public void Do<T>()" qualified "Reg.Do" in C#:A.cs:class:Reg
+symbol C#:A.cs:method:Reg.Plain 2-2 "public void Plain()" qualified "Reg.Plain" in C#:A.cs:class:Reg
+symbol C#:A.cs:class:User 3-5 "public class User"
+symbol C#:A.cs:method:User.Go 4-4 "public void Go(Reg r)" qualified "User.Go" in C#:A.cs:class:User
+CALLS C#:A.cs:method:User.Go -> C#:A.cs:method:Reg.Do type_inferred 0.83 file/symbol
+CALLS C#:A.cs:method:User.Go -> C#:A.cs:method:Reg.Plain type_inferred 0.83 file/symbol
+CONTAINS C#:A.cs:class:Reg -> C#:A.cs:method:Reg.Do exact 1 file/symbol
+CONTAINS C#:A.cs:class:Reg -> C#:A.cs:method:Reg.Plain exact 1 file/symbol
+CONTAINS C#:A.cs:class:User -> C#:A.cs:method:User.Go exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:Reg exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:User exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:interface:IEpsilon exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Reg.Do exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:Reg.Plain exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:User.Go exact 1 file/symbol
+PARAM_TYPE C#:A.cs:method:User.Go -> C#:A.cs:class:Reg exact 0.85 file/symbol
+SIMILAR_TO C#:A.cs:method:Reg.Do -> C#:A.cs:method:Reg.Plain pattern 1 workspace/symbol
+USES_TYPE C#:A.cs:method:User.Go -> C#:A.cs:class:Reg exact 0.85 file/symbol
+USES_TYPE C#:A.cs:method:User.Go -> C#:A.cs:interface:IEpsilon exact 0.85 file/symbol
+records sha256 6c7e324b84377abd3bca4dcaf8c2d2340c8de687e9b9517a79f18bc869ba5c7e

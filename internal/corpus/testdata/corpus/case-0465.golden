@@ -1,0 +1,42 @@
+stats files=7 parsed=7 symbols=8 relations=21 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/lib.rs" Rust
+file "src/m0.rs" Rust
+file "src/m1.rs" Rust
+file "src/m2.rs" Rust
+file "src/m3.rs" Rust
+file "src/m4.rs" Rust
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol Rust:src/m0.rs:function:f0 2-2 "pub fn f0() -> u32"
+symbol Rust:src/m1.rs:function:f1 2-2 "pub fn f1() -> u32"
+symbol Rust:src/m2.rs:function:f2 2-2 "pub fn f2() -> u32"
+symbol Rust:src/m3.rs:function:f3 2-2 "pub fn f3() -> u32"
+symbol Rust:src/m4.rs:function:f4 2-2 "pub fn f4() -> u32"
+CALLS Rust:src/m0.rs:function:f0 -> Rust:src/m1.rs:function:f1 import_resolved 0.84 module/symbol
+CALLS Rust:src/m1.rs:function:f1 -> Rust:src/m2.rs:function:f2 import_resolved 0.84 module/symbol
+CALLS Rust:src/m2.rs:function:f2 -> Rust:src/m3.rs:function:f3 import_resolved 0.84 module/symbol
+CALLS Rust:src/m3.rs:function:f3 -> Rust:src/m4.rs:function:f4 import_resolved 0.84 module/symbol
+CALLS Rust:src/m4.rs:function:f4 -> Rust:src/m0.rs:function:f0 import_resolved 0.84 module/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/m0.rs -> Rust:src/m0.rs:function:f0 exact 1 file/symbol
+DEFINES file:src/m1.rs -> Rust:src/m1.rs:function:f1 exact 1 file/symbol
+DEFINES file:src/m2.rs -> Rust:src/m2.rs:function:f2 exact 1 file/symbol
+DEFINES file:src/m3.rs -> Rust:src/m3.rs:function:f3 exact 1 file/symbol
+DEFINES file:src/m4.rs -> Rust:src/m4.rs:function:f4 exact 1 file/symbol
+IMPORTS file:src/m0.rs -> file:src/m1.rs import_resolved 0.88 module/file
+IMPORTS file:src/m1.rs -> file:src/m2.rs import_resolved 0.88 module/file
+IMPORTS file:src/m2.rs -> file:src/m3.rs import_resolved 0.88 module/file
+IMPORTS file:src/m3.rs -> file:src/m4.rs import_resolved 0.88 module/file
+IMPORTS file:src/m4.rs -> file:src/m0.rs import_resolved 0.88 module/file
+records sha256 2ce918ac2f9586b1810ea5859367f4d51084d94c742dfe60534fe6e92042771c

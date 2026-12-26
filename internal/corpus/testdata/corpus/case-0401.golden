@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=7 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "config.py" Python
+file "models.py" Python
+external external:import:models.User import "models.User"
+symbol Python:app.py:function:load 5-6 "def load(config: dict)"
+symbol Python:app.py:function:f 9-10 "def f(User)"
+symbol Python:app.py:function:real 13-14 "def real()"
+symbol Python:app.py:function:real_cls 17-18 "def real_cls()"
+symbol Python:config.py:function:get 1-2 "def get(key)"
+symbol Python:models.py:class:User 1-4 "class User"
+symbol Python:models.py:method:User.save 2-4 "def save()" qualified "User.save" in Python:models.py:class:User
+CALLS Python:app.py:function:f -> Python:models.py:method:User.save type_inferred 0.82 module/symbol
+CALLS Python:app.py:function:real_cls -> Python:models.py:method:User.save type_inferred 0.82 module/symbol
+CALLS Python:app.py:function:real -> Python:config.py:function:get import_resolved 0.84 module/symbol
+CONTAINS Python:models.py:class:User -> Python:models.py:method:User.save exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:f exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:load exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:real exact 1 file/symbol
+DEFINES file:app.py -> Python:app.py:function:real_cls exact 1 file/symbol
+DEFINES file:config.py -> Python:config.py:function:get exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:User exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:method:User.save exact 1 file/symbol
+IMPORTS file:app.py -> external:import:models.User name_only 0.8 external/external
+IMPORTS file:app.py -> file:config.py import_resolved 0.88 module/file
+IMPORTS file:app.py -> file:models.py import_resolved 0.88 module/file
+USES_TYPE Python:app.py:function:f -> Python:models.py:class:User import_resolved 0.85 module/symbol
+records sha256 585ca34e85441f3329279870ff174def99b71302ec4fea198b10b07e0c0a5cf5

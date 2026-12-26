@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.lua" 117
+local function helper() return 1 end
+local A = {}
+function A.m() return helper() end
+function A.s() return A.m() end
+

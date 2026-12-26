@@ -27,13 +27,15 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	}
 	fmt.Fprint(out, "\n\nSummary:\n")
 
-	var callers, tests, mentions, callees, flows []impactEntry
+	var callers, tests, support, mentions, callees, flows []impactEntry
 	seen := map[string]bool{}
 	for _, entry := range response.Callers.Entries {
 		switch {
 		case entry.Detail == impactMentionDetail:
 			mentions = append(mentions, entry)
-		case isConventionalTestPath(entry.Endpoint.FilePath):
+		case entry.Endpoint.TestSupport:
+			support = append(support, entry)
+		case endpointIsTest(entry.Endpoint):
 			tests = append(tests, entry)
 		default:
 			callers = append(callers, entry)
@@ -74,11 +76,21 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 		// External endpoints do not establish whether a dependency is stdlib.
 		fmt.Fprintf(out, "- %d external callee%s (--format json for names)\n", external, pluralSuffix(external))
 	}
+	if len(support) > 0 {
+		fmt.Fprintf(out, "- %d test helper%s\n", len(support), pluralSuffix(len(support)))
+	}
 	if len(mentions) > 0 {
 		fmt.Fprintf(out, "- %d documentation mention%s\n", len(mentions), pluralSuffix(len(mentions)))
 	}
+	readers := response.readers()
+	if readers.Total > 0 {
+		fmt.Fprintf(out, "- %d reader%s\n", readers.Total, pluralSuffix(readers.Total))
+	}
 	if len(flows) > 0 {
 		fmt.Fprintf(out, "- %d additional data flow%s\n", len(flows), pluralSuffix(len(flows)))
+	}
+	if response.Importers != nil {
+		fmt.Fprintf(out, "- %d importer%s\n", response.Importers.Total, pluralSuffix(response.Importers.Total))
 	}
 	// Beside the caller counts it qualifies, and above every section, so the bounded
 	// renderer's section caps and hard cut reach it last. See value_refs.go.
@@ -124,6 +136,7 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	}
 	section(fmt.Sprintf("Callers (%d) — may break if behavior changes", len(callers)), callers, len(callers), false)
 	section(fmt.Sprintf("Tests (%d) — run these after editing", len(tests)), tests, len(tests), false)
+	section(fmt.Sprintf("Test helpers (%d) — test code, not tests to run", len(support)), support, len(support), false)
 	section(fmt.Sprintf("Documentation mentions (%d)", len(mentions)), mentions, len(mentions), false)
 	// A response decoded from capped JSON may lack rows needed to classify its
 	// totals. Disclose those omissions instead of guessing their categories.
@@ -134,7 +147,12 @@ func writeImpactOverview(out io.Writer, response impactResponse) {
 	if omitted := response.Callees.Total - len(response.Callees.Entries); omitted > 0 {
 		fmt.Fprintf(out, "- ... +%d more callees (use --format json for the full list)\n", omitted)
 	}
+	if response.Importers != nil {
+		section(fmt.Sprintf("Importers (%d) — files that import it", response.Importers.Total),
+			response.Importers.Entries, response.Importers.Total, false)
+	}
 	section(fmt.Sprintf("Types (%d)", len(types)), types, len(types), false)
+	section(fmt.Sprintf("Readers (%d) — read this value", readers.Total), readers.Entries, readers.Total, false)
 	section(fmt.Sprintf("Data flows (%d additional)", len(flows)), flows, len(flows), true)
 	section(fmt.Sprintf("Co-change coupling (%d)", response.CoChanges.Total), response.CoChanges.Entries, response.CoChanges.Total, false)
 	section(fmt.Sprintf("Same-container siblings (%d)", response.Siblings.Total), response.Siblings.Entries, response.Siblings.Total, false)

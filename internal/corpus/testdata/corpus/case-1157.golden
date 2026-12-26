@@ -1,0 +1,49 @@
+stats files=2 parsed=2 symbols=13 relations=31 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "repo.ts" TypeScript
+file "svc.ts" TypeScript
+symbol TypeScript:repo.ts:class:Repo 1-1 "class Repo"
+symbol TypeScript:repo.ts:method:Repo.findById 1-1 "findById(id: string)" qualified "Repo.findById" in TypeScript:repo.ts:class:Repo
+symbol TypeScript:svc.ts:class:Svc 2-13 "class Svc"
+symbol TypeScript:svc.ts:field:Svc.repo 3-3 "repo : Repo" qualified "Svc.repo" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:field:Svc.opt 4-4 "opt : Repo" qualified "Svc.opt" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:field:Svc.maybe 5-5 "maybe : Repo | undefined" qualified "Svc.maybe" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:field:Svc.#root 6-6 "#root : Repo" qualified "Svc.#root" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.constructor 7-7 "constructor()" qualified "Svc.constructor" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.a 8-8 "a()" qualified "Svc.a" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.b 9-9 "b()" qualified "Svc.b" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.c 10-10 "c()" qualified "Svc.c" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.e 11-11 "e()" qualified "Svc.e" in TypeScript:svc.ts:class:Svc
+symbol TypeScript:svc.ts:method:Svc.f 12-12 "f()" qualified "Svc.f" in TypeScript:svc.ts:class:Svc
+CALLS TypeScript:svc.ts:method:Svc.b -> TypeScript:repo.ts:method:Repo.findById type_inferred 0.8 module/symbol
+CONTAINS TypeScript:repo.ts:class:Repo -> TypeScript:repo.ts:method:Repo.findById exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.#root exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.maybe exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.opt exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:field:Svc.repo exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.a exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.b exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.c exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.constructor exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.e exact 1 file/symbol
+CONTAINS TypeScript:svc.ts:class:Svc -> TypeScript:svc.ts:method:Svc.f exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:class:Repo exact 1 file/symbol
+DEFINES file:repo.ts -> TypeScript:repo.ts:method:Repo.findById exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:class:Svc exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.#root exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.maybe exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.opt exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:field:Svc.repo exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.a exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.b exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.c exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.constructor exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.e exact 1 file/symbol
+DEFINES file:svc.ts -> TypeScript:svc.ts:method:Svc.f exact 1 file/symbol
+IMPORTS file:svc.ts -> file:repo.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:svc.ts:method:Svc.a -> TypeScript:svc.ts:field:Svc.repo type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:svc.ts:method:Svc.b -> TypeScript:svc.ts:field:Svc.opt type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:svc.ts:method:Svc.c -> TypeScript:svc.ts:field:Svc.maybe type_inferred 0.9 file/symbol
+READS_FIELD TypeScript:svc.ts:method:Svc.f -> TypeScript:svc.ts:field:Svc.repo type_inferred 0.9 file/symbol
+USES_TYPE TypeScript:svc.ts:class:Svc -> TypeScript:repo.ts:class:Repo import_resolved 0.85 module/symbol
+records sha256 cc54a37eab1f46d022c7e0259008dd45cbbf6a9a75d1e42d3fed39ff1a182a46

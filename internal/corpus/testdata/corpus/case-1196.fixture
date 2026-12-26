@@ -1,0 +1,19 @@
+fixture-archive v1
+file "repo.ex" 51
+defmodule Other.Repo do
+  def insert(x), do: x
+end
+
+file "sample.ex" 147
+defmodule Sample do
+  alias Other.Repo
+  import String
+
+  def create(x) do
+    validate(x)
+    Repo.insert(x)
+  end
+
+  defp validate(x), do: x
+end
+

@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "café.py" Python
+file "plain.py" Python
+symbol Python:café.py:function:brew 1-2 "def brew()"
+symbol Python:café.py:function:serve 3-4 "def serve()"
+symbol Python:plain.py:function:brew 1-2 "def brew()"
+CALLS Python:café.py:function:serve -> Python:café.py:function:brew exact 0.92 file/symbol
+DATA_FLOWS Python:café.py:function:brew -> Python:café.py:function:serve exact 0.75 file/symbol
+DEFINES file:café.py -> Python:café.py:function:brew exact 1 file/symbol
+DEFINES file:café.py -> Python:café.py:function:serve exact 1 file/symbol
+DEFINES file:plain.py -> Python:plain.py:function:brew exact 1 file/symbol
+records sha256 714f5018eaded748b9e980466b84759ba64380bd62c35fd0e08019753da796e8

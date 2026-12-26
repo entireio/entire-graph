@@ -1,0 +1,16 @@
+fixture-archive v1
+file "a.py" 31
+def _make_id():
+    return "a"
+
+file "b.py" 57
+def _make_id():
+    return "b"
+def other():
+    return 1
+
+file "c.py" 56
+from b import other
+def caller():
+    return _make_id()
+

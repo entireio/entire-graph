@@ -1,0 +1,21 @@
+fixture-archive v1
+file "init.lua" 86
+require("config.lazy")
+require 'config.options'
+local ok = require("config.assigned")
+
+file "lua/config/assigned.lua" 45
+local M = {}
+function M.setup() end
+return M
+
+file "lua/config/lazy.lua" 45
+local M = {}
+function M.setup() end
+return M
+
+file "lua/config/options.lua" 45
+local M = {}
+function M.setup() end
+return M
+

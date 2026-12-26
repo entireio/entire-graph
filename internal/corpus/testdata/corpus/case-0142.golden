@@ -1,0 +1,38 @@
+stats files=7 parsed=7 symbols=6 relations=22 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "direct.ts" TypeScript
+file "named.ts" TypeScript
+file "star.ts" TypeScript
+file "types.ts" TypeScript
+file "typestar.ts" TypeScript
+file "viastar.ts" TypeScript
+file "viatypestar.ts" TypeScript
+symbol TypeScript:direct.ts:function:direct 2-2 "function direct()"
+symbol TypeScript:types.ts:interface:User 1-1 "interface User"
+symbol TypeScript:types.ts:field:User.id 1-1 "id : number" qualified "User.id" in TypeScript:types.ts:interface:User
+symbol TypeScript:types.ts:function:makeUser 2-2 "function makeUser(): User"
+symbol TypeScript:viastar.ts:function:viaStar 2-2 "function viaStar()"
+symbol TypeScript:viatypestar.ts:function:viaTypeStar 2-2 "function viaTypeStar(u: User)"
+CALLS TypeScript:direct.ts:function:direct -> TypeScript:types.ts:function:makeUser import_resolved 0.86 module/symbol
+CALLS TypeScript:viastar.ts:function:viaStar -> TypeScript:types.ts:function:makeUser import_resolved 0.86 module/symbol
+CONTAINS TypeScript:types.ts:interface:User -> TypeScript:types.ts:field:User.id exact 1 file/symbol
+DATA_FLOWS TypeScript:types.ts:function:makeUser -> TypeScript:direct.ts:function:direct import_resolved 0.75 module/symbol
+DATA_FLOWS TypeScript:types.ts:function:makeUser -> TypeScript:viastar.ts:function:viaStar import_resolved 0.75 module/symbol
+DEFINES file:direct.ts -> TypeScript:direct.ts:function:direct exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:User.id exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:function:makeUser exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:User exact 1 file/symbol
+DEFINES file:viastar.ts -> TypeScript:viastar.ts:function:viaStar exact 1 file/symbol
+DEFINES file:viatypestar.ts -> TypeScript:viatypestar.ts:function:viaTypeStar exact 1 file/symbol
+IMPORTS file:direct.ts -> file:types.ts import_resolved 0.95 module/file
+IMPORTS file:named.ts -> file:types.ts import_resolved 0.95 module/file
+IMPORTS file:star.ts -> file:types.ts import_resolved 0.95 module/file
+IMPORTS file:typestar.ts -> file:types.ts import_resolved 0.95 module/file
+IMPORTS file:viastar.ts -> file:star.ts import_resolved 0.95 module/file
+IMPORTS file:viatypestar.ts -> file:typestar.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:viatypestar.ts:function:viaTypeStar -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:viatypestar.ts:function:viaTypeStar -> TypeScript:types.ts:field:User.id type_inferred 0.83 module/symbol
+RETURNS_TYPE TypeScript:types.ts:function:makeUser -> TypeScript:types.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:types.ts:function:makeUser -> TypeScript:types.ts:interface:User exact 0.85 file/symbol
+USES_TYPE TypeScript:viatypestar.ts:function:viaTypeStar -> TypeScript:types.ts:interface:User import_resolved 0.85 module/symbol
+records sha256 fc385c9cd6cdb44fa46800906e1994a66ce6bbf126ec9fe9b3b2895997cbec91

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "src/Foo.cpp" 46
+#include "Foo.h"
+int Foo::bar() { return 1; }
+
+file "src/Foo.h" 38
+class Foo {
+public:
+    int bar();
+};
+

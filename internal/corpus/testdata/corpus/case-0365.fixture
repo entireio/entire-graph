@@ -1,0 +1,27 @@
+fixture-archive v1
+file "one.ex" 154
+defmodule A do
+  def noparen do
+    1
+  end
+
+  def withparen() do
+    2
+  end
+end
+
+defmodule B do
+  def go() do
+    A.withparen() + A.noparen()
+  end
+end
+
+file "t_test.exs" 86
+defmodule BTest do
+  use ExUnit.Case
+
+  test "go" do
+    assert B.go() == 3
+  end
+end
+

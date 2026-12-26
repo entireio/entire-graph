@@ -1,0 +1,32 @@
+stats files=5 parsed=5 symbols=6 relations=17 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/grouped.rs" Rust
+file "src/lib.rs" Rust
+file "src/nested.rs" Rust
+file "src/plain.rs" Rust
+file "src/util.rs" Rust
+external external:import:crate::{util::{parse as p2, render}, util} import "crate::{util::{parse as p2, render}, util}"
+symbol Rust:src/grouped.rs:function:go2 2-2 "pub fn go2() -> Thing"
+symbol Rust:src/nested.rs:function:go3 2-2 "pub fn go3()"
+symbol Rust:src/plain.rs:function:go 3-3 "pub fn go()"
+symbol Rust:src/util.rs:function:parse 1-1 "pub fn parse()"
+symbol Rust:src/util.rs:function:render 2-2 "pub fn render()"
+symbol Rust:src/util.rs:struct:Thing 3-3 "pub struct Thing"
+CALLS Rust:src/grouped.rs:function:go2 -> Rust:src/util.rs:function:parse import_resolved 0.86 module/symbol
+CALLS Rust:src/grouped.rs:function:go2 -> Rust:src/util.rs:function:render import_resolved 0.86 module/symbol
+CALLS Rust:src/nested.rs:function:go3 -> Rust:src/util.rs:function:parse import_resolved 0.84 module/symbol
+CALLS Rust:src/nested.rs:function:go3 -> Rust:src/util.rs:function:render import_resolved 0.86 module/symbol
+CALLS Rust:src/plain.rs:function:go -> Rust:src/util.rs:function:parse import_resolved 0.86 module/symbol
+CALLS Rust:src/plain.rs:function:go -> Rust:src/util.rs:function:render import_resolved 0.86 module/symbol
+DEFINES file:src/grouped.rs -> Rust:src/grouped.rs:function:go2 exact 1 file/symbol
+DEFINES file:src/nested.rs -> Rust:src/nested.rs:function:go3 exact 1 file/symbol
+DEFINES file:src/plain.rs -> Rust:src/plain.rs:function:go exact 1 file/symbol
+DEFINES file:src/util.rs -> Rust:src/util.rs:function:parse exact 1 file/symbol
+DEFINES file:src/util.rs -> Rust:src/util.rs:function:render exact 1 file/symbol
+DEFINES file:src/util.rs -> Rust:src/util.rs:struct:Thing exact 1 file/symbol
+IMPORTS file:src/grouped.rs -> file:src/util.rs import_resolved 0.88 module/file
+IMPORTS file:src/nested.rs -> external:import:crate::{util::{parse as p2, render}, util} name_only 0.8 external/external
+IMPORTS file:src/plain.rs -> file:src/util.rs import_resolved 0.88 module/file
+RETURNS_TYPE Rust:src/grouped.rs:function:go2 -> Rust:src/util.rs:struct:Thing import_resolved 0.85 module/symbol
+USES_TYPE Rust:src/grouped.rs:function:go2 -> Rust:src/util.rs:struct:Thing import_resolved 0.85 module/symbol
+records sha256 01846915c701fddf873d4fffa43770affe8c77740ff0a18c32fa91140d0c72ff

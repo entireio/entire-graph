@@ -1,0 +1,44 @@
+fixture-archive v1
+file "com/acme/Box.java" 42
+package com.acme;
+public class Box<T> {
+}
+
+file "com/acme/File.java" 40
+package com.acme;
+public class File {
+}
+
+file "com/acme/Nested.java" 212
+package com.acme;
+public class Nested {
+  static class Alpha {
+    static class Builder {
+    }
+  }
+  static class Beta {
+    static class Builder {
+    }
+  }
+  Object mk() {
+    return new Beta.Builder();
+  }
+}
+
+file "com/acme/Use.java" 248
+package com.acme;
+public class Use {
+  Object raw() {
+    return new Box();
+  }
+  Object explicit() {
+    return new Box<String>();
+  }
+  Object diamond() {
+    return new Box<>();
+  }
+  Object qualified() {
+    return new java.io.File("x");
+  }
+}
+

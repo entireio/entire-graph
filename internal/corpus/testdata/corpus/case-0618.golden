@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=5 relations=5 partial_failures=1 completeness=unsafe
+languages Dart=semantic
+failure E_PARSE_ERROR "t.dart"  "tree-sitter syntax error nodes present: missing Function at line 2 column 28 near \"typedef IntList = List<int>;\"; missing Function at line 4 column 28 near \"typedef Pair<T> = Map<T, T>;\""
+file "t.dart" Dart
+symbol Dart:t.dart:class:A 1-1 "class A"
+symbol Dart:t.dart:type:IntList 2-2 "typedef IntList = List<int>"
+symbol Dart:t.dart:type:Cb 3-3 "typedef Cb = void Function(int)"
+symbol Dart:t.dart:type:Pair 4-4 "typedef Pair<T> = Map<T, T>"
+symbol Dart:t.dart:function:f 5-5 "void f()"
+DEFINES file:t.dart -> Dart:t.dart:class:A exact 1 file/symbol
+DEFINES file:t.dart -> Dart:t.dart:function:f exact 1 file/symbol
+DEFINES file:t.dart -> Dart:t.dart:type:Cb exact 1 file/symbol
+DEFINES file:t.dart -> Dart:t.dart:type:IntList exact 1 file/symbol
+DEFINES file:t.dart -> Dart:t.dart:type:Pair exact 1 file/symbol
+records sha256 8a7cb3bc605d3979fe828f1c83b1c0f17a1b24726431f2f82310a8e897d0868e

@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=1 completeness=unsafe
+languages C++=semantic
+failure E_PARSE_ERROR "a.cpp"  "tree-sitter syntax error nodes present: error ERROR at line 4 column 1 near \"AFFINE_KERNEL(foo, float);\""
+file "a.cpp" C++
+symbol C++:a.cpp:macro:AFFINE_KERNEL 1-1 "#define AFFINE_KERNEL(NAME, TYPE) \\"
+symbol C++:a.cpp:function:plain 6-6 "void plain()"
+symbol C++:a.cpp:function:caller 8-11 "void caller()"
+CALLS C++:a.cpp:function:caller -> C++:a.cpp:function:plain exact 0.92 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:caller exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:plain exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:macro:AFFINE_KERNEL exact 1 file/symbol
+records sha256 c582783c97ad5fd13447de162c04615d467f95fea5b585542d4a872a4c86f7c8

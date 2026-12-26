@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a.zig" 357
+const std = @import("std");
+fn helper() i32 { return 1; }
+const Color = enum {
+    red, green,
+    pub fn isRed(self: Color) bool { return self == .red; }
+};
+const Shape = union(enum) {
+    circle: f64,
+    point,
+    pub fn area(self: Shape) i32 { return helper(); }
+};
+const Pt = struct {
+    x: i32,
+    pub fn norm(self: Pt) i32 { return helper(); }
+};
+

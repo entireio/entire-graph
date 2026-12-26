@@ -189,3 +189,90 @@ func TestInventoryMentionUnsupportedVueScript(t *testing.T) {
 		t.Fatalf("unsupported script: %+v", warning)
 	}
 }
+
+func TestInventoryMentionSemanticComponentTemplates(t *testing.T) {
+	snapshot := sem.ProviderSnapshot{
+		Header: sem.SnapshotHeader{Commit: "committed", LanguageTiers: map[string]string{
+			"Svelte": "semantic", "Astro": "semantic", "HTML": "inventory-only",
+		}},
+		Files: []sem.FileRecord{
+			{Path: "Only.svelte", Language: "Svelte"},
+			{Path: "Only.astro", Language: "Astro"},
+			{Path: "Both.svelte", Language: "Svelte"},
+			{Path: "Both.astro", Language: "Astro"},
+			{Path: "Other.html", Language: "HTML"},
+		},
+	}
+	sources := map[string]string{
+		"Only.svelte": "<script module>render()</script><script lang='ts' generics='T extends Record<string, unknown>'>render()</script><p/>",
+		"Only.astro":  "---\r\nrender()\r\n---\r\n<p/>",
+		"Both.svelte": "<script>render()</script><p>{render()}</p>",
+		"Both.astro":  "---\nrender()\n---\n<div>{render()}</div>",
+		"Other.html":  "<div onclick='render()'/>",
+	}
+	read := func(path string) ([]string, bool) { return strings.Split(sources[path], "\n"), true }
+	focus := neighborEndpoint{Name: "render", Language: "TypeScript"}
+	warning, ok := inventoryMentionDisclosure(snapshot, focus, read)
+	if !ok || warning.Detail != "files: Both.astro, Both.svelte, Other.html" || !strings.Contains(warning.EffectOnCompleteness, "3 files (Astro template, HTML, Svelte template) mention render, but calls written there are not in the graph") {
+		t.Fatalf("mixed mentions: %+v", warning)
+	}
+	snapshot.Files = snapshot.Files[:2]
+	if warning, found := inventoryMentionDisclosure(snapshot, focus, read); found {
+		t.Fatalf("script-only mentions: %+v", warning)
+	}
+
+	snapshot.Files = snapshot.Files[:1]
+	for _, source := range []string{
+		"<svelte:head><script>render()</script></svelte:head>",
+		"<script>setup()</script><div><script>render()</script></div>",
+		"{#if active}<script>render()</script>{/if}",
+		`<script type="application/ld+json">{"render":true}</script>`,
+		"<script type='text/plain'>render()</script>",
+		"<script lang='coffee'>render item</script>",
+	} {
+		sources["Only.svelte"] = source
+		if warning, found := inventoryMentionDisclosure(snapshot, focus, read); !found || warning.Detail != "files: Only.svelte" {
+			t.Errorf("skipped script in %q: %+v", source, warning)
+		}
+	}
+	sources["Only.svelte"] = "<script>render()</script><p>{"
+	snapshot.Header.PartialFailures = []sem.PartialFailure{{FilePath: "Only.svelte", Code: "E_PARSE_ERROR"}}
+	if warning, found := inventoryMentionDisclosure(snapshot, focus, read); !found || warning.Detail != "files: Only.svelte" {
+		t.Fatalf("discarded script in malformed component: %+v", warning)
+	}
+}
+
+func TestInventoryMentionSemanticComponentFocus(t *testing.T) {
+	for _, tc := range []struct {
+		language, path, script string
+	}{
+		{"Svelte", "Editor.svelte", "<script>function save() {}</script>"},
+		{"Astro", "Editor.astro", "---\nfunction save() {}\n---\n"},
+	} {
+		t.Run(tc.language, func(t *testing.T) {
+			snapshot := sem.ProviderSnapshot{
+				Header: sem.SnapshotHeader{Commit: "committed", LanguageTiers: map[string]string{tc.language: "semantic"}},
+				Files:  []sem.FileRecord{{Language: tc.language, Path: tc.path}},
+			}
+			focus := endpointForSymbol(sem.SymbolRecord{Name: "save", Kind: "function", Language: tc.language, FilePath: tc.path})
+			source := tc.script
+			read := func(string) ([]string, bool) { return strings.Split(source, "\n"), true }
+			if warning, found := inventoryMentionDisclosure(snapshot, focus, read); found {
+				t.Fatalf("declaration alone triggered warning: %+v", warning)
+			}
+			source += "<button onclick={save()}>Save</button>"
+			if warning, found := inventoryMentionDisclosure(snapshot, focus, read); !found || warning.Detail != "files: "+tc.path {
+				t.Errorf("template caller not disclosed: %+v", warning)
+			}
+			component := focus
+			component.Kind = "component"
+			if warning, found := inventoryMentionDisclosure(snapshot, component, read); found {
+				t.Errorf("component inventory triggered warning: %+v", warning)
+			}
+			snapshot.Header.LanguageTiers[tc.language] = "inventory-only"
+			if warning, found := inventoryMentionDisclosure(snapshot, focus, read); found {
+				t.Errorf("inventory-only focus triggered warning: %+v", warning)
+			}
+		})
+	}
+}

@@ -1,7 +1,7 @@
 //! The pinned grammar treats the Go builtin new as accepting a type only.
 //! Go 1.26 also accepts an expression. Re-parse such calls using an ordinary
-//! identifier as callee and compare the declarations, without publishing any
-//! facts from the check tree. Leave other syntax errors untouched.
+//! identifier as callee. Keep the original declarations and use original
+//! source text for value references. Leave other syntax errors untouched.
 //!
 //! The diagnostic strings are part of the production snapshot contract. This
 //! narrow compatibility check does not implement a general go/parser oracle.
@@ -10,7 +10,7 @@ use regex::bytes::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-pub(super) fn check(src: &[u8], recovered: &Declarations) -> Option<Vec<String>> {
+pub(super) fn retry_new_expression(src: &[u8]) -> Option<Tree> {
     static NEW: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bnew\s*\(").unwrap());
     if !NEW.is_match(src) {
         return None;
@@ -25,7 +25,20 @@ pub(super) fn check(src: &[u8], recovered: &Declarations) -> Option<Vec<String>>
     if root.has_error() || !root.children().iter().any(|n| n.ty() == b"package_clause") {
         return None;
     }
-    let checked = visit(root, src, Language::Go as u32, LIMIT, &AtomicU32::new(0));
+    Some(tree)
+}
+
+pub(super) fn check(src: &[u8], recovered: &Declarations) -> Option<Vec<String>> {
+    let tree = retry_new_expression(src)?;
+    let root = unsafe { ts_tree_root_node(tree.0) };
+    let checked = visit(
+        root,
+        src,
+        Language::Go as u32,
+        false,
+        LIMIT,
+        &AtomicU32::new(0),
+    );
     if checked.exceeded {
         return None;
     }

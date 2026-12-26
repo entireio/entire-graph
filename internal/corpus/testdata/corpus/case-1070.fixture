@@ -1,0 +1,53 @@
+fixture-archive v1
+file "Cargo.toml" 52
+[workspace]
+members = ["core", "server", "example"]
+
+file "core/Cargo.toml" 44
+[package]
+name = "core_c"
+version = "0.1.0"
+
+file "core/src/api.rs" 77
+pub struct ApiError;
+impl ApiError { pub fn new() -> ApiError { ApiError } }
+
+file "core/src/client.rs" 73
+use crate::api::ApiError;
+pub fn calls() -> ApiError { ApiError::new() }
+
+file "core/src/lib.rs" 29
+pub mod api;
+pub mod client;
+
+file "example/Cargo.toml" 79
+[package]
+name = "example_c"
+version = "0.1.0"
+[dependencies]
+serde_json = "1"
+
+file "example/src/lib.rs" 82
+use serde_json::Value;
+pub fn handler(v: Value) -> Value { Value::from_str("x") }
+
+file "server/Cargo.toml" 46
+[package]
+name = "server_c"
+version = "0.1.0"
+
+file "server/src/error.rs" 77
+pub struct ApiError;
+impl ApiError { pub fn new() -> ApiError { ApiError } }
+
+file "server/src/handler.rs" 76
+use crate::error::ApiError;
+pub fn handle() -> ApiError { ApiError::new() }
+
+file "server/src/lib.rs" 138
+pub mod error;
+pub mod handler;
+pub enum Parts { Value(u8) }
+pub struct Value;
+impl Value { pub fn from_str(s: &str) -> Value { Value } }
+

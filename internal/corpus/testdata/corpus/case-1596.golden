@@ -1,0 +1,27 @@
+stats files=2 parsed=2 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages GDScript=semantic
+file "scripts/player.gd" GDScript
+file "scripts/util.gd" GDScript
+external external:type:Node type "Node"
+symbol GDScript:scripts/player.gd:class:player 1-11 "class player"
+symbol GDScript:scripts/player.gd:signal:player.died 3-3 "signal died" qualified "player.died" in GDScript:scripts/player.gd:class:player
+symbol GDScript:scripts/player.gd:function:player._ready 5-9 "func _ready():" qualified "player._ready" in GDScript:scripts/player.gd:class:player
+symbol GDScript:scripts/player.gd:function:player.move 10-11 "func move():" qualified "player.move" in GDScript:scripts/player.gd:class:player
+symbol GDScript:scripts/util.gd:class:util 1-2 "class util"
+symbol GDScript:scripts/util.gd:function:util.helper 1-2 "static func helper():" qualified "util.helper" in GDScript:scripts/util.gd:class:util
+CALLS GDScript:scripts/player.gd:function:player._ready -> GDScript:scripts/player.gd:function:player.move exact 0.95 file/symbol
+CALLS GDScript:scripts/player.gd:function:player._ready -> GDScript:scripts/util.gd:function:util.helper import_resolved 0.9 module/symbol
+CONTAINS GDScript:scripts/player.gd:class:player -> GDScript:scripts/player.gd:function:player._ready exact 1 file/symbol
+CONTAINS GDScript:scripts/player.gd:class:player -> GDScript:scripts/player.gd:function:player.move exact 1 file/symbol
+CONTAINS GDScript:scripts/player.gd:class:player -> GDScript:scripts/player.gd:signal:player.died exact 1 file/symbol
+CONTAINS GDScript:scripts/util.gd:class:util -> GDScript:scripts/util.gd:function:util.helper exact 1 file/symbol
+DEFINES file:scripts/player.gd -> GDScript:scripts/player.gd:class:player exact 1 file/symbol
+DEFINES file:scripts/player.gd -> GDScript:scripts/player.gd:function:player._ready exact 1 file/symbol
+DEFINES file:scripts/player.gd -> GDScript:scripts/player.gd:function:player.move exact 1 file/symbol
+DEFINES file:scripts/player.gd -> GDScript:scripts/player.gd:signal:player.died exact 1 file/symbol
+DEFINES file:scripts/util.gd -> GDScript:scripts/util.gd:class:util exact 1 file/symbol
+DEFINES file:scripts/util.gd -> GDScript:scripts/util.gd:function:util.helper exact 1 file/symbol
+EXTENDS GDScript:scripts/player.gd:class:player -> external:type:Node name_only 0.75 external/external
+IMPORTS file:scripts/player.gd -> file:scripts/util.gd import_resolved 1 module/file
+INHERITS GDScript:scripts/player.gd:class:player -> external:type:Node name_only 0.75 external/external
+records sha256 173537f05a2d048b7e9af53e54a22985458eb7f4a09415d0316c56544b59a8a2

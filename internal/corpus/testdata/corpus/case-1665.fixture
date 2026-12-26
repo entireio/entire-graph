@@ -1,0 +1,7 @@
+fixture-archive v1
+file "parent/src/p.ts" 42
+export function parentOnly() { return 1 }
+
+file "parent/toolforge/src/c.ts" 41
+export function childOnly() { return 2 }
+

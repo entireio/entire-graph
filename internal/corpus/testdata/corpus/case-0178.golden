@@ -1,0 +1,41 @@
+stats files=2 parsed=2 symbols=13 relations=23 partial_failures=0 completeness=ok
+languages C=semantic
+file "a.c" C
+file "ctl.c" C
+symbol C:a.c:function:helper 1-1 "void helper(void)"
+symbol C:a.c:function:g 2-2 "void g(void)"
+symbol C:a.c:function:f 3-9 "void f( #ifdef FEATURE int x #else void #endif )"
+symbol C:a.c:enum:Mode 10-16 "enum Mode"
+symbol C:a.c:field: 17-17 " : 1 unsigned"
+symbol C:a.c:struct:S 17-17 "struct S"
+symbol C:a.c:field:S.a 17-17 "a : 3 unsigned" qualified "S.a" in C:a.c:struct:S
+symbol C:a.c:field:S.b 17-17 "b : 4 unsigned" qualified "S.b" in C:a.c:struct:S
+symbol C:a.c:function:after 18-18 "void after(void)"
+symbol C:ctl.c:function:helper 1-1 "void helper(void)"
+symbol C:ctl.c:function:g 2-2 "void g(void)"
+symbol C:ctl.c:function:f 3-3 "void f(int x)"
+symbol C:ctl.c:function:after 4-4 "void after(void)"
+CALLS C:a.c:function:after -> C:a.c:function:g exact 0.92 file/symbol
+CALLS C:a.c:function:f -> C:a.c:function:helper exact 0.92 file/symbol
+CALLS C:a.c:function:g -> C:a.c:function:helper exact 0.92 file/symbol
+CALLS C:ctl.c:function:after -> C:ctl.c:function:g exact 0.92 file/symbol
+CALLS C:ctl.c:function:f -> C:ctl.c:function:helper exact 0.92 file/symbol
+CALLS C:ctl.c:function:g -> C:ctl.c:function:helper exact 0.92 file/symbol
+CONTAINS C:a.c:struct:S -> C:a.c:field:S.a exact 1 file/symbol
+CONTAINS C:a.c:struct:S -> C:a.c:field:S.b exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:enum:Mode exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field: exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:S.a exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:field:S.b exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:after exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:f exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:g exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:function:helper exact 1 file/symbol
+DEFINES file:a.c -> C:a.c:struct:S exact 1 file/symbol
+DEFINES file:ctl.c -> C:ctl.c:function:after exact 1 file/symbol
+DEFINES file:ctl.c -> C:ctl.c:function:f exact 1 file/symbol
+DEFINES file:ctl.c -> C:ctl.c:function:g exact 1 file/symbol
+DEFINES file:ctl.c -> C:ctl.c:function:helper exact 1 file/symbol
+SIMILAR_TO C:a.c:function:after -> C:ctl.c:function:after pattern 1 workspace/symbol
+SIMILAR_TO C:a.c:function:g -> C:ctl.c:function:g pattern 1 workspace/symbol
+records sha256 6da9477880de0ffd984dec61abfc59d9f9a05dc2a214f96da5a2068976de2a91

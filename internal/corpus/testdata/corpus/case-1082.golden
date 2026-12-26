@@ -1,0 +1,43 @@
+stats files=12 parsed=12 symbols=8 relations=18 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic
+file "a.ts" TypeScript
+file "b.ts" TypeScript
+file "sub/c.ts" TypeScript
+file "sub/d.ts" TypeScript
+file "sub/tsconfig.json" JSON
+file "sub2/c.ts" TypeScript
+file "sub2/d.ts" TypeScript
+file "sub2/tsconfig.json" JSON
+file "sub3/c.ts" TypeScript
+file "sub3/d.ts" TypeScript
+file "sub3/tsconfig.json" JSON
+file "tsconfig.json" JSON
+external external:import:@x/q import "@x/q"
+external external:symbol:@x/q.q symbol "@x/q.q"
+symbol TypeScript:a.ts:function:a 2-2 "function a()"
+symbol TypeScript:b.ts:function:b 1-1 "function b()"
+symbol TypeScript:sub/c.ts:function:c 2-2 "function c()"
+symbol TypeScript:sub/d.ts:function:d 1-1 "function d()"
+symbol TypeScript:sub2/c.ts:function:c2 2-2 "function c2()"
+symbol TypeScript:sub2/d.ts:function:d 1-1 "function d()"
+symbol TypeScript:sub3/c.ts:function:c3 3-3 "function c3()"
+symbol TypeScript:sub3/d.ts:function:d 1-1 "function d()"
+CALLS TypeScript:a.ts:function:a -> TypeScript:b.ts:function:b import_resolved 0.86 module/symbol
+CALLS TypeScript:sub/c.ts:function:c -> TypeScript:sub/d.ts:function:d import_resolved 0.86 module/symbol
+CALLS TypeScript:sub2/c.ts:function:c2 -> TypeScript:sub2/d.ts:function:d import_resolved 0.86 module/symbol
+CALLS TypeScript:sub3/c.ts:function:c3 -> external:symbol:@x/q.q import_external 0.78 external/external
+CALLS TypeScript:sub3/c.ts:function:c3 -> TypeScript:sub3/d.ts:function:d import_resolved 0.86 module/symbol
+DEFINES file:a.ts -> TypeScript:a.ts:function:a exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:b exact 1 file/symbol
+DEFINES file:sub/c.ts -> TypeScript:sub/c.ts:function:c exact 1 file/symbol
+DEFINES file:sub/d.ts -> TypeScript:sub/d.ts:function:d exact 1 file/symbol
+DEFINES file:sub2/c.ts -> TypeScript:sub2/c.ts:function:c2 exact 1 file/symbol
+DEFINES file:sub2/d.ts -> TypeScript:sub2/d.ts:function:d exact 1 file/symbol
+DEFINES file:sub3/c.ts -> TypeScript:sub3/c.ts:function:c3 exact 1 file/symbol
+DEFINES file:sub3/d.ts -> TypeScript:sub3/d.ts:function:d exact 1 file/symbol
+IMPORTS file:a.ts -> file:b.ts import_resolved 0.95 module/file
+IMPORTS file:sub/c.ts -> file:sub/d.ts import_resolved 0.95 module/file
+IMPORTS file:sub2/c.ts -> file:sub2/d.ts import_resolved 0.95 module/file
+IMPORTS file:sub3/c.ts -> external:import:@x/q name_only 0.8 external/external
+IMPORTS file:sub3/c.ts -> file:sub3/d.ts import_resolved 0.95 module/file
+records sha256 8976b9d84e9d84468dbfcc28721d3681adf7672f20887fc9eb08463de44f7f3d

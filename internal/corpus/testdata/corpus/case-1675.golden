@@ -1,0 +1,39 @@
+stats files=1 parsed=1 symbols=9 relations=26 partial_failures=0 completeness=ok
+languages Julia=semantic
+file "m.jl" Julia
+symbol Julia:m.jl:module:Shapes 1-28 "module Shapes"
+symbol Julia:m.jl:type:Shape 3-3 "abstract type Shape end" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:type:Tiny 4-4 "primitive type Tiny 8 end" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:struct:Circle 7-9 "struct Circle <: Shape" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:method:Shapes.area 11-11 "area(c::Circle)" qualified "Shapes.area" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:method:Shapes.perimeter 13-15 "function perimeter(c::Circle) where {T}" qualified "Shapes.perimeter" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:function:Base.show 17-17 "Base.show(io::IO, c::Circle)" qualified "Base.show"
+symbol Julia:m.jl:method:Shapes.twice 19-21 "macro twice(ex)" qualified "Shapes.twice" in Julia:m.jl:module:Shapes
+symbol Julia:m.jl:method:Shapes.total 23-26 "function total(cs)" qualified "Shapes.total" in Julia:m.jl:module:Shapes
+CALLS Julia:m.jl:method:Shapes.total -> Julia:m.jl:method:Shapes.perimeter exact 0.92 file/symbol
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:method:Shapes.area exact 1 file/symbol
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:method:Shapes.perimeter exact 1 file/symbol
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:method:Shapes.total exact 1 file/symbol
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:method:Shapes.twice exact 1 file/symbol
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:struct:Circle exact 1 file/symbol
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:type:Shape exact 1 file/symbol
+CONTAINS Julia:m.jl:module:Shapes -> Julia:m.jl:type:Tiny exact 1 file/symbol
+DATA_FLOWS Julia:m.jl:method:Shapes.total -> Julia:m.jl:method:Shapes.perimeter exact 0.7 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:function:Base.show exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:method:Shapes.area exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:method:Shapes.perimeter exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:method:Shapes.total exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:method:Shapes.twice exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:module:Shapes exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:struct:Circle exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:type:Shape exact 1 file/symbol
+DEFINES file:m.jl -> Julia:m.jl:type:Tiny exact 1 file/symbol
+EXTENDS Julia:m.jl:struct:Circle -> Julia:m.jl:type:Shape exact 0.9 file/symbol
+INHERITS Julia:m.jl:struct:Circle -> Julia:m.jl:type:Shape exact 0.9 file/symbol
+PARAM_TYPE Julia:m.jl:function:Base.show -> Julia:m.jl:struct:Circle exact 0.85 file/symbol
+PARAM_TYPE Julia:m.jl:method:Shapes.area -> Julia:m.jl:struct:Circle exact 0.85 file/symbol
+PARAM_TYPE Julia:m.jl:method:Shapes.perimeter -> Julia:m.jl:struct:Circle exact 0.85 file/symbol
+USES_TYPE Julia:m.jl:function:Base.show -> Julia:m.jl:struct:Circle exact 0.85 file/symbol
+USES_TYPE Julia:m.jl:method:Shapes.area -> Julia:m.jl:struct:Circle exact 0.85 file/symbol
+USES_TYPE Julia:m.jl:method:Shapes.perimeter -> Julia:m.jl:struct:Circle exact 0.85 file/symbol
+records sha256 11f2b586dcc13f7cce4d3ad769a0c1fd2ca09cf367f77ecf79ef719871f0ee19

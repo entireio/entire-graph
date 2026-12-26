@@ -1,0 +1,32 @@
+fixture-archive v1
+file "Cargo.toml" 58
+[package]
+name = "app"
+version = "0.1.0"
+edition = "2021"
+
+file "src/jobs.rs" 27
+pub fn enqueue(_n: u32) {}
+
+file "src/main.rs" 242
+mod jobs;
+mod wrap;
+use wrap::Wrapper;
+fn verify() -> bool { true }
+fn name() -> String { String::new() }
+fn main() {
+    crate::jobs::enqueue(1);
+    let w = Wrapper::new();
+    w.save();
+    assert!(verify());
+    println!("{}", name());
+}
+
+file "src/wrap.rs" 140
+pub struct Wrapper;
+impl Wrapper {
+    pub fn new() -> Self { Wrapper }
+    pub fn save(&self) { self.helper(); }
+    fn helper(&self) {}
+}
+

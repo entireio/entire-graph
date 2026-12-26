@@ -1,10 +1,11 @@
 //! The provider visits every USES_TYPE first, then parameter and result types
 //! per declaration. TESTS follows both passes and uses broader eligibility.
 use super::*;
+use crate::syntax::generics;
 use std::collections::BTreeSet;
 
 pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '$'))
+    text.split(|c: char| !(resolver::name_char(c) || c == '$'))
         .filter(|n| {
             if n.is_empty() {
                 return false;
@@ -16,8 +17,20 @@ pub(super) fn names(text: &str, types: bool) -> BTreeSet<&str> {
         })
         .collect()
 }
+// Whether the character before byte `i` or at byte `i` of `text` continues
+// a name, by the same rule the call scanner uses.
+fn name_before(text: &str, i: usize, dollar: bool) -> bool {
+    text.get(..i)
+        .and_then(|head| head.chars().next_back())
+        .is_some_and(|c| resolver::name_char(c) || dollar && c == '$')
+}
+fn name_at(text: &str, i: usize, dollar: bool) -> bool {
+    text.get(i..)
+        .and_then(|tail| tail.chars().next())
+        .is_some_and(|c| resolver::name_char(c) || dollar && c == '$')
+}
 pub(super) fn likely_type(n: &str) -> bool {
-    if n.is_empty() || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+    if n.is_empty() || !n.chars().all(resolver::name_char) {
         return false;
     }
     if n.contains('$') || n.as_bytes()[0].is_ascii_digit() {
@@ -54,6 +67,92 @@ pub(super) fn likely_type(n: &str) -> bool {
             | "void"
     )
 }
+// The declared parameter list, names included: the first parenthesis of a
+// signature that does not hold an annotation's arguments, up to its match.
+pub(super) fn parameter_list(signature: &str) -> &str {
+    let bytes = signature.as_bytes();
+    let balanced = |open: usize| {
+        let mut depth = 0;
+        for (i, &c) in bytes.iter().enumerate().skip(open) {
+            match c {
+                b'(' => depth += 1,
+                b')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    };
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'@' => {
+                i += 1;
+                while bytes
+                    .get(i)
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b':'))
+                {
+                    i += 1;
+                }
+                if bytes.get(i) == Some(&b'(') {
+                    let Some(close) = balanced(i) else {
+                        return "";
+                    };
+                    i = close + 1;
+                }
+            }
+            b'(' => return balanced(i).map_or("", |close| &signature[i + 1..close]),
+            _ => i += 1,
+        }
+    }
+    ""
+}
+
+// Split at commas outside nested delimiters, with each part's offset. The
+// arrow of a function type closes nothing.
+pub(super) fn top_level_items(list: &str) -> Vec<(usize, &str)> {
+    let (mut depth, mut start, mut out) = (0i32, 0, Vec::new());
+    let mut prev = ' ';
+    for (i, c) in list.char_indices() {
+        match c {
+            '(' | '<' | '[' | '{' => depth += 1,
+            '>' if prev == '-' => {}
+            ')' | '>' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                out.push((start, &list[start..i]));
+                start = i + 1;
+            }
+            _ => {}
+        }
+        prev = c;
+    }
+    out.push((start, &list[start..]));
+    out
+}
+
+// Each Kotlin parameter of a declared parameter list: the offset of its
+// name in the list, the name, and the leading name of its declared type.
+pub(super) fn kotlin_parameters(list: &str) -> Vec<(usize, &str, &str)> {
+    let declaration = re!(
+        r"^\s*(?:@[\w.:]+(?:\([^)]*\))?\s*)*(?:(?:vararg|noinline|crossinline|override|open|final|private|protected|internal|public|val|var)\s+)*([A-Za-z_]\w*)\s*:\s*([A-Za-z_][\w.]*)?"
+    );
+    top_level_items(list)
+        .into_iter()
+        .filter_map(|(at, item)| {
+            let c = declaration.captures(item)?;
+            let name = c.get(1).unwrap();
+            Some((
+                at + name.start(),
+                name.as_str(),
+                c.get(2).map_or("", |m| m.as_str()),
+            ))
+        })
+        .collect()
+}
 pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     if let Some(pair) = &s.signature_types {
         return (&pair.0, &pair.1);
@@ -84,23 +183,48 @@ pub(super) fn parts(s: &Symbol) -> (&str, &str) {
     };
     (&rest[..end], result)
 }
+// A Kotlin parameter name is a value, even where it spells an object or
+// class. Blank it so only the declared types remain type references.
+fn kotlin_names_masked(list: &str) -> String {
+    let mut text = list.to_owned();
+    for (at, name, _) in kotlin_parameters(list) {
+        text.replace_range(at..at + name.len(), &" ".repeat(name.len()));
+    }
+    text
+}
+
+fn kotlin_parameter_names_masked(s: &Symbol) -> std::borrow::Cow<'_, str> {
+    let params = if s.language == "Kotlin" {
+        parameter_list(&s.signature)
+    } else {
+        ""
+    };
+    if params.is_empty() {
+        return s.signature.as_str().into();
+    }
+    let base = params.as_ptr() as usize - s.signature.as_ptr() as usize;
+    let mut text = s.signature.clone();
+    text.replace_range(base..base + params.len(), &kotlin_names_masked(params));
+    text.into()
+}
+
 pub(super) fn returns(from: &Symbol) -> Vec<String> {
-    names(parts(from).1, true)
+    references(parts(from).1, true, false, from.language == "PHP")
         .into_iter()
         .map(str::to_owned)
         .collect()
 }
-fn subject(name: &str) -> Option<&str> {
+pub(crate) fn subject(name: &str) -> Option<&str> {
     name.strip_prefix("Test")
         .or_else(|| name.strip_prefix("test"))
-        .filter(|rest| rest.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
+        .filter(|rest| crate::unicode::capitalised(rest))
         .or_else(|| name.strip_prefix("test_"))
         .or_else(|| name.strip_suffix("Tests"))
         .or_else(|| name.strip_suffix("Test"))
         .or_else(|| name.strip_suffix("Spec"))
         .filter(|s| !s.is_empty())
 }
-fn compatible(from: &Symbol, to: &Symbol) -> bool {
+pub(super) fn compatible(from: &Symbol, to: &Symbol) -> bool {
     let (a, b) = (from.language.as_str(), to.language.as_str());
     if a == b {
         return true;
@@ -125,43 +249,157 @@ fn compatible(from: &Symbol, to: &Symbol) -> bool {
                 | ("Objective-C++", "C" | "C++" | "Objective-C" | "Swift")
         )
 }
+// Each `module.Name` in `sig` whose module is an import binding, as
+// (`Name`, spelling): the whole path for a module binding, else `module`.
+fn qualifiers<'a>(sig: &'a str, bindings: &imports::Bindings<'_>) -> Vec<(&'a str, &'a str)> {
+    let any = !bindings.is_empty() && (sig.contains('.') || sig.contains("::"));
+    re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)")
+        .captures_iter(if any { sig } else { "" })
+        .filter_map(|caps| {
+            let module = caps.get(1).unwrap().as_str();
+            let binding = bindings.get(module)?;
+            let name = caps.get(2).unwrap().as_str().rsplit(['.', ':']).next().unwrap().trim();
+            let spelling = if binding.module {
+                caps.get(0).unwrap().as_str()
+            } else {
+                module
+            };
+            Some((name, spelling))
+        })
+        .collect()
+}
 fn qualified<'a, 'b>(
     sig: &'a str,
     bindings: &'b imports::Bindings<'_>,
 ) -> HashMap<&'a str, Vec<&'a str>> {
     let mut result = HashMap::<_, Vec<_>>::new();
-    if bindings.is_empty() || !(sig.contains('.') || sig.contains("::")) {
-        return result;
-    }
-    for caps in re!(r"(?-u:\b)([A-Za-z_][A-Za-z0-9_]*)((?:[ \n\t\r\x0c]*(?:\.|::)[ \n\t\r\x0c]*[A-Za-z_][A-Za-z0-9_]*)+)").captures_iter(sig){
-        let module=caps.get(1).unwrap().as_str();
-        if !bindings.contains_key(module){continue}
-        let name=caps.get(2).unwrap().as_str().rsplit(['.',':']).next().unwrap().trim();
-        let word=|c:&u8|c.is_ascii_alphanumeric()||*c==b'_';
-        let bare=sig.match_indices(name).any(|(i,_)|{
-            let prev=sig.as_bytes().get(i.wrapping_sub(1));
-            !prev.is_some_and(|c|word(c)||matches!(*c,b'.'|b':')) && !sig.as_bytes().get(i+name.len()).is_some_and(word)
+    for (name, spelling) in qualifiers(sig, bindings) {
+        let bare = sig.match_indices(name).any(|(i, _)| {
+            let prev = sig.as_bytes().get(i.wrapping_sub(1));
+            !name_before(sig, i, false)
+                && !prev.is_some_and(|c| matches!(*c, b'.' | b':'))
+                && !name_at(sig, i + name.len(), false)
         });
-        if !bare{result.entry(name).or_default().push(module)}
+        if !bare {
+            result.entry(name).or_default().push(spelling);
+        }
     }
     result
 }
-fn select<'a>(
+// Whether `text` names `name` as a member of something, `x.name` or
+// `x::name`, such as a class in a same-file namespace, or the C++
+// root-qualified `::name`. Such a path is never the bare type parameter.
+fn member(text: &str, name: &str, cpp: bool) -> bool {
+    text.match_indices(name).any(|(i, _)| {
+        let before = text[..i].trim_end();
+        // A TypeScript spread `...name` has no qualifier, and a Rust 2018
+        // `::name` is an external crate, but a C++ leading `::` is the global
+        // namespace.
+        let qualifier = before
+            .strip_suffix('.')
+            .or_else(|| before.strip_suffix("::"))
+            .map(str::trim_end);
+        let qualified = qualifier
+            .is_some_and(|q| name_before(q, q.len(), true) || (cpp && before.ends_with("::")));
+        !name_before(text, i, true) && !name_at(text, i + name.len(), true) && qualified
+    })
+}
+// Whether `text` holds the TypeScript type query `typeof name`.
+fn type_query(text: &str, name: &str) -> bool {
+    text.match_indices("typeof").any(|(i, kw)| {
+        let rest = &text[i + kw.len()..];
+        let operand = rest.trim_start();
+        !name_before(text, i, true)
+            && operand.len() < rest.len()
+            && operand.starts_with(name)
+            && !name_at(operand, name.len(), true)
+    })
+}
+// A single signature can use several different types with the same leaf.
+// Keep each qualified spelling until its own relation pass.
+fn references(text: &str, types: bool, dotted: bool, php: bool) -> BTreeSet<&str> {
+    if php {
+        return text
+            .split(|c: char| !(resolver::name_char(c) || matches!(c, '$' | '\\')))
+            .filter(|path| {
+                !path.is_empty() && (!types || likely_type(path.rsplit('\\').next().unwrap()))
+            })
+            .collect();
+    }
+    if !dotted || !(text.contains('.') || text.contains("::")) {
+        return names(text, types);
+    }
+    re!(r"(?:global::)?[A-Za-z_][A-Za-z_0-9]*(?:\s*\.\s*[A-Za-z_][A-Za-z_0-9]*)*")
+        .find_iter(text)
+        .map(|m| m.as_str())
+        .filter(|path| !types || likely_type(path.rsplit(['.', ':']).next().unwrap().trim()))
+        .collect()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn select<'a>(
     s: &Symbol,
+    file: &File,
+    modules: &modules::Modules<'a>,
     name: &str,
     all: &ByName<'a>,
     bindings: &imports::Bindings<'_>,
-    qualified: Option<&Vec<&str>>,
+    annotation: Option<&crate::syntax::python_scopes::Annotation>,
+    qualified: Option<&[&str]>,
     test: bool,
+    accept: fn(&Symbol) -> bool,
 ) -> Option<(&'a Symbol, &'static str)> {
-    let choices = all.get(name)?;
+    use crate::syntax::python_scopes::Annotation;
+    let type_imports = &modules.type_imports;
+    let lookup = if test {
+        name
+    } else if let Some(annotation) = annotation {
+        match annotation {
+            Annotation::Imported { member, .. } => member.rsplit('.').next().unwrap(),
+            Annotation::Local(line) => {
+                let to = all.get(name)?.iter().copied().find(|ty| {
+                    is_type(ty) && ty.file_path == s.file_path && ty.relation_start() == *line
+                })?;
+                return Some((to, "exact"));
+            }
+            Annotation::Blocked => return None,
+        }
+    } else if file.language == "PHP" {
+        type_imports.lookup_name(file, Some(s), qualified.map_or(name, |q| q[0]))
+    } else {
+        type_imports.lookup_name(file, Some(s), name)
+    };
+    let choices = match all.get(lookup) {
+        Some(choices) => choices.as_slice(),
+        None if !test && matches!(annotation, Some(Annotation::Imported { .. })) => &[],
+        None => return None,
+    };
     let mut candidates = choices.iter().copied().filter(|to| {
         if test {
             subject(&to.name).is_none() && to.id != s.id
         } else {
-            is_type(to) && compatible(s, to) && to.id != s.id
+            accept(to) && compatible(s, to) && to.id != s.id
         }
     });
+    if !test {
+        let spelling = qualified.map_or(name, |q| q[0]);
+        let choice = if let Some(Annotation::Imported { module, member }) = annotation {
+            type_imports.python_type(modules, file, s, module, member, candidates.clone())
+        } else {
+            type_imports.choose(
+                file,
+                Some(s),
+                spelling,
+                bindings.get(spelling.split('.').next().unwrap()),
+                candidates.clone(),
+            )
+        };
+        match choice {
+            type_imports::Choice::Bound(to) => return Some((to, "import_resolved")),
+            type_imports::Choice::Blocked => return None,
+            type_imports::Choice::Unconstrained => {}
+        }
+    }
     let imported = |module: &str, to: &Symbol| {
         bindings
             .get(module)
@@ -189,10 +427,247 @@ fn select<'a>(
     let target = same.next()?;
     same.next().is_none().then_some((target, "package"))
 }
-pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
+// Type parameter scopes of one file, computed on first use. A missing
+// candidate set means any name may be bound.
+pub(super) enum Generics<'a> {
+    Unknown,
+    Absent,
+    Candidates(Option<HashSet<&'a [u8]>>),
+    // The scopes, and for Kotlin the class and function declarations
+    // `kotlin_members::read` finds in the file's syntax tree, read on first
+    // need.
+    Parsed(
+        Option<HashSet<&'a [u8]>>,
+        Vec<generics::Scope>,
+        Option<Option<Vec<crate::syntax::kotlin_members::Member>>>,
+    ),
+}
+
+// A name the symbol's own declaration, or one enclosing it, binds as a type
+// parameter refers to that parameter, never to a repository type.
+pub(super) fn type_parameter<'a>(
+    f: &'a File,
+    s: &Symbol,
+    text: &str,
+    name: &str,
+    assigned: bool,
+    state: &mut Generics<'a>,
+) -> bool {
+    if s.language != f.language {
+        return false;
+    }
+    let Some((scopes, kotlin)) = parsed_scopes(f, name, state) else {
+        return false;
+    };
+    // A Kotlin name is also a type parameter where a declaration whose
+    // syntax node contains the use binds it, as the tree reader reads it
+    // whatever the layout.
+    let kotlin = (f.language == "Kotlin")
+        .then(|| {
+            kotlin
+                .get_or_insert_with(|| {
+                    crate::syntax::kotlin_members::read(&f.path, &f.content).map(|f| f.members)
+                })
+                .as_deref()
+        })
+        .flatten();
+    let binds = |at: generics::At| {
+        generics::binds(scopes, at, name, assigned)
+            || matches!((kotlin, at), (Some(members), generics::At::Byte(b))
+                if crate::syntax::kotlin_members::type_parameters_at(members, b).contains_key(name))
+    };
+    // Each bare use of the name in `text` is a parameter only inside a scope
+    // that binds it: in `func (b Box[Box])` the receiver's base type, and in
+    // `const f: (x: T) => T = <T>(x: T) => x` the annotation, name the real
+    // type. Qualified uses are left to the caller.
+    if let Some(uses) = source_uses(f, s, text, name) {
+        if !uses.is_empty() {
+            return uses.into_iter().all(|b| binds(generics::At::Byte(b)));
+        }
+    }
+    binds(declared_at(f, s))
+}
+
+// Where `s` is declared: its name within its source range, else its row.
+fn declared_at(f: &File, s: &Symbol) -> generics::At {
+    let (start, end) = (s.source_start_byte, s.source_end_byte);
+    if start < end && end <= f.content.len() {
+        let short = s.name.as_bytes();
+        let offset = f.content[start..end]
+            .windows(short.len().max(1))
+            .position(|w| w == short);
+        generics::At::Byte(start + offset.unwrap_or(0))
+    } else {
+        generics::At::Row(s.name_line.max(s.start_line).saturating_sub(1))
+    }
+}
+
+// The parsed type-parameter scopes of `f`, and its Kotlin member cache, when
+// `name` may be a type parameter there.
+#[allow(clippy::type_complexity)]
+fn parsed_scopes<'s, 'a>(
+    f: &'a File,
+    name: &str,
+    state: &'s mut Generics<'a>,
+) -> Option<(
+    &'s [generics::Scope],
+    &'s mut Option<Option<Vec<crate::syntax::kotlin_members::Member>>>,
+)> {
+    if matches!(state, Generics::Unknown) {
+        *state = match generics::supported(&f.language)
+            .then(|| generics::candidates(&f.language, &f.content))
+            .flatten()
+        {
+            Some(names) => Generics::Candidates((!names.is_empty()).then_some(names)),
+            None => Generics::Absent,
+        };
+    }
+    let candidate =
+        |names: &Option<HashSet<&[u8]>>| names.as_ref().is_none_or(|n| n.contains(name.as_bytes()));
+    match state {
+        Generics::Candidates(names) if candidate(names) => {
+            let scan = || generics::scopes(&f.path, &f.language, &f.content);
+            let scopes = if let Some(facts) = &f.facts {
+                crate::model::file_facts(&facts.scopes, scan).to_vec()
+            } else {
+                scan().unwrap_or_default()
+            };
+            *state = Generics::Parsed(names.take(), scopes, None);
+        }
+        Generics::Parsed(names, _, _) if candidate(names) => {}
+        _ => return None,
+    }
+    match state {
+        Generics::Parsed(_, scopes, kotlin) => Some((scopes, kotlin)),
+        _ => None,
+    }
+}
+
+// Whether `name` at byte `at` of `f` is a type parameter in scope there.
+pub(super) fn parameter_at<'a>(
+    f: &'a File,
+    at: usize,
+    name: &str,
+    state: &mut Generics<'a>,
+) -> bool {
+    parsed_scopes(f, name, state)
+        .is_some_and(|(scopes, _)| generics::binds(scopes, generics::At::Byte(at), name, true))
+}
+
+// The source bytes of the bare uses of `name` in `text`, a slice of the
+// symbol's signature, found by aligning the signature with the declaration's
+// source while skipping whitespace on either side. None when `text` is not
+// part of the signature or the two do not align, as when a comment sits in
+// the declaration.
+fn source_uses(f: &File, s: &Symbol, text: &str, name: &str) -> Option<Vec<usize>> {
+    let sig = s.signature.as_bytes();
+    let offset = (text.as_ptr() as usize).checked_sub(sig.as_ptr() as usize)?;
+    if offset + text.len() > sig.len() || name.is_empty() {
+        return None;
+    }
+    let (start, end) = (s.source_start_byte, s.source_end_byte);
+    let src = f.content.get(start..end)?;
+    let head = sig.iter().position(|b| !b.is_ascii_whitespace())?;
+    let first = &sig[head..];
+    let first = &first[..first
+        .iter()
+        .position(u8::is_ascii_whitespace)
+        .unwrap_or(first.len())];
+    let mut j = src.windows(first.len()).position(|w| w == first)?;
+    let mut at = vec![usize::MAX; sig.len()];
+    let mut i = head;
+    while i < sig.len() {
+        if j < src.len() && sig[i] == src[j] {
+            at[i] = start + j;
+            i += 1;
+            j += 1;
+        } else if sig[i].is_ascii_whitespace() {
+            i += 1;
+        } else if j < src.len() && src[j].is_ascii_whitespace() {
+            j += 1;
+        } else {
+            return None;
+        }
+    }
+    Some(
+        text.match_indices(name)
+            .filter(|(i, _)| {
+                let before = text[..*i].trim_end();
+                !name_before(text, *i, true)
+                    && !name_at(text, i + name.len(), true)
+                    && !before.ends_with('.')
+                    && !before.ends_with("::")
+                    && !before.ends_with('\\')
+            })
+            .map(|(i, _)| at[offset + i])
+            .collect(),
+    )
+}
+
+/// Each worker owns the generic-scope state of a stripe of files. Drain
+/// stripes in round-robin order so only the caller ever touches the reducer.
+/// Queue a bounded number of relations per worker, even for a large file.
+/// None terminates each file, including files that produced no relations.
+fn ordered_files<T: Send>(
+    states: &mut [T],
+    workers: usize,
+    emit: &mut dyn FnMut(Relation),
+    resolve: impl Fn(usize, &mut T, &mut dyn FnMut(Relation)) + Sync,
+) {
+    let n = states.len();
+    let workers = workers.min(n);
+    if workers < 2 {
+        for (i, state) in states.iter_mut().enumerate() {
+            resolve(i, state, emit);
+        }
+        return;
+    }
+    let mut stripes: Vec<Vec<_>> = (0..workers).map(|_| Vec::new()).collect();
+    for (i, state) in states.iter_mut().enumerate() {
+        stripes[i % workers].push((i, state));
+    }
+    std::thread::scope(|scope| {
+        let mut queues = Vec::new();
+        let resolve = &resolve;
+        for stripe in stripes {
+            let (tx, rx) = std::sync::mpsc::sync_channel(64);
+            queues.push(rx);
+            scope.spawn(move || {
+                for (i, state) in stripe {
+                    resolve(i, state, &mut |r| {
+                        let _ = tx.send(Some(r));
+                    });
+                    if tx.send(None).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        for queue in queues.iter().cycle().take(n) {
+            while let Some(r) = queue.recv().expect("signature worker stopped") {
+                emit(r);
+            }
+        }
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) -> Vec<Diagnostic> {
+    resolve_with_sites(inv, emit, None)
+}
+
+// Returns the files whose scope parse ran out of time.
+pub(crate) fn resolve_with_sites<'a>(
+    inv: &'a Inventory,
+    emit: &mut dyn FnMut(Relation),
+    site_sink: Option<&scip::Sink<'_>>,
+) -> Vec<Diagnostic> {
     let mut files: Vec<_> = inv
         .files
         .iter()
+        // Pascal uses a language-specific resolver. The generic signature
+        // pass guesses return types before the name and ignores unit scope.
+        .filter(|f| f.language != "Pascal")
         .filter(|f| {
             f.symbols.iter().any(|s| {
                 matches!(s.kind.as_str(), "function" | "method")
@@ -201,21 +676,59 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
         })
         .collect();
     files.sort_unstable_by_key(|f| &f.path);
-    let all = index(inv.files.iter().flat_map(|f| &f.symbols));
+    let apex_types = apex::Types::new(inv);
     let modules = modules::Modules::new(inv);
+    let all = index(inv.files.iter().flat_map(|f| modules.workspace_symbols(f)));
     let imports: Vec<_> = files
         .iter()
         .map(|f| {
-            imports::scan(
-                f,
-                &String::from_utf8_lossy(&f.content),
-                &modules,
-                &mut |_| {},
-            )
+            if crate::incremental::reused(f) {
+                return Default::default();
+            }
+            let text = String::from_utf8_lossy(&f.content);
+            let mut bindings = imports::scan(f, &text, &modules, &mut |_| {});
+            // Even one module-level import may be shadowed before a later
+            // annotation. Only walk files whose signatures mention a binding.
+            let annotations = if f.language == "Python"
+                && !bindings.is_empty()
+                && f.symbols.iter().any(|s| {
+                    matches!(s.kind.as_str(), "function" | "method")
+                        && (s.signature.contains(':') || s.signature.contains("->"))
+                        && s.signature
+                            .split(|c: char| !c.is_alphanumeric() && c != '_')
+                            .any(|word| bindings.contains_key(word))
+                }) {
+                crate::syntax::python_scopes::annotations(&text, &f.symbols, |name| {
+                    bindings.contains_key(name)
+                })
+            } else {
+                Default::default()
+            };
+            if f.language == "Python" {
+                bindings.retain(|_, binding| binding.python_top_level);
+            }
+            (bindings, annotations)
         })
         .collect();
+    let no_bindings = imports::Bindings::default();
+    let mut scopes: Vec<Generics> = files.iter().map(|_| Generics::Unknown).collect();
     for pass in 0..3 {
-        for (f, bindings) in files.iter().zip(&imports) {
+        let resolve_file = |i: usize,
+                            scopes: &mut Generics<'a>,
+                            emit: &mut dyn FnMut(Relation),
+                            site_sink: Option<&scip::Sink<'_>>| {
+            let f = files[i];
+            let mut pass_rows = crate::incremental::rows(f, pass + 1);
+            if crate::incremental::replay(f, &mut pass_rows, emit) {
+                return;
+            }
+            let emit = &mut |r| crate::incremental::capture(&mut pass_rows, emit, r);
+            let (bindings, annotations) = &imports[i];
+            // VB annotations require the .NET resolver's compiled namespaces.
+            // Keep the independent TESTS convention pass.
+            if pass != 2 && f.language == "Visual Basic .NET" {
+                return;
+            }
             for s in &f.symbols {
                 if !matches!(s.kind.as_str(), "function" | "method")
                     && !(pass == 1 && s.kind == "component" && s.signature_types.is_some())
@@ -224,15 +737,110 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     continue;
                 }
                 let test = pass == 2;
-                let q = if test {
+                let apex = !test && s.language == "Apex";
+                // Nested types in different positions can share a leaf.
+                // Keep their spelling through each parameter and return pass.
+                let nested = !test
+                    && matches!(f.language.as_str(), "C#" | "Java" | "Swift")
+                    && (s.signature.contains('.') || s.signature.contains("::"));
+                let imports = annotations.get(&s.id);
+                let dotted =
+                    nested || !test && imports.is_some_and(|m| m.keys().any(|k| k.contains('.')));
+                let php = !test && f.language == "PHP" && s.signature.contains('\\');
+                let q = if test || apex || dotted || php {
                     HashMap::new()
                 } else {
                     qualified(&s.signature, bindings)
                 };
-                let mut visit = |name: &str, kind: &str, reason: &str| {
-                    let Some((to, res)) = select(s, name, &all, bindings, q.get(name), test) else {
+                let mut seen = HashSet::new();
+                let mut visit = |text: &str, raw: &str, kind: &'static str, reason: &str| {
+                    let compact;
+                    let spelling = if dotted && raw.contains(char::is_whitespace) {
+                        compact = raw.split_whitespace().collect::<String>();
+                        compact.as_str()
+                    } else {
+                        raw
+                    };
+                    let name = if php {
+                        spelling.rsplit('\\').next().unwrap()
+                    } else if dotted {
+                        spelling.rsplit(['.', ':']).next().unwrap()
+                    } else {
+                        raw
+                    };
+                    // Match the compact spelling first. An explicit import can
+                    // override the common-name filter (e.g. lib . Result).
+                    let annotation = imports.and_then(|m| m.get(spelling));
+                    if pass == 1 && imports.is_some() && annotation.is_none() && !likely_type(name)
+                    {
+                        return;
+                    }
+                    // Untracked Python paths still use leaf lookup. An import
+                    // of bare Inner must not capture Outer.Inner.
+                    let untracked = dotted && !nested && name != spelling && annotation.is_none();
+                    let mut qualified = if (dotted || php) && name != spelling && !untracked {
+                        Some(std::slice::from_ref(&spelling))
+                    } else {
+                        q.get(name).map(Vec::as_slice)
+                    };
+                    // A bare name a declaration binds is the type parameter, but
+                    // `module.Name` beside it still names the imported type, and
+                    // a TypeScript `typeof Name` reads the value of that name. A
+                    // Python binding the scope walker found, such as a
+                    // function-local import, decides before an enclosing
+                    // TypeVar assignment but not before a PEP 695 parameter.
+                    let bound: Vec<_>;
+                    if !test
+                        && !apex
+                        && name == spelling
+                        && type_parameter(f, s, text, name, annotation.is_none(), scopes)
+                    {
+                        bound = qualifiers(text, bindings)
+                            .into_iter()
+                            .filter(|(n, _)| *n == name)
+                            .map(|(_, m)| m)
+                            .collect();
+                        if !bound.is_empty() {
+                            qualified = Some(&bound);
+                        } else if !member(text, name, s.language == "C++")
+                            && !(s.language == "TypeScript" && type_query(text, name))
+                        {
+                            return;
+                        }
+                    }
+                    let target = if apex {
+                        let owner = s.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+                        apex_types.find(owner, name).map(|to| {
+                            (
+                                to,
+                                if to.file_path == s.file_path {
+                                    "exact"
+                                } else {
+                                    "package"
+                                },
+                            )
+                        })
+                    } else {
+                        select(
+                            s,
+                            f,
+                            &modules,
+                            name,
+                            &all,
+                            if untracked { &no_bindings } else { bindings },
+                            annotation,
+                            qualified,
+                            test,
+                            is_type,
+                        )
+                    };
+                    let Some((to, res)) = target else {
                         return;
                     };
+                    // Both Item and B.Item can denote the same target.
+                    if (apex || dotted || php) && !seen.insert((kind, to.id.as_str())) {
+                        return;
+                    }
                     let confidence = if test {
                         0.8
                     } else if matches!(res, "exact" | "import_resolved") {
@@ -247,6 +855,15 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     };
                     let mut r = resolved_call(s, to, confidence, reason, scope, res);
                     r.kind = kind.into();
+                    if let Some(sink) = site_sink {
+                        scip::declared_type(f, s, to, &r, sink, |alias| match alias {
+                            _ if f.language != "Go" => spelling == to.name && qualified.is_none(),
+                            Some(module) => bindings
+                                .get(module)
+                                .is_some_and(|b| b.matches(&s.file_path, &to.file_path)),
+                            None => directory(&f.path) == directory(&to.file_path),
+                        });
+                    }
                     r.evidence.push(Evidence::symbol(
                         if test { "test_name" } else { "signature" },
                         s,
@@ -254,26 +871,69 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     ));
                     emit(r)
                 };
+                if apex {
+                    // Preserve dotted names inside nested generics. Parameter
+                    // names, method names and annotation text are not types.
+                    let (params, ret) = parts(s);
+                    for (text, kind, reason) in [
+                        (
+                            params,
+                            "PARAM_TYPE",
+                            "parameter type referenced in signature",
+                        ),
+                        (ret, "RETURNS_TYPE", "return type referenced in signature"),
+                    ] {
+                        for ident in re!(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*").find_iter(text) {
+                            if pass == 0 {
+                                visit(
+                                    text,
+                                    ident.as_str(),
+                                    "USES_TYPE",
+                                    "type referenced in signature",
+                                )
+                            } else {
+                                visit(text, ident.as_str(), kind, reason)
+                            }
+                        }
+                    }
+                    continue;
+                }
                 match pass {
                     0 => {
-                        for n in names(&s.signature, false) {
+                        let text = kotlin_parameter_names_masked(s);
+                        for n in references(&text, false, dotted, php) {
                             if n != s.name {
-                                visit(n, "USES_TYPE", "type referenced in signature")
+                                visit(&text, n, "USES_TYPE", "type referenced in signature")
                             }
                         }
                     }
                     1 => {
                         let (params, ret) = parts(s);
-                        for n in names(params, true) {
-                            visit(n, "PARAM_TYPE", "parameter type referenced in signature")
-                        }
-                        for n in names(ret, true) {
-                            visit(n, "RETURNS_TYPE", "return type referenced in signature")
+                        // Without parsed types the list still holds the names.
+                        let masked;
+                        let params = if s.language == "Kotlin" && s.signature_types.is_none() {
+                            masked = kotlin_names_masked(params);
+                            masked.as_str()
+                        } else {
+                            params
+                        };
+                        for (text, kind, reason) in [
+                            (
+                                params,
+                                "PARAM_TYPE",
+                                "parameter type referenced in signature",
+                            ),
+                            (ret, "RETURNS_TYPE", "return type referenced in signature"),
+                        ] {
+                            for n in references(text, imports.is_none(), dotted, php) {
+                                visit(text, n, kind, reason);
+                            }
                         }
                     }
                     _ => {
                         if let Some(n) = subject(&s.name) {
                             visit(
+                                "",
                                 n,
                                 "TESTS",
                                 "test name maps to the unit under test by convention",
@@ -282,12 +942,46 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     }
                 }
             }
+        };
+        // Stream measured types directly to the writer, adjacent to the
+        // matching relation. Queuing site vectors would multiply the 4096
+        // site limit by the queue depth and worker count. Native resolution
+        // and the TESTS pass still use the ordered parallel queues.
+        if let Some(sink) = site_sink.filter(|_| pass != 2) {
+            for (i, state) in scopes.iter_mut().enumerate() {
+                resolve_file(i, state, emit, Some(sink));
+            }
+        } else {
+            ordered_files(&mut scopes, inv.workers, emit, |i, state, emit| {
+                resolve_file(i, state, emit, None)
+            });
         }
     }
+    super::members::resolve(inv, &modules, &all, emit)
+}
+
+// Whether `name` is a type parameter in scope at the Kotlin declaration `s`,
+// read from the file's generic scopes, parsed once per file on first use.
+fn kotlin_type_parameter(
+    f: &File,
+    s: &Symbol,
+    name: &str,
+    scopes: &mut Option<Vec<generics::Scope>>,
+) -> bool {
+    let scopes = scopes.get_or_insert_with(|| {
+        let scan = || generics::scopes(&f.path, &f.language, &f.content);
+        if let Some(facts) = &f.facts {
+            crate::model::file_facts(&facts.scopes, scan).to_vec()
+        } else {
+            scan().unwrap_or_default()
+        }
+    });
+    generics::binds(scopes, declared_at(f, s), name, false)
 }
 
 // Extension members have a second container, the type they extend.
 pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Relation)) {
+    let mut scopes = None;
     for s in &f.symbols {
         if !matches!(s.kind.as_str(), "function" | "method" | "property") {
             continue;
@@ -316,6 +1010,14 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
         } else {
             continue;
         };
+        // `fun <T : Bound> T.f()`, or `fun T.f()` in `class Box<T>`, extends
+        // the type parameter, never a repository type of its name.
+        if f.language == "Kotlin"
+            && !c[1].contains('.')
+            && kotlin_type_parameter(f, s, name, &mut scopes)
+        {
+            continue;
+        }
         if target.id == s.id || target.id == s.container_id {
             continue;
         }
@@ -332,4 +1034,38 @@ pub(super) fn extensions(f: &File, global: &ByName<'_>, emit: &mut dyn FnMut(Rel
             .push(Evidence::symbol("extension_receiver", s, name));
         emit(r)
     }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[test]
+fn signature_stripes_keep_file_order_and_scope_state() {
+    let mut states = [0; 11];
+    let counts = [145, 0, 92, 5, 0, 3, 65, 4, 0, 1, 100];
+    let mut actual = Vec::new();
+    for pass in 0..3 {
+        ordered_files(
+            &mut states,
+            4,
+            &mut |r| actual.push(r.flow_file),
+            |i, state, emit| {
+                assert_eq!(*state, pass);
+                *state += 1;
+                for _ in 0..counts[i] {
+                    emit(Relation {
+                        flow_file: i + 1,
+                        ..Default::default()
+                    });
+                }
+            },
+        );
+    }
+    assert_eq!(states, [3; 11]);
+    let expected: Vec<_> = counts
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &count)| std::iter::repeat_n(i + 1, count))
+        .collect();
+    assert_eq!(actual, expected.repeat(3));
 }

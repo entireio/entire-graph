@@ -1,0 +1,22 @@
+stats files=1 parsed=1 symbols=7 relations=11 partial_failures=0 completeness=ok
+languages C++=semantic
+file "t.cpp" C++
+symbol C++:t.cpp:class:T 1-1 "class T"
+symbol C++:t.cpp:class:Box 2-7 "class Box"
+symbol C++:t.cpp:field:Box.item 5-5 "item T" qualified "Box.item" in C++:t.cpp:class:Box
+symbol C++:t.cpp:method:Box.get 6-6 "T get()" qualified "Box.get" in C++:t.cpp:class:Box
+symbol C++:t.cpp:function:lookup 8-9 "V lookup(K k)"
+symbol C++:t.cpp:class:K 10-10 "class K"
+symbol C++:t.cpp:class:V 11-11 "class V"
+CONSTRUCTS C++:t.cpp:function:lookup -> C++:t.cpp:class:V exact 0.92 file/symbol
+CONTAINS C++:t.cpp:class:Box -> C++:t.cpp:field:Box.item exact 1 file/symbol
+CONTAINS C++:t.cpp:class:Box -> C++:t.cpp:method:Box.get exact 1 file/symbol
+DATA_FLOWS C++:t.cpp:class:V -> C++:t.cpp:function:lookup exact 0.75 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:class:Box exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:class:K exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:class:T exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:class:V exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:field:Box.item exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:function:lookup exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:method:Box.get exact 1 file/symbol
+records sha256 b01b1d3ca7cb893c794a12c9f758ee678992ef33302cc17d15baf93dcb6f1e06

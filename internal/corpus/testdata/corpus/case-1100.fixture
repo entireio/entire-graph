@@ -1,0 +1,15 @@
+fixture-archive v1
+file "Foo.swift" 79
+class Foo {
+    static func make() -> Foo { return Foo() }
+    func run() {}
+}
+
+file "Use.swift" 82
+func useIt() {
+    let f = Foo.make()
+    f.run()
+    let g = Foo()
+    g.run()
+}
+

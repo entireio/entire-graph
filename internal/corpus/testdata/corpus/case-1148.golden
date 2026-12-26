@@ -1,0 +1,15 @@
+stats files=2 parsed=2 symbols=4 relations=6 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "m.ts" TypeScript
+file "t.ts" TypeScript
+symbol TypeScript:m.ts:variable:x 1-1 "x = 1"
+symbol TypeScript:m.ts:function:g 2-2 "function g()"
+symbol TypeScript:t.ts:function:cmp 1-4 "async function cmp(a: number, c: number)"
+symbol TypeScript:t.ts:function:ctl 5-5 "async function ctl()"
+CALLS TypeScript:t.ts:function:ctl -> TypeScript:m.ts:function:g import_resolved 0.84 module/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:function:g exact 1 file/symbol
+DEFINES file:m.ts -> TypeScript:m.ts:variable:x exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:cmp exact 1 file/symbol
+DEFINES file:t.ts -> TypeScript:t.ts:function:ctl exact 1 file/symbol
+IMPORTS file:t.ts -> file:m.ts import_resolved 0.95 module/file
+records sha256 549c7d948deb76a2cff624396e15d1c4837e891bc369c8c88f114250ddeff622

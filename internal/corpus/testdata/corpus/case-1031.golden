@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "A.scala" Scala
+symbol Scala:A.scala:trait:Base 2-2 "trait Base"
+symbol Scala:A.scala:trait:Logging 3-3 "trait Logging"
+symbol Scala:A.scala:trait:Greeter 4-4 "trait Greeter extends Base with Logging"
+symbol Scala:A.scala:method:Greeter.greet 4-4 "def greet(): Unit" qualified "Greeter.greet" in Scala:A.scala:trait:Greeter
+symbol Scala:A.scala:class:Impl 5-5 "class Impl extends Base with Logging"
+CONTAINS Scala:A.scala:trait:Greeter -> Scala:A.scala:method:Greeter.greet exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:class:Impl exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:method:Greeter.greet exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Base exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Greeter exact 1 file/symbol
+DEFINES file:A.scala -> Scala:A.scala:trait:Logging exact 1 file/symbol
+EXTENDS Scala:A.scala:trait:Greeter -> Scala:A.scala:trait:Base exact 0.9 file/symbol
+EXTENDS Scala:A.scala:trait:Greeter -> Scala:A.scala:trait:Logging exact 0.9 file/symbol
+IMPLEMENTS Scala:A.scala:class:Impl -> Scala:A.scala:trait:Base exact 0.9 file/symbol
+IMPLEMENTS Scala:A.scala:class:Impl -> Scala:A.scala:trait:Logging exact 0.9 file/symbol
+INHERITS Scala:A.scala:trait:Greeter -> Scala:A.scala:trait:Base exact 0.9 file/symbol
+INHERITS Scala:A.scala:trait:Greeter -> Scala:A.scala:trait:Logging exact 0.9 file/symbol
+records sha256 6343e94dd43e2f0d3884c8c1146bee60d9873933a364eb2c2df9782654cf3540

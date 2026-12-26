@@ -1,0 +1,59 @@
+fixture-archive v1
+file "go.mod" 30
+module example.com/w
+
+go 1.22
+
+file "other.go" 102
+package w
+
+// struct declared in another file than the calling method
+type Remote struct {
+	api API
+}
+
+file "remote_calls.go" 141
+package w
+
+func (r Remote) List() []int { return r.api.Containers() }
+
+func local() []int {
+	w := Worker{}
+	return w.api.ImageContainers()
+}
+
+file "worker.go" 696
+package w
+
+type API interface {
+	Containers() []int
+	ImageContainers() []int
+}
+
+type Client struct{}
+
+func (c Client) Containers() []int      { return nil }
+func (c Client) ImageContainers() []int { return nil }
+
+type Fake struct{}
+
+func (f Fake) Containers() []int      { return nil }
+func (f Fake) ImageContainers() []int { return nil }
+
+type Worker struct {
+	api API
+}
+
+func (w Worker) Inventory() []int { return w.api.Containers() }
+func (w *Worker) Recheck() []int  { return w.api.ImageContainers() }
+
+func typedParam(api API) []int { return api.Containers() }
+
+type Inline struct {
+	r interface{ Read() int }
+}
+
+func (i Inline) Use() int { return i.r.Read() }
+
+func Read() int { return 1 }
+

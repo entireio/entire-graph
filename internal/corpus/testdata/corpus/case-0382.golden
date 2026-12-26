@@ -1,0 +1,38 @@
+stats files=6 parsed=6 symbols=7 relations=18 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a/__init__.py" Python
+file "a/prices.py" Python
+file "b/__init__.py" Python
+file "b/prices.py" Python
+file "models.py" Python
+file "user.py" Python
+external external:import:fastapi import "fastapi"
+external external:import:fastapi.Request import "fastapi.Request"
+external external:import:typing import "typing"
+external external:import:typing.List import "typing.List"
+symbol Python:a/prices.py:class:PricePoint 1-2 "class PricePoint"
+symbol Python:b/prices.py:class:PricePoint 1-2 "class PricePoint"
+symbol Python:models.py:class:Request 1-2 "class Request"
+symbol Python:user.py:class:Holder 6-8 "class Holder"
+symbol Python:user.py:function:take 11-12 "def take(p: PricePoint) -> PricePoint"
+symbol Python:user.py:function:handler 15-16 "def handler(req: Request) -> str"
+symbol Python:user.py:class:Sub 19-20 "class Sub(PricePoint)"
+DEFINES file:a/prices.py -> Python:a/prices.py:class:PricePoint exact 1 file/symbol
+DEFINES file:b/prices.py -> Python:b/prices.py:class:PricePoint exact 1 file/symbol
+DEFINES file:models.py -> Python:models.py:class:Request exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:class:Holder exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:class:Sub exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:handler exact 1 file/symbol
+DEFINES file:user.py -> Python:user.py:function:take exact 1 file/symbol
+EXTENDS Python:user.py:class:Sub -> Python:a/prices.py:class:PricePoint name_only 0.85 module/symbol
+IMPORTS file:user.py -> external:import:fastapi name_only 0.8 external/external
+IMPORTS file:user.py -> external:import:fastapi.Request name_only 0.8 external/external
+IMPORTS file:user.py -> external:import:typing name_only 0.8 external/external
+IMPORTS file:user.py -> external:import:typing.List name_only 0.8 external/external
+IMPORTS file:user.py -> file:a/prices.py import_resolved 0.88 module/file
+INHERITS Python:user.py:class:Sub -> Python:a/prices.py:class:PricePoint name_only 0.85 module/symbol
+PARAM_TYPE Python:user.py:function:take -> Python:a/prices.py:class:PricePoint import_resolved 0.85 module/symbol
+RETURNS_TYPE Python:user.py:function:take -> Python:a/prices.py:class:PricePoint import_resolved 0.85 module/symbol
+USES_TYPE Python:user.py:class:Holder -> Python:a/prices.py:class:PricePoint import_resolved 0.85 module/symbol
+USES_TYPE Python:user.py:function:take -> Python:a/prices.py:class:PricePoint import_resolved 0.85 module/symbol
+records sha256 c84a2cc3d85f1c662c41cf8720207d984c2baaadf521a45ebe3b4d52f26d18fe

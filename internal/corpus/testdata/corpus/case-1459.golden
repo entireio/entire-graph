@@ -1,0 +1,17 @@
+stats files=3 parsed=3 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "go.mod" Go Module
+file "main.go" Go
+file "pkg/util/util.go" Go
+symbol Go Module:go.mod:module:example.com/app 1-1 "module example.com/app"
+symbol Go:main.go:function:main 5-5 "func main()"
+symbol Go:main.go:function:run 7-7 "func run()"
+symbol Go:pkg/util/util.go:function:Helper 3-3 "func Helper() string"
+CALLS Go:main.go:function:main -> Go:main.go:function:run exact 0.92 file/symbol
+CALLS Go:main.go:function:run -> Go:pkg/util/util.go:function:Helper import_resolved 0.84 module/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/app exact 1 file/symbol
+DEFINES file:main.go -> Go:main.go:function:main exact 1 file/symbol
+DEFINES file:main.go -> Go:main.go:function:run exact 1 file/symbol
+DEFINES file:pkg/util/util.go -> Go:pkg/util/util.go:function:Helper exact 1 file/symbol
+IMPORTS file:main.go -> file:pkg/util/util.go import_resolved 0.93 module/file
+records sha256 ac3818a19d61a2925e1bc293ac3a294ca36e05c6a3d0670dd551fdc3c2ded158

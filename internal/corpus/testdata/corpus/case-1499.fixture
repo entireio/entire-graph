@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.py" 101
+def alpha():
+    return helper_two()
+
+def helper_one():
+    return 1
+
+def helper_two():
+    return 2
+

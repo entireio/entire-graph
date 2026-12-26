@@ -1,0 +1,38 @@
+stats files=9 parsed=9 symbols=10 relations=15 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic JavaScript=semantic Python=semantic
+file "go/a.go" Go
+file "go/b.go" Go
+file "go/go.mod" Go Module
+file "js/a.js" JavaScript
+file "js/b.js" JavaScript
+file "py/legacy_money.py" Python
+file "py/money.py" Python
+file "py/nobind.py" Python
+file "py/pay.py" Python
+external external:import:money.money_to_minor_units import "money.money_to_minor_units"
+symbol Go:go/a.go:function:GoHelper 3-3 "func GoHelper() int"
+symbol Go:go/b.go:function:main 3-3 "func main()"
+symbol Go Module:go/go.mod:module:example.com/x 1-1 "module example.com/x"
+symbol JavaScript:js/a.js:function:jsHelper 1-1 "function jsHelper()"
+symbol JavaScript:js/b.js:function:caller 1-1 "function caller()"
+symbol Python:py/legacy_money.py:function:money_to_minor_units 1-2 "def money_to_minor_units(x)"
+symbol Python:py/legacy_money.py:function:helper_only_here 4-5 "def helper_only_here()"
+symbol Python:py/money.py:function:money_to_minor_units 1-2 "def money_to_minor_units(x)"
+symbol Python:py/nobind.py:function:nobind 1-2 "def nobind()"
+symbol Python:py/pay.py:function:pay 3-4 "def pay()"
+CALLS Go:go/b.go:function:main -> Go:go/a.go:function:GoHelper package 0.8 module/symbol
+CALLS Python:py/pay.py:function:pay -> Python:py/money.py:function:money_to_minor_units import_resolved 0.86 module/symbol
+DATA_FLOWS Python:py/money.py:function:money_to_minor_units -> Python:py/pay.py:function:pay import_resolved 0.75 module/symbol
+DEFINES file:go/a.go -> Go:go/a.go:function:GoHelper exact 1 file/symbol
+DEFINES file:go/b.go -> Go:go/b.go:function:main exact 1 file/symbol
+DEFINES file:go/go.mod -> Go Module:go/go.mod:module:example.com/x exact 1 file/symbol
+DEFINES file:js/a.js -> JavaScript:js/a.js:function:jsHelper exact 1 file/symbol
+DEFINES file:js/b.js -> JavaScript:js/b.js:function:caller exact 1 file/symbol
+DEFINES file:py/legacy_money.py -> Python:py/legacy_money.py:function:helper_only_here exact 1 file/symbol
+DEFINES file:py/legacy_money.py -> Python:py/legacy_money.py:function:money_to_minor_units exact 1 file/symbol
+DEFINES file:py/money.py -> Python:py/money.py:function:money_to_minor_units exact 1 file/symbol
+DEFINES file:py/nobind.py -> Python:py/nobind.py:function:nobind exact 1 file/symbol
+DEFINES file:py/pay.py -> Python:py/pay.py:function:pay exact 1 file/symbol
+IMPORTS file:py/pay.py -> external:import:money.money_to_minor_units name_only 0.8 external/external
+IMPORTS file:py/pay.py -> file:py/money.py import_resolved 0.88 module/file
+records sha256 f5638293e1c7c45bc80828e976c9b1c32bfa2c8aa104e972b55ce40353e3fad8

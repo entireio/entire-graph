@@ -1,0 +1,44 @@
+stats files=4 parsed=4 symbols=10 relations=27 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "src/ClassicController.php" PHP
+file "src/LeadService.php" PHP
+file "src/LocalVarCaller.php" PHP
+file "src/PromotedController.php" PHP
+symbol PHP:src/ClassicController.php:class:ClassicController 4-17 "class ClassicController"
+symbol PHP:src/ClassicController.php:method:ClassicController.__construct 8-11 "public function __construct(LeadService $leadService)" qualified "ClassicController.__construct" in PHP:src/ClassicController.php:class:ClassicController
+symbol PHP:src/ClassicController.php:method:ClassicController.unlock 13-16 "public function unlock(int $id): bool" qualified "ClassicController.unlock" in PHP:src/ClassicController.php:class:ClassicController
+symbol PHP:src/LeadService.php:class:LeadService 4-10 "class LeadService"
+symbol PHP:src/LeadService.php:method:LeadService.unlockLead 6-9 "public function unlockLead(int $id): bool" qualified "LeadService.unlockLead" in PHP:src/LeadService.php:class:LeadService
+symbol PHP:src/LocalVarCaller.php:class:LocalVarCaller 4-11 "class LocalVarCaller"
+symbol PHP:src/LocalVarCaller.php:method:LocalVarCaller.run 6-10 "public function run(): bool" qualified "LocalVarCaller.run" in PHP:src/LocalVarCaller.php:class:LocalVarCaller
+symbol PHP:src/PromotedController.php:class:PromotedController 4-12 "class PromotedController"
+symbol PHP:src/PromotedController.php:method:PromotedController.__construct 6-6 "public function __construct(private readonly LeadService $leadService)" qualified "PromotedController.__construct" in PHP:src/PromotedController.php:class:PromotedController
+symbol PHP:src/PromotedController.php:method:PromotedController.unlock 8-11 "public function unlock(int $id): bool" qualified "PromotedController.unlock" in PHP:src/PromotedController.php:class:PromotedController
+CALLS PHP:src/ClassicController.php:method:ClassicController.unlock -> PHP:src/LeadService.php:method:LeadService.unlockLead type_inferred 0.8 module/symbol
+CALLS PHP:src/LocalVarCaller.php:method:LocalVarCaller.run -> PHP:src/LeadService.php:method:LeadService.unlockLead type_inferred 0.85 module/symbol
+CALLS PHP:src/PromotedController.php:method:PromotedController.unlock -> PHP:src/LeadService.php:method:LeadService.unlockLead type_inferred 0.8 module/symbol
+CONSTRUCTS PHP:src/LocalVarCaller.php:method:LocalVarCaller.run -> PHP:src/LeadService.php:class:LeadService import_resolved 0.86 module/symbol
+CONTAINS PHP:src/ClassicController.php:class:ClassicController -> PHP:src/ClassicController.php:method:ClassicController.__construct exact 1 file/symbol
+CONTAINS PHP:src/ClassicController.php:class:ClassicController -> PHP:src/ClassicController.php:method:ClassicController.unlock exact 1 file/symbol
+CONTAINS PHP:src/LeadService.php:class:LeadService -> PHP:src/LeadService.php:method:LeadService.unlockLead exact 1 file/symbol
+CONTAINS PHP:src/LocalVarCaller.php:class:LocalVarCaller -> PHP:src/LocalVarCaller.php:method:LocalVarCaller.run exact 1 file/symbol
+CONTAINS PHP:src/PromotedController.php:class:PromotedController -> PHP:src/PromotedController.php:method:PromotedController.__construct exact 1 file/symbol
+CONTAINS PHP:src/PromotedController.php:class:PromotedController -> PHP:src/PromotedController.php:method:PromotedController.unlock exact 1 file/symbol
+DEFINES file:src/ClassicController.php -> PHP:src/ClassicController.php:class:ClassicController exact 1 file/symbol
+DEFINES file:src/ClassicController.php -> PHP:src/ClassicController.php:method:ClassicController.__construct exact 1 file/symbol
+DEFINES file:src/ClassicController.php -> PHP:src/ClassicController.php:method:ClassicController.unlock exact 1 file/symbol
+DEFINES file:src/LeadService.php -> PHP:src/LeadService.php:class:LeadService exact 1 file/symbol
+DEFINES file:src/LeadService.php -> PHP:src/LeadService.php:method:LeadService.unlockLead exact 1 file/symbol
+DEFINES file:src/LocalVarCaller.php -> PHP:src/LocalVarCaller.php:class:LocalVarCaller exact 1 file/symbol
+DEFINES file:src/LocalVarCaller.php -> PHP:src/LocalVarCaller.php:method:LocalVarCaller.run exact 1 file/symbol
+DEFINES file:src/PromotedController.php -> PHP:src/PromotedController.php:class:PromotedController exact 1 file/symbol
+DEFINES file:src/PromotedController.php -> PHP:src/PromotedController.php:method:PromotedController.__construct exact 1 file/symbol
+DEFINES file:src/PromotedController.php -> PHP:src/PromotedController.php:method:PromotedController.unlock exact 1 file/symbol
+PARAM_TYPE PHP:src/ClassicController.php:method:ClassicController.__construct -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+PARAM_TYPE PHP:src/PromotedController.php:method:PromotedController.__construct -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+SIMILAR_TO PHP:src/ClassicController.php:method:ClassicController.unlock -> PHP:src/PromotedController.php:method:PromotedController.unlock pattern 1 workspace/symbol
+USES_TYPE PHP:src/ClassicController.php:class:ClassicController -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/ClassicController.php:method:ClassicController.__construct -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/PromotedController.php:class:PromotedController -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/PromotedController.php:method:PromotedController.__construct -> PHP:src/LeadService.php:class:LeadService import_resolved 0.85 module/symbol
+records sha256 e58d4a13b391a8e88263aaffde3bbb11dec1de2a894c37de97f6aad2c00073aa

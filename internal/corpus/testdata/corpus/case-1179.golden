@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "types.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:types.ts:interface:Owner 1-1 "interface Owner"
+symbol TypeScript:use.ts:function:run 2-2 "function run(owner: Owner)"
+DEFINES file:types.ts -> TypeScript:types.ts:interface:Owner exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:run exact 1 file/symbol
+IMPORTS file:use.ts -> file:types.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:use.ts:function:run -> TypeScript:types.ts:interface:Owner import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:run -> TypeScript:types.ts:interface:Owner import_resolved 0.85 module/symbol
+records sha256 aba1ab56c8c993e57ad19125e66dd80ce03559b6617518c881e5badbbe8b5f0e

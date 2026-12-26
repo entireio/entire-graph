@@ -1,0 +1,29 @@
+fixture-archive v1
+file "app.py" 168
+from services import store
+from services.store import sort_todos
+def board():
+    return sort_todos([])
+def get_archived_panel():
+    return store.parse_todo_file("x")
+
+file "app2.py" 83
+import services.store as store
+def panel2():
+    return store.parse_todo_file("x")
+
+file "app3.py" 83
+import services.store
+def panel3():
+    return services.store.parse_todo_file("x")
+
+file "services/__init__.py" 0
+
+file "services/store.py" 121
+def parse_todo_file(p):
+    return p
+def sort_todos(ts):
+    def key(t):
+        return t
+    return sorted(ts, key=key)
+

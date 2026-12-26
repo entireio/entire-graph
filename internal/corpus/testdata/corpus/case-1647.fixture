@@ -1,0 +1,18 @@
+fixture-archive v1
+file "retry.ts" 205
+import { sleep } from "./util";
+
+export const defaultRetryMax = 3;
+
+export function readPackageName(p: string): string {
+  return p.trim().toLowerCase();
+}
+
+export function other(): number {
+  return 1;
+}
+
+file "util.ts" 96
+export function sleep(ms: number) { return ms; }
+export function nap(ms: number) { return ms; }
+

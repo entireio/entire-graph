@@ -1,0 +1,13 @@
+fixture-archive v1
+file "a.js" 61
+function log(m){ console.log(m); }
+module.exports = { log };
+
+file "b.js" 63
+function log(m){ console.error(m); }
+module.exports = { log };
+
+file "c.js" 54
+function run(){ log("x"); }
+module.exports = { run };
+

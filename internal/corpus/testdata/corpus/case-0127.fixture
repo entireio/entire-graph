@@ -1,0 +1,16 @@
+fixture-archive v1
+file "Child.cs" 281
+using System.Collections.Generic;
+namespace A {
+    public class Child : Outer.BaseThing, Outer.IBatchable<Dictionary<string, object>>, ISchedulable {
+        public Dictionary<string, object> CommaGeneric() { return null; }
+    }
+    public class Plain : Child, ISchedulable {}
+}
+
+file "Outer.cs" 140
+namespace A {
+    public class Outer { public class BaseThing {} public interface IBatchable<T> {} }
+    public interface ISchedulable {}
+}
+

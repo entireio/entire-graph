@@ -1,0 +1,24 @@
+fixture-archive v1
+file "Foo.jl" 36
+module Foo
+export foo
+foo() = 2
+end
+
+file "Sibling.jl" 40
+module Sibling
+export sib
+sib() = 1
+end
+
+file "main.jl" 152
+module Main2
+using Base.Threads
+using ..Sibling
+import Base.Threads: nthreads
+using Foo
+import Foo: foo
+include("Sibling.jl")
+run() = foo() + sib()
+end
+

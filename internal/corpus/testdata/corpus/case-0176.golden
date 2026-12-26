@@ -1,0 +1,10 @@
+stats files=1 parsed=1 symbols=2 relations=4 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:function:a 1-2 "def a()"
+symbol Python:m.py:function:b 3-4 "def b()"
+CALLS Python:m.py:function:a -> Python:m.py:function:b exact 0.92 file/symbol
+DATA_FLOWS Python:m.py:function:b -> Python:m.py:function:a exact 0.75 file/symbol
+DEFINES file:m.py -> Python:m.py:function:a exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:b exact 1 file/symbol
+records sha256 4d2b3fee79283bbb78f8ade2c44792c75bc441b02d2d85ef75d0201f352eaa96

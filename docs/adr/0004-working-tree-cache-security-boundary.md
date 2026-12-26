@@ -1,6 +1,7 @@
 # ADR 0004 — Working-tree cache security boundary
 
-Status: Accepted
+Status: Security boundary accepted. [ADR 0005](0005-verified-working-tree-reuse.md)
+supersedes the mandatory rebuild for verified working-tree queries.
 Date: 2026-08-21
 Supersedes: [ADR 0003](0003-working-tree-search-snapshot-cache.md). This
 restores ADR 0002's original working-tree bypass for the search snapshot cache;

@@ -1,0 +1,50 @@
+stats files=2 parsed=2 symbols=11 relations=34 partial_failures=0 completeness=ok
+languages Java=semantic
+file "src/main/java/com/x/JBar.java" Java
+file "src/main/java/com/x/JFooService.java" Java
+symbol Java:src/main/java/com/x/JBar.java:class:JBar 3-27 "public class JBar"
+symbol Java:src/main/java/com/x/JBar.java:field:JBar.fooService 4-4 "fooService JFooService" qualified "JBar.fooService" in Java:src/main/java/com/x/JBar.java:class:JBar
+symbol Java:src/main/java/com/x/JBar.java:field:JBar.plain 5-5 "plain JFooService" qualified "JBar.plain" in Java:src/main/java/com/x/JBar.java:class:JBar
+symbol Java:src/main/java/com/x/JBar.java:method:JBar.JBar 7-9 "public JBar(JFooService fooService)" qualified "JBar.JBar" in Java:src/main/java/com/x/JBar.java:class:JBar
+symbol Java:src/main/java/com/x/JBar.java:method:JBar.trigger 11-13 "void trigger()" qualified "JBar.trigger" in Java:src/main/java/com/x/JBar.java:class:JBar
+symbol Java:src/main/java/com/x/JBar.java:method:JBar.viaThis 14-16 "void viaThis()" qualified "JBar.viaThis" in Java:src/main/java/com/x/JBar.java:class:JBar
+symbol Java:src/main/java/com/x/JBar.java:method:JBar.viaPlain 17-19 "void viaPlain()" qualified "JBar.viaPlain" in Java:src/main/java/com/x/JBar.java:class:JBar
+symbol Java:src/main/java/com/x/JBar.java:method:JBar.viaLocal 20-23 "void viaLocal()" qualified "JBar.viaLocal" in Java:src/main/java/com/x/JBar.java:class:JBar
+symbol Java:src/main/java/com/x/JBar.java:method:JBar.viaParam 24-26 "void viaParam(JFooService p)" qualified "JBar.viaParam" in Java:src/main/java/com/x/JBar.java:class:JBar
+symbol Java:src/main/java/com/x/JFooService.java:class:JFooService 3-5 "public class JFooService"
+symbol Java:src/main/java/com/x/JFooService.java:method:JFooService.jhandle 4-4 "void jhandle(int x)" qualified "JFooService.jhandle" in Java:src/main/java/com/x/JFooService.java:class:JFooService
+CALLS Java:src/main/java/com/x/JBar.java:method:JBar.trigger -> Java:src/main/java/com/x/JFooService.java:method:JFooService.jhandle type_inferred 0.8 module/symbol
+CALLS Java:src/main/java/com/x/JBar.java:method:JBar.viaLocal -> Java:src/main/java/com/x/JFooService.java:method:JFooService.jhandle type_inferred 0.85 module/symbol
+CALLS Java:src/main/java/com/x/JBar.java:method:JBar.viaParam -> Java:src/main/java/com/x/JFooService.java:method:JFooService.jhandle type_inferred 0.83 module/symbol
+CALLS Java:src/main/java/com/x/JBar.java:method:JBar.viaPlain -> Java:src/main/java/com/x/JFooService.java:method:JFooService.jhandle type_inferred 0.8 module/symbol
+CALLS Java:src/main/java/com/x/JBar.java:method:JBar.viaThis -> Java:src/main/java/com/x/JFooService.java:method:JFooService.jhandle type_inferred 0.81 module/symbol
+CONSTRUCTS Java:src/main/java/com/x/JBar.java:field:JBar.plain -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.86 module/symbol
+CONSTRUCTS Java:src/main/java/com/x/JBar.java:method:JBar.viaLocal -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.86 module/symbol
+CONTAINS Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JBar.java:field:JBar.fooService exact 1 file/symbol
+CONTAINS Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JBar.java:field:JBar.plain exact 1 file/symbol
+CONTAINS Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JBar.java:method:JBar.JBar exact 1 file/symbol
+CONTAINS Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JBar.java:method:JBar.trigger exact 1 file/symbol
+CONTAINS Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JBar.java:method:JBar.viaLocal exact 1 file/symbol
+CONTAINS Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JBar.java:method:JBar.viaParam exact 1 file/symbol
+CONTAINS Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JBar.java:method:JBar.viaPlain exact 1 file/symbol
+CONTAINS Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JBar.java:method:JBar.viaThis exact 1 file/symbol
+CONTAINS Java:src/main/java/com/x/JFooService.java:class:JFooService -> Java:src/main/java/com/x/JFooService.java:method:JFooService.jhandle exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:class:JBar exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:field:JBar.fooService exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:field:JBar.plain exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:method:JBar.JBar exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:method:JBar.trigger exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:method:JBar.viaLocal exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:method:JBar.viaParam exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:method:JBar.viaPlain exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JBar.java -> Java:src/main/java/com/x/JBar.java:method:JBar.viaThis exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JFooService.java -> Java:src/main/java/com/x/JFooService.java:class:JFooService exact 1 file/symbol
+DEFINES file:src/main/java/com/x/JFooService.java -> Java:src/main/java/com/x/JFooService.java:method:JFooService.jhandle exact 1 file/symbol
+PARAM_TYPE Java:src/main/java/com/x/JBar.java:method:JBar.JBar -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
+PARAM_TYPE Java:src/main/java/com/x/JBar.java:method:JBar.viaParam -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
+READS_FIELD Java:src/main/java/com/x/JBar.java:method:JBar.viaThis -> Java:src/main/java/com/x/JBar.java:field:JBar.fooService type_inferred 0.9 file/symbol
+USES_TYPE Java:src/main/java/com/x/JBar.java:class:JBar -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
+USES_TYPE Java:src/main/java/com/x/JBar.java:method:JBar.JBar -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
+USES_TYPE Java:src/main/java/com/x/JBar.java:method:JBar.viaParam -> Java:src/main/java/com/x/JFooService.java:class:JFooService import_resolved 0.85 module/symbol
+WRITES_FIELD Java:src/main/java/com/x/JBar.java:method:JBar.JBar -> Java:src/main/java/com/x/JBar.java:field:JBar.fooService type_inferred 0.9 file/symbol
+records sha256 fbad07fcee8c0edde40adfecaaddeea4112c9b35315be2c8960ade78a98f2375

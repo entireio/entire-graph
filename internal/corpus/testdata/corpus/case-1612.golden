@@ -1,0 +1,44 @@
+stats files=3 parsed=3 symbols=10 relations=28 partial_failures=0 completeness=ok
+languages PHP=semantic
+file "src/A.php" PHP
+file "src/B.php" PHP
+file "src/Foo.php" PHP
+symbol PHP:src/A.php:class:A 4-17 "class A"
+symbol PHP:src/A.php:method:A.h 5-8 "public function h()" qualified "A.h" in PHP:src/A.php:class:A
+symbol PHP:src/A.php:method:A.c 9-12 "public function c()" qualified "A.c" in PHP:src/A.php:class:A
+symbol PHP:src/A.php:method:A.i 13-16 "public function i($x)" qualified "A.i" in PHP:src/A.php:class:A
+symbol PHP:src/B.php:class:B 4-13 "class B"
+symbol PHP:src/B.php:method:B.h 5-8 "public function h()" qualified "B.h" in PHP:src/B.php:class:B
+symbol PHP:src/B.php:method:B.n 9-12 "public function n()" qualified "B.n" in PHP:src/B.php:class:B
+symbol PHP:src/Foo.php:class:Foo 3-9 "class Foo"
+symbol PHP:src/Foo.php:variable:Foo.X 4-4 "X = 1" qualified "Foo.X" in PHP:src/Foo.php:class:Foo
+symbol PHP:src/Foo.php:method:Foo.make 5-8 "public static function make(): Foo" qualified "Foo.make" in PHP:src/Foo.php:class:Foo
+CALLS PHP:src/A.php:method:A.h -> PHP:src/Foo.php:method:Foo.make type_inferred 0.82 module/symbol
+CALLS PHP:src/B.php:method:B.h -> PHP:src/Foo.php:method:Foo.make type_inferred 0.82 module/symbol
+CONSTRUCTS PHP:src/B.php:method:B.n -> PHP:src/Foo.php:class:Foo import_resolved 0.86 module/symbol
+CONSTRUCTS PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.86 module/symbol
+CONTAINS PHP:src/A.php:class:A -> PHP:src/A.php:method:A.c exact 1 file/symbol
+CONTAINS PHP:src/A.php:class:A -> PHP:src/A.php:method:A.h exact 1 file/symbol
+CONTAINS PHP:src/A.php:class:A -> PHP:src/A.php:method:A.i exact 1 file/symbol
+CONTAINS PHP:src/B.php:class:B -> PHP:src/B.php:method:B.h exact 1 file/symbol
+CONTAINS PHP:src/B.php:class:B -> PHP:src/B.php:method:B.n exact 1 file/symbol
+CONTAINS PHP:src/Foo.php:class:Foo -> PHP:src/Foo.php:method:Foo.make exact 1 file/symbol
+CONTAINS PHP:src/Foo.php:class:Foo -> PHP:src/Foo.php:variable:Foo.X exact 1 file/symbol
+DEFINES file:src/A.php -> PHP:src/A.php:class:A exact 1 file/symbol
+DEFINES file:src/A.php -> PHP:src/A.php:method:A.c exact 1 file/symbol
+DEFINES file:src/A.php -> PHP:src/A.php:method:A.h exact 1 file/symbol
+DEFINES file:src/A.php -> PHP:src/A.php:method:A.i exact 1 file/symbol
+DEFINES file:src/B.php -> PHP:src/B.php:class:B exact 1 file/symbol
+DEFINES file:src/B.php -> PHP:src/B.php:method:B.h exact 1 file/symbol
+DEFINES file:src/B.php -> PHP:src/B.php:method:B.n exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:class:Foo exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:method:Foo.make exact 1 file/symbol
+DEFINES file:src/Foo.php -> PHP:src/Foo.php:variable:Foo.X exact 1 file/symbol
+IMPORTS file:src/A.php -> file:src/Foo.php import_resolved 0.87 module/file
+IMPORTS file:src/B.php -> file:src/Foo.php import_resolved 0.87 module/file
+READS_FIELD PHP:src/A.php:method:A.c -> PHP:src/Foo.php:variable:Foo.X import_resolved 0.85 module/symbol
+RETURNS_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/A.php:method:A.c -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/A.php:method:A.i -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+USES_TYPE PHP:src/Foo.php:method:Foo.make -> PHP:src/Foo.php:class:Foo import_resolved 0.85 module/symbol
+records sha256 3c762c1b80290118bee259acaaa36925cd90bd7abd603a98b903ea0b16c8b4aa

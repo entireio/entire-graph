@@ -1,0 +1,64 @@
+stats files=2 parsed=2 symbols=18 relations=40 partial_failures=0 completeness=ok
+languages Ruby=semantic
+file "lib/main.rb" Ruby
+file "lib/shapes.rb" Ruby
+external external:import:shapes import "shapes"
+symbol Ruby:lib/main.rb:function:run 2-8 "def run"
+symbol Ruby:lib/shapes.rb:module:Drawable 1-5 "module Drawable"
+symbol Ruby:lib/shapes.rb:method:Drawable.draw 2-4 "def draw" qualified "Drawable.draw" in Ruby:lib/shapes.rb:module:Drawable
+symbol Ruby:lib/shapes.rb:module:Loggable 6-8 "module Loggable"
+symbol Ruby:lib/shapes.rb:method:Loggable.log 7-7 "def log(msg)" qualified "Loggable.log" in Ruby:lib/shapes.rb:module:Loggable
+symbol Ruby:lib/shapes.rb:module:Countable 9-11 "module Countable"
+symbol Ruby:lib/shapes.rb:method:Countable.count_all 10-10 "def count_all" qualified "Countable.count_all" in Ruby:lib/shapes.rb:module:Countable
+symbol Ruby:lib/shapes.rb:class:Base 12-16 "class Base"
+symbol Ruby:lib/shapes.rb:method:Base.render 13-15 "def render" qualified "Base.render" in Ruby:lib/shapes.rb:class:Base
+symbol Ruby:lib/shapes.rb:class:Circle 17-66 "class Circle < Base"
+symbol Ruby:lib/shapes.rb:method:Circle.initialize 25-27 "def initialize(r)" qualified "Circle.initialize" in Ruby:lib/shapes.rb:class:Circle
+symbol Ruby:lib/shapes.rb:method:Circle.unit 29-31 "def self.unit" qualified "Circle.unit" in Ruby:lib/shapes.rb:class:Circle
+symbol Ruby:lib/shapes.rb:method:Circle.origin 34-36 "def origin" qualified "Circle.origin" in Ruby:lib/shapes.rb:class:Circle
+symbol Ruby:lib/shapes.rb:method:Circle.describe 43-47 "def describe" qualified "Circle.describe" in Ruby:lib/shapes.rb:class:Circle
+symbol Ruby:lib/shapes.rb:method:Circle.secret 51-53 "def secret" qualified "Circle.secret" in Ruby:lib/shapes.rb:class:Circle
+symbol Ruby:lib/shapes.rb:method:Circle.helper 55-57 "def helper" qualified "Circle.helper" in Ruby:lib/shapes.rb:class:Circle
+symbol Ruby:lib/shapes.rb:method:Circle.prot 61-61 "def prot; end" qualified "Circle.prot" in Ruby:lib/shapes.rb:class:Circle
+symbol Ruby:lib/shapes.rb:method:Circle.pub2 65-65 "def pub2" qualified "Circle.pub2" in Ruby:lib/shapes.rb:class:Circle
+CALLS Ruby:lib/main.rb:function:run -> Ruby:lib/shapes.rb:method:Circle.origin name_only 0.66 module/symbol
+CALLS Ruby:lib/main.rb:function:run -> Ruby:lib/shapes.rb:method:Circle.unit name_only 0.66 module/symbol
+CALLS Ruby:lib/shapes.rb:method:Circle.describe -> Ruby:lib/shapes.rb:method:Circle.secret type_inferred 0.85 file/symbol
+CALLS Ruby:lib/shapes.rb:method:Circle.origin -> Ruby:lib/shapes.rb:method:Circle.unit type_inferred 0.85 file/symbol
+CALLS Ruby:lib/shapes.rb:method:Circle.pub2 -> Ruby:lib/shapes.rb:method:Circle.secret type_inferred 0.85 file/symbol
+CALLS Ruby:lib/shapes.rb:method:Circle.secret -> Ruby:lib/shapes.rb:method:Circle.helper type_inferred 0.85 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Base -> Ruby:lib/shapes.rb:method:Base.render exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:method:Circle.describe exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:method:Circle.helper exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:method:Circle.initialize exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:method:Circle.origin exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:method:Circle.prot exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:method:Circle.pub2 exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:method:Circle.secret exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:method:Circle.unit exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:module:Countable -> Ruby:lib/shapes.rb:method:Countable.count_all exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:module:Drawable -> Ruby:lib/shapes.rb:method:Drawable.draw exact 1 file/symbol
+CONTAINS Ruby:lib/shapes.rb:module:Loggable -> Ruby:lib/shapes.rb:method:Loggable.log exact 1 file/symbol
+DEFINES file:lib/main.rb -> Ruby:lib/main.rb:function:run exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:class:Base exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:class:Circle exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Base.render exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Circle.describe exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Circle.helper exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Circle.initialize exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Circle.origin exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Circle.prot exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Circle.pub2 exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Circle.secret exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Circle.unit exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Countable.count_all exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Drawable.draw exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:method:Loggable.log exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:module:Countable exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:module:Drawable exact 1 file/symbol
+DEFINES file:lib/shapes.rb -> Ruby:lib/shapes.rb:module:Loggable exact 1 file/symbol
+IMPORTS file:lib/main.rb -> external:import:shapes name_only 0.8 external/external
+INHERITS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:module:Countable exact 0.85 file/symbol
+INHERITS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:module:Drawable exact 0.85 file/symbol
+INHERITS Ruby:lib/shapes.rb:class:Circle -> Ruby:lib/shapes.rb:module:Loggable exact 0.85 file/symbol
+records sha256 5c47cf604ba8e87eb81d91d16e1930fff85193d369916d5eab42403e1d862d20

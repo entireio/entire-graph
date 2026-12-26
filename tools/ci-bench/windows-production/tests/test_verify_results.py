@@ -34,9 +34,9 @@ class VerifyResultsTests(unittest.TestCase):
         """Build a passing evidence set; the default is the original Windows fixture."""
         windows = target is targets.WINDOWS_AMD64
         binary_name = "heavy" + target.binary_suffix
-        command_limit = 30000 if windows else 262144
+        command_limit = 30000 if windows else min(262144, target.command_line_limit_maximum)
         go_tool_directory = (
-            "C:\\Go\\pkg\\tool\\windows_amd64" if windows else "/usr/local/go/pkg/tool/darwin_arm64"
+            "C:\\Go\\pkg\\tool\\windows_amd64" if windows else f"/usr/local/go/pkg/tool/{target.goos}_{target.goarch}"
         )
         # POSIX targets must also prove the launch fit the kernel's exec argument area.
         argument_area = (

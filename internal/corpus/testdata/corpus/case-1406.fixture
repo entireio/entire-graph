@@ -1,0 +1,48 @@
+fixture-archive v1
+file "ml/main.ml" 203
+let helper x = x + 1
+
+let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+
+let run y = helper (fact y)
+
+module Inner = struct
+  let twice z = helper (helper z)
+end
+
+type point = { x : int; y : int }
+
+file "ml/other.ml" 44
+let go () = Main.run 3 + Main.Inner.twice 2
+
+file "zig/main.zig" 377
+const std = @import("std");
+const util = @import("util.zig");
+
+const Point = struct {
+    x: i32,
+    pub fn norm(self: Point) i32 {
+        return helper(self.x);
+    }
+};
+
+fn helper(v: i32) i32 {
+    return v + 1;
+}
+
+pub fn main() void {
+    const p = Point{ .x = 1 };
+    _ = p.norm();
+    _ = helper(2);
+    _ = util.double(3);
+}
+
+test "helper adds" {
+    _ = helper(1);
+}
+
+file "zig/util.zig" 48
+pub fn double(v: i32) i32 {
+    return v * 2;
+}
+

@@ -46,11 +46,18 @@ type Entity struct {
 	// name. Private, like the other parse metadata, so the frozen schema and the
 	// compound-v1 IDs are unchanged.
 	cLinkage bool
+	vue      *vueDeclaration
 	// sourceStartByte/sourceEndByte are the exact tree-sitter declaration range.
 	// They are internal parse metadata: public schema and stable symbol identity
 	// intentionally remain line based. A zero start is valid when end > start.
 	sourceStartByte int
 	sourceEndByte   int
+	// Enclosing lexical block of a nested JS/TS declaration. The symbol
+	// container alone cannot distinguish siblings in different blocks.
+	jsBlock jsBlockScope
+	// Byte offset of a direct JS object method’s variable declarator.
+	// The declaration keyword precedes the binding, so zero means absent.
+	jsObjectOwner uint32
 	// nameLine is the 1-based line of the token that NAMES the declaration in the parse tree (the
 	// grammar's `name` field, or the identifier leaf spelled like the name outside comments,
 	// literals and annotations), 0 when the extractor had no parse node for it. It is what renderers
@@ -77,6 +84,21 @@ type Entity struct {
 	paramTypeText       string
 	returnTypeText      string
 	signatureTypesKnown bool
+	// changeSignature, changeBody and changeDecoration are the Rust change
+	// worker's keys for this declaration: hashes of its header, its whole
+	// declaration with each nested declaration reduced to a placeholder, and
+	// its attributes, decorators, annotations and doc comments. Comments and
+	// the whitespace between tokens are left out of all three. changeKeyed
+	// marks them present; the diff uses them only when both sides have them.
+	changeSignature  string
+	changeBody       string
+	changeDecoration string
+	// writtenSignature is the change worker's digest of the signature as
+	// written when Signature redacts values (secrets in defaults), empty
+	// otherwise: signatureKey compares it, so an edited redacted value is a
+	// signature change even without change keys.
+	writtenSignature string
+	changeKeyed      bool
 }
 
 type EntityChange struct {

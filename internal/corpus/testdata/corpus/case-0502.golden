@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=6 relations=10 partial_failures=0 completeness=ok
+languages C++=semantic
+file "a.cpp" C++
+symbol C++:a.cpp:type:Session 1-1 "using Session = int;"
+symbol C++:a.cpp:function:session 2-2 "void session()"
+symbol C++:a.cpp:function:take 3-3 "void take(Session s)"
+symbol C++:a.cpp:class:Token 4-4 "class Token"
+symbol C++:a.cpp:function:token 5-5 "void token()"
+symbol C++:a.cpp:function:take2 6-6 "void take2(Token t)"
+DEFINES file:a.cpp -> C++:a.cpp:class:Token exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:session exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:take exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:take2 exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:function:token exact 1 file/symbol
+DEFINES file:a.cpp -> C++:a.cpp:type:Session exact 1 file/symbol
+PARAM_TYPE C++:a.cpp:function:take2 -> C++:a.cpp:class:Token exact 0.85 file/symbol
+PARAM_TYPE C++:a.cpp:function:take -> C++:a.cpp:type:Session exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:function:take2 -> C++:a.cpp:class:Token exact 0.85 file/symbol
+USES_TYPE C++:a.cpp:function:take -> C++:a.cpp:type:Session exact 0.85 file/symbol
+records sha256 fef3fd3a5b432b4dc73235567f684eb42f54955638b82daaf3063599b2331676

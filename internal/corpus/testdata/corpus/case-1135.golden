@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=1 completeness=unsafe
+languages Swift=semantic
+failure E_PARSE_ERROR "a.swift"  "tree-sitter syntax error nodes present: error ERROR at line 6 column 23 near \"+ mk()\"; error ERROR at line 6 column 25 near \"mk\"; error ERROR at line 8 column 16 near \"prefix\""
+file "a.swift" Swift
+symbol Swift:a.swift:enum:Kind 1-1 "enum Kind"
+symbol Swift:a.swift:field:Kind.a 1-1 "a" qualified "Kind.a" in Swift:a.swift:enum:Kind
+symbol Swift:a.swift:field:Kind.b 1-1 "b" qualified "Kind.b" in Swift:a.swift:enum:Kind
+symbol Swift:a.swift:function:mk 2-2 "func mk() -> String"
+symbol Swift:a.swift:function:label 3-10 "func label(kind: Kind, prefix: String) -> String"
+CALLS Swift:a.swift:function:label -> Swift:a.swift:function:mk exact 0.92 file/symbol
+CONTAINS Swift:a.swift:enum:Kind -> Swift:a.swift:field:Kind.a exact 1 file/symbol
+CONTAINS Swift:a.swift:enum:Kind -> Swift:a.swift:field:Kind.b exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:enum:Kind exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Kind.a exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:field:Kind.b exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:label exact 1 file/symbol
+DEFINES file:a.swift -> Swift:a.swift:function:mk exact 1 file/symbol
+PARAM_TYPE Swift:a.swift:function:label -> Swift:a.swift:enum:Kind exact 0.85 file/symbol
+USES_TYPE Swift:a.swift:function:label -> Swift:a.swift:enum:Kind exact 0.85 file/symbol
+records sha256 d6ded741ad6c183fa146e34a840ea8b83276da03d427f38327223c6b13b78a42

@@ -1,0 +1,26 @@
+stats files=4 parsed=4 symbols=4 relations=15 partial_failures=0 completeness=ok
+languages Python=semantic
+file "app.py" Python
+file "billing/__init__.py" Python
+file "billing/discounts.py" Python
+file "billing/totals.py" Python
+symbol Python:app.py:function:checkout 3-4 "def checkout()"
+symbol Python:billing/__init__.py:function:calculate_total 3-4 "def calculate_total(subtotal)"
+symbol Python:billing/discounts.py:function:apply_discount 1-2 "def apply_discount(x)"
+symbol Python:billing/totals.py:function:order_total 3-4 "def order_total(s)"
+CALLS Python:app.py:function:checkout -> Python:billing/__init__.py:function:calculate_total import_resolved 0.86 module/symbol
+CALLS Python:billing/__init__.py:function:calculate_total -> Python:billing/totals.py:function:order_total import_resolved 0.86 module/symbol
+CALLS Python:billing/totals.py:function:order_total -> Python:billing/discounts.py:function:apply_discount import_resolved 0.86 module/symbol
+DATA_FLOWS Python:billing/__init__.py:function:calculate_total -> Python:app.py:function:checkout import_resolved 0.75 module/symbol
+DATA_FLOWS Python:billing/__init__.py:function:calculate_total -> Python:billing/totals.py:function:order_total import_resolved 0.7 module/symbol
+DATA_FLOWS Python:billing/discounts.py:function:apply_discount -> Python:billing/totals.py:function:order_total import_resolved 0.75 module/symbol
+DATA_FLOWS Python:billing/totals.py:function:order_total -> Python:billing/__init__.py:function:calculate_total import_resolved 0.75 module/symbol
+DATA_FLOWS Python:billing/totals.py:function:order_total -> Python:billing/discounts.py:function:apply_discount import_resolved 0.7 module/symbol
+DEFINES file:app.py -> Python:app.py:function:checkout exact 1 file/symbol
+DEFINES file:billing/__init__.py -> Python:billing/__init__.py:function:calculate_total exact 1 file/symbol
+DEFINES file:billing/discounts.py -> Python:billing/discounts.py:function:apply_discount exact 1 file/symbol
+DEFINES file:billing/totals.py -> Python:billing/totals.py:function:order_total exact 1 file/symbol
+IMPORTS file:app.py -> file:billing/__init__.py import_resolved 0.88 module/file
+IMPORTS file:billing/__init__.py -> file:billing/totals.py import_resolved 0.95 module/file
+IMPORTS file:billing/totals.py -> file:billing/discounts.py import_resolved 0.95 module/file
+records sha256 07fd718f2a6ec722245ba18df51724ae7ca88d5cbb2e02b503f953f5bf041415

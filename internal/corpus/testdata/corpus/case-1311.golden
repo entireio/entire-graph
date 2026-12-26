@@ -1,0 +1,185 @@
+stats files=16 parsed=16 symbols=52 relations=114 partial_failures=0 completeness=ok
+languages C#=semantic C++=semantic C=semantic Dart=semantic Go Module=inventory-only Go=semantic Java=semantic YAML=semantic
+file "c/main.c" C
+file "c/util.c" C
+file "c/util.h" C
+file "cpp/main.cpp" C++
+file "cpp/shape.hpp" C++
+file "cs/Program.cs" C#
+file "cs/Repo.cs" C#
+file "dart/lib/main.dart" Dart
+file "dart/lib/widgets.dart" Dart
+file "dart/pubspec.yaml" YAML
+file "go/go.mod" Go Module
+file "go/main.go" Go
+file "go/util/util.go" Go
+file "java/com/ex/App.java" Java
+file "java/com/ex/Circle.java" Java
+file "java/com/ex/Shape.java" Java
+symbol C:c/main.c:function:main 2-2 "int main(void)"
+symbol C:c/util.c:function:add 2-2 "int add(int a, int b)"
+symbol C:c/util.h:macro:UTIL_H 2-2 "#define UTIL_H"
+symbol C:c/util.h:struct:point 3-3 "struct point"
+symbol C:c/util.h:field:point.x 3-3 "x int" qualified "point.x" in C:c/util.h:struct:point
+symbol C:c/util.h:field:point.y 3-3 "y int" qualified "point.y" in C:c/util.h:struct:point
+symbol C:c/util.h:type:color_t 4-4 "typedef enum { RED, GREEN } color_t"
+symbol C++:cpp/main.cpp:function:main 2-5 "int main()"
+symbol C++:cpp/shape.hpp:class:Shape 3-3 "class Shape"
+symbol C++:cpp/shape.hpp:method:Shape.Shape 3-3 "virtual ~Shape()" qualified "Shape.Shape" in C++:cpp/shape.hpp:class:Shape
+symbol C++:cpp/shape.hpp:method:Shape.area 3-3 "virtual double area() const = 0" qualified "Shape.area" in C++:cpp/shape.hpp:class:Shape
+symbol C++:cpp/shape.hpp:class:Square 4-10 "class Square : public Shape"
+symbol C++:cpp/shape.hpp:method:Square.Square 6-6 "explicit Square(double s) : s_(s)" qualified "Square.Square" in C++:cpp/shape.hpp:class:Square
+symbol C++:cpp/shape.hpp:method:Square.area 7-7 "double area() const override" qualified "Square.area" in C++:cpp/shape.hpp:class:Square
+symbol C++:cpp/shape.hpp:field:Square.s_ 9-9 "s_ double" qualified "Square.s_" in C++:cpp/shape.hpp:class:Square
+symbol C++:cpp/shape.hpp:function:twice 11-11 "T twice(T v)"
+symbol C#:cs/Program.cs:class:Program 3-8 "public class Program"
+symbol C#:cs/Program.cs:method:Program.Main 4-7 "public static void Main()" qualified "Program.Main" in C#:cs/Program.cs:class:Program
+symbol C#:cs/Repo.cs:interface:IRepo 2-2 "public interface IRepo"
+symbol C#:cs/Repo.cs:method:IRepo.Count 2-2 "int Count()" qualified "IRepo.Count" in C#:cs/Repo.cs:interface:IRepo
+symbol C#:cs/Repo.cs:struct:Pair 3-3 "public struct Pair"
+symbol C#:cs/Repo.cs:field:Pair.A 3-3 "A int" qualified "Pair.A" in C#:cs/Repo.cs:struct:Pair
+symbol C#:cs/Repo.cs:field:Pair.B 3-3 "B int" qualified "Pair.B" in C#:cs/Repo.cs:struct:Pair
+symbol C#:cs/Repo.cs:class:Repo 4-7 "public class Repo : IRepo"
+symbol C#:cs/Repo.cs:field:Repo.Size 5-5 "Size int" qualified "Repo.Size" in C#:cs/Repo.cs:class:Repo
+symbol C#:cs/Repo.cs:method:Repo.Count 6-6 "public int Count()" qualified "Repo.Count" in C#:cs/Repo.cs:class:Repo
+symbol Dart:dart/lib/main.dart:function:main 2-5 "void main()"
+symbol Dart:dart/lib/widgets.dart:class:Widget 1-1 "abstract class Widget"
+symbol Dart:dart/lib/widgets.dart:method:Widget.build 1-1 "String build()" qualified "Widget.build" in Dart:dart/lib/widgets.dart:class:Widget
+symbol Dart:dart/lib/widgets.dart:trait:Loggable 2-2 "mixin Loggable"
+symbol Dart:dart/lib/widgets.dart:method:Loggable.log 2-2 "void log(String m)" qualified "Loggable.log" in Dart:dart/lib/widgets.dart:trait:Loggable
+symbol Dart:dart/lib/widgets.dart:class:Button 3-8 "class Button extends Widget with Loggable"
+symbol Dart:dart/lib/widgets.dart:method:Button.Button 5-5 "Button(this.label)" qualified "Button.Button" in Dart:dart/lib/widgets.dart:class:Button
+symbol Dart:dart/lib/widgets.dart:method:Button.build 7-7 "String build()" qualified "Button.build" in Dart:dart/lib/widgets.dart:class:Button
+symbol Dart:dart/lib/widgets.dart:type:Shout 9-9 "extension Shout on String"
+symbol Dart:dart/lib/widgets.dart:method:Shout.shout 9-9 "String shout()" qualified "Shout.shout" in Dart:dart/lib/widgets.dart:type:Shout
+symbol Go Module:go/go.mod:module:ex 1-1 "module ex"
+symbol Go:go/main.go:function:main 5-8 "func main()"
+symbol Go:go/util/util.go:type:Store 3-3 "Store struct{ n int }"
+symbol Go:go/util/util.go:field:Store.n 3-3 "n int" qualified "Store.n" in Go:go/util/util.go:type:Store
+symbol Go:go/util/util.go:type:Reader 5-5 "Reader interface{ Read() int }"
+symbol Go:go/util/util.go:method:Reader.Read 5-5 "Read() int" qualified "Reader.Read" in Go:go/util/util.go:type:Reader
+symbol Go:go/util/util.go:function:NewStore 7-7 "func NewStore() *Store"
+symbol Go:go/util/util.go:method:Store.Read 9-9 "func (s *Store) Read() int" qualified "Store.Read" in Go:go/util/util.go:type:Store
+symbol Java:java/com/ex/App.java:class:App 2-7 "public class App"
+symbol Java:java/com/ex/App.java:method:App.main 3-6 "public static void main(String[] args)" qualified "App.main" in Java:java/com/ex/App.java:class:App
+symbol Java:java/com/ex/Circle.java:class:Circle 2-6 "public class Circle implements Shape"
+symbol Java:java/com/ex/Circle.java:field:Circle.r 3-3 "r double" qualified "Circle.r" in Java:java/com/ex/Circle.java:class:Circle
+symbol Java:java/com/ex/Circle.java:method:Circle.Circle 4-4 "public Circle(double r)" qualified "Circle.Circle" in Java:java/com/ex/Circle.java:class:Circle
+symbol Java:java/com/ex/Circle.java:method:Circle.area 5-5 "public double area()" qualified "Circle.area" in Java:java/com/ex/Circle.java:class:Circle
+symbol Java:java/com/ex/Shape.java:interface:Shape 2-2 "public interface Shape"
+symbol Java:java/com/ex/Shape.java:method:Shape.area 2-2 "double area()" qualified "Shape.area" in Java:java/com/ex/Shape.java:interface:Shape
+CALLS C#:cs/Program.cs:method:Program.Main -> C#:cs/Repo.cs:method:Repo.Count type_inferred 0.85 module/symbol
+CALLS C++:cpp/main.cpp:function:main -> C++:cpp/shape.hpp:function:twice name_only 0.68 workspace/symbol
+CALLS C++:cpp/main.cpp:function:main -> C++:cpp/shape.hpp:method:Square.area type_inferred 0.85 module/symbol
+CALLS C:c/main.c:function:main -> C:c/util.c:function:add name_only 0.68 workspace/symbol
+CALLS Dart:dart/lib/main.dart:function:main -> Dart:dart/lib/widgets.dart:method:Button.build type_inferred 0.85 module/symbol
+CALLS Dart:dart/lib/widgets.dart:method:Button.build -> Dart:dart/lib/widgets.dart:method:Loggable.log exact 0.92 file/symbol
+CALLS Go:go/main.go:function:main -> Go:go/util/util.go:function:NewStore import_resolved 0.84 module/symbol
+CALLS Go:go/main.go:function:main -> Go:go/util/util.go:method:Store.Read type_inferred 0.77 module/symbol
+CALLS Java:java/com/ex/App.java:method:App.main -> Java:java/com/ex/Circle.java:method:Circle.area type_inferred 0.85 module/symbol
+CONSTRUCTS C#:cs/Program.cs:method:Program.Main -> C#:cs/Repo.cs:class:Repo import_resolved 0.86 module/symbol
+CONSTRUCTS Dart:dart/lib/main.dart:function:main -> Dart:dart/lib/widgets.dart:class:Button import_resolved 0.9 module/symbol
+CONTAINS C#:cs/Program.cs:class:Program -> C#:cs/Program.cs:method:Program.Main exact 1 file/symbol
+CONTAINS C#:cs/Repo.cs:class:Repo -> C#:cs/Repo.cs:field:Repo.Size exact 1 file/symbol
+CONTAINS C#:cs/Repo.cs:class:Repo -> C#:cs/Repo.cs:method:Repo.Count exact 1 file/symbol
+CONTAINS C#:cs/Repo.cs:interface:IRepo -> C#:cs/Repo.cs:method:IRepo.Count exact 1 file/symbol
+CONTAINS C#:cs/Repo.cs:struct:Pair -> C#:cs/Repo.cs:field:Pair.A exact 1 file/symbol
+CONTAINS C#:cs/Repo.cs:struct:Pair -> C#:cs/Repo.cs:field:Pair.B exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:Shape -> C++:cpp/shape.hpp:method:Shape.Shape exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:Shape -> C++:cpp/shape.hpp:method:Shape.area exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:field:Square.s_ exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:method:Square.Square exact 1 file/symbol
+CONTAINS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:method:Square.area exact 1 file/symbol
+CONTAINS C:c/util.h:struct:point -> C:c/util.h:field:point.x exact 1 file/symbol
+CONTAINS C:c/util.h:struct:point -> C:c/util.h:field:point.y exact 1 file/symbol
+CONTAINS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:method:Button.Button exact 1 file/symbol
+CONTAINS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:method:Button.build exact 1 file/symbol
+CONTAINS Dart:dart/lib/widgets.dart:class:Widget -> Dart:dart/lib/widgets.dart:method:Widget.build exact 1 file/symbol
+CONTAINS Dart:dart/lib/widgets.dart:trait:Loggable -> Dart:dart/lib/widgets.dart:method:Loggable.log exact 1 file/symbol
+CONTAINS Dart:dart/lib/widgets.dart:type:Shout -> Dart:dart/lib/widgets.dart:method:Shout.shout exact 1 file/symbol
+CONTAINS Go:go/util/util.go:type:Reader -> Go:go/util/util.go:method:Reader.Read exact 1 file/symbol
+CONTAINS Go:go/util/util.go:type:Store -> Go:go/util/util.go:field:Store.n exact 1 file/symbol
+CONTAINS Go:go/util/util.go:type:Store -> Go:go/util/util.go:method:Store.Read exact 1 file/symbol
+CONTAINS Java:java/com/ex/App.java:class:App -> Java:java/com/ex/App.java:method:App.main exact 1 file/symbol
+CONTAINS Java:java/com/ex/Circle.java:class:Circle -> Java:java/com/ex/Circle.java:field:Circle.r exact 1 file/symbol
+CONTAINS Java:java/com/ex/Circle.java:class:Circle -> Java:java/com/ex/Circle.java:method:Circle.Circle exact 1 file/symbol
+CONTAINS Java:java/com/ex/Circle.java:class:Circle -> Java:java/com/ex/Circle.java:method:Circle.area exact 1 file/symbol
+CONTAINS Java:java/com/ex/Shape.java:interface:Shape -> Java:java/com/ex/Shape.java:method:Shape.area exact 1 file/symbol
+DATA_FLOWS C:c/util.c:function:add -> C:c/main.c:function:main name_only 0.68 workspace/symbol
+DEFINES file:c/main.c -> C:c/main.c:function:main exact 1 file/symbol
+DEFINES file:c/util.c -> C:c/util.c:function:add exact 1 file/symbol
+DEFINES file:c/util.h -> C:c/util.h:field:point.x exact 1 file/symbol
+DEFINES file:c/util.h -> C:c/util.h:field:point.y exact 1 file/symbol
+DEFINES file:c/util.h -> C:c/util.h:macro:UTIL_H exact 1 file/symbol
+DEFINES file:c/util.h -> C:c/util.h:struct:point exact 1 file/symbol
+DEFINES file:c/util.h -> C:c/util.h:type:color_t exact 1 file/symbol
+DEFINES file:cpp/main.cpp -> C++:cpp/main.cpp:function:main exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:class:Shape exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:class:Square exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:field:Square.s_ exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:function:twice exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:Shape.Shape exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:Shape.area exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:Square.Square exact 1 file/symbol
+DEFINES file:cpp/shape.hpp -> C++:cpp/shape.hpp:method:Square.area exact 1 file/symbol
+DEFINES file:cs/Program.cs -> C#:cs/Program.cs:class:Program exact 1 file/symbol
+DEFINES file:cs/Program.cs -> C#:cs/Program.cs:method:Program.Main exact 1 file/symbol
+DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:class:Repo exact 1 file/symbol
+DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:field:Pair.A exact 1 file/symbol
+DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:field:Pair.B exact 1 file/symbol
+DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:field:Repo.Size exact 1 file/symbol
+DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:interface:IRepo exact 1 file/symbol
+DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:method:IRepo.Count exact 1 file/symbol
+DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:method:Repo.Count exact 1 file/symbol
+DEFINES file:cs/Repo.cs -> C#:cs/Repo.cs:struct:Pair exact 1 file/symbol
+DEFINES file:dart/lib/main.dart -> Dart:dart/lib/main.dart:function:main exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:class:Button exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:class:Widget exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:method:Button.Button exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:method:Button.build exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:method:Loggable.log exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:method:Shout.shout exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:method:Widget.build exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:trait:Loggable exact 1 file/symbol
+DEFINES file:dart/lib/widgets.dart -> Dart:dart/lib/widgets.dart:type:Shout exact 1 file/symbol
+DEFINES file:go/go.mod -> Go Module:go/go.mod:module:ex exact 1 file/symbol
+DEFINES file:go/main.go -> Go:go/main.go:function:main exact 1 file/symbol
+DEFINES file:go/util/util.go -> Go:go/util/util.go:field:Store.n exact 1 file/symbol
+DEFINES file:go/util/util.go -> Go:go/util/util.go:function:NewStore exact 1 file/symbol
+DEFINES file:go/util/util.go -> Go:go/util/util.go:method:Reader.Read exact 1 file/symbol
+DEFINES file:go/util/util.go -> Go:go/util/util.go:method:Store.Read exact 1 file/symbol
+DEFINES file:go/util/util.go -> Go:go/util/util.go:type:Reader exact 1 file/symbol
+DEFINES file:go/util/util.go -> Go:go/util/util.go:type:Store exact 1 file/symbol
+DEFINES file:java/com/ex/App.java -> Java:java/com/ex/App.java:class:App exact 1 file/symbol
+DEFINES file:java/com/ex/App.java -> Java:java/com/ex/App.java:method:App.main exact 1 file/symbol
+DEFINES file:java/com/ex/Circle.java -> Java:java/com/ex/Circle.java:class:Circle exact 1 file/symbol
+DEFINES file:java/com/ex/Circle.java -> Java:java/com/ex/Circle.java:field:Circle.r exact 1 file/symbol
+DEFINES file:java/com/ex/Circle.java -> Java:java/com/ex/Circle.java:method:Circle.Circle exact 1 file/symbol
+DEFINES file:java/com/ex/Circle.java -> Java:java/com/ex/Circle.java:method:Circle.area exact 1 file/symbol
+DEFINES file:java/com/ex/Shape.java -> Java:java/com/ex/Shape.java:interface:Shape exact 1 file/symbol
+DEFINES file:java/com/ex/Shape.java -> Java:java/com/ex/Shape.java:method:Shape.area exact 1 file/symbol
+EXTENDS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:class:Shape exact 0.9 file/symbol
+EXTENDS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:class:Widget exact 0.9 file/symbol
+IMPLEMENTS C#:cs/Repo.cs:class:Repo -> C#:cs/Repo.cs:interface:IRepo exact 0.7 file/symbol
+IMPLEMENTS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:trait:Loggable exact 0.9 file/symbol
+IMPLEMENTS Go:go/util/util.go:type:Store -> Go:go/util/util.go:type:Reader type_inferred 0.85 file/symbol
+IMPLEMENTS Java:java/com/ex/Circle.java:class:Circle -> Java:java/com/ex/Shape.java:interface:Shape name_only 0.85 module/symbol
+IMPORTS file:c/main.c -> file:c/util.h import_resolved 0.95 module/file
+IMPORTS file:c/util.c -> file:c/util.h import_resolved 0.95 module/file
+IMPORTS file:cpp/main.cpp -> file:cpp/shape.hpp import_resolved 0.95 module/file
+IMPORTS file:cs/Program.cs -> file:cs/Repo.cs import_resolved 0.86 module/file
+IMPORTS file:dart/lib/main.dart -> file:dart/lib/widgets.dart import_resolved 0.9 module/file
+IMPORTS file:go/main.go -> file:go/util/util.go import_resolved 0.93 module/file
+INHERITS C++:cpp/shape.hpp:class:Square -> C++:cpp/shape.hpp:class:Shape exact 0.9 file/symbol
+INHERITS Dart:dart/lib/widgets.dart:class:Button -> Dart:dart/lib/widgets.dart:class:Widget exact 0.9 file/symbol
+OVERRIDES C#:cs/Repo.cs:method:Repo.Count -> C#:cs/Repo.cs:method:IRepo.Count exact 0.85 module/symbol
+OVERRIDES C++:cpp/shape.hpp:method:Square.area -> C++:cpp/shape.hpp:method:Shape.area exact 0.85 module/symbol
+OVERRIDES Dart:dart/lib/widgets.dart:method:Button.build -> Dart:dart/lib/widgets.dart:method:Widget.build exact 0.85 module/symbol
+OVERRIDES Java:java/com/ex/Circle.java:method:Circle.area -> Java:java/com/ex/Shape.java:method:Shape.area exact 0.85 module/symbol
+READS_FIELD Go:go/util/util.go:method:Store.Read -> Go:go/util/util.go:field:Store.n type_inferred 0.9 file/symbol
+RETURNS_TYPE Go:go/util/util.go:function:NewStore -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
+SIMILAR_TO C++:cpp/shape.hpp:method:Shape.Shape -> C++:cpp/shape.hpp:method:Shape.area pattern 1 workspace/symbol
+USES_TYPE Go:go/util/util.go:function:NewStore -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
+USES_TYPE Go:go/util/util.go:method:Store.Read -> Go:go/util/util.go:type:Store exact 0.85 file/symbol
+WRITES_FIELD Java:java/com/ex/Circle.java:method:Circle.Circle -> Java:java/com/ex/Circle.java:field:Circle.r type_inferred 0.9 file/symbol
+records sha256 3b54d1b60cd561f9fa90e3864455fa21a0f50b4dabea8d57fe8c455906539292

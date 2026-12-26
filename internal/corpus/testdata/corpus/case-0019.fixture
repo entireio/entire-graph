@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.swift" 176
+class A { func m() {} }
+class B: A { func n() { m() } }
+protocol P { func p() }
+class C: P { func p() {} }
+struct S: P { func p() {} }
+func use() { let b = B(); b.n(); b.m() }
+

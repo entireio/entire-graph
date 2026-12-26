@@ -1,0 +1,12 @@
+stats files=3 parsed=3 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages Python=semantic
+file ".github/tool.py" Python
+file ".kb/notes.py" Python
+file "src/m.py" Python
+symbol Python:.github/tool.py:function:ghfunc 1-2 "def ghfunc()"
+symbol Python:.kb/notes.py:function:kbfunc 1-2 "def kbfunc()"
+symbol Python:src/m.py:function:main 1-2 "def main()"
+DEFINES file:.github/tool.py -> Python:.github/tool.py:function:ghfunc exact 1 file/symbol
+DEFINES file:.kb/notes.py -> Python:.kb/notes.py:function:kbfunc exact 1 file/symbol
+DEFINES file:src/m.py -> Python:src/m.py:function:main exact 1 file/symbol
+records sha256 1dc44ccb69e1b5249b52932ec11960b20a2f71d96efc2b5f1ed6dedbdb8a78ad

@@ -1,0 +1,44 @@
+stats files=2 parsed=2 symbols=12 relations=27 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Ann.kt" Kotlin
+file "User.kt" Kotlin
+symbol Kotlin:Ann.kt:class:Inject 1-1 "annotation class Inject"
+symbol Kotlin:Ann.kt:class:Entity 2-2 "annotation class Entity(val name: String)"
+symbol Kotlin:Ann.kt:method:Entity.constructor 2-2 "(val name: String)" qualified "Entity.constructor" in Kotlin:Ann.kt:class:Entity
+symbol Kotlin:Ann.kt:field:Entity.name 2-2 "name String" qualified "Entity.name" in Kotlin:Ann.kt:class:Entity
+symbol Kotlin:Ann.kt:class:Repo 3-3 "class Repo"
+symbol Kotlin:Ann.kt:method:Repo.find 3-3 "fun find(): Long" qualified "Repo.find" in Kotlin:Ann.kt:class:Repo
+symbol Kotlin:User.kt:class:User 1-4 "@Entity(\"u\") class User(val id: Long, val repo: Repo, plain: Repo2)"
+symbol Kotlin:User.kt:method:User.constructor 2-2 "(val id: Long, val repo: Repo, plain: Repo2)" qualified "User.constructor" in Kotlin:User.kt:class:User
+symbol Kotlin:User.kt:field:User.id 2-2 "id Long" qualified "User.id" in Kotlin:User.kt:class:User
+symbol Kotlin:User.kt:field:User.repo 2-2 "repo Repo" qualified "User.repo" in Kotlin:User.kt:class:User
+symbol Kotlin:User.kt:method:User.go 3-3 "@Inject fun go()" qualified "User.go" in Kotlin:User.kt:class:User
+symbol Kotlin:User.kt:class:Repo2 5-5 "class Repo2"
+CALLS Kotlin:User.kt:method:User.go -> Kotlin:Ann.kt:method:Repo.find type_inferred 0.8 module/symbol
+CONTAINS Kotlin:Ann.kt:class:Entity -> Kotlin:Ann.kt:field:Entity.name exact 1 file/symbol
+CONTAINS Kotlin:Ann.kt:class:Entity -> Kotlin:Ann.kt:method:Entity.constructor exact 1 file/symbol
+CONTAINS Kotlin:Ann.kt:class:Repo -> Kotlin:Ann.kt:method:Repo.find exact 1 file/symbol
+CONTAINS Kotlin:User.kt:class:User -> Kotlin:User.kt:field:User.id exact 1 file/symbol
+CONTAINS Kotlin:User.kt:class:User -> Kotlin:User.kt:field:User.repo exact 1 file/symbol
+CONTAINS Kotlin:User.kt:class:User -> Kotlin:User.kt:method:User.constructor exact 1 file/symbol
+CONTAINS Kotlin:User.kt:class:User -> Kotlin:User.kt:method:User.go exact 1 file/symbol
+DEFINES file:Ann.kt -> Kotlin:Ann.kt:class:Entity exact 1 file/symbol
+DEFINES file:Ann.kt -> Kotlin:Ann.kt:class:Inject exact 1 file/symbol
+DEFINES file:Ann.kt -> Kotlin:Ann.kt:class:Repo exact 1 file/symbol
+DEFINES file:Ann.kt -> Kotlin:Ann.kt:field:Entity.name exact 1 file/symbol
+DEFINES file:Ann.kt -> Kotlin:Ann.kt:method:Entity.constructor exact 1 file/symbol
+DEFINES file:Ann.kt -> Kotlin:Ann.kt:method:Repo.find exact 1 file/symbol
+DEFINES file:User.kt -> Kotlin:User.kt:class:Repo2 exact 1 file/symbol
+DEFINES file:User.kt -> Kotlin:User.kt:class:User exact 1 file/symbol
+DEFINES file:User.kt -> Kotlin:User.kt:field:User.id exact 1 file/symbol
+DEFINES file:User.kt -> Kotlin:User.kt:field:User.repo exact 1 file/symbol
+DEFINES file:User.kt -> Kotlin:User.kt:method:User.constructor exact 1 file/symbol
+DEFINES file:User.kt -> Kotlin:User.kt:method:User.go exact 1 file/symbol
+PARAM_TYPE Kotlin:User.kt:method:User.constructor -> Kotlin:Ann.kt:class:Repo name_only 0.75 module/symbol
+PARAM_TYPE Kotlin:User.kt:method:User.constructor -> Kotlin:User.kt:class:Repo2 exact 0.85 file/symbol
+USES_TYPE Kotlin:User.kt:class:User -> Kotlin:Ann.kt:class:Entity name_only 0.75 module/symbol
+USES_TYPE Kotlin:User.kt:class:User -> Kotlin:Ann.kt:class:Repo name_only 0.75 module/symbol
+USES_TYPE Kotlin:User.kt:method:User.constructor -> Kotlin:Ann.kt:class:Repo name_only 0.75 module/symbol
+USES_TYPE Kotlin:User.kt:method:User.constructor -> Kotlin:User.kt:class:Repo2 exact 0.85 file/symbol
+USES_TYPE Kotlin:User.kt:method:User.go -> Kotlin:Ann.kt:class:Inject name_only 0.75 module/symbol
+records sha256 55e1851eded2a9614ecb707cb967f6d5f4b8d976890734f5c9f77af5a3ba1fcd

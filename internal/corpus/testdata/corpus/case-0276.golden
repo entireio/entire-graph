@@ -1,0 +1,33 @@
+stats files=1 parsed=1 symbols=9 relations=20 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Screen.kt" Kotlin
+symbol Kotlin:Screen.kt:class:Dialog 1-5 "class Dialog"
+symbol Kotlin:Screen.kt:method:Dialog.show 2-4 "fun show(host: Int): Boolean" qualified "Dialog.show" in Kotlin:Screen.kt:class:Dialog
+symbol Kotlin:Screen.kt:interface:Action 7-9 "interface Action"
+symbol Kotlin:Screen.kt:method:Action.show 8-8 "fun show()" qualified "Action.show" in Kotlin:Screen.kt:interface:Action
+symbol Kotlin:Screen.kt:class:Screen 11-27 "class Screen"
+symbol Kotlin:Screen.kt:method:Screen.callback 12-22 "fun callback(): Action" qualified "Screen.callback" in Kotlin:Screen.kt:class:Screen
+symbol Kotlin:Screen.kt:function:Screen.callback.show 14-16 "override fun show()" qualified "Screen.callback.show" in Kotlin:Screen.kt:method:Screen.callback
+symbol Kotlin:Screen.kt:function:Screen.callback.ready 18-20 "private fun ready()" qualified "Screen.callback.ready" in Kotlin:Screen.kt:method:Screen.callback
+symbol Kotlin:Screen.kt:method:Screen.open 24-26 "fun open(host: Int): Boolean" qualified "Screen.open" in Kotlin:Screen.kt:class:Screen
+CALLS Kotlin:Screen.kt:method:Screen.open -> Kotlin:Screen.kt:method:Dialog.show type_inferred 0.8 file/symbol
+CONSTRUCTS Kotlin:Screen.kt:method:Screen.open -> Kotlin:Screen.kt:class:Dialog exact 0.92 file/symbol
+CONTAINS Kotlin:Screen.kt:class:Dialog -> Kotlin:Screen.kt:method:Dialog.show exact 1 file/symbol
+CONTAINS Kotlin:Screen.kt:class:Screen -> Kotlin:Screen.kt:method:Screen.callback exact 1 file/symbol
+CONTAINS Kotlin:Screen.kt:class:Screen -> Kotlin:Screen.kt:method:Screen.open exact 1 file/symbol
+CONTAINS Kotlin:Screen.kt:interface:Action -> Kotlin:Screen.kt:method:Action.show exact 1 file/symbol
+CONTAINS Kotlin:Screen.kt:method:Screen.callback -> Kotlin:Screen.kt:function:Screen.callback.ready exact 1 file/symbol
+CONTAINS Kotlin:Screen.kt:method:Screen.callback -> Kotlin:Screen.kt:function:Screen.callback.show exact 1 file/symbol
+DATA_FLOWS Kotlin:Screen.kt:class:Dialog -> Kotlin:Screen.kt:method:Screen.open exact 0.75 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:class:Dialog exact 1 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:class:Screen exact 1 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:function:Screen.callback.ready exact 1 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:function:Screen.callback.show exact 1 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:interface:Action exact 1 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:method:Action.show exact 1 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:method:Dialog.show exact 1 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:method:Screen.callback exact 1 file/symbol
+DEFINES file:Screen.kt -> Kotlin:Screen.kt:method:Screen.open exact 1 file/symbol
+RETURNS_TYPE Kotlin:Screen.kt:method:Screen.callback -> Kotlin:Screen.kt:interface:Action exact 0.85 file/symbol
+USES_TYPE Kotlin:Screen.kt:method:Screen.callback -> Kotlin:Screen.kt:interface:Action exact 0.85 file/symbol
+records sha256 3a0f358774b13bb2e4a2195e1fe6ffa13a181cbae56883e364f8770139992f89

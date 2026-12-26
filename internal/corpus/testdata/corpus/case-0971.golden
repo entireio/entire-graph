@@ -1,0 +1,40 @@
+stats files=2 parsed=2 symbols=12 relations=22 partial_failures=1 completeness=unsafe
+languages PHP=semantic
+failure E_PARSE_ERROR "a.php"  "tree-sitter syntax error nodes present: error ERROR at line 4 column 34 near \"Cache\"; error ERROR at line 5 column 58 near \"1 => 'a', default =>\""
+file "a.php" PHP
+file "ctl.php" PHP
+symbol PHP:a.php:class:Cache 2-2 "class Cache"
+symbol PHP:a.php:method:Cache.warm 2-2 "public static function warm()" qualified "Cache.warm" in PHP:a.php:class:Cache
+symbol PHP:a.php:class:U 3-7 "class U"
+symbol PHP:a.php:method:U.a 4-4 "public function a()" qualified "U.a" in PHP:a.php:class:U
+symbol PHP:a.php:method:U.b 5-5 "public function b($x)" qualified "U.b" in PHP:a.php:class:U
+symbol PHP:a.php:method:U.after 6-6 "public function after()" qualified "U.after" in PHP:a.php:class:U
+symbol PHP:a.php:function:tail 8-8 "function tail()"
+symbol PHP:ctl.php:class:Cache2 2-2 "class Cache2"
+symbol PHP:ctl.php:method:Cache2.warm 2-2 "public static function warm()" qualified "Cache2.warm" in PHP:ctl.php:class:Cache2
+symbol PHP:ctl.php:class:U2 3-6 "class U2"
+symbol PHP:ctl.php:method:U2.a 4-4 "public function a()" qualified "U2.a" in PHP:ctl.php:class:U2
+symbol PHP:ctl.php:method:U2.b 5-5 "public function b($x)" qualified "U2.b" in PHP:ctl.php:class:U2
+CALLS PHP:a.php:method:U.after -> PHP:a.php:method:Cache.warm type_inferred 0.82 file/symbol
+CALLS PHP:a.php:method:U.a -> PHP:a.php:method:Cache.warm type_inferred 0.82 file/symbol
+CALLS PHP:ctl.php:method:U2.a -> PHP:ctl.php:method:Cache2.warm type_inferred 0.82 file/symbol
+CONTAINS PHP:a.php:class:Cache -> PHP:a.php:method:Cache.warm exact 1 file/symbol
+CONTAINS PHP:a.php:class:U -> PHP:a.php:method:U.a exact 1 file/symbol
+CONTAINS PHP:a.php:class:U -> PHP:a.php:method:U.after exact 1 file/symbol
+CONTAINS PHP:a.php:class:U -> PHP:a.php:method:U.b exact 1 file/symbol
+CONTAINS PHP:ctl.php:class:Cache2 -> PHP:ctl.php:method:Cache2.warm exact 1 file/symbol
+CONTAINS PHP:ctl.php:class:U2 -> PHP:ctl.php:method:U2.a exact 1 file/symbol
+CONTAINS PHP:ctl.php:class:U2 -> PHP:ctl.php:method:U2.b exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:Cache exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:class:U exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:function:tail exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:Cache.warm exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:U.a exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:U.after exact 1 file/symbol
+DEFINES file:a.php -> PHP:a.php:method:U.b exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:class:Cache2 exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:class:U2 exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:method:Cache2.warm exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:method:U2.a exact 1 file/symbol
+DEFINES file:ctl.php -> PHP:ctl.php:method:U2.b exact 1 file/symbol
+records sha256 f0a67a97b1a956aaff52796c72b151b92bc46aec98e32dee8cd9bb374f616f7c

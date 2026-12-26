@@ -6,14 +6,160 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strings"
+	"sync"
+
+	"github.com/entireio/entire-graph/internal/gitutil"
 )
+
+// UnsupportedEncodingCode is the companion's partial failure for a source file
+// whose byte-order mark declares UTF-16 or UTF-32 but whose bytes are not
+// valid in it. The file record stays; its symbols do not.
+const UnsupportedEncodingCode = "E_UNSUPPORTED_ENCODING"
+
+// UndecodedSourceCode is the companion's warning for a source file that is
+// neither UTF-8 nor an encoding it decodes, and has no byte-order mark
+// (Shift-JIS, GBK, a stray byte). The file is parsed as it is: its ASCII
+// identifiers survive, other text may not.
+const UndecodedSourceCode = "W_UNDECODED_SOURCE"
+
+// Only release builds carry an embedded copy for single-file plugin installers.
+var releaseCompanion func() (string, error)
+var releaseDigest []byte
+
+// Release cache keys identify the exact bytes the host will run. Neither
+// status-line probes nor cache hits need to extract or read the executable.
+// An explicit override still uses its actual contents and file identity.
+func pinnedCompanionDigest() []byte {
+	if releaseDigest != nil && os.Getenv("ENTIRE_GRAPH_RUST_BINARY") == "" {
+		switch os.Getenv("ENTIRE_GRAPH_ENGINE") {
+		case "", "rust":
+			return releaseDigest
+		}
+	}
+	return nil
+}
+
+func companionSibling() (string, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	// On macOS os.Executable can name the Entire launcher symlink.
+	self, err = filepath.EvalSymlinks(self)
+	if err != nil {
+		return "", err
+	}
+	name := "standalone-graph"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(filepath.Dir(self), name), nil
+}
+
+// Keep filename routing and capabilities independent of locating or
+// extracting a binary. Only execution needs to resolve the companion.
+func selectedGraphEngine() string {
+	if engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine != "" {
+		return engine
+	}
+	return "rust"
+}
+
+// RustEngineEnabled reports the selected engine for routing and capabilities.
+// Binary validation belongs to execution and cache identity checks.
+func RustEngineEnabled() bool {
+	return selectedGraphEngine() == "rust"
+}
+
+// Each scan reuses the selected engine for all routing decisions.
+type languageRouter func() bool
+
+func newLanguageRouter() languageRouter { return sync.OnceValue(RustEngineEnabled) }
+
+func (r languageRouter) supports(path string) bool {
+	_, ok := languageForPathWithEngine(path, r)
+	return ok
+}
+
+// The Rust companion may decline ambiguous extensions after inspecting the source.
+func rustMayDeclineSource(path, language string) bool {
+	return (language == "Apex" && strings.EqualFold(filepath.Ext(path), ".cls")) ||
+		pascalInclude(path, language) ||
+		sharedScriptExtension(path, language)
+}
+
+func pascalInclude(path, language string) bool {
+	return language == "Pascal" && strings.EqualFold(filepath.Ext(path), ".inc")
+}
+
+// Shared script suffixes also require markers on oversized or skipped inputs.
+func sharedScriptExtension(path, language string) bool {
+	if language != "Common Lisp" && language != "Robot Framework" && language != "VHDL" {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(path))
+	return (ext == ".cl" || ext == ".resource" || ext == ".vhd") && rustLanguageExtensions[ext].language == language
+}
+
+// binarySniffLimit bounds the NUL-byte check, as Git's own binary detection does.
+const binarySniffLimit = 8000
+
+// Keep the shared-extension markers aligned with fallback::scripts::unclassified.
+// Snapshot workers also use these for files too large to send to the companion.
+var robotSection = regexp.MustCompile(`(?im)^[ \t]*\|?[ \t]*\*{3,}[ \t]*(settings?|variables?|keywords?|comments?|test cases?|tasks?)[ \t]*\*{3,}[ \t]*(\||#|\r?$)`)
+
+func scriptContentMatches(path, language, content string) bool {
+	if !sharedScriptExtension(path, language) {
+		return true
+	}
+	if language == "VHDL" {
+		// A Virtual Hard Disk image shares .vhd; source text holds no NUL byte.
+		return !strings.Contains(content[:min(len(content), binarySniffLimit)], "\x00")
+	}
+	content = strings.TrimLeft(content, "\ufeff")
+	if language == "Robot Framework" {
+		return robotSection.MatchString(content)
+	}
+	for line := range strings.Lines(content) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, ";") {
+			return strings.HasPrefix(line, "(") || strings.HasPrefix(line, "#|") || strings.HasPrefix(line, "#+") || strings.HasPrefix(line, "#-")
+		}
+	}
+	return false
+}
+
+// A bounded read ending in a comment may have stopped within a license
+// header. Keep the oversized-file diagnostic unless the available source
+// is sufficient to rule out the language.
+func scriptPrefixMatches(path, language, prefix string, size int64) bool {
+	if scriptContentMatches(path, language, prefix) {
+		return true
+	}
+	if int64(len(prefix)) >= size || language == "VHDL" {
+		return false
+	}
+	comment := ";"
+	if language == "Robot Framework" {
+		comment = "#"
+	}
+	for line := range strings.Lines(strings.TrimLeft(prefix, "\ufeff")) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, comment) {
+			return false
+		}
+	}
+	return true
+}
 
 // rustEnginePath is the single engine selector for snapshots, caches and diffs.
 // Do not look up a companion on PATH or in the repository being analyzed.
 func rustEnginePath() (string, error) {
-	switch engine := os.Getenv("ENTIRE_GRAPH_ENGINE"); engine {
-	case "", "go":
+	switch engine := selectedGraphEngine(); engine {
+	case "go":
 		return "", nil
 	case "rust":
 	default:
@@ -21,13 +167,14 @@ func rustEnginePath() (string, error) {
 	}
 	path := os.Getenv("ENTIRE_GRAPH_RUST_BINARY")
 	if path == "" {
-		self, err := os.Executable()
-		if err != nil {
-			return "", err
+		var err error
+		if releaseCompanion != nil {
+			path, err = releaseCompanion()
+		} else {
+			path, err = companionSibling()
 		}
-		path = filepath.Join(filepath.Dir(self), "standalone-graph")
-		if runtime.GOOS == "windows" {
-			path += ".exe"
+		if err != nil {
+			return "", fmt.Errorf("Rust graph engine: %w", err)
 		}
 	}
 	if !filepath.IsAbs(path) {
@@ -52,6 +199,7 @@ func rustCommand(ctx context.Context, binary string, changes bool) *exec.Cmd {
 		mode = "--parse-v2"
 	}
 	cmd := exec.CommandContext(ctx, binary, mode)
+	gitutil.HideConsoleWindow(cmd)
 	cmd.Env = []string{"GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=", "GIT_TERMINAL_PROMPT=0"}
 	return cmd
 }

@@ -1,0 +1,53 @@
+stats files=3 parsed=3 symbols=12 relations=35 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "app/Sender.kt" Kotlin
+file "crypto/MessageCrypto.kt" Kotlin
+file "legacy/MessageCrypto.kt" Kotlin
+symbol Kotlin:app/Sender.kt:class:Sender 5-24 "class Sender(private val crypto: MessageCrypto)"
+symbol Kotlin:app/Sender.kt:method:Sender.constructor 5-5 "(private val crypto: MessageCrypto)" qualified "Sender.constructor" in Kotlin:app/Sender.kt:class:Sender
+symbol Kotlin:app/Sender.kt:field:Sender.crypto 5-5 "crypto MessageCrypto" qualified "Sender.crypto" in Kotlin:app/Sender.kt:class:Sender
+symbol Kotlin:app/Sender.kt:field:Sender.other 6-6 "other MessageCrypto" qualified "Sender.other" in Kotlin:app/Sender.kt:class:Sender
+symbol Kotlin:app/Sender.kt:method:Sender.send 8-10 "fun send(s: String): String" qualified "Sender.send" in Kotlin:app/Sender.kt:class:Sender
+symbol Kotlin:app/Sender.kt:method:Sender.sendThis 12-14 "fun sendThis(s: String): String" qualified "Sender.sendThis" in Kotlin:app/Sender.kt:class:Sender
+symbol Kotlin:app/Sender.kt:method:Sender.sendParam 16-18 "fun sendParam(c: MessageCrypto, s: String): String" qualified "Sender.sendParam" in Kotlin:app/Sender.kt:class:Sender
+symbol Kotlin:app/Sender.kt:method:Sender.sendLocal 20-23 "fun sendLocal(s: String): String" qualified "Sender.sendLocal" in Kotlin:app/Sender.kt:class:Sender
+symbol Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto 3-7 "class MessageCrypto"
+symbol Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt 4-6 "fun encrypt(s: String): String" qualified "MessageCrypto.encrypt" in Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto
+symbol Kotlin:legacy/MessageCrypto.kt:class:MessageCrypto 3-7 "class MessageCrypto"
+symbol Kotlin:legacy/MessageCrypto.kt:method:MessageCrypto.encrypt 4-6 "fun encrypt(s: String): String" qualified "MessageCrypto.encrypt" in Kotlin:legacy/MessageCrypto.kt:class:MessageCrypto
+CALLS Kotlin:app/Sender.kt:method:Sender.sendLocal -> Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt type_inferred 0.85 module/symbol
+CALLS Kotlin:app/Sender.kt:method:Sender.sendParam -> Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt type_inferred 0.83 module/symbol
+CALLS Kotlin:app/Sender.kt:method:Sender.sendThis -> Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt type_inferred 0.8 module/symbol
+CALLS Kotlin:app/Sender.kt:method:Sender.send -> Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt type_inferred 0.8 module/symbol
+CONSTRUCTS Kotlin:app/Sender.kt:field:Sender.other -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.86 module/symbol
+CONSTRUCTS Kotlin:app/Sender.kt:method:Sender.sendLocal -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.86 module/symbol
+CONTAINS Kotlin:app/Sender.kt:class:Sender -> Kotlin:app/Sender.kt:field:Sender.crypto exact 1 file/symbol
+CONTAINS Kotlin:app/Sender.kt:class:Sender -> Kotlin:app/Sender.kt:field:Sender.other exact 1 file/symbol
+CONTAINS Kotlin:app/Sender.kt:class:Sender -> Kotlin:app/Sender.kt:method:Sender.constructor exact 1 file/symbol
+CONTAINS Kotlin:app/Sender.kt:class:Sender -> Kotlin:app/Sender.kt:method:Sender.send exact 1 file/symbol
+CONTAINS Kotlin:app/Sender.kt:class:Sender -> Kotlin:app/Sender.kt:method:Sender.sendLocal exact 1 file/symbol
+CONTAINS Kotlin:app/Sender.kt:class:Sender -> Kotlin:app/Sender.kt:method:Sender.sendParam exact 1 file/symbol
+CONTAINS Kotlin:app/Sender.kt:class:Sender -> Kotlin:app/Sender.kt:method:Sender.sendThis exact 1 file/symbol
+CONTAINS Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto -> Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt exact 1 file/symbol
+CONTAINS Kotlin:legacy/MessageCrypto.kt:class:MessageCrypto -> Kotlin:legacy/MessageCrypto.kt:method:MessageCrypto.encrypt exact 1 file/symbol
+DEFINES file:app/Sender.kt -> Kotlin:app/Sender.kt:class:Sender exact 1 file/symbol
+DEFINES file:app/Sender.kt -> Kotlin:app/Sender.kt:field:Sender.crypto exact 1 file/symbol
+DEFINES file:app/Sender.kt -> Kotlin:app/Sender.kt:field:Sender.other exact 1 file/symbol
+DEFINES file:app/Sender.kt -> Kotlin:app/Sender.kt:method:Sender.constructor exact 1 file/symbol
+DEFINES file:app/Sender.kt -> Kotlin:app/Sender.kt:method:Sender.send exact 1 file/symbol
+DEFINES file:app/Sender.kt -> Kotlin:app/Sender.kt:method:Sender.sendLocal exact 1 file/symbol
+DEFINES file:app/Sender.kt -> Kotlin:app/Sender.kt:method:Sender.sendParam exact 1 file/symbol
+DEFINES file:app/Sender.kt -> Kotlin:app/Sender.kt:method:Sender.sendThis exact 1 file/symbol
+DEFINES file:crypto/MessageCrypto.kt -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto exact 1 file/symbol
+DEFINES file:crypto/MessageCrypto.kt -> Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt exact 1 file/symbol
+DEFINES file:legacy/MessageCrypto.kt -> Kotlin:legacy/MessageCrypto.kt:class:MessageCrypto exact 1 file/symbol
+DEFINES file:legacy/MessageCrypto.kt -> Kotlin:legacy/MessageCrypto.kt:method:MessageCrypto.encrypt exact 1 file/symbol
+IMPORTS file:app/Sender.kt -> file:crypto/MessageCrypto.kt import_resolved 0.9 module/file
+PARAM_TYPE Kotlin:app/Sender.kt:method:Sender.constructor -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
+PARAM_TYPE Kotlin:app/Sender.kt:method:Sender.sendParam -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
+READS_FIELD Kotlin:app/Sender.kt:method:Sender.sendThis -> Kotlin:app/Sender.kt:field:Sender.other type_inferred 0.9 file/symbol
+SIMILAR_TO Kotlin:crypto/MessageCrypto.kt:method:MessageCrypto.encrypt -> Kotlin:legacy/MessageCrypto.kt:method:MessageCrypto.encrypt pattern 1 workspace/symbol
+USES_TYPE Kotlin:app/Sender.kt:class:Sender -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:app/Sender.kt:method:Sender.constructor -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
+USES_TYPE Kotlin:app/Sender.kt:method:Sender.sendParam -> Kotlin:crypto/MessageCrypto.kt:class:MessageCrypto import_resolved 0.85 module/symbol
+records sha256 b9a024393675cfbd3c76763fa8c60c906a94df6fc4f832e485c03ed94e526c92

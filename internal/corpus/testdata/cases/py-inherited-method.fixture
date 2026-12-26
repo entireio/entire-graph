@@ -1,0 +1,14 @@
+fixture-archive v1
+file "shapes.py" 122
+class Base:
+    def run(self):
+        return 1
+
+
+class Child(Base):
+    pass
+
+
+def use_child():
+    return Child().run()
+

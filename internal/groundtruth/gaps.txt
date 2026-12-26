@@ -1,0 +1,10 @@
+# Known wrong answers of Entire Graph against the ground-truth fixtures.
+#
+# Format: <fixture> | <difference> | <reason>
+#
+# <fixture> and <difference> are copied exactly from the scoring test's
+# "wrong answer" line (internal/cli/groundtruth_test.go). A listed gap keeps
+# that test passing while the engine is wrong. When the engine is fixed, the
+# test fails with "no longer reproduces" until the entry is removed, so this
+# list cannot go stale. Layered entries are tied to the seed the test uses.
+

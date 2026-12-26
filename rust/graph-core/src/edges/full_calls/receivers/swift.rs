@@ -12,10 +12,15 @@ pub(super) fn variables(from: &Symbol, block: &str, idx: &Index<'_>, vars: &mut 
             .entry(c[1].to_owned())
             .or_insert((c[2].to_owned(), Source::Parameter));
     }
-    for c in re!(r"\b(?:var|let)\s+(\w+)\s*:\s*([A-Z][\w.]*)").captures_iter(block) {
-        vars.methods
-            .entry(c[1].to_owned())
-            .or_insert((c[2].to_owned(), Source::Local));
+    let mut annotations = variables::Annotations::default();
+    for c in
+        re!(r"\b(?:var|let)\s+(\w+)\s*(?::\s*([A-Z][\w.]*)|=\s*([A-Z]\w*(?:\.[A-Z]\w*)+)\s*\()")
+            .captures_iter(block)
+    {
+        annotations.record(&c[1], c.get(2).or_else(|| c.get(3)).unwrap().as_str());
+    }
+    for (name, ty) in annotations.finish() {
+        vars.methods.entry(name).or_insert((ty, Source::Local));
     }
     if let Some(cases) = idx.swift_cases.get(from.file_path.as_str()) {
         for c in re!(r"\bcase\s+(?:(?:var|let)\s+)?\.(\w+)\s*\(\s*(?:(?:var|let)\s+)?(\w+)\s*\)")
@@ -41,7 +46,7 @@ pub(in crate::edges::full_calls) fn swift_annotations(
         // existential such as (any Delegate)? falls through to label matching.
         let raw = c.get(2).or_else(|| c.get(3)).unwrap().as_str();
         let ty = raw.trim_end_matches(['?', '!']).rsplit('.').next().unwrap();
-        if ty.starts_with(char::is_uppercase) {
+        if crate::unicode::capitalised(ty) {
             props.insert(c[1].to_owned(), ty.to_owned());
         }
     }
@@ -118,7 +123,7 @@ impl Calls<'_> {
                 continue;
             };
             let Some(to) = self
-                .nearest(idx, ty, Some(method))
+                .nearest(idx, from, ty, Some(method))
                 .and_then(|s| idx.lookup(&s.id, method))
                 .map(|p| p.0)
                 .or_else(|| {
@@ -184,11 +189,7 @@ impl Calls<'_> {
                     ty = idx.swift_field(Some(ty), hop).unwrap_or_default()
                 }
             }
-            if ty.contains('.')
-                && ty
-                    .split('.')
-                    .all(|p| p.as_bytes().first().is_some_and(u8::is_ascii_uppercase))
-            {
+            if ty.contains('.') && ty.split('.').all(crate::unicode::capitalised) {
                 nested.insert(c.get(1).unwrap().as_str(), ty);
             }
         }
@@ -234,6 +235,8 @@ impl Calls<'_> {
             let candidates = self.named(method).filter(|s| {
                 s.kind == "method"
                     && s.language == "Swift"
+                    // A protocol requirement is not a second implementation.
+                    && !s.bodyless
                     && re!(r"[(,]\s*(\w+)(?:\s+\w+)?\s*:")
                         .captures_iter(&s.signature)
                         .any(|l| labels.contains(&l[1]))

@@ -11,24 +11,13 @@ import (
 	"syscall"
 
 	"github.com/entireio/entire-graph/internal/cli"
-	"github.com/entireio/entire-graph/internal/membudget"
 	"github.com/entireio/entire-graph/internal/termsafe"
 )
 
 var version = "dev"
 
 func main() {
-	var stop func()
-	if len(os.Args) > 1 {
-		switch os.Args[1] {
-		case "index", "health", "query", "search", "def", "explain", "neighbors", "impact", "snapshot", "symbols", "edges":
-			stop = membudget.Start()
-		}
-	}
 	err := cli.Execute(version, os.Args[1:])
-	if stop != nil {
-		stop()
-	}
 	if err != nil {
 		// Escape by VALUE, not by wrapping os.Stderr. Error text is not
 		// tool-authored - it carries pathnames from `git diff -z`, Git's own
@@ -80,5 +69,5 @@ func exitCode(err error) int {
 			return 128 + int(sig)
 		}
 	}
-	return 1
+	return cli.ExitCode(err)
 }

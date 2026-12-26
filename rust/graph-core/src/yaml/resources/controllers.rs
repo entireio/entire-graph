@@ -1,7 +1,23 @@
 //! Additional controller references, and the expression form of a label selector.
 use super::*;
 
-pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'static str)) {
+// Kubernetes service DNS names may use a custom cluster suffix. Never
+// bind an arbitrary external host to its first label.
+fn istio_service(host: &str) -> Option<(&str, &str)> {
+    let host = clean(host);
+    if host.contains('*') {
+        return None;
+    }
+    let mut labels = host.trim_end_matches('.').split('.');
+    let service = labels.next()?;
+    match (labels.next(), labels.next()) {
+        (None, None) => Some((service, "")),
+        (Some(ns), Some("svc")) if !ns.is_empty() => Some((service, ns)),
+        _ => None,
+    }
+}
+
+pub(super) fn references(src: &str, add: &mut AddReference<'_>) {
     let lines = src.lines().collect::<Vec<_>>();
     let top = map_at(src, &[]);
     let kind = top.get("kind").copied().unwrap_or("");
@@ -28,6 +44,7 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
                 add(
                     target,
                     name,
+                    "",
                     0.82,
                     if target == "configmap" {
                         "kubernetes_reloader_configmap_ref"
@@ -45,6 +62,7 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
             add(
                 "secret",
                 name,
+                "",
                 0.84,
                 if template.contains_key("name") {
                     "kubernetes_sealed_secret_template"
@@ -68,19 +86,6 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
         };
         let nested = |name: &str| children().find_map(|(k, v)| (k == name).then_some(v));
         let cluster = || nested("clusterScope") == Some("true");
-        let service = |v: &str| {
-            if v.contains('*') {
-                String::new()
-            } else {
-                v.rsplit('/')
-                    .next()
-                    .unwrap()
-                    .split('.')
-                    .next()
-                    .unwrap()
-                    .to_owned()
-            }
-        };
         if kind == "VirtualService" && key == "gateways" {
             for item in lines[i + 1..]
                 .iter()
@@ -88,25 +93,35 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
                 .take_while(|l| indent(l) > indent(line))
             {
                 if let Some(name) = item.trim().strip_prefix("- ") {
-                    let name = clean(name).rsplit('/').next().unwrap();
+                    let name = clean(name);
                     if !name.eq_ignore_ascii_case("mesh") {
-                        add("gateway", name, 0.78, "kubernetes_istio_gateway_ref");
+                        let (namespace, gateway) = name.split_once('/').unwrap_or(("", name));
+                        add(
+                            "gateway",
+                            gateway,
+                            namespace,
+                            0.78,
+                            "kubernetes_istio_gateway_ref",
+                        );
                     }
                 }
             }
         }
         if matches!(kind, "VirtualService" | "DestinationRule") && key == "destination" {
-            if let Some(host) = nested("host") {
+            if let Some((service, namespace)) = nested("host").and_then(istio_service) {
                 add(
                     "service",
-                    &service(host),
+                    service,
+                    namespace,
                     0.80,
                     "kubernetes_istio_destination_host",
                 );
             }
         }
         if kind == "DestinationRule" && key == "host" {
-            add("service", &service(value), 0.78, "kubernetes_istio_host");
+            if let Some((service, namespace)) = istio_service(value) {
+                add("service", service, namespace, 0.78, "kubernetes_istio_host");
+            }
         }
         let target = match (kind, key) {
             ("ScaledObject", "scaleTargetRef") if nested("kind").is_none() => (
@@ -204,7 +219,7 @@ pub(super) fn references(src: &str, add: &mut dyn FnMut(&str, &str, f64, &'stati
             ),
             _ => continue,
         };
-        add(target.0, target.1, target.2, target.3);
+        add(target.0, target.1, "", target.2, target.3);
     }
 }
 
@@ -219,7 +234,8 @@ impl Expression<'_> {
         let found = labels.get(self.key);
         match self.operator.to_ascii_lowercase().as_str() {
             "in" => found.is_some_and(|v| self.values.contains(v)),
-            "notin" => found.is_none_or(|v| !self.values.contains(v)),
+            // A templated label value is unknown until rendered.
+            "notin" => found.is_none_or(|v| !templated(v) && !self.values.contains(v)),
             "exists" => found.is_some(),
             "doesnotexist" => found.is_none(),
             _ => false,
@@ -235,6 +251,15 @@ pub(super) struct Selector<'a> {
 }
 
 impl<'a> Selector<'a> {
+    /// Whether a label or expression value holds a template expression.
+    pub fn templated(&self) -> bool {
+        self.labels.values().any(|v| templated(v))
+            || self
+                .tests
+                .iter()
+                .any(|t| t.values.iter().any(|v| templated(v)))
+    }
+
     pub fn matches(&self, labels: &Labels) -> bool {
         self.labels.iter().all(|(k, v)| labels.get(k) == Some(v))
             && self.tests.iter().all(|t| t.matches(labels))
@@ -334,7 +359,7 @@ mod tests {
     #[test]
     fn reloader_annotations_and_secret_names_survive_quotes() {
         let mut refs = vec![];
-        references("metadata:\n  annotations:\n    secret.reloader.stakater.com/reload: 'api; token,other'\n", &mut |k,v,_,_|refs.push((k.to_owned(),clean(v).to_owned())));
+        references("metadata:\n  annotations:\n    secret.reloader.stakater.com/reload: 'api; token,other'\n", &mut |k,v,_,_,_|refs.push((k.to_owned(),clean(v).to_owned())));
         assert_eq!(
             refs,
             [

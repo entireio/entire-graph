@@ -101,10 +101,11 @@ var graphLocateVerbs = map[string]bool{
 // rather than trusting this list to be maintained by hand.
 var graphVerbs = map[string]bool{
 	"query": true, "search": true, "context": true, "store": true, "neighbors": true, "impact": true, "diff": true, "commit": true,
-	"checkpoint": true, "analyze": true, "doctor": true, "capabilities": true,
+	"checkpoint": true, "analyze": true, "doctor": true, "cache": true, "capabilities": true,
 	"snapshot": true, "snapshot-query": true, "symbols": true, "edges": true, "index": true,
 	"stats": true, "statusline": true, "def": true, "explain": true, "health": true, "risk": true,
 	"agent-guide": true, "setup": true, "hook": true, "version": true, "help": true,
+	"file": true, "path": true, "entry-points": true, "relation-diff": true,
 }
 
 // semGraphVerbs are the `entire sem` subcommands that answer the same structural question the
@@ -776,14 +777,15 @@ func (s *fileScanner) deliverResult(id, text string, isError bool) {
 	if at, ok := s.LocateAt[index]; ok {
 		// The follow-up window starts HERE, at delivery: calls already issued are not reactions.
 		entry := &s.Timeline[at]
-		entry.HasResult, entry.IsError = true, isError
+		failed := isError && !graphLookupOutcomeResult(text)
+		entry.HasResult, entry.IsError = true, failed
 		entry.DeliveredAt, entry.DeliverSeq = len(s.Timeline), s.Deliveries
 		s.Deliveries++
 		entry.Paths = graphOutputPaths(text)
 		entry.Delivered = graphDeliveredSpans(text)
 		// A call whose directory is unknown keeps no Paths, so it drops out of the gross estimate;
 		// follow-up classification reads the timeline entry's own paths.
-		if root := s.LocateRoot[index]; !isError && len(entry.Paths) > 0 && !root.Unknown {
+		if root := s.LocateRoot[index]; !failed && len(entry.Paths) > 0 && !root.Unknown {
 			s.Summary.Calls[index].Paths = entry.Paths
 			s.Summary.Calls[index].Root, s.Summary.Calls[index].Top = root.Dir, root.Top
 		}
@@ -1438,6 +1440,16 @@ func decodeContentBlocks(raw json.RawMessage) []contentBlock {
 		return nil
 	}
 	return blocks
+}
+
+// graphLookupOutcomeResult reports a tool_result the harness marked as failed only
+// because graph exited ExitNoMatch or ExitAmbiguous: the lookup still printed its
+// answer (candidates, or every matching definition), so it is not an error.
+// Claude Code's Bash results start "Exit code N" for a non-zero status.
+func graphLookupOutcomeResult(text string) bool {
+	first, _, _ := strings.Cut(text, "\n")
+	first = strings.TrimSpace(first)
+	return first == fmt.Sprintf("Exit code %d", ExitNoMatch) || first == fmt.Sprintf("Exit code %d", ExitAmbiguous)
 }
 
 // toolResultText normalises the two shapes a tool_result carries: a plain string, or an array

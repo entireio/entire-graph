@@ -230,7 +230,7 @@ func TestSearchSnapshotKeyRejectsWorktree(t *testing.T) {
 	}
 }
 
-func TestWorktreeSnapshotAppliesGitInfoExcludeWithoutCaching(t *testing.T) {
+func TestWorktreeSnapshotAppliesGitInfoExcludeBeforeComparison(t *testing.T) {
 	repo := cacheTestRepo(t)
 	cacheDir := t.TempDir()
 	options := ProviderSnapshotOptions{Worktree: true, Profile: ProfileFull, NoNetwork: true}
@@ -260,8 +260,8 @@ func TestWorktreeSnapshotAppliesGitInfoExcludeWithoutCaching(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hit {
-		t.Fatal("info/exclude edit reused the stale worktree snapshot")
+	if !hit {
+		t.Fatal("local exclude matching only tracked files changed the provider inventory")
 	}
 	// app.go is TRACKED (cacheTestRepo commits it), and Git applies
 	// .git/info/exclude only while discovering UNTRACKED files: with `/app.go` in
@@ -277,14 +277,22 @@ func TestWorktreeSnapshotAppliesGitInfoExcludeWithoutCaching(t *testing.T) {
 		t.Fatal("snapshot dropped a TRACKED file merely named in info/exclude; git still lists it")
 	}
 
+	write(t, repo, "extra.go", "package app\nfunc Extra() {}\n")
 	third, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", options, cacheDir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if hit {
-		t.Fatal("unchanged info/exclude made the worktree snapshot cacheable")
+		t.Fatal("untracked file should have prevented reuse")
 	}
 	if !hasSymbolNamed(third.Symbols, "Alpha") {
 		t.Fatal("second rebuilt snapshot dropped the tracked file git still lists")
+	}
+	if err := os.WriteFile(exclude, []byte("/extra.go\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fourth, hit, err := LoadOrBuildProviderSnapshot(t.Context(), repo, "test", options, cacheDir, false)
+	if err != nil || !hit || hasSymbolNamed(fourth.Symbols, "Extra") {
+		t.Fatalf("excluded file changed the graph: hit=%v err=%v", hit, err)
 	}
 }

@@ -1,0 +1,15 @@
+stats files=1 parsed=1 symbols=4 relations=7 partial_failures=0 completeness=ok
+languages Markdown=semantic
+file "doc.md" Markdown
+symbol Markdown:doc.md:section:Confirmé-du-projet 1-7 "markdown heading Confirmé du projet"
+symbol Markdown:doc.md:section:Übersicht 3-4 "markdown heading Übersicht" in Markdown:doc.md:section:Confirmé-du-projet
+symbol Markdown:doc.md:section:Plain-heading 5-6 "markdown heading Plain heading" in Markdown:doc.md:section:Confirmé-du-projet
+symbol Markdown:doc.md:section:日本語 7-7 "markdown heading 日本語" in Markdown:doc.md:section:Confirmé-du-projet
+CONTAINS Markdown:doc.md:section:Confirmé-du-projet -> Markdown:doc.md:section:Plain-heading exact 1 file/symbol
+CONTAINS Markdown:doc.md:section:Confirmé-du-projet -> Markdown:doc.md:section:Übersicht exact 1 file/symbol
+CONTAINS Markdown:doc.md:section:Confirmé-du-projet -> Markdown:doc.md:section:日本語 exact 1 file/symbol
+DEFINES file:doc.md -> Markdown:doc.md:section:Confirmé-du-projet exact 1 file/symbol
+DEFINES file:doc.md -> Markdown:doc.md:section:Plain-heading exact 1 file/symbol
+DEFINES file:doc.md -> Markdown:doc.md:section:Übersicht exact 1 file/symbol
+DEFINES file:doc.md -> Markdown:doc.md:section:日本語 exact 1 file/symbol
+records sha256 07dc9e2346a9ad844457540ceeb34b725170acabe04175f12b8c285fb5da13ab

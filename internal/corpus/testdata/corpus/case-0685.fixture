@@ -1,0 +1,19 @@
+fixture-archive v1
+file "w.h" 325
+#define MODULE_API
+#define FINAL
+class BaseWidget { public: void base(); };
+class MODULE_API Widget : public BaseWidget {
+public:
+  void draw();
+};
+struct EXPORT S { int a; };
+class MODULE_API FINAL Widget3 final : public BaseWidget {
+public:
+  void draw3();
+};
+class Control : public BaseWidget {
+public:
+  void drawc();
+};
+

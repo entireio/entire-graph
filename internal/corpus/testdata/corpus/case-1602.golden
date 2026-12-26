@@ -1,0 +1,12 @@
+stats files=2 parsed=2 symbols=2 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "src/a.js" JavaScript
+file "src/b.js" JavaScript
+symbol JavaScript:src/a.js:function:run 1-1 "function run()"
+symbol JavaScript:src/b.js:function:go 2-2 "function go()"
+CALLS JavaScript:src/b.js:function:go -> JavaScript:src/a.js:function:run import_resolved 0.86 module/symbol
+DATA_FLOWS JavaScript:src/a.js:function:run -> JavaScript:src/b.js:function:go import_resolved 0.75 module/symbol
+DEFINES file:src/a.js -> JavaScript:src/a.js:function:run exact 1 file/symbol
+DEFINES file:src/b.js -> JavaScript:src/b.js:function:go exact 1 file/symbol
+IMPORTS file:src/b.js -> file:src/a.js import_resolved 0.95 module/file
+records sha256 7fd2a84c31a806568f328e1309de88d2ee2ab5b72457873cad45f903e8af30b4

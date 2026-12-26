@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=7 relations=11 partial_failures=0 completeness=ok
+languages JavaScript=semantic SQL=semantic
+file "a.js" JavaScript
+file "esquema/x.js" JavaScript
+file "esquema/x.sql" SQL
+symbol JavaScript:a.js:class:Js 1-1 "class Js"
+symbol JavaScript:a.js:method:Js.run 1-1 "run()" qualified "Js.run" in JavaScript:a.js:class:Js
+symbol JavaScript:a.js:function:useIt 2-2 "function useIt()"
+symbol JavaScript:esquema/x.js:function:prueba 2-2 "function prueba()"
+symbol JavaScript:esquema/x.js:class:Js 3-3 "class Js"
+symbol JavaScript:esquema/x.js:method:Js.run 3-3 "run()" qualified "Js.run" in JavaScript:esquema/x.js:class:Js
+symbol SQL:esquema/x.sql:table:t 1-1 "CREATE TABLE t (id INT)"
+CALLS JavaScript:a.js:function:useIt -> JavaScript:a.js:method:Js.run type_inferred 0.8 file/symbol
+CONSTRUCTS JavaScript:a.js:function:useIt -> JavaScript:a.js:class:Js exact 0.92 file/symbol
+CONTAINS JavaScript:a.js:class:Js -> JavaScript:a.js:method:Js.run exact 1 file/symbol
+CONTAINS JavaScript:esquema/x.js:class:Js -> JavaScript:esquema/x.js:method:Js.run exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:class:Js exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:useIt exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:method:Js.run exact 1 file/symbol
+DEFINES file:esquema/x.js -> JavaScript:esquema/x.js:class:Js exact 1 file/symbol
+DEFINES file:esquema/x.js -> JavaScript:esquema/x.js:function:prueba exact 1 file/symbol
+DEFINES file:esquema/x.js -> JavaScript:esquema/x.js:method:Js.run exact 1 file/symbol
+DEFINES file:esquema/x.sql -> SQL:esquema/x.sql:table:t exact 1 file/symbol
+records sha256 05181544c11a72ccaecdb586aee4dbe4c6a09d46141b5ada0589dee8be170aca

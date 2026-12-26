@@ -46,7 +46,7 @@ pub(super) fn suffixes<'a>(block: &'a str, names: &mut std::collections::BTreeMa
             || before.trim_end().ends_with(['.', ':'])
             || before
                 .trim_end_matches([' ', '\t'])
-                .rsplit(|c: char| !c.is_ascii_lowercase() && c != '_')
+                .rsplit(|c: char| !(c.is_lowercase() || crate::unicode::caseless(c)) && c != '_')
                 .next()
                 == Some("def")
         {

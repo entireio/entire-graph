@@ -1,0 +1,13 @@
+fixture-archive v1
+file "Cargo.toml" 28
+[workspace]
+members = ["a"]
+
+file "a/Cargo.toml" 39
+[package]
+name = "a"
+version = "0.1.0"
+
+file "a/src/lib.rs" 14
+pub fn f() {}
+

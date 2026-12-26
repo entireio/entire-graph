@@ -1,0 +1,13 @@
+fixture-archive v1
+file "conn.ts" 189
+import { GameRoom, Host } from "./room";
+export class Conn {
+  constructor(private host: GameRoom) {}
+  disconnect() { return this.host.endGame(); }
+  direct() { return Host.endGame(); }
+}
+
+file "room.ts" 103
+export class GameRoom { endGame() { return 1; } }
+export class Host { static endGame() { return 2; } }
+

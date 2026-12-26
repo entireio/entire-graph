@@ -1,0 +1,12 @@
+fixture-archive v1
+file "m.py" 96
+def signal():
+    return 1
+
+def f():
+    signal()
+    x = 1
+    signal()
+    y = 2
+    signal()
+

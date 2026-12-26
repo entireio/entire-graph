@@ -32,7 +32,7 @@ type goTypeScope struct {
 	index        *goFileImports
 }
 
-// Package declarations are loaded only when signature matching needs them.
+// Dispatch and signature matching share the same package declarations.
 // Each source file is read once. No compiler importer or network fetch is used.
 type goSignatureCacheKey struct{ file, signature string }
 type goSignatureKey struct {
@@ -41,6 +41,7 @@ type goSignatureKey struct {
 }
 
 type goFileImports struct {
+	dispatch    *goDispatch
 	signatures  map[goSignatureCacheKey]goSignatureKey
 	budgetFiles map[string]bool
 	mu          sync.Mutex
@@ -77,7 +78,8 @@ func (x *goFileImports) load(dir string) {
 		if !ok {
 			continue
 		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), file, content, parser.SkipObjectResolution)
+		fs := token.NewFileSet()
+		parsed, err := parser.ParseFile(fs, file, content, parser.SkipObjectResolution)
 		if err != nil {
 			continue
 		} // no identity evidence from malformed source
@@ -116,6 +118,9 @@ func (x *goFileImports) load(dir string) {
 			} else {
 				scope.imports[name] = importPath
 			}
+		}
+		if x.dispatch != nil {
+			x.dispatch.scan(file, id, fs, parsed, content)
 		}
 		for _, decl := range parsed.Decls {
 			gen, ok := decl.(*ast.GenDecl)

@@ -1,0 +1,16 @@
+stats files=1 parsed=1 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "s.sql" SQL
+symbol SQL:s.sql:table:users 1-1 "CREATE TABLE users (id INT)"
+symbol SQL:s.sql:function:log_it 2-2 "CREATE FUNCTION log_it() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$"
+symbol SQL:s.sql:function:caller_fn 3-3 "CREATE FUNCTION caller_fn() RETURNS int LANGUAGE sql AS $$ SELECT log_it2(); $$"
+symbol SQL:s.sql:function:log_it2 4-4 "CREATE FUNCTION log_it2() RETURNS int LANGUAGE sql AS $$ SELECT 1; $$"
+symbol SQL:s.sql:trigger:audit_ins 5-5 "CREATE TRIGGER audit_ins AFTER INSERT ON users FOR EACH ROW EXECUTE FUNCTION log_it()"
+CALLS SQL:s.sql:function:caller_fn -> SQL:s.sql:function:log_it2 exact 0.92 file/symbol
+CALLS SQL:s.sql:trigger:audit_ins -> SQL:s.sql:function:log_it exact 0.92 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:function:caller_fn exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:function:log_it exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:function:log_it2 exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:table:users exact 1 file/symbol
+DEFINES file:s.sql -> SQL:s.sql:trigger:audit_ins exact 1 file/symbol
+records sha256 3612c374f0dc47f6af7d3be5c2ad03d8f0ba04ff08927bb4a8dba30b70014c45

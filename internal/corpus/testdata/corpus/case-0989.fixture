@@ -1,0 +1,16 @@
+fixture-archive v1
+file "Index.cshtml" 62
+@functions {
+    public int Square(int x) { return x * x; }
+}
+
+file "MyService.cs" 63
+namespace N { public class MyService { public void Go() {} } }
+
+file "Page.razor" 103
+@inject MyService Svc
+@implements IDisposable
+@code {
+    public int Square(int x) { return x * x; }
+}
+

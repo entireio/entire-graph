@@ -1,0 +1,34 @@
+stats files=1 parsed=1 symbols=8 relations=22 partial_failures=0 completeness=ok
+languages Python=semantic
+file "ws.py" Python
+symbol Python:ws.py:class:Handler 1-3 "class Handler"
+symbol Python:ws.py:method:Handler.vmsg 2-3 "def vmsg(self, m)" qualified "Handler.vmsg" in Python:ws.py:class:Handler
+symbol Python:ws.py:class:Server 5-7 "class Server"
+symbol Python:ws.py:method:Server.vmsg 6-7 "def vmsg(self, m)" qualified "Server.vmsg" in Python:ws.py:class:Server
+symbol Python:ws.py:function:stable 9-10 "def stable(m)"
+symbol Python:ws.py:function:patch 12-13 "def patch(m)"
+symbol Python:ws.py:function:edit 15-16 "def edit(m)"
+symbol Python:ws.py:function:validate 18-19 "def validate(m)"
+CALLS Python:ws.py:function:edit -> Python:ws.py:function:validate exact 0.92 file/symbol
+CALLS Python:ws.py:function:patch -> Python:ws.py:function:validate exact 0.92 file/symbol
+CALLS Python:ws.py:function:validate -> Python:ws.py:function:stable exact 0.92 file/symbol
+CALLS Python:ws.py:method:Handler.vmsg -> Python:ws.py:function:stable exact 0.92 file/symbol
+CONTAINS Python:ws.py:class:Handler -> Python:ws.py:method:Handler.vmsg exact 1 file/symbol
+CONTAINS Python:ws.py:class:Server -> Python:ws.py:method:Server.vmsg exact 1 file/symbol
+DATA_FLOWS Python:ws.py:function:edit -> Python:ws.py:function:validate exact 0.7 file/symbol
+DATA_FLOWS Python:ws.py:function:patch -> Python:ws.py:function:validate exact 0.7 file/symbol
+DATA_FLOWS Python:ws.py:function:stable -> Python:ws.py:function:validate exact 0.75 file/symbol
+DATA_FLOWS Python:ws.py:function:stable -> Python:ws.py:method:Handler.vmsg exact 0.75 file/symbol
+DATA_FLOWS Python:ws.py:function:validate -> Python:ws.py:function:edit exact 0.75 file/symbol
+DATA_FLOWS Python:ws.py:function:validate -> Python:ws.py:function:patch exact 0.75 file/symbol
+DATA_FLOWS Python:ws.py:function:validate -> Python:ws.py:function:stable exact 0.7 file/symbol
+DATA_FLOWS Python:ws.py:method:Handler.vmsg -> Python:ws.py:function:stable exact 0.7 file/symbol
+DEFINES file:ws.py -> Python:ws.py:class:Handler exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:class:Server exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:function:edit exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:function:patch exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:function:stable exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:function:validate exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:method:Handler.vmsg exact 1 file/symbol
+DEFINES file:ws.py -> Python:ws.py:method:Server.vmsg exact 1 file/symbol
+records sha256 558cacc8c1e0fce7fa963d16c402a006273611048779bacd4ad0b344a254127b

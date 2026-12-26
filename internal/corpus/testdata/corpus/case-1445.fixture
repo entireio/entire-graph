@@ -1,0 +1,29 @@
+fixture-archive v1
+file "src/catalog.ts" 153
+export function createCatalog() {
+  const lookup = (id: string) => { return id; };
+  return { lookup };
+}
+export const defaultCatalog = createCatalog();
+
+file "src/other.ts" 149
+export function consume(deps: { catalog: { keyOf: (r: string) => string } }, ref: string) {
+  const { keyOf } = deps.catalog;
+  return keyOf(ref);
+}
+
+file "src/shared.ts" 111
+export function computeKey(ref: string) { return ref; }
+export const keyOf = (ref: string) => computeKey(ref);
+
+file "src/use.ts" 247
+import { createCatalog, defaultCatalog } from "./catalog";
+
+export function run(id: string) {
+  const catalog = createCatalog();
+  return catalog.lookup(id);
+}
+export function withDefault(id: string, c = defaultCatalog) {
+  return c.lookup(id);
+}
+

@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=8 relations=9 partial_failures=0 completeness=ok
+languages SQL=semantic
+file "ctl.sql" SQL
+file "q.sql" SQL
+symbol SQL:ctl.sql:table:ctl_t 1-1 "CREATE TABLE ctl_t (id integer PRIMARY KEY)"
+symbol SQL:ctl.sql:function:public.ctl_fn 3-5 "CREATE OR REPLACE FUNCTION public.ctl_fn() RETURNS integer" qualified "public.ctl_fn"
+symbol SQL:q.sql:table:public.before_t 1-1 "CREATE TABLE \"public\".\"before_t\" (\"id\" integer PRIMARY KEY)" qualified "public.before_t"
+symbol SQL:q.sql:function:public.raise_notice_fn 3-9 "CREATE OR REPLACE FUNCTION \"public\".\"raise_notice_fn\"() RETURNS void" qualified "public.raise_notice_fn"
+symbol SQL:q.sql:function:public.perform_fn 11-17 "CREATE OR REPLACE FUNCTION \"public\".\"perform_fn\"() RETURNS void" qualified "public.perform_fn"
+symbol SQL:q.sql:function:public.assign_fn 19-31 "CREATE OR REPLACE FUNCTION \"public\".\"assign_fn\"() RETURNS integer" qualified "public.assign_fn"
+symbol SQL:q.sql:function:public.proc_p 33-39 "CREATE OR REPLACE PROCEDURE \"public\".\"proc_p\"()" qualified "public.proc_p"
+symbol SQL:q.sql:table:public.after_t 41-41 "CREATE TABLE \"public\".\"after_t\" (\"id\" integer PRIMARY KEY)" qualified "public.after_t"
+CALLS SQL:q.sql:function:public.perform_fn -> SQL:q.sql:function:public.raise_notice_fn exact 0.92 file/symbol
+DEFINES file:ctl.sql -> SQL:ctl.sql:function:public.ctl_fn exact 1 file/symbol
+DEFINES file:ctl.sql -> SQL:ctl.sql:table:ctl_t exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:function:public.assign_fn exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:function:public.perform_fn exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:function:public.proc_p exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:function:public.raise_notice_fn exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:table:public.after_t exact 1 file/symbol
+DEFINES file:q.sql -> SQL:q.sql:table:public.before_t exact 1 file/symbol
+records sha256 93f7c96febd2c8bff4d910fb8a0aff59d4712dd40ada7402e0950f5eed4f81fe

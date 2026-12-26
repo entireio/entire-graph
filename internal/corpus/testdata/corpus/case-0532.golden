@@ -1,0 +1,39 @@
+stats files=2 parsed=2 symbols=8 relations=24 partial_failures=0 completeness=ok
+languages C#=semantic
+file "crlf/A.cs" C#
+file "lf/A.cs" C#
+external external:import:Demo.Damage import "Demo.Damage"
+external external:import:System import "System"
+symbol C#:crlf/A.cs:class:Damage 4-4 "public class Damage"
+symbol C#:crlf/A.cs:method:Damage.Hit 4-4 "public void Hit()" qualified "Damage.Hit" in C#:crlf/A.cs:class:Damage
+symbol C#:crlf/A.cs:class:U 5-7 "public class U"
+symbol C#:crlf/A.cs:method:U.Go 6-6 "public void Go(Dmg d)" qualified "U.Go" in C#:crlf/A.cs:class:U
+symbol C#:lf/A.cs:class:Damage 4-4 "public class Damage"
+symbol C#:lf/A.cs:method:Damage.Hit 4-4 "public void Hit()" qualified "Damage.Hit" in C#:lf/A.cs:class:Damage
+symbol C#:lf/A.cs:class:U 5-7 "public class U"
+symbol C#:lf/A.cs:method:U.Go 6-6 "public void Go(Dmg d)" qualified "U.Go" in C#:lf/A.cs:class:U
+CALLS C#:crlf/A.cs:method:U.Go -> C#:crlf/A.cs:method:Damage.Hit type_inferred 0.83 file/symbol
+CALLS C#:lf/A.cs:method:U.Go -> C#:lf/A.cs:method:Damage.Hit type_inferred 0.83 file/symbol
+CONTAINS C#:crlf/A.cs:class:Damage -> C#:crlf/A.cs:method:Damage.Hit exact 1 file/symbol
+CONTAINS C#:crlf/A.cs:class:U -> C#:crlf/A.cs:method:U.Go exact 1 file/symbol
+CONTAINS C#:lf/A.cs:class:Damage -> C#:lf/A.cs:method:Damage.Hit exact 1 file/symbol
+CONTAINS C#:lf/A.cs:class:U -> C#:lf/A.cs:method:U.Go exact 1 file/symbol
+DEFINES file:crlf/A.cs -> C#:crlf/A.cs:class:Damage exact 1 file/symbol
+DEFINES file:crlf/A.cs -> C#:crlf/A.cs:class:U exact 1 file/symbol
+DEFINES file:crlf/A.cs -> C#:crlf/A.cs:method:Damage.Hit exact 1 file/symbol
+DEFINES file:crlf/A.cs -> C#:crlf/A.cs:method:U.Go exact 1 file/symbol
+DEFINES file:lf/A.cs -> C#:lf/A.cs:class:Damage exact 1 file/symbol
+DEFINES file:lf/A.cs -> C#:lf/A.cs:class:U exact 1 file/symbol
+DEFINES file:lf/A.cs -> C#:lf/A.cs:method:Damage.Hit exact 1 file/symbol
+DEFINES file:lf/A.cs -> C#:lf/A.cs:method:U.Go exact 1 file/symbol
+IMPORTS file:crlf/A.cs -> external:import:Demo.Damage name_only 0.8 external/external
+IMPORTS file:crlf/A.cs -> external:import:System name_only 0.8 external/external
+IMPORTS file:lf/A.cs -> external:import:Demo.Damage name_only 0.8 external/external
+IMPORTS file:lf/A.cs -> external:import:System name_only 0.8 external/external
+PARAM_TYPE C#:crlf/A.cs:method:U.Go -> C#:crlf/A.cs:class:Damage import_resolved 0.85 module/symbol
+PARAM_TYPE C#:lf/A.cs:method:U.Go -> C#:lf/A.cs:class:Damage import_resolved 0.85 module/symbol
+SIMILAR_TO C#:crlf/A.cs:method:Damage.Hit -> C#:lf/A.cs:method:Damage.Hit pattern 1 workspace/symbol
+SIMILAR_TO C#:crlf/A.cs:method:U.Go -> C#:lf/A.cs:method:U.Go pattern 1 workspace/symbol
+USES_TYPE C#:crlf/A.cs:method:U.Go -> C#:crlf/A.cs:class:Damage import_resolved 0.85 module/symbol
+USES_TYPE C#:lf/A.cs:method:U.Go -> C#:lf/A.cs:class:Damage import_resolved 0.85 module/symbol
+records sha256 fe525996c91762a8f831afa2b20f1b4e498453a5236d76a140c58f0d7f99b2e1

@@ -1,0 +1,13 @@
+fixture-archive v1
+file "lib/solar_allocator.py" 29
+def allocate():
+    return 1
+
+file "tools/run.py" 89
+import solar_allocator
+import requests
+
+
+def go():
+    return solar_allocator.allocate()
+

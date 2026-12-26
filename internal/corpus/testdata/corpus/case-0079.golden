@@ -1,0 +1,61 @@
+stats files=3 parsed=3 symbols=16 relations=38 partial_failures=1 completeness=unsafe
+languages Dart=semantic YAML=semantic
+failure E_PARSE_ERROR "lib/shop.dart"  "tree-sitter syntax error nodes present: error ERROR at line 11 column 32 near \"(String, int) asRecord() => (sku, qty);\"; missing Function at line 11 column 32 near \"static const int maxQty = 99;\""
+file "lib/shop.dart" Dart
+file "lib/src/cart.dart" Dart
+file "pubspec.yaml" YAML
+symbol Dart:lib/shop.dart:class:Item 4-14 "class Item"
+symbol Dart:lib/shop.dart:method:Item.Item 7-7 "Item(this.sku, this.qty)" qualified "Item.Item" in Dart:lib/shop.dart:class:Item
+symbol Dart:lib/shop.dart:method:Item.empty 8-8 "factory Item.empty()" qualified "Item.empty" in Dart:lib/shop.dart:class:Item
+symbol Dart:lib/shop.dart:method:Item.label 9-9 "String get label" qualified "Item.label" in Dart:lib/shop.dart:class:Item
+symbol Dart:lib/shop.dart:method:Item.isEmpty 10-10 "bool get isEmpty" qualified "Item.isEmpty" in Dart:lib/shop.dart:class:Item
+symbol Dart:lib/shop.dart:method:Item.asRecord 11-12 "(String, int) asRecord()" qualified "Item.asRecord" in Dart:lib/shop.dart:class:Item
+symbol Dart:lib/shop.dart:method:Item.apply 13-13 "void apply(void Function(String sku, int qty) cb)" qualified "Item.apply" in Dart:lib/shop.dart:class:Item
+symbol Dart:lib/shop.dart:trait:Loggable 15-15 "mixin Loggable"
+symbol Dart:lib/shop.dart:method:Loggable.log 15-15 "void log(String m)" qualified "Loggable.log" in Dart:lib/shop.dart:trait:Loggable
+symbol Dart:lib/shop.dart:class:Order 16-19 "class Order with Loggable"
+symbol Dart:lib/shop.dart:method:Order.first 18-18 "Item first()" qualified "Order.first" in Dart:lib/shop.dart:class:Order
+symbol Dart:lib/src/cart.dart:class:Cart 3-6 "class Cart"
+symbol Dart:lib/src/cart.dart:method:Cart.total 5-5 "int total()" qualified "Cart.total" in Dart:lib/src/cart.dart:class:Cart
+symbol Dart:lib/src/cart.dart:function:count 7-7 "int count(List<Item> xs)"
+symbol Dart:lib/src/cart.dart:type:StrX 8-8 "extension StrX on String"
+symbol Dart:lib/src/cart.dart:method:StrX.shout 8-8 "String shout()" qualified "StrX.shout" in Dart:lib/src/cart.dart:type:StrX
+CALLS Dart:lib/shop.dart:method:Order.first -> Dart:lib/shop.dart:method:Item.empty exact 0.92 file/symbol
+CALLS Dart:lib/src/cart.dart:method:Cart.total -> Dart:lib/src/cart.dart:function:count exact 0.92 file/symbol
+CONSTRUCTS Dart:lib/shop.dart:method:Item.empty -> Dart:lib/shop.dart:class:Item exact 0.92 file/symbol
+CONTAINS Dart:lib/shop.dart:class:Item -> Dart:lib/shop.dart:method:Item.Item exact 1 file/symbol
+CONTAINS Dart:lib/shop.dart:class:Item -> Dart:lib/shop.dart:method:Item.apply exact 1 file/symbol
+CONTAINS Dart:lib/shop.dart:class:Item -> Dart:lib/shop.dart:method:Item.asRecord exact 1 file/symbol
+CONTAINS Dart:lib/shop.dart:class:Item -> Dart:lib/shop.dart:method:Item.empty exact 1 file/symbol
+CONTAINS Dart:lib/shop.dart:class:Item -> Dart:lib/shop.dart:method:Item.isEmpty exact 1 file/symbol
+CONTAINS Dart:lib/shop.dart:class:Item -> Dart:lib/shop.dart:method:Item.label exact 1 file/symbol
+CONTAINS Dart:lib/shop.dart:class:Order -> Dart:lib/shop.dart:method:Order.first exact 1 file/symbol
+CONTAINS Dart:lib/shop.dart:trait:Loggable -> Dart:lib/shop.dart:method:Loggable.log exact 1 file/symbol
+CONTAINS Dart:lib/src/cart.dart:class:Cart -> Dart:lib/src/cart.dart:method:Cart.total exact 1 file/symbol
+CONTAINS Dart:lib/src/cart.dart:type:StrX -> Dart:lib/src/cart.dart:method:StrX.shout exact 1 file/symbol
+DATA_FLOWS Dart:lib/src/cart.dart:function:count -> Dart:lib/src/cart.dart:method:Cart.total exact 0.75 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:class:Item exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:class:Order exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:method:Item.Item exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:method:Item.apply exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:method:Item.asRecord exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:method:Item.empty exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:method:Item.isEmpty exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:method:Item.label exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:method:Loggable.log exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:method:Order.first exact 1 file/symbol
+DEFINES file:lib/shop.dart -> Dart:lib/shop.dart:trait:Loggable exact 1 file/symbol
+DEFINES file:lib/src/cart.dart -> Dart:lib/src/cart.dart:class:Cart exact 1 file/symbol
+DEFINES file:lib/src/cart.dart -> Dart:lib/src/cart.dart:function:count exact 1 file/symbol
+DEFINES file:lib/src/cart.dart -> Dart:lib/src/cart.dart:method:Cart.total exact 1 file/symbol
+DEFINES file:lib/src/cart.dart -> Dart:lib/src/cart.dart:method:StrX.shout exact 1 file/symbol
+DEFINES file:lib/src/cart.dart -> Dart:lib/src/cart.dart:type:StrX exact 1 file/symbol
+IMPLEMENTS Dart:lib/shop.dart:class:Order -> Dart:lib/shop.dart:trait:Loggable exact 0.9 file/symbol
+IMPORTS file:lib/shop.dart -> file:lib/src/cart.dart import_resolved 0.9 module/file
+IMPORTS file:lib/src/cart.dart -> file:lib/shop.dart import_resolved 0.9 module/file
+RETURNS_TYPE Dart:lib/shop.dart:method:Order.first -> Dart:lib/shop.dart:class:Item exact 0.85 file/symbol
+USES_TYPE Dart:lib/shop.dart:method:Item.empty -> Dart:lib/shop.dart:class:Item exact 0.85 file/symbol
+USES_TYPE Dart:lib/shop.dart:method:Order.first -> Dart:lib/shop.dart:class:Item exact 0.85 file/symbol
+USES_TYPE Dart:lib/src/cart.dart:class:Cart -> Dart:lib/shop.dart:class:Item name_only 0.75 module/symbol
+USES_TYPE Dart:lib/src/cart.dart:function:count -> Dart:lib/shop.dart:class:Item name_only 0.75 module/symbol
+records sha256 173b089dc0227d8178fbb895f19cf7eef29ace5b4ef793c0cfcab434d4f888d2

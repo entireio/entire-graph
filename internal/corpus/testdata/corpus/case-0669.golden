@@ -1,0 +1,6 @@
+stats files=1 parsed=1 symbols=1 relations=1 partial_failures=0 completeness=ok
+languages Python=semantic
+file "ok.py" Python
+symbol Python:ok.py:function:ok 1-2 "def ok()"
+DEFINES file:ok.py -> Python:ok.py:function:ok exact 1 file/symbol
+records sha256 b49e0d4a741aef093b28df600aade9f44ccacbabf54bee83ddf7599dd9419cbb

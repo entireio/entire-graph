@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // A lookup verb (neighbors, def, impact, explain) answers one question about a
@@ -52,6 +54,9 @@ type SnapshotFocus struct {
 	//     container_id children loaded;
 	//   - last, the container of every loaded symbol is loaded, not expanded.
 	Kinship bool
+	// Accept, when supplied, tests exact resolution before leaving this load.
+	// A miss needs the full graph for fuzzy resolution, under the same proof.
+	Accept func(ProviderSnapshot) bool
 }
 
 // FocusHop is one step of the walk out from the starting set.
@@ -63,6 +68,10 @@ type FocusHop struct {
 	// it reached. impact reads its focus's callees and type edges that way:
 	// only its callers are walked a second hop.
 	Terminal bool
+	// Widen keeps the frontier this hop expanded in the next one, beside the
+	// symbols it reached. impact reaches its focus's overridden methods and
+	// members that way, and then walks the callers of all of them.
+	Widen bool
 }
 
 // walks reports whether the hop reads relations of this type.
@@ -111,18 +120,40 @@ var kinshipSupertypeRelations = map[string]bool{
 // narrows further. A symbol the filters drop is removed from the read too
 // (a later hop may load it again), so if the filters ever disagree with exact
 // resolution, resolution finds nothing and the caller takes the full load. The
-// fuzzy ladder ranks over every symbol, so a verb whose exact resolution comes
-// back empty must reload with LoadOrBuildProviderSnapshot before running it.
+// fuzzy ladder ranks over every symbol, so a verb that supports it supplies
+// focus.Accept to request the full graph on an exact miss.
 func LoadFocusedProviderSnapshot(ctx context.Context, repo, providerVersion string,
 	options ProviderSnapshotOptions, cacheDir string, disableCache bool,
 	focus SnapshotFocus) (ProviderSnapshot, bool, bool, error) {
-	if snapshot, ok := loadFocusedSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, focus); ok {
-		// A focused hit bypasses the full load's cache maintenance.
-		noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
-		return snapshot, true, true, nil
+	if options.Worktree && !disableCache && cacheDir != "" {
+		if verified := compareWorktree(ctx, repo, options); verified != nil && len(verified.edited) > 0 {
+			if snapshot, ok := verified.buildOverlay(ctx, repo, providerVersion, cacheDir, options); ok {
+				return snapshot, false, false, nil
+			}
+		} else if verified != nil {
+			snapshot, focused, hit, err := loadProviderLookup(ctx, repo, providerVersion, verified.options, cacheDir, false, focus)
+			if err == nil && verified.commit == snapshot.Header.Commit && verified.tree == snapshot.Header.Tree {
+				return snapshot, focused, hit, nil
+			}
+		}
+		disableCache = true
 	}
-	snapshot, cacheHit, err := LoadOrBuildProviderSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache)
-	return snapshot, false, cacheHit, err
+	return loadProviderLookup(ctx, repo, providerVersion, options, cacheDir, disableCache, focus)
+}
+
+func loadProviderLookup(ctx context.Context, repo, providerVersion string,
+	options ProviderSnapshotOptions, cacheDir string, disableCache bool,
+	focus SnapshotFocus) (ProviderSnapshot, bool, bool, error) {
+	if len(focus.Names) > 0 {
+		if snapshot, ok := loadFocusedSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, focus); ok &&
+			(focus.Accept == nil || focus.Accept(snapshot)) {
+			// A focused hit bypasses the full load's cache maintenance.
+			noteCacheVersionUse(cacheDir, "search", searchSnapshotCacheVersion)
+			return snapshot, true, true, nil
+		}
+	}
+	snapshot, hit, err := loadOrBuildSearchSnapshot(ctx, repo, providerVersion, options, cacheDir, disableCache, nil)
+	return snapshot, false, hit, err
 }
 
 // WithLookupDigestMemo returns ctx carrying a digest memo for one lookup. A
@@ -154,7 +185,7 @@ func loadFocusedSearchSnapshot(ctx context.Context, repo, providerVersion string
 		options.Profile = ProfileFull
 	}
 	absRepo, err := filepath.Abs(repo)
-	if err != nil || !worktreeSnapshotCacheable(ctx, absRepo, options) {
+	if err != nil || options.Worktree {
 		return ProviderSnapshot{}, false
 	}
 	options, err = ensureProviderCachePolicy(absRepo, options)
@@ -233,16 +264,20 @@ func positionalSymbolRefName(name string) bool {
 	return err == nil && line > 0
 }
 
-// foldSymbolName maps every rune to the smallest rune of its unicode.SimpleFold
-// orbit, so foldSymbolName(a) == foldSymbolName(b) exactly when
-// strings.EqualFold(a, b): EqualFold compares rune by rune, and two runes are
-// equal under it exactly when they share an orbit. Invalid UTF-8 decodes to
-// U+FFFD on both sides, as it does in EqualFold. sqlite's NOCASE folds ASCII
-// only, so the fold is computed here and stored.
+// foldSymbolName decomposes the name to Unicode Normalization Form D, then
+// maps every rune to the smallest rune of its unicode.SimpleFold orbit, so
+// foldSymbolName(a) == foldSymbolName(b) exactly when the NFD forms of a and b
+// are equal under strings.EqualFold: EqualFold compares rune by rune, and two
+// runes are equal under it exactly when they share an orbit. Exact resolution
+// compares names the same way (sameSpelling in internal/cli), so a name
+// recorded decomposed, or partly decomposed, is found by any spelling of it.
+// Invalid UTF-8 decodes to U+FFFD on both sides, as it does in EqualFold.
+// sqlite's NOCASE folds ASCII only, so the fold is computed here and stored;
+// stores share the search snapshot key, which carries IdentityRevision.
 func foldSymbolName(name string) string {
 	var folded strings.Builder
 	folded.Grow(len(name))
-	for _, r := range name {
+	for _, r := range norm.NFD.String(name) {
 		folded.WriteRune(foldSymbolRune(r))
 	}
 	return folded.String()
@@ -290,9 +325,12 @@ type focusedSymbolRow struct {
 }
 
 // meets reports whether the symbol passes focus.File and focus.Kind, with the
-// comparisons exact resolution makes.
+// comparisons exact resolution makes: the file case-insensitively and in
+// Unicode Normalization Form D, so a path typed in either normal form selects
+// the one recorded in the other.
 func (row *focusedSymbolRow) meets(focus SnapshotFocus) bool {
-	return (focus.File == "" || strings.EqualFold(row.filePath, focus.File)) &&
+	return (focus.File == "" ||
+		strings.EqualFold(norm.NFD.String(row.filePath), norm.NFD.String(focus.File))) &&
 		(focus.Kind == "" || strings.EqualFold(row.kind, focus.Kind))
 }
 
@@ -319,6 +357,9 @@ func readFocusedSearchStore(ctx context.Context, db *sql.DB, meta searchStoreMet
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
 	}
 	if err := readSearchStoreFiles(ctx, db, &cache); err != nil {
+		return cachedSearchSnapshot{}, storedRelationCounts{}, err
+	}
+	if err := readSearchStoreGenerated(ctx, db, meta, &cache); err != nil {
 		return cachedSearchSnapshot{}, storedRelationCounts{}, err
 	}
 
@@ -463,6 +504,9 @@ func (read *focusedStoreRead) walk(names []string, focus SnapshotFocus) error {
 		}
 		if index == 0 && hop.Out && hop.walks("CONTAINS") {
 			next = append(next, members...)
+		}
+		if hop.Widen {
+			next = append(next, frontier...)
 		}
 		frontier = dedupeStrings(next)
 	}

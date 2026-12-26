@@ -1,0 +1,20 @@
+stats files=5 parsed=5 symbols=4 relations=8 partial_failures=0 completeness=ok
+languages C=semantic JavaScript=semantic TypeScript=semantic
+file "math.c" C
+file "math.h" C
+file "srv/index.js" JavaScript
+file "use.c" C
+file "web/index.ts" TypeScript
+symbol C:math.c:function:add 2-2 "int add(int a, int b)"
+symbol JavaScript:srv/index.js:function:start 1-1 "function start()"
+symbol C:use.c:function:go 2-2 "int go(void)"
+symbol TypeScript:web/index.ts:function:start 1-1 "function start()"
+CALLS C:use.c:function:go -> C:math.c:function:add name_only 0.68 workspace/symbol
+DATA_FLOWS C:math.c:function:add -> C:use.c:function:go name_only 0.68 workspace/symbol
+DEFINES file:math.c -> C:math.c:function:add exact 1 file/symbol
+DEFINES file:srv/index.js -> JavaScript:srv/index.js:function:start exact 1 file/symbol
+DEFINES file:use.c -> C:use.c:function:go exact 1 file/symbol
+DEFINES file:web/index.ts -> TypeScript:web/index.ts:function:start exact 1 file/symbol
+IMPORTS file:math.c -> file:math.h import_resolved 0.95 module/file
+IMPORTS file:use.c -> file:math.h import_resolved 0.95 module/file
+records sha256 f74b878ec5c5919d426e2318fbd828de65f3c528b109cec6441bb8e9891fd973

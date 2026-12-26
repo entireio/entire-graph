@@ -1,6 +1,7 @@
 //! Full-profile C and C++ call and construction resolution. Preserve declaration
 //! order in overload sets, and do not allocate a Vec for every global name.
-use super::{is_type, resolved_call, resolver};
+use super::full_calls::variables::{Shadow, Shadows};
+use super::{is_type, resolved_call, resolver, scip};
 use crate::model::*;
 use std::collections::{HashMap, HashSet};
 
@@ -237,6 +238,8 @@ impl<'a> Index<'a> {
         block: &str,
         children: &HashSet<(&str, &str)>,
         emit: &mut dyn FnMut(Relation),
+        offset: usize,
+        sites: Option<&scip::Sites<'_>>,
     ) {
         let top = from.is_none();
         let file_symbol;
@@ -260,37 +263,65 @@ impl<'a> Index<'a> {
                 || block.as_bytes().iter().any(u8::is_ascii_uppercase)
                 || block.contains("new"));
         let stripped = fields.then(|| resolver::masked(block));
-        for name in resolver::scan_names(stripped.as_deref().unwrap_or(block), false, false, fields)
+        // The direct scanner already excludes dot-qualified calls. Give
+        // C++ pointer selectors the same treatment so the unqualified
+        // fallback cannot emit a second, unrelated method for p->run().
+        let cpp =
+            (from.language == "C++" && block.contains("->")).then(|| block.replace("->", " ."));
+        let direct = |emit: &mut dyn FnMut(Relation)| {
+            let mut tokens = sites.map(|_| scip::Tokens::default());
+            for name in resolver::scan_names_with_sites(
+                stripped.as_deref().or(cpp.as_deref()).unwrap_or(block),
+                false,
+                false,
+                fields,
+                None,
+                tokens.as_mut(),
+            )
             .into_keys()
-        {
-            // A nested #define is a child even though it is not callable.
-            // Neither its declaration nor its uses name a workspace function.
-            if name == from.name || !top && children.contains(&(from.id.as_str(), name)) {
-                continue;
-            }
-            self.resolve(from, name, false, &mut |mut r| {
-                if top {
-                    r.confidence = r.confidence.min(0.8);
-                    r.reason = "top-level call expression resolved to symbol".into();
-                    r.evidence
-                        .push(Evidence::new("top_level_call_site", &file.path, 0, 0, name));
-                } else {
-                    r.evidence.push(Evidence::symbol("call_site", from, name));
+            {
+                // A nested #define is a child even though it is not callable.
+                // Neither its declaration nor its uses name a workspace function.
+                if name == from.name || !top && children.contains(&(from.id.as_str(), name)) {
+                    continue;
                 }
-                emit(r);
-            });
-        }
+                self.resolve(from, name, false, &mut |mut r| {
+                    if top {
+                        r.confidence = r.confidence.min(0.8);
+                        r.reason = "top-level call expression resolved to symbol".into();
+                        r.evidence.push(Evidence::new(
+                            "top_level_call_site",
+                            &file.path,
+                            0,
+                            0,
+                            name,
+                        ));
+                    } else {
+                        r.evidence.push(Evidence::symbol("call_site", from, name));
+                    }
+                    if let (Some(sites), Some(tokens)) = (sites, &tokens) {
+                        sites.record(&r, name, offset, tokens);
+                    }
+                    emit(r);
+                });
+            }
+        };
         if !top && matches!(from.kind.as_str(), "function" | "method") {
-            super::full_calls::async_calls(
+            super::full_calls::scan_with_async(
                 from,
                 block,
-                |name| {
+                offset,
+                sites,
+                direct,
+                |name, _| {
                     let mut out = Vec::new();
                     self.resolve(from, name, false, &mut |r| out.push(r));
                     out
                 },
                 emit,
             );
+        } else {
+            direct(emit);
         }
         if let Some(stripped) = stripped {
             let (types, _) = super::full_calls::variables::field_types(from, &stripped);
@@ -316,6 +347,7 @@ impl<'a> Index<'a> {
                             .find(|f| f.kind == "field" && f.container_id == id && f.name == name)
                     },
                     emit,
+                    sites.map(|output| (output, offset)),
                 );
             }
         }
@@ -325,27 +357,155 @@ impl<'a> Index<'a> {
 // C++ default construction, direct initializers and pointer declarations put
 // the useful type on the left. The generic assignment scanner sees only the
 // right-hand side. Work on already-masked text so comments cannot add types.
-pub(super) fn cpp_locals(block: &str, methods: &mut super::full_calls::variables::Types) {
+// Java fields use the same lexical block boundaries. Java var and
+// C++ auto shadow a field even when the initializer has no known type.
+pub(super) fn scoped_locals(
+    block: &str,
+    methods: &mut super::full_calls::variables::Types,
+    language: &str,
+    scope_all: bool,
+) -> Shadows {
     use super::full_calls::variables::Source;
-    let statements = block.replace(';', ";\n");
+    let mut shadows = Shadows::new();
+    let mut scopes = Vec::<Vec<(&str, usize)>>::new();
+    let mut cursor = 0;
     let mut declared = HashMap::new();
-    for c in re!(r"(?m)(?:^|[;{}])[ \t]*(?:(?:const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed)[ \t]+)*(?:[A-Za-z_][A-Za-z_0-9]*[ \t]*::[ \t]*)*([A-Z][A-Za-z_0-9]*)(?:[ \t]*<[^<>;{}()]*>)?(?:[ \t]*[*&]+[ \t]*|[ \t]+)([A-Za-z_][A-Za-z_0-9]*)[ \t]*(?:;|\(|\{|=[^=])").captures_iter(&statements) {
+    let decl = re!(r"(?mx)
+        (?: ^ | [;{}] ) \s*
+        (?:(?:final|const|constexpr|consteval|static|volatile|mutable|thread_local|inline|extern|register|struct|class|typename|unsigned|signed) \s+)*
+        (?:[A-Za-z_]\w* \s* :: \s*)*
+        (auto | var | decltype\s*\(\s*auto\s*\) | (?:[A-Za-z_]\w*\s*\.\s*)*[A-Z][A-Za-z_0-9]*)
+        (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?
+        (?:\s* [*&]+ \s* | \s+) ([A-Za-z_][A-Za-z_0-9]*) \s*
+        (?: ; | \( | \{ | =[^=] )
+        | (?P<header> (?: \b(?:for|if|while|switch) | \] ) \s*
+          \( (?: [^(){}] | \([^(){}]*\) )* \) \s* (?: mutable \s*)? \{ )
+    ");
+    let constructor = if language == "Java" {
+        re!(r"^\s*=\s*new\s+((?:\w+\s*\.\s*)*[A-Z]\w*)\s*(?:<[^<>;{}()]*>\s*)?\(")
+    } else {
+        re!(r"^\s*=\s*(?:new\s+)?(?:\w+::)*([A-Z]\w*)\s*[(\{]")
+    };
+    let header_binding = re!(r"(?x)
+        (?: [(,] ) \s* (?:(?:final|const|volatile)\s+)* (?:\w+\s*::\s*)*
+        (auto|var|(?:\w+\s*\.\s*)*[A-Z]\w*) (?:\s* <[^<>;{}()]*>)? (?:\s+ (?:const|volatile))?
+        (?:\s* [*&]+ \s* | \s+) ([A-Za-z_]\w*) \s*
+    ");
+    let deduced_type =
+        |ty: &str| ty == "auto" || language == "Java" && ty == "var" || ty.starts_with("decltype");
+    // Restart at the delimiter so consecutive declarations keep their
+    // original offsets in the same masked text used by the call scanner.
+    let mut start = 0;
+    let mut advance = |end: usize, scopes: &mut Vec<Vec<(&str, usize)>>, shadows: &mut Shadows| {
+        for (i, b) in block.as_bytes()[cursor..end].iter().enumerate() {
+            match b {
+                b'{' => scopes.push(Vec::new()),
+                b'}' => {
+                    for (name, index) in scopes.pop().unwrap_or_default() {
+                        shadows.get_mut(name).unwrap()[index].range.end = cursor + i;
+                    }
+                }
+                _ => {}
+            }
+        }
+        cursor = end;
+    };
+    while let Some(c) = decl.captures_at(block, start) {
+        start = c.get(0).unwrap().end() - 1;
+        // Parameters and loop/condition variables belong to the
+        // following compound statement rather than the surrounding block.
+        if let Some(header) = c.name("header") {
+            advance(header.end(), &mut scopes, &mut shadows);
+            let lambda = header.as_str().starts_with(']');
+            for param in header_binding.captures_iter(header.as_str()) {
+                let after = &header.as_str()[param.get(0).unwrap().end()..];
+                if !(after.starts_with(':')
+                    || after.starts_with('=') && !after.starts_with("==")
+                    || lambda && after.starts_with([',', ')']))
+                {
+                    continue;
+                }
+                let name = param.get(2).unwrap();
+                let ty = &param[1];
+                if (language != "Java" && ty.contains('.'))
+                    || (!scope_all && !methods.contains_key(name.as_str()))
+                {
+                    continue;
+                }
+                let entries = shadows.entry(name.as_str().to_owned()).or_default();
+                scopes
+                    .last_mut()
+                    .unwrap()
+                    .push((name.as_str(), entries.len()));
+                entries.push(Shadow {
+                    range: header.start() + name.start()..block.len(),
+                    ty: if deduced_type(ty) {
+                        String::new()
+                    } else {
+                        ty.split_whitespace().collect()
+                    },
+                    source: Source::Local,
+                });
+            }
+            continue;
+        }
         let ty = c.get(1).unwrap().as_str();
         let name = c.get(2).unwrap().as_str();
-        let keyword = |word:&str| matches!(word,"NULL"|"TRUE"|"FALSE"|"return");
-        if keyword(ty) || keyword(name) || matches!(methods.get(name),Some((_,Source::Parameter))) {
+        let keyword = |word: &str| matches!(word, "NULL" | "TRUE" | "FALSE" | "return");
+        if keyword(ty) || keyword(name) || (language != "Java" && ty.contains('.')) {
+            continue;
+        }
+        let parameter = matches!(methods.get(name), Some((_, Source::Parameter)));
+        if ty == "var" && language != "Java" {
+            continue;
+        }
+        let deduced = deduced_type(ty);
+        if scope_all || parameter {
+            let id = c.get(2).unwrap();
+            let pos = id.start();
+            // A declaration wins over the extern even when deduction is
+            // unavailable. Only a direct constructor provides a known type.
+            let ty = if deduced {
+                constructor
+                    .captures(&block[id.end()..])
+                    .and_then(|c| c.get(1))
+                    .map_or("", |m| m.as_str())
+            } else {
+                ty
+            };
+            if !parameter {
+                // Remove any whole-body constructor guess for this local.
+                methods.remove(name);
+            }
+            advance(pos, &mut scopes, &mut shadows);
+            let entries = shadows.entry(name.to_owned()).or_default();
+            if let Some(scope) = scopes.last_mut() {
+                scope.push((name, entries.len()));
+            }
+            entries.push(Shadow {
+                range: pos..block.len(),
+                ty: ty.split_whitespace().collect(),
+                source: Source::Local,
+            });
+            continue;
+        }
+        if deduced {
             continue;
         }
         let value = declared.entry(name).or_insert(Some(ty));
-        if *value!=Some(ty) {
-            *value=None;
+        if *value != Some(ty) {
+            *value = None;
         }
+    }
+    if !shadows.is_empty() {
+        advance(block.len(), &mut scopes, &mut shadows);
     }
     for (name, ty) in declared {
         if let Some(ty) = ty {
             methods.insert(name.into(), (ty.into(), Source::Local));
         }
     }
+    shadows
 }
 #[cfg(test)]
 mod tests {
@@ -445,7 +605,7 @@ mod tests {
         let mut methods = Types::new();
         methods.insert("ledger".into(), ("Ledger".into(), Source::Parameter));
         methods.insert("ptr".into(), ("acct".into(), Source::Local));
-        cpp_locals("if (x) { Account ledger; } Ledger a; Ledger b(seed); const Ledger c{arg}; acct::Ledger* ptr = new acct::Ledger(); Ledger tmp; Account tmp;", &mut methods);
+        scoped_locals("if (x) { Account ledger; } Ledger a; Ledger b(seed); const Ledger c{arg}; acct::Ledger* ptr = new acct::Ledger(); Ledger tmp; Account tmp;", &mut methods, "C++", false);
         for name in ["ledger", "a", "b", "c", "ptr"] {
             assert_eq!(methods[name].0, "Ledger");
         }

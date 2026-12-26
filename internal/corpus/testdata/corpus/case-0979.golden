@@ -1,0 +1,40 @@
+stats files=1 parsed=1 symbols=10 relations=26 partial_failures=0 completeness=ok
+languages C#=semantic
+file "Report.cs" C#
+symbol C#:Report.cs:interface:IReport 1-1 "public interface IReport"
+symbol C#:Report.cs:method:IReport.Build 1-1 "string Build()" qualified "IReport.Build" in C#:Report.cs:interface:IReport
+symbol C#:Report.cs:class:PdfReport 2-2 "public class PdfReport : IReport"
+symbol C#:Report.cs:method:PdfReport.Build 2-2 "public string Build()" qualified "PdfReport.Build" in C#:Report.cs:class:PdfReport
+symbol C#:Report.cs:class:CsvReport 3-3 "public class CsvReport : IReport"
+symbol C#:Report.cs:method:CsvReport.Build 3-3 "public string Build()" qualified "CsvReport.Build" in C#:Report.cs:class:CsvReport
+symbol C#:Report.cs:class:Exporter 4-8 "public class Exporter"
+symbol C#:Report.cs:field:Exporter._report 5-5 "_report IReport" qualified "Exporter._report" in C#:Report.cs:class:Exporter
+symbol C#:Report.cs:method:Exporter.Exporter 6-6 "public Exporter(IReport report)" qualified "Exporter.Exporter" in C#:Report.cs:class:Exporter
+symbol C#:Report.cs:method:Exporter.Run 7-7 "public string Run()" qualified "Exporter.Run" in C#:Report.cs:class:Exporter
+CALLS C#:Report.cs:method:Exporter.Run -> C#:Report.cs:method:CsvReport.Build type_inferred 0.7 file/symbol
+CALLS C#:Report.cs:method:Exporter.Run -> C#:Report.cs:method:IReport.Build type_inferred 0.8 file/symbol
+CALLS C#:Report.cs:method:Exporter.Run -> C#:Report.cs:method:PdfReport.Build type_inferred 0.7 file/symbol
+CONTAINS C#:Report.cs:class:CsvReport -> C#:Report.cs:method:CsvReport.Build exact 1 file/symbol
+CONTAINS C#:Report.cs:class:Exporter -> C#:Report.cs:field:Exporter._report exact 1 file/symbol
+CONTAINS C#:Report.cs:class:Exporter -> C#:Report.cs:method:Exporter.Exporter exact 1 file/symbol
+CONTAINS C#:Report.cs:class:Exporter -> C#:Report.cs:method:Exporter.Run exact 1 file/symbol
+CONTAINS C#:Report.cs:class:PdfReport -> C#:Report.cs:method:PdfReport.Build exact 1 file/symbol
+CONTAINS C#:Report.cs:interface:IReport -> C#:Report.cs:method:IReport.Build exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:class:CsvReport exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:class:Exporter exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:class:PdfReport exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:field:Exporter._report exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:interface:IReport exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:CsvReport.Build exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:Exporter.Exporter exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:Exporter.Run exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:IReport.Build exact 1 file/symbol
+DEFINES file:Report.cs -> C#:Report.cs:method:PdfReport.Build exact 1 file/symbol
+IMPLEMENTS C#:Report.cs:class:CsvReport -> C#:Report.cs:interface:IReport exact 0.7 file/symbol
+IMPLEMENTS C#:Report.cs:class:PdfReport -> C#:Report.cs:interface:IReport exact 0.7 file/symbol
+OVERRIDES C#:Report.cs:method:CsvReport.Build -> C#:Report.cs:method:IReport.Build exact 0.85 module/symbol
+OVERRIDES C#:Report.cs:method:PdfReport.Build -> C#:Report.cs:method:IReport.Build exact 0.85 module/symbol
+PARAM_TYPE C#:Report.cs:method:Exporter.Exporter -> C#:Report.cs:interface:IReport exact 0.85 file/symbol
+USES_TYPE C#:Report.cs:class:Exporter -> C#:Report.cs:interface:IReport exact 0.85 file/symbol
+USES_TYPE C#:Report.cs:method:Exporter.Exporter -> C#:Report.cs:interface:IReport exact 0.85 file/symbol
+records sha256 853b094c4982499610ff280dd84bf926ac313a88608680f8df069208d56afb41

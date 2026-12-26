@@ -1,0 +1,11 @@
+fixture-archive v1
+file "main.ts" 157
+import { Util } from "./util";
+namespace LocalNs { export function ping() { return 1; } }
+export function calc() { return Util.add(1, 2) + LocalNs.ping(); }
+
+file "util.ts" 88
+export namespace Util {
+  export function add(a: number, b: number) { return a + b; }
+}
+

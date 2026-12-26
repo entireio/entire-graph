@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.py" 23
+def ok():
+    return 1
+
+file "app.js" 28
+function app() { return 1 }
+
+file "b.py" 37
+def broken(:
+    return (((
+class X(
+
+file "lib.rs" 39
+fn main() { helper(); }
+fn helper() {}
+

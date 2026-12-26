@@ -1,0 +1,29 @@
+stats files=3 parsed=3 symbols=6 relations=17 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "cache.ts" TypeScript
+file "pool.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:cache.ts:class:Cache 1-5 "class Cache"
+symbol TypeScript:cache.ts:method:Cache.create 2-4 "static create(): Cache" qualified "Cache.create" in TypeScript:cache.ts:class:Cache
+symbol TypeScript:cache.ts:function:local 7-9 "function local()"
+symbol TypeScript:pool.ts:class:Pool 1-3 "class Pool"
+symbol TypeScript:pool.ts:method:Pool.create 2-2 "static create(): Pool" qualified "Pool.create" in TypeScript:pool.ts:class:Pool
+symbol TypeScript:use.ts:function:build 3-5 "function build()"
+CALLS TypeScript:cache.ts:function:local -> TypeScript:cache.ts:method:Cache.create exact 0.82 file/symbol
+CALLS TypeScript:use.ts:function:build -> TypeScript:cache.ts:method:Cache.create type_inferred 0.82 module/symbol
+CONSTRUCTS TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.92 file/symbol
+CONSTRUCTS TypeScript:pool.ts:method:Pool.create -> TypeScript:pool.ts:class:Pool exact 0.92 file/symbol
+CONTAINS TypeScript:cache.ts:class:Cache -> TypeScript:cache.ts:method:Cache.create exact 1 file/symbol
+CONTAINS TypeScript:pool.ts:class:Pool -> TypeScript:pool.ts:method:Pool.create exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:class:Cache exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:function:local exact 1 file/symbol
+DEFINES file:cache.ts -> TypeScript:cache.ts:method:Cache.create exact 1 file/symbol
+DEFINES file:pool.ts -> TypeScript:pool.ts:class:Pool exact 1 file/symbol
+DEFINES file:pool.ts -> TypeScript:pool.ts:method:Pool.create exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:build exact 1 file/symbol
+IMPORTS file:use.ts -> file:cache.ts import_resolved 0.95 module/file
+RETURNS_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+RETURNS_TYPE TypeScript:pool.ts:method:Pool.create -> TypeScript:pool.ts:class:Pool exact 0.85 file/symbol
+USES_TYPE TypeScript:cache.ts:method:Cache.create -> TypeScript:cache.ts:class:Cache exact 0.85 file/symbol
+USES_TYPE TypeScript:pool.ts:method:Pool.create -> TypeScript:pool.ts:class:Pool exact 0.85 file/symbol
+records sha256 07f43cd69530e3791f489b7c5226c116b0be02e0356b1c6a9a9152eb8b0a0c14

@@ -1,0 +1,20 @@
+stats files=1 parsed=1 symbols=5 relations=10 partial_failures=0 completeness=ok
+languages C++=semantic
+file "t.cpp" C++
+external external:import:doctest.h import "doctest.h"
+symbol C++:t.cpp:function:add 2-2 "int add(int a, int b)"
+symbol C++:t.cpp:function:sub 3-3 "int sub(int a, int b)"
+symbol C++:t.cpp:function:CASE("addi 5-7 "TEST_CASE(\"addition works\")"
+symbol C++:t.cpp:function:CASE("subt 9-11 "TEST_CASE(\"subtraction works\")"
+symbol C++:t.cpp:function:after 12-12 "int after(int a)"
+CALLS C++:t.cpp:function:CASE("addi -> C++:t.cpp:function:add exact 0.92 file/symbol
+CALLS C++:t.cpp:function:CASE("subt -> C++:t.cpp:function:sub exact 0.92 file/symbol
+CALLS C++:t.cpp:function:after -> C++:t.cpp:function:add exact 0.92 file/symbol
+DATA_FLOWS C++:t.cpp:function:add -> C++:t.cpp:function:after exact 0.75 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:function:CASE("addi exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:function:CASE("subt exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:function:add exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:function:after exact 1 file/symbol
+DEFINES file:t.cpp -> C++:t.cpp:function:sub exact 1 file/symbol
+IMPORTS file:t.cpp -> external:import:doctest.h name_only 0.8 external/external
+records sha256 53ecffbc0ca9212ec59fd08e2463483bdda9ef44a8e7c5872a5c8c2d480641c8

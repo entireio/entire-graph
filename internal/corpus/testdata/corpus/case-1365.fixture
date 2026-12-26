@@ -1,0 +1,274 @@
+fixture-archive v1
+file "app/util.py" 74
+def count(xs):
+    return len(xs)
+
+def read(p):
+    return open(p).read()
+
+file "hard/__init__.py" 0
+
+file "hard/aliased.py" 301
+"""Aliased imports. The local name never matches the definition."""
+
+from hard.reexport_base import original_function as renamed
+import hard.reexport_base as base_mod
+
+
+def via_alias(n: int) -> int:
+    return renamed(n)
+
+
+def via_module_alias(n: int) -> int:
+    return base_mod.original_function(n)
+
+file "hard/conditional.py" 408
+"""Imports inside try/except and inside functions."""
+
+try:
+    from hard.reexport_base import original_function
+    HAVE_IT = True
+except ImportError:
+    original_function = None
+    HAVE_IT = False
+
+
+def maybe(n: int) -> int:
+    if not HAVE_IT:
+        return 0
+    return original_function(n)
+
+
+def function_local_import(n: int) -> int:
+    from hard.shadowed import process
+    return process([0] * n)
+
+file "hard/decorated.py" 606
+"""Decorators that wrap and rename, obscuring the call edge."""
+
+import functools
+
+
+def retrying(times: int):
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*a, **kw):
+            last = None
+            for _ in range(times):
+                try:
+                    return fn(*a, **kw)
+                except ValueError as e:
+                    last = e
+            raise last
+        return wrapper
+    return deco
+
+
+@retrying(3)
+def flaky(n: int) -> int:
+    if n < 0:
+        raise ValueError("negative")
+    return n * 2
+
+
+def calls_decorated(n: int) -> int:
+    return flaky(n)
+
+file "hard/deep_chain.py" 1330
+"""A 20-deep straight-line call chain in ONE file.
+
+GROUND TRUTH: changing step_00 reaches all 19 above it. Tests BFS depth
+limits — anything that caps at 8 or 10 will under-report.
+"""
+
+def step_00(n: int) -> int:
+    return n
+
+def step_01(n: int) -> int:
+    return step_00(n) + 1
+
+def step_02(n: int) -> int:
+    return step_01(n) + 1
+
+def step_03(n: int) -> int:
+    return step_02(n) + 1
+
+def step_04(n: int) -> int:
+    return step_03(n) + 1
+
+def step_05(n: int) -> int:
+    return step_04(n) + 1
+
+def step_06(n: int) -> int:
+    return step_05(n) + 1
+
+def step_07(n: int) -> int:
+    return step_06(n) + 1
+
+def step_08(n: int) -> int:
+    return step_07(n) + 1
+
+def step_09(n: int) -> int:
+    return step_08(n) + 1
+
+def step_10(n: int) -> int:
+    return step_09(n) + 1
+
+def step_11(n: int) -> int:
+    return step_10(n) + 1
+
+def step_12(n: int) -> int:
+    return step_11(n) + 1
+
+def step_13(n: int) -> int:
+    return step_12(n) + 1
+
+def step_14(n: int) -> int:
+    return step_13(n) + 1
+
+def step_15(n: int) -> int:
+    return step_14(n) + 1
+
+def step_16(n: int) -> int:
+    return step_15(n) + 1
+
+def step_17(n: int) -> int:
+    return step_16(n) + 1
+
+def step_18(n: int) -> int:
+    return step_17(n) + 1
+
+def step_19(n: int) -> int:
+    return step_18(n) + 1
+
+
+def entry_deep(n: int) -> int:
+    return step_19(n)
+
+file "hard/inheritance.py" 615
+"""Four-level inheritance with overrides at each level.
+
+GROUND TRUTH: a change to Base.compute must reach Leaf, which never
+redefines it.
+"""
+
+
+class Base:
+    def compute(self, n: int) -> int:
+        return n
+
+    def shared(self) -> str:
+        return "base"
+
+
+class Middle(Base):
+    def compute(self, n: int) -> int:
+        return super().compute(n) * 2
+
+
+class Derived(Middle):
+    def shared(self) -> str:
+        return "derived"
+
+
+class Leaf(Derived):
+    """Inherits compute from Middle and shared from Derived."""
+
+    def run(self, n: int) -> int:
+        return self.compute(n) + len(self.shared())
+
+file "hard/reexport_base.py" 152
+"""Original definition. Reached only through two layers of re-export."""
+
+
+def original_function(x: int) -> int:
+    return x * 7
+
+
+ORIGINAL_CONST = 42
+
+file "hard/reexport_leaf.py" 321
+"""Imports from the re-export, never from the original.
+
+GROUND TRUTH: a change to reexport_base MUST reach here, via reexport_mid.
+A graph that only matches direct imports will miss this edge.
+"""
+
+from hard.reexport_mid import original_function
+
+
+def uses_reexported(n: int) -> int:
+    return original_function(n) + 1
+
+file "hard/reexport_mid.py" 192
+"""Re-exports without using. Tests whether the graph follows the alias."""
+
+from hard.reexport_base import original_function, ORIGINAL_CONST
+
+__all__ = ["original_function", "ORIGINAL_CONST"]
+
+file "hard/self_recursive.py" 452
+"""Direct and mutual recursion. Must terminate the walk."""
+
+
+def factorial(n: int) -> int:
+    return 1 if n <= 1 else n * factorial(n - 1)
+
+
+def even(n: int) -> bool:
+    return True if n == 0 else odd(n - 1)
+
+
+def odd(n: int) -> bool:
+    return False if n == 0 else even(n - 1)
+
+
+def triple_a(n): return triple_b(n - 1) if n > 0 else 0
+def triple_b(n): return triple_c(n - 1) if n > 0 else 0
+def triple_c(n): return triple_a(n - 1) if n > 0 else 0
+
+file "hard/shadow_other.py" 178
+"""A DIFFERENT `process`. Same name, unrelated symbol."""
+
+
+def process(data: dict) -> int:
+    return len(data.keys())
+
+
+def other_caller() -> int:
+    return process({"a": 1})
+
+file "hard/shadowed.py" 316
+"""Two different symbols with the SAME name in one file's namespace.
+
+GROUND TRUTH: `process` here is NOT the same node as `process` in
+hard/shadow_other.py. Conflating them by bare name is a false edge.
+"""
+
+
+def process(data: list) -> int:
+    return len(data)
+
+
+def caller() -> int:
+    return process([1, 2, 3])
+
+file "hard/stdlib_shadow.py" 257
+"""Local symbols named after stdlib. Must not be confused with the real ones."""
+
+
+def open(path: str) -> str:
+    return "not the builtin: %s" % path
+
+
+def len(x) -> int:
+    return -1
+
+
+class dict:
+    pass
+
+
+def uses_shadows():
+    return open("/tmp/x")
+

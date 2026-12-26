@@ -1,0 +1,40 @@
+stats files=4 parsed=4 symbols=10 relations=23 partial_failures=0 completeness=ok
+languages Go=semantic JavaScript=semantic Python=semantic
+file "a.go" Go
+file "a.js" JavaScript
+file "doc/modul.py" Python
+file "main.py" Python
+symbol Go:a.go:function:世界 2-2 "func 世界() int"
+symbol Go:a.go:function:Run 3-3 "func Run() int"
+symbol JavaScript:a.js:function:café 1-1 "function café()"
+symbol JavaScript:a.js:function:run 2-2 "function run()"
+symbol Python:doc/modul.py:function:привет 1-2 "def привет()"
+symbol Python:doc/modul.py:function:вызов 4-5 "def вызов()"
+symbol Python:doc/modul.py:class:Größe 7-9 "class Größe"
+symbol Python:doc/modul.py:method:Größe.länge 8-9 "def länge(self)" qualified "Größe.länge" in Python:doc/modul.py:class:Größe
+symbol Python:doc/modul.py:function:use 11-12 "def use()"
+symbol Python:main.py:function:go 2-3 "def go()"
+CALLS Go:a.go:function:Run -> Go:a.go:function:世界 exact 0.92 file/symbol
+CALLS JavaScript:a.js:function:run -> JavaScript:a.js:function:café exact 0.92 file/symbol
+CALLS Python:doc/modul.py:function:use -> Python:doc/modul.py:method:Größe.länge type_inferred 0.8 file/symbol
+CALLS Python:doc/modul.py:function:вызов -> Python:doc/modul.py:function:привет exact 0.92 file/symbol
+CALLS Python:main.py:function:go -> Python:doc/modul.py:function:привет import_resolved 0.86 module/symbol
+CONSTRUCTS Python:doc/modul.py:function:use -> Python:doc/modul.py:class:Größe exact 0.92 file/symbol
+CONTAINS Python:doc/modul.py:class:Größe -> Python:doc/modul.py:method:Größe.länge exact 1 file/symbol
+DATA_FLOWS Go:a.go:function:世界 -> Go:a.go:function:Run exact 0.75 file/symbol
+DATA_FLOWS JavaScript:a.js:function:café -> JavaScript:a.js:function:run exact 0.75 file/symbol
+DATA_FLOWS Python:doc/modul.py:class:Größe -> Python:doc/modul.py:function:use exact 0.75 file/symbol
+DATA_FLOWS Python:doc/modul.py:function:привет -> Python:doc/modul.py:function:вызов exact 0.75 file/symbol
+DATA_FLOWS Python:doc/modul.py:function:привет -> Python:main.py:function:go import_resolved 0.75 module/symbol
+DEFINES file:a.go -> Go:a.go:function:Run exact 1 file/symbol
+DEFINES file:a.go -> Go:a.go:function:世界 exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:café exact 1 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:run exact 1 file/symbol
+DEFINES file:doc/modul.py -> Python:doc/modul.py:class:Größe exact 1 file/symbol
+DEFINES file:doc/modul.py -> Python:doc/modul.py:function:use exact 1 file/symbol
+DEFINES file:doc/modul.py -> Python:doc/modul.py:function:вызов exact 1 file/symbol
+DEFINES file:doc/modul.py -> Python:doc/modul.py:function:привет exact 1 file/symbol
+DEFINES file:doc/modul.py -> Python:doc/modul.py:method:Größe.länge exact 1 file/symbol
+DEFINES file:main.py -> Python:main.py:function:go exact 1 file/symbol
+IMPORTS file:main.py -> file:doc/modul.py import_resolved 0.88 module/file
+records sha256 d4a8a966b94ec7b33a013b3b2036b3632fa922f239d033e3ea6de4553897c6f9

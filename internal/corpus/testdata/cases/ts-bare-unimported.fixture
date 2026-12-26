@@ -1,0 +1,20 @@
+fixture-archive v1
+file "app/main.ts" 94
+import { used } from "../lib/arr";
+export function run() {
+  used(1);
+  return validate(3);
+}
+
+file "app/main2.js" 122
+const { used } = require("../lib/arr");
+function runjs() {
+  used(1);
+  return validate(3);
+}
+module.exports = { runjs };
+
+file "lib/arr.ts" 100
+export function validate(x: number) { return x > 0; }
+export function used(x: number) { return x; }
+

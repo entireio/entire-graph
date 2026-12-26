@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.php" 206
+<?php
+interface PaymentGateway {}
+class StripeGateway implements PaymentGateway {}
+class AppServiceProvider { public function register() { $this->app->bind(PaymentGateway::class, StripeGateway::class); } }
+

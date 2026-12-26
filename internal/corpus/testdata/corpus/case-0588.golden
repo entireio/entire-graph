@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Git Ignore=inventory-only Python=semantic
+file ".gitignore" Git Ignore
+file "keep.py" Python
+symbol Git Ignore:.gitignore:document:.gitignore 1-2 "git ignore document .gitignore" qualified ".gitignore"
+symbol Python:keep.py:function:keep 1-2 "def keep()"
+DEFINES file:.gitignore -> Git Ignore:.gitignore:document:.gitignore exact 1 file/symbol
+DEFINES file:keep.py -> Python:keep.py:function:keep exact 1 file/symbol
+records sha256 3cc45545671ca9ba3cf8ab7c2da82aae709aa1e2f02bde1b866689bf7a139b6b

@@ -1,0 +1,13 @@
+fixture-archive v1
+file "consumer.ts" 87
+import { thing } from "./index";
+export function consume() { return thing({ n: 1 }); }
+
+file "index.ts" 67
+export { thing } from "./thing";
+export type Opts = { n: number };
+
+file "thing.ts" 84
+import type { Opts } from "./index";
+export function thing(o: Opts) { return o.n; }
+

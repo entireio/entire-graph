@@ -1,0 +1,25 @@
+fixture-archive v1
+file "a.php" 620
+<?php
+class Bag {
+    public function empty() { return true; }
+    public function isset() { return true; }
+    public function unset() { return true; }
+    public function exit() { return true; }
+    public function die() { return true; }
+    public function list() { return []; }
+    public function array() { return []; }
+    public function eval() { return []; }
+    public function realfn() { return 1; }
+}
+function realfn($a) { return $a; }
+function user($x) {
+    if (empty($x)) { return; }
+    if (isset($x)) { unset($x); }
+    $q = array($x);
+    list($a, $b) = $q;
+    eval($x);
+    realfn($x);
+    die($x);
+}
+

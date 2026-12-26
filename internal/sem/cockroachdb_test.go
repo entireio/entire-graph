@@ -20,7 +20,7 @@ CREATE INDEX audit_id ON audit(id);
 `
 
 // Keep each form isolated as well as testing recovery across statements.
-// Both the provider parity test and the independent assertions use these files.
+// Both the provider ordering test and the independent assertions use these files.
 func writeCockroachFixtures(t *testing.T, repo string) {
 	t.Helper()
 	for path, source := range map[string]string{

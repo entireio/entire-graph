@@ -1,0 +1,70 @@
+stats files=5 parsed=5 symbols=20 relations=40 partial_failures=0 completeness=ok
+languages Java=semantic
+file "com/acme/Box.java" Java
+file "com/acme/File.java" Java
+file "com/acme/Greeter.java" Java
+file "com/acme/Nested.java" Java
+file "com/acme/Use.java" Java
+external external:import:java.util.function.Function import "java.util.function.Function"
+external external:type:Function type "Function"
+symbol Java:com/acme/Box.java:class:Box 2-2 "public class Box<T>"
+symbol Java:com/acme/Box.java:method:Box.Box 2-2 "public Box()" qualified "Box.Box" in Java:com/acme/Box.java:class:Box
+symbol Java:com/acme/File.java:class:File 2-2 "public class File"
+symbol Java:com/acme/File.java:method:File.File 2-2 "public File(String s)" qualified "File.File" in Java:com/acme/File.java:class:File
+symbol Java:com/acme/Greeter.java:class:Greeter 3-3 "public class Greeter"
+symbol Java:com/acme/Greeter.java:class:Impl 4-4 "class Impl implements Function<Greeter, String>"
+symbol Java:com/acme/Greeter.java:method:Impl.apply 4-4 "public String apply(Greeter g)" qualified "Impl.apply" in Java:com/acme/Greeter.java:class:Impl
+symbol Java:com/acme/Nested.java:class:Nested 2-6 "public class Nested"
+symbol Java:com/acme/Nested.java:class:Alpha 3-3 "static class Alpha" in Java:com/acme/Nested.java:class:Nested
+symbol Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526 3-3 "static class Builder" in Java:com/acme/Nested.java:class:Nested
+symbol Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727 3-3 "Builder()" qualified "Builder.Builder" in Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526
+symbol Java:com/acme/Nested.java:class:Beta 4-4 "static class Beta" in Java:com/acme/Nested.java:class:Nested
+symbol Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 4-4 "static class Builder" in Java:com/acme/Nested.java:class:Nested
+symbol Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727#2 4-4 "Builder()" qualified "Builder.Builder" in Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2
+symbol Java:com/acme/Nested.java:method:Nested.mk 5-5 "Object mk()" qualified "Nested.mk" in Java:com/acme/Nested.java:class:Nested
+symbol Java:com/acme/Use.java:class:Use 2-7 "public class Use"
+symbol Java:com/acme/Use.java:method:Use.raw 3-3 "Object raw()" qualified "Use.raw" in Java:com/acme/Use.java:class:Use
+symbol Java:com/acme/Use.java:method:Use.explicit 4-4 "Object explicit()" qualified "Use.explicit" in Java:com/acme/Use.java:class:Use
+symbol Java:com/acme/Use.java:method:Use.diamond 5-5 "Object diamond()" qualified "Use.diamond" in Java:com/acme/Use.java:class:Use
+symbol Java:com/acme/Use.java:method:Use.qualified 6-6 "Object qualified()" qualified "Use.qualified" in Java:com/acme/Use.java:class:Use
+CONSTRUCTS Java:com/acme/Nested.java:method:Nested.mk -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 import_resolved 0.86 module/symbol
+CONTAINS Java:com/acme/Box.java:class:Box -> Java:com/acme/Box.java:method:Box.Box exact 1 file/symbol
+CONTAINS Java:com/acme/File.java:class:File -> Java:com/acme/File.java:method:File.File exact 1 file/symbol
+CONTAINS Java:com/acme/Greeter.java:class:Impl -> Java:com/acme/Greeter.java:method:Impl.apply exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 -> Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727#2 exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526 -> Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727 exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Alpha exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Beta exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526 exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 exact 1 file/symbol
+CONTAINS Java:com/acme/Nested.java:class:Nested -> Java:com/acme/Nested.java:method:Nested.mk exact 1 file/symbol
+CONTAINS Java:com/acme/Use.java:class:Use -> Java:com/acme/Use.java:method:Use.diamond exact 1 file/symbol
+CONTAINS Java:com/acme/Use.java:class:Use -> Java:com/acme/Use.java:method:Use.explicit exact 1 file/symbol
+CONTAINS Java:com/acme/Use.java:class:Use -> Java:com/acme/Use.java:method:Use.qualified exact 1 file/symbol
+CONTAINS Java:com/acme/Use.java:class:Use -> Java:com/acme/Use.java:method:Use.raw exact 1 file/symbol
+DEFINES file:com/acme/Box.java -> Java:com/acme/Box.java:class:Box exact 1 file/symbol
+DEFINES file:com/acme/Box.java -> Java:com/acme/Box.java:method:Box.Box exact 1 file/symbol
+DEFINES file:com/acme/File.java -> Java:com/acme/File.java:class:File exact 1 file/symbol
+DEFINES file:com/acme/File.java -> Java:com/acme/File.java:method:File.File exact 1 file/symbol
+DEFINES file:com/acme/Greeter.java -> Java:com/acme/Greeter.java:class:Greeter exact 1 file/symbol
+DEFINES file:com/acme/Greeter.java -> Java:com/acme/Greeter.java:class:Impl exact 1 file/symbol
+DEFINES file:com/acme/Greeter.java -> Java:com/acme/Greeter.java:method:Impl.apply exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Alpha exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Beta exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526 exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Builder#sig:f09f6fada08eb526#2 exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:class:Nested exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727 exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:method:Builder.Builder#sig:b829df6207ea5727#2 exact 1 file/symbol
+DEFINES file:com/acme/Nested.java -> Java:com/acme/Nested.java:method:Nested.mk exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:class:Use exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.diamond exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.explicit exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.qualified exact 1 file/symbol
+DEFINES file:com/acme/Use.java -> Java:com/acme/Use.java:method:Use.raw exact 1 file/symbol
+IMPLEMENTS Java:com/acme/Greeter.java:class:Impl -> external:type:Function name_only 0.8 external/external
+IMPORTS file:com/acme/Greeter.java -> external:import:java.util.function.Function name_only 0.8 external/external
+PARAM_TYPE Java:com/acme/Greeter.java:method:Impl.apply -> Java:com/acme/Greeter.java:class:Greeter import_resolved 0.85 module/symbol
+USES_TYPE Java:com/acme/Greeter.java:class:Impl -> Java:com/acme/Greeter.java:class:Greeter import_resolved 0.85 module/symbol
+USES_TYPE Java:com/acme/Greeter.java:method:Impl.apply -> Java:com/acme/Greeter.java:class:Greeter import_resolved 0.85 module/symbol
+records sha256 c605badad549aa83787090c36e07e70b860d83bd5f679c1da538fb96f879bc37

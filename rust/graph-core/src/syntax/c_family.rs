@@ -398,13 +398,14 @@ fn walk(root: Node, src: &[u8], cpp: bool, out: &mut Vec<Entity>) -> bool {
                     }
                 }
             }
-            b"class_specifier" | b"struct_specifier" | b"enum_specifier"
+            b"class_specifier" | b"struct_specifier" | b"enum_specifier" | b"union_specifier"
                 if n.ty() == b"class_specifier" || n.field(b"body").is_some() =>
             {
                 if n.field(b"name").is_some() {
                     let kind = match n.ty() {
                         b"class_specifier" => "class",
                         b"struct_specifier" => "struct",
+                        b"union_specifier" => "union",
                         _ => "enum",
                     };
                     // Specializations carry a template_type rather than a
@@ -553,6 +554,68 @@ fn supplement(src: &[u8], cpp: bool, out: &mut Vec<Entity>) {
         }
     }
 }
+
+// The grammar inserts a missing identifier for C padding and a missing
+// semicolon for standalone C++ macro invocations. Only accept those exact
+// leaves. A malformed width, argument list or unrelated error still fails.
+fn only_implicit_tokens(root: Node, src: &[u8], cpp: bool) -> bool {
+    let mut stack = vec![(root, 0)];
+    while let Some((node, depth)) = stack.pop() {
+        if depth >= LIMIT || node.ty() == b"ERROR" || unsafe { ts_node_is_missing(node) } {
+            return false;
+        }
+        let children = node.all_children();
+        let mut errors = children
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.has_error())
+            .peekable();
+        if errors.peek().is_none() {
+            return false;
+        }
+        for (i, &child) in errors {
+            if !unsafe { ts_node_is_missing(child) } {
+                stack.push((child, depth + 1));
+                continue;
+            }
+            if !cpp
+                && node.ty() == b"field_declaration"
+                && child.ty() == b"field_identifier"
+                && children[i + 1..]
+                    .iter()
+                    .find(|c| c.ty() != b"comment")
+                    .is_some_and(|c| c.ty() == b"bitfield_clause" && !c.has_error())
+            {
+                continue;
+            }
+            if cpp && depth == 1 && node.ty() == b"expression_statement" && child.ty() == b";" {
+                if let Some(id) = children
+                    .iter()
+                    .find(|c| c.ty() == b"call_expression")
+                    .and_then(|c| c.field(b"function"))
+                {
+                    let name = id.text(src);
+                    if id.ty() == b"identifier"
+                        && name.iter().any(u8::is_ascii_uppercase)
+                        && name
+                            .iter()
+                            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
+                    {
+                        continue;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+    true
+}
+
+// The C++ source as the parser sees it, with offsets preserved.
+pub(super) fn masked(src: &[u8]) -> Vec<u8> {
+    mask::mask(src, true)
+}
+
 pub(crate) fn parse(file: &File) -> Parsed {
     let path = &file.path;
     let src = &file.content;
@@ -579,10 +642,16 @@ pub(crate) fn parse(file: &File) -> Parsed {
         return parsed;
     };
     let root = unsafe { ts_tree_root_node(tree.0) };
+    if !cpp {
+        parsed.call_exclusions = call_sites::Exclusions::Native(call_sites::c_exclusions(root));
+        if file.cached {
+            return parsed;
+        }
+    }
     let exceeded = walk(root, src, cpp, &mut parsed.entities);
     supplement(src, cpp, &mut parsed.entities);
     order::sort(&mut parsed.entities);
-    if root.has_error() {
+    if root.has_error() && !only_implicit_tokens(root, src, cpp) {
         let mut detail = syntax_errors(root, src, 0);
         if exceeded {
             detail.push_str(&format!("; AST nesting also exceeded the {LIMIT}-level walk limit, so declarations nested deeper than that were not extracted"));
@@ -700,5 +769,36 @@ mod tests {
         assert_eq!(named("C.callback").kind, "field");
         assert_eq!(named("C.Stop").signature, "void Stop()");
         assert!(named("C.Start").bodyless);
+    }
+
+    #[test]
+    fn cpp_typedef_of_a_function_like_macro_parses_like_c() {
+        // tree-sitter's own array.h: the C grammar accepts the macro in type
+        // position, the C++ grammar needs its argument list masked.
+        let src = "#ifdef __cplusplus\nextern \"C\" {\n#endif\n#define Array(T) struct { T *contents; }\ntypedef Array(void) Array;\nstatic inline void grow(Array *self) {}\n#ifdef __cplusplus\n}\n#endif\n";
+        let names = |p: &Parsed| -> Vec<(String, String)> {
+            p.entities
+                .iter()
+                .map(|e| (e.kind.clone(), e.name.clone()))
+                .collect()
+        };
+        let c = raw("C", src);
+        let cpp = raw("C++", src);
+        assert!(c.failures.is_empty(), "{:?}", c.failures);
+        assert!(cpp.failures.is_empty(), "{:?}", cpp.failures);
+        assert_eq!(names(&cpp), names(&c));
+        assert!(names(&cpp).contains(&("function".into(), "grow".into())));
+        // A typedef that is a real declarator, and a genuine syntax error
+        // beside the macro typedef, keep their meaning.
+        assert!(raw("C++", "typedef int (fn_t)(void);\n")
+            .failures
+            .is_empty());
+        // Type operators are not macros: their arguments stay.
+        let decltype = raw("C++", "typedef decltype(nullptr) nullptr_t;\n");
+        assert!(decltype.failures.is_empty(), "{:?}", decltype.failures);
+        let src = b"typedef decltype(nullptr) nullptr_t;\ntypedef __typeof__(x) T;\n";
+        assert_eq!(mask::mask(src, true), src);
+        let broken = raw("C++", "typedef Array(void) Array;\nint f( {\n");
+        assert_eq!(broken.failures[0].code, "E_PARSE_ERROR");
     }
 }

@@ -1,0 +1,7 @@
+fixture-archive v1
+file "a.php" 178
+<?php
+class OrderPlaced {}
+class SendReceipt { public function handle() {} }
+class EventServiceProvider { protected $listen = [ OrderPlaced::class => [ SendReceipt::class ] ]; }
+

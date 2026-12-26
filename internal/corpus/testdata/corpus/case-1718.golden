@@ -1,0 +1,27 @@
+stats files=6 parsed=6 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "a -> b.ts" TypeScript
+file "données.ts" TypeScript
+file "main.ts" TypeScript
+file "plain.ts" TypeScript
+file "wörk -> tree.ts" TypeScript
+file "新しい.ts" TypeScript
+external external:import:./日本語 import "./日本語"
+symbol TypeScript:a -> b.ts:function:arrow 1-1 "function arrow()"
+symbol TypeScript:a -> b.ts:function:added 2-2 "function added()"
+symbol TypeScript:données.ts:function:renamedUni 1-1 "function renamedUni()"
+symbol TypeScript:main.ts:function:m 3-3 "function m()"
+symbol TypeScript:plain.ts:function:plain 1-1 "function plain()"
+symbol TypeScript:wörk -> tree.ts:function:wt 1-1 "function wt()"
+symbol TypeScript:新しい.ts:function:uni 1-1 "function uni()"
+CALLS TypeScript:main.ts:function:m -> TypeScript:a -> b.ts:function:arrow import_resolved 0.86 module/symbol
+DEFINES file:a -> b.ts -> TypeScript:a -> b.ts:function:added exact 1 file/symbol
+DEFINES file:a -> b.ts -> TypeScript:a -> b.ts:function:arrow exact 1 file/symbol
+DEFINES file:données.ts -> TypeScript:données.ts:function:renamedUni exact 1 file/symbol
+DEFINES file:main.ts -> TypeScript:main.ts:function:m exact 1 file/symbol
+DEFINES file:plain.ts -> TypeScript:plain.ts:function:plain exact 1 file/symbol
+DEFINES file:wörk -> tree.ts -> TypeScript:wörk -> tree.ts:function:wt exact 1 file/symbol
+DEFINES file:新しい.ts -> TypeScript:新しい.ts:function:uni exact 1 file/symbol
+IMPORTS file:main.ts -> external:import:./日本語 name_only 0.8 external/external
+IMPORTS file:main.ts -> file:a -> b.ts import_resolved 0.95 module/file
+records sha256 674f0dc754df17bee06e3ccf42d801ced6de7d6102c1ecc43bccd4fb9f4b2266

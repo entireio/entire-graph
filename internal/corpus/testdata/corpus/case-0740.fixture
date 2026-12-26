@@ -1,0 +1,67 @@
+fixture-archive v1
+file "Over.cs" 231
+class OverC {
+    void Run(string s) {
+        A();
+    }
+    void Run(int x, int y) {
+        B();
+    }
+    void A() {
+    }
+    void B() {
+    }
+    void C1() {
+        Run("x");
+    }
+    void C2() {
+        Run(1, 2);
+    }
+}
+
+file "Over.java" 163
+class OverJ {
+    void run(String s) {
+    }
+    void run(int x, int y) {
+    }
+    void c1() {
+        run("x");
+    }
+    void c2() {
+        run(1, 2);
+    }
+}
+
+file "Over.kt" 224
+class OverK {
+    fun run(s: String) {
+        a()
+    }
+    fun run(x: Int, y: Int) {
+        b()
+    }
+    fun a() {
+    }
+    fun b() {
+    }
+    fun c1() {
+        run("x")
+    }
+    fun c2() {
+        run(1, 2)
+    }
+}
+
+file "over.cpp" 116
+void runo(const char* s) {
+}
+void runo(int x, int y) {
+}
+void c1() {
+    runo("x");
+}
+void c2() {
+    runo(1, 2);
+}
+

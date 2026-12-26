@@ -1,0 +1,23 @@
+stats files=1 parsed=1 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "m.py" Python
+symbol Python:m.py:class:A 1-13 "class A"
+symbol Python:m.py:method:A.total 2-4 "def total(self)" qualified "A.total" in Python:m.py:class:A
+symbol Python:m.py:method:A.helper 6-7 "def helper(self)" qualified "A.helper" in Python:m.py:class:A
+symbol Python:m.py:method:A.use 9-10 "def use(self)" qualified "A.use" in Python:m.py:class:A
+symbol Python:m.py:method:A.use_call 12-13 "def use_call(self)" qualified "A.use_call" in Python:m.py:class:A
+symbol Python:m.py:function:f 15-16 "def f(a: A)"
+CALLS Python:m.py:method:A.use_call -> Python:m.py:method:A.helper type_inferred 0.9 file/symbol
+CONTAINS Python:m.py:class:A -> Python:m.py:method:A.helper exact 1 file/symbol
+CONTAINS Python:m.py:class:A -> Python:m.py:method:A.total exact 1 file/symbol
+CONTAINS Python:m.py:class:A -> Python:m.py:method:A.use exact 1 file/symbol
+CONTAINS Python:m.py:class:A -> Python:m.py:method:A.use_call exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:class:A exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:function:f exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:method:A.helper exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:method:A.total exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:method:A.use exact 1 file/symbol
+DEFINES file:m.py -> Python:m.py:method:A.use_call exact 1 file/symbol
+PARAM_TYPE Python:m.py:function:f -> Python:m.py:class:A exact 0.85 file/symbol
+USES_TYPE Python:m.py:function:f -> Python:m.py:class:A exact 0.85 file/symbol
+records sha256 997dd61bb20b0daad1a4517d8273de5e437d038e22da3636d6157257f8715937

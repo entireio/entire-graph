@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sync"
 )
 
 // capturedIgnoreFile is one immutable input to the ignore policy used by a
@@ -77,6 +78,9 @@ func CaptureProviderCachePolicy(repo string, options ProviderSnapshotOptions) (P
 		return ProviderSnapshotOptions{}, err
 	}
 	options.cachePolicy = policy
+	// Compute on first use only. Each new transaction must detect executable
+	// replacements, so the digest never outlives the captured options.
+	options.engineDigest = sync.OnceValues(cacheEngineDigest)
 	return options, nil
 }
 
@@ -247,6 +251,9 @@ func (matcher *ignoreMatcher) loadCaptured(input capturedIgnoreFile, includeMode
 // writeCacheKey binds the ordered explicit files and the optional
 // .graphignore to a cache key without consulting the filesystem.
 func (policy *capturedIgnorePolicy) writeCacheKey(writer io.Writer) {
+	// v3: a negation can no longer re-include a path below an excluded
+	// directory, and a basename rule names the file before its directories.
+	writeCacheKeyString(writer, "ignore-semantics", "nested-graphignore-v3")
 	for groupIndex, group := range [][]capturedIgnoreFile{policy.ignoreFiles, policy.includeFiles} {
 		writeCacheKeyString(writer, "path-group", fmt.Sprintf("%d", groupIndex))
 		for _, input := range group {

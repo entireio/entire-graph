@@ -1,0 +1,18 @@
+fixture-archive v1
+file "src/app/api/checkout/route.ts" 120
+import { charge } from "../../../lib/pay";
+export async function POST(req: Request) { return Response.json(charge()); }
+
+file "src/app/checkout/page.jsx" 50
+export default function Page() { return <div/>; }
+
+file "src/app/checkout/page.tsx" 108
+import { charge } from "../../lib/pay";
+export default function CheckoutPage() { charge(); return <div/>; }
+
+file "src/lib/pay.ts" 39
+export function charge() { return 1; }
+
+file "src/pages/api/legacy.ts" 59
+export default function handler(req, res) { res.json(1); }
+

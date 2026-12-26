@@ -1,0 +1,13 @@
+       IDENTIFICATION DIVISION.
+       PROGRAM-ID. LEDGER.
+       DATA DIVISION.
+       WORKING-STORAGE SECTION.
+       COPY ENTRY.
+       PROCEDURE DIVISION.
+           PERFORM MAIN
+           GOBACK.
+       MAIN SECTION.
+           PERFORM POST-ENTRY.
+       POST-ENTRY.
+           CALL "checker" USING ACCOUNT-ID.
+           EXIT.

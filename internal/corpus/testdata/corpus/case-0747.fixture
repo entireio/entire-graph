@@ -1,0 +1,33 @@
+fixture-archive v1
+file "db/db.go" 135
+package db
+
+import "example.com/m/util"
+
+func Add(ch chan int, s []int) int {
+	close(ch)
+	copy(s, s)
+	return min(1, 2) + util.Real()
+}
+
+file "go.mod" 30
+module example.com/m
+
+go 1.22
+
+file "noimp/n.go" 72
+package noimp
+
+func N(ch chan int) int {
+	close(ch)
+	return min(3, 4)
+}
+
+file "util/u.go" 120
+package util
+
+func min(a, b int) int { return a }
+func close(x int) {}
+func copy(x int) {}
+func Real() int { return 1 }
+

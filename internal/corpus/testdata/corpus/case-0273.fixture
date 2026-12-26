@@ -1,0 +1,22 @@
+fixture-archive v1
+file "Main.java" 208
+import pkg.Status;
+public class Main {
+    public void viaLocal() { Status s = new Status(); s.log(); }
+    public void viaParam(Status s) { s.log(); }
+    public void viaStaticField() { Status.OK.log(); }
+}
+
+file "other/Level.java" 63
+package other;
+public class Level {
+    public void log() {}
+}
+
+file "pkg/Status.java" 112
+package pkg;
+public class Status {
+    public static final Status OK = new Status();
+    public void log() {}
+}
+

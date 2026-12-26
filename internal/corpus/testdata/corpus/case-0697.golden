@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=7 relations=14 partial_failures=0 completeness=ok
+languages Scala=semantic
+file "Ctx.scala" Scala
+symbol Scala:Ctx.scala:trait:Ordering2 1-1 "trait Ordering2[A]"
+symbol Scala:Ctx.scala:class:Item 2-2 "class Item"
+symbol Scala:Ctx.scala:class:Sorter 3-7 "object Sorter"
+symbol Scala:Ctx.scala:method:Sorter.sort 4-4 "def sort[A: Ordering2](xs: List[A]): List[A] =" qualified "Sorter.sort" in Scala:Ctx.scala:class:Sorter
+symbol Scala:Ctx.scala:method:Sorter.plain 5-5 "def plain(x: Item): Item =" qualified "Sorter.plain" in Scala:Ctx.scala:class:Sorter
+symbol Scala:Ctx.scala:method:Sorter.generic 6-6 "def generic[T](x: T): T =" qualified "Sorter.generic" in Scala:Ctx.scala:class:Sorter
+symbol Scala:Ctx.scala:class:T 8-8 "class T"
+CONTAINS Scala:Ctx.scala:class:Sorter -> Scala:Ctx.scala:method:Sorter.generic exact 1 file/symbol
+CONTAINS Scala:Ctx.scala:class:Sorter -> Scala:Ctx.scala:method:Sorter.plain exact 1 file/symbol
+CONTAINS Scala:Ctx.scala:class:Sorter -> Scala:Ctx.scala:method:Sorter.sort exact 1 file/symbol
+DEFINES file:Ctx.scala -> Scala:Ctx.scala:class:Item exact 1 file/symbol
+DEFINES file:Ctx.scala -> Scala:Ctx.scala:class:Sorter exact 1 file/symbol
+DEFINES file:Ctx.scala -> Scala:Ctx.scala:class:T exact 1 file/symbol
+DEFINES file:Ctx.scala -> Scala:Ctx.scala:method:Sorter.generic exact 1 file/symbol
+DEFINES file:Ctx.scala -> Scala:Ctx.scala:method:Sorter.plain exact 1 file/symbol
+DEFINES file:Ctx.scala -> Scala:Ctx.scala:method:Sorter.sort exact 1 file/symbol
+DEFINES file:Ctx.scala -> Scala:Ctx.scala:trait:Ordering2 exact 1 file/symbol
+PARAM_TYPE Scala:Ctx.scala:method:Sorter.plain -> Scala:Ctx.scala:class:Item exact 0.85 file/symbol
+RETURNS_TYPE Scala:Ctx.scala:method:Sorter.plain -> Scala:Ctx.scala:class:Item exact 0.85 file/symbol
+USES_TYPE Scala:Ctx.scala:method:Sorter.plain -> Scala:Ctx.scala:class:Item exact 0.85 file/symbol
+USES_TYPE Scala:Ctx.scala:method:Sorter.sort -> Scala:Ctx.scala:trait:Ordering2 exact 0.85 file/symbol
+records sha256 7bcc386582cda909812703480927a669fa05834bf7098325d682545926f408e4

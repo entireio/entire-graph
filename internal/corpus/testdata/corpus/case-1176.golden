@@ -1,0 +1,24 @@
+stats files=1 parsed=1 symbols=6 relations=14 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "f.ts" TypeScript
+symbol TypeScript:f.ts:function:helper 1-1 "function helper()"
+symbol TypeScript:f.ts:function:outer 2-7 "function outer()"
+symbol TypeScript:f.ts:function:load 3-3 "load = () =>" in TypeScript:f.ts:function:outer
+symbol TypeScript:f.ts:function:save 4-4 "save = function ()" in TypeScript:f.ts:function:outer
+symbol TypeScript:f.ts:method:read 6-6 "read()" in TypeScript:f.ts:function:outer
+symbol TypeScript:f.ts:function:ctl 8-8 "function ctl()"
+CALLS TypeScript:f.ts:function:ctl -> TypeScript:f.ts:function:helper exact 0.92 file/symbol
+CALLS TypeScript:f.ts:function:load -> TypeScript:f.ts:function:helper exact 0.92 file/symbol
+CALLS TypeScript:f.ts:function:outer -> TypeScript:f.ts:function:helper exact 0.92 file/symbol
+CALLS TypeScript:f.ts:function:save -> TypeScript:f.ts:function:load exact 0.92 file/symbol
+CALLS TypeScript:f.ts:method:read -> TypeScript:f.ts:function:save exact 0.92 file/symbol
+CONTAINS TypeScript:f.ts:function:outer -> TypeScript:f.ts:function:load exact 1 file/symbol
+CONTAINS TypeScript:f.ts:function:outer -> TypeScript:f.ts:function:save exact 1 file/symbol
+CONTAINS TypeScript:f.ts:function:outer -> TypeScript:f.ts:method:read exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:ctl exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:helper exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:load exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:outer exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:function:save exact 1 file/symbol
+DEFINES file:f.ts -> TypeScript:f.ts:method:read exact 1 file/symbol
+records sha256 aa2e1d2b6867f41dabbcffa33f23eff82683209be8b017e3d8dd391bce773a62

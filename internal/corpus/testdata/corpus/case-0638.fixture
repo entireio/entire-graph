@@ -1,0 +1,24 @@
+fixture-archive v1
+file "src/page.ts" 162
+export function render(v: any) {
+  String(v);
+  Number(v);
+  parseInt(v);
+  fetch('/x');
+  Widget(v);
+  helper(v);
+  new URL(v);
+  new Map();
+  console.log(v);
+}
+
+file "src/util.ts" 334
+export function String(v: any) { return v; }
+export function Number(v: any) { return v; }
+export function parseInt(v: any) { return v; }
+export function fetch(u: any) { return u; }
+export function Widget(v: any) { return v; }
+export function helper(v: any) { return v; }
+export class URL { parse() {} }
+export class Map { get2() {} }
+

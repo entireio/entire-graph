@@ -1,0 +1,39 @@
+stats files=4 parsed=4 symbols=14 relations=18 partial_failures=0 completeness=ok
+languages Clojure=semantic
+file "src/app/core.clj" Clojure
+file "src/app/shared.cljc" Clojure
+file "src/app/util.clj" Clojure
+file "task.bb" Clojure
+symbol Clojure:src/app/core.clj:interface:Shape 6-7 "(defprotocol Shape"
+symbol Clojure:src/app/core.clj:class:Circle 9-11 "(defrecord Circle [r]"
+symbol Clojure:src/app/core.clj:function:render#sig:c6e0acb21bed12a7 13-13 "(defmulti render"
+symbol Clojure:src/app/core.clj:function:render#sig:a373268b4fb60803 14-14 "(defmethod render"
+symbol Clojure:src/app/core.clj:function:local-callee 16-16 "(defn local-callee [x]"
+symbol Clojure:src/app/core.clj:function:caller 17-18 "(defn caller [x]"
+symbol Clojure:src/app/core.clj:function:quoted-only 20-21 "(defn quoted-only [x]"
+symbol Clojure:src/app/core.clj:function:commented 23-26 "(defn commented [x]"
+symbol Clojure:src/app/core.clj:function:my-macro 28-28 "(defmacro my-macro [x]"
+symbol Clojure:src/app/shared.cljc:function:shared-fn 2-4 "(defn shared-fn [x]"
+symbol Clojure:src/app/util.clj:function:helper 3-3 "(defn helper [x]"
+symbol Clojure:src/app/util.clj:function:private-helper 4-4 "(defn- private-helper [x]"
+symbol Clojure:src/app/util.clj:variable:answer 5-5 "(def answer"
+symbol Clojure:task.bb:function:bb-fn 3-3 "(defn bb-fn [x]"
+CALLS Clojure:src/app/core.clj:function:caller -> Clojure:src/app/core.clj:function:local-callee exact 0.92 file/symbol
+CALLS Clojure:src/app/core.clj:function:caller -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/core.clj:function:render#sig:a373268b4fb60803 -> Clojure:src/app/util.clj:function:helper name_only 0.68 workspace/symbol
+CALLS Clojure:src/app/util.clj:function:private-helper -> Clojure:src/app/util.clj:function:helper exact 0.92 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:class:Circle exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:caller exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:commented exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:local-callee exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:my-macro exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:quoted-only exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:render#sig:a373268b4fb60803 exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:function:render#sig:c6e0acb21bed12a7 exact 1 file/symbol
+DEFINES file:src/app/core.clj -> Clojure:src/app/core.clj:interface:Shape exact 1 file/symbol
+DEFINES file:src/app/shared.cljc -> Clojure:src/app/shared.cljc:function:shared-fn exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:helper exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:function:private-helper exact 1 file/symbol
+DEFINES file:src/app/util.clj -> Clojure:src/app/util.clj:variable:answer exact 1 file/symbol
+DEFINES file:task.bb -> Clojure:task.bb:function:bb-fn exact 1 file/symbol
+records sha256 2b7e2b62c41cc6009e729c1e604a0e80b2ff40214f46f8bab47bfddb090f7708

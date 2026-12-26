@@ -1,0 +1,82 @@
+stats files=1 parsed=1 symbols=22 relations=56 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "A.kt" Kotlin
+symbol Kotlin:A.kt:class:Tag 3-3 "annotation class Tag(val v: String)"
+symbol Kotlin:A.kt:method:Tag.constructor 3-3 "(val v: String)" qualified "Tag.constructor" in Kotlin:A.kt:class:Tag
+symbol Kotlin:A.kt:field:Tag.v 3-3 "v String" qualified "Tag.v" in Kotlin:A.kt:class:Tag
+symbol Kotlin:A.kt:class:Other 4-4 "annotation class Other"
+symbol Kotlin:A.kt:class:Third 5-5 "annotation class Third"
+symbol Kotlin:A.kt:class:TwoBare 7-9 "@Other @Third class TwoBare"
+symbol Kotlin:A.kt:method:TwoBare.g1 8-8 "fun g1(): Int" qualified "TwoBare.g1" in Kotlin:A.kt:class:TwoBare
+symbol Kotlin:A.kt:class:TwoArgs 11-13 "@Tag(\"x\") @Tag(\"y\") data class TwoArgs(val a: Int)"
+symbol Kotlin:A.kt:field:TwoArgs.a 11-11 "a Int" qualified "TwoArgs.a" in Kotlin:A.kt:class:TwoArgs
+symbol Kotlin:A.kt:method:TwoArgs.constructor 11-11 "(val a: Int)" qualified "TwoArgs.constructor" in Kotlin:A.kt:class:TwoArgs
+symbol Kotlin:A.kt:method:TwoArgs.g2 12-12 "fun g2(): Int" qualified "TwoArgs.g2" in Kotlin:A.kt:class:TwoArgs
+symbol Kotlin:A.kt:class:TwoBareLines 15-19 "@Other @Third class TwoBareLines"
+symbol Kotlin:A.kt:method:TwoBareLines.g3 18-18 "fun g3(): Int" qualified "TwoBareLines.g3" in Kotlin:A.kt:class:TwoBareLines
+symbol Kotlin:A.kt:class:Host 21-24 "class Host"
+symbol Kotlin:A.kt:method:Host.g4 22-22 "@Other @Third fun g4(): Int" qualified "Host.g4" in Kotlin:A.kt:class:Host
+symbol Kotlin:A.kt:method:Host.g5 23-23 "@Tag(\"x\") @Other fun g5(): Int" qualified "Host.g5" in Kotlin:A.kt:class:Host
+symbol Kotlin:A.kt:function:top 26-26 "@Other @Third fun top(): Int"
+symbol Kotlin:A.kt:class:Obj 28-30 "@Other @Third object Obj"
+symbol Kotlin:A.kt:method:Obj.g6 29-29 "fun g6(): Int" qualified "Obj.g6" in Kotlin:A.kt:class:Obj
+symbol Kotlin:A.kt:interface:Iface 32-34 "@Other @Third interface Iface"
+symbol Kotlin:A.kt:method:Iface.g7 33-33 "fun g7(): Int" qualified "Iface.g7" in Kotlin:A.kt:interface:Iface
+symbol Kotlin:A.kt:function:helper 36-36 "fun helper(): Int"
+CALLS Kotlin:A.kt:function:top -> Kotlin:A.kt:function:helper exact 0.92 file/symbol
+CALLS Kotlin:A.kt:method:Host.g4 -> Kotlin:A.kt:function:helper exact 0.92 file/symbol
+CALLS Kotlin:A.kt:method:Host.g5 -> Kotlin:A.kt:function:helper exact 0.92 file/symbol
+CALLS Kotlin:A.kt:method:Obj.g6 -> Kotlin:A.kt:function:helper exact 0.92 file/symbol
+CALLS Kotlin:A.kt:method:TwoArgs.g2 -> Kotlin:A.kt:function:helper exact 0.92 file/symbol
+CALLS Kotlin:A.kt:method:TwoBare.g1 -> Kotlin:A.kt:function:helper exact 0.92 file/symbol
+CALLS Kotlin:A.kt:method:TwoBareLines.g3 -> Kotlin:A.kt:function:helper exact 0.92 file/symbol
+CONSTRUCTS Kotlin:A.kt:method:Host.g5 -> Kotlin:A.kt:class:Tag exact 0.92 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:method:Host.g4 exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Host -> Kotlin:A.kt:method:Host.g5 exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Obj -> Kotlin:A.kt:method:Obj.g6 exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Tag -> Kotlin:A.kt:field:Tag.v exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:Tag -> Kotlin:A.kt:method:Tag.constructor exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:TwoArgs -> Kotlin:A.kt:field:TwoArgs.a exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:TwoArgs -> Kotlin:A.kt:method:TwoArgs.constructor exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:TwoArgs -> Kotlin:A.kt:method:TwoArgs.g2 exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:TwoBareLines -> Kotlin:A.kt:method:TwoBareLines.g3 exact 1 file/symbol
+CONTAINS Kotlin:A.kt:class:TwoBare -> Kotlin:A.kt:method:TwoBare.g1 exact 1 file/symbol
+CONTAINS Kotlin:A.kt:interface:Iface -> Kotlin:A.kt:method:Iface.g7 exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Host exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Obj exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Other exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Tag exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:Third exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:TwoArgs exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:TwoBare exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:class:TwoBareLines exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:field:Tag.v exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:field:TwoArgs.a exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:function:helper exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:function:top exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:interface:Iface exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Host.g4 exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Host.g5 exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Iface.g7 exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Obj.g6 exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:Tag.constructor exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:TwoArgs.constructor exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:TwoArgs.g2 exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:TwoBare.g1 exact 1 file/symbol
+DEFINES file:A.kt -> Kotlin:A.kt:method:TwoBareLines.g3 exact 1 file/symbol
+USES_TYPE Kotlin:A.kt:class:Obj -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:Obj -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoArgs -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoBareLines -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoBareLines -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoBare -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:class:TwoBare -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:function:top -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:function:top -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:interface:Iface -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:interface:Iface -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:method:Host.g4 -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:method:Host.g4 -> Kotlin:A.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:method:Host.g5 -> Kotlin:A.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:A.kt:method:Host.g5 -> Kotlin:A.kt:class:Tag exact 0.85 file/symbol
+records sha256 4743f6ae47a061dc09971ea1d0e4e812fde122ce399b7ee399f5cebc7ed46c60

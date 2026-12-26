@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a.php" 341
+<?php
+trait Named { public function nm() {} }
+trait Greets {
+    use Named;
+    public function hi() {}
+}
+class Ctl {
+    use Greets;
+    public function run() { $this->hi(); $this->nm(); }
+}
+class One { use Greets; }
+enum Suit {
+    case A;
+    public function label() { return 'x'; }
+    public function two() { return $this->label(); }
+}
+

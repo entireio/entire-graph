@@ -1,0 +1,17 @@
+fixture-archive v1
+file "a.js" 105
+items.forEach(function (value) {
+  value(1);
+});
+it('x', () => {
+  intercept((config) => config(1));
+});
+
+file "b.js" 60
+function value(x) { return x; }
+module.exports = { value };
+
+file "c.js" 62
+function config(x) { return x; }
+module.exports = { config };
+

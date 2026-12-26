@@ -1,0 +1,21 @@
+stats files=1 parsed=1 symbols=7 relations=10 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "m.dart" Dart
+symbol Dart:m.dart:class:Base 1-1 "class Base"
+symbol Dart:m.dart:class:Other 2-2 "class Other"
+symbol Dart:m.dart:class:Third 3-3 "abstract class Third<T>"
+symbol Dart:m.dart:trait:Selectable 4-4 "mixin Selectable on Base, Other"
+symbol Dart:m.dart:trait:Single 5-5 "mixin Single on Base"
+symbol Dart:m.dart:trait:Gen 6-6 "mixin Gen on Third<Base>, Other"
+symbol Dart:m.dart:class:Kid 7-7 "class Kid extends Base"
+DEFINES file:m.dart -> Dart:m.dart:class:Base exact 1 file/symbol
+DEFINES file:m.dart -> Dart:m.dart:class:Kid exact 1 file/symbol
+DEFINES file:m.dart -> Dart:m.dart:class:Other exact 1 file/symbol
+DEFINES file:m.dart -> Dart:m.dart:class:Third exact 1 file/symbol
+DEFINES file:m.dart -> Dart:m.dart:trait:Gen exact 1 file/symbol
+DEFINES file:m.dart -> Dart:m.dart:trait:Selectable exact 1 file/symbol
+DEFINES file:m.dart -> Dart:m.dart:trait:Single exact 1 file/symbol
+EXTENDS Dart:m.dart:class:Kid -> Dart:m.dart:class:Base exact 0.9 file/symbol
+INHERITS Dart:m.dart:class:Kid -> Dart:m.dart:class:Base exact 0.9 file/symbol
+USES_TYPE Dart:m.dart:trait:Gen -> Dart:m.dart:class:Base exact 0.85 file/symbol
+records sha256 9cd1773133f67b103df616049ff49baa0ea8f2dbdc26247c4e4ee811864b1a7c

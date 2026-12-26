@@ -1,0 +1,11 @@
+fixture-archive v1
+file "Report.cs" 373
+public interface IReport { string Build(); }
+public class PdfReport : IReport { public string Build() { return "pdf"; } }
+public class CsvReport : IReport { public string Build() { return "csv"; } }
+public class Exporter {
+    private readonly IReport _report;
+    public Exporter(IReport report) { _report = report; }
+    public string Run() { return _report.Build(); }
+}
+

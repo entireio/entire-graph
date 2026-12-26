@@ -1,0 +1,42 @@
+stats files=2 parsed=2 symbols=12 relations=21 partial_failures=0 completeness=ok
+languages Rust=semantic TOML=inventory-only
+file "Cargo.toml" TOML
+file "src/lib.rs" Rust
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/lib.rs:struct:Foo 1-1 "pub struct Foo"
+symbol Rust:src/lib.rs:struct:Baz 2-2 "pub struct Baz"
+symbol Rust:src/lib.rs:method:Foo.bar 4-4 "pub fn bar(&self) -> i32" qualified "Foo.bar" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Foo.me 5-5 "pub fn me(&self) -> i32" qualified "Foo.me" in Rust:src/lib.rs:struct:Foo
+symbol Rust:src/lib.rs:method:Baz.bar 8-8 "pub fn bar(&self) -> i32" qualified "Baz.bar" in Rust:src/lib.rs:struct:Baz
+symbol Rust:src/lib.rs:function:lit 10-10 "pub fn lit() -> i32"
+symbol Rust:src/lib.rs:function:paren 11-11 "pub fn paren() -> i32"
+symbol Rust:src/lib.rs:function:refp 12-12 "pub fn refp() -> i32"
+CALLS Rust:src/lib.rs:function:lit -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+CONTAINS Rust:src/lib.rs:struct:Baz -> Rust:src/lib.rs:method:Baz.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.bar exact 1 file/symbol
+CONTAINS Rust:src/lib.rs:struct:Foo -> Rust:src/lib.rs:method:Foo.me exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:lit exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:paren exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:function:refp exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Baz.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.bar exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:method:Foo.me exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Baz exact 1 file/symbol
+DEFINES file:src/lib.rs -> Rust:src/lib.rs:struct:Foo exact 1 file/symbol
+SIMILAR_TO Rust:src/lib.rs:method:Baz.bar -> Rust:src/lib.rs:method:Foo.bar pattern 1 workspace/symbol
+records sha256 5acd01dde1bc12cb60b82fd889845b6633d8c87e09cdbb35ae956325736ac89e

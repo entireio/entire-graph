@@ -1,0 +1,27 @@
+fixture-archive v1
+file "com/acme/Ext.java" 130
+package com.acme;
+import com.google.common.base.Strings;
+public class Ext {
+    String go(String s) { return Strings.trim(s); }
+}
+
+file "com/acme/Main.java" 123
+package com.acme;
+import com.acme.util.Strings;
+public class Main {
+    String run(String s) { return Strings.trim(s); }
+}
+
+file "com/acme/util/Other.java" 106
+package com.acme.util;
+public final class Other {
+    public static String trim(String s) { return s; }
+}
+
+file "com/acme/util/Strings.java" 115
+package com.acme.util;
+public final class Strings {
+    public static String trim(String s) { return s.trim(); }
+}
+

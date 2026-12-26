@@ -1,0 +1,18 @@
+stats files=3 parsed=3 symbols=5 relations=7 partial_failures=0 completeness=ok
+languages C++=semantic Fortran=semantic Python=semantic
+file "ctl.cpp" C++
+file "m.f90" Fortran
+file "u16.py" Python
+symbol C++:ctl.cpp:function:CalcLot2 1-1 "double CalcLot2(double bal)"
+symbol C++:ctl.cpp:function:OnTick2 2-2 "void OnTick2()"
+symbol Fortran:m.f90:subroutine:hello 1-3 "subroutine hello()"
+symbol Fortran:m.f90:program:main 4-6 "program main"
+symbol Python:u16.py:function:utf16_fn 1-2 "def utf16_fn()"
+CALLS C++:ctl.cpp:function:OnTick2 -> C++:ctl.cpp:function:CalcLot2 exact 0.92 file/symbol
+CALLS Fortran:m.f90:program:main -> Fortran:m.f90:subroutine:hello exact 0.95 file/symbol
+DEFINES file:ctl.cpp -> C++:ctl.cpp:function:CalcLot2 exact 1 file/symbol
+DEFINES file:ctl.cpp -> C++:ctl.cpp:function:OnTick2 exact 1 file/symbol
+DEFINES file:m.f90 -> Fortran:m.f90:program:main exact 1 file/symbol
+DEFINES file:m.f90 -> Fortran:m.f90:subroutine:hello exact 1 file/symbol
+DEFINES file:u16.py -> Python:u16.py:function:utf16_fn exact 1 file/symbol
+records sha256 423dcc3a0986c17bb15f86c895e560f0a198c6a6cc1e42c7ff221a7a779ef5ea

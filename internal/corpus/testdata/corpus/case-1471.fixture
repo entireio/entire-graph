@@ -1,0 +1,26 @@
+fixture-archive v1
+file "go.mod" 32
+module example.com/app
+
+go 1.22
+
+file "s.go" 205
+package main
+
+type Greeter interface {
+	Hello()
+}
+
+type Loud interface {
+	Greeter
+	Shout()
+}
+
+type Wrapper struct {
+	Greeter
+}
+
+func viaIface(l Loud) { l.Hello() }
+
+func viaStruct(w Wrapper) { w.Hello() }
+

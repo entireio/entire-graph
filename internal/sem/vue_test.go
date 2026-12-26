@@ -186,11 +186,11 @@ func TestVueMacroTypeText(t *testing.T) {
 		{"with defaults and nested generics", "withDefaults(defineProps<{ task: Task; tags?: Array<Label> }>(), { tags: () => [] })", "{ task: Task; tags?: Array<Label> }"},
 		{"emits with function types", "const emit = defineEmits<{ (e: 'move', payload: MovePayload): void; (e: 'run', fn: () => void): void }>()", "{ (e: 'move', payload: MovePayload): void; (e: 'run', fn: () => void): void }"},
 		{"several macros", "defineProps<Props>()\nconst model = defineModel<Filter>()", "Props, Filter"},
-		{"no macros", "const count = ref<number>(0)", ""},
+		{"reactivity helpers", "ref<number>(0); shallowRef<Foo>(); computed<Bar>(()=>x)", "number, Foo, Bar"},
 		{"runtime props declare no types", "defineProps(['task'])", ""},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			if got := vueMacroTypeText(testCase.script); got != testCase.want {
+			if got := vueScriptTypeArguments(testCase.script); got != testCase.want {
 				t.Fatalf("got %q, want %q", got, testCase.want)
 			}
 		})
@@ -354,7 +354,8 @@ func TestBuildVuexStoreNeedsComponentsAndAVuexRoot(t *testing.T) {
 			content, ok := contents[path]
 			return content, ok
 		}
-		return buildVuexStore(files, records, read, known, manifestImportResolver{}, nil)
+		templates := vueTemplates{records: records, read: read, files: known}
+		return templates.buildRegistries(t.Context(), files, nil)
 	}
 	withComponent := []FileRecord{{Path: "src/App.vue", Language: "Vue"}, {Path: "src/store/index.js", Language: "JavaScript"}, {Path: "src/store/modules/items.js", Language: "JavaScript"}}
 	withoutComponent := withComponent[1:]
@@ -456,7 +457,7 @@ func TestVueIgnoreNonCodeReferences(t *testing.T) {
 const sample = "defineProps<Example>(); bus.on('example'); store.dispatch('load')"
 defineProps<Props>()
 bus.on('real')`
-	if got := vueMacroTypeText(code); got != "Props" {
+	if got := vueScriptTypeArguments(code); got != "Props" {
 		t.Errorf("macro types %q", got)
 	}
 	if events := vueChannelEvents(code); len(events) != 1 || events[0].Name != "real" {
@@ -510,7 +511,7 @@ function refresh() { emit('nested') }
 			got[r.Type+" "+r.Evidence[0].Detail] = true
 		}
 	}
-	if len(got) != 2 || !got["EMITS ready"] || !got["LISTENS_ON change"] {
+	if len(got) != 3 || !got["EMITS template"] || !got["EMITS ready"] || !got["LISTENS_ON change"] {
 		t.Fatalf("setup events %v", got)
 	}
 }
@@ -522,6 +523,10 @@ func TestVueTemplateLiteralsDoNotHideScript(t *testing.T) {
 		`{{ text === '<template>' ? '</other>' : '' }}`,
 		`{{ '</template>' }}`,
 		`<span>{{ unfinished</span>`,
+		`<textarea><!-- <template></textarea>`,
+		`<title></template></title>`,
+		`<script>const s = "</template>"</script>`,
+		`<style>/* <template> */</style>`,
 		strings.Repeat("{{", 1000),
 	} {
 		source := "<template>" + body + "</template><script setup>run()</script>"

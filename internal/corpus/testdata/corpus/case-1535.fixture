@@ -1,0 +1,28 @@
+fixture-archive v1
+file "src/pkg/__init__.py" 28
+from .utils import exported
+
+file "src/pkg/core.py" 133
+from .utils import helper
+from . import utils
+from .sub import deep
+
+def run():
+    return helper() + utils.exported() + deep.dive()
+
+file "src/pkg/sub/__init__.py" 0
+
+file "src/pkg/sub/deep.py" 97
+from ..utils import helper
+from .. import exported
+
+def dive():
+    return helper() + exported()
+
+file "src/pkg/utils.py" 57
+def helper():
+    return 1
+
+def exported():
+    return 2
+

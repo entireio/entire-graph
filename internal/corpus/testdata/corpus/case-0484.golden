@@ -1,0 +1,33 @@
+stats files=3 parsed=3 symbols=9 relations=18 partial_failures=0 completeness=ok
+languages C++=semantic C=semantic
+file "impl.c" C
+file "use.c" C
+file "use.cpp" C++
+symbol C:impl.c:function:flush 1-1 "int flush(void)"
+symbol C:use.c:struct:dev 1-1 "struct dev"
+symbol C:use.c:field:dev.flush 1-1 "(*flush)(void) int" qualified "dev.flush" in C:use.c:struct:dev
+symbol C:use.c:function:go 2-2 "int go(struct dev *d)"
+symbol C:use.c:function:go2 3-3 "int go2(struct dev *d)"
+symbol C++:use.cpp:struct:Dev 1-1 "struct Dev"
+symbol C++:use.cpp:field:Dev.flush2 1-1 "(*flush2)() int" qualified "Dev.flush2" in C++:use.cpp:struct:Dev
+symbol C++:use.cpp:function:flush2 2-2 "int flush2()"
+symbol C++:use.cpp:function:gocpp 3-3 "int gocpp(Dev *d)"
+CALLS C:use.c:function:go -> C:impl.c:function:flush name_only 0.68 workspace/symbol
+CONTAINS C++:use.cpp:struct:Dev -> C++:use.cpp:field:Dev.flush2 exact 1 file/symbol
+CONTAINS C:use.c:struct:dev -> C:use.c:field:dev.flush exact 1 file/symbol
+DEFINES file:impl.c -> C:impl.c:function:flush exact 1 file/symbol
+DEFINES file:use.c -> C:use.c:field:dev.flush exact 1 file/symbol
+DEFINES file:use.c -> C:use.c:function:go exact 1 file/symbol
+DEFINES file:use.c -> C:use.c:function:go2 exact 1 file/symbol
+DEFINES file:use.c -> C:use.c:struct:dev exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:field:Dev.flush2 exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:flush2 exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:function:gocpp exact 1 file/symbol
+DEFINES file:use.cpp -> C++:use.cpp:struct:Dev exact 1 file/symbol
+PARAM_TYPE C++:use.cpp:function:gocpp -> C++:use.cpp:struct:Dev exact 0.85 file/symbol
+PARAM_TYPE C:use.c:function:go2 -> C:use.c:struct:dev exact 0.85 file/symbol
+PARAM_TYPE C:use.c:function:go -> C:use.c:struct:dev exact 0.85 file/symbol
+USES_TYPE C++:use.cpp:function:gocpp -> C++:use.cpp:struct:Dev exact 0.85 file/symbol
+USES_TYPE C:use.c:function:go2 -> C:use.c:struct:dev exact 0.85 file/symbol
+USES_TYPE C:use.c:function:go -> C:use.c:struct:dev exact 0.85 file/symbol
+records sha256 88295c2f652b8c360a9b4c126ac461ac42f094134248aafb36ade94baae29d41

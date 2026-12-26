@@ -1,0 +1,28 @@
+stats files=6 parsed=6 symbols=9 relations=10 partial_failures=0 completeness=ok
+languages Java=semantic JavaScript=semantic Python=semantic TypeScript=semantic
+file "A.TS" TypeScript
+file "C.PY" Python
+file "D.Java" Java
+file "E.TSX" TypeScript
+file "F.JS" JavaScript
+file "b.ts" TypeScript
+symbol TypeScript:A.TS:interface:Shape 1-1 "interface Shape"
+symbol TypeScript:A.TS:function:upper 2-2 "function upper(): number"
+symbol Python:C.PY:function:up 1-2 "def up()"
+symbol Java:D.Java:class:D 1-1 "public class D"
+symbol Java:D.Java:method:D.m 1-1 "void m()" qualified "D.m" in Java:D.Java:class:D
+symbol TypeScript:E.TSX:function:Comp 1-1 "function Comp()"
+symbol JavaScript:F.JS:function:fjs 1-1 "function fjs()"
+symbol TypeScript:b.ts:interface:Shape2 1-1 "interface Shape2"
+symbol TypeScript:b.ts:function:lower 2-2 "function lower(): number"
+CONTAINS Java:D.Java:class:D -> Java:D.Java:method:D.m exact 1 file/symbol
+DEFINES file:A.TS -> TypeScript:A.TS:function:upper exact 1 file/symbol
+DEFINES file:A.TS -> TypeScript:A.TS:interface:Shape exact 1 file/symbol
+DEFINES file:C.PY -> Python:C.PY:function:up exact 1 file/symbol
+DEFINES file:D.Java -> Java:D.Java:class:D exact 1 file/symbol
+DEFINES file:D.Java -> Java:D.Java:method:D.m exact 1 file/symbol
+DEFINES file:E.TSX -> TypeScript:E.TSX:function:Comp exact 1 file/symbol
+DEFINES file:F.JS -> JavaScript:F.JS:function:fjs exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:function:lower exact 1 file/symbol
+DEFINES file:b.ts -> TypeScript:b.ts:interface:Shape2 exact 1 file/symbol
+records sha256 4db2cf9003219558b9d85383c31922b5ea97d5b0058f733e5f84ff7e42ce3bdd

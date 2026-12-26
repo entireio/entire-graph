@@ -1,0 +1,11 @@
+fixture-archive v1
+file "pkg/decorated.py" 90
+class App:
+    pass
+
+app = App()
+
+@app.list_tools()
+async def list_tools():
+    return []
+

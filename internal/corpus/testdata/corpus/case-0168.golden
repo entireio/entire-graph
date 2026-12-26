@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages MATLAB=inventory-only Objective-C=semantic
+file "matlab/Shape.m" MATLAB
+file "matlab/loadjson.m" MATLAB
+file "objc/Foo.m" Objective-C
+external external:type:NSObject type "NSObject"
+symbol MATLAB:matlab/Shape.m:document:Shape 1-14 "matlab document Shape"
+symbol MATLAB:matlab/loadjson.m:document:loadjson 1-22 "matlab document loadjson"
+symbol Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 2-4 "@interface Foo : NSObject - (int)bar; @end"
+symbol Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 5-8 "@implementation Foo - (int)bar { return [self baz]; } - (int)baz { return 1; } @end"
+symbol Objective-C:objc/Foo.m:method:Foo.bar 6-6 "- (int)bar" qualified "Foo.bar" in Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28
+symbol Objective-C:objc/Foo.m:method:Foo.baz 7-7 "- (int)baz" qualified "Foo.baz" in Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28
+CALLS Objective-C:objc/Foo.m:method:Foo.bar -> Objective-C:objc/Foo.m:method:Foo.baz type_inferred 0.9 file/symbol
+CONTAINS Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 -> Objective-C:objc/Foo.m:method:Foo.bar exact 1 file/symbol
+CONTAINS Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 -> Objective-C:objc/Foo.m:method:Foo.baz exact 1 file/symbol
+DEFINES file:matlab/Shape.m -> MATLAB:matlab/Shape.m:document:Shape exact 1 file/symbol
+DEFINES file:matlab/loadjson.m -> MATLAB:matlab/loadjson.m:document:loadjson exact 1 file/symbol
+DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:class:Foo#sig:1c19d419b3181d28 exact 1 file/symbol
+DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 exact 1 file/symbol
+DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:method:Foo.bar exact 1 file/symbol
+DEFINES file:objc/Foo.m -> Objective-C:objc/Foo.m:method:Foo.baz exact 1 file/symbol
+EXTENDS Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 -> external:type:NSObject name_only 0.8 external/external
+INHERITS Objective-C:objc/Foo.m:class:Foo#sig:894cc869af103444 -> external:type:NSObject name_only 0.8 external/external
+records sha256 4ada90a8a811d38bc63229163a39932e9ece40171fa39ee61fa73d5498acf732

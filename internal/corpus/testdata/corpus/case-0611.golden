@@ -1,0 +1,66 @@
+stats files=31 parsed=31 symbols=1 relations=1 partial_failures=30 completeness=unsafe
+languages Apex=semantic Python=semantic
+failure E_PARSE_ERROR "f1.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f10.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f11.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f12.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f13.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f14.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f15.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f16.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f17.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f18.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f19.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f2.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f20.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f21.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f22.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f23.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f24.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f25.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f26.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f27.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f28.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f29.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f3.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f30.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f4.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f5.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f6.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f7.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f8.cls"  "incomplete declaration"
+failure E_PARSE_ERROR "f9.cls"  "incomplete declaration"
+file "app.py" Python
+file "f1.cls" Apex
+file "f10.cls" Apex
+file "f11.cls" Apex
+file "f12.cls" Apex
+file "f13.cls" Apex
+file "f14.cls" Apex
+file "f15.cls" Apex
+file "f16.cls" Apex
+file "f17.cls" Apex
+file "f18.cls" Apex
+file "f19.cls" Apex
+file "f2.cls" Apex
+file "f20.cls" Apex
+file "f21.cls" Apex
+file "f22.cls" Apex
+file "f23.cls" Apex
+file "f24.cls" Apex
+file "f25.cls" Apex
+file "f26.cls" Apex
+file "f27.cls" Apex
+file "f28.cls" Apex
+file "f29.cls" Apex
+file "f3.cls" Apex
+file "f30.cls" Apex
+file "f4.cls" Apex
+file "f5.cls" Apex
+file "f6.cls" Apex
+file "f7.cls" Apex
+file "f8.cls" Apex
+file "f9.cls" Apex
+symbol Python:app.py:function:app 1-2 "def app()"
+DEFINES file:app.py -> Python:app.py:function:app exact 1 file/symbol
+records sha256 d631081e0999bf681f072213e796643f8045065db1619903d1385ba96d176acb

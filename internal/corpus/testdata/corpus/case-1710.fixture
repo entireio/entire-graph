@@ -1,0 +1,14 @@
+fixture-archive v1
+file "main.ts" 72
+import { thing } from "@/t";
+export function user() { return thing(); }
+
+file "other/t.ts" 38
+export function thing() { return 2; }
+
+file "src/t.ts" 38
+export function thing() { return 1; }
+
+file "tsconfig.json" 75
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@/*": ["other/*"] } } }
+

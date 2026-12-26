@@ -1,0 +1,14 @@
+stats files=1 parsed=1 symbols=1 relations=5 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "app.js" JavaScript
+external external:import:other-pkg import "other-pkg"
+external external:import:some-plugin import "some-plugin"
+external external:symbol:other-pkg.helper symbol "other-pkg.helper"
+external external:symbol:some-plugin.Plugin symbol "some-plugin.Plugin"
+symbol JavaScript:app.js:function:make 3-6 "function make()"
+CALLS JavaScript:app.js:function:make -> external:symbol:other-pkg.helper import_external 0.78 external/external
+CALLS JavaScript:app.js:function:make -> external:symbol:some-plugin.Plugin import_external 0.78 external/external
+DEFINES file:app.js -> JavaScript:app.js:function:make exact 1 file/symbol
+IMPORTS file:app.js -> external:import:other-pkg name_only 0.8 external/external
+IMPORTS file:app.js -> external:import:some-plugin name_only 0.8 external/external
+records sha256 6f29b20c3cbb92f69fddf76c85204f02c83b2382ffec8a24928e86ef91c8ee95

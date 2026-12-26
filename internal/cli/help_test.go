@@ -14,9 +14,10 @@ import (
 // since they carry no command word. If you add a command to the switch, add it
 // here and give it a commandDoc.
 var dispatchCommands = []string{
-	"diff", "commit", "checkpoint", "analyze", "doctor", "capabilities",
+	"diff", "commit", "checkpoint", "analyze", "doctor", "cache", "capabilities",
 	"snapshot", "snapshot-query", "symbols", "edges", "query", "search", "context", "store", "index", "health", "def",
-	"explain", "neighbors", "impact", "risk", "stats", "statusline", "agent-guide",
+	"explain", "neighbors", "impact", "file", "path", "entry-points", "relation-diff",
+	"risk", "stats", "statusline", "agent-guide",
 	"setup", "hook", "version", "help",
 }
 

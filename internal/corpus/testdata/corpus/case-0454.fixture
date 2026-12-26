@@ -1,0 +1,18 @@
+fixture-archive v1
+file "a/tsconfig.build.json" 34
+{ "extends": "../tsconfig.json" }
+
+file "src/index.ts" 44
+export function demo(): number { return 1 }
+
+file "src/other.ts" 45
+export function other(): number { return 2 }
+
+file "src/use.ts" 118
+import { demo } from '@demo';
+import { other } from '@wild/other';
+export function run() { return demo() + other(); }
+
+file "tsconfig.json" 104
+{ "compilerOptions": { "baseUrl": ".", "paths": { "@demo": ["src/index.ts"], "@wild/*": ["src/*"] } } }
+

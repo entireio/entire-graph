@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/sem"
 )
 
 func TestDefClippedBodyHintResumesThroughPublicCommand(t *testing.T) {
@@ -31,12 +33,12 @@ func TestDefClippedBodyHintResumesThroughPublicCommand(t *testing.T) {
 			run := func(args []string) string {
 				t.Helper()
 				var out bytes.Buffer
-				if err := Run(t.Context(), Options{Version: "resume-test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, append([]string{"def", "--repo", repo, "--worktree", "--no-cache"}, args...)); err != nil {
+				if err := Run(t.Context(), Options{Version: "resume-test", Env: EntireEnv{RepoRoot: repo}, Stdout: &out}, append([]string{"def", "--no-cache"}, args...)); err != nil {
 					t.Fatal(err)
 				}
 				return out.String()
 			}
-			first := run([]string{"Run", mode, "--max-context-bytes", "1500"})
+			first := run([]string{"--repo", repo, "Run", mode, "--max-context-bytes", "1500"})
 			_, note, ok := strings.Cut(first, "rerun with ")
 			if !ok {
 				t.Fatalf("fixture did not produce a resume hint: %s", first)
@@ -68,8 +70,15 @@ func TestDefClippedBodyHintResumesThroughPublicCommand(t *testing.T) {
 			if !strings.Contains(resumed, "Run") || !strings.Contains(resumed, expectedPadding) || !strings.Contains(resumed, fmt.Sprintf("%3d→", flags.From)) {
 				t.Fatalf("resume returned no body: %s", resumed)
 			}
-			if len(first) > 1500 {
-				t.Fatalf("hint overflowed the answer: %d", len(first))
+			// The fixture edits the file after committing it, so a --head answer ends with the
+			// W_HEAD_WORKTREE_DIFFERS run warning, which sits outside --max-context-bytes like
+			// every run warning. The budget bounds the answer before it.
+			answer, drift, drifted := strings.Cut(first, "- warning "+sem.HeadWorktreeDiffersCode+": ")
+			if drifted != (mode == "--head") || (drifted && !strings.HasPrefix(drift, path+" (")) {
+				t.Fatalf("drift notice for the edited file: got %v, want %v:\n%s", drifted, mode == "--head", first)
+			}
+			if len(answer) > 1500 {
+				t.Fatalf("hint overflowed the answer: %d", len(answer))
 			}
 
 		})

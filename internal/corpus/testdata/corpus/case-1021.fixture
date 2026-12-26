@@ -1,0 +1,34 @@
+fixture-archive v1
+file "m.py" 445
+def conn():
+    return 1
+
+def err():
+    return 2
+
+def use_with(opener):
+    with opener() as conn:
+        return conn()
+
+def use_except():
+    try:
+        pass
+    except Exception as err:
+        return err()
+
+def use_match(v):
+    match v:
+        case [conn, *rest]:
+            return conn()
+
+def use_for(xs):
+    for conn in xs:
+        conn()
+
+def use_assign(make):
+    conn = make()
+    return conn()
+
+def control():
+    return conn()
+

@@ -1,0 +1,27 @@
+stats files=3 parsed=3 symbols=8 relations=12 partial_failures=0 completeness=ok
+languages Astro=semantic Svelte=semantic Vue=semantic
+file "C.svelte" Svelte
+file "V.vue" Vue
+file "index.astro" Astro
+external external:import:./Layout.astro import "./Layout.astro"
+symbol Svelte:C.svelte:component:C 1-6 "Svelte component C"
+symbol Svelte:C.svelte:function:bump 3-3 "function bump()" in Svelte:C.svelte:component:C
+symbol Vue:V.vue:document:V 1-5 "html document V"
+symbol Vue:V.vue:component:V 1-5 "Vue component V"
+symbol Vue:V.vue:function:vfn 2-2 "function vfn()" in Vue:V.vue:component:V
+symbol Astro:index.astro:document:index 1-9 "astro document index"
+symbol Astro:index.astro:component:index 1-9 "Astro component index"
+symbol Astro:index.astro:function:fm 3-3 "function fm()" in Astro:index.astro:component:index
+CONTAINS Astro:index.astro:component:index -> Astro:index.astro:function:fm exact 1 file/symbol
+CONTAINS Svelte:C.svelte:component:C -> Svelte:C.svelte:function:bump exact 1 file/symbol
+CONTAINS Vue:V.vue:component:V -> Vue:V.vue:function:vfn exact 1 file/symbol
+DEFINES file:C.svelte -> Svelte:C.svelte:component:C exact 1 file/symbol
+DEFINES file:C.svelte -> Svelte:C.svelte:function:bump exact 1 file/symbol
+DEFINES file:V.vue -> Vue:V.vue:component:V exact 1 file/symbol
+DEFINES file:V.vue -> Vue:V.vue:document:V exact 1 file/symbol
+DEFINES file:V.vue -> Vue:V.vue:function:vfn exact 1 file/symbol
+DEFINES file:index.astro -> Astro:index.astro:component:index exact 1 file/symbol
+DEFINES file:index.astro -> Astro:index.astro:document:index exact 1 file/symbol
+DEFINES file:index.astro -> Astro:index.astro:function:fm exact 1 file/symbol
+IMPORTS file:index.astro -> external:import:./Layout.astro name_only 0.8 external/external
+records sha256 b4de6b905458df9d13d631ab34a9d3b823d2cb8f6a122e2b723607b046747d00

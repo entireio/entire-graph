@@ -1,0 +1,34 @@
+stats files=2 parsed=2 symbols=9 relations=19 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "ann.ts" TypeScript
+file "q.ts" TypeScript
+external external:import:hono import "hono"
+symbol TypeScript:ann.ts:type:Env 1-1 "type Env = { a: string }"
+symbol TypeScript:ann.ts:field:Env.a 1-1 "a : string" qualified "Env.a" in TypeScript:ann.ts:type:Env
+symbol TypeScript:ann.ts:function:handler 2-2 "handler = async (c: import(\"hono\").Context<Env>) =>"
+symbol TypeScript:ann.ts:function:first 3-3 "function first(): number"
+symbol TypeScript:ann.ts:function:second 4-4 "function second(): number"
+symbol TypeScript:q.ts:function:sql 1-1 "function sql<T>(s: TemplateStringsArray, ...v: unknown[]): T"
+symbol TypeScript:q.ts:function:before 2-2 "function before(): number"
+symbol TypeScript:q.ts:function:load 3-6 "async function load(id: string)"
+symbol TypeScript:q.ts:function:after 7-7 "function after(): number"
+CALLS TypeScript:ann.ts:function:handler -> TypeScript:ann.ts:function:first exact 0.92 file/symbol
+CALLS TypeScript:ann.ts:function:second -> TypeScript:ann.ts:function:first exact 0.92 file/symbol
+CALLS TypeScript:q.ts:function:after -> TypeScript:q.ts:function:before exact 0.92 file/symbol
+CONTAINS TypeScript:ann.ts:type:Env -> TypeScript:ann.ts:field:Env.a exact 1 file/symbol
+DATA_FLOWS TypeScript:ann.ts:function:first -> TypeScript:ann.ts:function:handler exact 0.75 file/symbol
+DATA_FLOWS TypeScript:ann.ts:function:first -> TypeScript:ann.ts:function:second exact 0.75 file/symbol
+DATA_FLOWS TypeScript:q.ts:function:before -> TypeScript:q.ts:function:after exact 0.75 file/symbol
+DEFINES file:ann.ts -> TypeScript:ann.ts:field:Env.a exact 1 file/symbol
+DEFINES file:ann.ts -> TypeScript:ann.ts:function:first exact 1 file/symbol
+DEFINES file:ann.ts -> TypeScript:ann.ts:function:handler exact 1 file/symbol
+DEFINES file:ann.ts -> TypeScript:ann.ts:function:second exact 1 file/symbol
+DEFINES file:ann.ts -> TypeScript:ann.ts:type:Env exact 1 file/symbol
+DEFINES file:q.ts -> TypeScript:q.ts:function:after exact 1 file/symbol
+DEFINES file:q.ts -> TypeScript:q.ts:function:before exact 1 file/symbol
+DEFINES file:q.ts -> TypeScript:q.ts:function:load exact 1 file/symbol
+DEFINES file:q.ts -> TypeScript:q.ts:function:sql exact 1 file/symbol
+IMPORTS file:ann.ts -> external:import:hono name_only 0.8 external/external
+PARAM_TYPE TypeScript:ann.ts:function:handler -> TypeScript:ann.ts:type:Env exact 0.85 file/symbol
+USES_TYPE TypeScript:ann.ts:function:handler -> TypeScript:ann.ts:type:Env exact 0.85 file/symbol
+records sha256 d3cad4af128bfa32bcb7597651243752e097fe9b73611999dfe986de56609e32

@@ -1,0 +1,37 @@
+stats files=2 parsed=2 symbols=13 relations=19 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "lib/example.dart" Dart
+file "lib/more.dart" Dart
+symbol Dart:lib/example.dart:function:isReady 4-4 "bool isReady(int count)"
+symbol Dart:lib/example.dart:function:describe 6-9 "String describe(int count)"
+symbol Dart:lib/example.dart:class:Counter 11-15 "class Counter"
+symbol Dart:lib/example.dart:method:Counter.ready 14-14 "bool ready()" qualified "Counter.ready" in Dart:lib/example.dart:class:Counter
+symbol Dart:lib/more.dart:method:currentCount#sig:0cd53beb86a11494 3-3 "int get currentCount"
+symbol Dart:lib/more.dart:method:currentCount#sig:af346daf5f6594ed 4-4 "set currentCount(int v)"
+symbol Dart:lib/more.dart:type:Pred 5-5 "typedef Pred = bool Function(int)"
+symbol Dart:lib/more.dart:enum:Mode 6-6 "enum Mode"
+symbol Dart:lib/more.dart:type:IntX 7-7 "extension IntX on int"
+symbol Dart:lib/more.dart:method:IntX.even2 7-7 "bool get even2" qualified "IntX.even2" in Dart:lib/more.dart:type:IntX
+symbol Dart:lib/more.dart:trait:Walks 8-8 "mixin Walks"
+symbol Dart:lib/more.dart:method:Walks.walk 8-8 "void walk()" qualified "Walks.walk" in Dart:lib/more.dart:trait:Walks
+symbol Dart:lib/more.dart:function:useAll 9-9 "void useAll()"
+CALLS Dart:lib/example.dart:function:describe -> Dart:lib/example.dart:function:isReady exact 0.92 file/symbol
+CALLS Dart:lib/example.dart:method:Counter.ready -> Dart:lib/example.dart:function:isReady exact 0.92 file/symbol
+CONTAINS Dart:lib/example.dart:class:Counter -> Dart:lib/example.dart:method:Counter.ready exact 1 file/symbol
+CONTAINS Dart:lib/more.dart:trait:Walks -> Dart:lib/more.dart:method:Walks.walk exact 1 file/symbol
+CONTAINS Dart:lib/more.dart:type:IntX -> Dart:lib/more.dart:method:IntX.even2 exact 1 file/symbol
+DATA_FLOWS Dart:lib/example.dart:function:describe -> Dart:lib/example.dart:function:isReady exact 0.7 file/symbol
+DEFINES file:lib/example.dart -> Dart:lib/example.dart:class:Counter exact 1 file/symbol
+DEFINES file:lib/example.dart -> Dart:lib/example.dart:function:describe exact 1 file/symbol
+DEFINES file:lib/example.dart -> Dart:lib/example.dart:function:isReady exact 1 file/symbol
+DEFINES file:lib/example.dart -> Dart:lib/example.dart:method:Counter.ready exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:enum:Mode exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:function:useAll exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:method:IntX.even2 exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:method:Walks.walk exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:method:currentCount#sig:0cd53beb86a11494 exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:method:currentCount#sig:af346daf5f6594ed exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:trait:Walks exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:type:IntX exact 1 file/symbol
+DEFINES file:lib/more.dart -> Dart:lib/more.dart:type:Pred exact 1 file/symbol
+records sha256 a33245eccf2ad2d53cfc90d4e15611a693a619f1d664de5478729f0d175dfa39

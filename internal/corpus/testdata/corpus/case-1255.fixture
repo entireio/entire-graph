@@ -1,0 +1,11 @@
+fixture-archive v1
+file "services/chat/metrics.port.ts" 53
+export class MetricsPort {
+  track() { return 1; }
+}
+
+file "services/scraping/metrics.port.ts" 53
+export class MetricsPort {
+  track() { return 2; }
+}
+

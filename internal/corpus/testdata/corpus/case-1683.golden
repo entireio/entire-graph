@@ -1,0 +1,86 @@
+stats files=2 parsed=2 symbols=20 relations=61 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "Bar.kt" Kotlin
+file "FooService.kt" Kotlin
+symbol Kotlin:Bar.kt:class:Bar 2-17 "class Bar(private val fooService: FooService, plain: FooService)"
+symbol Kotlin:Bar.kt:method:Bar.constructor 2-2 "(private val fooService: FooService, plain: FooService)" qualified "Bar.constructor" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:field:Bar.fooService 2-2 "fooService FooService" qualified "Bar.fooService" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:method:Bar.trigger 3-3 "fun trigger(): Int" qualified "Bar.trigger" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:method:Bar.viaThis 4-4 "fun viaThis(): Int" qualified "Bar.viaThis" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:method:Bar.run 5-5 "fun run(service: FooService): Int" qualified "Bar.run" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:method:Bar.local 6-9 "fun local(): Int" qualified "Bar.local" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:method:Bar.typedLocal 10-13 "fun typedLocal(): Int" qualified "Bar.typedLocal" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:method:Bar.obj 14-14 "fun obj(): Int" qualified "Bar.obj" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:method:Bar.comp 15-15 "fun comp(): Registry" qualified "Bar.comp" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:Bar.kt:method:Bar.make 16-16 "fun make(): FooService" qualified "Bar.make" in Kotlin:Bar.kt:class:Bar
+symbol Kotlin:FooService.kt:class:FooService 2-6 "class FooService"
+symbol Kotlin:FooService.kt:method:FooService.handle 3-3 "fun handle(x: Int): Int" qualified "FooService.handle" in Kotlin:FooService.kt:class:FooService
+symbol Kotlin:FooService.kt:method:FooService.other 4-4 "fun other(): Int" qualified "FooService.other" in Kotlin:FooService.kt:class:FooService
+symbol Kotlin:FooService.kt:method:FooService.helper 5-5 "fun helper(): Int" qualified "FooService.helper" in Kotlin:FooService.kt:class:FooService
+symbol Kotlin:FooService.kt:class:Utils 7-9 "object Utils"
+symbol Kotlin:FooService.kt:method:Utils.util 8-8 "fun util(): Int" qualified "Utils.util" in Kotlin:FooService.kt:class:Utils
+symbol Kotlin:FooService.kt:class:Registry 10-14 "class Registry"
+symbol Kotlin:FooService.kt:class:Registry.Companion 11-13 "companion object" qualified "Registry.Companion" in Kotlin:FooService.kt:class:Registry
+symbol Kotlin:FooService.kt:method:Registry.Companion.create 12-12 "fun create(): Registry" qualified "Registry.Companion.create" in Kotlin:FooService.kt:class:Registry.Companion
+CALLS Kotlin:Bar.kt:method:Bar.local -> Kotlin:FooService.kt:method:FooService.handle type_inferred 0.85 module/symbol
+CALLS Kotlin:Bar.kt:method:Bar.obj -> Kotlin:FooService.kt:method:Utils.util name_only 0.66 module/symbol
+CALLS Kotlin:Bar.kt:method:Bar.run -> Kotlin:FooService.kt:method:FooService.handle type_inferred 0.83 module/symbol
+CALLS Kotlin:Bar.kt:method:Bar.trigger -> Kotlin:FooService.kt:method:FooService.handle type_inferred 0.8 module/symbol
+CALLS Kotlin:Bar.kt:method:Bar.typedLocal -> Kotlin:FooService.kt:method:FooService.handle type_inferred 0.77 module/symbol
+CALLS Kotlin:Bar.kt:method:Bar.viaThis -> Kotlin:FooService.kt:method:FooService.handle type_inferred 0.8 module/symbol
+CALLS Kotlin:FooService.kt:method:FooService.other -> Kotlin:FooService.kt:method:FooService.helper exact 0.92 file/symbol
+CONSTRUCTS Kotlin:Bar.kt:method:Bar.local -> Kotlin:FooService.kt:class:FooService name_only 0.68 workspace/symbol
+CONSTRUCTS Kotlin:Bar.kt:method:Bar.make -> Kotlin:FooService.kt:class:FooService name_only 0.68 workspace/symbol
+CONSTRUCTS Kotlin:FooService.kt:method:Registry.Companion.create -> Kotlin:FooService.kt:class:Registry exact 0.92 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:field:Bar.fooService exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.comp exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.constructor exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.local exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.make exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.obj exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.run exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.trigger exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.typedLocal exact 1 file/symbol
+CONTAINS Kotlin:Bar.kt:class:Bar -> Kotlin:Bar.kt:method:Bar.viaThis exact 1 file/symbol
+CONTAINS Kotlin:FooService.kt:class:FooService -> Kotlin:FooService.kt:method:FooService.handle exact 1 file/symbol
+CONTAINS Kotlin:FooService.kt:class:FooService -> Kotlin:FooService.kt:method:FooService.helper exact 1 file/symbol
+CONTAINS Kotlin:FooService.kt:class:FooService -> Kotlin:FooService.kt:method:FooService.other exact 1 file/symbol
+CONTAINS Kotlin:FooService.kt:class:Registry.Companion -> Kotlin:FooService.kt:method:Registry.Companion.create exact 1 file/symbol
+CONTAINS Kotlin:FooService.kt:class:Registry -> Kotlin:FooService.kt:class:Registry.Companion exact 1 file/symbol
+CONTAINS Kotlin:FooService.kt:class:Utils -> Kotlin:FooService.kt:method:Utils.util exact 1 file/symbol
+DATA_FLOWS Kotlin:FooService.kt:class:FooService -> Kotlin:Bar.kt:method:Bar.make name_only 0.68 workspace/symbol
+DATA_FLOWS Kotlin:FooService.kt:class:Registry -> Kotlin:FooService.kt:method:Registry.Companion.create exact 0.75 file/symbol
+DATA_FLOWS Kotlin:FooService.kt:method:FooService.helper -> Kotlin:FooService.kt:method:FooService.other exact 0.75 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:class:Bar exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:field:Bar.fooService exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.comp exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.constructor exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.local exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.make exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.obj exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.run exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.trigger exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.typedLocal exact 1 file/symbol
+DEFINES file:Bar.kt -> Kotlin:Bar.kt:method:Bar.viaThis exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:class:FooService exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:class:Registry exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:class:Registry.Companion exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:class:Utils exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:method:FooService.handle exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:method:FooService.helper exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:method:FooService.other exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:method:Registry.Companion.create exact 1 file/symbol
+DEFINES file:FooService.kt -> Kotlin:FooService.kt:method:Utils.util exact 1 file/symbol
+PARAM_TYPE Kotlin:Bar.kt:method:Bar.constructor -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
+PARAM_TYPE Kotlin:Bar.kt:method:Bar.run -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
+READS_FIELD Kotlin:Bar.kt:method:Bar.viaThis -> Kotlin:Bar.kt:field:Bar.fooService type_inferred 0.9 file/symbol
+RETURNS_TYPE Kotlin:Bar.kt:method:Bar.comp -> Kotlin:FooService.kt:class:Registry name_only 0.75 module/symbol
+RETURNS_TYPE Kotlin:Bar.kt:method:Bar.make -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
+RETURNS_TYPE Kotlin:FooService.kt:method:Registry.Companion.create -> Kotlin:FooService.kt:class:Registry exact 0.85 file/symbol
+USES_TYPE Kotlin:Bar.kt:class:Bar -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
+USES_TYPE Kotlin:Bar.kt:method:Bar.comp -> Kotlin:FooService.kt:class:Registry name_only 0.75 module/symbol
+USES_TYPE Kotlin:Bar.kt:method:Bar.constructor -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
+USES_TYPE Kotlin:Bar.kt:method:Bar.make -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
+USES_TYPE Kotlin:Bar.kt:method:Bar.run -> Kotlin:FooService.kt:class:FooService name_only 0.75 module/symbol
+USES_TYPE Kotlin:FooService.kt:method:Registry.Companion.create -> Kotlin:FooService.kt:class:Registry exact 0.85 file/symbol
+records sha256 f1fbceb286daa50c7dfa1aa58d46db880087a1bbc61b833c2c3a0e9cb08a0c49

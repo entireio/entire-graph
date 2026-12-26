@@ -1,0 +1,37 @@
+fixture-archive v1
+file "app/__init__.py" 0
+
+file "app/engine.py" 196
+from typing import Optional
+from app.engines.transcript import Parser
+class Engine:
+    def detect(self):
+        return Parser()
+    def get_parser(self) -> Optional[Parser]:
+        return None
+
+file "app/engine2.py" 103
+from app.engines.transcript import Parser
+class Engine2:
+    def detect(self):
+        return Parser()
+
+file "app/engines/__init__.py" 0
+
+file "app/engines/transcript.py" 52
+class Parser:
+    def parse(self):
+        return 1
+
+file "cs/Use.cs" 157
+using System.Collections.Generic;
+namespace W {
+public class Use {
+  List<Widget> all;
+  Widget Make() { var l = new List<int>(); return new Widget(); }
+}
+}
+
+file "cs/Widget.cs" 72
+namespace W { public class Widget {} public enum Kind { List, Other } }
+

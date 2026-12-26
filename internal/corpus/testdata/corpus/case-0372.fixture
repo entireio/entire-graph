@@ -1,0 +1,66 @@
+fixture-archive v1
+file "lib/Animal.pm" 176
+package Animal;
+use strict;
+use warnings;
+
+sub new {
+    my ($class, %args) = @_;
+    return bless {%args}, $class;
+}
+
+sub speak {
+    my ($self) = @_;
+    return "...";
+}
+
+1;
+
+file "lib/Dog.pm" 217
+package Dog;
+use strict;
+use warnings;
+use parent -norequire, 'Animal';
+use Util qw(helper);
+
+sub speak {
+    my ($self) = @_;
+    return fmt("Woof");
+}
+
+sub fmt {
+    my ($s) = @_;
+    return Util::helper($s);
+}
+
+1;
+
+file "lib/Util.pm" 82
+package Util;
+use strict;
+
+sub helper {
+    my ($s) = @_;
+    return uc $s;
+}
+
+1;
+
+file "main.pl" 221
+#!/usr/bin/perl
+use strict;
+use lib 'lib';
+use Dog;
+require Util;
+
+sub main {
+    my $d = Dog->new(name => 'x');
+    print $d->speak();
+    print Util::helper("a");
+    &local_sub;
+}
+
+sub local_sub { return 1; }
+
+main();
+

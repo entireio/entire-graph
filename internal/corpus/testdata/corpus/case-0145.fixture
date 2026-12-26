@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.dart" 91
+String sep() { return r'\'; }
+int helper() { return 1; }
+int caller() { return helper(); }
+
+file "control.dart" 94
+String sep2() { return 'x'; }
+int helper2() { return 1; }
+int caller2() { return helper2(); }
+

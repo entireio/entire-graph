@@ -1,0 +1,39 @@
+stats files=4 parsed=4 symbols=8 relations=24 partial_failures=0 completeness=ok
+languages Java=semantic Kotlin=semantic
+file "src/com/example/app/JavaUser.java" Java
+file "src/com/example/app/KotlinUser.kt" Kotlin
+file "src/com/example/log/Logger.java" Java
+file "src/com/example/ui/BaseScreen.kt" Kotlin
+symbol Java:src/com/example/app/JavaUser.java:class:JavaUser 4-9 "public class JavaUser extends BaseScreen"
+symbol Java:src/com/example/app/JavaUser.java:method:JavaUser.run 5-8 "public void run()" qualified "JavaUser.run" in Java:src/com/example/app/JavaUser.java:class:JavaUser
+symbol Kotlin:src/com/example/app/KotlinUser.kt:class:KotlinUser 4-9 "class KotlinUser : BaseScreen()"
+symbol Kotlin:src/com/example/app/KotlinUser.kt:method:KotlinUser.run 5-8 "fun run()" qualified "KotlinUser.run" in Kotlin:src/com/example/app/KotlinUser.kt:class:KotlinUser
+symbol Java:src/com/example/log/Logger.java:class:Logger 2-4 "public class Logger"
+symbol Java:src/com/example/log/Logger.java:method:Logger.info 3-3 "public void info(String s)" qualified "Logger.info" in Java:src/com/example/log/Logger.java:class:Logger
+symbol Kotlin:src/com/example/ui/BaseScreen.kt:class:BaseScreen 2-4 "open class BaseScreen"
+symbol Kotlin:src/com/example/ui/BaseScreen.kt:method:BaseScreen.show 3-3 "open fun show()" qualified "BaseScreen.show" in Kotlin:src/com/example/ui/BaseScreen.kt:class:BaseScreen
+CALLS Java:src/com/example/app/JavaUser.java:method:JavaUser.run -> Java:src/com/example/log/Logger.java:method:Logger.info type_inferred 0.85 module/symbol
+CALLS Kotlin:src/com/example/app/KotlinUser.kt:method:KotlinUser.run -> Java:src/com/example/log/Logger.java:method:Logger.info type_inferred 0.85 module/symbol
+CONSTRUCTS Java:src/com/example/app/JavaUser.java:method:JavaUser.run -> Java:src/com/example/log/Logger.java:class:Logger import_resolved 0.86 module/symbol
+CONSTRUCTS Kotlin:src/com/example/app/KotlinUser.kt:method:KotlinUser.run -> Java:src/com/example/log/Logger.java:class:Logger import_resolved 0.86 module/symbol
+CONTAINS Java:src/com/example/app/JavaUser.java:class:JavaUser -> Java:src/com/example/app/JavaUser.java:method:JavaUser.run exact 1 file/symbol
+CONTAINS Java:src/com/example/log/Logger.java:class:Logger -> Java:src/com/example/log/Logger.java:method:Logger.info exact 1 file/symbol
+CONTAINS Kotlin:src/com/example/app/KotlinUser.kt:class:KotlinUser -> Kotlin:src/com/example/app/KotlinUser.kt:method:KotlinUser.run exact 1 file/symbol
+CONTAINS Kotlin:src/com/example/ui/BaseScreen.kt:class:BaseScreen -> Kotlin:src/com/example/ui/BaseScreen.kt:method:BaseScreen.show exact 1 file/symbol
+DEFINES file:src/com/example/app/JavaUser.java -> Java:src/com/example/app/JavaUser.java:class:JavaUser exact 1 file/symbol
+DEFINES file:src/com/example/app/JavaUser.java -> Java:src/com/example/app/JavaUser.java:method:JavaUser.run exact 1 file/symbol
+DEFINES file:src/com/example/app/KotlinUser.kt -> Kotlin:src/com/example/app/KotlinUser.kt:class:KotlinUser exact 1 file/symbol
+DEFINES file:src/com/example/app/KotlinUser.kt -> Kotlin:src/com/example/app/KotlinUser.kt:method:KotlinUser.run exact 1 file/symbol
+DEFINES file:src/com/example/log/Logger.java -> Java:src/com/example/log/Logger.java:class:Logger exact 1 file/symbol
+DEFINES file:src/com/example/log/Logger.java -> Java:src/com/example/log/Logger.java:method:Logger.info exact 1 file/symbol
+DEFINES file:src/com/example/ui/BaseScreen.kt -> Kotlin:src/com/example/ui/BaseScreen.kt:class:BaseScreen exact 1 file/symbol
+DEFINES file:src/com/example/ui/BaseScreen.kt -> Kotlin:src/com/example/ui/BaseScreen.kt:method:BaseScreen.show exact 1 file/symbol
+EXTENDS Java:src/com/example/app/JavaUser.java:class:JavaUser -> Kotlin:src/com/example/ui/BaseScreen.kt:class:BaseScreen name_only 0.85 module/symbol
+EXTENDS Kotlin:src/com/example/app/KotlinUser.kt:class:KotlinUser -> Kotlin:src/com/example/ui/BaseScreen.kt:class:BaseScreen name_only 0.85 module/symbol
+IMPORTS file:src/com/example/app/JavaUser.java -> file:src/com/example/log/Logger.java import_resolved 0.9 module/file
+IMPORTS file:src/com/example/app/JavaUser.java -> file:src/com/example/ui/BaseScreen.kt import_resolved 0.9 module/file
+IMPORTS file:src/com/example/app/KotlinUser.kt -> file:src/com/example/log/Logger.java import_resolved 0.9 module/file
+IMPORTS file:src/com/example/app/KotlinUser.kt -> file:src/com/example/ui/BaseScreen.kt import_resolved 0.9 module/file
+INHERITS Java:src/com/example/app/JavaUser.java:class:JavaUser -> Kotlin:src/com/example/ui/BaseScreen.kt:class:BaseScreen name_only 0.85 module/symbol
+INHERITS Kotlin:src/com/example/app/KotlinUser.kt:class:KotlinUser -> Kotlin:src/com/example/ui/BaseScreen.kt:class:BaseScreen name_only 0.85 module/symbol
+records sha256 0a3089bfe959613eb232e9068ca489ecf4587444b6931507a4c08df25217b356

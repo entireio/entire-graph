@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "real/app/a/page.tsx" TypeScript
+file "real/app/b/page.tsx" TypeScript
+symbol TypeScript:real/app/a/page.tsx:function:PageA 1-1 "function PageA()"
+symbol TypeScript:real/app/b/page.tsx:function:PageB 1-1 "function PageB()"
+DEFINES file:real/app/a/page.tsx -> TypeScript:real/app/a/page.tsx:function:PageA exact 1 file/symbol
+DEFINES file:real/app/b/page.tsx -> TypeScript:real/app/b/page.tsx:function:PageB exact 1 file/symbol
+records sha256 69294aec8d2d54ff2145fea3416cf861a98b601aa98a888df2a67ffc1ea0ff6a

@@ -1,0 +1,19 @@
+fixture-archive v1
+file "a/src/Main.kt" 140
+package a
+import android.graphics.Color
+import java.util.UUID
+
+fun paint(): Int = Color.RED
+fun id(): String = UUID.randomUUID().toString()
+
+file "b/UUID.kt" 72
+package b
+class UUID { companion object { fun randomUUID() = UUID() } }
+
+file "b/ui/theme/Color.kt" 47
+package b.ui.theme
+
+val Purple = 1
+class Color
+

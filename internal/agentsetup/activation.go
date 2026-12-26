@@ -144,7 +144,7 @@ func readActivation(repo string) (activationState, error) {
 				return activationState{}, err
 			}
 			for _, product := range []string{"graph", "brain"} {
-				if strings.Contains(text, "<!-- entire-"+product+":begin -->") {
+				if hasLiveToken([]byte(text), "<!-- entire-"+product+":begin -->") {
 					active[product] = true
 				}
 			}

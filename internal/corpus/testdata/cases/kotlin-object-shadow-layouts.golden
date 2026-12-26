@@ -1,0 +1,318 @@
+stats files=2 parsed=2 symbols=76 relations=236 partial_failures=1 completeness=unsafe
+languages Kotlin=semantic
+failure E_PARSE_ERROR "one/OneLine.kt"  "tree-sitter syntax error nodes present: error ERROR at line 16 column 1 near \"class Inner<Fallback : Other> { inner class In { fun s(Fallback: Fallback) = Fal...\"; error ERROR at line 16 column 50 near \"fun s(Fallback: Fallback) = Fallback.icon() }\"; error ERROR at line 17 column 48 near \"fun n(Fallback: Fallback) = Fallback.icon() }\""
+file "multi/Multi.kt" Kotlin
+file "one/OneLine.kt" Kotlin
+symbol Kotlin:multi/Multi.kt:class:Fallback 2-2 "object Fallback"
+symbol Kotlin:multi/Multi.kt:method:Fallback.icon 2-2 "fun icon()" qualified "Fallback.icon" in Kotlin:multi/Multi.kt:class:Fallback
+symbol Kotlin:multi/Multi.kt:class:Other 3-3 "class Other"
+symbol Kotlin:multi/Multi.kt:method:Other.icon 3-3 "fun icon()" qualified "Other.icon" in Kotlin:multi/Multi.kt:class:Other
+symbol Kotlin:multi/Multi.kt:class:Third 4-4 "class Third"
+symbol Kotlin:multi/Multi.kt:method:Third.icon 4-4 "fun icon()" qualified "Third.icon" in Kotlin:multi/Multi.kt:class:Third
+symbol Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 5-5 "fun top(): Other"
+symbol Kotlin:multi/Multi.kt:function:param 6-6 "fun param(Fallback: Other)"
+symbol Kotlin:multi/Multi.kt:function:local 7-10 "fun local(): Int"
+symbol Kotlin:multi/Multi.kt:function:destructured 11-14 "fun destructured(pair: Any): Int"
+symbol Kotlin:multi/Multi.kt:function:untyped 15-18 "fun untyped(pair: Any): Int"
+symbol Kotlin:multi/Multi.kt:function:lambda 19-23 "fun lambda(xs: List<Other>)"
+symbol Kotlin:multi/Multi.kt:function:caught 24-29 "fun caught()"
+symbol Kotlin:multi/Multi.kt:function:loop 30-34 "fun loop(xs: List<Other>)"
+symbol Kotlin:multi/Multi.kt:function:subject 35-39 "fun subject()"
+symbol Kotlin:multi/Multi.kt:class:P 40-42 "class P(val Fallback: Other)"
+symbol Kotlin:multi/Multi.kt:field:P.Fallback 40-40 "Fallback Other" qualified "P.Fallback" in Kotlin:multi/Multi.kt:class:P
+symbol Kotlin:multi/Multi.kt:method:P.constructor 40-40 "(val Fallback: Other)" qualified "P.constructor" in Kotlin:multi/Multi.kt:class:P
+symbol Kotlin:multi/Multi.kt:method:P.p 41-41 "fun p()" qualified "P.p" in Kotlin:multi/Multi.kt:class:P
+symbol Kotlin:multi/Multi.kt:class:Q 43-46 "class Q"
+symbol Kotlin:multi/Multi.kt:field:Q.Fallback 44-44 "Fallback Third" qualified "Q.Fallback" in Kotlin:multi/Multi.kt:class:Q
+symbol Kotlin:multi/Multi.kt:method:Q.q 45-45 "fun q()" qualified "Q.q" in Kotlin:multi/Multi.kt:class:Q
+symbol Kotlin:multi/Multi.kt:class:Inner 47-51 "class Inner<"
+symbol Kotlin:multi/Multi.kt:class:In 48-50 "inner class In" in Kotlin:multi/Multi.kt:class:Inner
+symbol Kotlin:multi/Multi.kt:method:In.s 49-49 "fun s(Fallback: Fallback)" qualified "In.s" in Kotlin:multi/Multi.kt:class:In
+symbol Kotlin:multi/Multi.kt:class:Outer 52-56 "class Outer<"
+symbol Kotlin:multi/Multi.kt:class:Nested 53-55 "class Nested" in Kotlin:multi/Multi.kt:class:Outer
+symbol Kotlin:multi/Multi.kt:method:Nested.n 54-54 "fun n(Fallback: Fallback)" qualified "Nested.n" in Kotlin:multi/Multi.kt:class:Nested
+symbol Kotlin:multi/Multi.kt:function:generic 57-57 "fun <Fallback : Third> generic(Fallback: Fallback)"
+symbol Kotlin:multi/Multi.kt:function:localFactory 58-64 "fun localFactory(): Int"
+symbol Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 59-61 "fun top(): Third" in Kotlin:multi/Multi.kt:function:localFactory
+symbol Kotlin:multi/Multi.kt:function:nestedFactory 65-74 "fun nestedFactory(flag: Boolean): Int"
+symbol Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 67-69 "fun top(): Third" in Kotlin:multi/Multi.kt:function:nestedFactory
+symbol Kotlin:multi/Multi.kt:function:untypedFactory 75-79 "fun untypedFactory(): Int"
+symbol Kotlin:multi/Multi.kt:function:top#sig:88444b035bb70920 76-76 "fun top()" in Kotlin:multi/Multi.kt:function:untypedFactory
+symbol Kotlin:multi/Multi.kt:function:laterFactory 80-86 "fun laterFactory(): Int"
+symbol Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 82-84 "fun top(): Third" in Kotlin:multi/Multi.kt:function:laterFactory
+symbol Kotlin:multi/Multi.kt:function:topFactory 87-90 "fun topFactory(): Int"
+symbol Kotlin:multi/Multi.kt:function:control 91-91 "fun control()"
+symbol Kotlin:one/OneLine.kt:class:Fallback 2-2 "object Fallback"
+symbol Kotlin:one/OneLine.kt:method:Fallback.icon 2-2 "fun icon()" qualified "Fallback.icon" in Kotlin:one/OneLine.kt:class:Fallback
+symbol Kotlin:one/OneLine.kt:class:Other 3-3 "class Other"
+symbol Kotlin:one/OneLine.kt:method:Other.icon 3-3 "fun icon()" qualified "Other.icon" in Kotlin:one/OneLine.kt:class:Other
+symbol Kotlin:one/OneLine.kt:class:Third 4-4 "class Third"
+symbol Kotlin:one/OneLine.kt:method:Third.icon 4-4 "fun icon()" qualified "Third.icon" in Kotlin:one/OneLine.kt:class:Third
+symbol Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 5-5 "fun top(): Other"
+symbol Kotlin:one/OneLine.kt:function:param 6-6 "fun param(Fallback: Other)"
+symbol Kotlin:one/OneLine.kt:function:local 7-7 "fun local(): Int"
+symbol Kotlin:one/OneLine.kt:function:destructured 8-8 "fun destructured(pair: Any): Int"
+symbol Kotlin:one/OneLine.kt:function:untyped 9-9 "fun untyped(pair: Any): Int"
+symbol Kotlin:one/OneLine.kt:function:lambda 10-10 "fun lambda(xs: List<Other>)"
+symbol Kotlin:one/OneLine.kt:function:caught 11-11 "fun caught()"
+symbol Kotlin:one/OneLine.kt:function:loop 12-12 "fun loop(xs: List<Other>)"
+symbol Kotlin:one/OneLine.kt:function:subject 13-13 "fun subject()"
+symbol Kotlin:one/OneLine.kt:class:P 14-14 "class P(val Fallback: Other)"
+symbol Kotlin:one/OneLine.kt:field:P.Fallback 14-14 "Fallback Other" qualified "P.Fallback" in Kotlin:one/OneLine.kt:class:P
+symbol Kotlin:one/OneLine.kt:method:P.constructor 14-14 "(val Fallback: Other)" qualified "P.constructor" in Kotlin:one/OneLine.kt:class:P
+symbol Kotlin:one/OneLine.kt:method:P.p 14-14 "fun p()" qualified "P.p" in Kotlin:one/OneLine.kt:class:P
+symbol Kotlin:one/OneLine.kt:class:Q 15-15 "class Q"
+symbol Kotlin:one/OneLine.kt:field:Q.Fallback 15-15 "Fallback Third" qualified "Q.Fallback" in Kotlin:one/OneLine.kt:class:Q
+symbol Kotlin:one/OneLine.kt:method:Q.q 15-15 "fun q()" qualified "Q.q" in Kotlin:one/OneLine.kt:class:Q
+symbol Kotlin:one/OneLine.kt:class:In 16-16 "inner class In"
+symbol Kotlin:one/OneLine.kt:method:In.s 16-16 "fun s(Fallback: Fallback)" qualified "In.s" in Kotlin:one/OneLine.kt:class:In
+symbol Kotlin:one/OneLine.kt:class:Nested 17-17 "class Nested"
+symbol Kotlin:one/OneLine.kt:method:Nested.n 17-17 "fun n(Fallback: Fallback)" qualified "Nested.n" in Kotlin:one/OneLine.kt:class:Nested
+symbol Kotlin:one/OneLine.kt:function:generic 18-18 "fun <Fallback : Third> generic(Fallback: Fallback)"
+symbol Kotlin:one/OneLine.kt:function:localFactory 19-19 "fun localFactory(): Int"
+symbol Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 19-19 "fun top(): Third"
+symbol Kotlin:one/OneLine.kt:function:nestedFactory 20-20 "fun nestedFactory(flag: Boolean): Int"
+symbol Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 20-20 "fun top(): Third"
+symbol Kotlin:one/OneLine.kt:function:top#sig:88444b035bb70920 21-21 "fun top()"
+symbol Kotlin:one/OneLine.kt:function:untypedFactory 21-21 "fun untypedFactory(): Int"
+symbol Kotlin:one/OneLine.kt:function:laterFactory 22-22 "fun laterFactory(): Int"
+symbol Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 22-22 "fun top(): Third"
+symbol Kotlin:one/OneLine.kt:function:topFactory 23-23 "fun topFactory(): Int"
+symbol Kotlin:one/OneLine.kt:function:control 24-24 "fun control()"
+CALLS Kotlin:multi/Multi.kt:function:caught -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:control -> Kotlin:multi/Multi.kt:method:Fallback.icon exact 0.82 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:destructured -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:generic -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:lambda -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:laterFactory -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.77 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:localFactory -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.77 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:local -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:loop -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:nestedFactory -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.77 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:param -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:subject -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:topFactory -> Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 exact 0.92 file/symbol
+CALLS Kotlin:multi/Multi.kt:function:topFactory -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.77 file/symbol
+CALLS Kotlin:multi/Multi.kt:method:In.s -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:multi/Multi.kt:method:Nested.n -> Kotlin:multi/Multi.kt:method:Fallback.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:multi/Multi.kt:method:P.p -> Kotlin:multi/Multi.kt:method:Other.icon type_inferred 0.8 file/symbol
+CALLS Kotlin:multi/Multi.kt:method:Q.q -> Kotlin:multi/Multi.kt:method:Third.icon type_inferred 0.8 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:caught -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:control -> Kotlin:one/OneLine.kt:method:Fallback.icon exact 0.82 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:destructured -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:generic -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:lambda -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:laterFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 name_only 0.62 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:laterFactory -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.77 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:localFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 name_only 0.62 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:localFactory -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.77 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:local -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:loop -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:nestedFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 name_only 0.62 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:nestedFactory -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.77 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:param -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:subject -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.85 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:topFactory -> Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 exact 0.92 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:topFactory -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.77 file/symbol
+CALLS Kotlin:one/OneLine.kt:function:untypedFactory -> Kotlin:one/OneLine.kt:function:top#sig:88444b035bb70920 name_only 0.62 file/symbol
+CALLS Kotlin:one/OneLine.kt:method:In.s -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:one/OneLine.kt:method:Nested.n -> Kotlin:one/OneLine.kt:method:Fallback.icon type_inferred 0.83 file/symbol
+CALLS Kotlin:one/OneLine.kt:method:P.p -> Kotlin:one/OneLine.kt:method:Other.icon type_inferred 0.8 file/symbol
+CALLS Kotlin:one/OneLine.kt:method:Q.q -> Kotlin:one/OneLine.kt:method:Third.icon type_inferred 0.8 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:field:Q.Fallback -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:laterFactory -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:localFactory -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:local -> Kotlin:multi/Multi.kt:class:Other exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:nestedFactory -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:subject -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:top#sig:88444b035bb70920 -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:multi/Multi.kt:class:Other exact 0.92 file/symbol
+CONSTRUCTS Kotlin:multi/Multi.kt:function:untypedFactory -> Kotlin:multi/Multi.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:field:Q.Fallback -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:laterFactory -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:localFactory -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:local -> Kotlin:one/OneLine.kt:class:Other exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:nestedFactory -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:subject -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:top#sig:88444b035bb70920 -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:one/OneLine.kt:class:Other exact 0.92 file/symbol
+CONSTRUCTS Kotlin:one/OneLine.kt:function:untypedFactory -> Kotlin:one/OneLine.kt:class:Third exact 0.92 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:Fallback -> Kotlin:multi/Multi.kt:method:Fallback.icon exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:In -> Kotlin:multi/Multi.kt:method:In.s exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:Inner -> Kotlin:multi/Multi.kt:class:In exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:Nested -> Kotlin:multi/Multi.kt:method:Nested.n exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:Other -> Kotlin:multi/Multi.kt:method:Other.icon exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:Outer -> Kotlin:multi/Multi.kt:class:Nested exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:P -> Kotlin:multi/Multi.kt:field:P.Fallback exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:P -> Kotlin:multi/Multi.kt:method:P.constructor exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:P -> Kotlin:multi/Multi.kt:method:P.p exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:Q -> Kotlin:multi/Multi.kt:field:Q.Fallback exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:Q -> Kotlin:multi/Multi.kt:method:Q.q exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:class:Third -> Kotlin:multi/Multi.kt:method:Third.icon exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:function:laterFactory -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:function:localFactory -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:function:nestedFactory -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 exact 1 file/symbol
+CONTAINS Kotlin:multi/Multi.kt:function:untypedFactory -> Kotlin:multi/Multi.kt:function:top#sig:88444b035bb70920 exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:Fallback -> Kotlin:one/OneLine.kt:method:Fallback.icon exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:In -> Kotlin:one/OneLine.kt:method:In.s exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:Nested -> Kotlin:one/OneLine.kt:method:Nested.n exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:Other -> Kotlin:one/OneLine.kt:method:Other.icon exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:P -> Kotlin:one/OneLine.kt:field:P.Fallback exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:P -> Kotlin:one/OneLine.kt:method:P.constructor exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:P -> Kotlin:one/OneLine.kt:method:P.p exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:Q -> Kotlin:one/OneLine.kt:field:Q.Fallback exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:Q -> Kotlin:one/OneLine.kt:method:Q.q exact 1 file/symbol
+CONTAINS Kotlin:one/OneLine.kt:class:Third -> Kotlin:one/OneLine.kt:method:Third.icon exact 1 file/symbol
+DATA_FLOWS Kotlin:multi/Multi.kt:class:Third -> Kotlin:multi/Multi.kt:function:laterFactory exact 0.75 file/symbol
+DATA_FLOWS Kotlin:multi/Multi.kt:class:Third -> Kotlin:multi/Multi.kt:function:localFactory exact 0.75 file/symbol
+DATA_FLOWS Kotlin:multi/Multi.kt:class:Third -> Kotlin:multi/Multi.kt:function:nestedFactory exact 0.75 file/symbol
+DATA_FLOWS Kotlin:multi/Multi.kt:class:Third -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 exact 0.75 file/symbol
+DATA_FLOWS Kotlin:multi/Multi.kt:class:Third -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 exact 0.75 file/symbol
+DATA_FLOWS Kotlin:multi/Multi.kt:class:Third -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 exact 0.75 file/symbol
+DATA_FLOWS Kotlin:one/OneLine.kt:class:Third -> Kotlin:one/OneLine.kt:function:laterFactory exact 0.75 file/symbol
+DATA_FLOWS Kotlin:one/OneLine.kt:class:Third -> Kotlin:one/OneLine.kt:function:localFactory exact 0.75 file/symbol
+DATA_FLOWS Kotlin:one/OneLine.kt:class:Third -> Kotlin:one/OneLine.kt:function:nestedFactory exact 0.75 file/symbol
+DATA_FLOWS Kotlin:one/OneLine.kt:class:Third -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 exact 0.75 file/symbol
+DATA_FLOWS Kotlin:one/OneLine.kt:class:Third -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 exact 0.75 file/symbol
+DATA_FLOWS Kotlin:one/OneLine.kt:class:Third -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 exact 0.75 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:Fallback exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:In exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:Inner exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:Nested exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:Other exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:Outer exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:P exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:Q exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:class:Third exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:field:P.Fallback exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:field:Q.Fallback exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:caught exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:control exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:destructured exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:generic exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:lambda exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:laterFactory exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:local exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:localFactory exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:loop exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:nestedFactory exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:param exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:subject exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:top#sig:88444b035bb70920 exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:topFactory exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:untyped exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:function:untypedFactory exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:Fallback.icon exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:In.s exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:Nested.n exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:Other.icon exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:P.constructor exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:P.p exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:Q.q exact 1 file/symbol
+DEFINES file:multi/Multi.kt -> Kotlin:multi/Multi.kt:method:Third.icon exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:Fallback exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:In exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:Nested exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:Other exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:P exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:Q exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:class:Third exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:field:P.Fallback exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:field:Q.Fallback exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:caught exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:control exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:destructured exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:generic exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:lambda exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:laterFactory exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:local exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:localFactory exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:loop exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:nestedFactory exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:param exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:subject exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:top#sig:88444b035bb70920 exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:topFactory exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:untyped exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:function:untypedFactory exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:Fallback.icon exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:In.s exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:Nested.n exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:Other.icon exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:P.constructor exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:P.p exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:Q.q exact 1 file/symbol
+DEFINES file:one/OneLine.kt -> Kotlin:one/OneLine.kt:method:Third.icon exact 1 file/symbol
+PARAM_TYPE Kotlin:multi/Multi.kt:function:lambda -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+PARAM_TYPE Kotlin:multi/Multi.kt:function:loop -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+PARAM_TYPE Kotlin:multi/Multi.kt:function:param -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+PARAM_TYPE Kotlin:multi/Multi.kt:method:Nested.n -> Kotlin:multi/Multi.kt:class:Fallback exact 0.85 file/symbol
+PARAM_TYPE Kotlin:multi/Multi.kt:method:P.constructor -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+PARAM_TYPE Kotlin:one/OneLine.kt:function:lambda -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+PARAM_TYPE Kotlin:one/OneLine.kt:function:loop -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+PARAM_TYPE Kotlin:one/OneLine.kt:function:param -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+PARAM_TYPE Kotlin:one/OneLine.kt:method:Nested.n -> Kotlin:one/OneLine.kt:class:Fallback exact 0.85 file/symbol
+PARAM_TYPE Kotlin:one/OneLine.kt:method:P.constructor -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
+RETURNS_TYPE Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:caught -> Kotlin:one/OneLine.kt:function:caught pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:control -> Kotlin:one/OneLine.kt:function:control pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:generic -> Kotlin:one/OneLine.kt:function:generic pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:lambda -> Kotlin:one/OneLine.kt:function:lambda pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:loop -> Kotlin:one/OneLine.kt:function:loop pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:param -> Kotlin:one/OneLine.kt:function:param pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:subject -> Kotlin:one/OneLine.kt:function:subject pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:one/OneLine.kt:function:laterFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:one/OneLine.kt:function:localFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:one/OneLine.kt:function:nestedFactory -> Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:one/OneLine.kt:function:top#sig:88444b035bb70920 -> Kotlin:one/OneLine.kt:function:untypedFactory pattern 1 workspace/symbol
+SIMILAR_TO Kotlin:one/OneLine.kt:method:P.constructor -> Kotlin:one/OneLine.kt:method:P.p pattern 1 workspace/symbol
+USES_TYPE Kotlin:multi/Multi.kt:class:P -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:class:Q -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:function:generic -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:function:lambda -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:function:loop -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:function:param -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#2 -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9#3 -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:multi/Multi.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:method:Nested.n -> Kotlin:multi/Multi.kt:class:Fallback exact 0.85 file/symbol
+USES_TYPE Kotlin:multi/Multi.kt:method:P.constructor -> Kotlin:multi/Multi.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:class:P -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:class:Q -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:function:generic -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:function:lambda -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:function:loop -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:function:param -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#2 -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9#3 -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:function:top#sig:1e682a43c7773fa9 -> Kotlin:one/OneLine.kt:class:Third exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:function:top#sig:cc6b2309ab879824 -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:method:Nested.n -> Kotlin:one/OneLine.kt:class:Fallback exact 0.85 file/symbol
+USES_TYPE Kotlin:one/OneLine.kt:method:P.constructor -> Kotlin:one/OneLine.kt:class:Other exact 0.85 file/symbol
+records sha256 d0e36d89a1ce058dff5ed6ebe28ef6e40db732acbcda141f569e7137d39c7020

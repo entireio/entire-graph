@@ -1,0 +1,10 @@
+fixture-archive v1
+file "a.py" 157
+def target():
+    return 1
+def c1(): return target()
+def c2(): return target()
+def c3(): return target()
+def c4(): return target()
+def c5(): return target()
+

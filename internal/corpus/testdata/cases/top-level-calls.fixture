@@ -1,0 +1,40 @@
+fixture-archive v1
+file "blockcall.rb" 73
+namespace :ops do
+  task fix: :environment do
+    Widget.tally
+  end
+end
+
+file "incontext.rb" 54
+class Runner
+  def self.go
+    Widget.tally
+  end
+end
+
+file "toplevel.js" 42
+import { tally } from './wj.js';
+tally();
+
+file "toplevel.py" 29
+import widget
+widget.tally()
+
+file "toplevel.rb" 13
+Widget.tally
+
+file "widget.py" 27
+def tally():
+    return 42
+
+file "widget.rb" 47
+class Widget
+  def self.tally
+    42
+  end
+end
+
+file "wj.js" 39
+export function tally() { return 42; }
+

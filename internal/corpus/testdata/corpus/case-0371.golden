@@ -1,0 +1,27 @@
+stats files=2 parsed=2 symbols=6 relations=16 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "lib/core/settlement/derive.dart" Dart
+file "lib/core/settlement/settlement.dart" Dart
+symbol Dart:lib/core/settlement/derive.dart:function:deriveSettlements 3-3 "int deriveSettlements(List<int> xs)"
+symbol Dart:lib/core/settlement/derive.dart:function:_seed 5-5 "int _seed(int n)"
+symbol Dart:lib/core/settlement/derive.dart:class:DeriveHelper 7-9 "class DeriveHelper"
+symbol Dart:lib/core/settlement/derive.dart:method:DeriveHelper.make 8-8 "Settlement make()" qualified "DeriveHelper.make" in Dart:lib/core/settlement/derive.dart:class:DeriveHelper
+symbol Dart:lib/core/settlement/settlement.dart:class:Settlement 3-5 "class Settlement"
+symbol Dart:lib/core/settlement/settlement.dart:method:Settlement.total 4-4 "int total()" qualified "Settlement.total" in Dart:lib/core/settlement/settlement.dart:class:Settlement
+CALLS Dart:lib/core/settlement/derive.dart:function:deriveSettlements -> Dart:lib/core/settlement/derive.dart:function:_seed exact 0.92 file/symbol
+CALLS Dart:lib/core/settlement/settlement.dart:method:Settlement.total -> Dart:lib/core/settlement/derive.dart:function:deriveSettlements import_resolved 0.9 module/symbol
+CONSTRUCTS Dart:lib/core/settlement/derive.dart:method:DeriveHelper.make -> Dart:lib/core/settlement/settlement.dart:class:Settlement import_resolved 0.9 module/symbol
+CONTAINS Dart:lib/core/settlement/derive.dart:class:DeriveHelper -> Dart:lib/core/settlement/derive.dart:method:DeriveHelper.make exact 1 file/symbol
+CONTAINS Dart:lib/core/settlement/settlement.dart:class:Settlement -> Dart:lib/core/settlement/settlement.dart:method:Settlement.total exact 1 file/symbol
+DATA_FLOWS Dart:lib/core/settlement/derive.dart:function:deriveSettlements -> Dart:lib/core/settlement/derive.dart:function:_seed exact 0.7 file/symbol
+DEFINES file:lib/core/settlement/derive.dart -> Dart:lib/core/settlement/derive.dart:class:DeriveHelper exact 1 file/symbol
+DEFINES file:lib/core/settlement/derive.dart -> Dart:lib/core/settlement/derive.dart:function:_seed exact 1 file/symbol
+DEFINES file:lib/core/settlement/derive.dart -> Dart:lib/core/settlement/derive.dart:function:deriveSettlements exact 1 file/symbol
+DEFINES file:lib/core/settlement/derive.dart -> Dart:lib/core/settlement/derive.dart:method:DeriveHelper.make exact 1 file/symbol
+DEFINES file:lib/core/settlement/settlement.dart -> Dart:lib/core/settlement/settlement.dart:class:Settlement exact 1 file/symbol
+DEFINES file:lib/core/settlement/settlement.dart -> Dart:lib/core/settlement/settlement.dart:method:Settlement.total exact 1 file/symbol
+IMPORTS file:lib/core/settlement/derive.dart -> file:lib/core/settlement/settlement.dart import_resolved 0.9 module/file
+IMPORTS file:lib/core/settlement/settlement.dart -> file:lib/core/settlement/derive.dart import_resolved 0.9 module/file
+RETURNS_TYPE Dart:lib/core/settlement/derive.dart:method:DeriveHelper.make -> Dart:lib/core/settlement/settlement.dart:class:Settlement name_only 0.75 module/symbol
+USES_TYPE Dart:lib/core/settlement/derive.dart:method:DeriveHelper.make -> Dart:lib/core/settlement/settlement.dart:class:Settlement name_only 0.75 module/symbol
+records sha256 df055d0ab1d82e69da4c8dc0ed782e8e7c0c94ac3ca66e95c9d69d31de9f2746

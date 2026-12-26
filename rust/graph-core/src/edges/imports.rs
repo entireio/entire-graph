@@ -1,18 +1,62 @@
 use super::*;
 use std::collections::BTreeSet;
 
+// Both IMPORTS and the incremental dependency planner use this spelling.
+pub(super) fn rust_use_pattern() -> &'static regex::Regex {
+    re!(r"^\s*use\s+([^;]+);")
+}
+
 pub type Bindings<'a> = HashMap<String, Binding<'a>>;
+// The binding of a Java file's `import static X.*;` classes. No identifier
+// spells this key, so it is read only for a call no other binding names.
+pub(super) const JAVA_STATIC_ON_DEMAND: &str = "import static *";
 #[derive(Default)]
 pub struct Binding<'a> {
     pub(super) raw: Vec<String>,
+    // A namespace import denotes the module itself even when it exports
+    // a class with the same spelling.
+    pub(super) module: bool,
+    // A destructured import belongs to the declaration selected by the
+    // lexical scope walk. Different functions may bind the same local name.
+    pub(super) destructured: Option<Box<HashMap<usize, Binding<'a>>>>,
+    // Original declaration name, independent of the imported local spelling.
+    pub(super) member: Option<String>,
+    pub(super) js_authored_member: Option<String>,
+    // Public key in the final module before resolving its local alias.
+    pub(super) js_export_key: Option<String>,
+    // A named re-export forwards this binding. Its private declarations
+    // cannot supply the final member name, even when the spelling is unchanged.
+    pub(super) js_forwarders: Vec<&'a str>,
+    pub(super) js_non_default: bool,
+    pub(super) js_namespace: bool,
+    pub(super) js_whole_require: bool,
+    pub(super) js_client: bool,
+    // File-wide call resolution can see function-local imports, while a
+    // module-level base or annotation may use only a module binding.
+    pub(super) python_top_level: bool,
     pub(super) python_modules: Vec<String>,
     // Preserve renamed members for parse recovery, when the AST cannot
     // provide lexical import contexts. An empty member is a module object.
     pub(super) python_aliases: Vec<(String, String)>,
-    resolved: HashSet<&'a str>,
+    // Whether any import for this local names an exported instance.
+    // The actual binding is still selected separately at every call.
+    pub(super) python_has_object: std::sync::OnceLock<bool>,
+    pub(super) resolved: HashSet<&'a str>,
+    pub(super) missing_alias: bool,
+    // Java `import static X.*;`: `raw` lists every X, and only a member of
+    // one of those classes is a target.
+    pub(super) java_on_demand: bool,
 }
 
 impl Binding<'_> {
+    pub(super) fn external_package(&self) -> bool {
+        self.resolved.is_empty()
+            && self.raw.iter().all(|s| {
+                !s.starts_with('.')
+                    && (!s.contains('/') || (s.starts_with('@') && !s.starts_with("@/")))
+            })
+    }
+
     pub fn python(module: &str, name: &str) -> Self {
         let spec = if module.trim_matches('.').is_empty() {
             format!("{module}{name}")
@@ -23,6 +67,10 @@ impl Binding<'_> {
             raw: vec![spec],
             ..Default::default()
         }
+    }
+
+    pub(super) fn matches_call(&self, path: &str, target: &str) -> bool {
+        !self.js_forwarders.contains(&target) && self.matches(path, target)
     }
 
     pub fn matches(&self, path: &str, target: &str) -> bool {
@@ -37,9 +85,20 @@ impl Binding<'_> {
         {
             return true;
         }
+        // A resolved module must not match unrelated declarations that
+        // happen to share its basename or package directory.
+        // A resolved Java import names its class, never a package: a
+        // same-named member of another class in that package is a decoy.
+        if self.missing_alias
+            || (!self.resolved.is_empty()
+                && (js_importer(path)
+                    || matches!(extension(path), "py" | "pyi" | "php" | "rs" | "java")))
+        {
+            return false;
+        }
         let base = stem(target);
         self.raw.iter().any(|s| {
-            if path.ends_with(".py") && s.starts_with('.') {
+            if matches!(extension(path), "py" | "pyi") && s.starts_with('.') {
                 // In a bare relative import, each dot after the first
                 // moves up a package. This also applies to foreign targets
                 // that are not in the Python module registry.
@@ -54,7 +113,7 @@ impl Binding<'_> {
                 let key = modules::clean(dir, &module.replace('.', "/"));
                 return base == key || base.strip_suffix("/__init__") == Some(key.as_str());
             }
-            if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx") {
+            if !s.starts_with('.') && matches!(extension(s), "js" | "ts" | "jsx" | "tsx" | "ets") {
                 return s == target;
             }
             if s.contains('.') && !s.contains('/') {
@@ -77,7 +136,14 @@ impl Binding<'_> {
                 return true;
             }
             let spec = s.strip_prefix("@/").unwrap_or(s);
-            base.ends_with(stem(spec.strip_prefix("src/").unwrap_or(spec)))
+            let suffix = stem(spec.strip_prefix("src/").unwrap_or(spec));
+            if js_importer(path) && s.contains('/') {
+                // Root-relative module keys must begin on a path component.
+                return base
+                    .strip_suffix(suffix)
+                    .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'));
+            }
+            base.ends_with(suffix)
         })
     }
 }
@@ -102,72 +168,9 @@ pub fn names(item: &str) -> (&str, &str) {
     (original, local)
 }
 
-fn python<'a>(
-    f: &File,
-    content: &str,
-    specs: &mut BTreeSet<String>,
-    modules: &modules::Modules<'a>,
-    bindings: &mut Bindings<'a>,
-) {
-    let mut bind = |local: &str, spec: &str, target: Option<&str>, member: &str| {
-        if local.is_empty() {
-            return;
-        }
-        let entry = bindings.entry(local.into()).or_default();
-        entry.raw.push(spec.to_owned());
-        if modules.full() && member != local {
-            entry
-                .python_aliases
-                .push((spec.to_owned(), member.to_owned()));
-        }
-        if let Some((i, ..)) = modules.resolve(&f.path, spec) {
-            entry.resolved.insert(modules.path(i));
-        }
-        if let Some(name) = target {
-            if name.starts_with('.') {
-                if let Some((i, ..)) = modules.resolve(&f.path, name) {
-                    let path = stem(modules.path(i));
-                    entry.python_modules.push(
-                        path.strip_suffix("/__init__")
-                            .unwrap_or(path)
-                            .replace('/', "."),
-                    );
-                }
-            } else {
-                entry.python_modules.push(name.to_owned());
-            }
-        }
-    };
-    let mut importlib = HashSet::from(["importlib".to_owned()]);
-    let mut functions = HashSet::from(["__import__".to_owned()]);
-    for c in re!(r"(?m)^\s*import\s+([^\n#]+)").captures_iter(content) {
-        for (i, item) in c[1].split(',').enumerate() {
-            let item = item.trim();
-            let Some(name) = re!(r"^[A-Za-z0-9_.]+").find(item).map(|s| s.as_str()) else {
-                continue;
-            };
-            if i == 0 && !name.trim_matches('.').is_empty() {
-                specs.insert(name.to_owned());
-            }
-            let alias = item[name.len()..].trim().strip_prefix("as ").and_then(|s| {
-                re!(r"^[A-Za-z_]\w*")
-                    .find(s.trim_start())
-                    .map(|m| m.as_str())
-            });
-            let first = name.split('.').next().unwrap();
-            let local = alias.unwrap_or(first);
-            if name == "importlib" {
-                importlib.insert(local.to_owned());
-            }
-            bind(
-                local,
-                name,
-                Some(if alias.is_some() { name } else { first }),
-                "",
-            );
-        }
-    }
-    let joined = re!(r"\\\r?\n").replace_all(content, " ");
+fn python_from(content: &str, mut visit: impl FnMut(&str, &str, usize)) {
+    let joined =
+        re!(r"\\\r?\n").replace_all(content, |c: &regex::Captures<'_>| " ".repeat(c[0].len()));
     for c in
         re!(r"(?m)^[ \t]*from[ \t]+([A-Za-z0-9_.]+)[ \t]+import\b[ \t]*").captures_iter(&joined)
     {
@@ -190,6 +193,120 @@ fn python<'a>(
         } else {
             tail.split([';', '\n', '#']).next().unwrap()
         };
+        visit(module, items, c.get(0).unwrap().start());
+    }
+}
+
+fn python<'a>(
+    f: &File,
+    content: &str,
+    specs: &mut BTreeSet<String>,
+    modules: &modules::Modules<'a>,
+    bindings: &mut Bindings<'a>,
+) {
+    let mut bind =
+        |local: &str, spec: &str, target: Option<&str>, member: &str, top_level: bool| {
+            if local.is_empty() {
+                return;
+            }
+            let entry = bindings.entry(local.into()).or_default();
+            entry.python_top_level |= top_level;
+            entry.raw.push(spec.to_owned());
+            entry.module |= member.is_empty() || target.is_some();
+            if modules.full() && member != local {
+                entry
+                    .python_aliases
+                    .push((spec.to_owned(), member.to_owned()));
+            }
+            if let Some((i, ..)) = modules.resolve(&f.path, spec) {
+                entry.resolved.insert(modules.path(i));
+            } else if !spec.starts_with('.')
+                && modules.in_python_package(&f.path)
+                && modules.resolve(&f.path, &format!(".{spec}")).is_some()
+            {
+                // Prevent suffix matching from restoring an implicit relative import.
+                entry.missing_alias = true;
+            }
+            if let Some(name) = target {
+                if name.starts_with('.') {
+                    if let Some((i, ..)) = modules.resolve(&f.path, name) {
+                        let path = stem(modules.path(i));
+                        entry.python_modules.push(
+                            path.strip_suffix("/__init__")
+                                .unwrap_or(path)
+                                .replace('/', "."),
+                        );
+                    }
+                } else {
+                    entry.python_modules.push(name.to_owned());
+                }
+            }
+        };
+    // Control-flow suites such as TYPE_CHECKING and try/except are
+    // module scope unless a function or class encloses the import.
+    // Build the owner ranges lazily for indented imports only.
+    let owners = std::cell::OnceCell::new();
+    let module_scope = |at: usize| {
+        if !matches!(content.as_bytes().get(at), Some(b' ' | b'\t')) {
+            return true;
+        }
+        let (lines, ranges) = owners.get_or_init(|| {
+            let lines = content
+                .match_indices('\n')
+                .map(|(i, _)| i)
+                .collect::<Vec<_>>();
+            let mut ranges = f
+                .symbols
+                .iter()
+                .filter(|s| matches!(s.kind.as_str(), "class" | "method" | "function"))
+                .map(|s| (s.start_line, s.end_line))
+                .collect::<Vec<_>>();
+            ranges.sort_unstable();
+            let mut last = 0;
+            for (_, end) in &mut ranges {
+                last = last.max(*end);
+                *end = last;
+            }
+            (lines, ranges)
+        });
+        let line = lines.partition_point(|&i| i < at) + 1;
+        let i = ranges.partition_point(|&(start, _)| start <= line);
+        i == 0 || ranges[i - 1].1 < line
+    };
+    let mut importlib = HashSet::from(["importlib".to_owned()]);
+    let mut functions = HashSet::from(["__import__".to_owned()]);
+    for c in re!(r"(?m)^[ \t]*import\s+([^\n#]+)").captures_iter(content) {
+        for (i, item) in c[1].split(',').enumerate() {
+            let item = item.trim();
+            let Some(name) = re!(r"^[A-Za-z0-9_.]+").find(item).map(|s| s.as_str()) else {
+                continue;
+            };
+            if (i == 0 || modules.resolve(&f.path, name).is_some())
+                && !name.trim_matches('.').is_empty()
+            {
+                specs.insert(name.to_owned());
+            }
+            let alias = item[name.len()..].trim().strip_prefix("as ").and_then(|s| {
+                re!(r"^[A-Za-z_]\w*")
+                    .find(s.trim_start())
+                    .map(|m| m.as_str())
+            });
+            let first = name.split('.').next().unwrap();
+            let local = alias.unwrap_or(first);
+            if name == "importlib" {
+                importlib.insert(local.to_owned());
+            }
+            bind(
+                local,
+                name,
+                Some(if alias.is_some() { name } else { first }),
+                "",
+                module_scope(c.get(0).unwrap().start()),
+            );
+        }
+    }
+    python_from(content, |module, items, offset| {
+        let parent = modules.resolve(&f.path, module);
         let relative = module.trim_matches('.').is_empty();
         if !relative {
             specs.insert(module.into());
@@ -210,20 +327,31 @@ fn python<'a>(
             } else {
                 format!("{module}.{name}")
             };
-            if relative || !module.contains('.') {
+            // Python loads a child only when the initializer does not
+            // already expose an attribute of this name.
+            if parent.is_some_and(|(i, ..)| modules.python_attribute(i, name)) {
+                bind(local, module, None, name, module_scope(offset));
+                continue;
+            }
+            let resolved_child = modules.resolve(&f.path, &child).is_some();
+            if relative || !module.contains('.') || (resolved_child && parent.is_some()) {
                 specs.insert(child.clone());
             }
-            let submodule = modules
-                .python_module_exists(&child)
-                .then_some(child.as_str());
+            let submodule =
+                (resolved_child || modules.python_module_exists(&child)).then_some(child.as_str());
             bind(
                 local,
-                if relative { &child } else { module },
+                if relative || resolved_child {
+                    &child
+                } else {
+                    module
+                },
                 submodule,
                 name,
+                module_scope(offset),
             );
         }
-    }
+    });
     let constants = std::cell::OnceCell::new();
     for c in re!(r"(?m)\b([a-zA-Z_]\w*)\s*(\.\s*import_module)?\s*\(\s*([^,\n)]+)")
         .captures_iter(content)
@@ -248,31 +376,250 @@ fn python<'a>(
     }
 }
 
+// Calls and JSX tags follow the same bounded named re-export chain.
+pub(super) fn follow_js_member<'a>(
+    modules: &modules::Modules<'a>,
+    mut target: usize,
+    local: &str,
+    member: &mut Option<String>,
+    resolved: &mut HashSet<&'a str>,
+    forwarders: &mut Vec<&'a str>,
+) -> (usize, Option<String>) {
+    for _ in 0..8 {
+        let current = member.as_deref().unwrap_or(local);
+        let Some((next, original)) = modules.named_export(target, current) else {
+            if let Some(origin) = modules.local_export(target, current) {
+                let exported = member
+                    .replace(origin.to_owned())
+                    .unwrap_or_else(|| local.to_owned());
+                return (target, Some(exported));
+            }
+            break;
+        };
+        forwarders.push(modules.path(target));
+        *member = Some(original.to_owned());
+        if next == target || resolved.contains(modules.path(next)) {
+            break;
+        }
+        resolved.insert(modules.path(target));
+        target = next;
+        if original == "*" {
+            break;
+        }
+    }
+    (target, None)
+}
+
 pub fn scan<'a>(
     f: &File,
     content: &str,
     modules: &modules::Modules<'a>,
     emit: &mut dyn FnMut(Relation),
 ) -> Bindings<'a> {
+    let (bindings, specs) = declarations(f, content, modules, true);
+    emit_specs(f, modules, specs, emit);
+    bindings
+}
+
+pub(super) fn template_bindings<'a>(
+    f: &File,
+    content: &str,
+    modules: &modules::Modules<'a>,
+) -> Bindings<'a> {
+    declarations(f, content, modules, false).0
+}
+
+#[derive(Default)]
+pub(super) struct ImportSpecs {
+    names: BTreeSet<String>,
+    lines: HashMap<String, usize>,
+}
+
+pub(super) fn declarations<'a>(
+    f: &File,
+    content: &str,
+    modules: &modules::Modules<'a>,
+    include_options: bool,
+) -> (Bindings<'a>, ImportSpecs) {
+    // The line scanner, async components and expression-based imports
+    // must all ignore the same non-executable TypeScript text.
+    let code = (f.language == "TypeScript")
+        .then(|| crate::syntax::call_sites::filtered(f, content))
+        .flatten();
+    let content = code.as_deref().unwrap_or(content);
     let mut specs = BTreeSet::<String>::new();
+    let mut import_lines = HashMap::new();
     let mut bindings = Bindings::new();
-    let mut bind = |local: &str, spec: &str| {
+    let mut bind_at = |local: &str,
+                       spec: &str,
+                       member: Option<&str>,
+                       non_default: bool,
+                       module: bool,
+                       at: Option<usize>| {
         let local = local.trim();
         let spec = spec.trim();
         if !local.is_empty() && !spec.is_empty() {
             let binding = bindings.entry(local.into()).or_default();
+            let binding = match at {
+                Some(pos) => binding
+                    .destructured
+                    .get_or_insert_with(Default::default)
+                    .entry(pos)
+                    .or_default(),
+                None => binding,
+            };
             binding.raw.push(spec.into());
+            binding.member = member.map(str::to_owned);
+            binding.js_authored_member = binding.member.clone();
+            binding.js_non_default |= non_default;
+            binding.module |= module && f.language == "TypeScript";
+            binding.js_namespace |= module && js(&f.language);
             if let Some((i, ..)) = modules.resolve(&f.path, spec) {
-                modules.follow(i, local, 0, &mut binding.resolved);
+                let target = if js(&f.language) {
+                    let (target, key) = follow_js_member(
+                        modules,
+                        i,
+                        local,
+                        &mut binding.member,
+                        &mut binding.resolved,
+                        &mut binding.js_forwarders,
+                    );
+                    binding.js_export_key = key;
+                    target
+                } else {
+                    i
+                };
+
+                modules.follow(
+                    target,
+                    binding.member.as_deref().unwrap_or(local),
+                    0,
+                    &mut binding.resolved,
+                );
+                if js(&f.language) && routes::js::http_verb(local) {
+                    let member = binding.member.as_deref().unwrap_or(local);
+                    binding.js_client = binding.resolved.iter().any(|path| {
+                        !binding.js_forwarders.contains(path)
+                            && modules
+                                .js_source(path)
+                                .is_some_and(|source| routes::js::client_wrapper(member, source))
+                    });
+                }
+            } else if js_importer(&f.path)
+                && !spec.starts_with('.')
+                && modules
+                    .js_maps
+                    .ts_targets(&f.path, spec)
+                    .is_some_and(|(pattern, _, _)| pattern != "*")
+            {
+                binding.missing_alias = true;
             }
         }
     };
+    let mut bind_member =
+        |local: &str, spec: &str, member: Option<&str>, non_default: bool, module: bool| {
+            bind_at(local, spec, member, non_default, module, None)
+        };
+    if js(&f.language) {
+        if let Some(sources) = modules.reexports.get(f.path.as_str()) {
+            specs.extend(sources.iter().cloned());
+        }
+        let component = matches!(f.language.as_str(), "Svelte" | "Astro");
+        let mut line = 1;
+        let mut offset = 0;
+        // A type modifier must precede a binding. In "import type from"
+        // the identifier itself is the default binding.
+        let imports = re!(r#"(?mx)
+            (?:^|;)\s*(?P<keyword>import)\s+
+            (?:
+                (?:type\s+)?
+                (?:
+                    (?P<default>[A-Za-z_$][\w$]*)\s+
+                  |
+                    (?:(?P<mixed>[A-Za-z_$][\w$]*)\s*,\s*)?
+                    (?:\{(?P<named>[^}]*)\}|\*\s+as\s+(?P<namespace>[A-Za-z_$][\w$]*))\s*
+                )
+                from\s*
+            )?
+            ['"](?P<module>[^'"]+)['"]
+        "#);
+        for c in imports.captures_iter(content) {
+            let module = c.name("module").unwrap().as_str();
+            let default = c.name("default").or_else(|| c.name("mixed"));
+            let named = c.name("named");
+            let namespace = c.name("namespace");
+            if component {
+                let start = c.name("keyword").unwrap().start();
+                line += content[offset..start]
+                    .bytes()
+                    .filter(|&b| b == b'\n')
+                    .count();
+                offset = start;
+                import_lines.entry(module.to_owned()).or_insert(line);
+            } else if default.is_none() && named.is_none() && namespace.is_none() {
+                // Keep ordinary side-effect imports with the line scanner.
+                continue;
+            }
+            specs.insert(module.to_owned());
+            if let Some(default) = default {
+                bind_member(default.as_str(), module, Some("default"), false, false);
+            }
+            if let Some(namespace) = namespace {
+                bind_member(namespace.as_str(), module, None, true, true);
+            }
+            for item in named
+                .into_iter()
+                .flat_map(|items| items.as_str().split(','))
+            {
+                let (member, local) = names(item);
+                bind_member(
+                    local,
+                    module,
+                    (local != member).then_some(member),
+                    member != "default",
+                    false,
+                );
+            }
+        }
+    }
     let ext = extension(&f.path).to_ascii_lowercase();
     if ext == "rs" {
-        modules::rust_bindings(content, &mut bind);
+        modules::rust_bindings(content, &mut |local, spec| {
+            let original = spec.rsplit("::").next().unwrap();
+            bind_member(
+                local,
+                spec,
+                (original != local).then_some(original),
+                false,
+                false,
+            );
+        });
     }
+
+    let mut bind = |local: &str, spec: &str| bind_member(local, spec, None, false, false);
     let lines = content.lines().take_while(|line| line.len() < 65536);
     match ext.as_str() {
+        "razor" | "cshtml" => {
+            use crate::fallback::templates::{scan, Site};
+            scan("Razor", content, |_, site| {
+                if let Site::Using(namespace) = site {
+                    specs.insert(namespace.to_string());
+                }
+            });
+        }
+        _ if f.module_sites.is_some() => {
+            if let Some(sites) = &f.module_sites {
+                specs.extend(
+                    sites
+                        .imports
+                        .iter()
+                        .chain(&sites.exports)
+                        .map(|i| i.spec.clone())
+                        .chain(sites.parts.iter().cloned())
+                        .chain(sites.part_of.iter().cloned()),
+                );
+            }
+        }
         "go" => {
             let mut in_block = false;
             for line in lines.map(str::trim) {
@@ -313,20 +660,72 @@ pub fn scan<'a>(
                 }
             }
         }
-        "js" | "ts" | "jsx" | "tsx" | "vue" => {
+        "js" | "ts" | "jsx" | "tsx" | "ets" | "vue" | "astro" | "svelte" | "mjs" | "cjs"
+        | "mts" | "cts" => {
             for line in lines.filter(|line| line.contains("import") || line.contains("require")) {
                 if let Some(c)=re!(r#"^\s*import\s+.*?\s+from\s+['"]([^'"]+)['"]|^\s*import\s+['"]([^'"]+)['"]|(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#).captures(line){
                     for m in c.iter().skip(1).flatten(){specs.insert(m.as_str().trim().to_owned());}
                 }
             }
+            // Bind static async loaders for template consumers. Router
+            // component factories outside the components option are imports only.
+            for c in re!(r#"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*defineAsyncComponent\s*\(\s*\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)"#).captures_iter(content) {
+                bind(&c[1], &c[2]);
+            }
+            if include_options {
+                for option in re!(r"\bcomponents\s*:\s*\{([^{}]*)\}").captures_iter(content) {
+                    for c in re!(r#"\b([A-Za-z_$][\w$]*)\s*:\s*\(\s*\)\s*=>\s*import\s*\((?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))*\s*['"]([^'"]+)['"]\s*\)"#).captures_iter(&option[1]) {
+                        bind(&c[1], &c[2]);
+                    }
+                }
+            }
+            // An immediate property selects a named export. Chained calls
+            // or accesses no longer bind the exported value itself.
+            fn loader_member<'s>(
+                item: &'s str,
+                module_tail: Option<&'s str>,
+                require: bool,
+                namespaces: &mut Vec<(&'s str, bool)>,
+            ) -> (&'s str, Option<&'s str>, bool) {
+                let (member, local) = names(item);
+                if let Some(tail) = module_tail {
+                    if let Some(selected) = re!(r"^\s*\.\s*([A-Za-z_$][\w$]*)[ \t]*(?:[;,\r\n]|$)")
+                        .captures(tail)
+                        .and_then(|c| c.get(1))
+                    {
+                        return (
+                            local,
+                            Some(selected.as_str()),
+                            selected.as_str() != "default",
+                        );
+                    }
+                    namespaces.push((local, require));
+                    return (local, None, !require);
+                }
+                (
+                    local,
+                    (local != member).then_some(member),
+                    member != "default",
+                )
+            }
+            let mut namespaces = Vec::new();
             // Dynamic imports may use multiline strings, constants, templates
             // and concatenation. Ignore methods named "import" or "require".
             let values = std::cell::OnceCell::new();
+            let destructured: HashMap<_, _> =
+                re!(r"\b(?:const|let|var)\s+\{([^{}]+)\}\s*=\s*await\s+(import)\s*\(")
+                    .captures_iter(content)
+                    .map(|c| (c.get(2).unwrap().start(), c.get(1).unwrap()))
+                    .collect();
+            let mut pending = Vec::new();
             for call in re!(r"\b(?:require|import)\s*\(").find_iter(content) {
                 if content[..call.start()].ends_with(['.', '$']) {
                     continue;
                 }
                 let rest = &content[call.end()..];
+                let rest = re!(r"^(?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))+")
+                    .find(rest)
+                    .map_or(rest, |hint| &rest[hint.end()..]);
                 let Some(end) = routes::delimiter(rest, ')') else {
                     continue;
                 };
@@ -339,6 +738,18 @@ pub fn scan<'a>(
                 {
                     if !value.trim().is_empty() {
                         specs.insert(value.trim().to_owned());
+                        if let Some(items) = destructured.get(&call.start()) {
+                            for item in items.as_str().split(',') {
+                                let (member, local) = names(item);
+                                pending.push((
+                                    local,
+                                    value.trim().to_owned(),
+                                    member,
+                                    items.start() - 1,
+                                ));
+                            }
+                            continue;
+                        }
                         // Nonliteral CommonJS expressions need a name binding
                         // in addition to the file-level IMPORTS record.
                         if modules.full() && !arg.trim().starts_with(['\'', '"']) {
@@ -346,7 +757,9 @@ pub fn scan<'a>(
                             let line = prefix.rsplit([';', '\n']).next().unwrap();
                             if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
                                 for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
-                                    bind(names(item).1, value.trim());
+                                    let tail = c.get(2).map(|_| &rest[end + 1..]);
+                                    let (local, selected, named) = loader_member(item, tail, call.as_str().starts_with("require"), &mut namespaces);
+                                    bind_member(local, value.trim(), selected, named, tail.is_some() && selected.is_none() && call.as_str().starts_with("import"));
                                 }
                             }
                         }
@@ -354,25 +767,52 @@ pub fn scan<'a>(
                 }
             }
             for re in [
-                re!(r#"(?m)^\s*import\s+(?:type\s+)?\{([^}]+)\}\s+from\s+['"]([^'"]+)['"]"#),
                 re!(
-                    r#"(?m)^\s*import\s+(?:type\s+|\*\s+as\s+)?([A-Za-z_$][A-Za-z0-9_$]*)\s+from\s+['"]([^'"]+)['"]"#
+                    r#"\b(?:const|let|var)\s+\{(?P<members>[^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
                 re!(
-                    r#"\b(?:const|let|var)\s+\{([^}]+)\}\s*=\s*require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    r#"\b(?:const|let|var)\s+(?P<namespace>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?import\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
                 re!(
-                    r#"\b(?:const|let|var)\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)"#
+                    r#"\b(?:const|let|var)\s+(?P<require>[A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*(?:await\s+)?require\s*\(\s*['"]([^'"]+)['"]\s*\)"#
                 ),
             ] {
                 for c in re.captures_iter(content) {
-                    for item in c[1].split(',') {
-                        bind(names(item).1, &c[2]);
+                    let require = c.name("require").is_some();
+                    let tail = (require || c.name("namespace").is_some())
+                        .then(|| &content[c.get(0).unwrap().end()..]);
+                    // The lexical scope walk reports a destructured name as a
+                    // local declaration at its pattern. Bind it there as well.
+                    let pattern = c.name("members").map(|m| m.start() - 1);
+                    for item in c.get(1).unwrap().as_str().split(',') {
+                        let (local, selected, named) =
+                            loader_member(item, tail, require, &mut namespaces);
+                        let module = !require && tail.is_some() && selected.is_none();
+                        bind_member(local, &c[2], selected, named, module);
+                        if let Some(pos) = pattern {
+                            pending.push((local, c[2].to_owned(), selected.unwrap_or(local), pos));
+                        }
                     }
                 }
             }
+            for (local, spec, member, pos) in pending {
+                bind_at(
+                    local,
+                    &spec,
+                    Some(member),
+                    member != "default",
+                    false,
+                    Some(pos),
+                );
+            }
+            for (local, require) in namespaces {
+                if let Some(binding) = bindings.get_mut(local) {
+                    binding.js_namespace |= !require;
+                    binding.js_whole_require |= require;
+                }
+            }
         }
-        "py" => python(f, content, &mut specs, modules, &mut bindings),
+        "py" | "pyi" => python(f, content, &mut specs, modules, &mut bindings),
         _ if f.language == "Python" => {
             python(f, content, &mut BTreeSet::new(), modules, &mut bindings)
         }
@@ -386,44 +826,90 @@ pub fn scan<'a>(
                     specs.insert(c[1].to_owned());
                 }
             }
-            let imported = re!(
-                r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_.]*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?"
-            );
-            for c in imported.captures_iter(content) {
-                let module = &c[1];
+            for (module, alias) in kotlin_imports(content) {
                 if module.ends_with(".*") {
                     continue;
                 }
-                let local = c.get(2).map_or_else(
-                    || module.rsplit('.').next().unwrap(),
-                    |alias| alias.as_str(),
+                bind(
+                    alias.unwrap_or_else(|| module.rsplit('.').next().unwrap()),
+                    module,
                 );
-                bind(local, module);
+            }
+        }
+        // emit_specs reads C# using directives together with their scoped targets.
+        "cs" => {}
+        "java" | "swift" => {
+            specs.extend(modules.type_imports.specs(&f.path).cloned());
+            if ext == "java" {
+                // A static import names the class that declares the member.
+                // The binding resolves through that class, so an external
+                // import never falls back to a same-named workspace method.
+                // A class this repository's package may declare in another
+                // file is not external: leave its call to the workspace match.
+                // `import static X.*;` binds every other name through X the
+                // same way, unless a class may be declared in another file.
+                let mut wildcard = Binding {
+                    java_on_demand: true,
+                    ..Default::default()
+                };
+                let mut known = true;
+                for import in java_header::java_class_header(content).static_imports {
+                    let class = import.class.as_str();
+                    let package = class.rsplit_once('.').map_or("", |p| p.0);
+                    let resolved = modules.resolve(&f.path, class);
+                    match import.member {
+                        Some(member) => {
+                            if resolved.is_some() || !modules.jvm_package(package) {
+                                bind(&member, class);
+                            }
+                        }
+                        None => {
+                            match resolved {
+                                Some((i, ..)) => {
+                                    modules.follow(i, class, 0, &mut wildcard.resolved)
+                                }
+                                None if !modules.jvm_package(package) => {}
+                                None => known = false,
+                            }
+                            wildcard.raw.push(class.to_owned());
+                        }
+                    }
+                }
+                if known && !wildcard.raw.is_empty() {
+                    bindings.insert(JAVA_STATIC_ON_DEMAND.to_owned(), wildcard);
+                }
             }
         }
         ext => {
+            if ext == "php" {
+                specs.extend(modules.type_imports.specs(&f.path).cloned());
+                specs.extend(php_includes(content));
+            }
             let re = match ext {
                 "sh" | "bash" | "zsh" => re!(r#"^\s*(?:source|\.)\s+["']?([^"'\s]+)"#),
-                "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => {
+                "c" | "h" | "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" | "cu" | "cuh" | "ino"
+                | "metal" => {
                     re!(r#"^\s*#\s*include\s+[<"]([^>"]+)[>"]"#)
                 }
-                "cs" => re!(r"^\s*using\s+([A-Za-z0-9_.]+)\s*;"),
                 "cue" => re!(r#"^\s*import\s+(?:\(\s*)?"([^"]+)""#),
                 "ex" | "exs" => re!(r"^\s*(?:alias|import|require|use)\s+([A-Za-z0-9_.]+)"),
                 "gradle" | "groovy" | "gvy" => re!(r"^\s*import\s+([A-Za-z0-9_.]+)"),
-                "java" | "scala" | "sc" | "sbt" => {
+                "scala" | "sc" | "sbt" => {
                     re!(r"^\s*import\s+(?:static\s+)?([A-Za-z0-9_.*]+)")
                 }
-                "lua" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
+                "lua" | "luau" => re!(r#"require\s*(?:\(|\s)\s*["']([^"']+)["']"#),
                 "ml" | "mli" => re!(r"^\s*open\s+([A-Za-z0-9_.]+)"),
-                "php" => {
-                    re!(r#"^\s*(?:use|include|require|include_once|require_once)\s+['"]?([^'";]+)"#)
-                }
-                "proto" => re!(r#"^\s*import\s+"([^"]+)""#),
                 "rb" => re!(r#"^\s*require(?:_relative)?\s+['"]([^'"]+)['"]"#),
-                "rs" => re!(r"^\s*use\s+([^;]+);"),
-                "swift" => re!(r"^\s*import\s+([A-Za-z0-9_]+)"),
-                _ => return bindings,
+                "rs" => rust_use_pattern(),
+                _ => {
+                    return (
+                        bindings,
+                        ImportSpecs {
+                            names: specs,
+                            lines: import_lines,
+                        },
+                    )
+                }
             };
             for line in lines {
                 if let Some(c) = re.captures(line) {
@@ -432,13 +918,220 @@ pub fn scan<'a>(
             }
         }
     }
-    for spec in specs.into_iter().chain(f.script_sources.iter().cloned()) {
+    (
+        bindings,
+        ImportSpecs {
+            names: specs,
+            lines: import_lines,
+        },
+    )
+}
+
+// A PHP include names a file by a string literal, optionally after
+// __DIR__ or dirname(__FILE__). The directory form is relative to the
+// including file. Any other expression has no static target.
+pub(super) fn php_includes(content: &str) -> Vec<String> {
+    if !content.contains("include") && !content.contains("require") {
+        return vec![];
+    }
+    // Strings, comments, heredocs and text outside PHP tags are blank in
+    // the mask, at the same offsets: an include keyword there is text.
+    let masked = php_code(content);
+    // The operand is the whole path: a following `.` would concatenate.
+    re!(r#"(?i)\b(?:include|require)(?:_once)?\b[ \t]*\(?[ \t]*((?:__DIR__|dirname[ \t]*\([ \t]*__FILE__[ \t]*\))[ \t]*\.[ \t]*)?(?:'([^'\\\n]+)'|"([^"\\$\n]+)")"#)
+        .captures_iter(content)
+        .filter_map(|c| {
+            // Only a statement position: not a method, a comment or a string.
+            let start = c.get(0)?.start();
+            if masked.get(start..start + 7) != content.get(start..start + 7) {
+                return None;
+            }
+            // An include is an expression: it may follow `=`, `return`, `(`,
+            // `,` or `=>`. Only a member access, a declaration name or a
+            // variable sigil makes the keyword something else. Newlines do
+            // not end a PHP statement, so `$loader->` on the line before counts.
+            let statement = |before: &str| {
+                let before = before.trim_end();
+                let word = before
+                    .rsplit(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                    .next()
+                    .unwrap_or_default();
+                !(before.ends_with("->")
+                    || before.ends_with("::")
+                    || before.ends_with(['\\', '$'])
+                    || ["function", "fn", "const"]
+                        .iter()
+                        .any(|k| word.eq_ignore_ascii_case(k)))
+            };
+            if !statement(masked.get(..start)?) {
+                return None;
+            }
+            // What follows the literal, comments blanked: a `.` (after an
+            // optional closing parenthesis) continues the path expression.
+            let tail = masked.get(c.get(0)?.end()..)?.trim_start();
+            let tail = tail.strip_prefix(')').map_or(tail, str::trim_start);
+            if tail.starts_with('.') {
+                return None;
+            }
+            let path = c.get(2).or_else(|| c.get(3))?.as_str().trim();
+            if path.is_empty() {
+                return None;
+            }
+            if c.get(1).is_some() {
+                // `__DIR__ . 'x.php'` without a slash appends to the directory
+                // name itself (`app` + `x.php`), a sibling path this scan does
+                // not reconstruct: no edge rather than the wrong file.
+                let rest = path.strip_prefix('/')?;
+                return Some(format!("./{rest}"));
+            }
+            Some(path.to_owned())
+        })
+        .collect()
+}
+
+// Blank every byte that is not PHP code: text outside <?php ... ?>, string
+// literals (which may span lines), comments, and heredoc or nowdoc bodies.
+// Quotes and newlines stay, so offsets and line starts are preserved.
+pub(super) fn php_code(content: &str) -> String {
+    let b = content.as_bytes();
+    let mut out = b.to_vec();
+    let mut blank = |from: usize, to: usize| {
+        for byte in &mut out[from..to.min(b.len())] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    };
+    let (mut i, mut code) = (0, false);
+    while i < b.len() {
+        let rest = &b[i..];
+        if !code {
+            let tag = [&b"<?php"[..], b"<?="]
+                .into_iter()
+                .find(|t| rest.len() >= t.len() && rest[..t.len()].eq_ignore_ascii_case(t))
+                .map_or(if rest.starts_with(b"<?") { 2 } else { 0 }, <[u8]>::len);
+            if tag > 0 {
+                code = true;
+                i += tag;
+            } else {
+                blank(i, i + 1);
+                i += 1;
+            }
+            continue;
+        }
+        match rest {
+            [b'?', b'>', ..] => {
+                code = false;
+                i += 2;
+            }
+            [q @ (b'\'' | b'"' | b'`'), ..] => {
+                let mut j = i + 1;
+                while j < b.len() && b[j] != *q {
+                    j += if b[j] == b'\\' { 2 } else { 1 };
+                }
+                blank(i + 1, j);
+                i = j + 1;
+            }
+            [b'/', b'*', ..] => {
+                let end = content[i + 2..]
+                    .find("*/")
+                    .map_or(b.len(), |e| i + 2 + e + 2);
+                blank(i, end);
+                i = end;
+            }
+            [b'/', b'/', ..] | [b'#', ..] if !rest.starts_with(b"#[") => {
+                let line = content[i..].find('\n').map_or(b.len(), |e| i + e);
+                let end = content[i..line].find("?>").map_or(line, |e| i + e);
+                blank(i, end);
+                i = end;
+            }
+            [b'<', b'<', b'<', ..] => {
+                let header = &content[i + 3..];
+                let label = header
+                    .trim_start_matches([' ', '\t'])
+                    .trim_start_matches(['\'', '"']);
+                let label: String = label
+                    .chars()
+                    .take_while(|c| c.is_alphanumeric() || *c == '_')
+                    .collect();
+                let body = content[i..].find('\n').map_or(b.len(), |e| i + e + 1);
+                if label.is_empty() {
+                    i += 3;
+                    continue;
+                }
+                // The body ends at a line whose first token is the label.
+                let mut end = b.len();
+                let mut at = body;
+                while at < b.len() {
+                    let line_end = content[at..].find('\n').map_or(b.len(), |e| at + e);
+                    let line = content[at..line_end].trim_start();
+                    if line.strip_prefix(label.as_str()).is_some_and(|after| {
+                        !after.starts_with(|c: char| c.is_alphanumeric() || c == '_')
+                    }) {
+                        end = at + (content[at..line_end].len() - line.len()) + label.len();
+                        break;
+                    }
+                    at = line_end + 1;
+                }
+                blank(body, end);
+                i = end;
+            }
+            _ => i += 1,
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+// PHP's namespace scanner expands groups into individual specs. Strip
+// the marker and local alias only for identity, keeping the spec as evidence.
+pub(super) fn php_function_path(spec: &str) -> Option<&str> {
+    let mut parts = spec.split_whitespace();
+    if !parts.next()?.eq_ignore_ascii_case("function") {
+        return None;
+    }
+    let path = parts.next()?.trim_start_matches('\\');
+    (!path.is_empty()).then_some(path)
+}
+
+/// Each Kotlin import directive as its path, star imports keeping their
+/// `.*`, and its `as` alias.
+pub(super) fn kotlin_imports(content: &str) -> impl Iterator<Item = (&str, Option<&str>)> {
+    re!(r"(?m)^\s*import\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?:\.\*)?)(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?")
+        .captures_iter(content)
+        .map(|c| (c.get(1).unwrap().as_str(), c.get(2).map(|a| a.as_str())))
+}
+
+pub(super) fn emit_specs(
+    f: &File,
+    modules: &modules::Modules<'_>,
+    specs: ImportSpecs,
+    emit: &mut dyn FnMut(Relation),
+) {
+    let ext = extension(&f.path).to_ascii_lowercase();
+    let mut usings = BTreeSet::new();
+    if ext == "cs" {
+        usings.extend(modules.type_imports.csharp_usings(&f.path));
+    }
+    let ordinary = specs
+        .names
+        .iter()
+        .chain(&f.script_sources)
+        .map(|s| (s.as_str(), s.as_str()));
+    for (target, spec) in usings.into_iter().chain(ordinary) {
         let mut r = Relation {
             from_id: f.id.clone(),
             kind: "IMPORTS".into(),
             ..Default::default()
         };
-        if let Some((i, confidence, reason)) = modules.resolve(&f.path, &spec) {
+        // `using static T;` and `using A = T;` name a type before a namespace.
+        let named_type =
+            ext == "cs" && (spec.split_whitespace().next() == Some("static") || spec.contains('='));
+        let found = if named_type {
+            modules.csharp_type(target)
+        } else {
+            modules.resolve(&f.path, target)
+        };
+        if let Some((i, confidence, reason)) = found {
             r.to_id = modules.id(i).to_owned();
             r.confidence = confidence;
             r.reason = reason.into();
@@ -446,14 +1139,17 @@ pub fn scan<'a>(
             r.resolution = "import_resolved".into();
             r.target_kind = "file".into();
         } else {
-            r.to_id = format!("external:import:{spec}");
+            r.to_id = match (ext == "php").then(|| php_function_path(spec)).flatten() {
+                Some(path) => format!("external:import:function {path}"),
+                None => format!("external:import:{target}"),
+            };
             r.confidence = 0.8;
             r.reason = "import declaration matched by language-specific scanner".into();
             r.relation_scope = "external".into();
             r.resolution = "name_only".into();
             r.target_kind = "external".into();
             if (js(&f.language) && (spec.starts_with("./") || spec.starts_with("../")))
-                || (ext == "py" && spec.starts_with('.'))
+                || (matches!(ext.as_str(), "py" | "pyi") && spec.starts_with('.'))
             {
                 r.warning_codes.push("UNRESOLVED_RELATIVE_IMPORT".into());
             }
@@ -487,8 +1183,10 @@ pub fn scan<'a>(
             }
             "JS/TS import resolved through scoped import map" => "import_map_scoped_import",
             "JS/TS import resolved through import map" => "import_map_import",
-            "JS/TS path alias resolved through tsconfig.json" => "tsconfig_paths_import",
-            "JS/TS bare module import resolved through tsconfig.json baseUrl" => {
+            "JS/TS path alias resolved through tsconfig.json"
+            | "JS/TS path alias resolved through jsconfig.json" => "tsconfig_paths_import",
+            "JS/TS bare module import resolved through tsconfig.json baseUrl"
+            | "JS/TS bare module import resolved through jsconfig.json baseUrl" => {
                 "tsconfig_baseurl_import"
             }
             "JVM package import resolved through package declaration" => "jvm_package_import",
@@ -499,21 +1197,157 @@ pub fn scan<'a>(
                 "csharp_csproj_namespace_import"
             }
             "C# namespace import resolved through local namespace" => "csharp_namespace_import",
+            "C# type import resolved through local type declaration" => "csharp_type_import",
+            "PHP include resolved to local file" => "php_include",
             "PHP namespace import resolved through composer PSR-4 autoload" => {
                 "composer_psr4_import"
             }
             reason if reason.starts_with("PHP namespace import") => "php_namespace_import",
             _ => "import_statement",
         };
-        r.evidence.push(Evidence::new(kind, &f.path, 0, 0, &spec));
+        let line = specs.lines.get(spec).copied().unwrap_or(0);
+        r.evidence
+            .push(Evidence::new(kind, &f.path, line, line, spec));
         emit(r);
     }
-    bindings
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn type_can_be_the_default_import_identifier() {
+        let mut inv = Inventory {
+            full: true,
+            ..Default::default()
+        };
+        for (path, source) in [
+            ("api.js", "export default class Api { static run() {} }"),
+            (
+                "main.js",
+                "import type from './api';\nexport function start() { type.run(); }",
+            ),
+            ("other.js", "export default class Other { static run() {} }"),
+        ] {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "JavaScript".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+        let mut calls = vec![];
+        super::super::resolve(&inv, &mut |r| {
+            if r.kind == "CALLS" && r.from_id.ends_with("start") {
+                calls.push(r);
+            }
+        });
+        assert_eq!(calls.len(), 1, "{calls:?}");
+        assert!(
+            calls[0].to_id.ends_with("api.js:method:Api.run"),
+            "{calls:?}"
+        );
+    }
+
+    #[test]
+    fn mixed_imports_bind_in_scripts_and_report_component_lines() {
+        let inv = Inventory {
+            files: vec![File {
+                path: "lib.ts".into(),
+                language: "TypeScript".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let modules = modules::Modules::new(&inv);
+        for (language, suffix) in [
+            ("JavaScript", "js"),
+            ("TypeScript", "ts"),
+            ("Vue", "vue"),
+            ("Astro", "astro"),
+            ("Svelte", "svelte"),
+        ] {
+            let file = File {
+                path: format!("Page.{suffix}"),
+                language: language.into(),
+                ..Default::default()
+            };
+            if language == "TypeScript" {
+                let typed = scan(
+                    &file,
+                    "import type Panel from './lib'\nimport type { Props } from './lib'",
+                    &modules,
+                    &mut |_| {},
+                );
+                assert!(typed.contains_key("Panel") && typed.contains_key("Props"));
+                assert!(!typed.contains_key("type"));
+            }
+            let mut edges = Vec::new();
+            let bindings = scan(
+                &file,
+                "\nimport Panel, { run as execute } from './lib'",
+                &modules,
+                &mut |r| edges.push(r),
+            );
+            assert_eq!(edges.len(), 1);
+            let component = matches!(language, "Astro" | "Svelte");
+            for (local, member) in [("Panel", "default"), ("execute", "run")] {
+                assert!(bindings[local].resolved.contains("lib.ts"));
+                assert_eq!(bindings[local].js_authored_member.as_deref(), Some(member));
+            }
+            assert_eq!(
+                edges[0].evidence[0].start_line,
+                if component { 2 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn async_component_bindings_preserve_local_names() {
+        let inv = Inventory {
+            files: vec![
+                File {
+                    path: "jsconfig.json".into(),
+                    content: include_bytes!(
+                        "../../../../internal/sem/testdata/vue-resolution/jsconfig.json"
+                    )
+                    .to_vec(),
+                    ..Default::default()
+                },
+                File {
+                    path: "src/Dialog.vue".into(),
+                    language: "Vue".into(),
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let modules = modules::Modules::new(&inv);
+        for (path, local, source) in [
+            (
+                "src/Pane.vue",
+                "LazyDialog",
+                include_str!("../../../../internal/sem/testdata/vue-resolution/src/Pane.vue"),
+            ),
+            (
+                "src/Options.vue",
+                "Popup",
+                include_str!("../../../../internal/sem/testdata/vue-resolution/src/Options.vue"),
+            ),
+        ] {
+            let file = File {
+                path: path.into(),
+                language: "Vue".into(),
+                ..Default::default()
+            };
+            let bindings = scan(&file, source, &modules, &mut |_| {});
+            assert!(bindings[local].resolved.contains("src/Dialog.vue"));
+        }
+    }
+
     #[test]
     fn python_runtime_imports_expand_only_known_constants() {
         let file = File {

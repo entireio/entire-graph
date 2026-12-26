@@ -1,0 +1,28 @@
+stats files=7 parsed=7 symbols=8 relations=10 partial_failures=0 completeness=ok
+languages Python=semantic
+file "main/lib/mysrc/z.py" Python
+file "main/src/m1.py" Python
+file "main/src/m2.py" Python
+file "main/src/m3.py" Python
+file "wt/src/m1.py" Python
+file "wt/src/m2.py" Python
+file "wt/src/m3.py" Python
+symbol Python:main/lib/mysrc/z.py:function:f1 1-2 "def f1()"
+symbol Python:main/lib/mysrc/z.py:function:only_lib 3-4 "def only_lib()"
+symbol Python:main/src/m1.py:function:f1 1-2 "def f1()"
+symbol Python:main/src/m2.py:function:f2 1-2 "def f2()"
+symbol Python:main/src/m3.py:function:f3 1-2 "def f3()"
+symbol Python:wt/src/m1.py:function:f1 1-2 "def f1()"
+symbol Python:wt/src/m2.py:function:f2 1-2 "def f2()"
+symbol Python:wt/src/m3.py:function:f3 1-2 "def f3()"
+CALLS Python:main/lib/mysrc/z.py:function:only_lib -> Python:main/lib/mysrc/z.py:function:f1 exact 0.92 file/symbol
+DATA_FLOWS Python:main/lib/mysrc/z.py:function:f1 -> Python:main/lib/mysrc/z.py:function:only_lib exact 0.75 file/symbol
+DEFINES file:main/lib/mysrc/z.py -> Python:main/lib/mysrc/z.py:function:f1 exact 1 file/symbol
+DEFINES file:main/lib/mysrc/z.py -> Python:main/lib/mysrc/z.py:function:only_lib exact 1 file/symbol
+DEFINES file:main/src/m1.py -> Python:main/src/m1.py:function:f1 exact 1 file/symbol
+DEFINES file:main/src/m2.py -> Python:main/src/m2.py:function:f2 exact 1 file/symbol
+DEFINES file:main/src/m3.py -> Python:main/src/m3.py:function:f3 exact 1 file/symbol
+DEFINES file:wt/src/m1.py -> Python:wt/src/m1.py:function:f1 exact 1 file/symbol
+DEFINES file:wt/src/m2.py -> Python:wt/src/m2.py:function:f2 exact 1 file/symbol
+DEFINES file:wt/src/m3.py -> Python:wt/src/m3.py:function:f3 exact 1 file/symbol
+records sha256 4ae8043b4ca879b08e9bc9522afd893f6fadbab2997b05b2f4ffa7859d89f824

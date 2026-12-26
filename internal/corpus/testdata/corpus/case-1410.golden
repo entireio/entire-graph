@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=5 relations=12 partial_failures=0 completeness=ok
+languages GDScript=semantic GLSL=inventory-only
+file "cell.glsl" GLSL
+file "probe.gd" GDScript
+external external:type:Node type "Node"
+symbol GLSL:cell.glsl:document:cell 1-6 "glsl document cell"
+symbol GDScript:probe.gd:class:PerspectiveProbe 1-12 "class PerspectiveProbe"
+symbol GDScript:probe.gd:signal:PerspectiveProbe.done 4-4 "signal done" qualified "PerspectiveProbe.done" in GDScript:probe.gd:class:PerspectiveProbe
+symbol GDScript:probe.gd:function:PerspectiveProbe.helper 8-9 "func helper(a):" qualified "PerspectiveProbe.helper" in GDScript:probe.gd:class:PerspectiveProbe
+symbol GDScript:probe.gd:function:PerspectiveProbe.run 11-12 "func run():" qualified "PerspectiveProbe.run" in GDScript:probe.gd:class:PerspectiveProbe
+CALLS GDScript:probe.gd:function:PerspectiveProbe.run -> GDScript:probe.gd:function:PerspectiveProbe.helper exact 0.95 file/symbol
+CONTAINS GDScript:probe.gd:class:PerspectiveProbe -> GDScript:probe.gd:function:PerspectiveProbe.helper exact 1 file/symbol
+CONTAINS GDScript:probe.gd:class:PerspectiveProbe -> GDScript:probe.gd:function:PerspectiveProbe.run exact 1 file/symbol
+CONTAINS GDScript:probe.gd:class:PerspectiveProbe -> GDScript:probe.gd:signal:PerspectiveProbe.done exact 1 file/symbol
+DATA_FLOWS GDScript:probe.gd:function:PerspectiveProbe.helper -> GDScript:probe.gd:function:PerspectiveProbe.run exact 0.75 file/symbol
+DEFINES file:cell.glsl -> GLSL:cell.glsl:document:cell exact 1 file/symbol
+DEFINES file:probe.gd -> GDScript:probe.gd:class:PerspectiveProbe exact 1 file/symbol
+DEFINES file:probe.gd -> GDScript:probe.gd:function:PerspectiveProbe.helper exact 1 file/symbol
+DEFINES file:probe.gd -> GDScript:probe.gd:function:PerspectiveProbe.run exact 1 file/symbol
+DEFINES file:probe.gd -> GDScript:probe.gd:signal:PerspectiveProbe.done exact 1 file/symbol
+EXTENDS GDScript:probe.gd:class:PerspectiveProbe -> external:type:Node name_only 0.75 external/external
+INHERITS GDScript:probe.gd:class:PerspectiveProbe -> external:type:Node name_only 0.75 external/external
+records sha256 eb6edeb7acdf99432fd5341ca80e848c396d906a4f0c1fb1168a8e9d23cf0518

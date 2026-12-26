@@ -1,13 +1,10 @@
 use std::{env, fs, path::PathBuf};
 fn main() {
     println!("cargo:rerun-if-env-changed=TREE_SITTER_DIR");
-    let path = env::var_os("TREE_SITTER_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(env::var_os("HOME").unwrap()).join(
-                "go/pkg/mod/github.com/smacker/go-tree-sitter@v0.0.0-20240827094217-dd81d9e9be82",
-            )
-        });
+    let path = PathBuf::from(
+        env::var_os("TREE_SITTER_DIR")
+            .expect("set TREE_SITTER_DIR to the unpacked go-tree-sitter module pinned by go.mod"),
+    );
     assert!(
         path.join("api.h").exists(),
         "set TREE_SITTER_DIR to the pinned Tree-sitter native sources"

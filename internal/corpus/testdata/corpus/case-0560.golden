@@ -1,0 +1,27 @@
+stats files=1 parsed=1 symbols=6 relations=17 partial_failures=0 completeness=ok
+languages C#=semantic
+file "A.cs" C#
+symbol C#:A.cs:class:V 1-10 "public class V"
+symbol C#:A.cs:method:V.Twice 2-2 "int Twice()" qualified "V.Twice" in C#:A.cs:class:V
+symbol C#:A.cs:method:V.Log 3-3 "int Log()" qualified "V.Log" in C#:A.cs:class:V
+symbol C#:A.cs:field:V.Sum 4-4 "Sum int" qualified "V.Sum" in C#:A.cs:class:V
+symbol C#:A.cs:field:V.Full 5-5 "Full int" qualified "V.Full" in C#:A.cs:class:V
+symbol C#:A.cs:method:V.Ctl 9-9 "public int Ctl()" qualified "V.Ctl" in C#:A.cs:class:V
+CALLS C#:A.cs:field:V.Full -> C#:A.cs:method:V.Log exact 0.92 file/symbol
+CALLS C#:A.cs:field:V.Full -> C#:A.cs:method:V.Twice exact 0.92 file/symbol
+CALLS C#:A.cs:field:V.Sum -> C#:A.cs:method:V.Twice exact 0.92 file/symbol
+CALLS C#:A.cs:method:V.Ctl -> C#:A.cs:method:V.Twice exact 0.92 file/symbol
+CONTAINS C#:A.cs:class:V -> C#:A.cs:field:V.Full exact 1 file/symbol
+CONTAINS C#:A.cs:class:V -> C#:A.cs:field:V.Sum exact 1 file/symbol
+CONTAINS C#:A.cs:class:V -> C#:A.cs:method:V.Ctl exact 1 file/symbol
+CONTAINS C#:A.cs:class:V -> C#:A.cs:method:V.Log exact 1 file/symbol
+CONTAINS C#:A.cs:class:V -> C#:A.cs:method:V.Twice exact 1 file/symbol
+DATA_FLOWS C#:A.cs:method:V.Twice -> C#:A.cs:field:V.Full exact 0.75 file/symbol
+DATA_FLOWS C#:A.cs:method:V.Twice -> C#:A.cs:method:V.Ctl exact 0.75 file/symbol
+DEFINES file:A.cs -> C#:A.cs:class:V exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:V.Full exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:field:V.Sum exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:V.Ctl exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:V.Log exact 1 file/symbol
+DEFINES file:A.cs -> C#:A.cs:method:V.Twice exact 1 file/symbol
+records sha256 2fbb34e7bcce53bfdf12fc0c9b0c54bf2e562afb477ed7a745904199eea23f1d

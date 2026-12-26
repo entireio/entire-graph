@@ -1,0 +1,20 @@
+stats files=3 parsed=3 symbols=5 relations=9 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "a/a.go" Go
+file "b/b.go" Go
+file "go.mod" Go Module
+symbol Go:a/a.go:function:Run 3-3 "func Run() int"
+symbol Go:a/a.go:function:run 5-5 "func run() int"
+symbol Go:b/b.go:function:run 3-3 "func run() int"
+symbol Go:b/b.go:function:Other 5-5 "func Other() int"
+symbol Go Module:go.mod:module:example.com/m 1-1 "module example.com/m"
+CALLS Go:a/a.go:function:Run -> Go:a/a.go:function:run exact 0.92 file/symbol
+CALLS Go:b/b.go:function:Other -> Go:b/b.go:function:run exact 0.92 file/symbol
+DATA_FLOWS Go:a/a.go:function:run -> Go:a/a.go:function:Run exact 0.75 file/symbol
+DATA_FLOWS Go:b/b.go:function:run -> Go:b/b.go:function:Other exact 0.75 file/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:Run exact 1 file/symbol
+DEFINES file:a/a.go -> Go:a/a.go:function:run exact 1 file/symbol
+DEFINES file:b/b.go -> Go:b/b.go:function:Other exact 1 file/symbol
+DEFINES file:b/b.go -> Go:b/b.go:function:run exact 1 file/symbol
+DEFINES file:go.mod -> Go Module:go.mod:module:example.com/m exact 1 file/symbol
+records sha256 bd1dd7e64d931f5409208fc0404b042898550422f9af8e0046020a89f790d9bc

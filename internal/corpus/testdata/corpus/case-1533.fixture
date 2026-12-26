@@ -1,0 +1,44 @@
+fixture-archive v1
+file "main.c" 64
+#include "util.h"
+int main(void)
+{
+    return util_add(1, 2);
+}
+
+file "util.c" 116
+#include "util.h"
+int util_add(int a, int b)
+{
+    return a + b;
+}
+int util_sub(int a, int b)
+{
+    return a - b;
+}
+
+file "util.h" 93
+#ifndef UTIL_H
+#define UTIL_H
+int util_add(int a, int b);
+int util_sub(int a, int b);
+#endif
+
+file "w.cpp" 92
+#include "w.hpp"
+int W::size() const
+{
+    return 1;
+}
+int free_fn(int x)
+{
+    return x;
+}
+
+file "w.hpp" 63
+class W {
+public:
+    int size() const;
+};
+int free_fn(int x);
+

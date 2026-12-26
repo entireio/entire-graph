@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Python=semantic
+file "cjk.py" Python
+file "crlf.py" Python
+file "latin1.py" Python
+symbol Python:cjk.py:function:日本 1-2 "def 日本()"
+symbol Python:cjk.py:function:use2 4-5 "def use2()"
+symbol Python:crlf.py:function:bom_fn 1-2 "def bom_fn()"
+symbol Python:crlf.py:function:helper 4-5 "def helper()"
+symbol Python:latin1.py:function:latin 2-3 "def latin()"
+symbol Python:latin1.py:function:use 5-6 "def use()"
+CALLS Python:cjk.py:function:use2 -> Python:cjk.py:function:日本 exact 0.92 file/symbol
+CALLS Python:crlf.py:function:bom_fn -> Python:crlf.py:function:helper exact 0.92 file/symbol
+CALLS Python:latin1.py:function:use -> Python:latin1.py:function:latin exact 0.92 file/symbol
+DATA_FLOWS Python:cjk.py:function:日本 -> Python:cjk.py:function:use2 exact 0.75 file/symbol
+DATA_FLOWS Python:crlf.py:function:helper -> Python:crlf.py:function:bom_fn exact 0.75 file/symbol
+DATA_FLOWS Python:latin1.py:function:latin -> Python:latin1.py:function:use exact 0.75 file/symbol
+DEFINES file:cjk.py -> Python:cjk.py:function:use2 exact 1 file/symbol
+DEFINES file:cjk.py -> Python:cjk.py:function:日本 exact 1 file/symbol
+DEFINES file:crlf.py -> Python:crlf.py:function:bom_fn exact 1 file/symbol
+DEFINES file:crlf.py -> Python:crlf.py:function:helper exact 1 file/symbol
+DEFINES file:latin1.py -> Python:latin1.py:function:latin exact 1 file/symbol
+DEFINES file:latin1.py -> Python:latin1.py:function:use exact 1 file/symbol
+records sha256 d9bdc85c126598606328c82200de355b5c98017cc928809104921afe31ac4bc4

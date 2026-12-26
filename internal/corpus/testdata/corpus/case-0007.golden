@@ -1,0 +1,44 @@
+stats files=2 parsed=2 symbols=10 relations=27 partial_failures=0 completeness=ok
+languages Groovy=semantic
+file "Svc.groovy" Groovy
+file "build.gradle" Groovy
+external external:config:gradle:plugin:java config "gradle:plugin:java"
+external external:import:groovy.json.JsonSlurper import "groovy.json.JsonSlurper"
+symbol Groovy:Svc.groovy:interface:Greeter 3-3 "interface Greeter"
+symbol Groovy:Svc.groovy:method:Greeter.greet 3-3 "String greet(String n)" qualified "Greeter.greet" in Groovy:Svc.groovy:interface:Greeter
+symbol Groovy:Svc.groovy:class:Base 4-4 "class Base"
+symbol Groovy:Svc.groovy:method:Base.helper 4-4 "def helper()" qualified "Base.helper" in Groovy:Svc.groovy:class:Base
+symbol Groovy:Svc.groovy:class:Svc 5-9 "class Svc extends Base implements Greeter"
+symbol Groovy:Svc.groovy:method:Svc.greet 6-6 "String greet(String n)" qualified "Svc.greet" in Groovy:Svc.groovy:class:Svc
+symbol Groovy:Svc.groovy:method:Svc.fmt 7-7 "private String fmt(String n)" qualified "Svc.fmt" in Groovy:Svc.groovy:class:Svc
+symbol Groovy:Svc.groovy:method:Svc.run 8-8 "def run()" qualified "Svc.run" in Groovy:Svc.groovy:class:Svc
+symbol Groovy:Svc.groovy:function:top 10-10 "def top()"
+symbol Groovy:build.gradle:variable:hello 3-3 "hello task"
+CALLS Groovy:Svc.groovy:function:top -> Groovy:Svc.groovy:method:Svc.run type_inferred 0.8 file/symbol
+CALLS Groovy:Svc.groovy:method:Svc.greet -> Groovy:Svc.groovy:method:Svc.fmt exact 0.92 file/symbol
+CALLS Groovy:Svc.groovy:method:Svc.run -> Groovy:Svc.groovy:method:Base.helper exact 0.92 file/symbol
+CALLS Groovy:Svc.groovy:method:Svc.run -> Groovy:Svc.groovy:method:Svc.greet name_only 0.62 file/symbol
+CONFIGURES file:build.gradle -> external:config:gradle:plugin:java pattern 0.9 external/config
+CONSTRUCTS Groovy:Svc.groovy:function:top -> Groovy:Svc.groovy:class:Svc exact 0.92 file/symbol
+CONTAINS Groovy:Svc.groovy:class:Base -> Groovy:Svc.groovy:method:Base.helper exact 1 file/symbol
+CONTAINS Groovy:Svc.groovy:class:Svc -> Groovy:Svc.groovy:method:Svc.fmt exact 1 file/symbol
+CONTAINS Groovy:Svc.groovy:class:Svc -> Groovy:Svc.groovy:method:Svc.greet exact 1 file/symbol
+CONTAINS Groovy:Svc.groovy:class:Svc -> Groovy:Svc.groovy:method:Svc.run exact 1 file/symbol
+CONTAINS Groovy:Svc.groovy:interface:Greeter -> Groovy:Svc.groovy:method:Greeter.greet exact 1 file/symbol
+DATA_FLOWS Groovy:Svc.groovy:method:Svc.fmt -> Groovy:Svc.groovy:method:Svc.greet exact 0.75 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:class:Base exact 1 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:class:Svc exact 1 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:function:top exact 1 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:interface:Greeter exact 1 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:method:Base.helper exact 1 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:method:Greeter.greet exact 1 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:method:Svc.fmt exact 1 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:method:Svc.greet exact 1 file/symbol
+DEFINES file:Svc.groovy -> Groovy:Svc.groovy:method:Svc.run exact 1 file/symbol
+DEFINES file:build.gradle -> Groovy:build.gradle:variable:hello exact 1 file/symbol
+EXTENDS Groovy:Svc.groovy:class:Svc -> Groovy:Svc.groovy:class:Base exact 0.9 file/symbol
+IMPLEMENTS Groovy:Svc.groovy:class:Svc -> Groovy:Svc.groovy:interface:Greeter exact 0.9 file/symbol
+IMPORTS file:Svc.groovy -> external:import:groovy.json.JsonSlurper name_only 0.8 external/external
+INHERITS Groovy:Svc.groovy:class:Svc -> Groovy:Svc.groovy:class:Base exact 0.9 file/symbol
+OVERRIDES Groovy:Svc.groovy:method:Svc.greet -> Groovy:Svc.groovy:method:Greeter.greet exact 0.85 module/symbol
+records sha256 59998a364d2ecf0538b6758df96a8185a63fdbe81e92d341799ba4e7f5e2a8b8

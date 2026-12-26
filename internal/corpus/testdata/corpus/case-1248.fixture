@@ -1,0 +1,12 @@
+fixture-archive v1
+file ".gitignore" 5
+gen/
+
+file "a.py" 29
+def handmade():
+    return 1
+
+file "gen/g.py" 30
+def generated():
+    return 1
+

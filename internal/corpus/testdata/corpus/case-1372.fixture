@@ -1,0 +1,16 @@
+fixture-archive v1
+file "a.py" 25
+def main():
+    return 1
+
+file "legacy.coffee" 24
+x = 2
+foo = ->
+  main()
+
+file "s.css" 21
+body { color: blue }
+
+file "u.nix" 24
+helper <- function(x) x
+

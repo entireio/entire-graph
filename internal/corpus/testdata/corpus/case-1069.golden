@@ -1,0 +1,11 @@
+stats files=1 parsed=1 symbols=3 relations=4 partial_failures=0 completeness=ok
+languages Robot Framework=semantic
+file "login.robot" Robot Framework
+symbol Robot Framework:login.robot:test:Login Test#sig:ba0cc0dfa12d4725 2-3 "Login Test"
+symbol Robot Framework:login.robot:test:Login Test#sig:ba0cc0dfa12d4725#2 5-6 "Login Test"
+symbol Robot Framework:login.robot:keyword:Click Button 9-10 "Click Button"
+CALLS Robot Framework:login.robot:test:Login Test#sig:ba0cc0dfa12d4725 -> Robot Framework:login.robot:keyword:Click Button exact 0.95 file/symbol
+DEFINES file:login.robot -> Robot Framework:login.robot:keyword:Click Button exact 1 file/symbol
+DEFINES file:login.robot -> Robot Framework:login.robot:test:Login Test#sig:ba0cc0dfa12d4725 exact 1 file/symbol
+DEFINES file:login.robot -> Robot Framework:login.robot:test:Login Test#sig:ba0cc0dfa12d4725#2 exact 1 file/symbol
+records sha256 6ae1aff4f8193f5b726d7517047c9bd50e3064ad6e65fbe020d7862e37931afb

@@ -1,0 +1,30 @@
+fixture-archive v1
+file "F.cs" 205
+public interface IReport {
+    void Build();
+}
+public class Other {
+    public void Build() {
+    }
+}
+public static class ServiceFactory {
+    public static IReport Create() {
+        return null;
+    }
+}
+
+file "U.cs" 302
+public class Consumer {
+    public void Typed() {
+        IReport report = ServiceFactory.Create();
+        report.Build();
+    }
+    public void Var() {
+        var report = ServiceFactory.Create();
+        report.Build();
+    }
+    public void Param(IReport report) {
+        report.Build();
+    }
+}
+

@@ -1,0 +1,26 @@
+stats files=2 parsed=2 symbols=5 relations=14 partial_failures=0 completeness=ok
+languages Kotlin=semantic
+file "base.kt" Kotlin
+file "primary.kt" Kotlin
+external external:import:lib.Base import "lib.Base"
+external external:import:lib.Contract import "lib.Contract"
+symbol Kotlin:base.kt:class:Base 2-2 "open class Base"
+symbol Kotlin:base.kt:interface:Contract 3-3 "interface Contract"
+symbol Kotlin:primary.kt:class:Primary 4-4 "class Primary : Base(), Contract"
+symbol Kotlin:primary.kt:class:Secondary 5-7 "class Secondary : Contract, Base"
+symbol Kotlin:primary.kt:method:Secondary.constructor 6-6 "constructor() : super()" qualified "Secondary.constructor" in Kotlin:primary.kt:class:Secondary
+CONTAINS Kotlin:primary.kt:class:Secondary -> Kotlin:primary.kt:method:Secondary.constructor exact 1 file/symbol
+DEFINES file:base.kt -> Kotlin:base.kt:class:Base exact 1 file/symbol
+DEFINES file:base.kt -> Kotlin:base.kt:interface:Contract exact 1 file/symbol
+DEFINES file:primary.kt -> Kotlin:primary.kt:class:Primary exact 1 file/symbol
+DEFINES file:primary.kt -> Kotlin:primary.kt:class:Secondary exact 1 file/symbol
+DEFINES file:primary.kt -> Kotlin:primary.kt:method:Secondary.constructor exact 1 file/symbol
+EXTENDS Kotlin:primary.kt:class:Primary -> Kotlin:base.kt:class:Base name_only 0.85 module/symbol
+EXTENDS Kotlin:primary.kt:class:Secondary -> Kotlin:base.kt:class:Base name_only 0.85 module/symbol
+IMPLEMENTS Kotlin:primary.kt:class:Primary -> Kotlin:base.kt:interface:Contract name_only 0.85 module/symbol
+IMPLEMENTS Kotlin:primary.kt:class:Secondary -> Kotlin:base.kt:interface:Contract name_only 0.85 module/symbol
+IMPORTS file:primary.kt -> external:import:lib.Base name_only 0.8 external/external
+IMPORTS file:primary.kt -> external:import:lib.Contract name_only 0.8 external/external
+INHERITS Kotlin:primary.kt:class:Primary -> Kotlin:base.kt:class:Base name_only 0.85 module/symbol
+INHERITS Kotlin:primary.kt:class:Secondary -> Kotlin:base.kt:class:Base name_only 0.85 module/symbol
+records sha256 2892185eb2000c6aaf099c07337baf0e8e48662cc8848cfdc001fe22a4d1b42f

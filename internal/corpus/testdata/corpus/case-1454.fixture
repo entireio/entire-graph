@@ -1,0 +1,31 @@
+fixture-archive v1
+file "client.go" 147
+package example
+
+type Client struct{}
+func (*Client) Containers() []int { return nil }
+func (*Client) ImageContainers(string) []int { return nil }
+
+file "fake_test.go" 141
+package example
+
+type Fake struct{}
+func (*Fake) Containers() []int { return nil }
+func (*Fake) ImageContainers(string) []int { return nil }
+
+file "go.mod" 45
+module example.test/interface-repro
+
+go 1.23
+
+file "worker.go" 274
+package example
+
+type API interface {
+    Containers() []int
+    ImageContainers(string) []int
+}
+type Worker struct { api API }
+func (w Worker) Inventory() []int { return w.api.Containers() }
+func (w Worker) Recheck(name string) []int { return w.api.ImageContainers(name) }
+

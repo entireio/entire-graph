@@ -1,0 +1,25 @@
+fixture-archive v1
+file "src/grouped.rs" 92
+use crate::util::{parse, render, Thing};
+pub fn go2() -> Thing { parse(); render(); Thing }
+
+file "src/lib.rs" 62
+pub mod util;
+pub mod plain;
+pub mod grouped;
+pub mod nested;
+
+file "src/nested.rs" 96
+use crate::{util::{parse as p2, render}, util};
+pub fn go3() { p2(); render(); util::parse(); }
+
+file "src/plain.rs" 84
+use crate::util::parse;
+use crate::util::render;
+pub fn go() { parse(); render(); }
+
+file "src/util.rs" 55
+pub fn parse() {}
+pub fn render() {}
+pub struct Thing;
+

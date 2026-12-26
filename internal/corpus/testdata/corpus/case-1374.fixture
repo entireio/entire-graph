@@ -1,0 +1,13 @@
+fixture-archive v1
+file "app.py" 51
+from pkg import run
+
+def start():
+    return run()
+
+file "pkg/__init__.py" 0
+
+file "pkg/core.py" 24
+def run():
+    return 1
+

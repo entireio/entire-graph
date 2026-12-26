@@ -1,0 +1,34 @@
+fixture-archive v1
+file "src/component.ts" 230
+import { useRouter } from "next/navigation";
+import { expect } from "vitest";
+import { helper as h2 } from "./lib";
+import { fmt } from "./lib";
+
+export function Component() {
+  expect(1);
+  h2();
+  fmt();
+  return useRouter();
+}
+
+file "src/lib.ts" 75
+export function helper() { return 1; }
+export function fmt() { return 2; }
+
+file "src/other.ts" 36
+export function fmt() { return 3; }
+
+file "src/shadow.ts" 108
+import { helper } from "./lib";
+export function Shadowed() {
+  const helper = () => 5;
+  return helper();
+}
+
+file "test/next-navigation-mock.ts" 104
+export function useRouter() {
+  return { push() {} };
+}
+export function expect(x: number) { return x; }
+

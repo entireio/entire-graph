@@ -1,0 +1,16 @@
+stats files=3 parsed=3 symbols=3 relations=7 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "auth.ts" TypeScript
+file "na.ts" TypeScript
+file "page.ts" TypeScript
+symbol TypeScript:auth.ts:variable:{ auth, signIn } 2-2 "{ auth, signIn } = NextAuth({})"
+symbol TypeScript:na.ts:function:NextAuth 1-1 "function NextAuth(c: any): any"
+symbol TypeScript:page.ts:function:page 2-4 "function page()"
+CALLS TypeScript:auth.ts:variable:{ auth, signIn } -> TypeScript:na.ts:function:NextAuth import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:auth.ts:variable:{ auth, signIn } -> TypeScript:na.ts:function:NextAuth import_resolved 0.7 module/symbol
+DEFINES file:auth.ts -> TypeScript:auth.ts:variable:{ auth, signIn } exact 1 file/symbol
+DEFINES file:na.ts -> TypeScript:na.ts:function:NextAuth exact 1 file/symbol
+DEFINES file:page.ts -> TypeScript:page.ts:function:page exact 1 file/symbol
+IMPORTS file:auth.ts -> file:na.ts import_resolved 0.95 module/file
+IMPORTS file:page.ts -> file:auth.ts import_resolved 0.95 module/file
+records sha256 e0451647c902646606f1cfd2f26e558e01aa4f650eca3c3275f2c19a0d3cac22

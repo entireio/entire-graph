@@ -1,0 +1,23 @@
+stats files=2 parsed=2 symbols=6 relations=12 partial_failures=0 completeness=ok
+languages Lua=semantic
+file "src/ctrl.lua" Lua
+file "src/mod.luau" Lua
+symbol Lua:src/ctrl.lua:function:M.add 1-4 "function M.add(a, b)" qualified "M.add"
+symbol Lua:src/ctrl.lua:function:helper 4-7 "local function helper(v)"
+symbol Lua:src/ctrl.lua:function:M.run 7-11 "function M.run(p)" qualified "M.run"
+symbol Lua:src/mod.luau:function:M.add 3-6 "function M.add(a: number, b: number): number" qualified "M.add"
+symbol Lua:src/mod.luau:function:helper 6-9 "local function helper<T>(v: T): T"
+symbol Lua:src/mod.luau:function:M.run 9-19 "function M.run(p: Point): number" qualified "M.run"
+CALLS Lua:src/ctrl.lua:function:M.run -> Lua:src/ctrl.lua:function:M.add exact 0.92 file/symbol
+CALLS Lua:src/ctrl.lua:function:M.run -> Lua:src/ctrl.lua:function:helper exact 0.92 file/symbol
+CALLS Lua:src/mod.luau:function:M.run -> Lua:src/mod.luau:function:M.add exact 0.92 file/symbol
+CALLS Lua:src/mod.luau:function:M.run -> Lua:src/mod.luau:function:helper exact 0.92 file/symbol
+DATA_FLOWS Lua:src/ctrl.lua:function:M.run -> Lua:src/ctrl.lua:function:helper exact 0.7 file/symbol
+DATA_FLOWS Lua:src/mod.luau:function:M.run -> Lua:src/mod.luau:function:helper exact 0.7 file/symbol
+DEFINES file:src/ctrl.lua -> Lua:src/ctrl.lua:function:M.add exact 1 file/symbol
+DEFINES file:src/ctrl.lua -> Lua:src/ctrl.lua:function:M.run exact 1 file/symbol
+DEFINES file:src/ctrl.lua -> Lua:src/ctrl.lua:function:helper exact 1 file/symbol
+DEFINES file:src/mod.luau -> Lua:src/mod.luau:function:M.add exact 1 file/symbol
+DEFINES file:src/mod.luau -> Lua:src/mod.luau:function:M.run exact 1 file/symbol
+DEFINES file:src/mod.luau -> Lua:src/mod.luau:function:helper exact 1 file/symbol
+records sha256 a21977a2eb85c35fc34af793b774ea75616e41561a4579ad68c00393b4587bbe

@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.dart" 187
+class Item {
+  final String sku;
+  final int qty;
+  Item(this.sku, this.qty);
+  List<Object> asRecord() => [sku, qty];
+  int after() { return 1; }
+}
+int use(Item i) { return i.after(); }
+

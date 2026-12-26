@@ -83,17 +83,27 @@ pub(crate) fn direct(inv: &Inventory) -> Vec<Relation> {
 
 fn attributes(src: &str, offsets: &[usize], s: &Symbol, token: Option<&str>) -> BTreeSet<String> {
     let mut routes = BTreeSet::new();
+    // A shared Route supplies the template for bare verbs. A sibling
+    // HTTP verb with its own template exposes a separate endpoint.
+    let mut shared_route = false;
+    let mut bare_verb = false;
     annotation_lines(src, offsets, s, '[', |line| {
-        for c in re!(r#"\[(?i:(Route|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|HttpHead|HttpOptions))\s*(?:\(\s*(?:"([^"]*)"|'([^']*)'))?"#).captures_iter(line) {
-            let value = c.get(2).or_else(||c.get(3)).map_or("",|m|m.as_str().trim());
-            if value.is_empty() && c[1].eq_ignore_ascii_case("Route") {continue}
-            let mut route = format!("/{}",value.trim_matches('/'));
+        for c in re!(r#"\[(?i:(Route|HttpGet|HttpPost|HttpPut|HttpPatch|HttpDelete|HttpHead|HttpOptions)(?:Attribute)?)\b\s*(?:\(\s*(?:"([^"]*)"|'([^']*)'))?"#).captures_iter(line) {
+            let Some(template) = c.get(2).or_else(||c.get(3)) else {
+                bare_verb |= !c[1].eq_ignore_ascii_case("Route");
+                continue;
+            };
+            shared_route |= c[1].eq_ignore_ascii_case("Route");
+            let mut route = format!("/{}",template.as_str().trim().trim_matches('/'));
             if let Some(token) = token {
                 route = route.replace("[controller]",token).replace("[Controller]",token).replace("[CONTROLLER]",token);
             }
             routes.insert(route);
         }
     });
+    if bare_verb && !shared_route {
+        routes.insert("/".into());
+    }
     routes
 }
 

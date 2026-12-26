@@ -1,0 +1,23 @@
+stats files=7 parsed=7 symbols=4 relations=9 partial_failures=0 completeness=ok
+languages JSON=inventory-only TypeScript=semantic YAML=semantic
+file "libs/consumer.ts" TypeScript
+file "package.json" JSON
+file "pk/lib/index.ts" TypeScript
+file "pk/lib/package.json" JSON
+file "pnpm-workspace.yaml" YAML
+file "services/runner/stg/svc/index.ts" TypeScript
+file "services/runner/stg/svc/package.json" JSON
+symbol TypeScript:libs/consumer.ts:function:go 3-3 "function go()"
+symbol TypeScript:pk/lib/index.ts:function:libRun 1-1 "function libRun()"
+symbol YAML:pnpm-workspace.yaml:section:packages 1-4 "section packages"
+symbol TypeScript:services/runner/stg/svc/index.ts:function:svcRun 1-1 "function svcRun()"
+CALLS TypeScript:libs/consumer.ts:function:go -> TypeScript:pk/lib/index.ts:function:libRun import_resolved 0.86 module/symbol
+CALLS TypeScript:libs/consumer.ts:function:go -> TypeScript:services/runner/stg/svc/index.ts:function:svcRun import_resolved 0.86 module/symbol
+DATA_FLOWS TypeScript:services/runner/stg/svc/index.ts:function:svcRun -> TypeScript:libs/consumer.ts:function:go import_resolved 0.75 module/symbol
+DEFINES file:libs/consumer.ts -> TypeScript:libs/consumer.ts:function:go exact 1 file/symbol
+DEFINES file:pk/lib/index.ts -> TypeScript:pk/lib/index.ts:function:libRun exact 1 file/symbol
+DEFINES file:pnpm-workspace.yaml -> YAML:pnpm-workspace.yaml:section:packages exact 1 file/symbol
+DEFINES file:services/runner/stg/svc/index.ts -> TypeScript:services/runner/stg/svc/index.ts:function:svcRun exact 1 file/symbol
+IMPORTS file:libs/consumer.ts -> file:pk/lib/index.ts import_resolved 0.89 module/file
+IMPORTS file:libs/consumer.ts -> file:services/runner/stg/svc/index.ts import_resolved 0.89 module/file
+records sha256 483254b4df35e0ba5da94f99ed398ea1f4b36ef035c17e9d69a8b3d37d2a7320

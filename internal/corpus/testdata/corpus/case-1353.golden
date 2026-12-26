@@ -1,0 +1,41 @@
+stats files=6 parsed=6 symbols=11 relations=17 partial_failures=0 completeness=ok
+languages JavaScript=semantic Python=semantic Rust=semantic TOML=inventory-only TypeScript=semantic
+file "Cargo.toml" TOML
+file "src/jobs.rs" Rust
+file "src/main.rs" Rust
+file "web/q.js" JavaScript
+file "web/q.py" Python
+file "web/queue.ts" TypeScript
+external external:config:toml/edition config "toml/edition"
+external external:config:toml/name config "toml/name"
+external external:config:toml/package config "toml/package"
+external external:config:toml/version config "toml/version"
+symbol TOML:Cargo.toml:section:package 1-1 "section package"
+symbol TOML:Cargo.toml:setting:name 2-2 "setting name"
+symbol TOML:Cargo.toml:setting:version 3-3 "setting version"
+symbol TOML:Cargo.toml:setting:edition 4-4 "setting edition"
+symbol Rust:src/jobs.rs:function:enqueue 1-1 "pub fn enqueue(a: u32) -> u32"
+symbol Rust:src/jobs.rs:function:verify_sig 2-2 "pub fn verify_sig(a: u32) -> u32"
+symbol Rust:src/main.rs:function:main 2-2 "fn main()"
+symbol JavaScript:web/q.js:function:go 1-1 "function go()"
+symbol Python:web/q.py:function:go 1-3 "def go()"
+symbol TypeScript:web/queue.ts:function:enqueue 1-1 "function enqueue(x: number): void"
+symbol TypeScript:web/queue.ts:function:schedule 2-2 "function schedule()"
+CALLS Rust:src/main.rs:function:main -> Rust:src/jobs.rs:function:enqueue import_resolved 0.86 module/symbol
+CALLS TypeScript:web/queue.ts:function:schedule -> TypeScript:web/queue.ts:function:enqueue exact 0.92 file/symbol
+CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
+CONFIGURES TOML:Cargo.toml:setting:version -> external:config:toml/version pattern 0.7 external/config
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:section:package exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:edition exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:name exact 1 file/symbol
+DEFINES file:Cargo.toml -> TOML:Cargo.toml:setting:version exact 1 file/symbol
+DEFINES file:src/jobs.rs -> Rust:src/jobs.rs:function:enqueue exact 1 file/symbol
+DEFINES file:src/jobs.rs -> Rust:src/jobs.rs:function:verify_sig exact 1 file/symbol
+DEFINES file:src/main.rs -> Rust:src/main.rs:function:main exact 1 file/symbol
+DEFINES file:web/q.js -> JavaScript:web/q.js:function:go exact 1 file/symbol
+DEFINES file:web/q.py -> Python:web/q.py:function:go exact 1 file/symbol
+DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:enqueue exact 1 file/symbol
+DEFINES file:web/queue.ts -> TypeScript:web/queue.ts:function:schedule exact 1 file/symbol
+records sha256 6ba37d4c686fee8eeb653e0ea9749c16dfc813e865068c756d1d988bc6ee7879

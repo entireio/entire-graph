@@ -1,0 +1,45 @@
+stats files=2 parsed=2 symbols=10 relations=30 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "types.ts" TypeScript
+file "use.ts" TypeScript
+symbol TypeScript:types.ts:interface:Authority 1-1 "interface Authority"
+symbol TypeScript:types.ts:interface:Ports 2-2 "interface Ports"
+symbol TypeScript:types.ts:field:Ports.authority 2-2 "authority : Authority" qualified "Ports.authority" in TypeScript:types.ts:interface:Ports
+symbol TypeScript:types.ts:field:Ports.port 2-2 "port : Authority" qualified "Ports.port" in TypeScript:types.ts:interface:Ports
+symbol TypeScript:use.ts:function:factory 2-2 "function factory(ports: Ports)"
+symbol TypeScript:use.ts:function:direct 3-3 "function direct(deps: Ports)"
+symbol TypeScript:use.ts:function:plain 4-4 "function plain(deps: Ports)"
+symbol TypeScript:use.ts:function:optional 5-5 "function optional(deps: Ports)"
+symbol TypeScript:use.ts:function:picked 6-6 "function picked(deps: Pick<Ports, 'authority'>)"
+symbol TypeScript:use.ts:function:ctl 7-7 "function ctl(a: import('./types').Authority)"
+CONTAINS TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:field:Ports.authority exact 1 file/symbol
+CONTAINS TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:field:Ports.port exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:Ports.authority exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:field:Ports.port exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:Authority exact 1 file/symbol
+DEFINES file:types.ts -> TypeScript:types.ts:interface:Ports exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:ctl exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:direct exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:factory exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:optional exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:picked exact 1 file/symbol
+DEFINES file:use.ts -> TypeScript:use.ts:function:plain exact 1 file/symbol
+IMPORTS file:use.ts -> file:types.ts import_resolved 0.95 module/file
+PARAM_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:interface:Authority name_only 0.75 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:direct -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:factory -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:optional -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:picked -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+PARAM_TYPE TypeScript:use.ts:function:plain -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:use.ts:function:direct -> TypeScript:types.ts:field:Ports.port type_inferred 0.83 module/symbol
+READS_FIELD TypeScript:use.ts:function:factory -> TypeScript:types.ts:field:Ports.authority type_inferred 0.83 module/symbol
+READS_FIELD TypeScript:use.ts:function:optional -> TypeScript:types.ts:field:Ports.port type_inferred 0.83 module/symbol
+READS_FIELD TypeScript:use.ts:function:plain -> TypeScript:types.ts:field:Ports.authority type_inferred 0.83 module/symbol
+USES_TYPE TypeScript:types.ts:interface:Ports -> TypeScript:types.ts:interface:Authority exact 0.85 file/symbol
+USES_TYPE TypeScript:use.ts:function:ctl -> TypeScript:types.ts:interface:Authority name_only 0.75 module/symbol
+USES_TYPE TypeScript:use.ts:function:direct -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:factory -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:optional -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:picked -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+USES_TYPE TypeScript:use.ts:function:plain -> TypeScript:types.ts:interface:Ports import_resolved 0.85 module/symbol
+records sha256 6614081885f6545d36ad804b64ec397f3cc6d651f20cce5edeb1904eb2e7b628

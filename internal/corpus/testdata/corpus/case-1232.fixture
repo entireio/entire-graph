@@ -1,0 +1,34 @@
+fixture-archive v1
+file "concerns.rb" 108
+module Billing::Chargeable
+  def charge
+    1
+  end
+end
+
+module Concern
+  def local_concern
+    2
+  end
+end
+
+file "model.rb" 149
+class Invoice
+  extend ActiveSupport::Concern
+  include Billing::Chargeable
+  include Billing::Refundable
+
+  def total
+    charge + refund
+  end
+end
+
+file "nested.rb" 76
+module Billing
+  module Refundable
+    def refund
+      3
+    end
+  end
+end
+

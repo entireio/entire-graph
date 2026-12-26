@@ -1,0 +1,36 @@
+fixture-archive v1
+file "Bar.kt" 593
+package app
+class Bar(private val fooService: FooService, plain: FooService) {
+    fun trigger(): Int { return fooService.handle(42) }
+    fun viaThis(): Int { return this.fooService.handle(1) }
+    fun run(service: FooService): Int { return service.handle(1) }
+    fun local(): Int {
+        val s = FooService()
+        return s.handle(3)
+    }
+    fun typedLocal(): Int {
+        val t: FooService = make()
+        return t.handle(4)
+    }
+    fun obj(): Int { return Utils.util() }
+    fun comp(): Registry { return Registry.create() }
+    fun make(): FooService { return FooService() }
+}
+
+file "FooService.kt" 301
+package app
+class FooService {
+    fun handle(x: Int): Int { return x }
+    fun other(): Int { return helper() }
+    fun helper(): Int { return 1 }
+}
+object Utils {
+    fun util(): Int { return 2 }
+}
+class Registry {
+    companion object {
+        fun create(): Registry { return Registry() }
+    }
+}
+

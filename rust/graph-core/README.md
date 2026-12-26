@@ -14,13 +14,19 @@ run from the repository root with the following commands.
 ```sh
 export TREE_SITTER_DIR="$(go list -m -f '{{.Dir}}' github.com/smacker/go-tree-sitter)"
 cargo build --manifest-path rust/graph-core/Cargo.toml --release --locked
-cargo test --manifest-path rust/graph-core/Cargo.toml --release --locked --features parity
+cargo test --manifest-path rust/graph-core/Cargo.toml --release --locked
 ```
+
+`tests/grammar_pin.rs` indexes every file in `tests/testdata/grammar-pin`, one
+corpus of valid constructs per grammar-backed language. Each file must index
+without a partial failure and keep every declaration named by a
+`pin: <kind> <qualified name>` comment, because a grammar can also drop a
+declaration without an error node. Add a construct and its pins there when a
+grammar or mask change must keep it.
 
 Without a Go installation, set `TREE_SITTER_DIR` to the unpacked pinned
 module directory containing `api.h`. Cargo also accepts `--offline` when its
 dependencies are cached. Leave the default `standalone` feature enabled.
-The `parity` feature adds a test-only parser command.
 
 ## Interfaces
 
@@ -33,5 +39,5 @@ The `parity` feature adds a test-only parser command.
 
 The private transports are versioned separately from the public NDJSON
 schema. Their implementations live in [provider.rs](src/provider.rs) and
-[raw.rs](src/raw.rs). The [benchmark](../../bench/rust-standalone/README.md)
-builds this same library and executable.
+[raw.rs](src/raw.rs). See the [Rust engine guide](../../docs/rust-engine.md)
+for building the CLI and checking the Rust goldens.

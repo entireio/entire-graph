@@ -1,0 +1,10 @@
+fixture-archive v1
+file "data.json" 30
+[{"a":1,"b":2},{"a":3,"b":4}]
+
+file "events.schema.json" 237
+{"$schema":"http://json-schema.org/draft-07/schema#","$defs":{"envelope":{"type":"object","description":"d","properties":{"event_id":{"type":"string"},"ref":{"$ref":"#/$defs/cls"}},"required":["event_id"]},"cls":{"enum":["CUI","PUB"]}}}
+
+file "m.py" 18
+def f(): return 1
+

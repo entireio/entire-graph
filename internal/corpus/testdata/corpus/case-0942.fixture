@@ -1,0 +1,14 @@
+fixture-archive v1
+file "a.php" 308
+<?php
+interface Identifiable {}
+interface Nameable extends Identifiable {}
+enum Suit: string implements Nameable {
+    case Hearts = 'H';
+    public function label(): string { return 'x'; }
+}
+trait Named {}
+trait Greets { use Named; }
+class Base {}
+class Ctl extends Base implements Nameable { use Greets; }
+

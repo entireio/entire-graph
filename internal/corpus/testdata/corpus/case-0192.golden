@@ -1,0 +1,13 @@
+stats files=2 parsed=2 symbols=3 relations=5 partial_failures=0 completeness=ok
+languages Python=semantic
+file "a.py" Python
+file "b.py" Python
+symbol Python:a.py:function:old 1-2 "def old()"
+symbol Python:a.py:function:added 4-5 "def added()"
+symbol Python:b.py:function:brand_new 1-2 "def brand_new()"
+CALLS Python:a.py:function:added -> Python:a.py:function:old exact 0.92 file/symbol
+DATA_FLOWS Python:a.py:function:old -> Python:a.py:function:added exact 0.75 file/symbol
+DEFINES file:a.py -> Python:a.py:function:added exact 1 file/symbol
+DEFINES file:a.py -> Python:a.py:function:old exact 1 file/symbol
+DEFINES file:b.py -> Python:b.py:function:brand_new exact 1 file/symbol
+records sha256 c8600eef597de22c3dc27883e6161c3949ef184dd959d6968a47a181302070e3

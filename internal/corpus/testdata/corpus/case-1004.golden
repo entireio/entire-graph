@@ -1,0 +1,12 @@
+stats files=1 parsed=1 symbols=4 relations=4 partial_failures=0 completeness=ok
+languages R=semantic
+file "cls.R" R
+symbol R:cls.R:class:Base 1-1 "Base <- setRefClass(\"Base\", fields = list(x = \"numeric\"))"
+symbol R:cls.R:class:Derived 2-2 "Derived <- setRefClass(\"Derived\", contains = \"Base\", fields = list(y = \"numeric\"))"
+symbol R:cls.R:class:B6 3-3 "B6 <- R6Class(\"B6\", public = list(a = function() 1))"
+symbol R:cls.R:class:D6 4-4 "D6 <- R6Class(\"D6\", inherit = B6, public = list(b = function() 2))"
+DEFINES file:cls.R -> R:cls.R:class:B6 exact 1 file/symbol
+DEFINES file:cls.R -> R:cls.R:class:Base exact 1 file/symbol
+DEFINES file:cls.R -> R:cls.R:class:D6 exact 1 file/symbol
+DEFINES file:cls.R -> R:cls.R:class:Derived exact 1 file/symbol
+records sha256 3a44141401a02a626eb81edd0705318cf4add0fa863c87ee05d716ada269ffad

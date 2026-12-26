@@ -1,0 +1,33 @@
+stats files=7 parsed=7 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages JavaScript=semantic
+file "a.js" JavaScript
+file "b.js" JavaScript
+file "c.js" JavaScript
+file "d.js" JavaScript
+file "e.js" JavaScript
+file "h.js" JavaScript
+file "main.js" JavaScript
+symbol JavaScript:a.js:function:fn_a 1-1 "function fn_a()"
+symbol JavaScript:b.js:function:fn_b 1-1 "function fn_b()"
+symbol JavaScript:c.js:function:fn_c 1-1 "function fn_c()"
+symbol JavaScript:d.js:function:fn_d 1-1 "function fn_d()"
+symbol JavaScript:e.js:function:fn_e 1-1 "function fn_e()"
+symbol JavaScript:h.js:function:fn_h 1-1 "function fn_h()"
+symbol JavaScript:main.js:function:lazy 8-8 "function lazy()"
+symbol JavaScript:main.js:function:use 9-9 "function use(x)"
+CALLS file:main.js -> JavaScript:main.js:function:use exact 0.8 file/symbol
+DEFINES file:a.js -> JavaScript:a.js:function:fn_a exact 1 file/symbol
+DEFINES file:b.js -> JavaScript:b.js:function:fn_b exact 1 file/symbol
+DEFINES file:c.js -> JavaScript:c.js:function:fn_c exact 1 file/symbol
+DEFINES file:d.js -> JavaScript:d.js:function:fn_d exact 1 file/symbol
+DEFINES file:e.js -> JavaScript:e.js:function:fn_e exact 1 file/symbol
+DEFINES file:h.js -> JavaScript:h.js:function:fn_h exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:function:lazy exact 1 file/symbol
+DEFINES file:main.js -> JavaScript:main.js:function:use exact 1 file/symbol
+IMPORTS file:main.js -> file:a.js import_resolved 0.95 module/file
+IMPORTS file:main.js -> file:b.js import_resolved 0.95 module/file
+IMPORTS file:main.js -> file:c.js import_resolved 0.95 module/file
+IMPORTS file:main.js -> file:d.js import_resolved 0.95 module/file
+IMPORTS file:main.js -> file:e.js import_resolved 0.95 module/file
+IMPORTS file:main.js -> file:h.js import_resolved 0.95 module/file
+records sha256 670fbb86a09d73861664ed5e80a78df062ed4a0454b2e9f93292e836d5ddb9dc

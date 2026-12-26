@@ -1,0 +1,16 @@
+fixture-archive v1
+file "page.php" 176
+<?php
+function render_page() { return 1; }
+?>
+<html><body>
+<script>
+function loadWidget() { return initWidget(); }
+function initWidget() { return 2; }
+</script>
+</body></html>
+
+file "plain.js" 80
+function loadPlain() { return initPlain(); }
+function initPlain() { return 2; }
+

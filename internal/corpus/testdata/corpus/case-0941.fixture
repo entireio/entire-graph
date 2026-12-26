@@ -1,0 +1,11 @@
+fixture-archive v1
+file "a.py" 202
+def rejection_summary():
+    return 1
+def rejected_alternatives():
+    return 2
+def degenerate_reject_everything_judge():
+    return 3
+def drift_guard():
+    return degenerate_reject_everything_judge()
+

@@ -1,0 +1,9 @@
+fixture-archive v1
+file "a.c" 272
+struct Point { int x; int y; };
+struct Rect { struct Point origin; int w; };
+union U { int i; float f; };
+typedef struct Node { struct Node *next; struct Point p; } Node;
+int area(struct Rect r) { return r.w; }
+struct Point mk(void) { struct Point p; p.x = 1; return p; }
+

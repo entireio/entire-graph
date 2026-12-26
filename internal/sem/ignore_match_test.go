@@ -31,7 +31,10 @@ func TestIgnoreSegmentPrecedence(t *testing.T) {
 		isDir   bool
 		want    ignoreMatchKind
 	}{
-		{"src", "src/src", false, ignoreAncestorMatch},
+		// The file's own name decides before an ancestor's, as in Git, where
+		// `*` then `!*/` still ignores dir/file.txt.
+		{"src", "src/src", false, ignoreSelfMatch},
+		{"src", "src/other", false, ignoreAncestorMatch},
 		{"src/", "other/src", false, ignoreNoMatch},
 		{"src/", "other/src", true, ignoreSelfMatch},
 		{"src/", "other/src/file", false, ignoreAncestorMatch},

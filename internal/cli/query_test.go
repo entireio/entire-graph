@@ -85,7 +85,6 @@ func TestQueryTrailingArgumentValidation(t *testing.T) {
 		{"--query", "explicit", "extra"},
 		{"--query", "", "extra"},
 		{"first", "second"},
-		{"query", "--format", "text"},
 		{"--unknown"},
 		{"--unknown", "query"},
 	} {
@@ -100,6 +99,17 @@ func TestQueryTrailingArgumentValidation(t *testing.T) {
 	for _, args := range [][]string{{"--query"}, {"--repo"}, {"--format"}} {
 		if _, _, err := parseSearchFlags(args); err == nil {
 			t.Fatalf("accepted missing flag value: %v", args)
+		}
+	}
+	// A single positional query may come before, between or after the flags.
+	for _, args := range [][]string{
+		{"needle", "--format", "text"},
+		{"--format", "text", "needle", "--head"},
+		{"--format", "text", "needle"},
+	} {
+		flags, rest, err := parseSearchFlags(args)
+		if err != nil || len(rest) != 0 || flags.Query != "needle" || flags.Format != "text" {
+			t.Fatalf("%v: query %q format %q rest %v err %v", args, flags.Query, flags.Format, rest, err)
 		}
 	}
 }

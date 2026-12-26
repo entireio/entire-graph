@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Python=semantic
+file "src/app/main.py" Python
+file "src/lib/util.py" Python
+symbol Python:src/app/main.py:function:m1 1-2 "def m1()"
+symbol Python:src/lib/util.py:function:u1 1-2 "def u1()"
+DEFINES file:src/app/main.py -> Python:src/app/main.py:function:m1 exact 1 file/symbol
+DEFINES file:src/lib/util.py -> Python:src/lib/util.py:function:u1 exact 1 file/symbol
+records sha256 7308909a568b6cef0a7f6352148eefa96c7258d5961119f067597f6a0baa911e

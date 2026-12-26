@@ -1,0 +1,26 @@
+stats files=2 parsed=2 symbols=6 relations=13 partial_failures=0 completeness=ok
+languages Java=semantic
+file "Pet.java" Java
+file "PetType.java" Java
+external external:import:jakarta.persistence.* import "jakarta.persistence.*"
+external external:route:/pets/new route "/pets/new"
+symbol Java:Pet.java:class:Pet 2-14 "@Entity @Table(name = \"pets\") public class Pet"
+symbol Java:Pet.java:field:Pet.type 5-7 "type PetType" qualified "Pet.type" in Java:Pet.java:class:Pet
+symbol Java:Pet.java:field:Pet.name 9-10 "name String" qualified "Pet.name" in Java:Pet.java:class:Pet
+symbol Java:Pet.java:method:Pet.initCreationForm 12-13 "@GetMapping(\"/pets/new\") public String initCreationForm()" qualified "Pet.initCreationForm" in Java:Pet.java:class:Pet
+symbol Java:PetType.java:class:PetType 1-1 "public class PetType"
+symbol Java:PetType.java:field:PetType.name 1-1 "name String" qualified "PetType.name" in Java:PetType.java:class:PetType
+CONTAINS Java:Pet.java:class:Pet -> Java:Pet.java:field:Pet.name exact 1 file/symbol
+CONTAINS Java:Pet.java:class:Pet -> Java:Pet.java:field:Pet.type exact 1 file/symbol
+CONTAINS Java:Pet.java:class:Pet -> Java:Pet.java:method:Pet.initCreationForm exact 1 file/symbol
+CONTAINS Java:PetType.java:class:PetType -> Java:PetType.java:field:PetType.name exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:class:Pet exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:field:Pet.name exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:field:Pet.type exact 1 file/symbol
+DEFINES file:Pet.java -> Java:Pet.java:method:Pet.initCreationForm exact 1 file/symbol
+DEFINES file:PetType.java -> Java:PetType.java:class:PetType exact 1 file/symbol
+DEFINES file:PetType.java -> Java:PetType.java:field:PetType.name exact 1 file/symbol
+HANDLES_ROUTE Java:Pet.java:method:Pet.initCreationForm -> external:route:/pets/new pattern 0.7 external/route
+IMPORTS file:Pet.java -> external:import:jakarta.persistence.* name_only 0.8 external/external
+USES_TYPE Java:Pet.java:class:Pet -> Java:PetType.java:class:PetType import_resolved 0.85 module/symbol
+records sha256 05117ad25476679e916451b239befca645ebf9c14e1a30a3c289f45b6ceee021

@@ -1,0 +1,25 @@
+stats files=1 parsed=1 symbols=6 relations=15 partial_failures=0 completeness=ok
+languages Dart=semantic
+file "w.dart" Dart
+symbol Dart:w.dart:class:Painter 2-11 "class Painter"
+symbol Dart:w.dart:method:Painter.Painter 4-4 "Painter(this.color)" qualified "Painter.Painter" in Dart:w.dart:class:Painter
+symbol Dart:w.dart:method:Painter.red 6-6 "Painter.red()" qualified "Painter.red" in Dart:w.dart:class:Painter
+symbol Dart:w.dart:method:Painter._internal 7-7 "Painter._internal()" qualified "Painter._internal" in Dart:w.dart:class:Painter
+symbol Dart:w.dart:method:Painter.paint 10-10 "void paint()" qualified "Painter.paint" in Dart:w.dart:class:Painter
+symbol Dart:w.dart:function:use 12-12 "void use()"
+CALLS Dart:w.dart:function:use -> Dart:w.dart:method:Painter.paint type_inferred 0.8 file/symbol
+CALLS Dart:w.dart:function:use -> Dart:w.dart:method:Painter.red exact 0.92 file/symbol
+CONSTRUCTS Dart:w.dart:function:use -> Dart:w.dart:class:Painter exact 0.92 file/symbol
+CONTAINS Dart:w.dart:class:Painter -> Dart:w.dart:method:Painter.Painter exact 1 file/symbol
+CONTAINS Dart:w.dart:class:Painter -> Dart:w.dart:method:Painter._internal exact 1 file/symbol
+CONTAINS Dart:w.dart:class:Painter -> Dart:w.dart:method:Painter.paint exact 1 file/symbol
+CONTAINS Dart:w.dart:class:Painter -> Dart:w.dart:method:Painter.red exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:class:Painter exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:function:use exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:method:Painter.Painter exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:method:Painter._internal exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:method:Painter.paint exact 1 file/symbol
+DEFINES file:w.dart -> Dart:w.dart:method:Painter.red exact 1 file/symbol
+USES_TYPE Dart:w.dart:method:Painter._internal -> Dart:w.dart:class:Painter exact 0.85 file/symbol
+USES_TYPE Dart:w.dart:method:Painter.red -> Dart:w.dart:class:Painter exact 0.85 file/symbol
+records sha256 ffd4cd711617ad1156e277d10a55c432526a5d5918e08dd48133d1edc08bb592

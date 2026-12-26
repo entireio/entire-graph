@@ -1,0 +1,20 @@
+fixture-archive v1
+file "Main.java" 425
+public class Main {
+    static class Other {
+        static class Base {
+            Base() {}
+            void ping() {}
+        }
+    }
+    static class Host {
+        static class Base {
+            Base() {}
+            void ping() {}
+        }
+    }
+    void qualified() { new Host.Base(); }
+    void qualifiedCall() { new Host.Base().ping(); }
+    void qualifiedOther() { Other.Base b = new Other.Base(); b.ping(); }
+}
+

@@ -180,10 +180,8 @@ func TestGoInterfaceCallFanoutCapKeepsInterfaceEdgeOnly(t *testing.T) {
 	}
 }
 
-// A one-method interface is satisfied by any type that happens to own a
-// same-named method, so it must not fan out on name alone. This is the existing
-// precision contract, retained now that the interface itself is a symbol.
-func TestGoSingleMethodInterfaceDoesNotFanOutOnAmbiguousName(t *testing.T) {
+// Even a single requirement can identify multiple signature-checked targets.
+func TestGoSingleMethodInterfaceUsesSignatureCheckedCandidates(t *testing.T) {
 	t.Parallel()
 	repo := t.TempDir()
 	writeFile(t, repo, "go.mod", "module example.com/etcdlike\n\ngo 1.21\n")
@@ -218,8 +216,8 @@ func (as *authStore) Close() error { return nil }
 		t.Fatal(err)
 	}
 	for _, name := range []string{"authStore.Close", "Server.Close"} {
-		if reason, ok := callsFromTo(snapshot, "Server.shutdown", name); ok {
-			t.Fatalf("ambiguous one-method interface guessed an implementation: -> %s (%s)", name, reason)
+		if reason, ok := callsFromTo(snapshot, "Server.shutdown", name); !ok || reason != "interface method call carried to the implementing method" {
+			t.Fatalf("missing implementation candidate -> %s (%s)", name, reason)
 		}
 	}
 }

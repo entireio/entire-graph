@@ -1,0 +1,9 @@
+stats files=2 parsed=2 symbols=2 relations=2 partial_failures=0 completeness=ok
+languages Markdown=semantic Python=semantic
+file "api_tokens.py" Python
+file "derive-locked-tokens.md" Markdown
+symbol Python:api_tokens.py:function:load_tokens 1-2 "def load_tokens()"
+symbol Markdown:derive-locked-tokens.md:section:Derive-locked-tokens 1-2 "markdown heading Derive locked tokens"
+DEFINES file:api_tokens.py -> Python:api_tokens.py:function:load_tokens exact 1 file/symbol
+DEFINES file:derive-locked-tokens.md -> Markdown:derive-locked-tokens.md:section:Derive-locked-tokens exact 1 file/symbol
+records sha256 67a163fabca70dc260a85735d4919587b933e8d65e28e14bbc6b25044ca18f10

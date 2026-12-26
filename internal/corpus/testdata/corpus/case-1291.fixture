@@ -1,0 +1,21 @@
+fixture-archive v1
+file "lib.sh" 33
+#!/bin/bash
+greet() { echo hi; }
+
+file "lib2.sh" 32
+#!/bin/bash
+bye() { echo bye; }
+
+file "main.sh" 64
+#!/bin/bash
+source ./lib.sh
+. ./lib2.sh
+greet
+bye
+./tool.sh arg
+
+file "tool.sh" 22
+#!/bin/bash
+echo tool
+

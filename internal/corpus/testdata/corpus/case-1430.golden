@@ -1,0 +1,24 @@
+stats files=3 parsed=3 symbols=5 relations=13 partial_failures=0 completeness=ok
+languages Python=semantic
+file "pkg/__init__.py" Python
+file "pkg/api.py" Python
+file "pkg/billing.py" Python
+symbol Python:pkg/api.py:function:via_alias 7-8 "def via_alias(x)"
+symbol Python:pkg/api.py:function:via_import 11-12 "def via_import(x)"
+symbol Python:pkg/api.py:function:via_import_as 15-16 "def via_import_as(x)"
+symbol Python:pkg/api.py:function:via_module 19-20 "def via_module(x)"
+symbol Python:pkg/billing.py:function:charge 1-2 "def charge(amount)"
+CALLS Python:pkg/api.py:function:via_alias -> Python:pkg/billing.py:function:charge import_resolved 0.84 module/symbol
+CALLS Python:pkg/api.py:function:via_import_as -> Python:pkg/billing.py:function:charge import_resolved 0.84 module/symbol
+CALLS Python:pkg/api.py:function:via_import -> Python:pkg/billing.py:function:charge import_resolved 0.86 module/symbol
+CALLS Python:pkg/api.py:function:via_module -> Python:pkg/billing.py:function:charge import_resolved 0.84 module/symbol
+DATA_FLOWS Python:pkg/api.py:function:via_import -> Python:pkg/billing.py:function:charge import_resolved 0.7 module/symbol
+DATA_FLOWS Python:pkg/billing.py:function:charge -> Python:pkg/api.py:function:via_import import_resolved 0.75 module/symbol
+DEFINES file:pkg/api.py -> Python:pkg/api.py:function:via_alias exact 1 file/symbol
+DEFINES file:pkg/api.py -> Python:pkg/api.py:function:via_import exact 1 file/symbol
+DEFINES file:pkg/api.py -> Python:pkg/api.py:function:via_import_as exact 1 file/symbol
+DEFINES file:pkg/api.py -> Python:pkg/api.py:function:via_module exact 1 file/symbol
+DEFINES file:pkg/billing.py -> Python:pkg/billing.py:function:charge exact 1 file/symbol
+IMPORTS file:pkg/api.py -> file:pkg/__init__.py import_resolved 0.88 module/file
+IMPORTS file:pkg/api.py -> file:pkg/billing.py import_resolved 0.88 module/file
+records sha256 3d2dc244ed2f40fba1e703b8570e2689660a9f3926196ef92fd4ba75f7ab2edf

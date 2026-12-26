@@ -1,0 +1,22 @@
+stats files=2 parsed=2 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages TypeScript=semantic
+file "route.ts" TypeScript
+file "schema.ts" TypeScript
+symbol TypeScript:route.ts:function:readRoute 3-3 "function readRoute(body: unknown)"
+symbol TypeScript:route.ts:function:buildManifest 4-4 "function buildManifest()"
+symbol TypeScript:route.ts:function:untouched 5-5 "function untouched()"
+symbol TypeScript:schema.ts:variable:SeatInput 1-1 "SeatInput = { parse(x: unknown) { return x; } }"
+symbol TypeScript:schema.ts:method:parse 1-1 "parse(x: unknown)"
+symbol TypeScript:schema.ts:variable:LIMIT 2-2 "LIMIT = 10"
+CALLS TypeScript:route.ts:function:readRoute -> TypeScript:schema.ts:method:parse import_resolved 0.84 module/symbol
+DEFINES file:route.ts -> TypeScript:route.ts:function:buildManifest exact 1 file/symbol
+DEFINES file:route.ts -> TypeScript:route.ts:function:readRoute exact 1 file/symbol
+DEFINES file:route.ts -> TypeScript:route.ts:function:untouched exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:method:parse exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:variable:LIMIT exact 1 file/symbol
+DEFINES file:schema.ts -> TypeScript:schema.ts:variable:SeatInput exact 1 file/symbol
+IMPORTS file:route.ts -> file:schema.ts import_resolved 0.95 module/file
+READS_FIELD TypeScript:route.ts:function:buildManifest -> TypeScript:schema.ts:variable:LIMIT import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:route.ts:function:buildManifest -> TypeScript:schema.ts:variable:SeatInput import_resolved 0.85 module/symbol
+READS_FIELD TypeScript:route.ts:function:readRoute -> TypeScript:schema.ts:variable:SeatInput import_resolved 0.85 module/symbol
+records sha256 688f2b5f27e737793dc821edb6c1e90cc5f50f9e9ab48850c31858e1c027c279

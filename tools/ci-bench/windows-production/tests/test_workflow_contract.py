@@ -1,7 +1,7 @@
 """The `test` workflow's contract for the sharded targets, asserted on the parsed file.
 
 `contract_failures(text)` parses a workflow and compares every job on the test
-path of both sharded targets (compile-and-plan, shards, non-heavy packages,
+path of all sharded targets (compile-and-plan, shards, non-heavy packages,
 vet, and the aggregate that carries the required check name) with the job this
 module builds from one table: every key of every job and step, so an edit that
 could let a required check pass without the tests having passed (a dropped
@@ -38,19 +38,17 @@ H = "tools/ci-bench/windows-production"
 
 # The contract names which action each step runs and how it must be pinned, not
 # which release: a version bump (Dependabot's or anyone's) is not a change to the
-# test path. `<version>` accepts a full release tag (`v7.0.1`) or a commit SHA,
-# never a moving ref such as `v7` or `main`. `<sha>` accepts only a 40-character
-# commit SHA, for the actions that move artifacts and caches between jobs.
-VERSION = "<version>"
+# test path. `<sha>` accepts only a 40-character commit SHA, never a tag or a
+# branch, which can be moved to other code after review; every action in the
+# repository is pinned so (scripts/check-action-pins.py).
 SHA = "<sha>"
-CHECKOUT = f"actions/checkout@{VERSION}"
-SETUP_GO = f"actions/setup-go@{VERSION}"
-SETUP_PYTHON = f"actions/setup-python@{VERSION}"
+CHECKOUT = f"actions/checkout@{SHA}"
+SETUP_GO = f"actions/setup-go@{SHA}"
+SETUP_PYTHON = f"actions/setup-python@{SHA}"
 UPLOAD = f"actions/upload-artifact@{SHA}"
 DOWNLOAD = f"actions/download-artifact@{SHA}"
 CACHE = SHA
 COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
-RELEASE_TAG = re.compile(r"v\d+\.\d+\.\d+")
 UNIT_TESTS = f'python -B -m unittest discover -s {H}/tests -p "test_*.py" -v'
 AGGREGATE_RUNNER = "ubuntu-latest"
 
@@ -72,8 +70,22 @@ TARGETS = {
         },
         "bundleCompression": 0,
         "cachePlatform": "Windows-x64",
-        "components": ["prepare", "shards", "other", "vet"],
+        "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
+    },
+    "linux": {
+        "check": "test (ubuntu-latest)",
+        "label": "Linux",
+        "settings": "settings.linux-amd64.json",
+        "weights": "historical-weights.darwin-arm64.json",
+        "shardCount": 12,
+        "target": "linux/amd64",
+        "shell": "bash",
+        "runners": {"prepare": "ubuntu-24.04", "shards": "ubuntu-24.04", "other": "ubuntu-24.04"},
+        "bundleCompression": 1,
+        "cachePlatform": "Linux-x64-ubuntu24",
+        "components": ["prepare", "core", "shards", "other"],
+        "otherName": "non-heavy packages and vet",
     },
     "macos": {
         "check": "test (macos-latest)",
@@ -88,7 +100,7 @@ TARGETS = {
         "cachePlatform": "macOS-arm64",
         # No vet job of its own: vet is a step of the short non-heavy job, so that
         # once the plan exists only the shards compete for hosted macOS runners.
-        "components": ["prepare", "shards", "other"],
+        "components": ["prepare", "core", "shards", "other"],
         "otherName": "non-heavy packages and vet",
     },
 }
@@ -106,7 +118,7 @@ def setup_python():
 
 
 def setup_go_shared_cache():
-    return {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache-dependency-path": "go.sum"}}
+    return {"uses": SETUP_GO, "with": {"go-version-file": "go.mod"}}
 
 
 def download(name, directory, **keys):
@@ -267,11 +279,54 @@ def launch(prefix, target, script, output, shard):
     return "\n".join(lines) + "\n"
 
 
+def core_job(prefix, target):
+    return {
+        "name": f"Rust companion ({prefix})",
+        "runs-on": target["runners"]["prepare"],
+        "timeout-minutes": 15,
+        "steps": [
+            checkout(),
+            {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
+            setup_python(),
+            {"uses": "./.github/actions/graph-core"},
+            {
+                "uses": UPLOAD,
+                "with": {
+                    "name": f"{prefix}-core",
+                    "path": "dist/core/standalone-graph*",
+                    "if-no-files-found": "error",
+                    "retention-days": 1,
+                },
+            },
+        ],
+    }
+
+
+def companion_steps(prefix):
+    if prefix == "windows":
+        select = {
+            "shell": "pwsh",
+            "run": (
+                "$ErrorActionPreference = 'Stop'\n"
+                '"ENTIRE_GRAPH_RUST_BINARY=$env:RUNNER_TEMP/core/standalone-graph.exe" >> $env:GITHUB_ENV\n'
+            ),
+        }
+    else:
+        select = {
+            "shell": "bash",
+            "run": (
+                'chmod +x "$RUNNER_TEMP/core/standalone-graph"\n'
+                'echo "ENTIRE_GRAPH_RUST_BINARY=$RUNNER_TEMP/core/standalone-graph" >> "$GITHUB_ENV"\n'
+            ),
+        }
+    return [download(f"{prefix}-core", "core"), select]
+
+
 def shards_job(prefix, target):
     evidence = f"{prefix}-test-shard-${{{{ matrix.shard }}}}"
     return {
         "name": f"{target['check']} / shard ${{{{ matrix.shard }}}}",
-        "needs": f"{prefix}-test-prepare",
+        "needs": [f"{prefix}-test-prepare", f"{prefix}-test-core"],
         "runs-on": target["runners"]["shards"],
         "timeout-minutes": TIMEOUTS["shards"],
         "strategy": {
@@ -282,9 +337,10 @@ def shards_job(prefix, target):
         },
         "steps": [
             checkout(),
-            setup_go_shared_cache(),
+            {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
             setup_python(),
             download(f"{prefix}-test-bundle", f"{prefix}-test-bundle"),
+            *companion_steps(prefix),
             {
                 "name": "Execute the assigned compiled roots",
                 "shell": target["shell"],
@@ -304,6 +360,7 @@ def other_job(prefix, target):
         setup_go_shared_cache(),
         setup_python(),
         download(f"{prefix}-test-bundle", f"{prefix}-test-bundle"),
+        *companion_steps(prefix),
         unit_tests,
         {
             "name": f"Run every target-{target['label']} non-heavy package once",
@@ -315,7 +372,7 @@ def other_job(prefix, target):
     if "vet" not in target["components"]:
         steps.append(
             {
-                "name": "Vet the darwin-selected files natively",
+                "name": f"Vet the {target['target'].split('/')[0]}-selected files natively",
                 # Vet runs, and can fail the job, whatever the tests before it did.
                 "if": "${{ !cancelled() }}",
                 "shell": "bash",
@@ -324,7 +381,7 @@ def other_job(prefix, target):
         )
     return {
         "name": f"{target['check']} / {target['otherName']}",
-        "needs": f"{prefix}-test-prepare",
+        "needs": [f"{prefix}-test-prepare", f"{prefix}-test-core"],
         "runs-on": target["runners"]["other"],
         "timeout-minutes": TIMEOUTS["other"],
         "steps": steps,
@@ -393,6 +450,17 @@ def aggregate_job(prefix, target):
                 "run": verify,
             },
             report,
+            # The corpus shards skip rather than fail, and the verifier counts a
+            # skip as success, so every run must show the corpus replayed.
+            {
+                "name": "Require the fixture corpus replay",
+                "if": planned,
+                "run": (
+                    f"python -B {H}/corpus_replay.py \\\n"
+                    f'  --shard-results "${{{{ runner.temp }}}}/{prefix}-test-shards" \\\n'
+                    f'  --other-results "${{{{ runner.temp }}}}/{prefix}-test-other"\n'
+                ),
+            },
             {
                 "name": f"Require every {target['label']} test component",
                 "if": "always()",
@@ -406,7 +474,7 @@ def aggregate_job(prefix, target):
     }
 
 
-BUILDERS = {"prepare": prepare_job, "shards": shards_job, "other": other_job, "vet": vet_job}
+BUILDERS = {"core": core_job, "prepare": prepare_job, "shards": shards_job, "other": other_job, "vet": vet_job}
 
 EXPECTED_TOP_LEVEL = {
     "name": "test",
@@ -422,22 +490,6 @@ EXPECTED_TOP_LEVEL = {
     },
 }
 
-EXPECTED_LINUX_TEST_JOB = {
-    "strategy": {
-        "matrix": {
-            "os": ["ubuntu-latest"],
-            "include": [{"os": "ubuntu-latest", "runner": "depot-ubuntu-24.04-8"}],
-        }
-    },
-    "name": "test (${{ matrix.os }})",
-    "runs-on": "${{ matrix.runner }}",
-    "steps": [
-        checkout(),
-        {"uses": SETUP_GO, "with": {"go-version-file": "go.mod"}},
-        {"run": "go test -timeout 30m ./..."},
-    ],
-}
-
 
 def expected_jobs():
     jobs = {}
@@ -450,7 +502,9 @@ def expected_jobs():
 
 def uses_differences(expected, actual, where):
     """A step's action: the same action, pinned at least as firmly as the contract asks."""
-    name, _, pin = expected.partition("@")
+    if expected.startswith("./") and actual == expected:
+        return []
+    name = expected.partition("@")[0]
     if not isinstance(actual, str) or "@" not in actual:
         return [f"{where}: {actual!r}, want {expected!r}"]
     actual_name, _, ref = actual.partition("@")
@@ -458,11 +512,7 @@ def uses_differences(expected, actual, where):
         return [f"{where}: {actual!r} is not the action {name!r}"]
     if COMMIT_SHA.fullmatch(ref):
         return []
-    if pin == SHA:
-        return [f"{where}: {actual!r} must be pinned to a 40-character commit SHA"]
-    if pin == VERSION and RELEASE_TAG.fullmatch(ref):
-        return []
-    return [f"{where}: {actual!r} must name a full release tag (vX.Y.Z) or a commit SHA"]
+    return [f"{where}: {actual!r} must be pinned to a 40-character commit SHA"]
 
 
 def differences(expected, actual, where):
@@ -539,10 +589,6 @@ def contract_failures(text):
         failures += differences(
             EXPECTED_MUTATION_CHECK_JOB, jobs["harness-mutation-check"], "jobs.harness-mutation-check"
         )
-    if "test" not in jobs:
-        failures.append("jobs.test: missing")
-    else:
-        failures += differences(EXPECTED_LINUX_TEST_JOB, jobs["test"], "jobs.test")
     # The required check names exist exactly once across the whole workflow.
     names = [job.get("name") for job in jobs.values() if isinstance(job, dict)]
     for target in TARGETS.values():
@@ -551,6 +597,8 @@ def contract_failures(text):
     # The plan a workflow asks for is the one the committed settings describe.
     for prefix, target in TARGETS.items():
         settings = json.loads((HARNESS / target["settings"]).read_text(encoding="utf-8"))
+        if settings["timeout"] != "30m":
+            failures.append(f"{target['settings']}: package timeout must match the local full suite")
         if settings["shardCount"] != target["shardCount"]:
             failures.append(f"{target['settings']}: shardCount {settings['shardCount']} is not pinned")
     return failures
@@ -578,13 +626,16 @@ def replace_every(pattern, new):
 
 
 # Edits to action references that are not a change to the test path: a newer
-# release tag, a newer commit, or a tag tightened to a commit.
+# commit for the same action.
 ACCEPTED_ACTION_BUMPS = [
-    ("setup-python release bump", replace_every(r"actions/setup-python@v\d+\.\d+\.\d+", "actions/setup-python@v99.1.2")),
-    ("checkout release bump", replace_every(r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@v99.0.0")),
-    ("setup-go release bump", replace_every(r"actions/setup-go@v\d+\.\d+\.\d+", "actions/setup-go@v99.0.0")),
-    ("checkout tightened to a commit", replace_every(
-        r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@" + "ab" * 20 + " # v99.0.0"
+    ("setup-python commit bump", replace_every(
+        r"actions/setup-python@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-python@" + "12" * 20 + " # v99.1.2"
+    )),
+    ("checkout commit bump", replace_every(
+        r"actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/checkout@" + "ab" * 20 + " # v99.0.0"
+    )),
+    ("setup-go commit bump", replace_every(
+        r"actions/setup-go@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-go@" + "34" * 20 + " # v99.0.0"
     )),
     ("download-artifact commit bump", replace_every(
         r"actions/download-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/download-artifact@" + "cd" * 20 + " # v99.0.0"
@@ -618,7 +669,7 @@ def replace_in_job(job, old, new, count=1):
 
 
 def all_targets(build):
-    """One mutation per sharded target, so both are proven symmetrically."""
+    """One mutation per sharded target, so all are proven symmetrically."""
     return [(f"{label} [{prefix}]", mutate) for prefix in TARGETS for label, mutate in build(prefix)]
 
 
@@ -665,7 +716,7 @@ def per_target_mutations(prefix):
     yield "matrix output is hardcoded", replace_in_job(
         prepare, "${{ steps.shard-matrix.outputs.value }}", "'[0]'"
     )
-    yield "shards do not need the plan", replace_in_job(shards, f"    needs: {prefix}-test-prepare\n", "")
+    yield "shards do not need the plan", replace_in_job(shards, f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n", "")
     yield "shard job timeout raised", replace_in_job(shards, "    timeout-minutes: 35\n", "    timeout-minutes: 105\n")
     yield "verifier escapes with || true", replace_in_job(
         aggregate, verify_tail, verify_tail.rstrip("\n") + " || true\n"
@@ -710,7 +761,7 @@ def per_target_mutations(prefix):
     )
     yield "unit-test step removed", replace_in_job(other, "discover -s", "discover --help; echo -s")
     yield "non-heavy job continue-on-error", replace_in_job(
-        other, f"    needs: {prefix}-test-prepare\n", f"    needs: {prefix}-test-prepare\n    continue-on-error: true\n"
+        other, f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n", f"    needs: [{prefix}-test-prepare, {prefix}-test-core]\n    continue-on-error: true\n"
     )
     yield "go vet || true", replace_in_job(
         f"{prefix}-test-vet" if "vet" in target["components"] else other,
@@ -745,12 +796,17 @@ def workflow_mutations():
             "  group: test-${{ github.ref }}\n",
         )),
         ("permissions widened", replace_once("permissions:\n  contents: read\n", "permissions:\n  contents: write\n")),
-        ("linux monolith gains -short", replace_once(
-            "      - run: go test -timeout 30m ./...\n", "      - run: go test -short -timeout 30m ./...\n"
+        ("linux vet step if: false", replace_in_job(
+            "linux-test-other", "        if: ${{ !cancelled() }}\n", "        if: false\n"
+        )),
+        ("linux aggregate stops checking the corpus replay", replace_in_job(
+            "linux-test",
+            "      - name: Require the fixture corpus replay\n        if: ${{ always() && needs.linux-test-prepare.result == 'success' }}\n",
+            "      - name: Require the fixture corpus replay\n        if: false\n",
         )),
         ("a second verify job appears", replace_once(
             "\n  bm25-adapter:\n",
-            "\n  macos-test-verify:\n    runs-on: depot-ubuntu-24.04-4\n    steps:\n      - run: exit 0\n\n  bm25-adapter:\n",
+            "\n  macos-test-verify:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: exit 0\n\n  bm25-adapter:\n",
         )),
         ("harness mutation check may fail", replace_once(
             "      - run: python -B tools/ci-bench/windows-production/mutation_check.py\n",
@@ -770,9 +826,18 @@ def workflow_mutations():
             r"actions/download-artifact@", "someone-else/download-artifact@"
         )),
         ("checkout swapped for another action", replace_every(r"actions/checkout@", "actions/checkout-fork@")),
-        ("checkout on a moving major tag", replace_every(r"actions/checkout@v\d+\.\d+\.\d+", "actions/checkout@v7")),
-        ("setup-go on a branch", replace_every(r"actions/setup-go@v\d+\.\d+\.\d+", "actions/setup-go@main")),
-        ("setup-python without a ref", replace_every(r"actions/setup-python@v\d+\.\d+\.\d+", "actions/setup-python")),
+        ("checkout on a moving major tag", replace_every(
+            r"actions/checkout@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/checkout@v7"
+        )),
+        ("checkout unpinned to its release tag", replace_every(
+            r"actions/checkout@[0-9a-f]{40} # (v\d+\.\d+\.\d+)", r"actions/checkout@\1"
+        )),
+        ("setup-go on a branch", replace_every(
+            r"actions/setup-go@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-go@main"
+        )),
+        ("setup-python without a ref", replace_every(
+            r"actions/setup-python@[0-9a-f]{40} # v\d+\.\d+\.\d+", "actions/setup-python"
+        )),
     ]
     return mutations
 
@@ -802,7 +867,7 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotEqual(bumped, self.text)
                 self.assertEqual(contract_failures(bumped), [], label)
 
-    def test_mutations_cover_both_targets_equally(self):
+    def test_mutations_cover_all_targets_equally(self):
         counts = {prefix: sum(1 for label, _ in MUTATIONS if label.endswith(f"[{prefix}]")) for prefix in TARGETS}
         self.assertEqual(len(set(counts.values())), 1, counts)
 
@@ -822,8 +887,6 @@ class WorkflowContractTests(unittest.TestCase):
                     needed = jobs[f"{prefix}-test-{component}"].get("needs", [])
                     for upstream in [needed] if isinstance(needed, str) else needed:
                         self.assertIn(upstream, job["needs"])
-        self.assertEqual(jobs["test"]["name"], "test (${{ matrix.os }})")
-        self.assertEqual(jobs["test"]["strategy"]["matrix"]["os"], ["ubuntu-latest"])
 
     def test_no_test_path_job_or_step_can_pass_without_running(self):
         jobs = workflow_yaml.load(self.text)["jobs"]

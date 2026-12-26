@@ -1,0 +1,18 @@
+fixture-archive v1
+file "use1.ts" 70
+import { ext } from "./v4/mini/index";
+export function a() { ext(); }
+
+file "use2.ts" 70
+import { ext } from "./v4-mini/index";
+export function b() { ext(); }
+
+file "v4-mini/index.ts" 37
+export * from "../v4/mini/external";
+
+file "v4/mini/external.ts" 36
+export function ext() { return 1; }
+
+file "v4/mini/index.ts" 28
+export * from "./external";
+

@@ -1,0 +1,19 @@
+fixture-archive v1
+file "Addon.toc" 47
+## Interface: 110000
+## Title: Addon
+addon.lua
+
+file "addon.lua" 190
+local util = require('util')
+local Addon = {}
+local function helper() return 1 end
+function Addon:Method() return helper() end
+function Addon.Static() return Addon:Method() end
+return Addon
+
+file "util.lua" 51
+local M = {}
+function M.go() return 1 end
+return M
+

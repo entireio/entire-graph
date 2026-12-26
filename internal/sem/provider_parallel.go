@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // providerFileResult is the ordered handoff between independent file workers
 // and the single snapshot reducer. More parse products are added by the
 // provider without changing the scheduling contract.
 type providerFileResult struct {
-	source                string // only held until transferred to the Rust worker
+	scipBounds            *scipSourceBounds // nil outside SCIP, grouped flags below keep the handoff size unchanged
+	source                string            // only held until transferred to the Rust worker
 	index                 int
 	path                  string
 	file                  *FileRecord
@@ -19,6 +22,7 @@ type providerFileResult struct {
 	symbols               []SymbolRecord
 	precomputedImports    []string
 	hasPrecomputedImports bool
+	reused                bool
 	parsed                bool
 	failures              []PartialFailure
 	// warnings are per-file diagnostics that are not coverage failures (a Go
@@ -86,15 +90,16 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	// already captured for free while streaming its digest, when the source
 	// kept one, so it does not fall through to "unsupported" purely because
 	// of its size.
-	if !Supported(path) {
+	pathSpec, pathKnown := languageForPathWithEngine(path, func() bool { return forRust })
+	if !pathKnown {
 		if sc.readPrefix != nil {
 			if prefix, prefixOK := sc.readPrefix(path, shebangSniffLimit); prefixOK {
-				routedLanguage, routedLanguageOK = languageForShebang(prefix)
+				routedLanguage, routedLanguageOK = languageForShebangWithEngine(decodeSourcePrefix(prefix), forRust)
 			}
 		}
 		if !routedLanguageOK {
 			if over, isOversize := sc.oversizeAt(path); isOversize && over.Prefix != "" {
-				routedLanguage, routedLanguageOK = languageForShebang(over.Prefix)
+				routedLanguage, routedLanguageOK = languageForShebangWithEngine(decodeSourcePrefix(over.Prefix), forRust)
 				if routedLanguageOK {
 					routedOversize = &over
 				}
@@ -150,8 +155,29 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		} else {
 			over, isOversize = sc.oversizeAt(path)
 		}
-		if isOversize {
-			langSpec, langOK := languageForPath(path)
+		// Shared extensions require evidence even when we cannot parse the
+		// file. An unavailable prefix is a read failure, not a negative match.
+		prefixOK := true
+		include := pascalInclude(path, pathSpec.language)
+		if isOversize && (include || sharedScriptExtension(path, pathSpec.language)) {
+			prefix := over.Prefix
+			prefixOK = prefix != ""
+			if !prefixOK && sc.readPrefix != nil {
+				prefix, prefixOK = sc.readPrefix(path, shebangSniffLimit)
+				if stop() {
+					return result
+				}
+				prefixOK = prefixOK && prefix != ""
+			}
+			if include && prefixOK {
+				// The companion classifies .inc even when parsing is skipped.
+				result.source = prefix[:min(len(prefix), shebangSniffLimit)]
+			} else if prefixOK && !scriptPrefixMatches(path, pathSpec.language, decodeSourcePrefix(prefix), over.Bytes) {
+				return result
+			}
+		}
+		if isOversize && prefixOK {
+			langSpec, langOK := pathSpec, pathKnown
 			if !langOK && routedLanguageOK {
 				langSpec, langOK = routedLanguage, true
 			} else if !langOK && over.Prefix != "" {
@@ -159,7 +185,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				// reason the read above was refused (Git blob reads are
 				// all-or-nothing); reuse the prefix already captured while
 				// streaming this blob's digest instead of retrying it.
-				langSpec, langOK = languageForShebang(over.Prefix)
+				langSpec, langOK = languageForShebangWithEngine(decodeSourcePrefix(over.Prefix), forRust)
 			}
 			if !langOK {
 				result.failures = append(result.failures, PartialFailure{
@@ -180,6 +206,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 				Language:   language,
 				Bytes:      int(over.Bytes),
 				Lines:      over.Lines,
+				// The streamed prefix holds the raw leading bytes, when kept.
+				ByteOrderMarked: hasSourceByteOrderMark(over.Prefix),
+				Generated:       generatedSourceHeader(decodeSourcePrefix(over.Prefix)),
 			}
 			result.failures = append(result.failures, PartialFailure{
 				Code:                 "E_FILE_TOO_LARGE",
@@ -207,10 +236,18 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	}
 
 	contentBytes := []byte(content)
+	// Routing and skip decisions read the text the parser will see: a UTF-16
+	// or Windows-1252 file is decoded (decodeSourceText) for its shebang,
+	// `//go:build` header, script classification and line lengths. The file
+	// record and the companion keep the bytes on disk.
+	view := decodeSourceText(content)
 	if stop() {
 		return providerFileResult{index: index, path: path}
 	}
-	langSpec, ok := languageForContent(path, content)
+	langSpec, ok := pathSpec, pathKnown
+	if !ok {
+		langSpec, ok = languageForShebangWithEngine(view, forRust)
+	}
 	if !ok {
 		result.failures = append(result.failures, PartialFailure{
 			Code:                 "E_UNSUPPORTED_LANGUAGE",
@@ -221,7 +258,7 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		return result
 	}
 	language := langSpec.language
-	if language == "Go" && !goFileMatchesDefaultBuild(path, content) {
+	if language == "Go" && !goFileMatchesDefaultBuild(path, view) {
 		return result
 	}
 	file := FileRecord{
@@ -232,6 +269,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		Language:   language,
 		Bytes:      len(contentBytes),
 		Lines:      sourceLineCount(content),
+		// Only the raw bytes say so: the view above is already decoded.
+		ByteOrderMarked: hasSourceByteOrderMark(content),
+		Generated:       generatedSourceHeader(view),
 	}
 	if !forRust && skipFastProfilePerSymbolScan(spec, language) {
 		if stop() {
@@ -241,6 +281,11 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		result.hasPrecomputedImports = true
 	}
 	if maxParseBytes > 0 && len(contentBytes) > maxParseBytes {
+		if pascalInclude(path, language) {
+			result.source = content[:min(len(content), shebangSniffLimit)]
+		} else if !scriptContentMatches(path, language, view) {
+			return result
+		}
 		result.language = language
 		result.file = &file
 		result.failures = append(result.failures, PartialFailure{
@@ -258,7 +303,27 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 	if forRust {
 		result.source = content
 	}
-	if looksMinified(content) {
+	if spec.scipEOF {
+		// Rust measures UTF-8 positions in the decoded source. Native file
+		// records keep their on-disk byte and line counts.
+		result.scipBounds = &scipSourceBounds{
+			bytes: len(view), lines: file.Lines,
+			// Unchanged length alone does not prove UTF-8. decodeSourceText
+			// also passes through damaged text and undecodable input.
+			diskUTF8: !file.ByteOrderMarked && len(content) == len(view) && utf8.ValidString(content),
+		}
+		if file.ByteOrderMarked {
+			result.scipBounds.lines = sourceLineCount(view)
+		}
+		if len(view) > 0 && view[len(view)-1] != '\n' {
+			result.scipBounds.column = int32(len(view) - 1 - strings.LastIndexByte(view, '\n'))
+		}
+	}
+	if looksMinified(view) {
+		// The host checks shared script extensions. The companion checks .inc.
+		if forRust && !scriptContentMatches(path, language, view) {
+			return providerFileResult{index: index, path: path}
+		}
 		result.language = language
 		result.file = &file
 		result.failures = append(result.failures, PartialFailure{
@@ -271,6 +336,9 @@ func readProviderFile(ctx context.Context, sc sourceContext, spec profileSpec, m
 		return result
 	}
 
+	if sc.overlay != nil && sc.overlay.reuse(&result, file, content) {
+		return result
+	}
 	if forRust {
 		result.file, result.language, result.parsed = &file, language, true
 		return result

@@ -1,0 +1,26 @@
+stats files=6 parsed=6 symbols=6 relations=11 partial_failures=0 completeness=ok
+languages Go Module=inventory-only Go=semantic
+file "other/go.mod" Go Module
+file "other/main.go" Go
+file "other/pkg/pkg.go" Go
+file "svc/go.mod" Go Module
+file "svc/main.go" Go
+file "svc/pkg/pkg.go" Go
+symbol Go Module:other/go.mod:module:example.com/other 1-1 "module example.com/other"
+symbol Go:other/main.go:function:main 5-5 "func main()"
+symbol Go:other/pkg/pkg.go:function:Do 3-3 "func Do()"
+symbol Go Module:svc/go.mod:module:example.com/svc 1-1 "module example.com/svc"
+symbol Go:svc/main.go:function:main 5-5 "func main()"
+symbol Go:svc/pkg/pkg.go:function:Do 3-3 "func Do()"
+CALLS Go:other/main.go:function:main -> Go:other/pkg/pkg.go:function:Do import_resolved 0.84 module/symbol
+CALLS Go:svc/main.go:function:main -> Go:svc/pkg/pkg.go:function:Do import_resolved 0.84 module/symbol
+DEFINES file:other/go.mod -> Go Module:other/go.mod:module:example.com/other exact 1 file/symbol
+DEFINES file:other/main.go -> Go:other/main.go:function:main exact 1 file/symbol
+DEFINES file:other/pkg/pkg.go -> Go:other/pkg/pkg.go:function:Do exact 1 file/symbol
+DEFINES file:svc/go.mod -> Go Module:svc/go.mod:module:example.com/svc exact 1 file/symbol
+DEFINES file:svc/main.go -> Go:svc/main.go:function:main exact 1 file/symbol
+DEFINES file:svc/pkg/pkg.go -> Go:svc/pkg/pkg.go:function:Do exact 1 file/symbol
+IMPORTS file:other/main.go -> file:other/pkg/pkg.go import_resolved 0.93 module/file
+IMPORTS file:svc/main.go -> file:svc/pkg/pkg.go import_resolved 0.93 module/file
+SIMILAR_TO Go:other/main.go:function:main -> Go:svc/main.go:function:main pattern 1 workspace/symbol
+records sha256 966a6b85459cceb7f80494ff1d75464e6b07c4871fada417868ebf27f0c01447

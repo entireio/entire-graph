@@ -1,0 +1,32 @@
+stats files=6 parsed=6 symbols=8 relations=15 partial_failures=0 completeness=ok
+languages Rust=semantic
+file "src/formatter.rs" Rust
+file "src/fs.rs" Rust
+file "src/main.rs" Rust
+file "src/other.rs" Rust
+file "src/sub/caller.rs" Rust
+file "src/sub/mod.rs" Rust
+symbol Rust:src/formatter.rs:function:format_line 1-1 "pub fn format_line()"
+symbol Rust:src/fs.rs:function:read 1-1 "pub fn read(_p: &str)"
+symbol Rust:src/main.rs:function:c1 4-4 "fn c1()"
+symbol Rust:src/main.rs:function:c2 5-5 "fn c2()"
+symbol Rust:src/main.rs:function:ext 6-6 "fn ext()"
+symbol Rust:src/main.rs:function:main 7-7 "fn main()"
+symbol Rust:src/other.rs:function:format_line 1-1 "pub fn format_line()"
+symbol Rust:src/sub/caller.rs:function:c3 1-1 "pub fn c3()"
+CALLS Rust:src/main.rs:function:c1 -> Rust:src/formatter.rs:function:format_line import_resolved 0.86 module/symbol
+CALLS Rust:src/main.rs:function:c2 -> Rust:src/formatter.rs:function:format_line import_resolved 0.86 module/symbol
+CALLS Rust:src/main.rs:function:ext -> Rust:src/fs.rs:function:read name_only 0.68 workspace/symbol
+CALLS Rust:src/main.rs:function:main -> Rust:src/main.rs:function:c1 exact 0.92 file/symbol
+CALLS Rust:src/main.rs:function:main -> Rust:src/main.rs:function:c2 exact 0.92 file/symbol
+CALLS Rust:src/main.rs:function:main -> Rust:src/main.rs:function:ext exact 0.92 file/symbol
+CALLS Rust:src/sub/caller.rs:function:c3 -> Rust:src/formatter.rs:function:format_line import_resolved 0.86 module/symbol
+DEFINES file:src/formatter.rs -> Rust:src/formatter.rs:function:format_line exact 1 file/symbol
+DEFINES file:src/fs.rs -> Rust:src/fs.rs:function:read exact 1 file/symbol
+DEFINES file:src/main.rs -> Rust:src/main.rs:function:c1 exact 1 file/symbol
+DEFINES file:src/main.rs -> Rust:src/main.rs:function:c2 exact 1 file/symbol
+DEFINES file:src/main.rs -> Rust:src/main.rs:function:ext exact 1 file/symbol
+DEFINES file:src/main.rs -> Rust:src/main.rs:function:main exact 1 file/symbol
+DEFINES file:src/other.rs -> Rust:src/other.rs:function:format_line exact 1 file/symbol
+DEFINES file:src/sub/caller.rs -> Rust:src/sub/caller.rs:function:c3 exact 1 file/symbol
+records sha256 baadfe470a9dac0fc8879d69146411dfb644023c20df7919f463600688321214

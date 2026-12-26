@@ -30,8 +30,8 @@ func TestNoHitQueryWithoutAGraphReportsHealth(t *testing.T) {
 		Stdout:  &stdout,
 		Stderr:  &stderr,
 	}, []string{"query", "--repo", repo, "--head", "--cache-dir", cacheDir, "--format", "json", "--query", "zzzunmatchedneedlezzz"})
-	if err != nil {
-		t.Fatalf("%v\n%s", err, stderr.String())
+	if ExitCode(err) != ExitNoMatch {
+		t.Fatalf("a no-hit query must exit %d, got %v\n%s", ExitNoMatch, err, stderr.String())
 	}
 	var response sem.SearchResponse
 	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {

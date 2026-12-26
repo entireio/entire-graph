@@ -1,0 +1,32 @@
+fixture-archive v1
+file "model.g.dart" 69
+// GENERATED CODE - DO NOT MODIFY BY HAND
+double generatedFn() => 1;
+
+file "pubspec.yaml" 40
+name: demo
+dependencies:
+  http: ^1.0.0
+
+file "shapes.dart" 465
+import 'dart:math';
+part 'shapes_part.dart';
+
+abstract class Shape { double area(); }
+mixin Named { String name() => 'n'; }
+enum Kind { round, square }
+typedef Maker = Shape Function();
+class Circle extends Shape with Named {
+  final double r;
+  Circle(this.r);
+  @override
+  double area() => helper(r);
+}
+extension CircleX on Circle { double twice() => area() * 2; }
+double helper(double r) => pi * r * r;
+void main() { final c = Circle(1); c.area(); c.twice(); }
+
+file "shapes_part.dart" 53
+part of 'shapes.dart';
+double partFn() => helper(2);
+
