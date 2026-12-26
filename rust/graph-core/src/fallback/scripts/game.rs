@@ -275,8 +275,39 @@ struct Record {
     class: Option<String>,
     // Whether the class is declared, which fixes it whatever is assigned.
     typed: bool,
-    // Whether every assignment seen so far is `Class.new()` of that class.
+    // Whether every assignment seen so far is `Class.new()` of that class
+    // or of one in `also`.
     held: bool,
+    // The other classes assigned, by name and binding, which hold the class
+    // only if each resolves to the same script.
+    also: Vec<(String, Option<usize>)>,
+}
+
+// How many class names a receiver may be built as before its class is not
+// decided, which keeps the names each receiver carries bounded.
+const BUILT: usize = 8;
+
+// The class of a `Class.new()` value, as written where it is built: the
+// function's variable the name finds there, the script that variable's
+// preload binds the name to, or whether it hides the class.
+struct Built {
+    name: String,
+    found: Option<usize>,
+    binding: Option<usize>,
+    hidden: bool,
+}
+
+// Adds a class other than the first to the names a receiver is built as;
+// false when the class is hidden or the names are too many to decide.
+fn add_built(names: &mut Vec<(String, Option<usize>)>, built: &Built) -> bool {
+    if built.hidden {
+        return false;
+    }
+    let name = (built.name.clone(), built.binding);
+    if !names.contains(&name) {
+        names.push(name);
+    }
+    names.len() < BUILT
 }
 
 enum Holder {
@@ -314,7 +345,7 @@ struct Vars {
     members: HashMap<(usize, String), usize>,
     // Assignments to members, by class and name, with the class of a
     // `Class.new()` value.
-    assigned: Vec<(usize, String, Option<String>)>,
+    assigned: Vec<(usize, String, Option<Built>)>,
     pending: Vec<Pending>,
 }
 
@@ -348,10 +379,35 @@ impl Vars {
             Target::Name(name) => self.find(name),
             Target::Own(_) => None,
         };
+        let value = value.map(|name| {
+            let found = self.find(&name);
+            let import = found.map(|i| self.records[i].import);
+            Built {
+                name,
+                found,
+                binding: import.flatten(),
+                hidden: import.is_some_and(|i| i.is_none()),
+            }
+        });
+        // The variable the first class's name found where the local was
+        // declared; the same name means the same class only where it finds
+        // the same variable.
+        let first = local.and_then(|i| {
+            let class = self.records[i].class.as_ref()?;
+            self.find_before(class, i)
+        });
         match (local, target) {
             (Some(i), _) => {
                 let r = &mut self.records[i];
-                r.held &= r.typed || value.is_some() && value == r.class;
+                if r.typed || !r.held {
+                    return;
+                }
+                r.held = match (&r.class, &value) {
+                    (Some(class), Some(v)) => {
+                        class == &v.name && v.found == first || add_built(&mut r.also, v)
+                    }
+                    _ => false,
+                };
             }
             (None, Target::Name(name) | Target::Own(name)) => {
                 self.assigned.push((class, name, value));
@@ -359,8 +415,9 @@ impl Vars {
         }
     }
 
-    // The class a holder keeps, or whether a member of its name exists.
-    fn held(&self, holder: &Holder) -> Result<String, bool> {
+    // The class a holder keeps with the other classes it is built as, or
+    // whether a member of its name exists.
+    fn held(&self, holder: &Holder) -> Result<(String, Vec<(String, Option<usize>)>), bool> {
         let (record, extra) = match holder {
             Holder::Local(i) => (&self.records[*i], None),
             Holder::Member(class, name) => {
@@ -371,16 +428,24 @@ impl Vars {
             }
         };
         let class = record.class.as_ref().filter(|_| record.held).ok_or(true)?;
-        let reassigned = !record.typed
-            && extra.is_some_and(|(owner, name)| {
-                self.assigned
-                    .iter()
-                    .any(|a| a.0 == owner && &a.1 == name && a.2.as_ref() != Some(class))
-            });
-        if reassigned {
-            return Err(true);
+        let mut names = record.also.clone();
+        if let Some((owner, name)) = extra.filter(|_| !record.typed) {
+            for a in self
+                .assigned
+                .iter()
+                .filter(|a| a.0 == owner && &a.1 == name)
+            {
+                let held = match &a.2 {
+                    // A member's class names no function variable.
+                    Some(v) => &v.name == class && v.found.is_none() || add_built(&mut names, v),
+                    None => false,
+                };
+                if !held {
+                    return Err(true);
+                }
+            }
         }
-        Ok(class.clone())
+        Ok((class.clone(), names))
     }
 }
 
@@ -746,6 +811,7 @@ fn for_loop(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out:
         typed: class.is_some(),
         class,
         held: true,
+        also: Vec::new(),
     });
 }
 
@@ -799,6 +865,7 @@ fn statement(b: &Body, a: usize, end: usize, indent: usize, vars: &mut Vars, out
             class: class.filter(|_| import.is_none()),
             typed,
             held: true,
+            also: Vec::new(),
         });
         return;
     }
@@ -953,6 +1020,7 @@ fn parameters(b: &Body, open: usize, close: usize, indent: usize, vars: &mut Var
             typed: class.is_some(),
             class,
             held: true,
+            also: Vec::new(),
         });
     }
 }
@@ -1161,6 +1229,7 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
         },
         class: None,
         binding: None,
+        also: Vec::new(),
         signal: signal.to_owned(),
         handler,
         text: b
@@ -1225,6 +1294,7 @@ fn class_line(b: &Body, a: usize, end: usize, vars: &mut Vars, out: &mut Scan) {
                             class,
                             typed,
                             held: true,
+                            also: Vec::new(),
                         });
                     }
                 }
@@ -1300,14 +1370,18 @@ fn settle(vars: &Vars, out: &mut Scan) {
             Err(false) => Some(p.missing),
         };
         match (&p.slot, outcome) {
-            (&Slot::Call(i), Ok(class)) => {
-                out.references[i].class = Some(class);
-                out.references[i].binding = p.binding;
+            (&Slot::Call(i), Ok((class, also))) => {
+                let r = &mut out.references[i];
+                r.class = Some(class);
+                r.binding = p.binding;
+                r.keep = !also.is_empty() && matches!(p.unheld, Otherwise::Keep);
+                r.also = also;
             }
-            (&Slot::Connection(i), Ok(class)) => {
+            (&Slot::Connection(i), Ok((class, also))) => {
                 let c = &mut out.connections[i];
                 c.class = Some(class);
                 c.binding = p.binding;
+                c.also = also;
                 c.receiver = None;
             }
             (&Slot::Call(i), Err(_)) => match otherwise {
@@ -1424,6 +1498,7 @@ impl Parameters {
                         typed: class.is_some(),
                         class,
                         held: true,
+                        also: Vec::new(),
                     });
                 }
                 _ => {}

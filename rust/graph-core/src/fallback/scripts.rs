@@ -83,6 +83,12 @@ struct Reference {
     // The class of a typed GDScript receiver, which owns the method in
     // place of the receiver variable and is resolved only as a class.
     class: Option<String>,
+    // Other classes the receiver is built as, by name and binding; each
+    // must resolve to the same class.
+    also: Vec<(String, Option<usize>)>,
+    // Whether a member built as classes that do not resolve to one binds
+    // by its name, as a member of no decided class does.
+    keep: bool,
     // A GDScript receiver in a node path or read from another value,
     // which names no class or autoload singleton.
     foreign: bool,
@@ -101,6 +107,8 @@ struct Connection {
     class: Option<String>,
     // A script preloaded into a function variable that holds that class.
     binding: Option<usize>,
+    // Other classes the receiver is built as, as on a reference.
+    also: Vec<(String, Option<usize>)>,
     signal: String,
     handler: String,
     // The connecting call as written, for evidence.
@@ -146,6 +154,8 @@ impl Scan {
             binding: None,
             package: String::new(),
             class: None,
+            also: Vec::new(),
+            keep: false,
             foreign: false,
         });
     }
@@ -158,6 +168,8 @@ impl Scan {
             binding: None,
             package: String::new(),
             class: None,
+            also: Vec::new(),
+            keep: false,
             foreign: false,
         });
     }
@@ -384,6 +396,31 @@ struct ScriptClasses<'a, 'm> {
 }
 
 impl<'a> ScriptClasses<'a, '_> {
+    // The class of a receiver built as `name` and as each class of `also`,
+    // each named through the script its binding or the calling class's
+    // alias names: all must denote the same class, else none.
+    fn built(
+        &self,
+        name: &str,
+        binding: Option<usize>,
+        also: &[(String, Option<usize>)],
+        scan: &Scan,
+        from: &str,
+        scope: &str,
+    ) -> Option<&'a Symbol> {
+        let denote = |name: &str, binding: Option<usize>| {
+            let path = binding
+                .and_then(|idx| scan.imports.get(idx))
+                .map(|i| &i.0)
+                .or_else(|| scan.aliases.get(&format!("{scope}.{name}")));
+            self.class(path.map_or(name, String::as_str), from, scope)
+        };
+        let class = denote(name, binding)?;
+        also.iter()
+            .all(|(name, binding)| denote(name, *binding).is_some_and(|c| c.id == class.id))
+            .then_some(class)
+    }
+
     // The class a name denotes in a file, seen from the class `scope`: a
     // script path names that script's class; otherwise an inner class of
     // `scope` or of a class enclosing it, then a class whose script declares
@@ -700,13 +737,24 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             } else {
                 continue;
             };
+            let caller_owner = if r.caller == FILE {
+                r.package.as_str()
+            } else {
+                from.qualified_name.rsplit_once('.').map_or("", |p| p.0)
+            };
+            let class = r.class.as_deref().filter(|&class| {
+                !r.keep
+                    || gd
+                        .built(class, r.binding, &r.also, &scan, &file.path, caller_owner)
+                        .is_some()
+            });
             let (owner, name) = if lang == "Robot Framework"
                 && index.contains_key(&(lang, key(lang, &r.name)))
             {
                 ("", r.name.as_str())
             } else if !r.parent && matches!(lang, "GDScript" | "Robot Framework" | "DreamMaker") {
                 let (owner, name) = r.name.rsplit_once('.').unwrap_or(("", &r.name));
-                (r.class.as_deref().unwrap_or(owner), name)
+                (class.unwrap_or(owner), name)
             } else if lang == "Common Lisp" {
                 r.name
                     .split_once(':')
@@ -715,11 +763,6 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                     })
             } else {
                 ("", r.name.as_str())
-            };
-            let caller_owner = if r.caller == FILE {
-                r.package.as_str()
-            } else {
-                from.qualified_name.rsplit_once('.').map_or("", |p| p.0)
             };
             let parent = if lang == "GDScript" {
                 gd_parents
@@ -737,22 +780,18 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             };
             let target = if r.parent && name.ends_with(".gd") {
                 local(name).and_then(|f| f.symbols.iter().find(|s| s.kind == "class"))
-            } else if lang == "GDScript" && r.class.is_none() && owner == "super" {
+            } else if lang == "GDScript" && class.is_none() && owner == "super" {
                 // `super.name()` starts the lookup at the caller's parent,
                 // which is named from the scope enclosing the caller's class.
                 let outer = caller_owner.rsplit_once('.').map_or("", |p| p.0);
                 parent
                     .and_then(|base| gd.class(base, &file.path, outer))
                     .and_then(|class| gd.method(class, name))
-            } else if r.class.is_some() {
+            } else if class.is_some() {
                 // A typed receiver names a class, never an unnamed script's
                 // stem, and binds only to that class or its parents.
-                gd.class(
-                    alias.map_or(owner, String::as_str),
-                    &file.path,
-                    caller_owner,
-                )
-                .and_then(|class| gd.method(class, name))
+                gd.built(owner, r.binding, &r.also, &scan, &file.path, caller_owner)
+                    .and_then(|class| gd.method(class, name))
             } else if lang == "GDScript" && r.foreign {
                 // A node path or a field of another value names no
                 // declaration by the receiver's name.
@@ -867,11 +906,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 .iter()
                 .find(|s| s.kind == "class" && s.qualified_name == caller_owner);
             let emitter = if let Some(class) = &c.class {
-                let path = c.binding.map(|idx| &scan.imports[idx].0);
-                match path.or_else(|| scan.aliases.get(&format!("{caller_owner}.{class}"))) {
-                    Some(path) => gd.class(path, &file.path, caller_owner),
-                    None => gd.class(class, &file.path, caller_owner),
-                }
+                gd.built(class, c.binding, &c.also, &scan, &file.path, caller_owner)
             } else if let Some(receiver) = &c.receiver {
                 gd.autoload(receiver, &scan, &file.path, caller_owner)
             } else {
@@ -1504,6 +1539,140 @@ func typed_lambda():
                 ("Boss.block".into(), "Enemy.ping".into()),
                 ("Boss.typed_lambda".into(), "Enemy.hurt".into()),
             ]
+        );
+    }
+
+    #[test]
+    fn gdscript_receivers_built_as_names_of_one_script_keep_its_class() {
+        // `Enemy` is enemy.gd's class name and `E` and `L` preload it, so
+        // every assignment builds the same class; `Other` and `Missing` are
+        // not that class, nor is `Enemy` where a variable preloading
+        // other.gd hides the class name.
+        let source = r#"class_name Boss
+const E = preload("res://enemy.gd")
+var m = Enemy.new()
+var two = Enemy.new()
+var lost = Enemy.new()
+var shade = Enemy.new()
+func local():
+    var e = Enemy.new()
+    e = E.new()
+    e.hurt()
+func three():
+    var e = Enemy.new()
+    var L = preload("res://enemy.gd")
+    e = E.new()
+    e = L.new()
+    e.hurt()
+func classes():
+    var e = Enemy.new()
+    e = Other.new()
+    e.hurt()
+func unknown():
+    var e = E.new()
+    e = Missing.new()
+    e.hurt()
+func shadowed():
+    var e = Enemy.new()
+    var Enemy = preload("res://other.gd")
+    e = Enemy.new()
+    e.hurt()
+    shade = Enemy.new()
+func reset():
+    m = E.new()
+    two = Other.new()
+    self.lost = Missing.new()
+func member():
+    m.hurt()
+    self.m.ping()
+    two.hurt()
+    lost.hurt()
+    shade.hurt()
+"#;
+        let other = "class_name Other\nfunc hurt():\n    pass\n";
+        assert_eq!(
+            gd_calls(&[
+                ("boss.gd", source),
+                ("enemy.gd", ENEMY),
+                ("other.gd", other)
+            ]),
+            [
+                ("Boss.local".into(), "Enemy.hurt".into()),
+                ("Boss.three".into(), "Enemy.hurt".into()),
+                ("Boss.member".into(), "Enemy.hurt".into()),
+                ("Boss.member".into(), "Enemy.ping".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_members_built_as_classes_of_two_scripts_bind_by_name() {
+        // A member given `Class.new()` of two scripts has no decided class,
+        // so its calls bind by its name, as they do when it is given any
+        // other value.
+        let source = r#"class_name Boss
+const E = preload("res://enemy.gd")
+var helper = Enemy.new()
+func reset():
+    helper = Other.new()
+    helper = E.new()
+func use():
+    helper.hurt()
+"#;
+        let other = "class_name Other\nfunc hurt():\n    pass\n";
+        let helper = "extends Node\nfunc hurt():\n    pass\n";
+        assert_eq!(
+            gd_calls(&[
+                ("boss.gd", source),
+                ("enemy.gd", ENEMY),
+                ("other.gd", other),
+                ("helper.gd", helper),
+            ]),
+            [("Boss.use".into(), "helper.hurt".into())]
+        );
+    }
+
+    #[test]
+    fn gdscript_receivers_built_as_too_many_names_have_no_class() {
+        // Eight names of one script decide its class; a ninth leaves the
+        // receiver undecided, which bounds the names a receiver carries.
+        let consts: String = (1..=8)
+            .map(|i| format!("const A{i} = preload(\"res://enemy.gd\")\n"))
+            .collect();
+        let builds =
+            |n: usize| -> String { (1..n).map(|i| format!("    e = A{i}.new()\n")).collect() };
+        let source = format!(
+            "class_name Boss\n{consts}func eight():\n    var e = Enemy.new()\n{}    e.hurt()\nfunc nine():\n    var e = Enemy.new()\n{}    e.hurt()\n",
+            builds(8),
+            builds(9),
+        );
+        assert_eq!(
+            gd_calls(&[("boss.gd", &source), ("enemy.gd", ENEMY)]),
+            [("Boss.eight".into(), "Enemy.hurt".into())]
+        );
+    }
+
+    #[test]
+    fn gdscript_connections_through_receivers_built_as_names_of_one_script() {
+        let enemy = "class_name Enemy\nsignal died\n";
+        let other = "class_name Other\nsignal died\n";
+        let main = r#"class_name Main
+const E = preload("res://enemy.gd")
+func _ready():
+    var e = Enemy.new()
+    e = E.new()
+    e.died.connect(on_died)
+    var o = Enemy.new()
+    o = Other.new()
+    o.died.connect(on_other)
+func on_died():
+    pass
+func on_other():
+    pass
+"#;
+        assert_eq!(
+            gd_listeners(&[("main.gd", main), ("enemy.gd", enemy), ("other.gd", other)]),
+            [("Main.on_died".into(), "Enemy.died".into())]
         );
     }
 
