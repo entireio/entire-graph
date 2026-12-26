@@ -99,6 +99,7 @@ MUTATIONS = [
  ("watchdog.py", "time paused for t.Parallel counted", [('            elif action == "pause" and state is not None and state.resumed_at is not None:', '            elif False:')]),
  ("watchdog.py", "hung test's process tree left running", [('                kill_tree(tree, process)', '                process.kill()')]),
  ("watchdog.py", "workflow commands not suspended in the dump", [('    lines = [f"::stop-commands::{token}"]', '    lines = []')]),
+ ("run_shard.py", "shard budget ignores the job start", [('            deadline -= already', '            pass')]),
  ("run_shard.py", "spent shard budget does not stop the shard", [('                break\n        return final_exit', '\n        return final_exit')]),
  ("run_shard.py", "binary hash mismatch not refused", [('if actual_binary_hash != expected_binary_hash:', 'if False:')]),
  ("run_shard.py", "command budget not enforced", [('if command_units > command_limit:', 'if False:')]),

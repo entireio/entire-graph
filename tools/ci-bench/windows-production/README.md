@@ -178,10 +178,12 @@ Windows shards are cut at 11 minutes, twice their median job time. A job cut by
 its timeout keeps neither its log nor its evidence, and on Windows nothing
 outside a test binary can make it print its goroutines, so `run_shard.py`
 watches each launch itself (`watchdog.py`, enabled by `--test-timeout 5m
---shard-budget 9m` in the workflow). It reads the test2json stream as it
-arrives and stops the launch when one test has run over the per-test timeout
-(time paused for `t.Parallel` does not count), when no test is running and the
-stream has been silent that long, or when the shard is nine minutes old. It
+--shard-budget 10m --budget-start <job start>` in the workflow). It reads the
+test2json stream as it arrives and stops the launch when one test has run over
+the per-test timeout (time paused for `t.Parallel` does not count), when no
+test is running and the stream has been silent that long, or ten minutes after
+the job started, which leaves the last minute for the report and the evidence
+upload even when setup was slow. It
 then reports the overdue tests by name as a workflow error, dumps every
 running test with its last output lines and the launch's process tree (with
 workflow commands suspended), writes the same report to

@@ -374,10 +374,44 @@ class RunShardProgressTests(unittest.TestCase):
         self.assertEqual(report, {"reason": "shard-budget"})
         self.assertIn("exit=124", console.getvalue())
 
+    def test_the_shard_budget_counts_from_the_job_start(self):
+        calls = []
+
+        def fake_watch(argv, **kwargs):
+            calls.append(kwargs)
+            kwargs["stdout_path"].write_bytes(b"")
+            kwargs["stderr_path"].write_bytes(b"")
+            return run_shard.watchdog.Result(0, None, None, False)
+
+        fake = FakeGo(self.go, self.tool_directory, child_writing_sentinels([0, 0]))
+        self.patched(fake)
+        started = int(run_shard.time.time()) - 120
+        metadata = {"invocations": []}
+        args = run_shard.parse_args(
+            self.argv + ["--shard-budget", "10m", "--budget-start", str(started)]
+        )
+        before = run_shard.time.monotonic()
+        with mock.patch.object(run_shard.watchdog, "run", side_effect=fake_watch), redirect_stderr(Console()):
+            self.assertEqual(run_shard.run(args, metadata), 0)
+        remaining = calls[0]["deadline"] - before
+        # Ten minutes from a job start two minutes ago leaves about eight.
+        self.assertGreater(remaining, 470)
+        self.assertLess(remaining, 481)
+        self.assertIsNone(calls[0]["test_timeout"])
+        self.assertEqual(metadata["budgetStart"], started)
+        self.assertEqual(len(calls), 2)
+
     def test_watchdog_durations_are_validated(self):
         fake = FakeGo(self.go, self.tool_directory, child_writing_sentinels([0, 0]))
         self.patched(fake)
-        for bad in (["--test-timeout", "5"], ["--shard-budget", "0m"]):
+        future = str(int(run_shard.time.time()) + 3600)
+        for bad in (
+            ["--test-timeout", "5"],
+            ["--shard-budget", "0m"],
+            ["--budget-start", "1700000000"],
+            ["--shard-budget", "10m", "--budget-start", "soon"],
+            ["--shard-budget", "10m", "--budget-start", future],
+        ):
             with self.subTest(bad=bad):
                 args = run_shard.parse_args(self.argv + bad)
                 with redirect_stderr(Console()), self.assertRaises(ValueError):

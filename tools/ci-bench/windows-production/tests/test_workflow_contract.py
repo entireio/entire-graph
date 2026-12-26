@@ -75,9 +75,10 @@ TARGETS = {
         "components": ["prepare", "core", "shards", "other", "vet"],
         "otherName": "non-heavy packages",
         # Twice the median Windows shard job; run_shard.py's watchdog stops a
-        # hung test (5m) or the whole shard (9m) before the job is cut.
+        # hung test (5m) or the whole shard (10m after the job started) before
+        # the job is cut.
         "shardTimeout": 11,
-        "watchdog": ["--test-timeout 5m", "--shard-budget 9m"],
+        "watchdog": ["--test-timeout 5m", "--shard-budget 10m", "--budget-start $env:SHARD_JOB_STARTED"],
     },
     "linux": {
         "check": "test (ubuntu-latest)",
@@ -334,6 +335,20 @@ def companion_steps(prefix):
     return [download(f"{prefix}-core", "core"), select]
 
 
+def job_start_steps(target):
+    """A watched shard's budget counts from the first step of its job."""
+    if not target["watchdog"]:
+        return []
+    return [
+        {
+            "name": "Record when the job started",
+            "shell": "pwsh",
+            "run": "$ErrorActionPreference = 'Stop'\n"
+            '"SHARD_JOB_STARTED=$([DateTimeOffset]::UtcNow.ToUnixTimeSeconds())" >> $env:GITHUB_ENV\n',
+        }
+    ]
+
+
 def shards_job(prefix, target):
     evidence = f"{prefix}-test-shard-${{{{ matrix.shard }}}}"
     return {
@@ -348,6 +363,7 @@ def shards_job(prefix, target):
             "matrix": {"shard": f"${{{{ fromJSON(needs.{prefix}-test-prepare.outputs.shard-matrix) }}}}"},
         },
         "steps": [
+            *job_start_steps(target),
             checkout(),
             {"uses": SETUP_GO, "with": {"go-version-file": "go.mod", "cache": False}},
             setup_python(),
@@ -802,7 +818,10 @@ def workflow_mutations():
             "windows-test-shards", "            --test-timeout 5m `\n", "            --test-timeout 30m `\n"
         )),
         ("windows shard budget dropped", replace_in_job(
-            "windows-test-shards", "            --shard-budget 9m `\n", ""
+            "windows-test-shards", "            --shard-budget 10m `\n", ""
+        )),
+        ("windows shard budget counts from the runner, not the job", replace_in_job(
+            "windows-test-shards", "            --budget-start $env:SHARD_JOB_STARTED `\n", ""
         )),
         ("windows shard exit code discarded", replace_in_job("windows-test-shards", "          exit $LASTEXITCODE\n", "          exit 0\n")),
         ("windows prepare exit code unchecked", replace_in_job(

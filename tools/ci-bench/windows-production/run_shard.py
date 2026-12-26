@@ -275,7 +275,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--shard-budget",
-        help="stop the shard once this long (<n>s or <n>m) has passed since it started",
+        help="stop the shard once this long (<n>s or <n>m) has passed since --budget-start",
+    )
+    parser.add_argument(
+        "--budget-start",
+        help="Unix time in seconds the shard budget counts from (default: when this runner starts)",
     )
     return parser.parse_args(argv)
 
@@ -292,7 +296,20 @@ def run(
     test_timeout = None if test_timeout_text is None else watchdog.parse_duration(test_timeout_text)
     shard_budget = None if shard_budget_text is None else watchdog.parse_duration(shard_budget_text)
     watched = test_timeout is not None or shard_budget is not None
-    deadline = None if shard_budget is None else run_started + shard_budget
+    budget_start_text = getattr(args, "budget_start", None)
+    if budget_start_text is not None and shard_budget is None:
+        raise ValueError("--budget-start needs --shard-budget")
+    deadline = None
+    if shard_budget is not None:
+        deadline = run_started + shard_budget
+        if budget_start_text is not None:
+            if not re.fullmatch(r"[1-9][0-9]{0,11}", budget_start_text):
+                raise ValueError(f"invalid --budget-start {budget_start_text!r}: expected Unix seconds")
+            # The job started before this runner did: count that time against the budget.
+            already = time.time() - int(budget_start_text)
+            if not 0 <= already <= 24 * 3600:
+                raise ValueError(f"--budget-start {budget_start_text} is not in the past day")
+            deadline -= already
     if sys.platform != target.host_platform:
         raise RuntimeError(f"run_shard.py must run on native {target.host_label}")
     repository = args.repository.resolve(strict=True)
@@ -370,6 +387,7 @@ def run(
     if watched:
         metadata["testTimeout"] = test_timeout_text
         metadata["shardBudget"] = shard_budget_text
+        metadata["budgetStart"] = None if budget_start_text is None else int(budget_start_text)
     combined_events = output / "shard-events.jsonl"
     combined_events.write_bytes(b"")
     final_exit = 0
