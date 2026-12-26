@@ -543,7 +543,7 @@ func callee() {}
 		t.Fatal("fixture produced no relations")
 	}
 	relation := index.Snapshot.Relations[0]
-	if got := index.Query(CompactSnapshotQuery{FromID: relation.FromID, Relation: relation.Type}).Relations; len(got) == 0 {
+	if got := index.Query(CompactSnapshotQuery{FromID: relation.FromID, Relations: []string{relation.Type}}).Relations; len(got) == 0 {
 		t.Fatalf("exact relation query returned %#v", got)
 	}
 }

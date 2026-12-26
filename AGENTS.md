@@ -48,7 +48,7 @@ entire graph neighbors --repo . --symbol NAME --relation CALLS --direction out  
 ```
 
 - `--file path` — **required** when the symbol name is ambiguous (multiple defs); the graph returns definitions only until you disambiguate.
-- `--relation CALLS` (default is the call family) — pick another relation to follow it instead.
+- `--relation CALLS` (default is the call family) — pick another relation to follow it instead, or several as `--relation CALLS,IMPORTS` (any case). An unknown type is an error listing the valid ones, never an empty answer.
 - `--direction both|in|out`, `--depth 1|2`, `--limit N`.
 - `--internal-only` drops unresolved external endpoints; `--exclude-tests` drops test-only neighbors.
 - `--format agent|text|json`; `--head` for cached committed-tree; `--profile fast` for shallow call resolution (default `full` favors correctness).

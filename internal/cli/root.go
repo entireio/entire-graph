@@ -1320,11 +1320,11 @@ func parseProviderFlags(args []string) (providerFlags, []string, error) {
 			if i >= len(args) {
 				return flags, nil, errors.New("--relation requires a value")
 			}
-			for _, part := range strings.Split(args[i], ",") {
-				if part = strings.ToUpper(strings.TrimSpace(part)); part != "" {
-					flags.Relation = append(flags.Relation, part)
-				}
+			relations, err := appendRelationFilter(flags.Relation, args[i])
+			if err != nil {
+				return flags, nil, err
 			}
+			flags.Relation = relations
 		case "--min-confidence", "--confidence-below":
 			name := args[i]
 			i++

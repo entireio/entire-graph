@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/entireio/entire-graph/internal/sem"
@@ -12,10 +13,14 @@ import (
 )
 
 type snapshotQueryFlags struct {
-	Input    string
-	Symbol   string
-	From     string
-	Relation string
+	Input  string
+	Symbol string
+	From   string
+	// Relation holds each --relation value as given. It is checked once the
+	// snapshot is loaded, against the types this build emits and the types the
+	// snapshot carries: a newer-minor snapshot can hold types this build does
+	// not know, and those stay queryable.
+	Relation []string
 	Format   string
 }
 
@@ -46,7 +51,21 @@ func runSnapshotQuery(opts Options, args []string) error {
 			return fmt.Errorf("write schema compatibility warning: %w", err)
 		}
 	}
-	result := index.Query(sem.CompactSnapshotQuery{Symbol: flags.Symbol, FromID: flags.From, Relation: flags.Relation})
+	var relations []string
+	if len(flags.Relation) > 0 {
+		valid := sem.RelationTypes()
+		for _, relation := range index.Snapshot.Relations {
+			if relationType := strings.ToUpper(relation.Type); !slices.Contains(valid, relationType) {
+				valid = append(valid, relationType)
+			}
+		}
+		for _, raw := range flags.Relation {
+			if relations, err = appendRelationFilterOf(relations, raw, valid); err != nil {
+				return err
+			}
+		}
+	}
+	result := index.Query(sem.CompactSnapshotQuery{Symbol: flags.Symbol, FromID: flags.From, Relations: relations})
 	encoder := json.NewEncoder(termsafe.NewJSONWriter(opts.Stdout))
 	encoder.SetEscapeHTML(false)
 	for _, symbol := range result.Symbols {
@@ -89,7 +108,7 @@ func parseSnapshotQueryFlags(args []string) (snapshotQueryFlags, error) {
 			if i >= len(args) {
 				return flags, errors.New("--relation requires a value")
 			}
-			flags.Relation = strings.ToUpper(args[i])
+			flags.Relation = append(flags.Relation, args[i])
 		case "--format":
 			i++
 			if i >= len(args) {
@@ -106,7 +125,7 @@ func parseSnapshotQueryFlags(args []string) (snapshotQueryFlags, error) {
 	if flags.Symbol == "" && flags.From == "" {
 		return flags, errors.New("snapshot-query requires at least --symbol or --from")
 	}
-	if flags.Relation != "" && flags.From == "" {
+	if len(flags.Relation) > 0 && flags.From == "" {
 		return flags, errors.New("--relation requires --from")
 	}
 	if flags.Format != "ndjson" {

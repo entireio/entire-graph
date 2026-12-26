@@ -123,6 +123,8 @@ func TestCommandExitCodeTable(t *testing.T) {
 		{name: "neighbors ambiguous", args: r("neighbors", "--symbol", "Run", "--format", "text"), code: ExitAmbiguous, reason: `neighbors: "Run" matches 2 definitions; narrow with --file, --line or --kind`},
 		{name: "neighbors --json alias", args: r("neighbors", "--symbol", "Foo", "--json"), code: 0, json: true},
 		{name: "neighbors --json conflicts", args: r("neighbors", "--symbol", "Foo", "--json", "--format", "text"), code: ExitError, reason: "--json conflicts with --format text"},
+		{name: "neighbors unknown relation", args: r("neighbors", "--symbol", "Foo", "--relation", "BOGUS"), code: ExitError, reason: `--relation: unknown relation type "BOGUS"; valid types (case-insensitive, comma-separated): `},
+		{name: "neighbors relation list", args: r("neighbors", "--symbol", "Foo", "--relation", "calls,imports"), code: 0, json: true, stdout: `"relation":"CALLS,IMPORTS"`},
 		// impact
 		{name: "impact hit", args: r("impact", "--symbol", "Foo"), code: 0, stdout: "Foo — function"},
 		{name: "impact miss", args: r("impact", "--symbol", "Nope"), code: ExitNoMatch, reason: `impact: no symbol named "Nope"`, stdout: "No symbols matched"},
