@@ -450,8 +450,10 @@ shows the path holds the directory, and none when it cannot tell:
   `here=... cmd` sets nothing.
 - A function body may run at any point from its definition on, whether and
   wherever it is called; literal `trap` code may run at any point from its
-  `trap` on. Code for `EXIT` alone runs after every path, so it changes no
-  earlier read: `trap "rm -f $tmp" EXIT` keeps the edge.
+  `trap` on. Code for `EXIT` alone that is computed runs after every
+  top-level path, so it changes no earlier top-level read:
+  `trap "rm -f $tmp" EXIT` keeps the edge, but a path in a function, which
+  it may call, gets none.
 - `$(dirname "$0")` is relative to the working directory where it runs. A
   form evaluated after a `cd`, `pushd` or `popd` that may have run, in a
   child shell or not, or later in a loop around it, gives no edge; an

@@ -226,6 +226,8 @@ struct Events {
     // The sites whose path is not quoted, which splits on a space in the
     // directory or on any `IFS`.
     split: HashSet<usize>,
+    // Computed code for `EXIT`, which may change the paths of a function.
+    late: bool,
 }
 
 // One assignment, for arithmetic that may evaluate its value later: the
@@ -928,8 +930,9 @@ impl Events {
             // `trap CODE SIGNAL...` runs its code whenever a signal arrives,
             // `DEBUG` before every command: at any point from here on. Code
             // that is text is parsed and runs there, and code that is
-            // computed is unknown, like `eval`. Code for `EXIT` alone runs
-            // after every path in the file, too late to change a read.
+            // computed is unknown, like `eval`. Computed code for `EXIT`
+            // alone runs after every top-level path, too late to change one,
+            // but it may call a function whose paths it changes.
             "trap" => {
                 let words: Vec<_> = args.iter().map(|a| unquoted(*a, src)).collect();
                 let start = (words.iter())
@@ -948,9 +951,10 @@ impl Events {
                         matches!(s.to_ascii_uppercase().as_str(), "EXIT" | "SIGEXIT" | "0")
                     })
                 });
-                if !signals.is_empty() && !reset && !at_exit {
+                if !signals.is_empty() && !reset {
                     match code.as_deref().and_then(Events::parse) {
                         Some(code) => self.adopt(code, span.clone(), scope),
+                        None if at_exit => self.late = true,
                         None => opaque = true,
                     }
                 }
@@ -1019,6 +1023,17 @@ impl Events {
         }
         for site in &self.split {
             sites[*site].trusted = false;
+        }
+        if self.late {
+            for e in self.list.iter().filter(|e| e.scope.function.is_some()) {
+                if let Kind::Read {
+                    site: Some(site), ..
+                }
+                | Kind::Direct { site, .. } = &e.kind
+                {
+                    sites[*site].trusted = false;
+                }
+            }
         }
         sites
     }

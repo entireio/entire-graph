@@ -1557,7 +1557,7 @@ mod tests {
             ("trap 'cd /tmp' ERR\nfalse\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
             ("trap 'eval \"$x\"' DEBUG\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", &[]),
             ("trap 'dirname() { echo /opt; }' DEBUG\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
-            ("trap 'cd /tmp' EXIT\n\"$(dirname \"$0\")/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
+            ("trap 'cd /tmp' EXIT\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
             ("trap - INT\ntrap '' TERM\n\"$(dirname \"$0\")/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
             ("shopt -s lastpipe\necho | cd /tmp\n\"$(dirname \"$0\")/b.sh\"\n", &[]),
             ("shopt -s nullglob\n\"$(dirname \"$0\")/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
@@ -1796,7 +1796,7 @@ mod tests {
     }
 
     // Trap code is parsed and may run at any point from its `trap` on; code
-    // for `EXIT` alone runs after every path.
+    // for `EXIT` alone that is computed runs after every top-level path.
     #[test]
     fn trap_code_runs_from_its_trap_on() {
         let targets = [("scripts/b.sh", "echo b\n")];
@@ -1812,7 +1812,12 @@ mod tests {
             ),
             ("here=$(dirname \"$0\")\ncleanup() { rm -f x; }\ntrap cleanup INT\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\ntrap 'rm -f \"$tmp\"; exit 1' INT TERM\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\ntrap 'cd /tmp' EXIT\n\"$here/b.sh\"\n", b),
+            // Computed code for `EXIT` alone runs after every top-level
+            // read, but may call a function that reads.
+            ("here=$(dirname \"$0\")\ntrap \"rm -f $tmp; cd /tmp\" EXIT\n\"$here/b.sh\"\n", b),
+            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ntrap \"here=$x; run\" EXIT\n", &[]),
+            ("here=$(dirname \"$0\")\nrun() { \"$here/b.sh\"; }\ntrap 'here=/tmp; run' EXIT\n", &[]),
+            ("here=$(dirname \"$0\")\ntrap 'cd /tmp' EXIT\n\"$here/b.sh\"\n", &[]),
             ("here=$(cd \"$(dirname \"$0\")\" && pwd)\ntrap 'cd /tmp' ERR\n\"$here/b.sh\"\n", b),
             ("here=$(dirname \"$0\")\n\"$here/b.sh\"\ntrap 'cd /tmp' ERR\n", b),
             // Code that moves, assigns, runs unknown code, or is computed
