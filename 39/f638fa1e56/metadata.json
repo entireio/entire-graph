@@ -1,0 +1,45 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "39f638fa1e56",
+  "strategy": "manual-commit",
+  "branch": "graph/3653-identity-revision-per-language",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "AGENTS.md",
+    "changelog.d/changed/3653-identity-revision-per-language.md",
+    "internal/sem/identity_keys.go",
+    "internal/sem/identity_keys_test.go",
+    "internal/sem/index_extraction.go",
+    "internal/sem/records_cache.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/39/f638fa1e56/0/metadata.json",
+      "transcript": "/39/f638fa1e56/0/full.jsonl",
+      "compact_transcript": "/39/f638fa1e56/0/transcript.jsonl",
+      "content_hash": "/39/f638fa1e56/0/content_hash.txt",
+      "prompt": "/39/f638fa1e56/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 72,
+    "cache_creation_tokens": 94249,
+    "cache_read_tokens": 2665050,
+    "output_tokens": 17198,
+    "api_call_count": 35
+  },
+  "redaction": {
+    "replacements": 15,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 15,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

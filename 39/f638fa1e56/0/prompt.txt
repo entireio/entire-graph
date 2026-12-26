@@ -1,0 +1,7 @@
+<task-notification>
+<task-id>bkl4birw1</task-id>
+<tool-use-id>toolu_011HnmjzZ8cintzPBQ9hMydq</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/6e9969b7-791b-43ee-9734-3e78d4adc22c/tasks/bkl4birw1.output</output-file>
+<status>completed</status>
+<summary>Background command "/private/tmp/claude-501/s/317289595941/scratchpad/orch/heavy.sh mise run build &gt; /private/tmp/claude-501/s/317289595941/scratchpad/work/3653-fix-1/build.log 2&gt;&amp;1; echo exit $?" completed (exit code 0)</summary>
+</task-notification>
