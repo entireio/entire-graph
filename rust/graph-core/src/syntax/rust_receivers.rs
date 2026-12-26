@@ -13,8 +13,12 @@
 //! where it is written: the blocks and inline modules of the file, `self::`,
 //! `super::`, `crate::` and the `use` declarations in scope. A path that
 //! leaves the file names a module of the crate by its path when the file's
-//! own module path is known. Only names, module paths and byte ranges leave
-//! the tree.
+//! own module path is known, and a first segment that names nothing in the
+//! file may name another crate; the caller decides which crates and modules
+//! those are. Only names, module paths and byte ranges leave the tree.
+//!
+//! Nothing here recurses over the depth of the input: every walk keeps its
+//! own stack, and nodes nested deeper than `LIMIT` are not read.
 use super::*;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -23,7 +27,10 @@ use std::ops::Range;
 /// is invoked. The tokens of any other macro, and the body of a
 /// `macro_rules!` definition, are never read as calls: what a macro does
 /// with its tokens is not in the tree. `matches!` evaluates only its
-/// scrutinee, the tokens before its first top-level comma.
+/// scrutinee, the tokens before its first top-level comma. An invocation
+/// names the standard macro when it is called bare and the file neither
+/// defines nor imports a macro of that name, or through `std`, `core` or
+/// `alloc` when the file declares no module of that name (`::std::` always).
 const EVALUATING_MACROS: &[&str] = &[
     "assert",
     "assert_eq",
@@ -61,6 +68,19 @@ pub(crate) enum Built {
     /// A call of the type's associated function of this name: the receiver
     /// is whatever that function returns.
     Call(String),
+    /// The same call unwrapped by `?`: the receiver is the type its
+    /// declared `Result` or `Option` holds.
+    Tried(String),
+}
+
+/// The crate a path that leaves the file starts from.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Root {
+    /// The crate of the file, `crate::`.
+    Own,
+    /// A first segment that names nothing declared or imported in the file:
+    /// another crate by that name, if any.
+    Crate(String),
 }
 
 /// A type a path names, as far as the file it is written in can tell.
@@ -68,14 +88,14 @@ pub(crate) enum Built {
 pub(crate) enum TypeRef {
     /// Declared in this file under `name`; its declaration ends at `end`.
     Here { name: String, end: usize },
-    /// Declared in another file of this crate under `name`. `module` is
-    /// the crate (the directory holding its `src/`) and the module path from
-    /// the crate root. `exact` when only a type at that path will do: the
-    /// name came through a glob import, which a namesake elsewhere, from
-    /// another crate or the prelude, could also have supplied.
+    /// Declared in another file under `name`. `module` is the crate and the
+    /// module path from its root. `exact` when only a type at that path
+    /// will do: the name came through a glob import, which a namesake
+    /// elsewhere, from another crate or the prelude, could also have
+    /// supplied.
     Elsewhere {
         name: String,
-        module: (String, Vec<String>),
+        module: (Root, Vec<String>),
         exact: bool,
     },
 }
@@ -105,6 +125,11 @@ pub(crate) enum Returns {
     /// A declared type, read through references and generic arguments:
     /// `crate::m::Foo`, `&Foo` or `Foo<T>`.
     Named(TypeRef),
+    /// `Result<T, E>` or `Option<T>`, under any path or alias of that name:
+    /// what `T` is once `?` unwraps the value, and nothing before. `?`
+    /// unwraps only those two of the types it applies to that are spelled
+    /// so, and an alias such as `io::Result<T>` keeps `T` first.
+    Tried(Box<Returns>),
     /// No return type, or one that names no declared type the tree can
     /// tell: `impl Trait`, a tuple, an associated type such as
     /// `Self::Item` or `T::Output`, a type parameter, a type alias, a path
@@ -124,12 +149,11 @@ pub(crate) struct Facts {
     /// Each function item's byte range and declared return type, ordered by
     /// start.
     returns: Vec<(Range<usize>, Returns)>,
+    /// Where each call that `?` unwraps starts, ordered.
+    tried: Vec<usize>,
     /// Where each type declared in a module (not in a block) ends, and the
     /// path of inline modules around it, ordered by end.
     declared: Vec<(usize, Vec<String>)>,
-    /// The crate of this file and its module path, when the file's path
-    /// tells them.
-    module: Option<(String, Vec<String>)>,
 }
 
 impl Facts {
@@ -145,14 +169,16 @@ impl Facts {
             .map(|(_, returns)| returns)
     }
 
-    /// The crate and module path of the type whose declaration ends at
-    /// `end`, when the file's path tells the crate.
-    pub(crate) fn module_of(&self, end: usize) -> Option<(&str, Vec<String>)> {
-        let (krate, file) = self.module.as_ref()?;
+    /// The inline modules around the type declared in a module whose
+    /// declaration ends at `end`: its module path from the file's module.
+    pub(crate) fn inline_path(&self, end: usize) -> Option<&[String]> {
         let i = self.declared.binary_search_by_key(&end, |(e, _)| *e).ok()?;
-        let mut path = file.clone();
-        path.extend(self.declared[i].1.iter().cloned());
-        Some((krate, path))
+        Some(&self.declared[i].1)
+    }
+
+    /// Whether a call starting at offset `at` is unwrapped by `?`.
+    pub(crate) fn tried(&self, at: usize) -> bool {
+        self.tried.binary_search(&at).is_ok()
     }
 
     /// Whether offset `at` lies in a token tree whose tokens are not read.
@@ -160,41 +186,6 @@ impl Facts {
         let i = self.unread.partition_point(|r| r.start <= at);
         i > 0 && self.unread[i - 1].contains(&at)
     }
-}
-
-/// The crate (the directory holding `src/`) and module path a file's path
-/// gives it: `src/lib.rs` and `src/main.rs` are the crate root,
-/// `src/a/b.rs` and `src/a/b/mod.rs` the module `a::b`. A binary under
-/// `src/bin/` is a crate root of its own. `None` for any other layout.
-fn file_module(path: &str) -> Option<(String, Vec<String>)> {
-    let (krate, rest) = match path.rfind("/src/") {
-        Some(i) => (&path[..i + 5], &path[i + 5..]),
-        None => match path.strip_prefix("src/") {
-            Some(rest) => ("src/", rest),
-            // A crate root outside the `src/` layout.
-            None => {
-                let (dir, file) = path.rsplit_once('/').unwrap_or(("", path));
-                return matches!(file, "lib.rs" | "main.rs")
-                    .then(|| (format!("{dir}/"), Vec::new()));
-            }
-        },
-    };
-    let stem = rest.strip_suffix(".rs")?;
-    if let Some(bin) = stem.strip_prefix("bin/") {
-        return (!bin.contains('/') || bin.ends_with("/main"))
-            .then(|| (format!("{krate}{stem}"), Vec::new()));
-    }
-    if matches!(stem, "lib" | "main") {
-        return Some((krate.to_owned(), Vec::new()));
-    }
-    let mut segments: Vec<String> = stem.split('/').map(str::to_owned).collect();
-    if segments.last().is_some_and(|s| s == "mod") {
-        segments.pop();
-    }
-    segments
-        .iter()
-        .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
-        .then(|| (krate.to_owned(), segments))
 }
 
 /// What `Self` names around a node: the `impl` target's path and the scope
@@ -223,8 +214,8 @@ struct Scope {
     parent: Option<usize>,
     /// The nearest module scope; itself for a module.
     module: usize,
-    /// For a module: the inline modules from the file's top to it.
-    path: Vec<String>,
+    /// For an inline module: its name.
+    name: Option<String>,
     items: HashMap<String, Item>,
     /// `use` names and their paths; `None` when one name is imported twice.
     uses: HashMap<String, Option<Vec<String>>>,
@@ -237,9 +228,9 @@ enum Found {
     Type(TypeRef),
     /// A module of this file, by its scope.
     Module(usize),
-    /// A module of this crate outside this file, by its path from the
-    /// crate root.
-    Outside(Vec<String>),
+    /// A module outside this file, by its crate and its path from that
+    /// crate's root.
+    Outside(Root, Vec<String>),
     Unknown,
 }
 
@@ -253,28 +244,38 @@ const MAX_STEPS: u32 = 512;
 
 struct Scopes {
     scopes: Vec<Scope>,
-    module: Option<(String, Vec<String>)>,
+    /// The file's module path from its crate's root, when known.
+    module: Option<Vec<String>>,
     steps: std::cell::Cell<u32>,
 }
 
 impl Scopes {
-    fn new_scope(&mut self, parent: usize, module_name: Option<String>) -> usize {
+    fn new_scope(&mut self, parent: usize, name: Option<String>) -> usize {
         let id = self.scopes.len();
-        let (module, path) = match module_name {
-            Some(name) => {
-                let mut path = self.scopes[self.scopes[parent].module].path.clone();
-                path.push(name);
-                (id, path)
-            }
-            None => (self.scopes[parent].module, Vec::new()),
+        let module = match name {
+            Some(_) => id,
+            None => self.scopes[parent].module,
         };
         self.scopes.push(Scope {
             parent: Some(parent),
             module,
-            path,
+            name,
             ..Default::default()
         });
         id
+    }
+
+    /// The inline modules from the file's top to module scope `m`.
+    fn path(&self, m: usize) -> Vec<String> {
+        let mut path = Vec::new();
+        let mut at = Some(m);
+        while let Some(s) = at {
+            let scope = &self.scopes[s];
+            path.extend(scope.name.iter().cloned());
+            at = scope.parent.map(|p| self.scopes[p].module);
+        }
+        path.reverse();
+        path
     }
 
     fn declare(&mut self, scope: usize, name: String, item: Item) {
@@ -310,27 +311,32 @@ impl Scopes {
         if depth > MAX_DEPTH || self.steps.get() > MAX_STEPS {
             return Found::Unknown;
         }
-        let mut at = match head.as_str() {
-            "crate" if self.module.is_some() => self.outside(Vec::new()),
-            "crate" => Found::Unknown,
-            "self" => Found::Module(self.scopes[scope].module),
-            "super" => self.parent(self.scopes[scope].module),
+        let (mut at, rest) = match head.as_str() {
+            // `::name` is always another crate.
+            "::" => match rest.split_first() {
+                Some((name, rest)) => (Found::Outside(Root::Crate(name.clone()), Vec::new()), rest),
+                None => (Found::Unknown, rest),
+            },
+            "crate" if self.module.is_some() => (self.outside(Root::Own, Vec::new()), rest),
+            "crate" => (Found::Unknown, rest),
+            "self" => (Found::Module(self.scopes[scope].module), rest),
+            "super" => (self.parent(self.scopes[scope].module), rest),
             // `Self::Item` is an associated item, never a module.
-            "Self" => Found::Unknown,
-            name => self.lookup(scope, name, depth, globs),
+            "Self" => (Found::Unknown, rest),
+            name => (self.lookup(scope, name, depth, globs), rest),
         };
         for (i, segment) in rest.iter().enumerate() {
             let last = i + 1 == rest.len();
             at = match (at, segment.as_str()) {
                 (Found::Module(m), "super") => self.parent(m),
-                (Found::Outside(path), "super") if !path.is_empty() => {
-                    self.outside(path[..path.len() - 1].to_vec())
+                (Found::Outside(root, path), "super") if !path.is_empty() => {
+                    self.outside(root, path[..path.len() - 1].to_vec())
                 }
-                (at @ (Found::Module(_) | Found::Outside(_)), "self") => at,
+                (at @ (Found::Module(_) | Found::Outside(..)), "self") => at,
                 (Found::Module(m), _) => self
                     .member(m, segment, depth, globs)
                     .unwrap_or(Found::Unknown),
-                (Found::Outside(path), _) => self.step_outside(path, segment, last),
+                (Found::Outside(root, path), _) => self.step_outside(root, path, segment, last),
                 // A type's associated item, or nothing the tree can tell.
                 _ => Found::Unknown,
             };
@@ -340,8 +346,9 @@ impl Scopes {
 
     /// `name` as the first segment of a path in `scope`: declared in the
     /// scope or an enclosing one up to its module, imported there, or
-    /// brought in by a glob import. Anything else (another crate, the
-    /// prelude, a macro's output) names nothing the tree can tell.
+    /// brought in by a glob import. Anything else may be another crate of
+    /// that name; the prelude or a macro's output names nothing the tree
+    /// can tell.
     fn lookup(&self, scope: usize, name: &str, depth: u8, globs: bool) -> Found {
         let mut chain = vec![scope];
         let mut s = scope;
@@ -359,7 +366,7 @@ impl Scopes {
                 return found;
             }
         }
-        Found::Unknown
+        Found::Outside(Root::Crate(name.to_owned()), Vec::new())
     }
 
     /// `name` declared or imported directly in `scope`, or brought in by one
@@ -374,11 +381,11 @@ impl Scopes {
                 }),
                 Item::Inline(m) => Found::Module(m),
                 Item::File => match &self.module {
-                    Some((_, file)) => {
+                    Some(file) => {
                         let mut path = file.clone();
-                        path.extend(self.scopes[s.module].path.iter().cloned());
+                        path.extend(self.path(s.module));
                         path.push(name.to_owned());
-                        Found::Outside(path)
+                        Found::Outside(Root::Own, path)
                     }
                     None => Found::Unknown,
                 },
@@ -403,7 +410,7 @@ impl Scopes {
             match self.resolve(scope, glob, depth + 1, false) {
                 Found::Module(m) if m == scope => {}
                 Found::Module(m) => found.extend(self.member(m, name, depth + 1, false)),
-                Found::Outside(path) => outside.push(path),
+                Found::Outside(root, path) => outside.push((root, path)),
                 // Another crate's module, an enum's variants, or a glob
                 // past the bounds.
                 _ => unknown = true,
@@ -412,16 +419,13 @@ impl Scopes {
         match (found.len(), outside.as_slice(), unknown) {
             (0, [], false) => None,
             (1, [], false) => found.pop(),
-            // The one glob into another file of the crate: only a type
-            // declared at that module will do.
-            (0, [path], false) => Some(match &self.module {
-                Some((krate, _)) => Found::Type(TypeRef::Elsewhere {
-                    name: name.to_owned(),
-                    module: (krate.clone(), path.clone()),
-                    exact: true,
-                }),
-                None => Found::Unknown,
-            }),
+            // The one glob into another file: only a type declared at that
+            // module will do.
+            (0, [module], false) => Some(Found::Type(TypeRef::Elsewhere {
+                name: name.to_owned(),
+                module: module.clone(),
+                exact: true,
+            })),
             _ => Some(Found::Unknown),
         }
     }
@@ -431,47 +435,50 @@ impl Scopes {
         match self.scopes[m].parent {
             Some(p) => Found::Module(self.scopes[p].module),
             None => match &self.module {
-                Some((_, file)) if !file.is_empty() => {
-                    self.outside(file[..file.len() - 1].to_vec())
+                Some(file) if !file.is_empty() => {
+                    self.outside(Root::Own, file[..file.len() - 1].to_vec())
                 }
                 _ => Found::Unknown,
             },
         }
     }
 
-    /// The module of the crate at `path` from its root: a module of this
+    /// The module at `path` from the root of crate `root`: a module of this
     /// file when the path leads into it.
-    fn outside(&self, path: Vec<String>) -> Found {
-        let Some((_, file)) = &self.module else {
+    fn outside(&self, root: Root, path: Vec<String>) -> Found {
+        if root != Root::Own {
+            return Found::Outside(root, path);
+        }
+        let Some(file) = &self.module else {
             return Found::Unknown;
         };
         let Some(inner) = path.strip_prefix(file.as_slice()) else {
-            return Found::Outside(path);
+            return Found::Outside(root, path);
         };
         let mut m = 0;
         for segment in inner {
             match self.scopes[m].items.get(segment) {
                 Some(Item::Inline(next)) => m = *next,
-                Some(Item::File) => return Found::Outside(path),
+                Some(Item::File) => return Found::Outside(root, path),
                 _ => return Found::Unknown,
             }
         }
         Found::Module(m)
     }
 
-    fn step_outside(&self, mut path: Vec<String>, segment: &str, last: bool) -> Found {
+    fn step_outside(&self, root: Root, mut path: Vec<String>, segment: &str, last: bool) -> Found {
         if !crate::unicode::capitalised(segment) {
             path.push(segment.to_owned());
-            return self.outside(path);
+            return self.outside(root, path);
         }
-        match (&self.module, last) {
-            (Some((krate, _)), true) => Found::Type(TypeRef::Elsewhere {
-                name: segment.to_owned(),
-                module: (krate.clone(), path),
-                exact: false,
-            }),
-            _ => Found::Unknown,
+        if !last {
+            return Found::Unknown;
         }
+        Found::Type(TypeRef::Elsewhere {
+            name: segment.to_owned(),
+            module: (root, path),
+            exact: false,
+        })
     }
 }
 
@@ -486,6 +493,7 @@ struct Pending {
 enum PendingReturn {
     SelfType,
     Path(usize, Vec<String>),
+    Tried(Box<PendingReturn>),
     Unknown,
 }
 
@@ -504,24 +512,29 @@ struct Context {
     /// The innermost function item around the node.
     function: Option<Range<usize>>,
     scope: usize,
+    /// How deep the node is in the tree.
+    depth: u32,
 }
 
-/// The facts of one Rust file.
+/// The facts of one Rust file. `module` is the file's module path from its
+/// crate's root, when known.
 pub(crate) fn facts(
     file: &File,
     source: &str,
     budget: Option<&(u64, String)>,
+    module: Option<Vec<String>>,
 ) -> Result<Facts, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
     let src = source.as_bytes();
     let mut scopes = Scopes {
         scopes: vec![Scope::default()],
-        module: file_module(&file.path),
+        module,
         steps: Default::default(),
     };
     let mut pending = Vec::new();
     let mut returns = Vec::new();
+    let mut tried = Vec::new();
     let mut macros = Vec::new();
     let mut defined_macros = Vec::new();
     let mut unread = Vec::new();
@@ -533,9 +546,14 @@ pub(crate) fn facts(
             items: false,
             function: None,
             scope: 0,
+            depth: 0,
         },
     )];
     while let Some((n, mut cx)) = walk.pop() {
+        // The tree reads nothing past the walk limit.
+        if cx.depth >= LIMIT {
+            continue;
+        }
         let mut inner_items = false;
         let mut descend = true;
         match n.ty() {
@@ -571,7 +589,7 @@ pub(crate) fn facts(
             b"use_declaration" => {
                 if let Some(argument) = n.field(b"argument") {
                     let s = &mut scopes.scopes[cx.scope];
-                    uses(argument, src, Vec::new(), &mut s.uses, &mut s.globs);
+                    uses(argument, src, &mut s.uses, &mut s.globs);
                 }
                 descend = false;
             }
@@ -591,6 +609,16 @@ pub(crate) fn facts(
                     pending.push(found);
                 }
             }
+            b"try_expression" => {
+                if let Some(call) = n
+                    .children()
+                    .into_iter()
+                    .next()
+                    .filter(|c| c.ty() == b"call_expression")
+                {
+                    tried.push(call.start());
+                }
+            }
             b"macro_definition" => {
                 if let Some(name) = n.field(b"name").and_then(|t| text(t, src)) {
                     defined_macros.push(name);
@@ -600,7 +628,8 @@ pub(crate) fn facts(
             }
             b"macro_invocation" => {
                 if let Some(args) = n.children().into_iter().find(|c| c.ty() == b"token_tree") {
-                    macros.push((macro_name(n, src), args, cx.clone()));
+                    let path = n.field(b"macro").and_then(|m| segments(m, src));
+                    macros.push((path, args, cx.clone()));
                 }
                 descend = false;
             }
@@ -619,34 +648,26 @@ pub(crate) fn facts(
         for child in n.children().into_iter().rev() {
             let mut cx = cx.clone();
             cx.items = inner_items || body && child.ty() == b"declaration_list";
+            cx.depth += 1;
             walk.push((child, cx));
         }
     }
-    // A macro defined or imported in this file under a standard name may
-    // do anything with its tokens.
-    // `use std::panic;` imports the module, which leaves the macro alone.
-    let shadowed = |name: &str| {
-        defined_macros.iter().any(|m| m == name)
-            || scopes.scopes.iter().any(|s| {
-                s.uses.get(name).is_some_and(|path| {
-                    !path.as_ref().is_some_and(|p| {
-                        p.len() == 2 && STANDARD_CRATES.contains(&p[0].as_str()) && p[1] == name
-                    })
-                })
-            })
+    let standard = Standard {
+        defined: defined_macros,
+        scopes: &scopes,
     };
-    for (name, args, cx) in macros {
-        match name {
-            Some(name) if !shadowed(&name) => {
+    for (path, args, cx) in macros {
+        match path.as_deref().and_then(|p| standard.name(p)) {
+            Some(name) => {
                 let tokens = inside(args);
                 let tokens = if name == "matches" {
-                    scrutinee(&tokens)
+                    scrutinee(&tokens).to_vec()
                 } else {
-                    &tokens[..]
+                    tokens
                 };
-                evaluated(tokens, src, &cx, &shadowed, &mut pending, &mut unread);
+                evaluated(tokens, src, &cx, &standard, &mut pending, &mut unread);
             }
-            _ => unread.push(args.start()..args.end()),
+            None => unread.push(args.start()..args.end()),
         }
     }
     let mut out = Facts::default();
@@ -659,30 +680,38 @@ pub(crate) fn facts(
         chain.ty = scopes.type_at(scope, &segments);
         out.chains.push(chain);
     }
+    let resolve = |declared: PendingReturn| match declared {
+        PendingReturn::SelfType => Returns::SelfType,
+        PendingReturn::Path(scope, path) => scopes
+            .type_at(scope, &path)
+            .map_or(Returns::Unknown, Returns::Named),
+        PendingReturn::Tried(inner) => Returns::Tried(Box::new(match *inner {
+            PendingReturn::SelfType => Returns::SelfType,
+            PendingReturn::Path(scope, path) => scopes
+                .type_at(scope, &path)
+                .map_or(Returns::Unknown, Returns::Named),
+            _ => Returns::Unknown,
+        })),
+        PendingReturn::Unknown => Returns::Unknown,
+    };
     out.returns = returns
         .into_iter()
-        .map(|(range, declared)| {
-            let declared = match declared {
-                PendingReturn::SelfType => Returns::SelfType,
-                PendingReturn::Path(scope, path) => scopes
-                    .type_at(scope, &path)
-                    .map_or(Returns::Unknown, Returns::Named),
-                PendingReturn::Unknown => Returns::Unknown,
-            };
-            (range, declared)
-        })
+        .map(|(range, declared)| (range, resolve(declared)))
         .collect();
+    tried.sort_unstable();
+    out.tried = tried;
     for (i, s) in scopes.scopes.iter().enumerate() {
         if s.module != i {
             continue;
         }
+        let mut path = None;
         for item in s.items.values() {
             if let Item::Type(end) = item {
-                out.declared.push((*end, s.path.clone()));
+                let path = path.get_or_insert_with(|| scopes.path(i));
+                out.declared.push((*end, path.clone()));
             }
         }
     }
-    out.module = scopes.module;
     out.chains.sort_unstable_by_key(|c| c.method.start);
     out.returns.sort_unstable_by_key(|(r, _)| r.start);
     out.declared.sort_unstable_by_key(|(end, _)| *end);
@@ -702,11 +731,10 @@ fn declare_type(scopes: &mut Scopes, scope: usize, n: Node, src: &[u8], item: It
 }
 
 /// The names one `use` declaration imports, each with its path, and its
-/// glob imports. `prefix` is the path of an enclosing `a::{...}` list.
+/// glob imports. A list nested deeper than `LIMIT` is not read.
 fn uses(
-    n: Node,
+    argument: Node,
     src: &[u8],
-    prefix: Vec<String>,
     names: &mut HashMap<String, Option<Vec<String>>>,
     globs: &mut Vec<Vec<String>>,
 ) {
@@ -724,74 +752,115 @@ fn uses(
             })
             .or_insert(Some(path));
     };
-    match n.ty() {
-        b"use_as_clause" => {
-            let (Some(path), Some(alias)) = (
-                n.field(b"path").and_then(|p| segments(p, src)),
-                n.field(b"alias").and_then(|a| text(a, src)),
-            ) else {
-                return;
-            };
-            if alias != "_" {
-                import(alias, [prefix, path].concat());
-            }
+    // Each node with the path of the `a::{...}` lists around it.
+    let mut stack = vec![(argument, Vec::new(), 0)];
+    while let Some((n, prefix, depth)) = stack.pop() {
+        if depth >= LIMIT {
+            continue;
         }
-        b"scoped_use_list" => {
-            let mut prefix = prefix;
-            if let Some(path) = n.field(b"path") {
-                let Some(path) = segments(path, src) else {
-                    return;
+        match n.ty() {
+            b"use_as_clause" => {
+                let (Some(path), Some(alias)) = (
+                    n.field(b"path").and_then(|p| segments(p, src)),
+                    n.field(b"alias").and_then(|a| text(a, src)),
+                ) else {
+                    continue;
                 };
-                prefix.extend(path);
+                if alias != "_" {
+                    import(alias, [prefix, path].concat());
+                }
             }
-            if let Some(list) = n.field(b"list") {
-                uses(list, src, prefix, names, globs);
+            b"scoped_use_list" => {
+                let mut prefix = prefix;
+                if let Some(path) = n.field(b"path") {
+                    let Some(path) = segments(path, src) else {
+                        continue;
+                    };
+                    prefix.extend(path);
+                }
+                if let Some(list) = n.field(b"list") {
+                    stack.push((list, prefix, depth + 1));
+                }
             }
-        }
-        b"use_list" => {
-            for item in n.children() {
-                uses(item, src, prefix.clone(), names, globs);
+            b"use_list" => {
+                for item in n.children().into_iter().rev() {
+                    stack.push((item, prefix.clone(), depth + 1));
+                }
             }
-        }
-        b"use_wildcard" => {
-            let mut path = prefix;
-            if let Some(inner) = n.children().into_iter().next() {
-                let Some(inner) = segments(inner, src) else {
-                    return;
+            b"use_wildcard" => {
+                let mut path = prefix;
+                if let Some(inner) = n.children().into_iter().next() {
+                    let Some(inner) = segments(inner, src) else {
+                        continue;
+                    };
+                    path.extend(inner);
+                }
+                globs.push(path);
+            }
+            // `a::{self}` imports `a`.
+            b"self" if !prefix.is_empty() => {
+                let name = prefix[prefix.len() - 1].clone();
+                import(name, prefix);
+            }
+            _ => {
+                let Some(path) = segments(n, src) else {
+                    continue;
                 };
-                path.extend(inner);
-            }
-            globs.push(path);
-        }
-        // `a::{self}` imports `a`.
-        b"self" if !prefix.is_empty() => {
-            let name = prefix[prefix.len() - 1].clone();
-            import(name, prefix);
-        }
-        _ => {
-            let Some(path) = segments(n, src) else {
-                return;
-            };
-            let name = path[path.len() - 1].clone();
-            if !matches!(name.as_str(), "self" | "super" | "crate") {
-                import(name, [prefix, path].concat());
+                let name = path[path.len() - 1].clone();
+                if !matches!(name.as_str(), "self" | "super" | "crate" | "::") {
+                    import(name, [prefix, path].concat());
+                }
             }
         }
     }
 }
 
-/// A macro invocation's name when it is one of `EVALUATING_MACROS`, called
-/// bare or through a standard crate.
-fn macro_name(n: Node, src: &[u8]) -> Option<String> {
-    let name = n.field(b"macro")?;
-    let path = segments(name, src)?;
-    let (last, qualifier) = path.split_last()?;
-    let standard = match qualifier {
-        [] => true,
-        [krate] => STANDARD_CRATES.contains(&krate.as_str()),
-        _ => false,
-    };
-    (standard && EVALUATING_MACROS.contains(&last.as_str())).then(|| last.clone())
+/// Which macro invocations of a file name a standard macro of
+/// `EVALUATING_MACROS`: the one table both the tree pass and the guard on
+/// the older chain pass read.
+struct Standard<'s> {
+    /// The names `macro_rules!` defines anywhere in the file.
+    defined: Vec<String>,
+    scopes: &'s Scopes,
+}
+
+impl Standard<'_> {
+    /// The standard macro an invocation's path names, if any.
+    fn name<'p>(&self, path: &'p [String]) -> Option<&'p str> {
+        let (absolute, path) = match path.split_first() {
+            Some((head, rest)) if head == "::" => (true, rest),
+            _ => (false, path),
+        };
+        let (name, qualifier) = path.split_last()?;
+        let standard = match qualifier {
+            // `use std::panic;` imports the module, and `use std::println;`
+            // the macro itself, which leave the macro alone.
+            [] => {
+                !absolute
+                    && !self.defined.contains(name)
+                    && !self.scopes.scopes.iter().any(|s| {
+                        s.uses.get(name).is_some_and(|path| {
+                            !path.as_ref().is_some_and(|p| {
+                                p.len() == 2
+                                    && STANDARD_CRATES.contains(&p[0].as_str())
+                                    && p[1] == *name
+                            })
+                        })
+                    })
+            }
+            [krate] => {
+                STANDARD_CRATES.contains(&krate.as_str())
+                    && (absolute
+                        || !self
+                            .scopes
+                            .scopes
+                            .iter()
+                            .any(|s| s.items.contains_key(krate) || s.uses.contains_key(krate)))
+            }
+            _ => false,
+        };
+        (standard && EVALUATING_MACROS.contains(&name.as_str())).then_some(name.as_str())
+    }
 }
 
 /// The tokens of `matches!` before its first comma: the scrutinee.
@@ -804,38 +873,49 @@ fn scrutinee(tokens: &[Node]) -> &[Node] {
 }
 
 /// The chains among the tokens of an evaluating macro's arguments, and in
-/// its nested token trees, except the arguments of a macro inside it that is
-/// not itself evaluating and of an attribute.
+/// its nested token trees, except the arguments of a macro inside it that
+/// names no standard evaluating macro and of an attribute, which are
+/// unread. Token trees nested deeper than `LIMIT` are not read.
 fn evaluated(
-    tokens: &[Node],
+    tokens: Vec<Node>,
     src: &[u8],
     cx: &Context,
-    shadowed: &dyn Fn(&str) -> bool,
+    standard: &Standard<'_>,
     out: &mut Vec<Pending>,
     unread: &mut Vec<Range<usize>>,
 ) {
-    token_chains(tokens, src, cx, out);
-    for (i, tree) in tokens.iter().enumerate() {
-        if tree.ty() != b"token_tree" {
-            continue;
-        }
-        let before = |back: usize| i.checked_sub(back).map(|j| tokens[j].ty());
-        let attribute = matches!(before(1), Some(b"#")) || matches!(before(2), Some(b"#"));
-        // `name!(..)`; a `!` after anything else negates.
-        let invoked = (before(1) == Some(b"!") && before(2) == Some(b"identifier")).then(|| {
-            // A qualified macro inside the tokens is not followed.
-            let qualified = before(3) == Some(b"::");
-            text(tokens[i - 2], src)
-                .filter(|n| !qualified && !shadowed(n) && EVALUATING_MACROS.contains(&n.as_str()))
-        });
-        let inner = inside(*tree);
-        match invoked {
-            _ if attribute => unread.push(tree.start()..tree.end()),
-            Some(None) => unread.push(tree.start()..tree.end()),
-            Some(Some(name)) if name == "matches" => {
-                evaluated(scrutinee(&inner), src, cx, shadowed, out, unread)
+    let mut stack = vec![(tokens, cx.depth)];
+    while let Some((tokens, depth)) = stack.pop() {
+        token_chains(&tokens, src, cx, out);
+        for (i, tree) in tokens.iter().enumerate() {
+            if tree.ty() != b"token_tree" {
+                continue;
             }
-            _ => evaluated(&inner, src, cx, shadowed, out, unread),
+            let before = |back: usize| i.checked_sub(back).map(|j| tokens[j].ty());
+            let attribute = matches!(before(1), Some(b"#")) || matches!(before(2), Some(b"#"));
+            // `path!(..)`; a `!` after anything else negates.
+            let invoked = (before(1) == Some(b"!"))
+                .then(|| token_path(&tokens[..i - 1], src))
+                .flatten()
+                .map(|(start, mut path)| {
+                    if start > 0 && tokens[start - 1].ty() == b"::" {
+                        path.insert(0, "::".to_owned());
+                    }
+                    standard.name(&path).map(str::to_owned)
+                });
+            if attribute || matches!(invoked, Some(None)) {
+                unread.push(tree.start()..tree.end());
+                continue;
+            }
+            if depth + 1 >= LIMIT {
+                continue;
+            }
+            let inner = inside(*tree);
+            let inner = match invoked {
+                Some(Some(name)) if name == "matches" => scrutinee(&inner).to_vec(),
+                _ => inner,
+            };
+            stack.push((inner, depth + 1));
         }
     }
 }
@@ -850,26 +930,51 @@ fn return_type(function: Node, src: &[u8], generics: &[String], scope: usize) ->
     if asynchronous {
         return PendingReturn::Unknown;
     }
-    let Some(mut ty) = function.field(b"return_type") else {
+    let Some(ty) = function.field(b"return_type") else {
         return PendingReturn::Unknown;
     };
-    while ty.ty() == b"reference_type" {
-        let Some(inner) = ty.field(b"type") else {
-            return PendingReturn::Unknown;
-        };
-        ty = inner;
-    }
-    let Some(path) = segments(ty, src) else {
+    let declared = |ty: Node| {
+        let ty = dereferenced(ty)?;
+        let path = segments(ty, src)?;
+        Some((ty, path))
+    };
+    let Some((ty, path)) = declared(ty) else {
         return PendingReturn::Unknown;
     };
-    if path == ["Self"] {
-        return PendingReturn::SelfType;
+    let named = |path: Vec<String>| {
+        if path == ["Self"] {
+            PendingReturn::SelfType
+        } else if generics.contains(&path[0]) {
+            // `T` and `T::Output` name a type parameter or its associated
+            // type.
+            PendingReturn::Unknown
+        } else {
+            PendingReturn::Path(scope, path)
+        }
+    };
+    if ty.ty() == b"generic_type"
+        && matches!(path.last().map(String::as_str), Some("Result" | "Option"))
+    {
+        let held = ty
+            .field(b"type_arguments")
+            .and_then(|args| args.children().into_iter().next())
+            .and_then(declared);
+        return PendingReturn::Tried(Box::new(
+            held.map_or(PendingReturn::Unknown, |(_, p)| named(p)),
+        ));
     }
-    // `T` and `T::Output` name a type parameter or its associated type.
-    if generics.contains(&path[0]) {
-        return PendingReturn::Unknown;
+    named(path)
+}
+
+/// A type seen through references: `&'a Foo` is `Foo`.
+fn dereferenced(mut ty: Node) -> Option<Node> {
+    for _ in 0..LIMIT {
+        if ty.ty() != b"reference_type" {
+            return Some(ty);
+        }
+        ty = ty.field(b"type")?;
     }
-    PendingReturn::Path(scope, path)
+    None
 }
 
 /// The type parameter names a declaration binds.
@@ -902,12 +1007,19 @@ fn chain(call: Node, src: &[u8], cx: &Context) -> Option<Pending> {
     let method = callee
         .field(b"field")
         .filter(|f| f.ty() == b"field_identifier")?;
+    let (name, at) = (text(method, src)?, name_range(method, src));
     let mut receiver = callee.field(b"value")?;
-    // Parentheses and references do not change the receiver's type.
+    // Parentheses and references do not change the receiver's type; `?`
+    // unwraps the call it follows.
+    let mut tried = false;
     loop {
         receiver = match receiver.ty() {
             b"parenthesized_expression" => receiver.children().into_iter().next()?,
             b"reference_expression" => receiver.field(b"value")?,
+            b"try_expression" if !tried => {
+                tried = true;
+                receiver.children().into_iter().next()?
+            }
             _ => break,
         };
     }
@@ -922,19 +1034,22 @@ fn chain(call: Node, src: &[u8], cx: &Context) -> Option<Pending> {
                 return None;
             }
             let ty = segments(function.field(b"path")?, src)?;
-            let associated = function.field(b"name")?;
-            (ty, Built::Call(text(associated, src)?))
+            let associated = text(function.field(b"name")?, src)?;
+            (
+                ty,
+                if tried {
+                    Built::Tried(associated)
+                } else {
+                    Built::Call(associated)
+                },
+            )
         }
         _ => return None,
     };
-    finish(
-        path,
-        built,
-        text(method, src)?,
-        method.start()..method.end(),
-        callee.start()..callee.end(),
-        cx,
-    )
+    if tried && built == Built::Literal {
+        return None;
+    }
+    finish(path, built, name, at, callee.start()..callee.end(), cx)
 }
 
 /// A chain whose receiver type is spelled `path`: `Self`, or a path whose
@@ -993,7 +1108,7 @@ fn token_chains(tokens: &[Node], src: &[u8], cx: &Context, out: &mut Vec<Pending
         let (Some(name), call) = (text(method, src), tokens[start].start()..method.end()) else {
             continue;
         };
-        if let Some(found) = finish(path, built, name, method.start()..method.end(), call, cx) {
+        if let Some(found) = finish(path, built, name, name_range(method, src), call, cx) {
             out.push(found);
         }
     }
@@ -1003,33 +1118,50 @@ fn token_chains(tokens: &[Node], src: &[u8], cx: &Context, out: &mut Vec<Pending
 /// parentheses and references: the index of its first token, the path of
 /// its type and how it is built.
 fn token_receiver(tokens: &[Node], src: &[u8]) -> Option<(usize, Vec<String>, Built)> {
-    let (&last, rest) = tokens.split_last()?;
-    let end = rest.len();
-    if opens(last, b'{', src) {
-        let (start, segments) = token_path(rest, src)?;
-        return bounded(tokens, start).then_some((start, segments, Built::Literal));
+    // Each parenthesized receiver around the next: its index in `tokens`.
+    let mut outer = None;
+    let mut inner = tokens.to_vec();
+    for _ in 0..LIMIT {
+        let (&last, rest) = inner.split_last()?;
+        let end = rest.len();
+        let found = if opens(last, b'{', src) {
+            let (start, segments) = token_path(rest, src)?;
+            bounded(&inner, start).then_some((start, segments, Built::Literal))
+        } else if !opens(last, b'(', src) {
+            None
+        } else if end >= 3 && rest[end - 1].ty() == b"identifier" && rest[end - 2].ty() == b"::" {
+            let (start, segments) = token_path(&rest[..end - 2], src)?;
+            let associated = text(rest[end - 1], src)?;
+            bounded(&inner, start).then_some((start, segments, Built::Call(associated)))
+        } else {
+            // A parenthesized receiver, not the arguments of a call or of
+            // a macro invocation.
+            let invoked =
+                end >= 2 && rest[end - 1].ty() == b"!" && rest[end - 2].ty() == b"identifier";
+            if !bounded(&inner, end) || invoked {
+                return None;
+            }
+            // Its receiver must fill the parentheses.
+            if outer.is_some_and(|_| end != 0) {
+                return None;
+            }
+            outer.get_or_insert(end);
+            let mut next = inside(last);
+            let skip = next
+                .iter()
+                .take_while(|t| matches!(t.ty(), b"&" | b"&&" | b"mutable_specifier"))
+                .count();
+            next.drain(..skip);
+            inner = next;
+            continue;
+        };
+        let (start, ty, built) = found?;
+        return match outer {
+            None => Some((start, ty, built)),
+            Some(at) => (start == 0).then_some((at, ty, built)),
+        };
     }
-    if !opens(last, b'(', src) {
-        return None;
-    }
-    if end >= 3 && rest[end - 1].ty() == b"identifier" && rest[end - 2].ty() == b"::" {
-        let (start, segments) = token_path(&rest[..end - 2], src)?;
-        let associated = text(rest[end - 1], src)?;
-        return bounded(tokens, start).then_some((start, segments, Built::Call(associated)));
-    }
-    // A parenthesized receiver, not the arguments of a call.
-    if !bounded(tokens, end) {
-        return None;
-    }
-    let mut inner = inside(last);
-    while inner
-        .first()
-        .is_some_and(|t| matches!(t.ty(), b"&" | b"&&" | b"mutable_specifier"))
-    {
-        inner.remove(0);
-    }
-    let (start, ty, built) = token_receiver(&inner, src)?;
-    (start == 0).then_some((end, ty, built))
+    None
 }
 
 /// The path of identifiers joined by `::` that ends `tokens`, from an
@@ -1083,25 +1215,47 @@ fn opens(n: Node, delimiter: u8, src: &[u8]) -> bool {
 }
 
 /// The segments of a path: `Foo`, `Self`, `crate::item::Item`, `Foo<T>` or
-/// `Foo::<T>`. `None` for any other shape, such as a qualified
-/// `<T as Trait>` path or one from the extern prelude (`::m::Foo`).
+/// `Foo::<T>`; one from the extern prelude (`::m::Foo`) starts with a `::`
+/// segment. `None` for any other shape, such as a qualified `<T as Trait>`
+/// path.
 fn segments(n: Node, src: &[u8]) -> Option<Vec<String>> {
-    match n.ty() {
-        b"identifier" | b"type_identifier" | b"crate" | b"self" | b"super" => {
-            Some(vec![text(n, src)?])
+    let mut path = Vec::new();
+    let mut n = n;
+    for _ in 0..LIMIT {
+        match n.ty() {
+            b"identifier" | b"type_identifier" | b"crate" | b"self" | b"super" => {
+                path.push(text(n, src)?);
+                path.reverse();
+                return Some(path);
+            }
+            b"scoped_identifier" | b"scoped_type_identifier" => {
+                path.push(text(n.field(b"name")?, src)?);
+                match n.field(b"path") {
+                    Some(inner) => n = inner,
+                    None => {
+                        path.push("::".to_owned());
+                        path.reverse();
+                        return Some(path);
+                    }
+                }
+            }
+            b"generic_type" | b"generic_type_with_turbofish" => n = n.field(b"type")?,
+            _ => return None,
         }
-        b"scoped_identifier" | b"scoped_type_identifier" => {
-            let mut path = segments(n.field(b"path")?, src)?;
-            path.push(text(n.field(b"name")?, src)?);
-            Some(path)
-        }
-        b"generic_type" | b"generic_type_with_turbofish" => segments(n.field(b"type")?, src),
-        _ => None,
     }
+    None
 }
 
+/// A name as the tree reads it; a raw identifier `r#name` is `name`.
 fn text(n: Node, src: &[u8]) -> Option<String> {
-    std::str::from_utf8(n.text(src)).ok().map(str::to_owned)
+    let name = std::str::from_utf8(n.text(src)).ok()?;
+    Some(name.strip_prefix("r#").unwrap_or(name).to_owned())
+}
+
+/// Where a name's text starts and ends, after the `r#` of a raw identifier.
+fn name_range(n: Node, src: &[u8]) -> Range<usize> {
+    let raw = n.text(src).starts_with(b"r#");
+    n.start() + if raw { 2 } else { 0 }..n.end()
 }
 
 #[cfg(test)]

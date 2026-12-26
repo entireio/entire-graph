@@ -5,6 +5,26 @@ name = "shapes"
 version = "0.1.0"
 edition = "2021"
 
+file "engine/Cargo.toml" 89
+[package]
+name = "engine-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "kernel"
+
+file "engine/src/lib.rs" 115
+pub struct Engine {}
+
+impl Engine {
+    pub fn new() -> Self {
+        Engine {}
+    }
+
+    pub fn run(&self) {}
+}
+
 file "src/generic.rs" 349
 use crate::Make;
 
@@ -55,13 +75,14 @@ impl Item {
     pub fn only_item(&self) {}
 }
 
-file "src/lib.rs" 1816
+file "src/lib.rs" 1831
 mod generic;
 mod item;
 pub mod macros;
 mod modules;
 mod other;
 mod shadow;
+mod workspace;
 
 use crate::item::Item;
 
@@ -334,7 +355,7 @@ impl Other {
     pub fn only_other(&self) {}
 }
 
-file "src/shadow.rs" 144
+file "src/shadow.rs" 218
 use crate::macros::Holder;
 
 macro_rules! println {
@@ -343,5 +364,165 @@ macro_rules! println {
 
 pub fn shadowed() {
     println!("{:?}", Holder::make().hold());
+}
+
+pub fn qualified() {
+    std::println!("{:?}", Holder::make().hold());
+}
+
+file "src/workspace.rs" 1467
+use kernel::Engine;
+use serde::Gear;
+use twin::Cog;
+use widget_kit::Widget;
+
+use crate::macros::Holder;
+
+pub fn imported() {
+    Widget::new().spin();
+}
+
+pub fn qualified() {
+    widget_kit::Widget {}.spin();
+}
+
+pub fn absolute() {
+    ::widget_kit::Widget::new().spin();
+}
+
+pub fn imported_local() {
+    let w = Widget::new();
+    w.spin();
+}
+
+pub fn by_lib_name() {
+    Engine::new().run();
+}
+
+pub fn outside_crate() {
+    Gear::new().turn();
+}
+
+pub fn twin_crate() {
+    Cog::new().grind();
+}
+
+pub fn raw_type() {
+    r#Holder::make().hold();
+}
+
+pub fn logged() {
+    log::info!("{:?}", Holder::make().hold());
+}
+
+pub fn traced() {
+    tracing::debug!("{:?}", Holder {}.hold());
+}
+
+pub struct Opened {}
+
+impl Opened {
+    pub fn open() -> Result<Self, ()> {
+        Ok(Opened {})
+    }
+
+    pub fn len(&self) -> usize {
+        0
+    }
+}
+
+pub fn tried_local() -> Result<(), ()> {
+    let o = Opened::open()?;
+    o.len();
+    Ok(())
+}
+
+pub fn tried_chain() -> Result<(), ()> {
+    Opened::open()?.len();
+    Ok(())
+}
+
+pub fn stringified() {
+    println!("{}", stringify!(Opened {}).len());
+}
+
+pub trait Build {
+    type Product;
+    fn build() -> Self::Product;
+}
+
+pub struct Product {}
+
+impl Product {
+    pub fn len(&self) -> usize {
+        0
+    }
+}
+
+pub struct Builder {}
+
+impl Build for Builder {
+    type Product = Opened;
+    fn build() -> Self::Product {
+        Opened {}
+    }
+}
+
+pub fn associated_local() {
+    let p = Builder::build();
+    p.len();
+}
+
+file "twins/a/Cargo.toml" 59
+[package]
+name = "twin"
+version = "0.1.0"
+edition = "2021"
+
+file "twins/a/src/lib.rs" 108
+pub struct Cog {}
+
+impl Cog {
+    pub fn new() -> Self {
+        Cog {}
+    }
+
+    pub fn grind(&self) {}
+}
+
+file "twins/b/Cargo.toml" 59
+[package]
+name = "twin"
+version = "0.2.0"
+edition = "2021"
+
+file "twins/b/src/lib.rs" 20
+pub fn nothing() {}
+
+file "widgets/Cargo.toml" 65
+[package]
+name = "widget-kit"
+version = "0.1.0"
+edition = "2021"
+
+file "widgets/src/lib.rs" 227
+pub struct Widget {}
+
+impl Widget {
+    pub fn new() -> Self {
+        Widget {}
+    }
+
+    pub fn spin(&self) {}
+}
+
+pub struct Gear {}
+
+impl Gear {
+    pub fn new() -> Self {
+        Gear {}
+    }
+
+    pub fn turn(&self) {}
 }
 

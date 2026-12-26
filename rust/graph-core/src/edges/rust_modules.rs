@@ -41,6 +41,9 @@ pub(super) struct Registry {
     ambiguous_uses: HashMap<String, HashSet<String>>,
     // Per crate: dependency name used in code -> package name.
     renames: HashMap<String, HashMap<String, String>>,
+    // Each name code uses for a package (its package name and its [lib]
+    // name), with the package of every manifest that declares it.
+    names: HashMap<String, Vec<String>>,
 }
 
 // Cargo's auto-discovered target directories, relative to the package.
@@ -74,6 +77,8 @@ fn crate_name(name: &str) -> String {
 struct Manifest {
     package: String,
     lib: String,
+    // The [lib] name, the name code uses for the library when it differs.
+    lib_name: String,
     // Dependency key used in code -> package name, where they differ.
     renames: HashMap<String, String>,
     // The same for [workspace.dependencies], which members inherit.
@@ -190,6 +195,11 @@ fn manifest(content: &str) -> Manifest {
         } else if section == "[lib]" && key.trim().eq_ignore_ascii_case("path") && m.lib.is_empty()
         {
             m.lib = value.to_owned();
+        } else if section == "[lib]"
+            && key.trim().eq_ignore_ascii_case("name")
+            && m.lib_name.is_empty()
+        {
+            m.lib_name = crate_name(value);
         } else if section == "[package]" && value.eq_ignore_ascii_case("false") {
             let kind = match key.trim() {
                 "autobins" => "src/bin",
@@ -592,6 +602,7 @@ impl Registry {
             let Manifest {
                 package,
                 lib,
+                lib_name,
                 renames,
                 inherited,
                 targets: paths,
@@ -641,6 +652,16 @@ impl Registry {
             this.packages.push(dir.to_owned());
             packages.insert(dir.to_owned(), package.clone());
             this.crates.insert(package.clone());
+            this.names
+                .entry(package.clone())
+                .or_default()
+                .push(package.clone());
+            if !lib_name.is_empty() && lib_name != package {
+                this.names
+                    .entry(lib_name.clone())
+                    .or_default()
+                    .push(package.clone());
+            }
             this.roots.push((format!("{root}/"), package.clone()));
         }
         // One pass finds tests/name/main.rs targets of every package.
@@ -973,6 +994,63 @@ impl Registry {
         !rooted || re!(r"(?:^|/)src/bin/(?:[^/]+\.rs|[^/]+/main\.rs)$").is_match(path)
     }
 
+    // The crate a Rust file belongs to and its module path from that
+    // crate's root, as `crate::` names them. A file outside every source
+    // root and target is the root of a crate of its own, keyed by its path,
+    // as an exact `crate` lookup reads it. None for a module several crates
+    // load, or a crate whose name more than one manifest declares.
+    pub fn place(&self, path: &str) -> Option<(String, Vec<String>)> {
+        let (current, krate) = self.scope(path)?;
+        let rooted = self.in_library(path)
+            || self.target(path).is_some()
+            || self.explicit.contains_key(path)
+            || self.reached.contains_key(path);
+        if !rooted {
+            return self
+                .crate_roots
+                .contains_key(path)
+                .then(|| (path.to_owned(), Vec::new()));
+        }
+        // A module several flat roots load names no single crate.
+        if krate.ends_with('/') {
+            return None;
+        }
+        let package = krate.split('#').next().unwrap_or_default();
+        if self.names.get(package).is_some_and(|p| p.len() > 1) {
+            return None;
+        }
+        let module = if current == krate {
+            ""
+        } else if krate.is_empty() {
+            current.as_str()
+        } else {
+            current.strip_prefix(&krate)?.strip_prefix("::")?
+        };
+        let module = module
+            .split("::")
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Some((krate, module))
+    }
+
+    // The package of this repository the first segment `head` of a path in
+    // `path` names: a package name or [lib] name, or a dependency key that
+    // renames one. None when no manifest, or more than one, declares it.
+    pub fn crate_named(&self, path: &str, head: &str) -> Option<String> {
+        let (_, cargo) = self.context(path);
+        let cargo = cargo.split('#').next().unwrap_or_default();
+        let name = self
+            .renames
+            .get(cargo)
+            .and_then(|r| r.get(head))
+            .map_or(head, String::as_str);
+        match self.names.get(name).map(Vec::as_slice) {
+            Some([package]) => Some(package.clone()),
+            _ => None,
+        }
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
         self.lookup(path, spec, false)
     }
@@ -1135,6 +1213,65 @@ mod tests {
             &mut |r| edges.push(r.to_id),
         );
         assert_eq!(edges, ["external:import:core::{fmt, mem}"]);
+    }
+
+    #[test]
+    fn files_are_placed_in_their_crate_and_crates_named_by_their_manifests() {
+        let inputs = [
+            ("Cargo.toml", "[package]\nname = \"app\""),
+            ("src/lib.rs", ""),
+            ("src/a/mod.rs", ""),
+            ("src/a/b.rs", ""),
+            ("src/bin/tool.rs", ""),
+            ("tests/it.rs", ""),
+            (
+                "core/Cargo.toml",
+                "[package]\nname = 'my-core'\n[lib]\nname = 'kernel'\npath = 'lib.rs'",
+            ),
+            ("core/lib.rs", ""),
+            ("core/config.rs", ""),
+            ("twin/one/Cargo.toml", "[package]\nname = \"twin\""),
+            ("twin/one/src/lib.rs", ""),
+            ("twin/two/Cargo.toml", "[package]\nname = \"twin\""),
+            ("twin/two/src/lib.rs", ""),
+            ("loose/x.rs", ""),
+        ];
+        let inv = Inventory {
+            files: inputs
+                .into_iter()
+                .map(|(path, content)| File {
+                    path: path.into(),
+                    content: content.into(),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        let registry = Registry::new(&inv);
+        let place = |path: &str| {
+            registry
+                .place(path)
+                .map(|(krate, module)| format!("{krate}::{}", module.join("::")))
+        };
+        assert_eq!(place("src/lib.rs").as_deref(), Some("app::"));
+        assert_eq!(place("src/a/mod.rs").as_deref(), Some("app::a"));
+        assert_eq!(place("src/a/b.rs").as_deref(), Some("app::a::b"));
+        assert_eq!(
+            place("src/bin/tool.rs").as_deref(),
+            Some("app#src/bin/tool::")
+        );
+        assert_eq!(place("tests/it.rs").as_deref(), Some("app#tests/it::"));
+        assert_eq!(place("core/config.rs").as_deref(), Some("my_core::config"));
+        // Two manifests declare `twin`; a file no manifest owns is a crate
+        // root of its own.
+        assert_eq!(place("twin/one/src/lib.rs"), None);
+        assert_eq!(place("loose/x.rs").as_deref(), Some("loose/x.rs::"));
+        let named = |head: &str| registry.crate_named("src/lib.rs", head);
+        assert_eq!(named("my_core").as_deref(), Some("my_core"));
+        assert_eq!(named("kernel").as_deref(), Some("my_core"));
+        assert_eq!(named("app").as_deref(), Some("app"));
+        assert_eq!(named("twin"), None);
+        assert_eq!(named("serde"), None);
     }
 
     #[test]

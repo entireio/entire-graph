@@ -462,7 +462,7 @@ corpus/case-1688 A TypeScript parameter shadows an unrelated class of the same n
 corpus/case-1732 C++ function prototypes do not create file-level invocations
 - file:ui/text.hpp -> C++:ui/text.cpp:function:text_size
 
-cases/rust-same-expression-receiver Rust binds a method call on a struct literal or an associated call's result to the type its path names, with Self, references, imported, qualified and block-local types, and withholds it when the type or return type is unknown or the tokens are not evaluated
+cases/rust-same-expression-receiver Rust binds a method call on a struct literal or an associated call's result to the type its path names, with Self, references, imported, qualified, block-local and workspace-crate types and results unwrapped by ?, and withholds it when the type or return type is unknown or the tokens are not evaluated
 + Rust:src/lib.rs:method:Foo.self_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred
 + Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Foo.bar type_inferred
 + Rust:src/lib.rs:method:Foo.named_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred
@@ -510,3 +510,19 @@ cases/rust-same-expression-receiver Rust binds a method call on a struct literal
 - Rust:src/shadow.rs:function:shadowed -> Rust:src/macros.rs:method:Holder.hold
 - Rust:src/generic.rs:function:param -> Rust:src/generic.rs:method:T.poke
 - Rust:src/generic.rs:function:future -> Rust:src/generic.rs:method:Fut.poll_it
++ Rust:src/workspace.rs:function:imported -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred
++ Rust:src/workspace.rs:function:qualified -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred
++ Rust:src/workspace.rs:function:absolute -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred
++ Rust:src/workspace.rs:function:imported_local -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred
++ Rust:src/workspace.rs:function:by_lib_name -> Rust:engine/src/lib.rs:method:Engine.run type_inferred
++ Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.hold type_inferred
++ Rust:src/workspace.rs:function:tried_local -> Rust:src/workspace.rs:method:Opened.len type_inferred
++ Rust:src/workspace.rs:function:tried_chain -> Rust:src/workspace.rs:method:Opened.len type_inferred
++ Rust:src/shadow.rs:function:qualified -> Rust:src/macros.rs:method:Holder.hold type_inferred
+- Rust:src/workspace.rs:function:outside_crate -> Rust:widgets/src/lib.rs:method:Gear.turn
+- Rust:src/workspace.rs:function:outside_crate -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0
+- Rust:src/workspace.rs:function:twin_crate -> Rust:twins/a/src/lib.rs:method:Cog.grind
+- Rust:src/workspace.rs:function:logged -> Rust:src/macros.rs:method:Holder.hold
+- Rust:src/workspace.rs:function:traced -> Rust:src/macros.rs:method:Holder.hold
+- Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Product.len
+- Rust:src/workspace.rs:function:stringified -> Rust:src/workspace.rs:method:Opened.len

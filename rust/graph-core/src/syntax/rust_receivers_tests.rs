@@ -1,17 +1,25 @@
 use super::*;
 
-fn parse(path: &str, src: &str) -> Facts {
+/// The facts of a file at module path `module` of its crate.
+fn parse_in(module: Option<&[&str]>, src: &str) -> Facts {
     let file = File {
-        path: path.into(),
+        path: "src/lib.rs".into(),
         language: "Rust".into(),
         ..Default::default()
     };
-    facts(&file, src, None).unwrap()
+    let module = module.map(|m| m.iter().map(|s| (*s).to_owned()).collect());
+    facts(&file, src, None, module).unwrap()
+}
+
+/// The facts of a crate root.
+fn parse(src: &str) -> Facts {
+    parse_in(Some(&[]), src)
 }
 
 /// A type as the tests spell it: `Dup@3` for the one declared on line 3 of
-/// the file, `Dup in src/::m` for one of module `m` of another file, with
-/// `only` when only a type at that module will do.
+/// the file, `Dup in crate::m` for one of module `m` of another file of the
+/// crate, `Vec3 in glam::` for one of another crate, with `only` when only
+/// a type at that module will do.
 fn spell(src: &str, ty: &TypeRef) -> String {
     match ty {
         TypeRef::Here { name, end } => {
@@ -19,24 +27,29 @@ fn spell(src: &str, ty: &TypeRef) -> String {
         }
         TypeRef::Elsewhere {
             name,
-            module: (krate, path),
+            module: (root, path),
             exact,
         } => format!(
-            "{name} in {krate}::{}{}",
+            "{name} in {}::{}{}",
+            match root {
+                Root::Own => "crate",
+                Root::Crate(name) => name,
+            },
             path.join("::"),
             if *exact { " only" } else { "" }
         ),
     }
 }
 
-fn read_at(path: &str, src: &str) -> Vec<(String, String, String)> {
-    parse(path, src)
+fn read_in(module: Option<&[&str]>, src: &str) -> Vec<(String, String, String)> {
+    parse_in(module, src)
         .chains
         .into_iter()
         .filter_map(|c| {
             let built = match c.built {
                 Built::Literal => "{}".to_owned(),
                 Built::Call(f) => format!("::{f}()"),
+                Built::Tried(f) => format!("::{f}()?"),
             };
             assert_eq!(src[c.method.clone()], c.name);
             Some((c.name, spell(src, c.ty.as_ref()?), built))
@@ -45,7 +58,7 @@ fn read_at(path: &str, src: &str) -> Vec<(String, String, String)> {
 }
 
 fn read(src: &str) -> Vec<(String, String, String)> {
-    read_at("src/lib.rs", src)
+    read_in(Some(&[]), src)
 }
 
 fn row(method: &str, ty: &str, built: &str) -> (String, String, String) {
@@ -201,17 +214,30 @@ fn f() {
  ::ext::Foo {}.go();
 }";
     assert_eq!(
-        read_at("crates/k/src/a/b.rs", src),
+        read_in(Some(&["a", "b"]), src),
         [
-            row("go", "Other in crates/k/src/::other", "::make()"),
-            row("go", "Sibling in crates/k/src/::a", "{}"),
-            row("go", "Foo in crates/k/src/::m", "::new()"),
-            row("go", "Top in crates/k/src/::", "{}"),
-            row("go", "Deep in crates/k/src/::a::b::inner", "{}"),
+            row("go", "Other in crate::other", "::make()"),
+            row("go", "Sibling in crate::a", "{}"),
+            row("go", "Foo in crate::m", "::new()"),
+            row("go", "Top in crate::", "{}"),
+            row("go", "Deep in crate::a::b::inner", "{}"),
+            row("go", "Foo in ext::", "{}"),
+            row("go", "Foo in std::", "{}"),
+            row("go", "Foo in ext::", "{}"),
         ]
     );
-    // Another crate's types, its glob imports and the prelude name nothing
-    // a namesake of this repository could stand for.
+    // Without the file's module path, `crate::`, `super::` and `mod m;`
+    // name nothing; another crate still does.
+    assert_eq!(
+        read_in(None, src),
+        [
+            row("go", "Foo in ext::", "{}"),
+            row("go", "Foo in std::", "{}"),
+            row("go", "Foo in ext::", "{}")
+        ]
+    );
+    // Another crate's types and its glob imports name that crate, which
+    // the caller resolves; the prelude names nothing.
     let src = "use glam::Vec3; mod shapes; mod forms;
 fn f() { Vec3::new().len(); Vec::new().push(1); Box::new(1).leak(); }
 fn g() -> glam::Vec3 { todo!() }
@@ -226,28 +252,26 @@ fn five() { use glam::*; Circle {}.area(); }";
     assert_eq!(
         read(src),
         [
-            row("area", "Circle in src/::shapes only", "{}"),
-            row("area", "Circle in src/::shapes only", "{}"),
+            row("len", "Vec3 in glam::", "::new()"),
+            row("area", "Circle in crate::shapes only", "{}"),
+            row("area", "Circle in crate::shapes only", "{}"),
+            row("area", "Circle in glam:: only", "{}"),
         ]
     );
-    let found = parse("src/lib.rs", src);
-    assert!(found.returns.iter().all(|(_, r)| *r == Returns::Unknown));
+    let found = parse(src);
+    let named: Vec<_> = found
+        .returns
+        .iter()
+        .filter_map(|(_, r)| match r {
+            Returns::Named(ty) => Some(spell(src, ty)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(named, ["Vec3 in glam::"]);
     // From the crate root, `crate::` leads back into the file.
     let src = "mod m { pub struct Foo; }
 fn f() { crate::m::Foo {}.go(); super::Foo {}.go(); }";
     assert_eq!(read(src), [row("go", "Foo@1", "{}")]);
-}
-
-#[test]
-fn file_paths_give_the_crate_and_module() {
-    let module = |p: &str| file_module(p).map(|(k, m)| format!("{k}::{}", m.join("::")));
-    assert_eq!(module("src/lib.rs").as_deref(), Some("src/::"));
-    assert_eq!(module("src/a/mod.rs").as_deref(), Some("src/::a"));
-    assert_eq!(module("x/src/a/b.rs").as_deref(), Some("x/src/::a::b"));
-    assert_eq!(module("src/bin/tool.rs").as_deref(), Some("src/bin/tool::"));
-    assert_eq!(module("main.rs").as_deref(), Some("/::"));
-    assert_eq!(module("tests/it.rs"), None);
-    assert_eq!(module("src/a-b.rs"), None);
 }
 
 #[test]
@@ -290,7 +314,7 @@ pub fn qualified() { other::println!(\"{}\", Foo {}.bar()); concat!(Foo {}.bar()
 #[derive(Holder::make().hold())]
 struct Attr;";
     assert_eq!(read(src), []);
-    let facts = parse("src/lib.rs", src);
+    let facts = parse(src);
     for needle in ["Self::new().bar", "Holder::make().hold", "Baz::$f"] {
         let at = src.find(needle).unwrap();
         assert!(facts.unread_at(at), "{needle}");
@@ -321,7 +345,7 @@ fn f() { assert!(x.Foo::new().bar(), make(Foo {}).baz(), Shape::Circle {}.area()
 #[test]
 fn calls_record_their_innermost_function_item() {
     let src = "struct Foo; fn outer() { fn inner() { Foo::new().bar(); } Foo {}.baz(); }";
-    let found = parse("src/lib.rs", src).chains;
+    let found = parse(src).chains;
     let inner = src.find("fn inner").unwrap();
     let outer = src.find("fn outer").unwrap();
     assert_eq!(found[0].function.as_ref().unwrap().start, inner);
@@ -348,9 +372,12 @@ impl<T> Foo<T> {
  fn k() -> T::Output { todo!() }
  async fn l() -> Self { todo!() }
  fn n() -> b::Dup { todo!() }
+ fn t() -> Result<Self, ()> { todo!() }
+ fn u() -> std::io::Result<&'static Item> { todo!() }
+ fn v() -> Option<T> { todo!() }
 }
 fn j() -> Self { todo!() }";
-    let found = parse("src/lib.rs", src);
+    let found = parse(src);
     let returns = |name: &str| {
         let start = src
             .find(&format!("fn {name}("))
@@ -361,6 +388,11 @@ fn j() -> Self { todo!() }";
         found.returns(range.clone()).map(|r| match r {
             Returns::SelfType => "Self".to_owned(),
             Returns::Named(ty) => spell(src, ty),
+            Returns::Tried(held) => match held.as_ref() {
+                Returns::SelfType => "Self?".to_owned(),
+                Returns::Named(ty) => format!("{}?", spell(src, ty)),
+                _ => "??".to_owned(),
+            },
             Returns::Unknown => "?".to_owned(),
         })
     };
@@ -376,6 +408,10 @@ fn j() -> Self { todo!() }";
     assert_eq!(returns("k").as_deref(), Some("?"));
     assert_eq!(returns("l").as_deref(), Some("?"));
     assert_eq!(returns("n").as_deref(), Some("Dup@4"));
+    // `?` unwraps what a `Result` or `Option` holds.
+    assert_eq!(returns("t").as_deref(), Some("Self?"));
+    assert_eq!(returns("u").as_deref(), Some("Item@2?"));
+    assert_eq!(returns("v").as_deref(), Some("??"));
     // `Self` outside an impl names nothing; the walk still records it.
     assert_eq!(returns("j").as_deref(), Some("Self"));
 }
@@ -397,4 +433,141 @@ fn aliases_leading_through_one_another_stay_bounded() {
     assert!(started.elapsed() < std::time::Duration::from_secs(5));
     assert!(found.contains(&row("baz", "Foo@1", "{}")), "{found:?}");
     assert!(!found.iter().any(|(m, _, _)| m == "go"), "{found:?}");
+}
+
+#[test]
+fn macros_name_the_standard_one_by_one_rule() {
+    // A file-local `println` shadows the bare name only; a path through a
+    // standard crate still names the standard macro, and so does one
+    // nested in another standard macro's arguments.
+    let src = "struct Foo;
+macro_rules! println { ($($t:tt)*) => {}; }
+fn f() {
+ println!(\"{}\", Foo {}.shadowed());
+ std::println!(\"{}\", Foo {}.qualified());
+ ::core::assert!(Foo {}.absolute());
+ assert!(std::format!(\"{}\", Foo {}.nested()).is_empty());
+ assert!(other::format!(\"{}\", Foo {}.foreign()).is_empty());
+}";
+    assert_eq!(
+        read(src),
+        [
+            row("qualified", "Foo@1", "{}"),
+            row("absolute", "Foo@1", "{}"),
+            row("nested", "Foo@1", "{}"),
+        ]
+    );
+    let facts = parse(src);
+    for needle in ["Foo {}.shadowed", "Foo {}.foreign"] {
+        assert!(facts.unread_at(src.find(needle).unwrap()), "{needle}");
+    }
+    assert!(!facts.unread_at(src.find("Foo {}.qualified").unwrap()));
+    // A module or import named like a standard crate takes its paths;
+    // `::std::` still names the standard crate.
+    let src = "struct Foo;
+mod std { }
+use other as core;
+fn f() {
+ std::println!(\"{}\", Foo {}.module());
+ core::assert!(Foo {}.import());
+ ::std::assert!(Foo {}.absolute());
+}";
+    assert_eq!(read(src), [row("absolute", "Foo@1", "{}")]);
+}
+
+#[test]
+fn a_macro_inside_standard_arguments_is_no_receiver() {
+    // `stringify!(Foo {})` is a string: neither `.len()` after it nor the
+    // tokens inside it are a call on `Foo`.
+    let src = "struct Foo;
+fn f() {
+ println!(\"{}\", stringify!(Foo {}).len());
+ assert!(stringify!(Foo {}.inside()).is_empty());
+ assert!(!(Foo {}).ok());
+}";
+    assert_eq!(read(src), [row("ok", "Foo@1", "{}")]);
+    let facts = parse(src);
+    assert!(facts.unread_at(src.find("Foo {}.inside").unwrap()));
+    assert!(facts.unread_at(src.find("Foo {}).len").unwrap()));
+}
+
+#[test]
+fn a_raw_identifier_is_its_name() {
+    let src = "struct r#Foo; mod r#m { pub struct Bar; }
+fn f() { r#Foo::new().r#bar(); r#Foo {}.go(); m::Bar {}.go(); r#m::r#Bar {}.go(); }
+fn g() { assert!(r#Foo {}.r#tok()); }";
+    assert_eq!(
+        read(src),
+        [
+            row("bar", "Foo@1", "::new()"),
+            row("go", "Foo@1", "{}"),
+            row("go", "Bar@1", "{}"),
+            row("go", "Bar@1", "{}"),
+            row("tok", "Foo@1", "{}"),
+        ]
+    );
+}
+
+// Input nested 10,000 deep, past the walk limit, must not exhaust a small
+// thread stack (the Windows default is 1 MiB): no walk here recurses over
+// the input's depth. Calls nearer the top are still read.
+#[test]
+fn deep_nesting_fits_a_small_stack() {
+    let depth = 10_000;
+    let mut src = String::from("struct Foo;\nfn top() { Foo {}.ok(); }\n");
+    let open = |s: &str| s.repeat(depth);
+    // Token trees in an evaluating macro's arguments.
+    src.push_str(&format!(
+        "fn a() {{ println!(\"{{}}\", {}0{}); }}\n",
+        open("["),
+        open("]")
+    ));
+    // Parentheses around a receiver among those tokens.
+    src.push_str(&format!(
+        "fn b() {{ assert!({}Foo {{}}{}.go()); }}\n",
+        open("("),
+        open(")")
+    ));
+    // Parentheses around a receiver in the tree.
+    src.push_str(&format!(
+        "fn c() {{ {}Foo {{}}{}.go(); }}\n",
+        open("("),
+        open(")")
+    ));
+    // Nested `use` lists, inline modules, blocks and a long path.
+    src.push_str(&format!("use {}Foo{};\n", open("a::{"), open("}")));
+    src.push_str(&format!("{}{}\n", open("mod m { "), open("}")));
+    src.push_str(&format!(
+        "fn d() {{ {}Foo {{}}.go();{} }}\n",
+        open("{ "),
+        open(" }")
+    ));
+    src.push_str(&format!("fn e() {{ {}Foo {{}}.go(); }}\n", open("self::")));
+    src.push_str(&format!("fn g() -> {}Foo {{ todo!() }}\n", open("self::")));
+    let found = std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || read(&src))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(found.contains(&row("ok", "Foo@1", "{}")), "{found:?}");
+}
+
+#[test]
+fn a_call_unwrapped_by_question_mark_is_recorded() {
+    let src = "struct Foo;
+impl Foo { fn open() -> Result<Self, ()> { todo!() } }
+fn f() -> Result<(), ()> { Foo::open()?.bar(); let x = Foo::open()?; (&Foo::open()?).baz(); Foo {}.ok(); Ok(()) }";
+    assert_eq!(
+        read(src),
+        [
+            row("bar", "Foo@1", "::open()?"),
+            row("baz", "Foo@1", "::open()?"),
+            row("ok", "Foo@1", "{}"),
+        ]
+    );
+    let facts = parse(src);
+    let calls: Vec<_> = src.match_indices("Foo::open()").map(|(at, _)| at).collect();
+    assert!(calls.iter().all(|&at| facts.tried(at)), "{calls:?}");
+    assert!(!facts.tried(src.find("Foo {}").unwrap()));
 }

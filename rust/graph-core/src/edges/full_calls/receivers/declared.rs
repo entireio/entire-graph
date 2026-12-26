@@ -16,6 +16,12 @@ fn rust_variant_prefix(prefix: &str) -> bool {
         .is_some_and(crate::unicode::capitalised)
 }
 
+// Every Rust file parsed for its chain facts, in order, so a test can
+// count how often each one was.
+#[cfg(test)]
+pub(super) static RUST_FACT_PARSES: std::sync::Mutex<Vec<String>> =
+    std::sync::Mutex::new(Vec::new());
+
 // A matched method name and its offset in the scanned block.
 fn token(m: regex::Match<'_>) -> (&str, usize) {
     (m.as_str(), m.start())
@@ -480,23 +486,11 @@ impl<'a> Calls<'a> {
         idx.lookup(&class.id, method).map(|(to, _)| to)
     }
 
-    // An associated function, including new, can return any type.
-    // Look up its signature on the actual impl.
-    fn rust_factory(&self, idx: &Index<'_>, owner: &'a Symbol, method: &str) -> Option<&'a Symbol> {
-        let (ctor, _) = idx.lookup(&owner.id, method)?;
-        let result = ctor.signature.split_once("->")?.1.trim();
-        let ty = re!(r"^(?:\w+::)*(\w+)(?:<.*>)?(?:\s+where\s+.*)?$").captures(result)?;
-        if &ty[1] == "Self" {
-            Some(owner)
-        } else {
-            self.nearest(idx, owner, &ty[1], None)
-        }
-    }
-
     /// The chained calls and return types of a Rust file, parsed on first
-    /// use and cached while this source file is resolved. `None` when the
-    /// file cannot be parsed in time: its chained calls, and calls that need
-    /// a return type declared in it, then get no edge and the parse failure
+    /// use and cached for the whole run, which every source file shares:
+    /// each Rust file is parsed for them at most once. `None` when the file
+    /// cannot be parsed in time: its chained calls, and calls that need a
+    /// return type declared in it, then get no edge and the parse failure
     /// is recorded.
     fn rust_facts(&self, path: &str) -> Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>> {
         if let Some(found) = self.rust_facts.borrow().get(path) {
@@ -507,9 +501,15 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(path)
         };
-        let facts = file.and_then(|f| {
+        let facts = file.filter(|f| f.language == "Rust").and_then(|f| {
+            #[cfg(test)]
+            RUST_FACT_PARSES
+                .lock()
+                .unwrap()
+                .push(path.to_owned());
             let source = String::from_utf8_lossy(&f.content);
-            match crate::syntax::rust_receivers::facts(f, &source, self.scope_timeout) {
+            let module = self.modules.rust_place(path).map(|(_, module)| module);
+            match crate::syntax::rust_receivers::facts(f, &source, self.scope_timeout, module) {
                 Ok(facts) => Some(std::rc::Rc::new(facts)),
                 Err(mut d) => {
                     d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file get no edge".into();
@@ -528,59 +528,84 @@ impl<'a> Calls<'a> {
     }
 
     /// The type `owner`'s associated function `function` returns, as its
-    /// declaration's syntax tree names it. `None` without a declared type.
+    /// declaration's syntax tree names it, or, when `tried`, the type `?`
+    /// unwraps from it. `None` without a declared type.
     fn rust_returned(
         &self,
         idx: &Index<'_>,
         owner: &'a Symbol,
         function: &str,
+        tried: bool,
     ) -> Option<&'a Symbol> {
         use crate::syntax::rust_receivers::Returns;
         let (declared, _) = idx.lookup(&owner.id, function)?;
         let facts = self.rust_facts(&declared.file_path)?;
-        match facts.returns(declared.source_start_byte..declared.source_end_byte)? {
+        let returns = facts.returns(declared.source_start_byte..declared.source_end_byte)?;
+        let returns = match (returns, tried) {
+            (Returns::Tried(held), true) => held.as_ref(),
+            (Returns::Tried(_), false) | (_, true) => return None,
+            (returns, false) => returns,
+        };
+        match returns {
             Returns::SelfType => Some(owner),
             // Resolved where the function is declared: its file may import
             // the type under a name the caller's file does not.
             Returns::Named(ty) => self.rust_type(&declared.file_path, ty),
-            Returns::Unknown => None,
+            Returns::Tried(_) | Returns::Unknown => None,
         }
     }
 
     /// The type symbol a Rust type path written in `file` names. A type of
-    /// another file is found by its module path in the crate, or else, for
-    /// a path that names that module, as the one Rust type of that name
-    /// outside `file`; when several remain, none.
+    /// another file is found by its crate and module path, as the Rust
+    /// module registry places files and names this repository's crates, or
+    /// else, for a path that names that module, as the one Rust type of
+    /// that name outside `file`; when several remain, none. A path into a
+    /// crate this repository does not declare names nothing.
     fn rust_type(
         &self,
         file: &str,
         ty: &crate::syntax::rust_receivers::TypeRef,
     ) -> Option<&'a Symbol> {
-        use crate::syntax::rust_receivers::TypeRef;
+        use crate::syntax::rust_receivers::{Root, TypeRef};
         fn one<'s>(mut found: impl Iterator<Item = &'s Symbol>) -> Option<&'s Symbol> {
             match (found.next(), found.next()) {
                 (Some(ty), None) => Some(ty),
                 _ => None,
             }
         }
+        // `r#Foo` and `Foo` are one name; a declaration keeps the `r#`.
+        let named = |name: &str| {
+            let raw = format!("r#{name}");
+            self.named(name)
+                .chain(self.named(&raw).collect::<Vec<_>>())
+                .filter(|s| is_type(s))
+        };
         match ty {
-            TypeRef::Here { name, end } => one(self
-                .named(name)
-                .filter(|s| is_type(s) && s.file_path == file && s.source_end_byte == *end)),
+            TypeRef::Here { name, end } => {
+                one(named(name).filter(|s| s.file_path == file && s.source_end_byte == *end))
+            }
             TypeRef::Elsewhere {
                 name,
-                module: (krate, path),
+                module: (root, path),
                 exact,
             } => {
-                let others = self
-                    .named(name)
-                    .filter(|s| is_type(s) && s.language == "Rust" && s.file_path != file);
+                let krate = match root {
+                    Root::Own => self.modules.rust_place(file).map(|(krate, _)| krate),
+                    Root::Crate(head) => self.modules.rust_crate(file, head),
+                }?;
+                let others = named(name).filter(|s| s.language == "Rust" && s.file_path != file);
+                // Only a file whose module the path leads through is parsed.
                 let mut at_path = others.clone().filter(|s| {
-                    self.rust_facts(&s.file_path).is_some_and(|facts| {
-                        facts
-                            .module_of(s.source_end_byte)
-                            .is_some_and(|(k, p)| k == krate && &p == path)
-                    })
+                    let Some((k, module)) = self.modules.rust_place(&s.file_path) else {
+                        return false;
+                    };
+                    k == krate
+                        && path.starts_with(&module)
+                        && self.rust_facts(&s.file_path).is_some_and(|facts| {
+                            facts
+                                .inline_path(s.source_end_byte)
+                                .is_some_and(|inline| path[module.len()..] == *inline)
+                        })
                 });
                 match (at_path.next(), at_path.next()) {
                     (Some(ty), None) => Some(ty),
@@ -605,8 +630,10 @@ impl<'a> Calls<'a> {
     }
 
     /// Whether file offset `at` lies in Rust tokens that are not evaluated
-    /// where they are written: the arguments of a macro outside the
-    /// standard evaluating ones, a `macro_rules!` body or an attribute.
+    /// where they are written: the arguments of a macro that names no
+    /// standard evaluating one, a `macro_rules!` body or an attribute.
+    /// A binary search over the file's facts, which the tree pass parses
+    /// once per run.
     pub(super) fn rust_unread_at(&self, at: usize) -> bool {
         self.rust_facts(&self.source.path)
             .is_some_and(|facts| facts.unread_at(at))
@@ -664,7 +691,8 @@ impl<'a> Calls<'a> {
             };
             let ty = match &c.built {
                 Built::Literal => Some(ty),
-                Built::Call(function) => self.rust_returned(idx, ty, function),
+                Built::Call(function) => self.rust_returned(idx, ty, function, false),
+                Built::Tried(function) => self.rust_returned(idx, ty, function, true),
             };
             if let Some(ty) = ty {
                 out.push((ty, name, at, detail));
@@ -675,7 +703,14 @@ impl<'a> Calls<'a> {
 
     // A let binding becomes visible only after its initializer. Delimiters
     // inside a struct literal or a call must not end the surrounding scope.
-    fn rust_locals(&self, idx: &Index<'_>, from: &Symbol, block: &str, vars: &mut Variables) {
+    fn rust_locals(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        block: &str,
+        offset: usize,
+        vars: &mut Variables,
+    ) {
         if !block.contains("let") {
             return;
         }
@@ -701,16 +736,27 @@ impl<'a> Calls<'a> {
                 if let Some(init) = ctor.captures(value) {
                     tracked.insert(name);
                     if let Some(method) = init.get(3) {
-                        if let Some(ret) = self
-                            .nearest(idx, from, &init[2], None)
-                            .and_then(|t| self.rust_factory(idx, t, method.as_str()))
-                        {
-                            ty = ret.name.clone();
-                            source = Source::Factory;
-                        } else {
-                            // Preserve the existing owner fallback when
-                            // the factory signature is unavailable.
-                            ty = init[2].to_owned();
+                        let owner = self.nearest(idx, from, &init[2], None);
+                        match owner.map(|t| (t, idx.lookup(&t.id, method.as_str()).is_some())) {
+                            // The declared return type, as the chain
+                            // `Owner::method().call()` reads it: none for
+                            // one the tree cannot name.
+                            Some((t, true)) => {
+                                // `let x = Owner::method()?;` binds what
+                                // `?` unwraps.
+                                let tried = self
+                                    .rust_facts(&self.source.path)
+                                    .is_some_and(|f| f.tried(offset + token.end()));
+                                if let Some(ret) =
+                                    self.rust_returned(idx, t, method.as_str(), tried)
+                                {
+                                    ty = ret.name.clone();
+                                    source = Source::Factory;
+                                }
+                            }
+                            // No declaration to read, as for a derived
+                            // `default()`: the owner.
+                            _ => ty = init[2].to_owned(),
                         }
                     } else if !rust_variant_prefix(&init[1]) {
                         ty = init[2].to_owned();
@@ -802,7 +848,7 @@ impl<'a> Calls<'a> {
         };
         if matches!(lang, "Java" | "C++" | "Rust") {
             if lang == "Rust" {
-                self.rust_locals(idx, from, block, vars);
+                self.rust_locals(idx, from, block, offset, vars);
             } else {
                 let params = idx.declared.java_params.get(from.file_path.as_str());
                 // A timeout means we cannot prove that a bare field is

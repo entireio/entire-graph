@@ -1711,6 +1711,14 @@ impl<'a> Calls<'a> {
                 }
                 patterns
             });
+        // A Rust macro's or attribute's tokens start after a `!` or `#`:
+        // a chain before the first one is outside every token tree, and
+        // the unread guard below is not consulted for it.
+        let first_tree = if from.language == "Rust" {
+            block.find(['!', '#'])
+        } else {
+            None
+        };
         let mut seen = HashSet::new();
         for &(depth, ctor, new, ref pattern) in PATTERNS.iter() {
             if new && !block.contains("new") {
@@ -1731,10 +1739,10 @@ impl<'a> Calls<'a> {
                     && (depth == 0
                         && c.get(2)
                             .is_some_and(|m| self.rust_chain_at(offset + m.start()))
-                        || [c.get(0), c.get(depth + 2)]
-                            .into_iter()
-                            .flatten()
-                            .any(|m| self.rust_unread_at(offset + m.start())))
+                        || [c.get(0), c.get(depth + 2)].into_iter().flatten().any(|m| {
+                            first_tree.is_some_and(|t| t < m.start())
+                                && self.rust_unread_at(offset + m.start())
+                        }))
                 {
                     continue;
                 }
