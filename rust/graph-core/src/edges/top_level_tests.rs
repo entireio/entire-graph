@@ -600,6 +600,51 @@ fn ocaml_top_level_call_sees_only_earlier_bindings() {
     );
 }
 
+#[test]
+fn ocaml_top_level_body_respects_local_bindings() {
+    let (_, rows) = snapshot(&[
+        (
+            "shadow.ml",
+            "let helper x = x
+let () = let helper y = y + 1 in ignore (helper 2)
+",
+        ),
+        (
+            "plain.ml",
+            "let helper x = x
+let () = ignore (helper 2)
+",
+        ),
+        (
+            "wild.ml",
+            "let helper x = x
+let _ = List.map (fun helper -> helper 3) []
+let _ = helper 4
+",
+        ),
+    ]);
+    // A local binding in a `let () =` body shadows the outer function.
+    assert!(
+        !calls(&rows, "file:shadow.ml", "shadow.ml:function:helper"),
+        "{rows:#?}"
+    );
+    // Control: the unshadowed call reaches it from the file.
+    assert!(
+        calls(&rows, "file:plain.ml", "plain.ml:function:helper"),
+        "{rows:#?}"
+    );
+    // In `let _ =` bodies, only the call outside the parameter's scope does.
+    let wild: Vec<_> = rows
+        .iter()
+        .filter(|r| r.kind == "CALLS" && r.from_id == "file:wild.ml")
+        .collect();
+    assert_eq!(wild.len(), 1, "{rows:#?}");
+    assert!(
+        wild[0].to_id.ends_with("wild.ml:function:helper"),
+        "{rows:#?}"
+    );
+}
+
 // The calls from the file of one OCaml file, by target name.
 fn ocaml_file_calls(files: &[(&str, &str)], path: &str) -> Vec<String> {
     let (_, rows) = snapshot(files);

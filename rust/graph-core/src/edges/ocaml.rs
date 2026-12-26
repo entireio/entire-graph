@@ -147,7 +147,7 @@ pub(super) fn scan_item(
     source: &str,
     item: std::ops::Range<usize>,
     global: &ByName,
-    opens: &[&str],
+    scope: &Scope<'_>,
     full: bool,
     emit: &mut dyn FnMut(Relation),
 ) {
@@ -159,9 +159,12 @@ pub(super) fn scan_item(
         kind: "function".into(),
         file_path: file.path.as_str().into(),
         end_line: 1 + source[..item.start].matches('\n').count(),
+        // The item sees the bindings that end before it starts.
+        source_start_byte: item.start,
+        source_end_byte: item.end,
         ..Default::default()
     };
-    scan(&from, code, global, opens, full, &mut |mut r| {
+    scan(&from, code, global, scope, full, &mut |mut r| {
         r.confidence = r.confidence.min(0.8);
         r.reason = "top-level call expression resolved to symbol".into();
         for e in &mut r.evidence {

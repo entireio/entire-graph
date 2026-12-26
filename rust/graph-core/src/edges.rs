@@ -1018,12 +1018,14 @@ pub(crate) fn resolve_masked_with_sites(
                 }
             }
         }
-        if let Some(opens) = &opens {
+        if let Some(scope) = &ocaml_scope {
             // Each item is its own range, so a reference position is taken
-            // only from the item that made the call.
+            // only from the item that made the call. Its code has the same
+            // exclusions as a function body, so a local binding shadows.
+            let code = filtered.as_deref().unwrap_or(&source);
             for item in ocaml::top_level_items(f, &source) {
                 specialists::scan(f, item.clone(), sites, emit, |emit| {
-                    ocaml::scan_item(f, &source, item, &global, opens, inv.full, emit)
+                    ocaml::scan_item(f, code, item, &global, scope, inv.full, emit)
                 });
             }
         }
