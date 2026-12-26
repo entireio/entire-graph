@@ -333,6 +333,7 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 		"entire graph query --query x; cd /tmp; \"cd\" -",
 		"entire graph query --repo . --query x; env true --version",
 		"entire graph query --repo . --query x; ./true",
+		"entire graph query --query x; bash -xc true",
 		"entire graph query --repo . --query x; cat README.md >/dev/stdout",
 		"entire graph query --repo . --query x; sed -n p README.md >/dev/stderr",
 	} {

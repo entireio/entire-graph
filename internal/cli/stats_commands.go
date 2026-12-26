@@ -108,6 +108,8 @@ func (b *codexBatch) shellBatch(ctx context.Context, script string, depth int) {
 // shellBatchIn reads one script. unattributed counts none of its commands,
 // as for a nested script that runs under options or after expansion.
 func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string, unattributed bool) {
+	// Options such as -x print, and what the shell runs is unknown.
+	b.ambiguous = b.ambiguous || unattributed
 	// A cd in an && list moves the later members of that list, which run
 	// only if it did. The statements after the list may run without it.
 	listStatement, listPrefix := -1, ""
