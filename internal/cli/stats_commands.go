@@ -191,7 +191,13 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		}
 		reader := true
 		if _, ok := graphVerbFromSegments(stage); ok {
-			for _, arg := range cmd.Args {
+			for i, arg := range cmd.Args {
+				// The words that select the lookup must be unquoted, as the
+				// text classifiers split at every space inside quotes.
+				if i < 2 && strings.ContainsAny(arg, "'\"\\") {
+					b.conditional, b.ambiguous = true, true
+					return false
+				}
 				// An unquoted glob that matches nothing, or a leading =, stops
 				// zsh before the lookup runs.
 				if zshStops(arg) {

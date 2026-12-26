@@ -246,6 +246,8 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query --query \"why\"?", nil},
 		{"export X=\"'\"; bash -c 'entire graph query '\"$X\"' x'", nil},
 		{"entire graph query --query x 2> =err", nil},
+		{"entire 'graph query' --repo . --query x", nil},
+		{"entire graph' 'query --repo . --query x", nil},
 		{"entire graph query --query 'why?' --repo=.", []string{"entire graph query --query 'why?' --repo=."}},
 		{"grep \"x; entire graph query y <<EOF\nz\" \\\nEOF", nil},
 		{"echo x >/tmp/{a,b}; entire graph query", nil},
