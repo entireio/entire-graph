@@ -11,6 +11,8 @@ tools/mergebasecompare/intended-removals.txt. See tools/mergebasecompare/README.
 The merge-base build is kept under the cache directory, keyed by its commit,
 and reused by later runs. Both Rust builds share the working tree's Cargo
 target directory, so the second one compiles only what differs.
+
+Runs on Linux and macOS; see tools/mergebasecompare/README.md.
 """
 import argparse
 import os
@@ -33,15 +35,6 @@ def git(*args, cwd=ROOT):
 def default_cache():
     base = os.environ.get("XDG_CACHE_HOME") or os.path.join(Path.home(), ".cache")
     return Path(base) / "entire-graph-merge-base-compare"
-
-
-def scratch_refused():
-    """Ask the comparison tool, before anything is built, whether it would refuse its scratch directory.
-
-    The tool makes that directory in the system temporary directory (TMPDIR)
-    and refuses one inside a Git repository; it prints why.
-    """
-    return subprocess.run(["go", "run", "./tools/mergebasecompare", "check-work"], cwd=ROOT).returncode != 0
 
 
 def build(src, dest, target_dir):
@@ -72,13 +65,6 @@ def main():
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="fixtures compared at once")
     parser.add_argument("--summary", type=Path, help="also write the Markdown summary to this file")
     args = parser.parse_args()
-    if os.name == "nt":
-        # Checked before anything is built: tools/mergebasecompare refuses too.
-        print("merge-base-compare: the step that writes each corpus fixture to disk cannot create some of "
-              "its file names on Windows; run the comparison on Linux or macOS (CI runs it on Linux)", file=sys.stderr)
-        return 2
-    if scratch_refused():
-        return 2
 
     remote, _, branch = args.base_ref.partition("/")
     if not args.no_fetch and branch and remote in git("remote").split():

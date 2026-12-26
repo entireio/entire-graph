@@ -429,21 +429,9 @@ func scratchDir(work string) (string, func(), error) {
 	}
 	if insideRepository(work) {
 		cleanup()
-		return "", func() {}, fmt.Errorf("scratch directory %s lies inside a Git repository; fixtures there would be read as part of it (pass --work, or set TMPDIR, outside any repository)", work)
+		return "", func() {}, fmt.Errorf("scratch directory %s lies inside a Git repository; fixtures there would be read as part of it; set TMPDIR outside any Git repository (or pass --work to mergebasecompare)", work)
 	}
 	return work, cleanup, nil
-}
-
-// checkWorkCommand applies collect's rule to its default scratch directory
-// alone, so the local script learns before any build whether a run would
-// refuse it.
-func checkWorkCommand(args []string) error {
-	if len(args) != 0 {
-		return fmt.Errorf("check-work takes no arguments")
-	}
-	_, cleanup, err := scratchDir("")
-	cleanup()
-	return err
 }
 
 // errWindows refuses the comparison on Windows before any build or fixture

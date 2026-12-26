@@ -12,7 +12,6 @@
 //	mergebasecompare report [--intended-base FILE] [--intended-head FILE] \
 //	    [--summary FILE] shard.json...
 //	mergebasecompare run    (collect flags without --shard/--out, report flags)
-//	mergebasecompare check-work (exit 2 when run would refuse its default scratch directory)
 //
 // Exit status: 0 when nothing blocks, 1 when an unlisted symbol or relation was
 // removed, 2 when the comparison itself could not run.
@@ -29,7 +28,7 @@ func main() {
 
 func run(args []string) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: mergebasecompare collect|report|run|check-work [flags]")
+		fmt.Fprintln(os.Stderr, "usage: mergebasecompare collect|report|run [flags]")
 		return 2
 	}
 	var err error
@@ -41,10 +40,8 @@ func run(args []string) int {
 		code, err = reportCommand(args[1:])
 	case "run":
 		code, err = runCommand(args[1:])
-	case "check-work":
-		err = checkWorkCommand(args[1:])
 	default:
-		err = fmt.Errorf("unknown command %q: want collect, report, run or check-work", args[0])
+		err = fmt.Errorf("unknown command %q: want collect, report or run", args[0])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "mergebasecompare:", err)
