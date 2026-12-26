@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "5f9f39584246",
+  "strategy": "manual-commit",
+  "branch": "graph/3656-brain-seam-ci",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/brain-seam.yml",
+    "mise.toml",
+    "scripts/brain-seam.py",
+    "scripts/brain-seam_test.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/5f/9f39584246/0/metadata.json",
+      "transcript": "/5f/9f39584246/0/full.jsonl",
+      "compact_transcript": "/5f/9f39584246/0/transcript.jsonl",
+      "content_hash": "/5f/9f39584246/0/content_hash.txt",
+      "prompt": "/5f/9f39584246/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 66,
+    "cache_creation_tokens": 99826,
+    "cache_read_tokens": 2594511,
+    "output_tokens": 30587,
+    "api_call_count": 32
+  },
+  "redaction": {
+    "replacements": 5,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 5,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
