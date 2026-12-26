@@ -1,0 +1,41 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "ee247283dcf5",
+  "strategy": "manual-commit",
+  "branch": "graph/3659-probe-hang",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/zz-3659-windows-probe.yml",
+    "internal/gitutil/zz_hang_probe_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/ee/247283dcf5/0/metadata.json",
+      "transcript": "/ee/247283dcf5/0/full.jsonl",
+      "compact_transcript": "/ee/247283dcf5/0/transcript.jsonl",
+      "content_hash": "/ee/247283dcf5/0/content_hash.txt",
+      "prompt": ""
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 8,
+    "cache_creation_tokens": 4846,
+    "cache_read_tokens": 719280,
+    "output_tokens": 2840,
+    "api_call_count": 4
+  },
+  "redaction": {
+    "replacements": 13,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 11,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
