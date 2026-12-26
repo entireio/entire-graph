@@ -24,7 +24,7 @@ CALLS OCaml:ml/other.ml:function:go -> OCaml:ml/main.ml:function:run exact 0.9 m
 CALLS OCaml:ml/other.ml:function:go -> OCaml:ml/main.ml:method:Inner.twice exact 0.9 module/symbol
 CALLS Zig:zig/main.zig:function:main -> Zig:zig/main.zig:function:helper exact 0.92 file/symbol
 CALLS Zig:zig/main.zig:function:main -> Zig:zig/main.zig:method:Point.norm type_inferred 0.85 file/symbol
-CALLS Zig:zig/main.zig:function:main -> Zig:zig/util.zig:function:double name_only 0.68 workspace/symbol
+CALLS Zig:zig/main.zig:function:main -> Zig:zig/util.zig:function:double import_resolved 0.86 module/symbol
 CALLS Zig:zig/main.zig:method:Point.norm -> Zig:zig/main.zig:function:helper exact 0.92 file/symbol
 CALLS Zig:zig/main.zig:test:helper adds -> Zig:zig/main.zig:function:helper exact 0.92 file/symbol
 CONTAINS OCaml:ml/main.ml:module:Inner -> OCaml:ml/main.ml:method:Inner.twice exact 1 file/symbol
@@ -45,4 +45,4 @@ DEFINES file:zig/main.zig -> Zig:zig/main.zig:test:helper adds exact 1 file/symb
 DEFINES file:zig/util.zig -> Zig:zig/util.zig:function:double exact 1 file/symbol
 PARAM_TYPE Zig:zig/main.zig:method:Point.norm -> Zig:zig/main.zig:struct:Point exact 0.85 file/symbol
 USES_TYPE Zig:zig/main.zig:method:Point.norm -> Zig:zig/main.zig:struct:Point exact 0.85 file/symbol
-records sha256 28f2b24ddd818be6b2951078f322c42a36ede6ab49c9eb2b91a8f8fe6c9c558d
+records sha256 3170a29c95a8687599300423e5a9c92bf93ca7664ecf330669b04c866bfacd2a
