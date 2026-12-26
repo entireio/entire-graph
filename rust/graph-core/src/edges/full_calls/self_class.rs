@@ -1215,6 +1215,11 @@ end
         ] {
             assert_eq!(found(&c(body, "self.class.limit")), ["C.limit:7"], "{body}");
         }
+        // Code that only uses the class, from top-level code, a spec or
+        // another class's body, keeps the edge.
+        let users = "C.new.run\nC.limit\nRSpec.describe(C) do\n  let(:c) { C.new }\nend\n\
+                     class Other\n  D = C.new\n  C.configure\nend\n";
+        assert_eq!(found(&(c("", "self.class.limit") + users)), ["C.limit:7"]);
         // Top-level code outside a method changes the main object only.
         let top = "me = self\nme.define_singleton_method(:class) { Target }\n";
         assert_eq!(

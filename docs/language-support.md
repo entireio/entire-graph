@@ -219,25 +219,29 @@ its reopenings:
   as `define_singleton_method(:class)`, `extend` or `class << self`, which may
   change the instance's `class`.
 
-`self` and `self.class` are the same receivers inside any parentheses, as in
-`(self).define_singleton_method`, `((self))` or `(self).class.limit`. In the
-class body and its methods, a metaprogramming call on any other receiver
-that is not a constant counts as one on `self`, since it may be `self` under
-another name: a local variable assigned from `self`, `itself`, a block
-parameter of `then`, or the result of `send` with a computed name. Where
-`self` is the class (the body, its blocks, `class << self` and singleton
-methods), `self` hands the class to other code, as `Registry.register(self)`,
-`ME = self`, `[self].each { |k| }`, `x == self` and `yield self` do, and
-counts as metaprogramming on the class, anywhere except as the receiver of
-a call or the left operand of an operator other than `||` and `or`, in `class << self`, `def self.x`
-and `self::NAME`, and as the value a method returns as its last statement,
-whose caller holds the class already. In the body, a
-call on a value with an instance, class or global variable in it, as in
-`[@me].first.has_many :items`, counts as a call on the class by the rule for
-the body; text, symbols and numbers are values of their own, so a constant
-list such as `%w[a b].freeze` changes nothing. A call on a constant in the
-body or in top-level code, such as `C.has_many :items`, counts as a call on
-that constant's class by the same rule.
+How receivers are read:
+
+- `self` and `self.class` are the same receivers inside any parentheses, as
+  in `(self).define_singleton_method`, `((self))` or `(self).class.limit`.
+- In the class body and its methods, a metaprogramming call on any other
+  receiver that is not a constant counts as one on `self`, since it may be
+  `self` under another name: a local variable assigned from `self`,
+  `itself`, a block parameter of `then`, or the result of `send` with a
+  computed name.
+- Where `self` is the class (the body, its blocks, `class << self` and
+  singleton methods), handing `self` to other code counts as
+  metaprogramming on the class, as `Registry.register(self)`, `ME = self`,
+  `[self].each { |k| }`, `x == self`, `self || x` and `yield self` do.
+  `self` hands nothing on as the receiver of a call, as the left operand of
+  another operator, in `class << self`, `def self.x` and `self::NAME`, or
+  as the value a method returns as its last statement.
+- In the body, a call on a value with an instance, class or global variable
+  in it, as in `[@me].first.has_many :items`, or on the constant that names
+  the class, as `C.has_many :items` in `class C`, counts as a call on the
+  class by the rule for the body. Text, symbols and numbers are values of
+  their own, so a constant list such as `%w[a b].freeze` changes nothing,
+  and code that only uses the class, such as `Client.new` in a spec, a
+  script or another class's body, leaves it bound.
 
 The repository's superclasses above the defining class, reopenings of
 `Object`, `BasicObject`, `Kernel`, `Module` and `Class`, and top-level code
@@ -245,8 +249,8 @@ must not define `class` or a hook either, nor a method named like a core
 helper the chain calls, nor make a metaprogramming call, in a top-level
 method too. A module whose instance methods make a metaprogramming call on
 `self` counts as one that makes it on itself, since such a method runs on
-whatever extends or includes the module. A module from outside the repository, such as
-`include Comparable`, leaves the call unbound.
+whatever extends or includes the module. A module from outside the
+repository, such as `include Comparable`, leaves the call unbound.
 
 Any Ruby file the analysis does not read in full leaves every `self.class`
 call in the repository unbound, since it may reopen or change any class: a
@@ -255,20 +259,23 @@ does not parse within the time budget, one with a syntax error, and one that
 is not valid UTF-8. When a file read has a `self.class` call, the run then
 reports one `E_RUBY_SELF_CLASS_UNBOUND` partial failure without a file path
 (effect scope `snapshot`), language `Ruby`, whose detail names the first such
-file and says that `self.class` call binding is off for the repository. A class or module
-whose lexical path is longer than 1,024 bytes, has more than 64 segments, or
-is nested in 64 or more declarations cannot be placed, which leaves calls in
-every class of that name unbound.
+file and says that `self.class` call binding is off for the repository. A
+class or module whose lexical path is longer than 1,024 bytes, has more than
+64 segments, or is nested in 64 or more declarations cannot be placed, which
+leaves calls in every class of that name unbound.
 
-Stated limits: a superclass outside the repository above the defining class is
-not checked; a change made through a variable that holds another class, by
-top-level code outside a method through a variable, to an instance from
-code outside its class, such as a method of another class it is passed to
-that calls `define_singleton_method(:class)` on it, to the class through its
-constant handed to other code as a value, as in `Hooks.each(C) { |k| }`, or
-by a method that evaluates the calling block with another `self`, is not
-seen; and
-a subclass that redefines the class method is not followed.
+Stated limits, which the analysis does not see:
+
+- a superclass outside the repository above the defining class;
+- a change made through a variable that holds another class, or by
+  top-level code outside a method through a variable;
+- a change to an instance from code outside its class, such as a method of
+  another class it is passed to that calls
+  `define_singleton_method(:class)` on it;
+- a change to the class through its constant handed to other code as a
+  value, as in `Hooks.each(C) { |k| }`;
+- a method that evaluates the calling block with another `self`;
+- a subclass that redefines the class method, which is not followed.
 
 ## Overrides and interface calls
 

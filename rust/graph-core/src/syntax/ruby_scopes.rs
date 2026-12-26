@@ -70,8 +70,9 @@ const NAMING: &[&[u8]] = &[
 const PATH_BYTES: usize = 1024;
 const DEPTH: usize = 64;
 
-/// The most nodes `tainted` reads of one value.
+/// The most nodes `tainted` reads of one value, and of one file.
 const TAINT_NODES: usize = 4096;
+const TAINT_BUDGET: usize = 1 << 20;
 
 /// The lexical paths of the enclosing declarations, innermost first and
 /// without the top level. Each declaration adds one link to the list of
@@ -316,16 +317,17 @@ fn is_self(node: Node) -> bool {
 // on, which counts as metaprogramming by itself (see `receiver`), and a
 // bare name there is a call on the class already. Text, symbols and
 // numbers are values of their own and are not entered, so a constant list
-// of any length is plain. Past `TAINT_NODES` nodes the value counts as one
-// that may be the class.
-fn tainted(node: Node) -> bool {
+// of any length is plain. Past `TAINT_NODES` nodes, or once the file's
+// `budget` is spent, the value counts as one that may be the class.
+fn tainted(node: Node, budget: &mut usize) -> bool {
     let mut todo = vec![node];
     let mut seen = 0;
     while let Some(n) = todo.pop() {
         seen += 1;
-        if seen > TAINT_NODES {
+        if seen > TAINT_NODES || *budget == 0 {
             return true;
         }
+        *budget -= 1;
         match n.ty() {
             b"self" | b"instance_variable" | b"class_variable" | b"global_variable" => return true,
             b"string" | b"string_array" | b"symbol_array" | b"simple_symbol"
@@ -501,6 +503,7 @@ pub(crate) fn facts(
         kept: false,
     };
     let mut stack = vec![(root, top)];
+    let mut budget = TAINT_BUDGET;
     while let Some((n, at)) = stack.pop() {
         let mut inner = At {
             assigned: false,
@@ -831,14 +834,26 @@ pub(crate) fn facts(
                     facts = vec![Fact::Meta];
                 }
                 // In the body, any other call on what may be the class, such
-                // as `[@me].first.has_many :x`, counts as a call on it, and a
-                // call on a constant as a call on that constant, which may
-                // name the class.
-                let body = on_class(at.role);
-                let maybe = body && receiver.is_some_and(|r| !is_self(r) && tainted(r));
-                let constant = matches!(&target, Some(Ok(o)) if matches!(**o, Owner::Constant(_)));
-                if body && facts.is_empty() && ((!known && maybe) || (known && constant)) {
-                    facts.push(Fact::Macro(String::from_utf8_lossy(method).into_owned()));
+                // as `[@me].first.has_many :x`, counts as a call on it, and so
+                // does one on the constant that names it, `C.has_many :x` in
+                // `class C`. Calls on other constants, as `Client.new` in a
+                // spec, change nothing.
+                let body = on_class(at.role) && !main && facts.is_empty();
+                let maybe = body
+                    && !known
+                    && receiver.is_some_and(|r| !is_self(r) && tainted(r, &mut budget));
+                let named = body
+                    && known
+                    && matches!(
+                        (target.as_ref(), at.owner.as_deref()),
+                        (Some(Ok(o)), Some(Owner::Path(path)))
+                            if matches!(&**o, Owner::Constant(w) if leaf(&w.spelling) == leaf(path))
+                    );
+                if maybe || named {
+                    add(
+                        &mut out,
+                        Fact::Macro(String::from_utf8_lossy(method).into_owned()),
+                    );
                 }
                 // `private` in `class << self`, bare or on `self`, hides
                 // class methods.
@@ -1076,19 +1091,22 @@ mod tests {
         let src = "class C\n  self.private :run\n  ((self)).attr_reader :size\n  class << (self)\n  end\n  \
                    def (self).x; end\n  def run\n    Registry.register(self)\n  end\nend\n";
         assert!(!owned(src, "C").contains(&Fact::Meta));
-        // A call on a constant in the body is one on that constant, and a
-        // constant assigned `self` names the class anew.
-        let src = "class C\n  C.has_many :items\n  ME = self\nend\n";
+        // A call on the constant naming the class in its body is one on
+        // the class; a call on another constant is not, nor one on any
+        // constant from top-level code or another class's body.
+        let src = "class C\n  C.has_many :items\n  Client.configure\n  DEFAULT = Client.new\nend\n\
+                   Client.new.run\nRSpec.describe(Client) { Client.limit }\n";
         let found = parsed(src).facts;
-        let on_c = (
-            Owner::Constant(named(&["C"], "C")),
-            Fact::Macro("has_many".into()),
-        );
         assert!(
-            found.iter().any(|(o, f)| (&**o, f) == (&on_c.0, &on_c.1)),
+            owned(src, "C").contains(&Fact::Macro("has_many".into())),
             "{found:?}"
         );
-        assert!(owned(src, "C").contains(&Fact::Meta));
+        for name in ["configure", "new", "run", "limit", "describe"] {
+            assert!(
+                !found.iter().any(|(_, f)| *f == Fact::Macro(name.into())),
+                "{name} in {found:?}"
+            );
+        }
     }
 
     #[test]
@@ -1173,16 +1191,9 @@ mod tests {
                 (top.clone(), Fact::Mixin(Some(named(&[], "M")))),
                 (top.clone(), Fact::Meta),
                 (top.clone(), Fact::Mixin(Some(named(&[], "N")))),
-                // Top-level calls on it, which may run code that changes it.
-                (top.clone(), Fact::Macro("new".into())),
-                (top.clone(), Fact::Macro("limit".into())),
                 (top, Fact::Singleton("limit".into(), None)),
                 (Owner::Path("Api".into()), Fact::Module),
                 (Owner::Constant(named(&["Api"], "C")), Fact::Meta),
-                (
-                    Owner::Constant(named(&["Api"], "C")),
-                    Fact::Macro("singleton_class".into()),
-                ),
             ]
         );
     }
