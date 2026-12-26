@@ -73,7 +73,7 @@ pub(super) struct Properties<'a> {
     bodies: HashMap<usize, usize>,
     members: HashMap<usize, Owner>,
     types: HashMap<(Owner, &'a str), Option<PropertyType>>,
-    uninitialized: Vec<(Owner, &'a str)>,
+    own_names: Vec<(Owner, &'a str)>,
     annotations: HashMap<(Owner, &'a str), Option<PropertyType>>,
     unpacked: HashMap<&'a str, HashMap<Span, (usize, Owner)>>,
     candidates: Vec<(usize, &'a str)>,
@@ -190,7 +190,7 @@ impl<'a> Properties<'a> {
         } else if node.field(b"value").is_some() {
             self.record(owner, name, declared(src, node));
         } else {
-            self.uninitialized.push((owner, name));
+            self.own_names.push((owner, name));
         }
     }
 
@@ -213,9 +213,28 @@ impl<'a> Properties<'a> {
                 let Some(name) = n.field(b"name").or_else(|| n.field(b"property")) else {
                     return;
                 };
+                // JS also permits quoted and computed literal member names.
+                // A computed identifier is an expression, not its spelling.
+                let key = if name.ty() == b"computed_property_name" {
+                    let Some(literal) = name
+                        .children()
+                        .into_iter()
+                        .find(|c| c.ty() != b"comment")
+                        .filter(|c| c.ty() == b"string")
+                    else {
+                        return;
+                    };
+                    literal
+                } else {
+                    name
+                };
+                let key = text(src, key).trim_matches(['\'', '"']);
                 if n.ty() != b"method_definition" {
-                    self.field(owner, text(src, name), src, n);
-                } else if text(src, name) == "constructor" {
+                    self.field(owner, key, src, n);
+                } else if key != "constructor" || owner.is_static {
+                    // Methods and get/set accessors also hide a base member.
+                    self.own_names.push((owner, key));
+                } else {
                     if let Some(params) = n.field(b"parameters") {
                         for param in params.children() {
                             if param.all_children().iter().any(|m| {
@@ -323,9 +342,9 @@ impl<'a> Properties<'a> {
                 }
             }
         }
-        // An own field hides a base field. Fill gaps only after collecting
+        // An own member hides a base member. Fill gaps only after collecting
         // assignments so a constructor can still establish the field type.
-        for field in self.uninitialized {
+        for field in self.own_names {
             self.types.entry(field).or_insert(None);
         }
         self.types.extend(self.annotations);

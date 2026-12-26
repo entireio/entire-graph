@@ -483,3 +483,38 @@ class Inherited extends Base {
     assert_calls(&calls, "Initialized.run", &["Other.save"]);
     assert_calls(&calls, "Inherited.run", &["Repo.save"]);
 }
+
+#[test]
+fn subclass_accessors_and_methods_hide_base_receivers() {
+    let calls = calls_full(&[(
+        "svc.js",
+        r#"
+class Repo { save() {} }
+class Other { save() {} }
+class Base {
+    static repo = new Repo();
+    static writer = new Repo();
+    static service = new Repo();
+    static quoted = new Repo();
+    static computed = new Repo();
+    repo = new Repo();
+}
+class Child extends Base {
+    static get repo() { return new Other(); }
+    static set writer(value) {}
+    static service() {}
+    static get 'quoted'() { return new Other(); }
+    static get ['computed']() { return new Other(); }
+    static run() { this.repo.save(); }
+    static write() { this.writer.save(); }
+    static call() { this.service.save(); }
+    static literals() { this.quoted.save(); this.computed.save(); }
+    instance() { this.repo.save(); }
+}
+"#,
+    )]);
+    for name in ["Child.run", "Child.write", "Child.call", "Child.literals"] {
+        assert_calls(&calls, name, &[]);
+    }
+    assert_calls(&calls, "Child.instance", &["Repo.save"]);
+}
