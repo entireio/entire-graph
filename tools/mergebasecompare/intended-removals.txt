@@ -10,6 +10,8 @@
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+cases/objc-header-expressions full symbol C:sample.h:function:value # Re-keyed, not lost: the header holds an Objective-C string literal the C grammar rejects, so the full profile now labels it Objective-C and records the same function as Objective-C:sample.h:function:value.
+cases/objc-header-expressions full relation DEFINES file:sample.h -> C:sample.h:function:value # Re-keyed, not lost: replaced by its twin DEFINES file:sample.h -> Objective-C:sample.h:function:value after the header is labelled Objective-C.
 cases/dart-local-function-scope fast,full relation CALLS Dart:lib/accessors/accessors.dart:method:Gauge.peek -> Dart:lib/accessors/accessors.dart:method:Gauge.read # read is a local function of the level getter, not a member; peek cannot see it
 cases/dart-local-function-scope fast,full relation CALLS Dart:lib/accessors/accessors.dart:method:Gauge.peek -> Dart:lib/accessors/accessors.dart:method:Gauge.seed # seed is a local function of the constructor body, not a member; peek cannot see it
 cases/dart-local-function-scope full relation CALLS Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:method:Box.step # step is a local function of Box.run, not a member, so b.step() cannot reach it
@@ -18,6 +20,12 @@ cases/dart-local-function-scope fast,full relation CALLS Dart:lib/members/box.da
 cases/dart-local-function-scope fast,full relation CALLS Dart:lib/nested/nested.dart:function:other -> Dart:lib/nested/nested.dart:function:helper # helper is local to outer and invisible in other
 cases/dart-local-function-scope fast,full relation CALLS Dart:lib/parts/piece.dart:function:stranger -> Dart:lib/parts/library.dart:function:tool # tool is local to owner; a part file shares top-level names only, not another function's locals
 cases/dart-local-function-scope full relation DATA_FLOWS Dart:lib/accessors/accessors.dart:method:Gauge.read -> Dart:lib/accessors/accessors.dart:method:Gauge.peek # peek's read() cannot be the level getter's local read, so no value flows from it into peek
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:square -> OCaml:geo.ml:function:make # Geo.Square.make names make in module Square of geo.ml, not its top-level make.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:square -> OCaml:geo.ml:method:Circle.make # Geo.Square.make names module Square of geo.ml; Circle is another module.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:top -> OCaml:geo.ml:method:Circle.make # Geo.make names the top-level make of geo.ml, not a member of its module Circle.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:top -> OCaml:geo.ml:method:Square.make # Geo.make names the top-level make of geo.ml, not a member of its module Square.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:opened.ml:function:shadowed -> OCaml:opened.ml:function:area # open Square after the file-level area shadows it, so area means Square.area.
+cases/ocaml-same-file-module fast,full relation CALLS OCaml:shapes.ml:function:via_library -> OCaml:names.ml:function:add # Names is a module of the file, an application of a functor outside the repository; it does not name names.ml.
 corpus/case-0739 full relation CALLS Java:Over.java:method:Over.c1 -> "Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4" # Over.c1 calls run(String), which takes one argument. The two-argument target belongs to c2.
 corpus/case-0740 full relation CALLS Java:Over.java:method:OverJ.c1 -> "Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4" # OverJ.c1 calls run(String), which takes one argument. The two-argument target belongs to c2.
 corpus/case-0861 full relation CALLS Java:User.java:method:User.two -> "Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54" # This invocation passes multiple arguments to build. The one-argument target belongs to User.one.
