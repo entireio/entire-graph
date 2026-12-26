@@ -182,6 +182,26 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## Go composite literals
+
+In the fast and full profiles, the Rust engine links a named composite
+literal to its type with `CONSTRUCTS`. For example, `&Batch[Item]{First: Item{}}`
+constructs both `Batch` and `Item`. The enclosing function, method or type
+declaration owns the edge. A package initializer or an alias declaration
+without its own symbol uses the file as its owner.
+An alias to a named type resolves to that type in the alias's declaration scope.
+
+Repeated literals from the same owner to the same type share one edge.
+When a conversion already produces that `CONSTRUCTS` edge, it retains its
+evidence alongside the literal sites. A qualified conversion reported as
+`CALLS` keeps its separate edge. In full, `composite_literal` evidence records
+the line and spelling of the written name, up to eight items per edge.
+
+The type must resolve to one visible declaration in lexical scope, the
+package or an imported package. A type parameter hides a package type with
+the same name. An empty `[]Item{}` constructs no `Item`, and an elided
+element such as `{}` in `[]Item{{}}` has no written name to resolve.
+
 ## OCaml local bindings
 
 The Rust engine resolves unqualified calls within lexical scope. Function
