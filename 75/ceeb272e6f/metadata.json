@@ -1,0 +1,47 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "75ceeb272e6f",
+  "strategy": "manual-commit",
+  "branch": "graph/3653-identity-revision-per-language",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/release-scoping.yml",
+    "internal/sem/build_version_wiring_test.go",
+    "internal/sem/engine_cache_key_test.go",
+    "internal/sem/export_test.go",
+    "mise.toml",
+    "tools/releasescoping/releasescoping_test.go",
+    "tools/releasescoping/run_task.py",
+    "tools/releasescoping/workflow_json.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/75/ceeb272e6f/0/metadata.json",
+      "transcript": "/75/ceeb272e6f/0/full.jsonl",
+      "compact_transcript": "/75/ceeb272e6f/0/transcript.jsonl",
+      "content_hash": "/75/ceeb272e6f/0/content_hash.txt",
+      "prompt": "/75/ceeb272e6f/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 94,
+    "cache_creation_tokens": 126166,
+    "cache_read_tokens": 4678241,
+    "output_tokens": 34495,
+    "api_call_count": 46
+  },
+  "redaction": {
+    "replacements": 16,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 16,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
