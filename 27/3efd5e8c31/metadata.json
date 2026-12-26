@@ -1,0 +1,54 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "273efd5e8c31",
+  "strategy": "manual-commit",
+  "branch": "graph/3635-zig-nested-type-lookup",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "docs/language-support.md",
+    "rust/graph-core/src/edges/type_imports.rs",
+    "rust/graph-core/src/edges/type_imports/tests.rs",
+    "rust/graph-core/src/edges/zig_paths.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/27/3efd5e8c31/0/metadata.json",
+      "transcript": "/27/3efd5e8c31/0/full.jsonl",
+      "compact_transcript": "/27/3efd5e8c31/0/transcript.jsonl",
+      "content_hash": "/27/3efd5e8c31/0/content_hash.txt",
+      "prompt": "/27/3efd5e8c31/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 42,
+    "cache_creation_tokens": 30380,
+    "cache_read_tokens": 6595022,
+    "output_tokens": 18417,
+    "api_call_count": 20,
+    "subagent_tokens": {
+      "input_tokens": 54,
+      "cache_creation_tokens": 115513,
+      "cache_read_tokens": 2119440,
+      "output_tokens": 22978,
+      "api_call_count": 27
+    },
+    "subagent_tokens_complete": true
+  },
+  "redaction": {
+    "replacements": 12,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 12,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "ac722735487d88c7bbc8ec60e6be3dffd30b1114"
+  ]
+}
