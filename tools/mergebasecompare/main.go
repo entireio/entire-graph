@@ -2,14 +2,14 @@
 // fixture corpus: the build of a change's merge base and the build of the
 // change itself. It fails when a symbol or relation the merge base records is
 // absent at the head, unless the change lists that record, with a reason, in
-// the intended-removals file. See README.md in this directory.
+// a file of the intended-removals directory. See README.md in this directory.
 //
 // Both builds are driven through their own `entire-graph snapshot` command,
 // the schema 1.x contract, so the merge base needs no part of this tool.
 //
 //	mergebasecompare collect --base-graph B --base-core B' --head-graph H --head-core H' \
 //	    --base-src DIR --head-src DIR [--shard I/N] [--jobs N] --out shard.json
-//	mergebasecompare report [--intended-base FILE] [--intended-head FILE] \
+//	mergebasecompare report [--intended-base FILE|DIR] [--intended-head FILE|DIR] \
 //	    [--summary FILE] shard.json...
 //	mergebasecompare run    (collect flags without --shard/--out, report flags)
 //

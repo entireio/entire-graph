@@ -1,0 +1,3 @@
+Kotlin imported and aliased names avoid repeated path components
+- Kotlin:Ledger.kt:method:Ledger.total -> external:symbol:bank.core.zero.zero
+- Kotlin:x/Alias.kt:method:Alias.total -> external:symbol:bank.core.Money.M

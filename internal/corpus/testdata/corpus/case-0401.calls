@@ -1,0 +1,4 @@
+Python parameters shadow imported classes in method calls
+- Python:app.py:function:f -> Python:models.py:method:User.save
++ Python:app.py:function:real_cls -> Python:models.py:method:User.save
++ Python:app.py:function:real -> Python:config.py:function:get

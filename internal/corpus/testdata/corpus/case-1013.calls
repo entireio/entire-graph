@@ -1,0 +1,2 @@
+A Python function-local external import shadows a repository function
+- Python:mod.py:function:caller -> Python:mod.py:function:main
