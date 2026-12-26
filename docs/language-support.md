@@ -412,7 +412,14 @@ outside this parser's scope.
 
 GDScript (`.gd`) indexes script classes, functions and signals. It follows
 `extends` and literal script paths in `preload` and `load`, including
-repository-root `res://` paths. Godot scene files are outside this parser's scope.
+repository-root `res://` paths. A call on a receiver of known class binds to
+that class's method: a parameter or local variable with a type annotation, or
+a local whose whole initializer is `Class.new(...)` (until a local declared
+with a plain `=` is assigned again). `super.name()` starts at the parent
+script, and a method the class does not declare is looked up in its parents.
+Classes are found as inner classes of the same script, by `class_name` or by
+script path; a script without `class_name` cannot be named, and an untyped
+receiver gives no edge. Godot scene files are outside this parser's scope.
 
 Robot Framework (`.robot`, `.resource`) indexes tests and keywords. Resource
 and Library settings create imports. Calls can match keywords in imported

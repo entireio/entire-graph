@@ -1,0 +1,46 @@
+fixture-archive v1
+file "scripts/boss.gd" 255
+class_name Boss
+extends Enemy
+
+func ping():
+	super.ping()
+
+func typed(e: Enemy):
+	e.hurt()
+
+func built():
+	var e = Enemy.new()
+	e.hurt()
+
+func untyped(e):
+	e.hurt()
+
+func reassigned():
+	var e = Enemy.new()
+	e = make()
+	e.hurt()
+
+func make():
+	return null
+
+file "scripts/elite.gd" 113
+class_name Elite
+extends "res://scripts/boss.gd"
+
+func ping():
+	super.hurt()
+
+func inherited(b: Boss):
+	b.hurt()
+
+file "scripts/enemy.gd" 70
+class_name Enemy
+extends Node
+
+func hurt():
+	pass
+
+func ping():
+	pass
+

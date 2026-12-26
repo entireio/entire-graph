@@ -80,6 +80,9 @@ struct Reference {
     binding: Option<usize>,
     // For a call from the file, the package current at the call.
     package: String,
+    // The class of a typed GDScript receiver, which owns the method in
+    // place of the receiver variable and is resolved only as a class.
+    class: Option<String>,
 }
 
 #[derive(Default)]
@@ -91,6 +94,9 @@ struct Scan {
     library_imports: Vec<(String, usize)>,
     resources: Vec<usize>, // Robot Resource entries in imports, excluding libraries
     aliases: HashMap<String, String>,
+    // A GDScript file that declares `class_name`, so its classes have
+    // global names rather than the file stem.
+    class_name: bool,
     error: Option<String>,
 }
 
@@ -114,6 +120,7 @@ impl Scan {
             parent: false,
             binding: None,
             package: String::new(),
+            class: None,
         });
     }
     fn extends(&mut self, caller: usize, name: &str, line: usize) {
@@ -124,6 +131,7 @@ impl Scan {
             parent: true,
             binding: None,
             package: String::new(),
+            class: None,
         });
     }
 }
@@ -332,6 +340,77 @@ impl<'a> Scope<'a> {
     }
 }
 
+// GDScript classes across the inventory, for receivers of known class.
+struct ScriptClasses<'a, 'm> {
+    files: &'m HashMap<&'a str, &'a File>,
+    index: &'m HashMap<(&'a str, String), Vec<&'a Symbol>>,
+    // A class, by file and qualified name, to its parent as written.
+    parents: &'m HashMap<(&'a str, &'a str), String>,
+    // Files that declare `class_name`, whose classes have global names.
+    named: &'m HashSet<&'a str>,
+}
+
+impl<'a> ScriptClasses<'a, '_> {
+    // The class a name denotes in a file, seen from the class `scope`: a
+    // script path names that script's class; otherwise an inner class of
+    // `scope` or of a class enclosing it, then a class whose script declares
+    // `class_name`. A name must denote exactly one class.
+    fn class(&self, name: &str, from: &str, scope: &str) -> Option<&'a Symbol> {
+        if name.ends_with(".gd") {
+            let f = self.files.get(import_path(from, name)?.as_str())?;
+            return f
+                .symbols
+                .first()
+                .filter(|s| f.language == "GDScript" && !f.skip && s.kind == "class");
+        }
+        let short = name.rsplit('.').next().unwrap_or(name);
+        let options = self.index.get(&("GDScript", short.to_owned()))?;
+        let unique = |found: &mut dyn Iterator<Item = &&'a Symbol>| {
+            let class = found.next()?;
+            found.next().is_none().then_some(*class)
+        };
+        let mut outer = Some(scope).filter(|s| !s.is_empty());
+        while let Some(prefix) = outer {
+            let qualified = format!("{prefix}.{name}");
+            let mut inner = options.iter().filter(|s| {
+                s.kind == "class" && s.file_path == from && s.qualified_name == qualified
+            });
+            if let Some(class) = unique(&mut inner) {
+                return Some(class);
+            }
+            outer = prefix.rsplit_once('.').map(|p| p.0);
+        }
+        unique(&mut options.iter().filter(|s| {
+            s.kind == "class"
+                && s.qualified_name == name
+                && self.named.contains(s.file_path.as_str())
+        }))
+    }
+
+    // A method of a class, inherited from the nearest parent that declares
+    // it. A missing parent, a cycle or a tie gives no target.
+    fn method(&self, mut class: &'a Symbol, name: &str) -> Option<&'a Symbol> {
+        let options = self.index.get(&("GDScript", name.to_owned()))?;
+        let mut seen = HashSet::new();
+        while seen.insert(class.id.as_str()) {
+            let mut methods = options.iter().filter(|s| {
+                s.kind == "function"
+                    && s.file_path == class.file_path
+                    && s.qualified_name.rsplit_once('.').map_or("", |p| p.0) == class.qualified_name
+            });
+            if let Some(method) = methods.next() {
+                return methods.next().is_none().then_some(*method);
+            }
+            let parent = self
+                .parents
+                .get(&(class.file_path.as_str(), class.qualified_name.as_str()))?;
+            let scope = class.qualified_name.rsplit_once('.').map_or("", |p| p.0);
+            class = self.class(parent, &class.file_path, scope)?;
+        }
+        None
+    }
+}
+
 pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     let scripts = || {
         inv.files
@@ -343,12 +422,32 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
     }
     let files: HashMap<_, _> = inv.files.iter().map(|f| (f.path.as_str(), f)).collect();
     let mut index = HashMap::<(&str, String), Vec<&Symbol>>::new();
-    // Discover Resource links before resolving any callers. Reuse the scan in
-    // the emission pass so a shared resource is scanned once, in any file order.
-    let mut robot_scans = HashMap::new();
+    // Discover Resource links and GDScript parents before resolving any
+    // callers. Reuse the scan in the emission pass so each file is scanned
+    // once, in any file order.
+    let mut scans = HashMap::new();
     let mut links = HashMap::new();
+    // A GDScript class, by file and qualified name, to its parent as written.
+    let mut gd_parents = HashMap::<(&str, &str), String>::new();
+    let mut gd_named = HashSet::new();
     for file in scripts() {
-        if file.language == "Robot Framework" {
+        if file.language == "GDScript" {
+            let path = file.path.as_str();
+            let parsed = scan(
+                path,
+                &file.language,
+                &String::from_utf8_lossy(&file.content),
+            );
+            for r in parsed.references.iter().filter(|r| r.parent) {
+                if let Some(class) = file.symbols.get(r.caller) {
+                    gd_parents.insert((path, class.qualified_name.as_str()), r.name.clone());
+                }
+            }
+            if parsed.class_name {
+                gd_named.insert(path);
+            }
+            scans.insert(path, parsed);
+        } else if file.language == "Robot Framework" {
             let path = file.path.as_str();
             let parsed = scan(
                 path,
@@ -366,7 +465,7 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
                 })
                 .collect();
             links.insert(path, resources);
-            robot_scans.insert(path, parsed);
+            scans.insert(path, parsed);
         }
         for s in &file.symbols {
             if matches!(
@@ -388,9 +487,15 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             }
         }
     }
+    let gd = ScriptClasses {
+        files: &files,
+        index: &index,
+        parents: &gd_parents,
+        named: &gd_named,
+    };
     for file in scripts() {
         let lang = file.language.as_str();
-        let scan = robot_scans
+        let scan = scans
             .remove(file.path.as_str())
             .unwrap_or_else(|| scan(&file.path, lang, &String::from_utf8_lossy(&file.content)));
         let local = |name: &str| files.get(import_path(&file.path, name)?.as_str()).copied();
@@ -446,7 +551,8 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             {
                 ("", r.name.as_str())
             } else if !r.parent && matches!(lang, "GDScript" | "Robot Framework" | "DreamMaker") {
-                r.name.rsplit_once('.').unwrap_or(("", &r.name))
+                let (owner, name) = r.name.rsplit_once('.').unwrap_or(("", &r.name));
+                (r.class.as_deref().unwrap_or(owner), name)
             } else if lang == "Common Lisp" {
                 r.name
                     .split_once(':')
@@ -471,10 +577,40 @@ pub(crate) fn resolve(inv: &Inventory, emit: &mut dyn FnMut(Relation)) {
             };
             let target = if r.parent && name.ends_with(".gd") {
                 local(name).and_then(|f| f.symbols.iter().find(|s| s.kind == "class"))
+            } else if lang == "GDScript" && r.class.is_none() && owner == "super" {
+                // `super.name()` starts the lookup at the caller's parent,
+                // which is named from the scope enclosing the caller's class.
+                let outer = caller_owner.rsplit_once('.').map_or("", |p| p.0);
+                parent
+                    .and_then(|base| gd.class(base, &file.path, outer))
+                    .and_then(|class| gd.method(class, name))
+            } else if r.class.is_some() {
+                // A typed receiver names a class, never an unnamed script's
+                // stem, and binds only to that class or its parents.
+                gd.class(
+                    alias.map_or(owner, String::as_str),
+                    &file.path,
+                    caller_owner,
+                )
+                .and_then(|class| gd.method(class, name))
             } else {
-                index.get(&(lang, key(lang, name))).and_then(|options| {
-                    scope.select(options, r, caller_owner, owner, alias, parent)
-                })
+                index
+                    .get(&(lang, key(lang, name)))
+                    .and_then(|options| {
+                        scope.select(options, r, caller_owner, owner, alias, parent)
+                    })
+                    .or_else(|| {
+                        // A class that does not declare the method inherits it.
+                        if lang != "GDScript" || r.parent || matches!(owner, "" | "self") {
+                            return None;
+                        }
+                        gd.class(
+                            alias.map_or(owner, String::as_str),
+                            &file.path,
+                            caller_owner,
+                        )
+                        .and_then(|class| gd.method(class, name))
+                    })
             };
             let (id, kind, relation_scope, resolution, confidence) = match target {
                 Some(to) if r.parent && to.id == from.id => continue,
@@ -977,6 +1113,182 @@ func third():
                 ("Runner.first", "Two.helper"),
                 ("Runner.first", "One.helper"),
                 ("Runner.second", "Two.helper")
+            ]
+        );
+    }
+
+    fn gd_calls(sources: &[(&str, &str)]) -> Vec<(String, String)> {
+        edges("GDScript", sources)
+            .into_iter()
+            .filter(|e| e.1 == "CALLS")
+            .map(|e| (e.0, e.2))
+            .collect()
+    }
+
+    const ENEMY: &str =
+        "class_name Enemy\nextends Node\nfunc hurt():\n    pass\nfunc ping():\n    pass\n";
+
+    #[test]
+    fn gdscript_receivers_of_known_class_call_its_methods() {
+        let source = r#"class_name Boss
+extends Enemy
+func typed(e: Enemy, n: int = 1):
+    e.hurt()
+func built():
+    var e = Enemy.new()
+    e.hurt()
+func inferred():
+    var e := Enemy.new(1, str(2))
+    e = make()
+    e.hurt()
+func annotated():
+    var e: Enemy = make()
+    e = make()
+    e.hurt()
+func untyped(e):
+    e.hurt()
+func reassigned():
+    var e = Enemy.new()
+    e = make()
+    e.hurt()
+func chained():
+    var e = Enemy.new().duplicate()
+    e.hurt()
+func container(list: Array[Enemy]):
+    list.hurt()
+func ping():
+    super.ping()
+    super()
+"#;
+        assert_eq!(
+            gd_calls(&[("boss.gd", source), ("enemy.gd", ENEMY)]),
+            [
+                ("Boss.typed".into(), "Enemy.hurt".into()),
+                ("Boss.built".into(), "Enemy.hurt".into()),
+                ("Boss.inferred".into(), "Enemy.hurt".into()),
+                ("Boss.annotated".into(), "Enemy.hurt".into()),
+                ("Boss.ping".into(), "Enemy.ping".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_inherited_methods_and_script_parents() {
+        let boss = "class_name Boss\nextends \"res://enemy.gd\"\nfunc ping():\n    super.ping()\n";
+        let elite = r#"class_name Elite
+extends Boss
+const E = preload("enemy.gd")
+func ping():
+    super.ping()
+    super.hurt()
+    super.missing()
+func use(b: Boss, e: E):
+    b.hurt()
+    b.ping()
+    e.hurt()
+    var s = preload("boss.gd")
+    var t = s.new()
+    t.hurt()
+"#;
+        assert_eq!(
+            gd_calls(&[("boss.gd", boss), ("elite.gd", elite), ("enemy.gd", ENEMY)]),
+            [
+                ("Boss.ping".into(), "Enemy.ping".into()),
+                ("Elite.ping".into(), "Boss.ping".into()),
+                ("Elite.ping".into(), "Enemy.hurt".into()),
+                ("Elite.use".into(), "Enemy.hurt".into()),
+                ("Elite.use".into(), "Boss.ping".into()),
+                ("Elite.use".into(), "Enemy.hurt".into()),
+                ("Elite.use".into(), "Enemy.hurt".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_unknown_or_unnamed_parents_give_no_edge() {
+        // A script without `class_name` is named by its stem in the graph,
+        // which GDScript code cannot refer to; an ambiguous class name is
+        // not resolved either.
+        let child = "class_name Child\nextends base\nfunc ping():\n    super.ping()\nfunc use(t: Twin):\n    t.ping()\n";
+        assert_eq!(
+            gd_calls(&[
+                ("child.gd", child),
+                ("base.gd", "func ping():\n    pass\n"),
+                ("a/twin.gd", "class_name Twin\nextends Base\n"),
+                ("b/twin.gd", "class_name Twin\nextends Base\n"),
+                ("named.gd", "class_name Base\nfunc ping():\n    pass\n"),
+            ]),
+            []
+        );
+    }
+
+    #[test]
+    fn gdscript_assignments_and_lambdas_drop_the_receiver_class() {
+        let source = r#"class_name Boss
+func after_colon(c):
+    var e = Enemy.new()
+    if c: e = make()
+    e.hurt()
+func after_semicolon():
+    var e = Enemy.new()
+    pass; e = make()
+    e.hurt()
+func compared():
+    var e = Enemy.new()
+    if e == null or e != null or e <= null: pass
+    e.ping()
+func inline(e: Enemy):
+    var cb = func(e): e.hurt()
+    e.ping()
+func block(e: Enemy):
+    var cb = func(e):
+        e.hurt()
+    e.ping()
+func typed_lambda():
+    var cb = func(x: Enemy): x.hurt()
+"#;
+        assert_eq!(
+            gd_calls(&[("boss.gd", source), ("enemy.gd", ENEMY)]),
+            [
+                ("Boss.compared".into(), "Enemy.ping".into()),
+                ("Boss.inline".into(), "Enemy.ping".into()),
+                ("Boss.block".into(), "Enemy.ping".into()),
+                ("Boss.typed_lambda".into(), "Enemy.hurt".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn gdscript_receiver_types_name_classes_not_script_stems() {
+        // `Timer` names the engine class here, not ui/Timer.gd, which has no
+        // `class_name`; a preloaded script's receiver binds to its own class,
+        // not to a method only its inner class declares.
+        let source = r#"class_name Boss
+const E = preload("enemy.gd")
+class Helper:
+    func go():
+        pass
+class Sub extends Helper:
+    func go():
+        super.go()
+func f(t: Timer, e: E):
+    t.start()
+    e.only_helper()
+    e.hurt()
+    var h = Helper.new()
+    h.go()
+"#;
+        let enemy = format!("{ENEMY}class Helper:\n    func only_helper():\n        pass\n");
+        assert_eq!(
+            gd_calls(&[
+                ("boss.gd", source),
+                ("enemy.gd", &enemy),
+                ("ui/Timer.gd", "extends Node\nfunc start():\n    pass\n"),
+            ]),
+            [
+                ("Boss.Sub.go".into(), "Boss.Helper.go".into()),
+                ("Boss.f".into(), "Enemy.hurt".into()),
+                ("Boss.f".into(), "Boss.Helper.go".into()),
             ]
         );
     }

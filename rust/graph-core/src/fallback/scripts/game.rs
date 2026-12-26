@@ -69,6 +69,15 @@ struct Local<'a> {
     indent: usize,
     name: &'a str,
     import: Option<usize>,
+    // The class named by a type annotation or a `Class.new()` initializer.
+    class: Option<&'a str>,
+    // An annotation or `:=` fixes the class; a plain `=` holds until the
+    // next assignment to the variable.
+    fixed: bool,
+}
+
+fn find<'l, 'a>(locals: &'l [Local<'a>], name: &str) -> Option<&'l Local<'a>> {
+    locals.iter().rev().find(|l| l.name == name)
 }
 
 fn calls(code: &str, caller: usize, line: usize, out: &mut Scan, locals: &[Local<'_>]) {
@@ -79,15 +88,54 @@ fn calls(code: &str, caller: usize, line: usize, out: &mut Scan, locals: &[Local
         ) {
             let local = m[1]
                 .split_once('.')
-                .and_then(|(receiver, _)| locals.iter().rev().find(|l| l.name == receiver));
-            // An ordinary local shadows an outer script binding too.
-            if local.is_some_and(|l| l.import.is_none()) {
-                continue;
+                .and_then(|(receiver, _)| find(locals, receiver));
+            let mut class = None;
+            let mut binding = local.and_then(|l| l.import);
+            if let Some(l) = local.filter(|l| l.import.is_none()) {
+                // An ordinary local shadows an outer script binding too. A
+                // receiver of known class calls that class's method, and a
+                // class held in a local script binding names that script.
+                let Some(name) = l.class else {
+                    continue;
+                };
+                match find(locals, name) {
+                    Some(c) if c.import.is_none() => continue,
+                    held => binding = held.and_then(|c| c.import),
+                }
+                class = Some(name.to_owned());
             }
             out.call(caller, &m[1], line);
-            out.references.last_mut().unwrap().binding = local.and_then(|l| l.import);
+            let r = out.references.last_mut().unwrap();
+            r.binding = binding;
+            r.class = class;
         }
     }
+}
+
+// The class a local holds: `var x: Class` or `var x = Class.new(...)` when
+// the constructor call is the whole initializer.
+fn local_class(code: &str) -> Option<(&str, bool)> {
+    if let Some(c) = re!(r"^\s*var\s+\w+\s*:\s*(\w+(?:\.\w+)*)\s*(?:=|$)").captures(code) {
+        return Some((c.get(1)?.as_str(), true));
+    }
+    let c = re!(r"^\s*var\s+\w+\s*(:?)=\s*(\w+(?:\.\w+)*)\.new\s*\(").captures(code)?;
+    let mut depth = 1;
+    let rest = &code[c.get(0)?.end()..];
+    for (i, ch) in rest.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            let class = c.get(2)?.as_str();
+            return rest[i + 1..]
+                .trim()
+                .is_empty()
+                .then_some((class, !c[1].is_empty()));
+        }
+    }
+    None
 }
 
 // The input is masked, so only outer commas separate parameters.
@@ -120,11 +168,17 @@ impl Parameters {
                 ',' if self.depth == 1 => self.expect_name = true,
                 _ if self.expect_name && !ch.is_whitespace() => {
                     self.expect_name = false;
-                    if let Some(name) = re!(r"^\w+").find(&line[i..]) {
+                    let param = re!(r"^(\w+)(?:\s*:\s*(\w+(?:\.\w+)*)\s*(?:[,=)]|$))?");
+                    if let Some((class, name)) = param
+                        .captures(&line[i..])
+                        .and_then(|c| Some((c.get(2), c.get(1)?)))
+                    {
                         locals.push(Local {
                             indent,
                             name: name.as_str(),
                             import: None,
+                            class: class.map(|m| m.as_str()),
+                            fixed: true,
                         });
                     }
                 }
@@ -154,6 +208,7 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
                 .captures(s)
                 .map(|c| (i + 1, c.get(1).unwrap().as_str()))
         })
+        .inspect(|_| out.class_name = true)
         .unwrap_or((1, stem));
     let root = out.define("class", name, &format!("class {name}"), line);
     out.defs[root].end = code.len();
@@ -238,11 +293,28 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             out.imports.push((path.into(), line));
         }
         if function.is_some() {
+            // Any assignment can give an inferred variable another class,
+            // also after a colon or semicolon. A declaration's own name is
+            // not an assignment.
+            let rest = declaration
+                .as_ref()
+                .and_then(|d| d.get(0))
+                .map_or(s, |d| &masked[d.end()..]);
+            for c in re!(r"(?:^|[^\w.])(\w+)\s*=(?:[^=]|$)").captures_iter(rest) {
+                if let Some(l) = locals.iter_mut().rev().find(|l| l.name == &c[1]) {
+                    if !l.fixed {
+                        l.class = None;
+                    }
+                }
+            }
             if let Some(decl) = declaration {
+                let class = local_class(masked).filter(|_| binding.is_none());
                 locals.push(Local {
                     indent,
                     name: decl.get(1).unwrap().as_str(),
                     import: binding,
+                    class: class.map(|c| c.0),
+                    fixed: class.is_some_and(|c| c.1),
                 });
             }
         }
@@ -259,6 +331,11 @@ pub(super) fn gdscript(path: &str, src: &str, out: &mut Scan) {
             }
         } else if let Some((_, idx)) = function {
             out.defs[idx].end = line;
+            // Lambda parameters shadow outer variables on the lambda's line
+            // and in its more deeply indented body.
+            for m in re!(r"\bfunc\b(?:\s*\w+)?\s*\(").find_iter(s) {
+                Parameters::default().scan(&s[m.start()..], indent + 1, &mut locals);
+            }
             calls(s, idx, line, out, &locals);
         } else if s.starts_with("func ") || s == "func" || s == "class_name" {
             out.error = Some(format!("invalid declaration at line {line}"));

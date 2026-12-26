@@ -1,3 +1,12 @@
+cases/gdscript-typed-receivers GDScript binds calls on typed and constructed receivers and super calls to the class's method, inherited ones included; an untyped or reassigned receiver gives no edge
++ GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:function:Enemy.hurt
++ GDScript:scripts/boss.gd:function:Boss.built -> GDScript:scripts/enemy.gd:function:Enemy.hurt
++ GDScript:scripts/boss.gd:function:Boss.ping -> GDScript:scripts/enemy.gd:function:Enemy.ping
++ GDScript:scripts/elite.gd:function:Elite.ping -> GDScript:scripts/enemy.gd:function:Enemy.hurt
++ GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/enemy.gd:function:Enemy.hurt
+- GDScript:scripts/boss.gd:function:Boss.untyped -> GDScript:scripts/enemy.gd:function:Enemy.hurt
+- GDScript:scripts/boss.gd:function:Boss.reassigned -> GDScript:scripts/enemy.gd:function:Enemy.hurt
+
 cases/java-foreach-catch Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
 + Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go
 + Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report

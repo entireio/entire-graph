@@ -1,0 +1,60 @@
+stats files=3 parsed=3 symbols=13 relations=40 partial_failures=0 completeness=ok
+languages GDScript=semantic
+file "scripts/boss.gd" GDScript
+file "scripts/elite.gd" GDScript
+file "scripts/enemy.gd" GDScript
+external external:type:Node type "Node"
+symbol GDScript:scripts/boss.gd:class:Boss 1-23 "class Boss"
+symbol GDScript:scripts/boss.gd:function:Boss.ping 4-5 "func ping():" qualified "Boss.ping" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.typed 7-8 "func typed(e: Enemy):" qualified "Boss.typed" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.built 10-12 "func built():" qualified "Boss.built" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.untyped 14-15 "func untyped(e):" qualified "Boss.untyped" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.reassigned 17-20 "func reassigned():" qualified "Boss.reassigned" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/boss.gd:function:Boss.make 22-23 "func make():" qualified "Boss.make" in GDScript:scripts/boss.gd:class:Boss
+symbol GDScript:scripts/elite.gd:class:Elite 1-8 "class Elite"
+symbol GDScript:scripts/elite.gd:function:Elite.ping 4-5 "func ping():" qualified "Elite.ping" in GDScript:scripts/elite.gd:class:Elite
+symbol GDScript:scripts/elite.gd:function:Elite.inherited 7-8 "func inherited(b: Boss):" qualified "Elite.inherited" in GDScript:scripts/elite.gd:class:Elite
+symbol GDScript:scripts/enemy.gd:class:Enemy 1-8 "class Enemy"
+symbol GDScript:scripts/enemy.gd:function:Enemy.hurt 4-5 "func hurt():" qualified "Enemy.hurt" in GDScript:scripts/enemy.gd:class:Enemy
+symbol GDScript:scripts/enemy.gd:function:Enemy.ping 7-8 "func ping():" qualified "Enemy.ping" in GDScript:scripts/enemy.gd:class:Enemy
+CALLS GDScript:scripts/boss.gd:function:Boss.built -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/boss.gd:function:Boss.ping -> GDScript:scripts/enemy.gd:function:Enemy.ping name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/boss.gd:function:Boss.reassigned -> GDScript:scripts/boss.gd:function:Boss.make exact 0.95 file/symbol
+CALLS GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CALLS GDScript:scripts/elite.gd:function:Elite.ping -> GDScript:scripts/enemy.gd:function:Enemy.hurt name_only 0.7 workspace/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.built exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.make exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.ping exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.reassigned exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.typed exact 1 file/symbol
+CONTAINS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/boss.gd:function:Boss.untyped exact 1 file/symbol
+CONTAINS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/elite.gd:function:Elite.inherited exact 1 file/symbol
+CONTAINS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/elite.gd:function:Elite.ping exact 1 file/symbol
+CONTAINS GDScript:scripts/enemy.gd:class:Enemy -> GDScript:scripts/enemy.gd:function:Enemy.hurt exact 1 file/symbol
+CONTAINS GDScript:scripts/enemy.gd:class:Enemy -> GDScript:scripts/enemy.gd:function:Enemy.ping exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:class:Boss exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.built exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.make exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.ping exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.reassigned exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.typed exact 1 file/symbol
+DEFINES file:scripts/boss.gd -> GDScript:scripts/boss.gd:function:Boss.untyped exact 1 file/symbol
+DEFINES file:scripts/elite.gd -> GDScript:scripts/elite.gd:class:Elite exact 1 file/symbol
+DEFINES file:scripts/elite.gd -> GDScript:scripts/elite.gd:function:Elite.inherited exact 1 file/symbol
+DEFINES file:scripts/elite.gd -> GDScript:scripts/elite.gd:function:Elite.ping exact 1 file/symbol
+DEFINES file:scripts/enemy.gd -> GDScript:scripts/enemy.gd:class:Enemy exact 1 file/symbol
+DEFINES file:scripts/enemy.gd -> GDScript:scripts/enemy.gd:function:Enemy.hurt exact 1 file/symbol
+DEFINES file:scripts/enemy.gd -> GDScript:scripts/enemy.gd:function:Enemy.ping exact 1 file/symbol
+EXTENDS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.7 workspace/symbol
+EXTENDS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/boss.gd:class:Boss import_resolved 0.9 module/symbol
+EXTENDS GDScript:scripts/enemy.gd:class:Enemy -> external:type:Node name_only 0.75 external/external
+IMPORTS file:scripts/elite.gd -> file:scripts/boss.gd import_resolved 1 module/file
+INHERITS GDScript:scripts/boss.gd:class:Boss -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.7 workspace/symbol
+INHERITS GDScript:scripts/elite.gd:class:Elite -> GDScript:scripts/boss.gd:class:Boss import_resolved 0.9 module/symbol
+INHERITS GDScript:scripts/enemy.gd:class:Enemy -> external:type:Node name_only 0.75 external/external
+PARAM_TYPE GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+PARAM_TYPE GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/boss.gd:class:Boss name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:class:Enemy name_only 0.75 module/symbol
+USES_TYPE GDScript:scripts/elite.gd:function:Elite.inherited -> GDScript:scripts/boss.gd:class:Boss name_only 0.75 module/symbol
+records sha256 9cd4698699c1d776c5865ccfc81d18483c4f7b3e03b4639b8f3f52004e969fe0
