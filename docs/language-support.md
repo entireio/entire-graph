@@ -230,20 +230,49 @@ commands, `source` and `.`, and interpreter arguments. Its evidence reads
 `$(dirname "$0")/b.sh` whichever spelling the script used.
 
 A variable counts as the script's directory only when every place the file
-names it is a read (`$here`, `${here}`) or an assignment of the directory:
-plain, or through `local`, `declare`, `typeset` or `readonly` without options,
-including `local here` declared apart from its assignment. Any other mention
-of the name by any command (`let`, `read`, `printf -v`, `export`, `unset`,
-`declare -g`, a `for` or `select` loop, an arithmetic expression, a default
-such as `${here:=x}`, a nameref, or a command the engine does not know) gives
-it no edge anywhere in the file. Names are read after quote removal, so
-`h\ere`, `"her""e"`, `$'here'`, an attached option such as `printf -vhere`
-and an assignment inside arithmetic text such as `let x=here=1` all count. A
-file that runs `eval`, sources a here-document or a here-string, or writes a
-variable whose name it computes (`declare "$name=x"`, `read "$name"`,
-`printf -v "$name"`, `wait -p "$name"`, `let "$name=1"`, `unset "$name"`,
-`(( $name = 1 ))`, `trap "$code" ...`, also after `builtin` or `command`)
-gives no such edge at all.
+names it is a read (`$here`, `${here}`), a declaration that keeps its value
+(`export here`, `readonly here`, and outside a function `declare -r here`,
+`declare -x here` or the same with `typeset`), or an assignment of the
+directory: plain, or through `local`, `declare`, `typeset`, `export` or
+`readonly` with no options other than `-r` and `-x`, including `local here`
+declared apart from its assignment. In a function, `local here` or
+`declare -r here` without a value starts an empty variable there. Any other
+mention of the name by any command (`let`, `read`, `printf -v`, `unset`,
+`declare -g`, `export -n`, a `for` or `select` loop, an arithmetic
+expression, a default such as `${here:=x}`, a nameref, or a command the
+engine does not know) gives it no edge anywhere in the file. Names are read
+after quote removal, so `h\ere`, `"her""e"`, `$'here'`, an attached option
+such as `printf -vhere` and an assignment inside arithmetic text such as
+`let x=here=1` all count. Text that spells an assignment, `here=x`, in an
+argument of a command assigns nothing (`echo "here=$here"`,
+`env here=x cmd`), except for the builtins that evaluate their arguments:
+`let`, `eval`, `trap`, `alias`, `declare`, `typeset`, `local`, `export`,
+`readonly`, `mapfile`, `readarray`, `complete`, `compgen` and `bind`, and a
+command whose name is computed. A file that runs `eval`, sources a
+here-document or a here-string, or writes a variable whose name it computes
+(`declare "$name=x"`, `read "$name"`, `printf -v "$name"`, `wait -p "$name"`,
+`let "$name=1"`, `unset "$name"`, `(( $name = 1 ))`, `trap "$code" ...`,
+also after `builtin` or `command`) gives no such edge at all.
+
+`source` or `.` runs another file's text in the same shell. A read after one
+holds the directory only when the file resolves to a shell script in the
+repository, through a literal path or one of the own-directory forms above,
+that never names the variable other than by a read, and when the files it
+sources in turn, to a depth of 16 and through cycles, do the same. A process
+substitution, a path from any other variable, a file outside the repository
+or in another language, or a path built from `$0` inside a file that is
+itself sourced leaves every later read without an edge. A `source`
+in a function or a branch counts from its first possible run: it affects
+every read after it and every read in a function. Reads before it are
+unaffected.
+
+`$(dirname "$0")` is relative to the directory the script was started from.
+After a `cd`, `pushd` or `popd`, a read of a variable assigned that way, or
+a direct `"$(dirname "$0")/b.sh"`, gives no edge; the absolute
+`$(cd "$(dirname "$0")" && pwd)` is unaffected. A move in a subshell, a
+pipeline stage, a command substitution or a background job affects only
+reads inside it. A move in a function affects every read in the file, and a
+read in a function is affected by every move outside a child shell.
 
 A directory write must also reach the read and come first: earlier in the
 same function or at the top level, or anywhere at the top level for a read

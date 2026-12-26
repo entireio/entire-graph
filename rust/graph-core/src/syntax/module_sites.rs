@@ -17,6 +17,39 @@ pub(crate) struct Sites {
     pub calls: Vec<Call>,
     pub locals: HashMap<String, Vec<Local>>,
     pub clauses: HashMap<usize, std::ops::RangeInclusive<usize>>,
+    pub shell: Option<Shell>,
+}
+
+/// What a shell file may do to the variables of a shell that sources it.
+#[derive(Debug, Default)]
+pub(crate) struct Shell {
+    // The names the file mentions other than by a read.
+    pub written: HashSet<String>,
+    // `eval`, or a write to a computed name: any variable may change.
+    pub opaque: bool,
+    // Every `source` or `.` in the file, in source order.
+    pub sources: Vec<Sourced>,
+}
+
+/// One `source` or `.`: the file it runs, when that is a static path.
+#[derive(Debug)]
+pub(crate) struct Sourced {
+    pub spec: Option<String>,
+    pub guard: Option<Guard>,
+    // Built from `$0`, which in a file that is itself sourced names the
+    // script that sourced it, not that file.
+    pub zero: bool,
+}
+
+/// A read of a variable that holds the script's own directory after a
+/// `source` or `.` runs other text in the same shell: it holds the directory
+/// only when each sourced file resolves in the repository and leaves the
+/// variable alone. Which files those are is known only after parsing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Guard {
+    pub variable: String,
+    // Indexes into the file's `Shell::sources`.
+    pub sources: Vec<usize>,
 }
 
 #[derive(Debug)]
@@ -32,6 +65,7 @@ pub(crate) struct Import {
     pub filters: Vec<(bool, Vec<String>)>,
     pub alias: String,
     pub scope: Range<usize>,
+    pub guard: Option<Guard>,
 }
 
 #[derive(Debug)]
@@ -45,6 +79,7 @@ pub(crate) struct Call {
     pub language: Option<&'static str>,
     pub arity: Option<usize>,
     pub awaited: bool,
+    pub guard: Option<Guard>,
 }
 
 /// How a shell path built from the script's own directory is spelled in a
@@ -86,15 +121,44 @@ struct Write {
     scope: Range<usize>,
     function: Option<Range<usize>>,
     value: Value,
+    dir: Dir,
+}
+
+// The script's own directory as a value assigns it.
+#[derive(Clone, Copy, Default)]
+struct Dir {
+    // `$(cd "$(dirname "$0")" && pwd)` is absolute; `$(dirname "$0")` is
+    // relative to the directory the script started in.
+    absolute: bool,
+    // Built from `$0` rather than `BASH_SOURCE`.
+    zero: bool,
+}
+
+// A path under the script's own directory: its spelling, what the files
+// sourced before it must leave alone, and whether it was built from `$0`.
+struct OwnPath {
+    spec: String,
+    guard: Option<Guard>,
+    zero: bool,
+}
+
+// A `cd`, `pushd` or `popd`: where it ends, the child shell it stays in, and
+// whether it is in a function, which may be called anywhere.
+struct Move {
+    end: usize,
+    confine: Option<Range<usize>>,
+    in_function: bool,
 }
 
 // The shell variables of one file that hold the script's own directory,
 // such as `here=$(cd "$(dirname "$0")" && pwd)`, and the function bodies.
-// A variable qualifies only when every place the file names it is a read
-// or such an assignment. Any other mention, by any command, leaves it
-// unknown for the whole file, so the commands that write a variable they
-// name need no list. Only a write to a computed name, which names no
-// variable, is recognised by its builtin.
+// A variable qualifies only when every place the file names it is a read,
+// a declaration that keeps its value, or such an assignment. Any other
+// mention, by any command, leaves it unknown for the whole file, so the
+// commands that write a variable they name need no list. Only a write to a
+// computed name, which names no variable, is recognised by its builtin, and
+// only the builtins that run text as code read `NAME=` in an argument as an
+// assignment.
 #[derive(Default)]
 struct OwnDirs {
     writes: HashMap<String, Vec<Write>>,
@@ -104,6 +168,54 @@ struct OwnDirs {
     unknown: HashSet<String>,
     // `eval`, or a write to a computed name: any variable may change.
     opaque: bool,
+    // Each `source` or `.`, and the word naming the file it runs: none for
+    // a process substitution, a here-document or a here-string.
+    sources: Vec<(Range<usize>, Option<Node>)>,
+    moves: Vec<Move>,
+}
+
+// The builtins that run an argument as code or as an assignment, where
+// `here=x` in an argument writes `here`. Anywhere else it is text.
+fn evaluates(command: Option<&str>) -> bool {
+    command.is_none_or(|name| {
+        matches!(
+            name,
+            "let"
+                | "eval"
+                | "trap"
+                | "alias"
+                | "declare"
+                | "typeset"
+                | "local"
+                | "export"
+                | "readonly"
+                | "mapfile"
+                | "readarray"
+                | "complete"
+                | "compgen"
+                | "bind"
+        )
+    })
+}
+
+// A command's name and arguments with any `builtin` or `command` before it
+// removed: `command eval x` runs `eval` with `x`. No name when it is
+// computed.
+fn command_words(command: Node, src: &str) -> (Option<String>, Vec<Node>) {
+    let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
+    let mut args = arguments(command);
+    let mut name = command
+        .field(b"name")
+        .and_then(|c| unquoted(unwrap(c, b"command_name"), src));
+    while matches!(name.as_deref(), Some("builtin" | "command")) {
+        while args.first().is_some_and(|a| text(*a).starts_with('-')) {
+            args.remove(0);
+        }
+        name = (!args.is_empty())
+            .then(|| unquoted(args.remove(0), src))
+            .flatten();
+    }
+    (name, args)
 }
 
 // The narrower of two nested ranges.
@@ -211,15 +323,18 @@ fn name_char(c: char) -> bool {
 // name when nothing, `=`, `+=` or `[` follows, as in `read here` or
 // `let here=1`; the same after an option letter, as in `printf -vhere`;
 // and any name an arithmetic assignment in the word writes, as in
-// `let x=here=1` or `'here = 1'`. The grammar leaves a command's arguments
-// as opaque words, so this reads the one word, never the surrounding source.
-fn named(word: &str) -> Vec<&str> {
-    let leading = |w: &str| -> Option<usize> {
+// `let x=here=1` or `'here = 1'`. Each name says whether the word spells
+// an assignment to it, which only a builtin that evaluates its arguments
+// performs. The grammar leaves a command's arguments as opaque words, so
+// this reads the one word, never the surrounding source.
+fn named(word: &str) -> Vec<(&str, bool)> {
+    let leading = |w: &str| -> Option<(usize, bool)> {
         let end = w.find(|c: char| !name_char(c)).unwrap_or(w.len());
         let (name, rest) = w.split_at(end);
         let name_like = name.chars().next().is_some_and(|c| !c.is_ascii_digit());
-        let target = rest.is_empty() || rest.starts_with(['=', '[']) || rest.starts_with("+=");
-        (name_like && target).then_some(end)
+        let assigns = rest.starts_with('=') || rest.starts_with("+=");
+        let target = rest.is_empty() || rest.starts_with('[') || assigns;
+        (name_like && target).then_some((end, assigns))
     };
     // An option names a variable only as the whole value attached to a
     // one-letter flag, as in `-vhere`; a long option such as `--root` or
@@ -229,12 +344,13 @@ fn named(word: &str) -> Vec<&str> {
             .strip_prefix(|c: char| c.is_ascii_alphabetic())
             .filter(|_| !option.starts_with('-'));
         return attached
-            .filter(|a| leading(a) == Some(a.len()))
+            .filter(|a| leading(a) == Some((a.len(), false)))
+            .map(|a| (a, false))
             .into_iter()
             .collect();
     }
     let mut names = vec![];
-    names.extend(leading(word).map(|end| &word[..end]));
+    names.extend(leading(word).map(|(end, assigns)| (&word[..end], assigns)));
     const ASSIGN: [&str; 12] = [
         "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|=", "++", "--",
     ];
@@ -252,7 +368,7 @@ fn named(word: &str) -> Vec<&str> {
                     || before.ends_with("++")
                     || before.ends_with("--");
                 if assigns && !name.starts_with(|c: char| c.is_ascii_digit()) {
-                    names.push(name);
+                    names.push((name, true));
                 }
             }
             _ => {}
@@ -339,13 +455,22 @@ impl OwnDirs {
         // Variable names, by position, that a read or an own-directory
         // assignment mentions.
         let mut known = HashSet::<usize>::new();
-        // The assignments of a `local`, `declare`, `typeset` or `readonly`
-        // without options, by position, and whether each is local to its
-        // function.
+        // The assignments of a declaration that keeps their value as it is
+        // assigned, by position, and whether each is local to its function.
         let mut declared = HashMap::<usize, bool>::new();
         type Span = Option<Range<usize>>;
-        let mut stack = vec![(root, root, Span::None, Span::None, Span::None, false, 0)];
-        while let Some((n, parent, function, confine, within, arith, depth)) = stack.pop() {
+        // `prose`: in an argument of a command that does not evaluate it.
+        let mut stack = vec![(
+            root,
+            root,
+            Span::None,
+            Span::None,
+            Span::None,
+            false,
+            false,
+            0,
+        )];
+        while let Some((n, parent, function, confine, within, arith, prose, depth)) = stack.pop() {
             if depth >= LIMIT {
                 continue;
             }
@@ -374,7 +499,25 @@ impl OwnDirs {
                 b"command_substitution" | b"do_group" | b"compound_statement" => false,
                 _ => arith,
             };
+            let words = (n.ty() == b"command").then(|| command_words(n, src));
+            let name_end = n.field(b"name").map(|c| c.end());
             for child in n.children().into_iter().rev() {
+                // An argument is text unless its command evaluates it. A
+                // value, or a command in a substitution, starts afresh.
+                let prose = match n.ty() {
+                    b"command" => {
+                        name_end.is_some_and(|end| child.start() >= end)
+                            && child.ty() != b"variable_assignment"
+                            && !evaluates(words.as_ref().and_then(|w| w.0.as_deref()))
+                    }
+                    b"variable_assignment"
+                    | b"declaration_command"
+                    | b"command_substitution"
+                    | b"process_substitution"
+                    | b"subshell"
+                    | b"arithmetic_expansion" => false,
+                    _ => prose,
+                };
                 let confine = if inner {
                     Some(n.start()..n.end())
                 } else if n.ty() == b"pipeline" || background.contains(&child.start()) {
@@ -390,6 +533,7 @@ impl OwnDirs {
                     confine,
                     within,
                     arith,
+                    prose,
                     depth + 1,
                 ));
             }
@@ -408,15 +552,26 @@ impl OwnDirs {
                         if word.trim() == "eval" {
                             dirs.opaque = true;
                         }
-                        dirs.unknown
-                            .extend(named(&word).into_iter().map(String::from));
+                        // The options of a declaration are read with it.
+                        if parent.ty() == b"declaration_command" && word.starts_with(['-', '+']) {
+                            continue;
+                        }
+                        // `echo "here=$here"` or `env here=x cmd` assigns
+                        // nothing in this shell; `read here` may.
+                        dirs.unknown.extend(
+                            named(&word)
+                                .into_iter()
+                                .filter(|&(_, assigns)| !(prose && assigns))
+                                .map(|(name, _)| String::from(name)),
+                        );
                         // A value may be evaluated as arithmetic later, as in
                         // `x='--here'; : $((x))`, so a leading `--` or `++`
                         // there is no option.
                         if parent.ty() == b"variable_assignment" {
                             let word = word.trim_start_matches(['+', '-']);
-                            dirs.unknown
-                                .extend(named(word).into_iter().map(String::from));
+                            dirs.unknown.extend(
+                                named(word).into_iter().map(|(name, _)| String::from(name)),
+                            );
                         }
                     }
                 }
@@ -442,13 +597,20 @@ impl OwnDirs {
                 b"declaration_command" => {
                     let keyword = n.all_children().first().map(|k| k.ty()).unwrap_or_default();
                     let local = matches!(keyword, b"local" | b"declare" | b"typeset");
-                    let mut options = false;
+                    // Only `-r` and `-x` keep a value as it is assigned:
+                    // `-g` writes from a function, `-i`, `-l` and `-u`
+                    // change what is stored, `-a` and `-A` make an array.
+                    let mut keeps = true;
                     for c in n.children() {
                         match c.ty() {
                             b"word"
                                 if unquoted(c, src).is_some_and(|w| w.starts_with(['-', '+'])) =>
                             {
-                                options = true;
+                                keeps &= unquoted(c, src)
+                                    .and_then(|w| w.strip_prefix('-').map(String::from))
+                                    .is_some_and(|f| {
+                                        !f.is_empty() && f.chars().all(|l| matches!(l, 'r' | 'x'))
+                                    });
                                 // A nameref writes whatever variable it names.
                                 if local && text(c).contains('n') {
                                     dirs.opaque = true;
@@ -459,10 +621,7 @@ impl OwnDirs {
                             _ => dirs.opaque = true,
                         }
                     }
-                    let plain = !options
-                        && (local || keyword == b"readonly")
-                        && (keyword != b"local" || function.is_some());
-                    if !plain {
+                    if !keeps || (keyword == b"local" && function.is_none()) {
                         continue;
                     }
                     let local = local && function.is_some();
@@ -471,9 +630,15 @@ impl OwnDirs {
                             b"variable_assignment" => {
                                 declared.insert(c.start(), local);
                             }
-                            // `local here` without a value starts an empty
-                            // variable in its function.
-                            b"variable_name" if local => {
+                            // `export here`, `readonly here` and, outside a
+                            // function, `declare -r here` keep the value: a
+                            // read.
+                            b"variable_name" if !local => {
+                                known.insert(c.start());
+                            }
+                            // `local here`, or `declare here` in a function,
+                            // without a value starts an empty variable there.
+                            b"variable_name" => {
                                 known.insert(c.start());
                                 let scope = narrower(confine.clone(), function.clone());
                                 dirs.writes.entry(text(c).into()).or_default().push(Write {
@@ -481,6 +646,7 @@ impl OwnDirs {
                                     scope: scope.unwrap_or(0..src.len()),
                                     function: function.clone(),
                                     value: Value::Declared,
+                                    dir: Dir::default(),
                                 });
                                 if let Some(f) = &function {
                                     locals.insert((f.start, text(c).into()));
@@ -508,8 +674,8 @@ impl OwnDirs {
                         _ => Some(false),
                     };
                     let plain = n.all_children().iter().any(|c| c.ty() == b"=");
-                    let dir = n.field(b"value").is_some_and(|v| own_dir(v, src));
-                    let Some(local) = local.filter(|_| plain && dir) else {
+                    let dir = n.field(b"value").and_then(|v| own_dir(v, src));
+                    let (Some(local), Some(dir)) = (local.filter(|_| plain), dir) else {
                         continue;
                     };
                     known.insert(name.start());
@@ -526,6 +692,7 @@ impl OwnDirs {
                             scope: scope.unwrap_or(0..src.len()),
                             function: function.clone(),
                             value: Value::Dir,
+                            dir,
                         });
                     if local {
                         if let Some(f) = &function {
@@ -570,18 +737,9 @@ impl OwnDirs {
                 // operand, or run text as commands, when that operand is
                 // computed. `builtin` and `command` run the builtin they name.
                 b"command" => {
-                    let mut args = arguments(n);
-                    let mut name = n
-                        .field(b"name")
-                        .and_then(|c| unquoted(unwrap(c, b"command_name"), src));
-                    while matches!(name.as_deref(), Some("builtin" | "command")) {
-                        while args.first().is_some_and(|a| text(*a).starts_with('-')) {
-                            args.remove(0);
-                        }
-                        name = (!args.is_empty())
-                            .then(|| unquoted(args.remove(0), src))
-                            .flatten();
-                    }
+                    let Some((name, args)) = words else {
+                        continue;
+                    };
                     let computed = |a: &Node| !fixed(*a, src);
                     // A computed operand after a flag such as `-v`, also in a
                     // group (`-np`), or attached to it (`-v"$name"`).
@@ -622,8 +780,9 @@ impl OwnDirs {
                         // `let --here` decrements; the option rule does not apply.
                         for word in args.iter().filter_map(|a| unquoted(*a, src)) {
                             let word = word.trim_start_matches(['+', '-']);
-                            dirs.unknown
-                                .extend(named(word).into_iter().map(String::from));
+                            dirs.unknown.extend(
+                                named(word).into_iter().map(|(name, _)| String::from(name)),
+                            );
                         }
                     }
                     // `source` or `.` fed a here-document or a here-string
@@ -633,10 +792,28 @@ impl OwnDirs {
                             .iter()
                             .any(|c| matches!(c.ty(), b"heredoc_redirect" | b"herestring_redirect"))
                     };
-                    dirs.opaque |= match name.as_deref() {
+                    let fed = fed(n) || (parent.ty() == b"redirected_statement" && fed(parent));
+                    match name.as_deref() {
+                        // Other text running in this shell: a read after it
+                        // holds the directory only if that text, when it is
+                        // a file in the repository, leaves the variable alone.
                         Some("source" | ".") => {
-                            fed(n) || (parent.ty() == b"redirected_statement" && fed(parent))
+                            let file = args
+                                .first()
+                                .filter(|a| !fed && a.ty() != b"process_substitution");
+                            dirs.sources.push((n.start()..n.end(), file.copied()));
                         }
+                        // A relative directory names another place once the
+                        // shell has moved, unless a child shell moved.
+                        Some("cd" | "pushd" | "popd") => dirs.moves.push(Move {
+                            end: n.end(),
+                            confine: confine.clone(),
+                            in_function: function.is_some(),
+                        }),
+                        _ => {}
+                    }
+                    dirs.opaque |= match name.as_deref() {
+                        Some("source" | ".") => fed,
                         Some("read") => read_target_computed(&args, src),
                         Some("mapfile" | "readarray" | "getopts" | "let") => {
                             args.iter().any(computed)
@@ -698,23 +875,66 @@ impl OwnDirs {
             })
     }
 
+    fn in_function(&self, at: usize) -> bool {
+        self.functions.iter().any(|f| f.contains(&at))
+    }
+
+    // Whether the shell may have changed directory before `at`: after a
+    // `cd`, `pushd` or `popd` that is not in a child shell apart from the
+    // read. One in a function may run before any read, and a read in a
+    // function may run after any of them.
+    fn moved(&self, at: usize) -> bool {
+        let in_function = self.in_function(at);
+        self.moves.iter().any(|m| {
+            m.confine.as_ref().is_none_or(|c| c.contains(&at))
+                && (m.end <= at || m.in_function || in_function)
+        })
+    }
+
+    // The `source` and `.` commands that may run before a read of `name` at
+    // `at`: every one before it, and every one for a read in a function.
+    fn guard(&self, name: &str, at: usize) -> Option<Guard> {
+        let in_function = self.in_function(at);
+        let sources: Vec<_> = (self.sources.iter().enumerate())
+            .filter(|(_, (span, _))| span.end <= at || (in_function && !span.contains(&at)))
+            .map(|(i, _)| i)
+            .collect();
+        (!sources.is_empty()).then(|| Guard {
+            variable: name.into(),
+            sources,
+        })
+    }
+
     // A path under the script's own directory, spelled as
     // `OWN_DIR` and the rest: `"$here/b.sh"`, `"${SCRIPT_DIR}/b.sh"`,
-    // `$here/b.sh` or `"$(dirname "$0")/b.sh"`. Any other expansion in the
-    // word leaves the path unknown.
-    fn path(&self, word: Node, src: &str) -> Option<String> {
+    // `$here/b.sh` or `"$(dirname "$0")/b.sh"`, with what the files sourced
+    // before it must leave alone. Any other expansion in the word leaves the
+    // path unknown, and so does a relative directory after the shell moved.
+    fn path(&self, word: Node, src: &str) -> Option<OwnPath> {
         let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
         let mut parts = vec![];
         flatten(unwrap(word, b"command_name"), &mut parts);
         let (head, rest) = parts.split_first()?;
-        let base = match head.ty() {
-            b"command_substitution" => own_dir(*head, src),
+        let (dir, guard) = match head.ty() {
+            b"command_substitution" => (own_dir(*head, src)?, None),
             b"simple_expansion" | b"expansion" => {
-                plain_variable(*head).is_some_and(|v| self.holds(text(v), head.start()))
+                let name = text(plain_variable(*head)?);
+                if !self.holds(name, head.start()) {
+                    return None;
+                }
+                let dirs = || {
+                    let writes = self.writes.get(name).into_iter().flatten();
+                    writes.filter(|w| w.value == Value::Dir).map(|w| w.dir)
+                };
+                let dir = Dir {
+                    absolute: dirs().all(|d| d.absolute),
+                    zero: dirs().any(|d| d.zero),
+                };
+                (dir, self.guard(name, head.start()))
             }
-            _ => false,
+            _ => return None,
         };
-        if !base {
+        if !dir.absolute && self.moved(head.start()) {
             return None;
         }
         let mut tail = String::new();
@@ -727,7 +947,11 @@ impl OwnDirs {
             tail.push_str(piece);
         }
         let file = tail.strip_prefix('/')?.trim_start_matches('/');
-        literal(file).map(|file| format!("{OWN_DIR}{file}"))
+        literal(file).map(|file| OwnPath {
+            spec: format!("{OWN_DIR}{file}"),
+            guard,
+            zero: dir.zero,
+        })
     }
 }
 
@@ -783,35 +1007,35 @@ fn plain_variable(expansion: Node) -> Option<Node> {
 }
 
 // `$0`, `${BASH_SOURCE}` or `${BASH_SOURCE[0]}`, quoted or bare: the path of
-// the script itself.
-fn this_script(word: Node, src: &str) -> bool {
+// the script itself. Whether it is `$0`.
+fn this_script(word: Node, src: &str) -> Option<bool> {
     let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
-    let Some(inner) = bare(unwrap(word, b"string")) else {
-        return false;
-    };
-    match inner.ty() {
-        b"special_variable_name" => text(inner) == "0",
+    let inner = bare(unwrap(word, b"string"))?;
+    let source = match inner.ty() {
+        b"special_variable_name" => return (text(inner) == "0").then_some(true),
         b"variable_name" => text(inner) == "BASH_SOURCE",
         b"subscript" => {
             inner.field(b"name").map(text) == Some("BASH_SOURCE")
                 && inner.field(b"index").map(text) == Some("0")
         }
         _ => false,
-    }
+    };
+    source.then_some(false)
 }
 
-// A value that is the script's own directory: `$(dirname "$0")`, or a
-// `$(cd ... && pwd)` wrapper of one, quoted or bare, with `BASH_SOURCE` in
-// place of `$0` and the options that keep the directory the same.
-fn own_dir(value: Node, src: &str) -> bool {
+// A value that is the script's own directory: `$(dirname "$0")`, which is
+// relative to where the script started, or a `$(cd ... && pwd)` wrapper of
+// one, which is absolute, quoted or bare, with `BASH_SOURCE` in place of
+// `$0` and the options that keep the directory the same.
+fn own_dir(value: Node, src: &str) -> Option<Dir> {
     let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
     let value = unwrap(value, b"string");
     if value.ty() != b"command_substitution" {
-        return false;
+        return None;
     }
     let statements = value.children();
     let [statement] = statements.as_slice() else {
-        return false;
+        return None;
     };
     // The single operand after the options a command accepts here.
     let operand = |command: Node, name: &str, options: &[&str]| {
@@ -832,27 +1056,31 @@ fn own_dir(value: Node, src: &str) -> bool {
     match statement.ty() {
         b"command" => operand(*statement, "dirname", &["--"])
             .flatten()
-            .is_some_and(|arg| this_script(arg, src)),
+            .and_then(|arg| this_script(arg, src))
+            .map(|zero| Dir {
+                absolute: false,
+                zero,
+            }),
         b"list" => {
             let children = statement.all_children();
             let [cd, op, pwd] = children.as_slice() else {
-                return false;
+                return None;
             };
             // A redirection on `cd` leaves the directory unchanged.
             let cd = match cd.ty() {
-                b"redirected_statement" => match cd.field(b"body") {
-                    Some(body) => body,
-                    None => return false,
-                },
+                b"redirected_statement" => cd.field(b"body")?,
                 _ => *cd,
             };
-            op.ty() == b"&&"
-                && matches!(operand(*pwd, "pwd", &["-P", "-L"]), Some(None))
-                && operand(cd, "cd", &["-P", "-L", "--"])
-                    .flatten()
-                    .is_some_and(|dir| own_dir(dir, src))
+            let inner = operand(cd, "cd", &["-P", "-L", "--"])
+                .flatten()
+                .and_then(|dir| own_dir(dir, src))?;
+            (op.ty() == b"&&" && matches!(operand(*pwd, "pwd", &["-P", "-L"]), Some(None)))
+                .then_some(Dir {
+                    absolute: true,
+                    zero: inner.zero,
+                })
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -952,9 +1180,12 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     let own_dirs = (lang == Bash).then(|| OwnDirs::collect(root, src));
     // A static path: a literal word, or one under the script's own directory.
     let path = |node: Node| {
-        literal(text(node))
-            .map(str::to_owned)
-            .or_else(|| own_dirs.as_ref()?.path(node, src))
+        let literal = literal(text(node)).map(|spec| OwnPath {
+            spec: spec.to_owned(),
+            guard: None,
+            zero: false,
+        });
+        literal.or_else(|| own_dirs.as_ref()?.path(node, src))
     };
     let mut stack = vec![(root, root, root.end(), 0)];
     while let Some((n, parent, end, depth)) = stack.pop() {
@@ -998,6 +1229,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 } else {
                     n.start()
                 }..end,
+                guard: None,
             });
         };
         let mut call = |name: String, span: Range<usize>, script: bool| {
@@ -1017,6 +1249,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 line,
                 script,
                 language: None,
+                guard: None,
                 awaited: lang == Dart && parent.ty() == b"await_expression",
                 arity: (lang == Elixir).then(|| {
                     let piped = parent.ty() == b"binary_operator"
@@ -1080,6 +1313,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         filters,
                         alias: String::new(),
                         scope: 0..0,
+                        guard: None,
                     });
                 }
             }
@@ -1350,15 +1584,21 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 let Some(name) = literal(text(cmd)) else {
                     // `"$here/b.sh"` runs a script under the script's own
                     // directory. Any other computed command stays unknown.
-                    if let Some(spec) = path(cmd) {
-                        call(spec, cmd.start()..cmd.end(), true);
+                    if let Some(found) = path(cmd) {
+                        call(found.spec, cmd.start()..cmd.end(), true);
+                        if let Some(script) = sites.calls.last_mut() {
+                            script.guard = found.guard;
+                        }
                     }
                     continue;
                 };
                 match name {
                     "source" | "." => {
-                        if let Some((_, spec)) = arg {
-                            import(&spec, "")
+                        if let Some((_, found)) = arg {
+                            import(&found.spec, "");
+                            if let Some(sourced) = sites.imports.last_mut() {
+                                sourced.guard = found.guard;
+                            }
                         }
                     }
                     _ if interpreter(name).is_some() => {
@@ -1367,10 +1607,11 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                         if !matches!(name, "bash" | "sh") {
                             call(name.into(), cmd.start()..cmd.end(), false);
                         }
-                        if let Some((a, spec)) = arg {
-                            call(spec, a.start()..a.end(), true);
+                        if let Some((a, found)) = arg {
+                            call(found.spec, a.start()..a.end(), true);
                             if let Some(script) = sites.calls.last_mut() {
                                 script.language = interpreter(name).flatten();
+                                script.guard = found.guard;
                             }
                         }
                     }
@@ -1401,6 +1642,28 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 at >= shadow_end
             });
         }
+    }
+    if let Some(dirs) = &own_dirs {
+        let sources = (dirs.sources.iter())
+            .map(|(_, file)| match file.and_then(path) {
+                Some(found) => Sourced {
+                    spec: Some(found.spec),
+                    guard: found.guard,
+                    zero: found.zero,
+                },
+                None => Sourced {
+                    spec: None,
+                    guard: None,
+                    zero: false,
+                },
+            })
+            .collect();
+        let written = dirs.unknown.iter().chain(dirs.writes.keys()).cloned();
+        sites.shell = Some(Shell {
+            written: written.collect(),
+            opaque: dirs.opaque,
+            sources,
+        });
     }
     Some(Box::new(sites))
 }

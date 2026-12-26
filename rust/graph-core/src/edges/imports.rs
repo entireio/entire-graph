@@ -613,6 +613,7 @@ pub(super) fn declarations<'a>(
                     sites
                         .imports
                         .iter()
+                        .filter(|i| modules.shell_trusted(f, i.guard.as_ref()))
                         .chain(&sites.exports)
                         .map(|i| i.spec.clone())
                         .chain(sites.parts.iter().cloned())
