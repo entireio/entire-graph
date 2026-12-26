@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -22,7 +21,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
 const (
@@ -125,14 +123,20 @@ func TestReleaseBuildsInvalidateOnlyWhatARevisionCovers(t *testing.T) {
 		{"typescript", []string{"languages/python", "languages/typescript"}, "v9.0.1"},
 		{"core", []string{"languages/python", "languages/typescript", "core"}, "v9.0.1"},
 	}
+	// The sources of "python" and "typescript" again, stamped as a branch
+	// build and as a nightly. Each is built right after its release, so it
+	// reuses that release's engine.
+	restamps := map[string]struct{ name, version string }{
+		"python":     {"python-ci", workflow.branch(t, "main")},
+		"typescript": {"typescript-nightly", workflow.tag(t, nightly)},
+	}
 	hosts := map[string]string{}
 	for _, b := range builds {
 		hosts[b.name] = buildRelease(t, source, work, target, b.name, b.bumps, workflow.tag(t, b.tag))
+		if r, ok := restamps[b.name]; ok {
+			hosts[r.name] = restamp(t, work, target, hosts, b.name, r.name, r.version)
+		}
 	}
-	// The sources of "typescript" and "python" again, stamped as a nightly and
-	// as a branch build, each bundling the same engine as that release.
-	hosts["typescript-nightly"] = rehost(t, work, target, hosts, "typescript", "typescript-nightly", workflow.tag(t, nightly))
-	hosts["python-ci"] = rehost(t, work, target, hosts, "python", "python-ci", workflow.branch(t, "main"))
 
 	cacheDir := filepath.Join(work, "cache")
 	_ = os.RemoveAll(cacheDir)
@@ -379,26 +383,21 @@ func buildRelease(t *testing.T, source, work, target, name string, bumps []strin
 	return releaseHost(t, src, dir, target, version)
 }
 
-// rehost builds the source of the release from again as name, stamped with
+// restamp builds the source of the release from again as name, stamped with
 // version, and checks that it bundles the very companion that release does.
-// The engines share one Cargo target, which still holds the last build's
-// engine, and the copied revision files are older than that build, so
-// Cargo would bundle the last engine unchanged: their mtimes are moved to now
-// first, which reruns the build script and rebuilds from from's revisions.
-func rehost(t *testing.T, work, target string, hosts map[string]string, from, name, version string) string {
+// It must run right after from was built: the engines share one Cargo
+// target, whose engine is then from's and up to date with from's source, so
+// the build reuses that engine and only the host, which embeds the version,
+// is built again. The engine is not compiled a second time because two
+// builds of one tree need not give the same bytes: the build script compiles
+// the vendored grammars on several threads, each of which declares its
+// library to the linker when it finishes, so the link order, and with it the
+// binary, follows thread timing.
+// Should anything rebuild the engine or leave another build's engine in the
+// target, the companion differs from from's and the check fails.
+func restamp(t *testing.T, work, target string, hosts map[string]string, from, name, version string) string {
 	t.Helper()
-	src := filepath.Join(work, from, "src")
-	now := time.Now()
-	err := filepath.WalkDir(filepath.Join(src, "internal", "identity", "revisions"), func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return os.Chtimes(path, now, now)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	host := releaseHost(t, src, filepath.Join(work, name), target, version)
+	host := releaseHost(t, filepath.Join(work, from, "src"), filepath.Join(work, name), target, version)
 	companion := func(host string) []byte {
 		t.Helper()
 		data, err := os.ReadFile(filepath.Join(filepath.Dir(host), "standalone-graph"))
