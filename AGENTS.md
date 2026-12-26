@@ -289,6 +289,7 @@ mise run test:focus -- ./internal/corpus cases/swift corpus/case-0277
 mise run build   # Go CLI and Rust companion (needs CGO, C/C++, Cargo and Python)
 mise run test    # Go suite against the native companion
 mise run check   # fmt + vet + the Go tests CI runs + Rust tests and lints + build
+mise run compare:merge-base   # corpus records of the working tree vs its merge base with origin/main
 ```
 
 `check` runs the Go tests CI runs and no more: the plain suite (`test`), the
@@ -307,6 +308,14 @@ Empty matches, missing cases and explicitly selected skips fail. After a
 timeout, keep the log and rerun just the unfinished or failed cases. A partial
 run cannot satisfy the full gate. Check docs-only work against the affected
 documents.
+
+Before pushing a parser or resolver change, run `mise run compare:merge-base`.
+It builds the merge base with `origin/main` and the working tree, replays the
+fixture corpus through both in every profile, and fails on a symbol or
+relation the merge base records and the working tree drops. CI runs the same
+check as `merge-base compare` on every pull request. A removal you intend goes
+into `tools/mergebasecompare/intended-removals.txt` with its reason, in the
+same change; see `tools/mergebasecompare/README.md`.
 
 Select by behavior. Go tests cover CLI output, caching, Git and the maintained
 Rust engine as well as explicit Go rollback. For a language change, include
