@@ -42,10 +42,11 @@ pub(crate) struct Class {
     /// module, where `Api` may be nested or top level, until every file's
     /// namespaces are known.
     pub(crate) path: Option<String>,
-    /// Path of the namespace the declaration is written in, where its
-    /// superclass and compact name are looked up; unknown inside a
-    /// declaration whose own path is unknown.
-    pub(crate) outer: Option<String>,
+    /// Lexical paths of the declarations it is written in, innermost first
+    /// and without the top level, where its superclass and compact name are
+    /// looked up: `[Api::Outer]` inside `class Api::Outer`, which does not
+    /// open `Api`. Unknown inside a declaration whose own path is unknown.
+    pub(crate) nesting: Option<Vec<String>>,
     /// The superclass when it is a constant such as `Base` or `Api::Base`.
     pub(crate) superclass: Option<String>,
     /// Its ancestors may supply a constant: it has a superclass, or the
@@ -72,8 +73,12 @@ pub(crate) struct Class {
 pub(crate) enum Site {
     /// The declaration starting here, from inside its body.
     Decl(usize),
-    /// A constant as written, looked up from the namespace at `outer`.
-    Constant { outer: String, spelling: String },
+    /// A constant as written, looked up from the lexical paths it is
+    /// written in, innermost first.
+    Constant {
+        nesting: Vec<String>,
+        spelling: String,
+    },
     /// Only the name without its scope is known.
     Name(String),
 }
@@ -246,7 +251,7 @@ fn spelled(node: Node, src: &[u8]) -> Option<String> {
 // The class a receiver names, `Client` for `Client`, `Api::Client`,
 // `::Client` or `(Api::Client)`: a constant looked up from the enclosing
 // namespace when that is known, else only the name without its scope.
-fn receiver_site(node: Node, src: &[u8], outer: Option<&str>) -> Option<Site> {
+fn receiver_site(node: Node, src: &[u8], nesting: Option<&[String]>) -> Option<Site> {
     let node = unwrapped(node)?;
     let leaf = match node.ty() {
         b"constant" => node,
@@ -254,9 +259,9 @@ fn receiver_site(node: Node, src: &[u8], outer: Option<&str>) -> Option<Site> {
         _ => return None,
     };
     let name = || String::from_utf8_lossy(leaf.text(src)).into_owned();
-    Some(match (spelled(node, src), outer) {
-        (Some(spelling), Some(outer)) => Site::Constant {
-            outer: outer.to_owned(),
+    Some(match (spelled(node, src), nesting) {
+        (Some(spelling), Some(nesting)) => Site::Constant {
+            nesting: nesting.to_vec(),
             spelling,
         },
         _ => Site::Name(name()),
@@ -498,20 +503,37 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
     // Index of each declaration in `out.classes`, by start byte.
     let mut decls: HashMap<usize, usize> = HashMap::new();
     // The flag marks the target of an assignment, which calls the setter.
-    // Each entry also carries the enclosing class and module path, if known.
-    let mut stack = vec![(root, Scope::Other, false, Some(Rc::<str>::from("")))];
-    while let Some((n, scope, assigned, path)) = stack.pop() {
+    // Each entry also carries the lexical paths of the enclosing classes and
+    // modules, innermost first, if known.
+    let mut stack = vec![(
+        root,
+        Scope::Other,
+        false,
+        Some(Rc::new(Vec::<String>::new())),
+    )];
+    while let Some((n, scope, assigned, nest)) = stack.pop() {
         let mut inner = scope;
         let mut rebound = None;
-        let mut inner_path = path.clone();
+        let mut inner_nest = nest.clone();
+        let nesting = nest.as_deref().map(Vec::as_slice);
+        let path = nesting.map(|n| n.first().map_or("", String::as_str));
         if matches!(n.ty(), b"class" | b"module") {
             let name = n.field(b"name");
             let text = String::from_utf8_lossy(name.map_or(&b""[..], |name| name.text(src)));
             let compact = name.is_some_and(|name| name.ty() == b"scope_resolution");
-            inner_path = match (text.strip_prefix("::"), path.as_deref()) {
+            let inner_path: Option<String> = match (text.strip_prefix("::"), path) {
                 (Some(absolute), _) => Some(absolute.into()),
                 (None, Some("")) => Some(text.as_ref().into()),
-                (None, Some(outer)) if !compact => Some(format!("{outer}::{text}").into()),
+                (None, Some(outer)) if !compact => Some(format!("{outer}::{text}")),
+                _ => None,
+            };
+            // A compact name opens only the declaration, not its scope.
+            inner_nest = match (&inner_path, nesting) {
+                (Some(own), Some(outer)) => {
+                    let mut chain = vec![own.clone()];
+                    chain.extend(outer.iter().cloned());
+                    Some(Rc::new(chain))
+                }
                 _ => None,
             };
             // `class Top::H` also shows that `Top` exists.
@@ -535,8 +557,8 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 module: n.ty() == b"module",
                 name: String::from_utf8_lossy(leaf).into_owned(),
                 spelling: text.into_owned(),
-                path: inner_path.as_deref().map(str::to_owned),
-                outer: path.as_deref().map(str::to_owned),
+                path: inner_path.clone(),
+                nesting: nesting.map(<[String]>::to_vec),
                 superclass,
                 ancestored: n.field(b"superclass").is_some() || mixes_in(n, src),
                 ..Class::default()
@@ -565,9 +587,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                     }
                     // `class << Client` opens that class from outside.
                     _ => {
-                        if let Some(site) =
-                            value.and_then(|v| receiver_site(v, src, path.as_deref()))
-                        {
+                        if let Some(site) = value.and_then(|v| receiver_site(v, src, nesting)) {
                             out.unknown.push((site, None));
                         }
                         Scope::Other
@@ -595,6 +615,13 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                     }
                     Scope::Singleton(..) => {
                         out.class_methods.push(n.start());
+                        Scope::Other
+                    }
+                    // A block in the class body still defines on the class.
+                    Scope::ClassBlock(class) => {
+                        if name == Some(b"class") {
+                            out.classes[decls[&class]].defines_class = true;
+                        }
                         Scope::Other
                     }
                     Scope::ModuleSingleton(module) => {
@@ -635,9 +662,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                     }
                     // `def Client.limit` elsewhere replaces that class method.
                     _ => {
-                        if let Some(site) =
-                            object.and_then(|o| receiver_site(o, src, path.as_deref()))
-                        {
+                        if let Some(site) = object.and_then(|o| receiver_site(o, src, nesting)) {
                             out.unknown.push((site, method));
                         }
                     }
@@ -668,7 +693,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 // `Base = Class.new` inside `module Web` is the constant
                 // `Web::Base`, which lexical lookup finds first; so is
                 // `Web::Base = ...` at the top level.
-                if let (Some(left), Some(namespace)) = (n.field(b"left"), path.as_deref()) {
+                if let (Some(left), Some(namespace)) = (n.field(b"left"), path) {
                     if matches!(left.ty(), b"constant" | b"scope_resolution") {
                         let name = String::from_utf8_lossy(left.text(src));
                         out.namespaces.push(match name.strip_prefix("::") {
@@ -679,10 +704,10 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                     }
                 }
                 if let Some(left) = n.field(b"left") {
-                    stack.push((left, scope, true, path.clone()));
+                    stack.push((left, scope, true, nest.clone()));
                     for child in n.children() {
                         if child.start() != left.start() || child.end() != left.end() {
-                            stack.push((child, scope, false, path.clone()));
+                            stack.push((child, scope, false, nest.clone()));
                         }
                     }
                     continue;
@@ -710,7 +735,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                 if MUTATORS.contains(&method) {
                     if let Some(site) = n
                         .field(b"receiver")
-                        .and_then(|r| receiver_site(r, src, path.as_deref()))
+                        .and_then(|r| receiver_site(r, src, nesting))
                     {
                         // Anything but `extend` can give the namespace a
                         // constant, through a block too.
@@ -718,6 +743,15 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                             out.mixed.push(site.clone());
                         }
                         out.unknown.push((site, None));
+                    }
+                } else if let Some(site) = n
+                    .field(b"receiver")
+                    .and_then(|r| receiver_site(r, src, nesting))
+                {
+                    // `Other.class_attribute :limit` may define the class
+                    // method it names, wherever it runs.
+                    for name in literal_names(n, src) {
+                        out.unknown.push((site.clone(), Some(name)));
                     }
                 }
                 match scope {
@@ -738,9 +772,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
                                 _ => out.unknown.push((Site::Decl(class), None)),
                             }
                         } else if let Some(method) = self_call(n, src) {
-                            if matches!(scope, Scope::Class(..))
-                                && defined_names(method, n, src).iter().any(|m| m == "class")
-                            {
+                            if defined_names(method, n, src).iter().any(|m| m == "class") {
                                 out.classes[i].defines_class = true;
                             }
                             let at = n.start();
@@ -867,7 +899,7 @@ pub(crate) fn facts(src: &[u8]) -> Facts {
         for child in n.children() {
             let other = rebound == Some((child.start(), child.end()));
             let scope = if other { Scope::Other } else { inner };
-            stack.push((child, scope, targets, inner_path.clone()));
+            stack.push((child, scope, targets, inner_nest.clone()));
         }
     }
     out.classes.sort_unstable_by_key(|c| c.start);
@@ -931,7 +963,7 @@ mod tests {
                     name: "Client".into(),
                     spelling: "Client".into(),
                     path: Some("Client".into()),
-                    outer: Some(String::new()),
+                    nesting: Some(Vec::new()),
                     ..Class::default()
                 },
                 Class {
@@ -940,7 +972,7 @@ mod tests {
                     name: "Tools".into(),
                     spelling: "Tools".into(),
                     path: Some("Tools".into()),
-                    outer: Some(String::new()),
+                    nesting: Some(Vec::new()),
                     ..Class::default()
                 }
             ]
@@ -990,7 +1022,7 @@ mod tests {
                     c.name.as_str(),
                     c.spelling.as_str(),
                     c.path.as_deref(),
-                    c.outer.as_deref(),
+                    c.nesting.as_ref().map(|n| n.join(",")),
                     c.superclass.as_deref(),
                 )
             })
@@ -998,15 +1030,21 @@ mod tests {
         assert_eq!(
             summary,
             [
-                ("A", "A", Some("A"), Some(""), Some("Base")),
-                ("B", "B", Some("B"), Some(""), Some("Api::Base")),
-                ("C", "C", Some("C"), Some(""), None),
-                ("D", "D", Some("Api::D"), Some("Api"), None),
-                ("E", "E", Some("Api::D::E"), Some("Api::D"), Some("::Base")),
-                ("G", "Web::G", None, Some("Api"), None),
+                ("A", "A", Some("A"), Some("".into()), Some("Base")),
+                ("B", "B", Some("B"), Some("".into()), Some("Api::Base")),
+                ("C", "C", Some("C"), Some("".into()), None),
+                ("D", "D", Some("Api::D"), Some("Api".into()), None),
+                (
+                    "E",
+                    "E",
+                    Some("Api::D::E"),
+                    Some("Api::D,Api".into()),
+                    Some("::Base")
+                ),
+                ("G", "Web::G", None, Some("Api".into()), None),
                 ("I", "I", None, None, None),
-                ("F", "::F", Some("F"), Some(""), None),
-                ("H", "Top::H", Some("Top::H"), Some(""), None),
+                ("F", "::F", Some("F"), Some("".into()), None),
+                ("H", "Top::H", Some("Top::H"), Some("".into()), None),
             ]
         );
         assert_eq!(
@@ -1152,7 +1190,11 @@ mod tests {
         let facts = facts(src.as_bytes());
         let at = |needle: &str| Site::Decl(src.find(needle).unwrap());
         let constant = |outer: &str, spelling: &str| Site::Constant {
-            outer: outer.into(),
+            nesting: if outer.is_empty() {
+                Vec::new()
+            } else {
+                vec![outer.to_owned()]
+            },
             spelling: spelling.into(),
         };
         let some = |m: &str| Some(m.to_owned());
@@ -1193,7 +1235,7 @@ mod tests {
             .collect();
         assert_eq!(ancestored, ["A", "M", "M::C", "O", "P"]);
         let constant = |spelling: &str| Site::Constant {
-            outer: String::new(),
+            nesting: Vec::new(),
             spelling: spelling.into(),
         };
         assert_eq!(facts.mixed, [constant("Api::R"), constant("Q")]);
@@ -1202,6 +1244,45 @@ mod tests {
             super::facts(src.as_bytes()).mixed,
             [constant("Api"), constant("Web")]
         );
+    }
+
+    #[test]
+    fn a_compact_name_opens_only_its_declaration() {
+        let src = "class Api::Outer\n  class Client < Base\n  end\n  def Client.limit; end\nend\n";
+        let facts = facts(src.as_bytes());
+        let client = class(&facts, src, "class Client");
+        assert_eq!(client.path.as_deref(), Some("Api::Outer::Client"));
+        assert_eq!(client.nesting, Some(vec!["Api::Outer".to_owned()]));
+        assert_eq!(
+            facts.unknown,
+            [(
+                Site::Constant {
+                    nesting: vec!["Api::Outer".to_owned()],
+                    spelling: "Client".into()
+                },
+                Some("limit".to_owned())
+            )]
+        );
+    }
+
+    #[test]
+    fn calls_on_a_class_constant_that_name_a_method() {
+        let src = "class Other\n  Other.class_attribute :limit\n  [1].each { def class; end }\nend\nOther.cattr_reader \"size\"\nOther.new\n";
+        let facts = facts(src.as_bytes());
+        let constant = |nesting: &[&str], m: &str| {
+            (
+                Site::Constant {
+                    nesting: nesting.iter().map(|n| n.to_string()).collect(),
+                    spelling: "Other".into(),
+                },
+                Some(m.to_owned()),
+            )
+        };
+        assert_eq!(
+            facts.unknown,
+            [constant(&[], "size"), constant(&["Other"], "limit")]
+        );
+        assert!(facts.classes[0].defines_class);
     }
 
     #[test]

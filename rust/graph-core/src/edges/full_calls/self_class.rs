@@ -25,7 +25,7 @@ struct Group<'a> {
     /// A module prepended to the singleton class may override them.
     prepended: bool,
     /// (namespace, spelling) of each superclass a reopening names.
-    supers: Vec<(String, String)>,
+    supers: Vec<(Vec<String>, String)>,
     /// (reopening ID, call start, kind, module) of each mixin.
     mixins: Vec<(Option<&'a str>, usize, Mix, Target)>,
     /// (reopening ID, call start, method) of each body call that names a
@@ -97,7 +97,7 @@ fn leaf(path: &str) -> &str {
     path.rsplit("::").next().unwrap_or(path)
 }
 
-// A namespace path and its enclosing ones, innermost first, without the top level.
+// A path and its prefixes, innermost first: each names a namespace that exists.
 fn chain(path: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut scope = path;
@@ -139,10 +139,9 @@ impl<'a> Classes<'a> {
                     .classes
                     .iter()
                     .map(|c| {
-                        c.path.clone().or_else(|| {
-                            let outer = c.outer.as_deref()?;
-                            self.lookup(&chain(outer), &c.spelling)
-                        })
+                        c.path
+                            .clone()
+                            .or_else(|| self.lookup(c.nesting.as_deref()?, &c.spelling))
                     })
                     .collect()
             })
@@ -173,8 +172,8 @@ impl<'a> Classes<'a> {
                     .ok_or_else(|| facts.classes[i].name.clone()),
                 None => Err(String::new()),
             },
-            Site::Constant { outer, spelling } => this
-                .lookup(&chain(outer), spelling)
+            Site::Constant { nesting, spelling } => this
+                .lookup(nesting, spelling)
                 .ok_or_else(|| leaf(spelling).to_owned()),
             Site::Name(name) => Err(name.clone()),
         };
@@ -210,11 +209,20 @@ impl<'a> Classes<'a> {
                 // Constants in the body are looked up from the declaration
                 // itself, then from where it is written; placed below, once
                 // every class's superclass is known.
-                let mut scopes = vec![path.clone()];
-                scopes.extend(chain(class.outer.as_deref().unwrap_or_default()));
-                let target = |constant: &Option<String>| match constant {
-                    Some(spelling) => Target::Written(scopes.clone(), spelling.clone()),
-                    None => Target::Unresolved(None),
+                // Inside a declaration whose own nesting is unknown, they are
+                // not placed.
+                let scopes = class.nesting.as_ref().map(|nesting| {
+                    let mut scopes = vec![path.clone()];
+                    scopes.extend(nesting.iter().cloned());
+                    scopes
+                });
+                let target = |constant: &Option<String>| match (constant, &scopes) {
+                    (Some(spelling), Some(scopes)) => {
+                        Target::Written(scopes.clone(), spelling.clone())
+                    }
+                    (spelling, _) => {
+                        Target::Unresolved(spelling.as_deref().map(|s| leaf(s).to_owned()))
+                    }
                 };
                 if class.module {
                     let entry = self.modules.entry(path.clone()).or_default();
@@ -234,12 +242,14 @@ impl<'a> Classes<'a> {
                     .collect();
                 let group = self.groups.entry(path.clone()).or_default();
                 group.prepended |= facts.prepended.contains(&class.start);
-                group.supers.extend(
-                    class
-                        .superclass
-                        .clone()
-                        .map(|s| (class.outer.clone().unwrap_or_default(), s)),
-                );
+                match (&class.superclass, &class.nesting) {
+                    (Some(s), Some(nesting)) => group.supers.push((nesting.clone(), s.clone())),
+                    // Where it is written is unknown, so its superclass is too.
+                    (Some(_), None) => {
+                        self.unknown_paths.insert(path.clone());
+                    }
+                    (None, _) => {}
+                }
                 group.mixins.extend(mixins);
                 group
                     .named
@@ -350,7 +360,8 @@ impl<'a> Classes<'a> {
             return false;
         }
         let declares = |ancestor: &str| self.namespaces.contains(&join(ancestor, first));
-        let (mixins, supers): (Vec<&Target>, &[(String, String)]) = match self.groups.get(path) {
+        let (mixins, supers): (Vec<&Target>, &[(Vec<String>, String)]) = match self.groups.get(path)
+        {
             Some(g) => (g.mixins.iter().map(|m| &m.3).collect(), &g.supers),
             None => (
                 self.modules
@@ -430,9 +441,9 @@ impl<'a> Classes<'a> {
         Some(spelling.to_owned())
     }
 
-    /// The class a superclass constant written in `outer` names.
-    fn resolve(&self, outer: &str, spelling: &str) -> Option<&str> {
-        let found = self.lookup(&chain(outer), spelling)?;
+    /// The class a superclass constant written in `nesting` names.
+    fn resolve(&self, nesting: &[String], spelling: &str) -> Option<&str> {
+        let found = self.lookup(nesting, spelling)?;
         self.groups
             .get_key_value(&found)
             .map(|(path, _)| path.as_str())
@@ -456,12 +467,18 @@ impl<'a> Classes<'a> {
         let path = match target {
             Target::Path(path) => path,
             Target::Unresolved(name) => {
-                return name.as_ref().is_some_and(|n| self.class_named.contains(n))
+                return name
+                    .as_ref()
+                    .is_some_and(|n| self.class_named.contains(n) || self.unknown.contains(n))
             }
             Target::Written(..) => return true,
         };
         if !seen.insert(path.clone()) {
             return false;
+        }
+        // A file that does not parse may reopen it.
+        if self.unknown.contains(leaf(path)) {
+            return true;
         }
         if let Some(module) = self.modules.get(path) {
             return module.defines_class
@@ -495,6 +512,9 @@ impl<'a> Classes<'a> {
         let Some(module) = self.modules.get(path) else {
             return true;
         };
+        if self.unknown.contains(leaf(path)) {
+            return true;
+        }
         module.defines.contains(name)
             || module
                 .mixins
@@ -507,7 +527,7 @@ impl<'a> Classes<'a> {
     /// that defines the name.
     fn mixin_may_define(&self, kind: Mix, target: &Target, name: &str) -> bool {
         let Some(module) = (match target {
-            Target::Path(path) => self.modules.get(path),
+            Target::Path(path) if !self.unknown.contains(leaf(path)) => self.modules.get(path),
             _ => None,
         }) else {
             return true;
@@ -1263,9 +1283,49 @@ end
             if client {
                 assert!(!run, "Client {name}: {change}");
             } else {
-                assert!(run && !wait, "Base {name}: {change}");
+                // A superclass reopened in a file that does not parse may
+                // also define an instance method named `class` there.
+                assert!(run != (name == "broken") && !wait, "Base {name}: {change}");
             }
         }
+    }
+
+    #[test]
+    fn findings_of_the_cold_check() {
+        // `class Api::Outer` does not open `Api`, so `Base` is the top-level class.
+        let compact = "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\n  class Base\n    def self.limit\n      2\n    end\n  end\nend\n\
+                       class Api::Outer\n  class Client < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n";
+        let edges = calls(&[("a.rb", compact)]);
+        assert_eq!(targets(&edges, "Client.run"), ["Base.limit:2"]);
+        // A change written there to `Client` is to the top-level class.
+        let top = "class Base\n  def self.limit\n    1\n  end\nend\nclass Client < Base\n  def run\n    self.class.limit\n  end\nend\n";
+        let change = "module Api\n  class Client\n  end\nend\nclass Api::Outer\n  def Client.limit\n    2\n  end\nend\n";
+        let edges = calls(&[("a.rb", top), ("b.rb", change)]);
+        assert!(targets(&edges, "Client.run").is_empty(), "{edges:?}");
+        // A call on the class constant that names the method.
+        let class = "class Other\n  def self.limit\n    1\n  end\n  def run\n    self.class.limit\n  end\nend\n";
+        assert!(binds(class));
+        assert!(!binds(
+            &(class.to_owned() + "Other.class_attribute :limit\n")
+        ));
+        let inside = class.replace("  def run", "  Other.class_attribute :limit\n  def run");
+        assert!(!binds(&inside));
+        // `def class` in a block of the class body still defines it on the class.
+        for block in [
+            "  [1].each { def class; Target; end }",
+            "  [1].each { define_method(:class) { Target } }",
+        ] {
+            let code = class.replace("  def run", &format!("{block}\n  def run"));
+            assert!(!binds(&code), "{block}");
+        }
+        // A module or superclass reopened in a file that does not parse.
+        let base = "class Base\n  def self.limit\n    1\n  end\nend\n";
+        let plain = "module Plain\n  def other\n  end\nend\n";
+        let sub = format!("{base}{plain}class Other < Base\n  include Plain\n  def run\n    self.class.limit\n  end\nend\n");
+        assert!(binds(&sub));
+        let broken = "module Plain\n  def self.included(b); end\n  def (\nend\n";
+        let edges = calls_parsed(&[("other.rb", &sub), ("broken.rb", broken)], false);
+        assert!(targets(&edges, "Other.run").is_empty(), "{edges:?}");
     }
 
     #[test]
