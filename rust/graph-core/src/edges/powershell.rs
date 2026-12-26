@@ -590,14 +590,15 @@ impl<'a> Index<'a> {
                 let Some(spec) = static_path(&import.path) else {
                     continue;
                 };
-                let name = spec.name;
-                if !unbound.insert(name.to_lowercase()) {
+                let key = spec.name.to_lowercase();
+                let to_id = format!("external:import:{key}");
+                if !unbound.insert(key) {
                     continue;
                 }
                 emit(Relation {
                     record_type: "relation",
                     from_id: file.id.clone(),
-                    to_id: format!("external:import:{name}"),
+                    to_id,
                     kind: "IMPORTS".into(),
                     confidence: 0.8,
                     reason: "PowerShell module has no unique repository target".into(),
@@ -605,7 +606,7 @@ impl<'a> Index<'a> {
                     resolution: "name_only".into(),
                     target_kind: "external".into(),
                     evidence: vec![Evidence::new(
-                        "import", &file.path, cmd.line, cmd.line, &name,
+                        "import", &file.path, cmd.line, cmd.line, &spec.name,
                     )],
                     provenance: "EXTRACTED".into(),
                     ..Default::default()
@@ -855,7 +856,8 @@ Import-Module "$PSScriptRoot/Local.psm1"
             ]);
             if expected == 0 {
                 assert_eq!(edges.len(), 1, "{edges:?}");
-                assert_eq!(edges[0].to_id, "external:import:./Tools.psm1");
+                assert_eq!(edges[0].to_id, "external:import:./tools.psm1");
+                assert_eq!(edges[0].evidence[0].detail, "./Tools.psm1");
             } else {
                 for kind in ["IMPORTS", "CALLS"] {
                     assert_eq!(
@@ -981,9 +983,13 @@ function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
             ("Other.psm1", "function Get-Rate {}"),
         ]);
         assert_eq!(edges.len(), 2, "{edges:?}");
-        for (edge, name) in edges.iter().zip(["Weights.psm1", "Rates.psd1"]) {
+        for (edge, name, key) in [
+            (&edges[0], "Weights.psm1", "weights.psm1"),
+            (&edges[1], "Rates.psd1", "rates.psd1"),
+        ] {
             assert_eq!(edge.kind, "IMPORTS");
-            assert_eq!(edge.to_id, format!("external:import:{name}"));
+            assert_eq!(edge.to_id, format!("external:import:{key}"));
+            assert_eq!(edge.evidence[0].detail, name);
             assert_eq!(edge.resolution, "name_only");
         }
     }
@@ -995,13 +1001,37 @@ function Invoke-Test { Get-ItemCount; Get-More; Hidden }"#,
             ("other/missing.psm1", "function Get-Value {}"),
         ]);
         assert_eq!(edges.len(), 2, "{edges:?}");
-        for (edge, name, line) in [(&edges[0], "Absent", 1), (&edges[1], "./missing.psm1", 3)] {
+        for (edge, name, key, line) in [
+            (&edges[0], "Absent", "absent", 1),
+            (&edges[1], "./missing.psm1", "./missing.psm1", 3),
+        ] {
             assert_eq!(edge.kind, "IMPORTS");
             assert_eq!(edge.from_id, "main.ps1");
-            assert_eq!(edge.to_id, format!("external:import:{name}"));
+            assert_eq!(edge.to_id, format!("external:import:{key}"));
             assert_eq!(edge.resolution, "name_only");
             assert_eq!(edge.target_kind, "external");
             assert_eq!(edge.evidence[0].start_line, line);
+            assert_eq!(edge.evidence[0].detail, name);
+        }
+    }
+
+    #[test]
+    fn unbound_module_ids_ignore_case_across_files() {
+        let edges = run(&[
+            ("a.ps1", "Import-Module IcePetal\nImport-Module ICEPETAL"),
+            ("b.ps1", "using module 'iCEpETAL'"),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (edge, file, name) in [
+            (&edges[0], "a.ps1", "IcePetal"),
+            (&edges[1], "b.ps1", "iCEpETAL"),
+        ] {
+            assert_eq!(edge.kind, "IMPORTS");
+            assert_eq!(edge.from_id, file);
+            assert_eq!(edge.to_id, "external:import:icepetal");
+            assert_eq!(edge.resolution, "name_only");
+            assert_eq!(edge.evidence[0].detail, name);
+            assert_eq!(edge.evidence[0].start_line, 1);
         }
     }
 
@@ -1022,19 +1052,19 @@ Get-Thing"#,
         assert_eq!(
             targets,
             [
-                "external:import:Tools",
-                r"external:import:C:\Tools.psm1",
-                "external:import:/modules/Tools.psm1",
+                "external:import:tools",
+                r"external:import:c:\tools.psm1",
+                "external:import:/modules/tools.psm1",
             ]
         );
     }
 
     #[test]
     fn bare_module_names_do_not_prefer_a_root_copy() {
-        for (command, name) in [
-            ("using module", "Mosaic"),
-            ("Import-Module -Name", "MOSAIC"),
-            ("Import-Module", "Mosaic.psm1"),
+        for (command, name, key) in [
+            ("using module", "Mosaic", "mosaic"),
+            ("Import-Module -Name", "MOSAIC", "mosaic"),
+            ("Import-Module", "Mosaic.psm1", "mosaic.psm1"),
         ] {
             for root in ["Mosaic.psm1", "Mosaic/Mosaic.psm1"] {
                 let edges = run(&[
@@ -1045,7 +1075,8 @@ Get-Thing"#,
                 assert_eq!(edges.len(), 1, "{command}, {root}: {edges:?}");
                 assert_eq!(edges[0].kind, "IMPORTS");
                 assert_eq!(edges[0].resolution, "name_only");
-                assert_eq!(edges[0].to_id, format!("external:import:{name}"));
+                assert_eq!(edges[0].to_id, format!("external:import:{key}"));
+                assert_eq!(edges[0].evidence[0].detail, name);
             }
         }
         let edges = run(&[
@@ -1084,12 +1115,13 @@ Get-Tag"#
                 [
                     ("IMPORTS", "O'Brien.psm1"),
                     ("IMPORTS", "With$Tag.psm1"),
-                    ("IMPORTS", "external:import:./Can't$Find.psm1"),
+                    ("IMPORTS", "external:import:./can't$find.psm1"),
                     ("CALLS", ":PowerShell:O'Brien.psm1:function:Get-Book"),
                     ("CALLS", ":PowerShell:With$Tag.psm1:function:Get-Tag"),
                 ],
                 "{command}"
             );
+            assert_eq!(edges[2].evidence[0].detail, "./Can't$Find.psm1");
         }
     }
 
@@ -1151,10 +1183,11 @@ function Run {
         assert_eq!(
             targets,
             [
-                "external:import:Missing",
-                "external:import:$PSScriptRoot/Other.psm1"
+                "external:import:missing",
+                "external:import:$psscriptroot/other.psm1"
             ]
         );
+        assert_eq!(edges[1].evidence[0].detail, "$PSScriptRoot/Other.psm1");
     }
 
     #[test]

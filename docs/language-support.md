@@ -509,7 +509,9 @@ as `IMPORTS` edges to repository files. A call to a visible function in
 an imported file gets a `CALLS` edge with `import_resolved` resolution.
 If a literal module name or path has no unique repository target, Graph
 records a `name_only` import to `external:import:<specifier>` without
-binding any calls to that module.
+binding any calls to that module. Graph lowercases the specifier in the
+ID so imports that differ only in case share an endpoint across files.
+The full profile keeps the original spelling in the import evidence.
 
 Relative paths in `using module` use the declaring script's directory.
 This includes filenames such as `Rates.psm1` and `Rates.psd1` without
