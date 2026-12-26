@@ -9,6 +9,33 @@ cases/kotlin-lambda Kotlin lambda parameters and receiver scopes take precedence
 - Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:method:Svc.handle
 - Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:method:Host.handle
 
+cases/ocaml-same-file-module OCaml binds a qualified call to the member of the module every name of the qualifier leads to, follows aliases and functor applications whose functor is in the repository, and binds a bare call through the latest open that provides it; the Python control a class-qualified one
++ OCaml:shapes.ml:function:run -> OCaml:shapes.ml:method:Square.make exact
+- OCaml:shapes.ml:function:run -> OCaml:shapes.ml:method:Circle.make
++ OCaml:shapes.ml:function:both -> OCaml:shapes.ml:method:Circle.make exact
+- OCaml:shapes.ml:function:both -> OCaml:shapes.ml:method:Square.make
++ OCaml:shapes.ml:function:nested -> OCaml:shapes.ml:method:Inner.make exact
++ OCaml:shapes.ml:method:Outer.build -> OCaml:shapes.ml:method:Inner.make exact
++ file:shapes.ml -> OCaml:shapes.ml:method:Square.area exact
++ OCaml:shapes.ml:function:via_alias -> OCaml:shapes.ml:method:Square.make exact
++ OCaml:shapes.ml:function:via_functor -> OCaml:shapes.ml:method:Make.scale exact
+- OCaml:shapes.ml:function:via_functor -> OCaml:names.ml:function:scale
+- OCaml:shapes.ml:function:via_library -> OCaml:names.ml:function:add
++ OCaml:opened.ml:function:first -> OCaml:opened.ml:method:Square.make import_resolved
++ OCaml:opened.ml:function:shadowed -> OCaml:opened.ml:method:Square.area import_resolved
+- OCaml:opened.ml:function:shadowed -> OCaml:opened.ml:function:area
++ OCaml:opened.ml:function:later -> OCaml:opened.ml:method:Circle.make import_resolved
+- OCaml:opened.ml:function:later -> OCaml:opened.ml:method:Square.make
+- OCaml:opened.ml:function:local -> OCaml:opened.ml:method:Circle.make
+- OCaml:opened.ml:function:local -> OCaml:opened.ml:method:Square.make
++ OCaml:cross.ml:function:square -> OCaml:geo.ml:method:Square.make exact
+- OCaml:cross.ml:function:square -> OCaml:geo.ml:method:Circle.make
+- OCaml:cross.ml:function:square -> OCaml:geo.ml:function:make
++ OCaml:cross.ml:function:top -> OCaml:geo.ml:function:make exact
+- OCaml:cross.ml:function:top -> OCaml:geo.ml:method:Square.make
++ Python:shapes.py:function:run -> Python:shapes.py:method:Square.make
+- Python:shapes.py:function:run -> Python:shapes.py:method:Circle.make
+
 cases/py-class-method A Python workspace alias selects Workspace.open and excludes Door.open
 - Python:aliased.py:function:aliased -> Python:ws.py:method:Door.open
 + Python:aliased.py:function:aliased -> Python:ws.py:method:Workspace.open

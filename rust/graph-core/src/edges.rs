@@ -445,6 +445,7 @@ pub(crate) fn resolve_masked_with_sites(
         .filter(|s| s.kind == "module")
         .map(|s| (s.file_path.as_str(), s.name.as_str()))
         .collect();
+    let ocaml_files = ocaml::files(&inv.files);
     let global = index(
         inv.files
             .iter()
@@ -720,7 +721,8 @@ pub(crate) fn resolve_masked_with_sites(
             downstream(relation)
         };
         let haskell_imports = (f.language == "Haskell").then(|| haskell::Imports::new(&source));
-        let ocaml_scope = (f.language == "OCaml").then(|| ocaml::scope(&source, &f.symbols));
+        let ocaml_scope = (f.language == "OCaml")
+            .then(|| ocaml::scope(&f.path, &source, &f.symbols, &ocaml_files));
         let mut top = direct.as_bytes().to_vec();
         let route_source = masks.get(&f.path).map(|ranges| {
             let mut masked = top.clone();

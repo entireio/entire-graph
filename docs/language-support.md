@@ -180,6 +180,87 @@ when they define functions. In a nonrecursive `let`, the right-hand side
 can still call an earlier definition. For example, the call in
 `let solo x = solo x` resolves to the preceding `let solo x = x`.
 
+## OCaml qualified calls
+
+The Rust engine binds a module-qualified call such as `Square.make 1` to
+the member of the module the qualifier names, and every name of the
+qualifier counts: `Circle.make` never reaches `Square.make`, and
+`Geo.Square.make` reaches only `make` in module `Square` of `geo.ml`, never
+`Geo.Circle.make` or a top-level `make` of `geo.ml`. Nested modules are
+followed one name at a time, as in `Outer.Inner.make`.
+
+The first name is looked up in scope at the call. A local open that holds
+the call (`let open Geo in`, `Geo.( ... )`) comes first, the innermost
+first: when its module provides the name, as `Geo.(Square.make 2)` does with
+`Geo.Square`, that module is meant. Otherwise the latest item before the
+call that binds it decides: a module declared as an item of the file or of a
+module that encloses the call (a functor's body included), or an `open` or
+`include` of a module that provides that name. Such a module hides another
+file of the same name. Over a module of the file, an open that may provide
+the name, a module outside the repository included, leaves the call without
+an edge. Without a module of the file in play, and in a file with a syntax
+error, the qualifier names another file, as in `Geo.Square.make`. A module inside a
+functor argument, a first-class module, a constrained module expression or a
+signature declares nothing in scope. A call into a module of the same file
+binds at confidence 0.92 (0.8 from top-level code such as `let () = ...`),
+into another file's module at 0.90.
+
+An alias declared in the file (`module S = Square`) is followed to its
+target, in the file or in another file (`module G = Geo.Square`). A call into
+a functor application declared in the file (`module Ten = Make (Arg)`, then
+`Ten.scale`) binds to the member of the functor's body when the functor is in
+the repository, in the file or in another file; a functor outside the
+repository, such as one from a library, gives no edge. An alias or a functor
+application declared in another file's module is not followed: `Geo.S.make`
+gives no edge when `geo.ml` declares `module S = Square`.
+
+A bare call binds as the language scopes it, walking from the call outward.
+Local names (parameters, `let`, pattern variables) and local opens
+(`let open Square in`, `Square.( ... )`) come first, whichever holds the call
+nearer: `Square.(make 1)` means `Square.make`, also over a file-level
+`make`, and `let make = ... in` inside the open shadows it. Then the latest of
+the `let` bindings of the file or of a module that encloses the call and the
+`open` or `include` items before the call decides, so `open Square` after
+`let area` makes `area` mean `Square.area`, a later `open Circle` shadows
+`open Square` for `make`, and a `let make` after both shadows them. An open
+of a module of the file or of another file offers that module's own
+bindings, so `open Geo` offers the top-level `make` of `geo.ml` but not
+`Geo.Square.make`; when that module lacks the name the walk goes on outward.
+Such a call binds at confidence 0.84 with resolution `import_resolved`.
+
+Some calls get no `CALLS` edge:
+
+- calls into a functor itself, or into an application whose member the
+  functor takes from its parameter
+- calls through a module name that a local open of a module outside the
+  repository, a `let module`, a `(module M : S)` pattern, a functor
+  parameter, or an `open` or `include` inside an anonymous structure such as
+  `include struct ... end` may have rebound (a `let module`, pattern or
+  parameter hides only the name it binds); a `let module`, pattern or
+  parameter of that name also hides another file of the name. Each hides
+  the name only in the code it covers, as the language scopes it: `let
+  (module M : S) = e1 in e2` and `let module M = me in e2` in `e2`, not in
+  `e1` or `me`; a parameter in its function, method or class body; a match
+  or `try` case pattern in that case; a functor parameter in the functor's
+  body; a `let (module M : S) = ...` of the file from the end of the item on.
+  Value names (`let`, `let rec`, parameters, case patterns) are scoped the
+  same way, `let rec` in its initializer as well
+- calls inside a `struct ... end` (a `let module` or a first-class module)
+  that is itself inside a local open, when the name reaches that open: the
+  structure's own items come first and are not resolved
+- calls to a member that a later `include` in its module may replace
+- bare calls that reach an open, item or local, whose module may provide the
+  name: a module outside the repository (`List.(map f xs)`), a functor
+  parameter, a module whose own binding a later `include` may replace, or an
+  open of a module expression other than a path, such as `open Make (Arg)`.
+
+A module's members are decided in item order, the latest first: a binding
+after an `include` whose contents are unknown, such as `include Set.Make
+(String)`, is the module's own, in the file or in another file. A module
+that has no member of that name but holds a single `include` of a plain
+path is followed through it. `module Square = Square` declares nothing
+new.
+
 ## Ruby constructor calls
 
 The Rust engine excludes method definition names from call scans, including
