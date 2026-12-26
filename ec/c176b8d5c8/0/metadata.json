@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "ecc176b8d5c8",
+  "session_id": "2f3cd4b7-0e30-4091-bebd-ae7f64b2869c",
+  "strategy": "manual-commit",
+  "created_at": "2026-12-26T01:32:46.284155Z",
+  "branch": "graph/3658-conflict-check-startup",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/merge-conflict.yml"
+  ],
+  "agent": "Claude Code",
+  "model": "claude-opus-5-5",
+  "compact_transcript_start": 0,
+  "token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 58975,
+    "cache_read_tokens": 1410662,
+    "output_tokens": 16905,
+    "api_call_count": 25
+  },
+  "session_token_usage": {
+    "input_tokens": 50,
+    "cache_creation_tokens": 58975,
+    "cache_read_tokens": 1410662,
+    "output_tokens": 16905,
+    "api_call_count": 25
+  },
+  "redaction": {
+    "replacements": 12,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 10,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}
