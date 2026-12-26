@@ -12,25 +12,86 @@ struct Owner {
 pub(crate) enum PropertyType {
     Named(String),
     Factory(String),
-    Inherited,
+}
+
+/// Keep evidence in the declaring file. Use the existing resolved parent
+/// chain rather than matching base names in source text.
+#[derive(Default)]
+pub(crate) struct PropertyFacts {
+    sites: HashMap<usize, Owner>,
+    types: HashMap<Owner, HashMap<String, Option<PropertyType>>>,
+    bodies: HashMap<usize, usize>,
+    ids: HashMap<usize, String>,
+    by_id: HashMap<String, usize>,
+}
+
+impl PropertyFacts {
+    pub(super) fn bind(&mut self, file: &super::File) {
+        if self.sites.is_empty() {
+            return;
+        }
+        for class in file.symbols.iter().filter(|s| s.kind == "class") {
+            if let Some(&body) = self.bodies.get(&class.source_start_byte) {
+                self.ids.insert(body, class.id.clone());
+                self.by_id.insert(class.id.clone(), body);
+            }
+        }
+        self.bodies.clear();
+    }
+    pub(super) fn is_empty(&self) -> bool {
+        self.sites.is_empty()
+    }
+
+    pub(crate) fn at(
+        &self,
+        pos: usize,
+        name: &str,
+        parents: &HashMap<&str, &str>,
+    ) -> Option<Option<&PropertyType>> {
+        let mut owner = *self.sites.get(&pos)?;
+        for _ in 0..32 {
+            if let Some(ty) = self.types.get(&owner).and_then(|fields| fields.get(name)) {
+                return Some(ty.as_ref());
+            }
+            let Some(body) = self
+                .ids
+                .get(&owner.body)
+                .and_then(|id| parents.get(id.as_str()))
+                .and_then(|id| self.by_id.get(*id))
+            else {
+                break;
+            };
+            owner.body = *body;
+        }
+        Some(None)
+    }
 }
 
 #[derive(Default)]
 pub(super) struct Properties<'a> {
+    bodies: HashMap<usize, usize>,
     members: HashMap<usize, Owner>,
     types: HashMap<(Owner, &'a str), Option<PropertyType>>,
     annotations: HashMap<(Owner, &'a str), Option<PropertyType>>,
     unpacked: HashMap<&'a str, HashMap<Span, (usize, Owner)>>,
     candidates: Vec<(usize, &'a str)>,
-    uses: Vec<(usize, Owner, &'a str)>,
+    uses: Vec<(usize, Owner)>,
 }
 
 fn constructed(src: &[u8], expr: Node) -> Option<PropertyType> {
-    let expr = if expr.ty() == b"await_expression" {
-        expr.children().into_iter().find(|n| n.ty() != b"comment")?
-    } else {
-        expr
-    };
+    let mut expr = expr;
+    for _ in 0..super::super::LIMIT {
+        let children = || expr.children().into_iter().filter(|n| n.ty() != b"comment");
+        expr = match expr.ty() {
+            b"await_expression"
+            | b"as_expression"
+            | b"satisfies_expression"
+            | b"parenthesized_expression"
+            | b"non_null_expression" => children().next()?,
+            b"type_assertion" => children().last()?,
+            _ => break,
+        };
+    }
     let ty = match expr.ty() {
         b"new_expression" => expr.field(b"constructor")?,
         b"call_expression" if text(src, expr.field(b"function")?) == "inject" => {
@@ -104,6 +165,9 @@ impl<'a> Properties<'a> {
 
     pub(super) fn visit(&mut self, src: &'a [u8], n: Node, parent: Node, ctx: &super::Context) {
         match n.ty() {
+            b"class_body" => {
+                self.bodies.insert(parent.start(), n.start());
+            }
             b"method_definition"
             | b"field_definition"
             | b"public_field_definition"
@@ -193,17 +257,14 @@ impl<'a> Properties<'a> {
                         parent.field(b"right").and_then(|v| constructed(src, v)),
                     );
                 } else if parent.ty() == b"member_expression" {
-                    self.uses.push((prop.start(), owner, name));
+                    self.uses.push((prop.start(), owner));
                 }
             }
             _ => {}
         }
     }
 
-    pub(super) fn finish(
-        mut self,
-        hidden: &[(&str, Span, Option<usize>)],
-    ) -> HashMap<usize, PropertyType> {
+    pub(super) fn finish(mut self, hidden: &[(&str, Span, Option<usize>)]) -> PropertyFacts {
         // Reuse lexical bindings for shorthand `const { repo } = this`.
         let mut spans = HashMap::<_, Vec<_>>::new();
         if !self.candidates.is_empty() {
@@ -227,18 +288,25 @@ impl<'a> Properties<'a> {
                     .and_then(|bindings| bindings.get(span))
                     .filter(|(end, _)| *end <= pos)
                 {
-                    self.uses.push((pos, owner, name));
+                    self.uses.push((pos, owner));
                 }
             }
         }
         self.types.extend(self.annotations);
-        self.uses
-            .into_iter()
-            .filter_map(|(pos, owner, name)| match self.types.get(&(owner, name)) {
-                Some(Some(ty)) => Some((pos, ty.clone())),
-                None if !owner.is_static => Some((pos, PropertyType::Inherited)),
-                _ => None,
-            })
-            .collect()
+        let mut facts = PropertyFacts {
+            bodies: self.bodies,
+            ..Default::default()
+        };
+        for (pos, owner) in self.uses {
+            facts.sites.insert(pos, owner);
+        }
+        for ((owner, name), ty) in self.types {
+            facts
+                .types
+                .entry(owner)
+                .or_default()
+                .insert(name.into(), ty);
+        }
+        facts
     }
 }

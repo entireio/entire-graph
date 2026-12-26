@@ -744,11 +744,14 @@ impl<'a> Calls<'a> {
             let raw = c.get(1).unwrap();
             if javascript || from.language == "TypeScript" {
                 let scan = self.js.get(from.file_path.as_str());
-                if let Some(ty) = scan.and_then(|s| s.property_types.get(&(offset + raw.start()))) {
+                if let Some(ty) = scan.and_then(|s| {
+                    s.property_types
+                        .at(offset + raw.start(), raw.as_str(), &idx.parent)
+                }) {
                     use crate::syntax::js_scopes::PropertyType;
                     let ty = match ty {
-                        PropertyType::Named(name) => name.as_str(),
-                        PropertyType::Factory(name) => {
+                        Some(PropertyType::Named(name)) => name.as_str(),
+                        Some(PropertyType::Factory(name)) => {
                             let Some([ty]) = idx
                                 .returns
                                 .get(from.file_path.as_str())
@@ -759,25 +762,7 @@ impl<'a> Calls<'a> {
                             };
                             ty.as_str()
                         }
-                        PropertyType::Inherited => {
-                            // Resolve an inherited declaration only in this file:
-                            // an imported base may use a different type binding.
-                            let Some(field) =
-                                idx.field_declaration(&from.container_id, raw.as_str())
-                            else {
-                                continue;
-                            };
-                            if field.file_path != from.file_path
-                                || field.container_id == from.container_id
-                                || field.signature.split_whitespace().any(|s| s == "static")
-                            {
-                                continue;
-                            }
-                            let Some((_, ty)) = field.signature.split_once(':') else {
-                                continue;
-                            };
-                            ty.trim()
-                        }
+                        None => continue,
                     };
                     property_calls.push((
                         Site {

@@ -401,3 +401,35 @@ class Svc {
     assert_calls(&calls, "Svc.setup", &["makeRepo", "Repo.save", "Host.save"]);
     assert_calls(&calls, "Svc.run", &["Repo.save"]);
 }
+
+#[test]
+fn inherited_initializers_and_assertion_wrappers() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo { save() {} }
+class Other { save() {} }
+class Base {
+    repo = new Repo();
+    constructor(protected readonly Host: Repo) {}
+}
+class Child extends Base {
+    asserted = new Other() as Other;
+    checked = (new Repo() satisfies {});
+    run() { this.repo.save(); }
+    inherited() { this.Host.save(); }
+    cast() { this.asserted.save(); }
+    check() { this.checked.save(); }
+}
+class Shadow extends Base {
+    repo = new Other();
+    run() { this.repo.save(); }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Child.run", &["Repo.save"]);
+    assert_calls(&calls, "Child.inherited", &["Repo.save"]);
+    assert_calls(&calls, "Child.cast", &["Other.save"]);
+    assert_calls(&calls, "Child.check", &["Repo.save"]);
+    assert_calls(&calls, "Shadow.run", &["Other.save"]);
+}

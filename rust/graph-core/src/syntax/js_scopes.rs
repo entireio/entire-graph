@@ -444,7 +444,7 @@ pub(crate) struct AliasBinding {
 pub(crate) struct Scan {
     pub(crate) aliases: HashMap<String, Vec<AliasBinding>>,
     pub(crate) dynamic_this: HashSet<usize>,
-    pub(crate) property_types: HashMap<usize, PropertyType>,
+    pub(crate) property_types: properties::PropertyFacts,
     pub(crate) renders: Vec<Render>,
     pub(crate) exports: ExportSummary,
     shadows: HashMap<String, Vec<Span>>,
@@ -1101,7 +1101,7 @@ struct LexicalScopes<'a> {
     namespaces: Vec<Namespace>,
     initializers: HashMap<usize, (usize, &'a str, Option<usize>)>,
     dynamic_this: HashSet<usize>,
-    pub(crate) property_types: HashMap<usize, PropertyType>,
+    pub(crate) property_types: properties::PropertyFacts,
     hidden: Vec<(&'a str, Span, Option<usize>)>,
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,
@@ -2104,7 +2104,7 @@ impl Scan {
             requires,
             initializers,
             dynamic_this,
-            property_types,
+            mut property_types,
             namespaces,
             mut hidden,
             declarations,
@@ -2158,6 +2158,7 @@ impl Scan {
                 .iter()
                 .map(|(pos, line, tag)| (*pos, *line, tag.split('.').collect())),
         );
+        property_types.bind(file);
         let mut result = Self {
             requires,
             property_types,
