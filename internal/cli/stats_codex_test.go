@@ -345,6 +345,19 @@ func TestStatsCodexShellOutputNotPriced(t *testing.T) {
 	}
 }
 
+// A call after a statement that may stop the wrapper is not confirmed.
+func TestStatsCodexWrapperThrowLeavesCallUnconfirmed(t *testing.T) {
+	t.Parallel()
+	input, err := json.Marshal("throw new Error('stop'); text(await tools.exec_command({cmd:'entire graph query'}))")
+	if err != nil {
+		t.Fatal(err)
+	}
+	batch, _ := codexCommands(t.Context(), "exec", input, "/repo")
+	if len(batch.commands) != 0 || !batch.conditional || !batch.ambiguous {
+		t.Fatalf("throw before call: %+v", batch)
+	}
+}
+
 // Exit 2 or 3 from a lookup is an answer, as for Claude Code.
 func TestStatsCodexLookupOutcomeIsNotAnError(t *testing.T) {
 	t.Parallel()
@@ -585,6 +598,13 @@ func TestStatsCodexMixedProducers(t *testing.T) {
 				fmt.Sprintf(`{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"wrapped","input":%q}}`, script),
 				`{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"wrapped","output":{"type":"text","text":"f.go:3\nother"}}}`)
 			r := runStatsJSON(t, "--sessions-dir", dir, "--since", "all", "--format", "json")
+			if name == "conditional" {
+				// A branch in the wrapper may stop it, so no call is confirmed.
+				if r.GraphCalls != 0 || r.ExplorationCalls != 0 || r.UnconfirmedBatches != 1 || r.UnattributedReturnedBytes != 12 {
+					t.Fatalf("branch in wrapper: %+v", r)
+				}
+				return
+			}
 			if r.GraphCalls != 1 || r.ExplorationCalls != 0 || r.CreditedGraphCalls != 0 || r.AmbiguousCalls != 1 || r.UnattributedReturnedBytes != 12 {
 				t.Fatalf("mixed wrapper: %+v", r)
 			}

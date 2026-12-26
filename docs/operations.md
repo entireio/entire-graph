@@ -478,7 +478,9 @@ That includes:
 - a wrapper such as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the
   command, or a quoted command name;
 - a nested shell started with options other than `-c` or `-lc`, or whose
-  script the outer shell expands.
+  script the outer shell expands;
+- in a JavaScript wrapper, any top-level statement other than an expression,
+  a declaration or a comment, such as a `throw`, a `return` or a branch.
 
 So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
 count no call, while `cd sub && entire graph query` and

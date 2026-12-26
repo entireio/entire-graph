@@ -73,7 +73,7 @@ func codexCommands(ctx context.Context, name string, input json.RawMessage, cwd 
 			// against the outer working directory.
 			dirPrefix = "cd '" + strings.ReplaceAll(script.Workdir, "'", "'\\''") + "'; "
 		}
-		batch.shellBatchIn(ctx, script.Script, 0, dirPrefix, unattributed)
+		batch.shellBatchIn(ctx, script.Script, 0, dirPrefix, unattributed || script.Unattributed)
 	}
 	return batch, cwd
 }
@@ -141,7 +141,7 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 				b.ambiguous = true
 			}
 			// A command run through exec, eval or a nested shell is a
-			// possible call too. The set keeps all of it unconfirmed.
+			// possible call too, read as unattributed.
 			args := shellArgWords(strings.Join(cmd.Args, " "))
 			inner, _ := shellScriptArg(append([]string{cmd.Name}, args...))
 			if cmd.Name == "exec" || cmd.Name == "eval" {

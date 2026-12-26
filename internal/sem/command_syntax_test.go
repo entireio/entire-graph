@@ -12,8 +12,9 @@ func TestWrappedShellScripts(t *testing.T) {
 	t.Parallel()
 	js := `function later(){tools.exec_command({cmd:'rg hidden'})}; const results=await Promise.all([tools.exec_command({cmd:"rg x"}),tools.exec_command({cmd:'cat foo'})]); if (x) await tools.exec_command({cmd:'cat bad'}); const s="tools.exec_command({cmd:'rg bad'})";`
 	got, ambiguous := WrappedShellScripts(t.Context(), js)
-	if !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x"}, {Script: "cat foo"}}) {
-		t.Errorf("scripts: %q", got)
+	// The function declaration and the branch may keep calls from running.
+	if !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Unattributed: true}, {Script: "cat foo", Unattributed: true}}) {
+		t.Errorf("scripts: %+v", got)
 	}
 }
 
@@ -155,10 +156,10 @@ func TestWrappedShellScriptsWorkdir(t *testing.T) {
 	t.Parallel()
 	got, ambiguous := WrappedShellScripts(t.Context(), `text((await tools.exec_command({cmd:"rg x", workdir:"/repo/sub"})).output)`)
 	if ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x", Workdir: "/repo/sub"}}) {
-		t.Fatalf("scripts %q ambiguous=%v", got, ambiguous)
+		t.Fatalf("scripts %+v ambiguous=%v", got, ambiguous)
 	}
 	if got, ambiguous := WrappedShellScripts(t.Context(), "tools.exec_command({cmd:'rg x', workdir:dir})"); !ambiguous || len(got) != 0 {
-		t.Fatalf("computed workdir: %q ambiguous=%v", got, ambiguous)
+		t.Fatalf("computed workdir: %+v ambiguous=%v", got, ambiguous)
 	}
 }
 
@@ -176,6 +177,6 @@ func TestWalkShellStagesCancellation(t *testing.T) {
 		t.Fatalf("visited %d stages after cancellation at the first stage", visits)
 	}
 	if scripts, _ := WrappedShellScripts(ctx, "tools.exec_command({cmd:'rg x'})"); len(scripts) != 0 {
-		t.Fatalf("parsed cancelled wrapper: %q", scripts)
+		t.Fatalf("parsed cancelled wrapper: %+v", scripts)
 	}
 }

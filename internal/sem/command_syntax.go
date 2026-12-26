@@ -632,13 +632,23 @@ func digits(s string) bool {
 // Workdir is its literal working directory, empty when none is given.
 type WrappedScript struct {
 	Script, Workdir string
+	// Unattributed is set when the wrapper holds a statement, such as a
+	// throw, a return or a branch, that may keep a call from running.
+	Unattributed bool
 }
 
 // WrappedShellScripts extracts literal exec_command inputs from JavaScript
 // wrappers and flags outputs that cannot be attributed to one command.
 func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedScript, ambiguous bool) {
-	outputs := 0
+	outputs, stops := 0, false
 	commandSyntax(ctx, script, javascript.GetLanguage(), func(n *sitter.Node, src []byte) bool {
+		if parent := n.Parent(); parent != nil && parent.Type() == "program" {
+			switch n.Type() {
+			case "expression_statement", "lexical_declaration", "variable_declaration", "comment", "empty_statement":
+			default:
+				stops, ambiguous = true, true
+			}
+		}
 		switch n.Type() {
 		case "program":
 			ambiguous = ambiguous || n.HasError()
@@ -675,6 +685,9 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 		}
 		return false
 	})
+	for i := range scripts {
+		scripts[i].Unattributed = stops
+	}
 	return scripts, ambiguous
 }
 
