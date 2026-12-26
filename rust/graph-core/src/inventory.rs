@@ -1052,6 +1052,10 @@ mod tests {
         );
         assert_eq!(inv.manifests[path], data);
         assert!(languages::for_path("other.mod").is_none());
+        // Rake files are Ruby, so their task blocks are read (trail #3480).
+        for path in ["Rakefile", "lib/tasks/ops.rake", "Rakefile.rb"] {
+            assert_eq!(languages::for_path(path), Some("Ruby"), "{path}");
+        }
         let file = &inv.files[0];
         let symbols = crate::symbols::records("test", file, crate::parse(file).entities);
         // The module, then its one required dependency.

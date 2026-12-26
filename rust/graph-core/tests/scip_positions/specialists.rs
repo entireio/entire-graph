@@ -29,6 +29,37 @@ fn ocaml_applications_exclude_callable_arguments() {
 }
 
 #[test]
+fn ocaml_shadowing_stops_at_scope_boundaries() {
+    let src = r#"let helper x = x
+let via_match v = match v with
+  | Some helper when helper 1 -> helper 2
+  | _ -> helper 3
+let via_fun () =
+  List.iter (fun helper -> helper ()) [];
+  helper 4
+let via_let () =
+  let helper = helper 5 in
+  helper 6
+let via_for () =
+  for helper = helper 7 to 10 do
+    helper 8
+  done
+"#;
+    let rows = measured(&[("demo.ml", "OCaml", src)]);
+    check(
+        &rows,
+        "helper",
+        // Site groups follow caller ID order: via_for, via_fun, via_let, via_match.
+        &[
+            [11, 15, 11, 21],
+            [6, 2, 6, 8],
+            [8, 15, 8, 21],
+            [3, 9, 3, 15],
+        ],
+    );
+}
+
+#[test]
 fn applications_respect_parameter_bindings_and_qualified_names() {
     let ml = measured(&[
         (

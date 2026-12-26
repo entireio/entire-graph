@@ -13,25 +13,45 @@
       "argument": "./internal/corpus",
       "importPath": "github.com/entireio/entire-graph/internal/corpus",
       "binaryName": "corpus.test",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "temp_darwin_test.go",
+          "normalizedSourceSha256": "eca3b5f1439f298c0b19dbe6c7dbd2651a6e6e6ed5191af8d72f13cbb081a224"
+        }
+      ]
     },
     {
       "argument": "./internal/sem",
       "importPath": "github.com/entireio/entire-graph/internal/sem",
       "binaryName": "sem.test",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "testmain_unix_test.go",
+          "normalizedSourceSha256": "e16cd5ebc9a281aca43b8c1681cc562b6c7e3df7ad7fea0fe37bcc3ecc02f502"
+        }
+      ]
     },
     {
       "argument": "./internal/cli",
       "importPath": "github.com/entireio/entire-graph/internal/cli",
       "binaryName": "cli.test",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "testmain_unix_test.go",
+          "normalizedSourceSha256": "77e68b728ecd0478d979da13e282398374f4967bc732634225c0ae03222e1cde"
+        }
+      ]
     },
     {
       "argument": "./internal/gitutil",
       "importPath": "github.com/entireio/entire-graph/internal/gitutil",
       "binaryName": "gitutil.test",
-      "expectedTestMainDeclarations": []
+      "expectedTestMainDeclarations": [
+        {
+          "file": "temp_darwin_test.go",
+          "normalizedSourceSha256": "eca3b5f1439f298c0b19dbe6c7dbd2651a6e6e6ed5191af8d72f13cbb081a224"
+        }
+      ]
     }
   ]
 }

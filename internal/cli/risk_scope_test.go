@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/entireio/entire-graph/internal/sem"
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 // runCLIInRepo runs one command against repo with a private cache.
@@ -25,7 +26,7 @@ func runCLIInRepo(t *testing.T, repo string, args ...string) (string, error) {
 
 func newRiskScopeRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
-	repo := t.TempDir()
+	repo := testenv.FixtureDir(t)
 	git(t, repo, "init")
 	git(t, repo, "config", "user.name", "Entire Graph Test")
 	git(t, repo, "config", "user.email", "graph@example.com")

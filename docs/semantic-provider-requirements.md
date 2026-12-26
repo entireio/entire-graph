@@ -187,6 +187,20 @@ Common kinds: `function`, `method`, `class`, `interface`, `struct`, `type`,
 `enum`, `trait`, `field`, plus boundary kinds (`route`, `tool`, `workflow`) and
 language-specific kinds (`message`, `service`, `rpc`, `table`, `block`, ...).
 
+A named block that runs code without being a declaration is a symbol, so the
+calls inside it have a caller: a Rake `task` (kind `task`, named with its
+namespaces, as in `ops:fix`), a declarative Ruby `test "..."` and a Zig
+`test "..."` (kind `test`; dots in these names are literal), and a JavaScript
+or TypeScript class `static {}` block (a `block` named `static` in its class, never a call target).
+A block whose name is not a literal gets no symbol. `Rakefile` and `*.rake`
+files are read as Ruby. Calls outside every symbol come from the file record
+with `top_level_call_site` evidence. Receiver calls such as Ruby's
+`Widget.tally` are taken from the syntax tree in Ruby, Python, Swift, Kotlin,
+Scala, Julia and PHP: a call in a string interpolation counts, text in a string, regular expression or
+comment does not, and a statement with a syntax error gives none. Swift
+multi-line strings are blanked whole before parsing, so a call interpolated in
+one gives no edge.
+
 `field` is the canonical kind for declared data members of a struct, class,
 interface, or record. Properties (e.g. C# properties, TypeScript accessors) map
 to the same `field` kind when added, rather than a separate `property` kind, so
