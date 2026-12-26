@@ -359,24 +359,17 @@ impl<'a> BaseFacts<'_, 'a> {
             return None;
         }
         // The class node of `from` is the outermost one in its range; a
-        // class nested in its body has a heritage of its own.
+        // class nested in its body has a heritage of its own, even where
+        // the outer clause names nothing bare.
         let value = self.with(&file.path, |facts| {
-            let own = |(range, _): &&(std::ops::Range<usize>, String)| {
-                from.source_start_byte <= range.start && range.end <= from.source_end_byte
-            };
-            let outer = facts
+            facts
                 .class_extends
                 .iter()
-                .filter(own)
-                .map(|(r, _)| r.start)
-                .min()?;
-            Some(
-                facts
-                    .class_extends
-                    .iter()
-                    .filter(own)
-                    .any(|(range, name)| range.start == outer && name == spelling),
-            )
+                .filter(|(range, _)| {
+                    from.source_start_byte <= range.start && range.end <= from.source_end_byte
+                })
+                .min_by_key(|(range, _)| range.start)
+                .map(|(_, names)| names.iter().any(|name| name == spelling))
         });
         value.unwrap_or(false).then_some(to)
     }
@@ -1235,25 +1228,61 @@ mod tests {
             export class Outer extends Store {\n  \
             make() { return class Inner extends Other {}; }\n}\n\
             class Other {}\n";
-        let rows = relations(&[("base.ts", BASE), ("deco.ts", source)], true);
-        assert_rows(
-            &rows,
-            &[
-                "EXTENDS deco.ts:Deco -> base.ts:BaseStore name_only",
-                "EXTENDS deco.ts:Abs -> base.ts:BaseStore name_only",
-                "EXTENDS deco.ts:Outer -> base.ts:BaseStore name_only",
-                "EXTENDS deco.ts:Inner -> deco.ts:Other exact",
-            ],
+        let rows = typed(&[("base.ts", BASE), ("deco.ts", source)], &["EXTENDS"]);
+        assert_eq!(
+            leaving(&rows, "deco.ts"),
+            [
+                "EXTENDS deco.ts:Abs[class] -> base.ts:BaseStore[class] name_only 0.85",
+                "EXTENDS deco.ts:Deco[class] -> base.ts:BaseStore[class] name_only 0.85",
+                "EXTENDS deco.ts:Inner[class] -> deco.ts:Other[class] exact 0.9",
+                "EXTENDS deco.ts:Outer[class] -> base.ts:BaseStore[class] name_only 0.85",
+            ]
         );
     }
 
     #[test]
-    fn a_class_expression_extending_an_alias_gets_no_alias_edge() {
-        // An anonymous class expression contributes no base of its own.
-        let expr = "import { BaseStore } from \"./base\";\n\
+    fn a_nested_class_lends_no_heritage_to_its_enclosing_class() {
+        // The inner class expressions extend the alias; the enclosing
+        // classes name it only in `implements` and in a mixin call.
+        let source = "import { BaseStore } from \"./base\";\n\
+            const Store = BaseStore;\n\
+            export interface Store { kind: string }\n\
+            export class Impl implements Store {\n  kind = \"x\";\n  \
+            m() { return class extends Store {}; }\n}\n\
+            export class Mixed extends mixin(Store) {\n  \
+            m() { return class extends Store {}; }\n}\n\
+            function mixin<T>(b: T): T { return b; }\n";
+        let rows = typed(&[("base.ts", BASE), ("nested.ts", source)], HERITAGE);
+        // Each anonymous class is extracted as a class named after its
+        // base, so `Store` names no single type here; main gives the
+        // enclosing clauses no edge either.
+        assert_eq!(
+            leaving(&rows, "nested.ts"),
+            [
+                "EXTENDS nested.ts:Mixed[class] -> external:type:mixin name_only 0.8",
+                "INHERITS nested.ts:Mixed[class] -> external:type:mixin name_only 0.8",
+            ]
+        );
+    }
+
+    #[test]
+    fn class_expressions_extend_the_alias_value_only_when_named() {
+        // An anonymous class expression contributes no base of its own, as
+        // on main. A named one is a class whose extends clause is a value.
+        let anonymous = "import { BaseStore } from \"./base\";\n\
             const Store = BaseStore;\nexport const C = class extends Store {};\n";
-        let rows = typed(&[("base.ts", BASE), ("expr.ts", expr)], HERITAGE);
+        let rows = typed(&[("base.ts", BASE), ("expr.ts", anonymous)], HERITAGE);
         assert_eq!(leaving(&rows, "expr.ts"), Vec::<&str>::new());
+        let named = "import { BaseStore } from \"./base\";\n\
+            const Store = BaseStore;\nexport const D = class Named extends Store {};\n";
+        let rows = typed(&[("base.ts", BASE), ("expr.ts", named)], HERITAGE);
+        assert_eq!(
+            leaving(&rows, "expr.ts"),
+            [
+                "EXTENDS expr.ts:Named[class] -> base.ts:BaseStore[class] name_only 0.85",
+                "INHERITS expr.ts:Named[class] -> base.ts:BaseStore[class] name_only 0.85",
+            ]
+        );
     }
 
     #[test]

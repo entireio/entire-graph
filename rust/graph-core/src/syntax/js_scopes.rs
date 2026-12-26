@@ -416,11 +416,11 @@ pub(crate) struct ModuleFacts {
     pub aliases: HashMap<String, ConstAlias>,
     /// The module scope, where those declarations bind.
     pub program: std::ops::Range<usize>,
-    /// Each class declaration or expression with a bare name, or a
-    /// parenthesized one, in its `extends` clause: the class node's byte
-    /// range and that name. These are the value positions of a heritage;
-    /// `implements`, an interface's `extends` and a call are not among them.
-    pub class_extends: Vec<(std::ops::Range<usize>, String)>,
+    /// Every class declaration and expression: the class node's byte range
+    /// and each bare name, or parenthesized one, its `extends` clause
+    /// evaluates. These are the value positions of a heritage; `implements`,
+    /// an interface's `extends` and a call are not among them.
+    pub class_extends: Vec<(std::ops::Range<usize>, Vec<String>)>,
 }
 
 #[derive(Clone)]
@@ -524,8 +524,8 @@ fn const_aliases(root: Node, src: &[u8]) -> HashMap<String, ConstAlias> {
 /// The bare names a class node's `extends` clause evaluates: in
 /// TypeScript the values of its `extends_clause`, in JavaScript the
 /// heritage expression itself, with parentheses removed.
-fn class_extends(class: Node, src: &[u8], out: &mut Vec<(std::ops::Range<usize>, String)>) {
-    let range = class.start()..class.end();
+fn class_extends(class: Node, src: &[u8]) -> (std::ops::Range<usize>, Vec<String>) {
+    let mut names = Vec::new();
     let mut add = |mut value: Node| {
         while value.ty() == b"parenthesized_expression" {
             let inner = value.children();
@@ -535,7 +535,7 @@ fn class_extends(class: Node, src: &[u8], out: &mut Vec<(std::ops::Range<usize>,
             value = *only;
         }
         if value.ty() == b"identifier" {
-            out.push((range.clone(), text(src, value).to_owned()));
+            names.push(text(src, value).to_owned());
         }
     };
     for heritage in class.children() {
@@ -550,6 +550,7 @@ fn class_extends(class: Node, src: &[u8], out: &mut Vec<(std::ops::Range<usize>,
             }
         }
     }
+    (class.start()..class.end(), names)
 }
 
 impl ModuleFacts {
@@ -1963,7 +1964,7 @@ impl Scan {
                 node.ty(),
                 b"class_declaration" | b"abstract_class_declaration" | b"class"
             ) {
-                class_extends(node, src, &mut facts.class_extends);
+                facts.class_extends.push(class_extends(node, src));
             }
             match node.ty() {
                 b"ambient_declaration" => {
