@@ -49,6 +49,95 @@ class Client < Base
   end
 end
 
+file "findings.rb" 850
+class Redefined
+  def self.limit
+    1
+  end
+
+  def class
+    Target
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+class Macro
+  def self.limit
+    1
+  end
+
+  class_attribute :limit
+
+  def run
+    self.class.limit
+  end
+end
+
+class Cattr
+  def self.limit
+    1
+  end
+
+  cattr_accessor :limit
+
+  def run
+    self.class.limit
+  end
+end
+
+module Hooked
+  def self.included(base)
+    base.define_singleton_method(:limit) { 7 }
+  end
+end
+
+class WithHook
+  def self.limit
+    1
+  end
+
+  include Hooked
+
+  def run
+    self.class.limit
+  end
+end
+
+class Early
+  cattr_accessor :limit
+
+  def self.limit
+    1
+  end
+
+  def run
+    self.class.limit
+  end
+end
+
+module Api
+  class Client
+    def self.limit
+      1
+    end
+
+    def run
+      self.class.limit
+    end
+  end
+end
+
+module Admin
+  class Client
+    extend Limits
+  end
+end
+
+Admin::Client.extend Limits
+
 file "more.rb" 44
 class Client
   def self.cap

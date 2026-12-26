@@ -403,6 +403,7 @@ impl<'a> Index<'a> {
                 }
             }
         }
+        index.ruby.finish();
         vue.merge(&mut index.methods);
         for file in files {
             if file.language == "Vue" {

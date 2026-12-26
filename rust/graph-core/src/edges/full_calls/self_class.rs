@@ -1,45 +1,87 @@
 //! Ruby `self.class.<name>` calls from instance methods. The receiver is
 //! the enclosing class, so the call binds a class method of that class or
 //! of a known superclass, and nothing else. A class is identified by its
-//! lexical path, so every reopening contributes. Superclasses come from the
-//! class headers in the syntax tree, since the shared hierarchy records no
-//! Ruby superclass.
+//! lexical path, so every reopening contributes, and a change made
+//! elsewhere is matched to the class its constant resolves to. Superclasses
+//! come from the class headers in the syntax tree, since the shared
+//! hierarchy records no Ruby superclass.
 use super::*;
-use crate::syntax::ruby_scopes;
+use crate::syntax::ruby_scopes::{self, Facts, Mix, Site};
+
+/// A mixed-in module: its lexical path, or, when the constant cannot be
+/// resolved to one, the name without its scope.
+#[derive(Clone)]
+enum Target {
+    Path(String),
+    Unresolved(Option<String>),
+    /// Not placed yet: the lexical scopes, innermost first, and the constant.
+    Written(Vec<String>, String),
+}
 
 #[derive(Default)]
 struct Group<'a> {
     /// Class symbol IDs of every reopening.
     ids: Vec<&'a str>,
-    /// Class methods may also come from a module or a class-body call.
-    open: bool,
     /// A module prepended to the singleton class may override them.
     prepended: bool,
     /// (namespace, spelling) of each superclass a reopening names.
     supers: Vec<(String, String)>,
+    /// (reopening ID, call start, kind, module) of each mixin.
+    mixins: Vec<(Option<&'a str>, usize, Mix, Target)>,
+    /// (reopening ID, call start, method) of each body call that names a
+    /// method, such as `class_attribute :limit`.
+    named: Vec<(Option<&'a str>, usize, String)>,
+    /// A reopening defines an instance method named `class`.
+    defines_class: bool,
+}
+
+#[derive(Default)]
+struct Module {
+    /// A hook may run code in the class that mixes the module in.
+    hook: bool,
+    /// Instance methods it defines by name.
+    defines: HashSet<String>,
+    /// It defines an instance method named `class`.
+    defines_class: bool,
+    /// Modules it includes or prepends.
+    mixins: Vec<Target>,
 }
 
 #[derive(Default)]
 pub(super) struct Classes<'a> {
+    /// Facts of each file, until `finish` has every file's namespaces.
+    pending: Vec<(&'a File, Facts)>,
     /// Class symbol ID to its lexical path.
     paths: HashMap<&'a str, String>,
     /// Lexical path to the class declared there.
     groups: HashMap<String, Group<'a>>,
+    /// Lexical path to the module declared there.
+    modules: HashMap<String, Module>,
     /// Known lexical paths of classes and modules.
     namespaces: HashSet<String>,
-    /// Names of classes whose lexical path is unknown.
+    /// Names of classes and modules whose lexical path is unknown.
     unplaced: HashSet<String>,
+    /// Names of classes and modules, at any path, that define an instance
+    /// method named `class`.
+    class_named: HashSet<String>,
     /// Method symbol IDs that define a class method.
     class_methods: HashSet<&'a str>,
     /// Instance method ID to the names it calls through `self.class`.
     calls: HashMap<&'a str, Vec<String>>,
-    /// Class names, without their scope, whose every class method is unknown.
+    /// Lexical paths of classes whose every class method is unknown.
+    unknown_paths: HashSet<String>,
+    /// (lexical path, method name) of class methods that are unknown.
+    unknown_path_methods: HashSet<(String, String)>,
+    /// Class names, without their scope, whose every class method is
+    /// unknown, where the change could not be placed at one path.
     unknown: HashSet<String>,
-    /// (class name, method name) of class methods that are unknown.
+    /// (class name, method name) of unknown class methods, likewise.
     unknown_methods: HashSet<(String, String)>,
     /// Lexical paths whose ancestors may supply a constant.
     ancestored: HashSet<String>,
-    /// Names of namespaces given ancestors by a call outside their body.
+    /// Lexical paths, and names where the path is unknown, of namespaces
+    /// given ancestors by a call outside their body.
+    mixed_paths: HashSet<String>,
     mixed: HashSet<String>,
 }
 
@@ -51,60 +93,301 @@ fn join(namespace: &str, name: &str) -> String {
     }
 }
 
+fn leaf(path: &str) -> &str {
+    path.rsplit("::").next().unwrap_or(path)
+}
+
+// A namespace path and its enclosing ones, innermost first, without the top level.
+fn chain(path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut scope = path;
+    while !scope.is_empty() {
+        out.push(scope.to_owned());
+        scope = scope.rsplit_once("::").map_or("", |(parent, _)| parent);
+    }
+    out
+}
+
 impl<'a> Classes<'a> {
     pub(super) fn collect(&mut self, file: &'a File) {
-        let facts = ruby_scopes::facts(&file.content);
-        let mut at: HashMap<usize, Vec<&'a Symbol>> = HashMap::new();
-        for s in &file.symbols {
-            at.entry(s.source_start_byte).or_default().push(s);
+        self.pending.push((file, ruby_scopes::facts(&file.content)));
+    }
+
+    /// Places every class, module and change once all files are collected.
+    pub(super) fn finish(&mut self) {
+        let pending = std::mem::take(&mut self.pending);
+        for (_, facts) in &pending {
+            self.namespaces.extend(facts.namespaces.iter().cloned());
+            for class in &facts.classes {
+                if let (Some(path), true) = (&class.path, class.ancestored) {
+                    self.ancestored.insert(path.clone());
+                }
+            }
+            // Until each is placed, a namespace mixed from outside counts by name.
+            for site in &facts.mixed {
+                if let Site::Constant { spelling: s, .. } | Site::Name(s) = site {
+                    self.mixed.insert(leaf(s).to_owned());
+                }
+            }
         }
-        let find = |start: &usize, kind: &str| {
-            at.get(start)?
-                .iter()
-                .find(|s| s.kind == kind)
-                .map(|s| s.id.as_str())
+        // A compact name such as `class Web::Client` inside `module Admin`
+        // is looked up from `Admin` the way Ruby does.
+        let placed: Vec<Vec<Option<String>>> = pending
+            .iter()
+            .map(|(_, facts)| {
+                facts
+                    .classes
+                    .iter()
+                    .map(|c| {
+                        c.path.clone().or_else(|| {
+                            let outer = c.outer.as_deref()?;
+                            self.lookup(&chain(outer), &c.spelling)
+                        })
+                    })
+                    .collect()
+            })
+            .collect();
+        for ((_, facts), paths) in pending.iter().zip(&placed) {
+            for (class, path) in facts.classes.iter().zip(paths) {
+                match path {
+                    Some(path) if class.path.is_none() => {
+                        self.namespaces.extend(chain(path));
+                        if class.ancestored {
+                            self.ancestored.insert(path.clone());
+                        }
+                    }
+                    Some(_) => {}
+                    None => {
+                        self.unplaced.insert(class.name.clone());
+                    }
+                }
+                if class.defines_class {
+                    self.class_named.insert(class.name.clone());
+                }
+            }
+        }
+        let site = |this: &Self, paths: &[Option<String>], facts: &Facts, site: &Site| match site {
+            Site::Decl(start) => match facts.classes.iter().position(|c| c.start == *start) {
+                Some(i) => paths[i]
+                    .clone()
+                    .ok_or_else(|| facts.classes[i].name.clone()),
+                None => Err(String::new()),
+            },
+            Site::Constant { outer, spelling } => this
+                .lookup(&chain(outer), spelling)
+                .ok_or_else(|| leaf(spelling).to_owned()),
+            Site::Name(name) => Err(name.clone()),
         };
-        let open: HashSet<usize> = facts.open.into_iter().collect();
-        let prepended: HashSet<usize> = facts.prepended.into_iter().collect();
-        for class in facts.classes {
-            let Some(path) = class.path else {
-                self.unplaced.insert(class.name);
-                continue;
-            };
-            let group = self.groups.entry(path.clone()).or_default();
-            group.open |= open.contains(&class.start);
-            group.prepended |= prepended.contains(&class.start);
-            group
-                .supers
-                .extend(class.superclass.map(|s| (class.outer, s)));
-            if let Some(id) = find(&class.start, "class") {
-                group.ids.push(id);
-                self.paths.insert(id, path);
+        let mut mixed = HashSet::new();
+        for ((_, facts), paths) in pending.iter().zip(&placed) {
+            for s in &facts.mixed {
+                match site(self, paths, facts, s) {
+                    Ok(path) => {
+                        self.mixed_paths.insert(path);
+                    }
+                    Err(name) => {
+                        mixed.insert(name);
+                    }
+                }
             }
         }
-        self.namespaces.extend(facts.namespaces);
-        self.ancestored.extend(facts.ancestored);
-        self.mixed.extend(facts.mixed);
-        for (class, method) in facts.unknown {
-            match method {
-                Some(method) => self.unknown_methods.insert((class, method)),
-                None => self.unknown.insert(class),
+        self.mixed = mixed;
+        for ((file, facts), paths) in pending.iter().zip(&placed) {
+            let mut at: HashMap<usize, Vec<&'a Symbol>> = HashMap::new();
+            for s in &file.symbols {
+                at.entry(s.source_start_byte).or_default().push(s);
+            }
+            let find = |start: &usize, kind: &str| {
+                at.get(start)?
+                    .iter()
+                    .find(|s| s.kind == kind)
+                    .map(|s| s.id.as_str())
             };
-        }
-        self.class_methods
-            .extend(facts.class_methods.iter().filter_map(|m| find(m, "method")));
-        for (method, name) in facts.class_calls {
-            if let Some(id) = find(&method, "method") {
-                self.calls.entry(id).or_default().push(name);
+            for (class, path) in facts.classes.iter().zip(paths) {
+                let Some(path) = path else {
+                    continue;
+                };
+                // Constants in the body are looked up from the declaration
+                // itself, then from where it is written; placed below, once
+                // every class's superclass is known.
+                let mut scopes = vec![path.clone()];
+                scopes.extend(chain(class.outer.as_deref().unwrap_or_default()));
+                let target = |constant: &Option<String>| match constant {
+                    Some(spelling) => Target::Written(scopes.clone(), spelling.clone()),
+                    None => Target::Unresolved(None),
+                };
+                if class.module {
+                    let entry = self.modules.entry(path.clone()).or_default();
+                    entry.hook |= class.hook;
+                    entry.defines.extend(class.defines.iter().cloned());
+                    entry.defines_class |= class.defines_class;
+                    entry
+                        .mixins
+                        .extend(class.mixins.iter().map(|m| target(&m.constant)));
+                    continue;
+                }
+                let id = find(&class.start, "class");
+                let mixins: Vec<_> = class
+                    .mixins
+                    .iter()
+                    .map(|m| (id, m.at, m.kind, target(&m.constant)))
+                    .collect();
+                let group = self.groups.entry(path.clone()).or_default();
+                group.prepended |= facts.prepended.contains(&class.start);
+                group.supers.extend(
+                    class
+                        .superclass
+                        .clone()
+                        .map(|s| (class.outer.clone().unwrap_or_default(), s)),
+                );
+                group.mixins.extend(mixins);
+                group
+                    .named
+                    .extend(class.named.iter().map(|(at, name)| (id, *at, name.clone())));
+                group.defines_class |= class.defines_class;
+                if let Some(id) = id {
+                    group.ids.push(id);
+                    self.paths.insert(id, path.clone());
+                }
+            }
+            for (s, method) in &facts.unknown {
+                match (site(self, paths, facts, s), method.clone()) {
+                    (Ok(path), Some(method)) => self.unknown_path_methods.insert((path, method)),
+                    (Ok(path), None) => self.unknown_paths.insert(path),
+                    (Err(name), Some(method)) => self.unknown_methods.insert((name, method)),
+                    (Err(name), None) => self.unknown.insert(name),
+                };
+            }
+            self.class_methods
+                .extend(facts.class_methods.iter().filter_map(|m| find(m, "method")));
+            for (method, name) in &facts.class_calls {
+                if let Some(id) = find(method, "method") {
+                    self.calls.entry(id).or_default().push(name.clone());
+                }
             }
         }
+        // Mixins were recorded with their constant only; place them now.
+        let place = |path: &str, target: &Target| match target {
+            Target::Written(scopes, spelling) => {
+                self.body_lookup(path, scopes, spelling).map_or_else(
+                    || Target::Unresolved(Some(leaf(spelling).to_owned())),
+                    Target::Path,
+                )
+            }
+            other => other.clone(),
+        };
+        let modules: Vec<(String, Vec<Target>)> = self
+            .modules
+            .iter()
+            .map(|(path, m)| {
+                (
+                    path.clone(),
+                    m.mixins.iter().map(|t| place(path, t)).collect(),
+                )
+            })
+            .collect();
+        let groups: Vec<(String, Vec<Target>)> = self
+            .groups
+            .iter()
+            .map(|(path, g)| {
+                (
+                    path.clone(),
+                    g.mixins.iter().map(|m| place(path, &m.3)).collect(),
+                )
+            })
+            .collect();
+        for (path, targets) in modules {
+            if let Some(m) = self.modules.get_mut(&path) {
+                m.mixins = targets;
+            }
+        }
+        for (path, targets) in groups {
+            if let Some(g) = self.groups.get_mut(&path) {
+                for (m, target) in g.mixins.iter_mut().zip(targets) {
+                    m.3 = target;
+                }
+            }
+        }
+    }
+
+    /// Ruby's lookup of a constant written in the body of the class or
+    /// module at `path`: the lexical scopes, then the ancestors of `path`
+    /// that the repository has, then the top level. An ancestor from
+    /// outside the repository is not assumed to declare it.
+    fn body_lookup(&self, path: &str, scopes: &[String], spelling: &str) -> Option<String> {
+        if self.unplaced.contains(leaf(spelling)) {
+            return None;
+        }
+        if let Some(absolute) = spelling.strip_prefix("::") {
+            return Some(absolute.to_owned());
+        }
+        let first = spelling.split("::").next()?;
+        if let Some(found) = self.in_scopes(scopes, first, spelling) {
+            return Some(found);
+        }
+        if self.mixed_paths.contains(path)
+            || self.mixed.contains(leaf(path))
+            || self.ancestor_declares(path, first, &mut HashSet::new())
+        {
+            return None;
+        }
+        Some(spelling.to_owned())
+    }
+
+    /// The constant in the first lexical scope that knows its first segment.
+    fn in_scopes(&self, scopes: &[String], first: &str, spelling: &str) -> Option<String> {
+        scopes
+            .iter()
+            .find(|scope| self.namespaces.contains(&join(scope, first)))
+            .map(|scope| join(scope, spelling))
+    }
+
+    /// Whether a superclass or mixed-in module of `path` declares a
+    /// constant named `first`. A mixin not yet placed is looked up in its
+    /// lexical scopes only.
+    fn ancestor_declares(&self, path: &str, first: &str, seen: &mut HashSet<String>) -> bool {
+        if !seen.insert(path.to_owned()) {
+            return false;
+        }
+        let declares = |ancestor: &str| self.namespaces.contains(&join(ancestor, first));
+        let (mixins, supers): (Vec<&Target>, &[(String, String)]) = match self.groups.get(path) {
+            Some(g) => (g.mixins.iter().map(|m| &m.3).collect(), &g.supers),
+            None => (
+                self.modules
+                    .get(path)
+                    .map_or_else(Vec::new, |m| m.mixins.iter().collect()),
+                &[],
+            ),
+        };
+        let mixed = mixins.into_iter().any(|target| match target {
+            Target::Path(module) => declares(module),
+            Target::Written(scopes, spelling) => {
+                let spelling = spelling.trim_start_matches("::");
+                let segment = spelling.split("::").next().unwrap_or_default();
+                declares(
+                    &self
+                        .in_scopes(scopes, segment, spelling)
+                        .unwrap_or_else(|| spelling.to_owned()),
+                )
+            }
+            Target::Unresolved(_) => false,
+        });
+        mixed
+            || supers.iter().any(|(outer, spelling)| {
+                self.resolve(outer, spelling)
+                    .is_some_and(|s| declares(s) || self.ancestor_declares(s, first, seen))
+            })
     }
 
     /// Whether the class method `name` of the class at `path` may be defined,
     /// changed or hidden where the syntax tree cannot place it.
     fn uncertain(&self, path: &str, name: &str) -> bool {
-        let leaf = path.rsplit("::").next().unwrap_or(path);
-        self.unplaced.contains(leaf)
+        let leaf = leaf(path);
+        self.unknown_paths.contains(path)
+            || self
+                .unknown_path_methods
+                .contains(&(path.to_owned(), name.to_owned()))
+            || self.unplaced.contains(leaf)
             || self.unknown.contains(leaf)
             || self
                 .unknown_methods
@@ -113,37 +396,43 @@ impl<'a> Classes<'a> {
 
     /// Whether the namespace at `path` may have ancestors with constants.
     fn may_inherit_constants(&self, path: &str) -> bool {
-        let leaf = path.rsplit("::").next().unwrap_or(path);
-        self.ancestored.contains(path) || self.mixed.contains(leaf)
+        self.ancestored.contains(path)
+            || self.mixed_paths.contains(path)
+            || self.mixed.contains(leaf(path))
     }
 
-    /// Ruby's lexical constant lookup for a superclass: the first enclosing
-    /// namespace, innermost first, that knows the spelling's first segment.
-    /// The top level comes after the innermost namespace's ancestors, so a
-    /// namespace that may have ancestors leaves a top-level match unknown.
-    fn resolve(&self, outer: &str, spelling: &str) -> Option<&str> {
-        let leaf = spelling.rsplit("::").next()?;
-        if self.unplaced.contains(leaf) {
+    /// Ruby's lexical constant lookup: the first of the enclosing
+    /// namespaces, innermost first, that knows the spelling's first
+    /// segment. The top level comes after the innermost namespace's
+    /// ancestors, so a namespace that may have ancestors leaves a top-level
+    /// constant unknown. A constant no namespace knows is a top-level one
+    /// from outside the repository. `None` when it may be any of several.
+    fn lookup(&self, scopes: &[String], spelling: &str) -> Option<String> {
+        if self.unplaced.contains(leaf(spelling)) {
             // That class may be the one named here.
             return None;
         }
-        let found = if let Some(absolute) = spelling.strip_prefix("::") {
-            absolute.to_owned()
-        } else {
-            let first = spelling.split("::").next()?;
-            let mut namespace = Some(outer);
-            loop {
-                let scope = namespace?;
-                if scope.is_empty() && !outer.is_empty() && self.may_inherit_constants(outer) {
-                    return None;
-                }
-                if self.namespaces.contains(&join(scope, first)) {
-                    break join(scope, spelling);
-                }
-                namespace = (!scope.is_empty())
-                    .then(|| scope.rsplit_once("::").map_or("", |(parent, _)| parent));
+        if let Some(absolute) = spelling.strip_prefix("::") {
+            return Some(absolute.to_owned());
+        }
+        let first = spelling.split("::").next()?;
+        for scope in scopes {
+            if self.namespaces.contains(&join(scope, first)) {
+                return Some(join(scope, spelling));
             }
-        };
+        }
+        if scopes
+            .first()
+            .is_some_and(|cref| self.may_inherit_constants(cref))
+        {
+            return None;
+        }
+        Some(spelling.to_owned())
+    }
+
+    /// The class a superclass constant written in `outer` names.
+    fn resolve(&self, outer: &str, spelling: &str) -> Option<&str> {
+        let found = self.lookup(&chain(outer), spelling)?;
         self.groups
             .get_key_value(&found)
             .map(|(path, _)| path.as_str())
@@ -157,6 +446,93 @@ impl<'a> Classes<'a> {
             .map(|(outer, spelling)| self.resolve(outer, spelling));
         let first = resolved.next()??;
         resolved.all(|other| other == Some(first)).then_some(first)
+    }
+
+    /// Whether the class or module, or one of its ancestors, may define an
+    /// instance method named `class`, which `self.class` would then call.
+    /// One not found in the repository is not assumed to; one whose
+    /// constant may name several is, when any of that name does.
+    fn defines_class(&self, target: &Target, seen: &mut HashSet<String>) -> bool {
+        let path = match target {
+            Target::Path(path) => path,
+            Target::Unresolved(name) => {
+                return name.as_ref().is_some_and(|n| self.class_named.contains(n))
+            }
+            Target::Written(..) => return true,
+        };
+        if !seen.insert(path.clone()) {
+            return false;
+        }
+        if let Some(module) = self.modules.get(path) {
+            return module.defines_class
+                || module.mixins.iter().any(|m| self.defines_class(m, seen));
+        }
+        let Some(group) = self.groups.get(path) else {
+            return false;
+        };
+        group.defines_class
+            || group.mixins.iter().any(|(_, _, kind, m)| {
+                matches!(kind, Mix::Include | Mix::Prepend) && self.defines_class(m, seen)
+            })
+            || group.supers.iter().any(|(outer, spelling)| {
+                let target = match self.resolve(outer, spelling) {
+                    Some(parent) => Target::Path(parent.to_owned()),
+                    None => Target::Unresolved(Some(leaf(spelling).to_owned())),
+                };
+                self.defines_class(&target, seen)
+            })
+    }
+
+    /// Whether the module, or one it includes, may define the instance
+    /// method `name`.
+    fn module_defines(&self, target: &Target, name: &str, seen: &mut HashSet<String>) -> bool {
+        let Target::Path(path) = target else {
+            return true;
+        };
+        if !seen.insert(path.clone()) {
+            return false;
+        }
+        let Some(module) = self.modules.get(path) else {
+            return true;
+        };
+        module.defines.contains(name)
+            || module
+                .mixins
+                .iter()
+                .any(|m| self.module_defines(m, name, seen))
+    }
+
+    /// Whether a mixin may give the class the class method `name`: a module
+    /// not found in the repository, one with a hook, or an extended module
+    /// that defines the name.
+    fn mixin_may_define(&self, kind: Mix, target: &Target, name: &str) -> bool {
+        let Some(module) = (match target {
+            Target::Path(path) => self.modules.get(path),
+            _ => None,
+        }) else {
+            return true;
+        };
+        module.hook
+            || (kind == Mix::Extend && self.module_defines(target, name, &mut HashSet::new()))
+    }
+
+    /// Whether nothing in the class's body replaces the class method `name`
+    /// after `def`, its winning definition in that class, or anywhere when
+    /// the class has none: a call that names it, such as `class_attribute
+    /// :limit`, or a mixin that may define it. Source order counts within
+    /// one body; another reopening counts as later.
+    fn settled(&self, group: &Group<'_>, name: &str, def: Option<&Symbol>) -> bool {
+        let before = |id: Option<&str>, at: usize| {
+            def.is_some_and(|d| id == Some(d.container_id.as_str()) && at < d.source_start_byte)
+        };
+        group
+            .named
+            .iter()
+            .all(|(id, at, n)| n != name || before(*id, *at))
+            && group
+                .mixins
+                .iter()
+                .all(|(id, at, kind, m)| before(*id, *at) || !self.mixin_may_define(*kind, m, name))
     }
 }
 
@@ -174,6 +550,10 @@ impl Calls<'_> {
         let Some(start) = ruby.paths.get(from.container_id.as_str()) else {
             return;
         };
+        // An instance method named `class` makes `self.class` call it.
+        if ruby.defines_class(&Target::Path(start.clone()), &mut HashSet::new()) {
+            return;
+        }
         for name in names {
             let mut path = start.as_str();
             for depth in 0..32 {
@@ -202,6 +582,9 @@ impl Calls<'_> {
                             .iter()
                             .max_by_key(|s| s.source_start_byte)
                             .unwrap_or(first);
+                        if !ruby.settled(group, name, Some(to)) {
+                            break;
+                        }
                         let mut r = resolved_call(
                             from,
                             to,
@@ -223,7 +606,7 @@ impl Calls<'_> {
                     }
                     break;
                 }
-                if group.open {
+                if !ruby.settled(group, name, None) {
                     break;
                 }
                 let Some(parent) = ruby.superclass(group) else {
@@ -505,10 +888,11 @@ end
                 "class Base\n  def self.limit\n    1\n  end\nend\nclass Other < Base\n  scope :limit, -> { all }\n  \
                  def run\n    self.class.limit\n  end\nend\n",
             ),
-            // The superclass may be either of two classes of that name.
+            // A class inside a compact declaration has no known path, so it
+            // may be the superclass.
             (
                 "unplaced_base",
-                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\n  class Web::Base\n  end\n  \
+                "class Base\n  def self.limit\n    1\n  end\nend\nmodule Api\n  class Web::Outer\n    class Base\n    end\n  end\n  \
                  class Other < Base\n    def run\n      self.class.limit\n    end\n  end\nend\n",
             ),
             // The block's self is the receiver.
@@ -636,6 +1020,251 @@ end
                     || t.starts_with("Limits.limit")),
                 "{name}: {edges:?}"
             );
+        }
+    }
+
+    // `self.class.limit` in `Other.run`: whether it binds the class method.
+    fn binds(code: &str) -> bool {
+        let edges = calls(&[("other.rb", code)]);
+        let found: Vec<_> = targets(&edges, "Other.run")
+            .into_iter()
+            .filter(|t| t.contains(".limit:"))
+            .collect();
+        assert!(found.len() <= 1, "{edges:?}");
+        !found.is_empty()
+    }
+
+    #[test]
+    fn an_instance_method_named_class_leaves_self_class_unknown() {
+        let class = |body: &str| {
+            format!(
+                "class Other\n  def self.limit\n    1\n  end\n{body}\n  def run\n    self.class.limit\n  end\nend\n"
+            )
+        };
+        for (name, code) in [
+            ("def", class("  def class\n    Target\n  end")),
+            ("define_method", class("  define_method(:class) { Target }")),
+            ("alias", class("  alias class other")),
+            ("alias_method", class("  alias_method :class, :other")),
+            ("attr", class("  attr_reader :class")),
+            (
+                "reopening",
+                class("") + "class Other\n  def class\n    Target\n  end\nend\n",
+            ),
+            (
+                "superclass",
+                "class Base\n  def class\n    Target\n  end\nend\n".to_owned()
+                    + &class("").replace("class Other\n", "class Other < Base\n"),
+            ),
+            (
+                "included",
+                "module Kind\n  def class\n    Target\n  end\nend\n".to_owned()
+                    + &class("")
+                    + "class Other\n  include Kind\nend\n",
+            ),
+            (
+                "included_before_def",
+                "module Kind\n  def class\n    Target\n  end\nend\nclass Other\n  include Kind\n  def self.limit\n    1\n  end\n  \
+                 def run\n    self.class.limit\n  end\nend\n"
+                    .to_owned(),
+            ),
+            (
+                "nested_include",
+                "module Kind\n  alias_method :class, :other\nend\nmodule Wrap\n  include Kind\nend\nclass Base\n  prepend Wrap\nend\n\
+                 class Other < Base\n  def self.limit\n    1\n  end\n  def run\n    self.class.limit\n  end\nend\n"
+                    .to_owned(),
+            ),
+        ] {
+            assert!(!binds(&code), "{name}: {code}");
+        }
+        // A superclass or module the repository does not have is not assumed
+        // to redefine `class`, nor is a class method or another class.
+        for (name, code) in [
+            ("external_base", "class Other < External\n  def self.limit\n    1\n  end\n  def run\n    self.class.limit\n  end\nend\n"),
+            ("external_include", "class Other\n  include External\n  def self.limit\n    1\n  end\n  def run\n    self.class.limit\n  end\nend\n"),
+            ("class_method", "class Other\n  def self.class\n    1\n  end\n  def self.limit\n    1\n  end\n  def run\n    self.class.limit\n  end\nend\n"),
+            ("other_class", "module Admin\n  class Other\n    def class\n      1\n    end\n  end\nend\nclass Other\n  def self.limit\n    1\n  end\n  def run\n    self.class.limit\n  end\nend\n"),
+            ("plain_module", "module Kind\n  def other\n  end\nend\nclass Other\n  def self.limit\n    1\n  end\n  include Kind\n  def run\n    self.class.limit\n  end\nend\n"),
+        ] {
+            assert!(binds(code), "{name}: {code}");
+        }
+    }
+
+    #[test]
+    fn a_class_body_call_after_the_def_can_replace_it() {
+        let class = |before: &str, after: &str| {
+            format!(
+                "class Other\n{before}\n  def self.limit\n    1\n  end\n{after}\n  def run\n    self.class.limit\n  end\nend\n"
+            )
+        };
+        let hooked = "module Hooked\n  def self.included(base)\n    base.define_singleton_method(:limit) { 7 }\n  end\nend\n";
+        let plain = "module Plain\n  def other\n  end\nend\n";
+        let defines = "module Defines\n  def limit\n    3\n  end\nend\n";
+        for call in [
+            "  class_attribute :limit",
+            "  cattr_accessor \"limit\"",
+            "  define_singleton_method(:limit) { 2 }",
+            "  class << self\n    delegate :limit, to: :config\n  end",
+        ] {
+            assert!(!binds(&class("", call)), "after: {call}");
+            assert!(binds(&class(call, "")), "before: {call}");
+            // A reopening counts as later, in this file or another.
+            let reopened = class("", "") + "class Other\n" + call + "\nend\n";
+            assert!(!binds(&reopened), "reopened: {call}");
+            let edges = calls(&[
+                ("other.rb", &class("", "")),
+                ("more.rb", &format!("class Other\n{call}\nend\n")),
+            ]);
+            assert!(targets(&edges, "Other.run").is_empty(), "{call}: {edges:?}");
+        }
+        for (name, modules, call, kept) in [
+            ("hooked_include", hooked, "  include Hooked", false),
+            ("hooked_extend", hooked, "  extend Hooked", false),
+            ("hooked_prepend", hooked, "  prepend Hooked", false),
+            ("external_include", "", "  include External", false),
+            ("external_extend", "", "  extend External", false),
+            ("dynamic_include", "", "  include helpers", false),
+            ("plain_include", plain, "  include Plain", true),
+            ("plain_prepend", plain, "  prepend Plain", true),
+            ("plain_extend", plain, "  extend Plain", true),
+            ("defining_include", defines, "  include Defines", true),
+            ("defining_extend", defines, "  extend Defines", false),
+            (
+                "singleton_include",
+                defines,
+                "  class << self\n    include Defines\n  end",
+                false,
+            ),
+            (
+                "macro",
+                "",
+                "  acts_as_list\n  scope :active, -> { all }",
+                true,
+            ),
+        ] {
+            let after = modules.to_owned() + &class("", call);
+            assert_eq!(binds(&after), kept, "{name} after: {after}");
+            let before = modules.to_owned() + &class(call, "");
+            assert!(binds(&before), "{name} before: {before}");
+        }
+        // Without a def of its own, a class whose mixin may define the
+        // method hides the superclass's.
+        let base = "class Base\n  def self.limit\n    1\n  end\nend\n";
+        let sub = |body: &str| {
+            format!(
+                "{base}class Other < Base\n{body}\n  def run\n    self.class.limit\n  end\nend\n"
+            )
+        };
+        assert!(binds(
+            &(plain.to_owned() + &sub("  include Plain\n  extend Plain"))
+        ));
+        assert!(binds(&sub("  acts_as_list")));
+        assert!(!binds(&(hooked.to_owned() + &sub("  include Hooked"))));
+        assert!(!binds(&(defines.to_owned() + &sub("  extend Defines"))));
+        assert!(!binds(&sub("  class_attribute :limit")));
+    }
+
+    // Whether the related classes keep their edges: `Api::Client.run` to
+    // `Api::Client.limit`, and `Api::Client.wait` to `Base.timeout`.
+    fn related(other: &str) -> (bool, bool) {
+        let api = "class Base\n  def self.timeout\n    1\n  end\nend\nmodule Api\n  class Client < Base\n    \
+                   def self.limit\n      2\n    end\n    def run\n      self.class.limit\n    end\n    \
+                   def wait\n      self.class.timeout\n    end\n  end\nend\n";
+        let edges = calls_parsed(&[("api.rb", api), ("other.rb", other)], false);
+        let run = targets(&edges, "Client.run");
+        let wait = targets(&edges, "Client.wait");
+        assert!(run.iter().all(|t| t == "Client.limit:8"), "{edges:?}");
+        assert!(wait.iter().all(|t| t == "Base.timeout:2"), "{edges:?}");
+        (!run.is_empty(), !wait.is_empty())
+    }
+
+    // Changes to the class methods of a class: `q` is its constant as
+    // written at the top level, `x` its name in namespace `ns`.
+    fn changes(ns: &str, x: &str, q: &str) -> Vec<(&'static str, String)> {
+        let wrap = |body: String| {
+            if ns.is_empty() {
+                body + "\n"
+            } else {
+                format!("module {ns}\n{body}\nend\n")
+            }
+        };
+        let reopen = |body: &str| wrap(format!("class {x}\n{body}\nend"));
+        vec![
+            ("extend", format!("{q}.extend Limits\n")),
+            ("include", format!("{q}.include Limits\n")),
+            ("send", format!("{q}.send(:define_singleton_method, :limit) {{ 3 }}\n")),
+            ("class_eval", format!("{q}.class_eval {{ }}\n")),
+            ("singleton_class", format!("class << {q}\n  def limit; end\nend\n")),
+            ("body_extend", reopen("  extend Limits")),
+            ("block_def", reopen("  [1].each do\n    def self.limit; end\n    def self.timeout; end\n  end")),
+            ("singleton_block", reopen("  class << self\n    [1].each { }\n  end")),
+            ("alias", reopen("  class << self\n    alias limit other\n    alias timeout other\n  end")),
+            ("private_class_method", reopen("  def self.limit; end\n  def self.timeout; end\n  private_class_method :limit, :timeout")),
+            ("private_section", reopen("  class << self\n    private\n    def limit; end\n    def timeout; end\n  end")),
+            ("attr_accessor", reopen("  class << self\n    attr_accessor :limit, :timeout\n  end")),
+            ("relative_def", wrap(format!("def {x}.limit; end\ndef {x}.timeout; end"))),
+            ("relative_extend", wrap(format!("{x}.extend Limits"))),
+            ("broken", reopen("  def (")),
+        ]
+    }
+
+    #[test]
+    fn a_change_to_another_class_of_the_same_name_keeps_the_edge() {
+        let mut kept = Vec::new();
+        for x in ["Client", "Base"] {
+            let unrelated = format!("module Admin\n  class {x}\n  end\nend\n");
+            let mut variants = changes("Admin", x, &format!("Admin::{x}"));
+            variants.push((
+                "compact",
+                format!("module Admin\n  class Web::{x}\n    extend Limits\n    def self.limit; end\n  end\nend\n"),
+            ));
+            for (name, change) in variants {
+                let (run, wait) = related(&(unrelated.clone() + &change));
+                kept.push((x, name, if x == "Client" { run } else { wait }));
+                // The edge of the class not named stays too.
+                if name != "broken" {
+                    assert!(run && wait, "{x} {name}: {change}");
+                }
+            }
+        }
+        // A file that does not parse names its classes only by name.
+        let lost: Vec<_> = kept
+            .iter()
+            .filter(|(.., k)| !k)
+            .map(|(x, name, _)| format!("{x} {name}"))
+            .collect();
+        assert_eq!(lost, ["Client broken", "Base broken"]);
+        assert_eq!(kept.len(), 32);
+    }
+
+    #[test]
+    fn a_change_to_the_class_itself_leaves_no_edge() {
+        let mut variants: Vec<(&str, String, bool)> = changes("Api", "Client", "Api::Client")
+            .into_iter()
+            .map(|(name, change)| (name, change, true))
+            .collect();
+        variants.extend(
+            changes("", "Base", "Base")
+                .into_iter()
+                .map(|(name, change)| (name, change, false)),
+        );
+        variants.push((
+            "compact",
+            "module Admin\n  class Api::Client\n    extend Limits\n  end\nend\n".to_owned(),
+            true,
+        ));
+        variants.push((
+            "inside_module",
+            "module Api\n  Client.extend Limits\nend\n".to_owned(),
+            true,
+        ));
+        for (name, change, client) in variants {
+            let (run, wait) = related(&change);
+            if client {
+                assert!(!run, "Client {name}: {change}");
+            } else {
+                assert!(run && !wait, "Base {name}: {change}");
+            }
         }
     }
 

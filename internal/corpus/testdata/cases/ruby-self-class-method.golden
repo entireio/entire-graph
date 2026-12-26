@@ -1,9 +1,11 @@
-stats files=4 parsed=4 symbols=22 relations=47 partial_failures=0 completeness=ok
+stats files=5 parsed=5 symbols=46 relations=92 partial_failures=0 completeness=ok
 languages Ruby=semantic
 file "base.rb" Ruby
 file "client.rb" Ruby
+file "findings.rb" Ruby
 file "more.rb" Ruby
 file "other.rb" Ruby
+external external:type:Limits type "Limits"
 external external:type:Timeouts type "Timeouts"
 symbol Ruby:base.rb:class:Base 1-5 "class Base"
 symbol Ruby:base.rb:method:Base.timeout 2-4 "def self.timeout" qualified "Base.timeout" in Ruby:base.rb:class:Base
@@ -18,6 +20,30 @@ symbol Ruby:client.rb:method:Client.fetch_reopened 26-28 "def fetch_reopened" qu
 symbol Ruby:client.rb:method:Client.fetch_missing 30-32 "def fetch_missing" qualified "Client.fetch_missing" in Ruby:client.rb:class:Client
 symbol Ruby:client.rb:method:Client.hidden 34-36 "def hidden" qualified "Client.hidden" in Ruby:client.rb:class:Client
 symbol Ruby:client.rb:method:Client.outside 38-40 "def outside" qualified "Client.outside" in Ruby:client.rb:class:Client
+symbol Ruby:findings.rb:class:Redefined 1-13 "class Redefined"
+symbol Ruby:findings.rb:method:Redefined.limit 2-4 "def self.limit" qualified "Redefined.limit" in Ruby:findings.rb:class:Redefined
+symbol Ruby:findings.rb:method:Redefined.class 6-8 "def class" qualified "Redefined.class" in Ruby:findings.rb:class:Redefined
+symbol Ruby:findings.rb:method:Redefined.run 10-12 "def run" qualified "Redefined.run" in Ruby:findings.rb:class:Redefined
+symbol Ruby:findings.rb:class:Macro 15-25 "class Macro"
+symbol Ruby:findings.rb:method:Macro.limit 16-18 "def self.limit" qualified "Macro.limit" in Ruby:findings.rb:class:Macro
+symbol Ruby:findings.rb:method:Macro.run 22-24 "def run" qualified "Macro.run" in Ruby:findings.rb:class:Macro
+symbol Ruby:findings.rb:class:Cattr 27-37 "class Cattr"
+symbol Ruby:findings.rb:method:Cattr.limit 28-30 "def self.limit" qualified "Cattr.limit" in Ruby:findings.rb:class:Cattr
+symbol Ruby:findings.rb:method:Cattr.run 34-36 "def run" qualified "Cattr.run" in Ruby:findings.rb:class:Cattr
+symbol Ruby:findings.rb:module:Hooked 39-43 "module Hooked"
+symbol Ruby:findings.rb:method:Hooked.included 40-42 "def self.included(base)" qualified "Hooked.included" in Ruby:findings.rb:module:Hooked
+symbol Ruby:findings.rb:class:WithHook 45-55 "class WithHook"
+symbol Ruby:findings.rb:method:WithHook.limit 46-48 "def self.limit" qualified "WithHook.limit" in Ruby:findings.rb:class:WithHook
+symbol Ruby:findings.rb:method:WithHook.run 52-54 "def run" qualified "WithHook.run" in Ruby:findings.rb:class:WithHook
+symbol Ruby:findings.rb:class:Early 57-67 "class Early"
+symbol Ruby:findings.rb:method:Early.limit 60-62 "def self.limit" qualified "Early.limit" in Ruby:findings.rb:class:Early
+symbol Ruby:findings.rb:method:Early.run 64-66 "def run" qualified "Early.run" in Ruby:findings.rb:class:Early
+symbol Ruby:findings.rb:module:Api 69-79 "module Api"
+symbol Ruby:findings.rb:class:Client#sig:3359aaba8131c362 70-78 "class Client" in Ruby:findings.rb:module:Api
+symbol Ruby:findings.rb:method:Client.limit 71-73 "def self.limit" qualified "Client.limit" in Ruby:findings.rb:class:Client#sig:3359aaba8131c362
+symbol Ruby:findings.rb:method:Client.run 75-77 "def run" qualified "Client.run" in Ruby:findings.rb:class:Client#sig:3359aaba8131c362
+symbol Ruby:findings.rb:module:Admin 81-85 "module Admin"
+symbol Ruby:findings.rb:class:Client#sig:3359aaba8131c362#2 82-84 "class Client" in Ruby:findings.rb:module:Admin
 symbol Ruby:more.rb:class:Client 1-5 "class Client"
 symbol Ruby:more.rb:method:Client.cap 2-4 "def self.cap" qualified "Client.cap" in Ruby:more.rb:class:Client
 symbol Ruby:other.rb:class:Other 1-9 "class Other"
@@ -35,6 +61,9 @@ CALLS Ruby:client.rb:method:Client.fetch_reopened -> Ruby:more.rb:method:Client.
 CALLS Ruby:client.rb:method:Client.fetch -> Ruby:client.rb:method:Client.limit type_inferred 0.88 file/symbol
 CALLS Ruby:client.rb:method:Client.hidden -> Ruby:client.rb:method:Client.limit type_inferred 0.88 file/symbol
 CALLS Ruby:client.rb:method:Client.outside -> Ruby:client.rb:method:Client.limit exact 0.82 file/symbol
+CALLS Ruby:findings.rb:method:Client.run -> Ruby:findings.rb:method:Client.limit type_inferred 0.88 file/symbol
+CALLS Ruby:findings.rb:method:Early.run -> Ruby:findings.rb:method:Early.limit type_inferred 0.88 file/symbol
+CALLS Ruby:findings.rb:method:Redefined.run -> Ruby:findings.rb:method:Redefined.class type_inferred 0.9 file/symbol
 CONTAINS Ruby:base.rb:class:Base -> Ruby:base.rb:method:Base.timeout exact 1 file/symbol
 CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.again exact 1 file/symbol
 CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.bare exact 1 file/symbol
@@ -46,6 +75,22 @@ CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.fetch_reope
 CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.hidden exact 1 file/symbol
 CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.limit exact 1 file/symbol
 CONTAINS Ruby:client.rb:class:Client -> Ruby:client.rb:method:Client.outside exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Cattr -> Ruby:findings.rb:method:Cattr.limit exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Cattr -> Ruby:findings.rb:method:Cattr.run exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Client#sig:3359aaba8131c362 -> Ruby:findings.rb:method:Client.limit exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Client#sig:3359aaba8131c362 -> Ruby:findings.rb:method:Client.run exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Early -> Ruby:findings.rb:method:Early.limit exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Early -> Ruby:findings.rb:method:Early.run exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Macro -> Ruby:findings.rb:method:Macro.limit exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Macro -> Ruby:findings.rb:method:Macro.run exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Redefined -> Ruby:findings.rb:method:Redefined.class exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Redefined -> Ruby:findings.rb:method:Redefined.limit exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:Redefined -> Ruby:findings.rb:method:Redefined.run exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:WithHook -> Ruby:findings.rb:method:WithHook.limit exact 1 file/symbol
+CONTAINS Ruby:findings.rb:class:WithHook -> Ruby:findings.rb:method:WithHook.run exact 1 file/symbol
+CONTAINS Ruby:findings.rb:module:Admin -> Ruby:findings.rb:class:Client#sig:3359aaba8131c362#2 exact 1 file/symbol
+CONTAINS Ruby:findings.rb:module:Api -> Ruby:findings.rb:class:Client#sig:3359aaba8131c362 exact 1 file/symbol
+CONTAINS Ruby:findings.rb:module:Hooked -> Ruby:findings.rb:method:Hooked.included exact 1 file/symbol
 CONTAINS Ruby:more.rb:class:Client -> Ruby:more.rb:method:Client.cap exact 1 file/symbol
 CONTAINS Ruby:other.rb:class:Extended -> Ruby:other.rb:method:Extended.run exact 1 file/symbol
 CONTAINS Ruby:other.rb:class:Loose -> Ruby:other.rb:method:Loose.run exact 1 file/symbol
@@ -64,6 +109,30 @@ DEFINES file:client.rb -> Ruby:client.rb:method:Client.fetch_reopened exact 1 fi
 DEFINES file:client.rb -> Ruby:client.rb:method:Client.hidden exact 1 file/symbol
 DEFINES file:client.rb -> Ruby:client.rb:method:Client.limit exact 1 file/symbol
 DEFINES file:client.rb -> Ruby:client.rb:method:Client.outside exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:class:Cattr exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:class:Client#sig:3359aaba8131c362 exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:class:Client#sig:3359aaba8131c362#2 exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:class:Early exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:class:Macro exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:class:Redefined exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:class:WithHook exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Cattr.limit exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Cattr.run exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Client.limit exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Client.run exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Early.limit exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Early.run exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Hooked.included exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Macro.limit exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Macro.run exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Redefined.class exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Redefined.limit exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:Redefined.run exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:WithHook.limit exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:method:WithHook.run exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:module:Admin exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:module:Api exact 1 file/symbol
+DEFINES file:findings.rb -> Ruby:findings.rb:module:Hooked exact 1 file/symbol
 DEFINES file:more.rb -> Ruby:more.rb:class:Client exact 1 file/symbol
 DEFINES file:more.rb -> Ruby:more.rb:method:Client.cap exact 1 file/symbol
 DEFINES file:other.rb -> Ruby:other.rb:class:Extended exact 1 file/symbol
@@ -73,5 +142,7 @@ DEFINES file:other.rb -> Ruby:other.rb:method:Extended.run exact 1 file/symbol
 DEFINES file:other.rb -> Ruby:other.rb:method:Loose.run exact 1 file/symbol
 DEFINES file:other.rb -> Ruby:other.rb:method:Other.limit exact 1 file/symbol
 DEFINES file:other.rb -> Ruby:other.rb:method:Other.run exact 1 file/symbol
+INHERITS Ruby:findings.rb:class:Client#sig:3359aaba8131c362#2 -> external:type:Limits name_only 0.8 external/external
+INHERITS Ruby:findings.rb:class:WithHook -> Ruby:findings.rb:module:Hooked exact 0.85 file/symbol
 INHERITS Ruby:other.rb:class:Extended -> external:type:Timeouts name_only 0.8 external/external
-records sha256 37600da33803369a77d496084b2a68f22570643d62af3497268c586a8be9d245
+records sha256 cc71c6c2315e660dda05db6b657ff2684d70652c87057f5a541986e134c87c59
