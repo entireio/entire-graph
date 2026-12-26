@@ -100,30 +100,69 @@ func (b *codexBatch) shellBatch(ctx context.Context, script string, depth int) {
 }
 
 func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string) {
-	var stop, errexit, unconfirmed bool
-	// The end of the first statement that may have stopped the script.
-	var unconfirmedFrom uint32
+	var stop bool
+	var errexit errexitState
+	var skip skipSpan
 	ambiguous := sem.WalkShellStages(ctx, script, func(cmd sem.ShellStage) bool {
 		if stop {
 			return false
 		}
 		stage := cmd.Source
-		if !unconfirmed && cmd.Fallible && (cmd.Conditional || cmd.Unvisited) {
-			// The last command of a list, or one in a branch or loop body,
-			// may fail under errexit or exit, and stop the script without
-			// being counted itself.
-			switch shellCommandWord(stage) {
-			case "set", "true", ":":
-				unconfirmed = cmd.Exits && !cmd.Subshell
-			default:
-				unconfirmed = errexit || (cmd.Exits && !cmd.Subshell)
+		branch := cmd.Conditional || cmd.Unvisited
+		// A stage after one that may have stopped its shell may not run.
+		maybe := branch || skip.covers(cmd.Start)
+		level := errexit.at(cmd.Start)
+		// A set or cd applies to the later commands of its shell. One that
+		// may not have run leaves errexit unknown and the root unknown
+		// instead of wrong.
+		if branch {
+			if cmd.SetsErrexit {
+				errexit.set(cmd, errexitMaybe)
 			}
-			unconfirmedFrom = cmd.End
+			if cmd.ChangesDir {
+				dirPrefix += "pushd; "
+			}
+		} else if on, ok := sem.ErrexitOption(append([]string{cmd.Name}, cmd.Args...)); ok {
+			next := errexitOff
+			if on {
+				next = errexitOn
+			}
+			if maybe && next != level {
+				next = errexitMaybe
+			}
+			errexit.set(cmd, next)
+		}
+		level = errexit.at(cmd.Start)
+		// A stage that fails under errexit, or exits, may stop its shell
+		// without being counted itself: the last command of a list, one in
+		// a branch or loop body, or under pipefail a pipeline head. An exit
+		// or exec ends its shell even where a short-circuit list guards it.
+		// A list ending in a command that cannot fail still gives a subshell
+		// its status.
+		word := cmd.Name
+		switch {
+		case branch && cmd.Exits:
+			skip.add(errexit.span(cmd, cmd.Fallible, true))
+		case word == "set" || word == "true" || word == ":":
+			if branch && cmd.Fallible {
+				skip.add(errexit.span(cmd, true, false))
+			}
+		case !branch && (word == "exit" || word == "return" || (word == "exec" && len(cmd.Args) > 0)):
+			if cmd.TopLevel && !maybe {
+				stop = true
+				return false
+			}
+			skip.add(errexit.span(cmd, cmd.Fallible, true))
+		case !branch && word == "false" && cmd.TopLevel && !maybe && level == errexitOn:
+			stop = true
+			return false
+		case cmd.Fallible && (branch || word != ""):
+			skip.add(errexit.span(cmd, true, level != errexitOff))
 		}
 		if cmd.Unvisited {
 			return false
 		}
-		if cmd.Conditional || (unconfirmed && cmd.Start >= unconfirmedFrom) {
+		if maybe {
 			// Keep unsplit output visible without assuming that the shell
 			// took a short-circuit branch or continued after a fallible
 			// command under errexit, at any depth. The output may hold the
@@ -137,24 +176,7 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			return false
 		}
 		words := shellArgWords(stage)
-		// Under pipefail a failing pipeline head also stops the script, so
-		// treat it as fallible too rather than assume it succeeded.
-		if !unconfirmed && cmd.Fallible && len(words) != 0 {
-			// A top-level exit or false under errexit stops the scan below.
-			// Nested in a group or subshell, it may end the script instead.
-			switch words[0] {
-			case "set", "true", ":":
-			case "exit", "return":
-				// In a subshell, exit ends only that subshell.
-				unconfirmed = !cmd.TopLevel && (errexit || !cmd.Subshell)
-			case "false":
-				unconfirmed = errexit && !cmd.TopLevel
-			default:
-				unconfirmed = errexit
-			}
-			unconfirmedFrom = cmd.End
-		}
-		word := shellCommandWord(cmd.Command)
+		word = shellCommandWord(cmd.Command)
 		if writingShellStage(word, cmd.Command, cmd.StdoutRedirected, cmd.Heredoc) {
 			// A heredoc is data, but cat can still print it alongside a
 			// subsequent lookup. It must not turn into a located path.
@@ -181,24 +203,6 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 			}
 			return true
 		}
-		if cmd.TopLevel && len(words) > 0 {
-			switch words[0] {
-			case "exit", "return":
-				stop = true
-				return false
-			case "set":
-				for i, opt := range words[1:] {
-					if len(opt) < 2 || (opt[0] != '-' && opt[0] != '+') || opt == "--" {
-						break
-					}
-					if strings.Contains(opt, "e") || (opt[1:] == "o" && i+2 < len(words) && words[i+2] == "errexit") {
-						errexit = opt[0] == '-'
-					}
-				}
-			case "false":
-				stop = errexit
-			}
-		}
 		if nested := shellScriptArg(words); nested != "" && depth < maxSubstitutionDepth {
 			b.shellBatchIn(ctx, nested, depth+1, dirPrefix)
 			return false
@@ -216,6 +220,112 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		return true
 	})
 	b.ambiguous = b.ambiguous || ambiguous
+}
+
+// errexitLevel is whether set -e is in effect: errexitMaybe follows a set
+// that may not have run.
+type errexitLevel uint8
+
+const (
+	errexitOff errexitLevel = iota
+	errexitMaybe
+	errexitOn
+)
+
+type errexitScope struct {
+	end   uint32
+	level errexitLevel
+}
+
+// errexitState follows set -e through a script. A subshell inherits the
+// setting of its parent, and its own set lasts until its last byte.
+type errexitState struct {
+	script errexitLevel
+	scopes []errexitScope // innermost last
+}
+
+func (s *errexitState) at(start uint32) errexitLevel {
+	for len(s.scopes) > 0 && s.scopes[len(s.scopes)-1].end <= start {
+		s.scopes = s.scopes[:len(s.scopes)-1]
+	}
+	if n := len(s.scopes); n > 0 {
+		return s.scopes[n-1].level
+	}
+	return s.script
+}
+
+func (s *errexitState) set(cmd sem.ShellStage, level errexitLevel) {
+	if cmd.ShellEnd == 0 {
+		s.script = level
+		return
+	}
+	s.at(cmd.Start)
+	if n := len(s.scopes); n > 0 && s.scopes[n-1].end == cmd.ShellEnd {
+		s.scopes[n-1].level = level
+		return
+	}
+	s.scopes = append(s.scopes, errexitScope{cmd.ShellEnd, level})
+}
+
+// span is what a stage that fails or exits may keep from running: from the
+// end of its statement when it stops its own shell, otherwise only past the
+// end of that shell, whose status it may still decide. A subshell's failure
+// stops each enclosing shell that may run under errexit when propagate says
+// no guard stands in between. A subshell without a set of its own shares
+// its parent's level. A zero to is the rest of the script; an empty span
+// keeps nothing from running.
+func (s *errexitState) span(cmd sem.ShellStage, propagate, stops bool) skipSpan {
+	from, to := cmd.End, cmd.ShellEnd
+	if !stops {
+		if to == 0 {
+			return skipSpan{}
+		}
+		from = to
+	}
+	if propagate && to != 0 {
+		for i := len(s.scopes) - 1; i >= 0; i-- {
+			if s.scopes[i].end > cmd.ShellEnd && s.scopes[i].level != errexitOff {
+				to = s.scopes[i].end
+			}
+		}
+		if s.script != errexitOff {
+			to = 0
+		}
+	}
+	if to != 0 && from >= to {
+		return skipSpan{}
+	}
+	return skipSpan{true, from, to}
+}
+
+// skipSpan is the stages that may not run because an earlier one may have
+// stopped its shell: from up to to, or to the end of the script when to is
+// zero. Overlapping spans widen it to cover them all.
+type skipSpan struct {
+	set      bool
+	from, to uint32
+}
+
+func (s *skipSpan) add(other skipSpan) {
+	switch {
+	case !other.set:
+	case !s.set:
+		*s = other
+	default:
+		s.from = min(s.from, other.from)
+		if s.to != 0 && (other.to == 0 || other.to > s.to) {
+			s.to = other.to
+		}
+	}
+}
+
+// covers reports whether the stage starting at start may not run. The walk
+// visits stages in order, so a span it has passed is dropped.
+func (s *skipSpan) covers(start uint32) bool {
+	if s.set && s.to != 0 && start >= s.to {
+		*s = skipSpan{}
+	}
+	return s.set && start >= s.from
 }
 
 // Builtins that print nothing on their own leave the batch output attributable.

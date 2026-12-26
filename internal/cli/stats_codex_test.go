@@ -148,7 +148,31 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"set -e; export files=$(rg -l TODO); entire graph query", []string{"rg -l TODO", "entire graph query"}},
 		{"set -e; if [ -d sub ]; then cd sub; fi; entire graph query", nil},
 		{"set -e; for f in a b; do rg x $f; done; entire graph query", nil},
-		{"if [ -d sub ]; then cd sub; fi; entire graph query", []string{"entire graph query"}},
+		{"if [ -d sub ]; then cd sub; fi; entire graph query", []string{"pushd; entire graph query"}},
+		{"rg x && cd sub; entire graph query --repo .", []string{"rg x", "pushd; entire graph query --repo ."}},
+		{"{ set -e; false; }; entire graph query", nil},
+		{"{ set -e; }; rg x; entire graph query", []string{"rg x"}},
+		{"rg x && set -e; false; entire graph query", []string{"rg x"}},
+		{"set -e; true || set +e; rg x; entire graph query; false; cat y", []string{"rg x"}},
+		{"(set -e; false; rg x); entire graph query", []string{"entire graph query"}},
+		{"set -e; (set +e; false; rg x); entire graph query", []string{"rg x"}},
+		{"set -e; ( (false); rg x ); entire graph query", nil},
+		{"(set -e; (false) || true; rg x); entire graph query", []string{"rg x", "entire graph query"}},
+		{"{ rg x || exit 1; } || true; entire graph query", []string{"rg x"}},
+		{"set -e; rg x && true | false; entire graph query", []string{"rg x"}},
+		{"set -e; (false && true); entire graph query", nil},
+		{"set -e; rg x && true; entire graph query", []string{"rg x", "entire graph query"}},
+		{"set -e; rg x && (true\nfalse); entire graph query", []string{"rg x"}},
+		{"set -o pipefail -e; false; entire graph query", nil},
+		{"cd sub & entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
+		{"exit 1 & entire graph query", []string{"entire graph query"}},
+		{"exec rg x; entire graph query", nil},
+		{"exec >log; entire graph query", []string{"entire graph query"}},
+		{"builtin set -e; false; entire graph query", nil},
+		{"command exit 1; entire graph query", nil},
+		{"f() { exit 3; }; f; entire graph query", nil},
+		{"f() { cd sub; }; f; entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
+		{"f() { return 1; }; f; entire graph query", []string{"entire graph query"}},
 		{"set -e; { false; }; entire graph query", nil},
 		{"{ exit 1; }; entire graph query", nil},
 		{"set -e; cd sub || exit 1; entire graph query", nil},
@@ -156,6 +180,9 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"cd sub || exit 1; entire graph query", nil},
 		{"if [ ! -d sub ]; then exit 1; fi; entire graph query", nil},
 		{"(rg x; exit 0); entire graph query", []string{"rg x", "entire graph query"}},
+		{"(rg x; exit 0; entire graph query); cat y", []string{"rg x", "cat y"}},
+		{"(rg x || exit 1; entire graph query); cat y", []string{"rg x", "cat y"}},
+		{"set -e; (rg x || exit 1; rg y); entire graph query", []string{"rg x"}},
 		{"rg x || (exit 1); entire graph query", []string{"rg x", "entire graph query"}},
 	}
 	for _, tt := range cases {
@@ -604,19 +631,23 @@ func TestStatsCodexDiscoveryKeepsOlderRolloutOfActiveSession(t *testing.T) {
 	t.Setenv("CODEX_HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	dir := filepath.Join(home, "sessions")
-	header := codexHeader("s", repo)
+	const session, other = "0199a1b2-0000-7000-8000-000000000001", "0199a1b2-0000-7000-8000-000000000002"
+	header := codexHeader(session, repo)
 	// Only the older rollout holds the usage baseline and the call that the
 	// excerpt's first delivery answers.
-	writeTranscript(t, dir, "old.jsonl", header,
+	writeTranscript(t, dir, "rollout-2026-12-20T10-00-00-"+session+".jsonl", header,
 		codexStamp(-48*time.Hour, `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":10}}}}`),
 		codexStamp(-48*time.Hour, codexExec("old", "entire graph impact")))
-	writeTranscript(t, dir, "new.jsonl", header,
+	writeTranscript(t, dir, "rollout-2026-12-22T10-00-00-"+session+".jsonl", header,
 		codexStamp(-time.Hour, codexOutput("old", "old.go:1")),
 		codexStamp(-time.Hour, `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":200,"cached_input_tokens":110,"output_tokens":30}}}}`),
 		codexStamp(0, codexExec("new", "entire graph query")), codexStamp(0, codexOutput("new", "new.go:1")))
-	writeTranscript(t, dir, "other.jsonl", codexHeader("other", repo), codexExec("o", "entire graph query"))
+	// A rollout named after another session is never opened, so a header
+	// that claims the active session cannot pull it in.
+	writeTranscript(t, dir, "rollout-2026-12-20T09-00-00-"+other+".jsonl", header,
+		codexStamp(-48*time.Hour, codexExec("o", "entire graph query")))
 	old := time.Now().Add(-48 * time.Hour)
-	for _, name := range []string{"old.jsonl", "other.jsonl"} {
+	for _, name := range []string{"rollout-2026-12-20T10-00-00-" + session + ".jsonl", "rollout-2026-12-20T09-00-00-" + other + ".jsonl"} {
 		if err := os.Chtimes(filepath.Join(dir, name), old, old); err != nil {
 			t.Fatal(err)
 		}
@@ -625,6 +656,22 @@ func TestStatsCodexDiscoveryKeepsOlderRolloutOfActiveSession(t *testing.T) {
 	if r.Sessions != 1 || r.TranscriptsConsidered != 2 || r.OrphanResults != 0 || r.UnattributedReturnedBytes != 0 || r.GraphCalls != 1 || r.GraphReturnedBytes != 8 ||
 		r.SessionTokens != (statsTokens{Input: 50, CacheRead: 50, Output: 20, Total: 120}) {
 		t.Fatalf("older rollout of an active session: %+v", r)
+	}
+}
+
+func TestCodexNamesActiveSession(t *testing.T) {
+	t.Parallel()
+	active := map[string]bool{"codex\x00abc-1": true, "codex\x00" + filepath.Join("x", "y.jsonl"): true}
+	for name, want := range map[string]bool{
+		filepath.Join("2026", "12", "rollout-2026-12-20T10-00-00-abc-1.jsonl"): true,
+		"abc-1.jsonl": true,
+		"rollout-2026-12-20T10-00-00-abc-12.jsonl": false,
+		"rollout-2026-12-20T10-00-00-xabc-1.jsonl": false,
+		"y.jsonl": false,
+	} {
+		if got := codexNamesActiveSession(name, active); got != want {
+			t.Errorf("%s: got %v", name, got)
+		}
 	}
 }
 

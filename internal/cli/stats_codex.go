@@ -98,6 +98,8 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 	// An older rollout of a session that is active in the window can hold
 	// its pre-window usage baseline or the original IDs of replayed calls.
 	// The session prune and the window exclude its records from the counts.
+	// Codex names each rollout after its session, so only rollouts named
+	// after an active session are opened.
 	active := map[string]bool{}
 	for _, file := range files {
 		if file.codex {
@@ -107,6 +109,10 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 	if len(active) > 0 && len(pruned) > 0 {
 		kept := pruned[:0]
 		for _, file := range pruned {
+			if !codexNamesActiveSession(file.path, active) {
+				kept = append(kept, file)
+				continue
+			}
 			cwd, ok := identifyCodex(&file)
 			if ok && active[file.session] && (codexCheckout(repo, cwd) || (repo != canonical && codexCheckout(canonical, cwd))) {
 				files = append(files, file)
@@ -117,6 +123,19 @@ func statsTranscripts(flags statsFlags, report *statsResponse, cutoff time.Time)
 		pruned = kept
 	}
 	return files, pruned, root, nil
+}
+
+// codexNamesActiveSession reports a rollout file name that ends with the ID
+// of an active session, as in rollout-<timestamp>-<session id>.jsonl.
+func codexNamesActiveSession(path string, active map[string]bool) bool {
+	name := strings.TrimSuffix(filepath.Base(path), ".jsonl")
+	for session := range active {
+		id, ok := strings.CutPrefix(session, "codex\x00")
+		if ok && id != "" && (name == id || strings.HasSuffix(name, "-"+id)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Reject unrelated paths lexically before touching the filesystem. A nested

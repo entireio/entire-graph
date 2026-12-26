@@ -443,14 +443,22 @@ stage of each pipeline. Writes, uncalled function bodies, loops, conditional
 branches and dynamically constructed commands can be absent from the counts.
 The scanner stops at simple top-level exits and an explicit `false` under
 `set -e`. After `set -e`, a command other than `set`, `true` or `:` might fail
-and end the script when it is not tested: not before `&&` or `||`, not after
-`!`, not in a declaration such as `export x=$(cmd)` and not in a condition.
-This includes the last command of a list, a bare `x=$(cmd)`, a command in a
-group, a subshell, a branch or loop body, and the head of a pipeline. An
-`exit` or `return` in a list, group, branch or loop body may end the script
-without `set -e` too, unless it runs in a subshell. Every command
-after it, at any depth, is unconfirmed, as in a conditional batch:
-`set -euo pipefail; cd repo; entire graph query | head` counts no call.
+and end its shell when it is not tested: not before `&&` or `||`, not after
+`!`, not in a declaration such as `export x=$(cmd)`, not in a condition and
+not in a background job. This includes the last command of a list, a bare
+`x=$(cmd)`, a command in a group, a subshell, a branch or loop body, and the
+head of a pipeline. A list in a subshell can fail even when its last command
+is `true`. An `exit`, a `return` or an `exec` of a command in a list, group,
+branch, loop body or called function may end its shell without `set -e` too.
+`set -e` and `set +e` apply from where they run, in groups as well, and in a
+subshell only until it ends. A set that may not have run leaves errexit
+unknown. Every command after such a stop, at any depth, is unconfirmed, as
+in a conditional batch; a stop inside a subshell reaches past the subshell
+only when the shell around it may run under `set -e`:
+`set -euo pipefail; cd repo; entire graph query | head` counts no call, and
+`(set -e; false); entire graph query` counts the lookup. A `cd` that may not
+have run, or runs in a group, subshell, background job or function, leaves
+the root of later lookups unknown.
 If such a command could print, the delivered output is unattributed, so
 `set -e; entire graph query; echo note` prices nothing as the lookup's result.
 It cannot

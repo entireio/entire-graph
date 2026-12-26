@@ -23,13 +23,77 @@ func TestWalkShellStages(t *testing.T) {
 		return true
 	})
 	want := []ShellStage{
-		{Source: "cd sub", Outer: "cd sub", Command: "cd sub", End: 6},
-		{Source: "rg x", Conditional: true, Fallible: true, Start: 10, End: 14},
-		{Source: "cat $(entire graph query)", Outer: "cat _", Command: "cat $(entire graph query)", PipelineHead: true, Fallible: true, Start: 16, End: 48},
-		{Source: "entire graph query", Outer: "entire graph query", Command: "entire graph query", Start: 22, End: 40},
+		{Source: "cd sub", Outer: "cd sub", Command: "cd sub", Name: "cd", Args: []string{"sub"}, End: 6},
+		{Source: "rg x", Name: "rg", Args: []string{"x"}, Conditional: true, Fallible: true, Start: 10, End: 14},
+		{Source: "cat $(entire graph query)", Outer: "cat _", Command: "cat $(entire graph query)", Name: "cat", Args: []string{"$(entire graph query)"}, PipelineHead: true, Fallible: true, Start: 16, End: 48, ShellEnd: 48},
+		{Source: "entire graph query", Outer: "entire graph query", Command: "entire graph query", Name: "entire", Args: []string{"graph", "query"}, Start: 22, End: 40, ShellEnd: 41},
 	}
 	if !ambiguous || !reflect.DeepEqual(stages, want) {
 		t.Fatalf("ambiguous=%v, stages=%+v", ambiguous, stages)
+	}
+}
+
+func TestWalkShellStagesBranchEffects(t *testing.T) {
+	t.Parallel()
+	type got struct {
+		source              string
+		exits, errexit, dir bool
+		shellEnd            uint32
+	}
+	var stages []got
+	script := "x && { set -e; cd a; }; y || (set -e; exit 1); if c; then builtin cd b; set +o errexit; fi; z || set -o pipefail; (w || exit); f() { return; exit; }; g() { return; }; v || exec rg x; u && exec >log"
+	WalkShellStages(t.Context(), script, func(stage ShellStage) bool {
+		if stage.Conditional || stage.Unvisited {
+			stages = append(stages, got{stage.Source, stage.Exits, stage.SetsErrexit, stage.ChangesDir, stage.ShellEnd})
+		}
+		return true
+	})
+	want := []got{
+		{source: "{ set -e; cd a; }", errexit: true, dir: true},
+		{source: "(set -e; exit 1)"},
+		{source: "if c; then builtin cd b; set +o errexit; fi", errexit: true, dir: true},
+		{source: "set -o pipefail"},
+		{source: "exit", exits: true, shellEnd: 125},
+		{source: "f() { return; exit; }", exits: true},
+		{source: "g() { return; }"},
+		{source: "exec rg x", exits: true},
+		{source: "exec"},
+	}
+	if !reflect.DeepEqual(stages, want) {
+		t.Fatalf("stages %+v\nwant   %+v", stages, want)
+	}
+}
+
+func TestErrexitOption(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		words  []string
+		on, ok bool
+	}{
+		{[]string{"set", "-e"}, true, true},
+		{[]string{"set", "-euo", "pipefail"}, true, true},
+		{[]string{"set", "+o", "errexit"}, false, true},
+		{[]string{"set", "-o", "pipefail"}, false, false},
+		{[]string{"set", "--", "-e"}, false, false},
+		{[]string{"set", "-o", "pipefail", "-e"}, true, true},
+		{[]string{"set", "-eo", "errexit"}, true, true},
+		{[]string{"echo", "-e"}, false, false},
+	} {
+		if on, ok := ErrexitOption(tt.words); on != tt.on || ok != tt.ok {
+			t.Errorf("%q: on=%v ok=%v", tt.words, on, ok)
+		}
+	}
+}
+
+func TestWalkShellStagesBackground(t *testing.T) {
+	t.Parallel()
+	var stages []ShellStage
+	WalkShellStages(t.Context(), "cd sub & false; rg x", func(stage ShellStage) bool {
+		stages = append(stages, stage)
+		return true
+	})
+	if len(stages) != 3 || stages[0].TopLevel || stages[0].Fallible || stages[0].ShellEnd != 6 || !stages[1].TopLevel || stages[1].ShellEnd != 0 {
+		t.Fatalf("background job: %+v", stages)
 	}
 }
 
