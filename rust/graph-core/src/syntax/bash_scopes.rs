@@ -703,7 +703,7 @@ impl Events {
         self.paths.insert(word.start(), (path, site));
         let whole = unwrap(word, b"command_name");
         let first = match whole.ty() {
-            b"concatenation" => whole.children().first().copied(),
+            b"concatenation" | b"command_name" => whole.children().first().copied(),
             _ => Some(whole),
         };
         if first.is_some_and(|f| !matches!(f.ty(), b"string" | b"raw_string")) {
@@ -881,6 +881,8 @@ impl Events {
                 while let Some(arg) = rest.next() {
                     match unquoted(*arg, src) {
                         Some(word) if word.len() > 1 && word.starts_with('-') => {
+                            // `-C` runs its text as code.
+                            opaque |= word.contains('C');
                             let letter = word.chars().last().unwrap_or('-');
                             if "dnOsuCc".contains(letter) {
                                 rest.next();
@@ -1330,8 +1332,24 @@ fn value_parts(value: Node, src: &str) -> (Vec<String>, Vec<String>) {
 // the shell never looks it up as a builtin or a function.
 fn runs_file(cmd: Node, src: &str) -> bool {
     let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
+    // An unquoted expansion first may split before the `/`: `$x/y` runs
+    // whatever command the first field of `$x` names.
+    let name = unwrap(cmd, b"command_name");
+    let first = match name.ty() {
+        b"concatenation" | b"command_name" => name.children().first().copied(),
+        _ => Some(name),
+    };
+    let split = |f: &Node| {
+        matches!(
+            f.ty(),
+            b"simple_expansion" | b"expansion" | b"command_substitution"
+        )
+    };
+    if first.as_ref().is_some_and(split) {
+        return false;
+    }
     let mut parts = vec![];
-    flatten(unwrap(cmd, b"command_name"), &mut parts);
+    flatten(name, &mut parts);
     parts.iter().any(|p| {
         matches!(p.ty(), b"word" | b"string_content" | b"raw_string") && text(*p).contains('/')
     })

@@ -886,9 +886,15 @@ mod tests {
                 &[("CALLS", "scripts/b.sh")],
             ),
             (
-                "here=$(dirname -- \"$BASH_SOURCE\")\n$here/b.sh\n",
+                "here=$(dirname -- \"$BASH_SOURCE\")\nbash $here/b.sh\n",
                 &[("CALLS", "scripts/b.sh")],
             ),
+            // An unquoted command name may split before its `/`, as
+            // `$launcher/x` with `launcher='eval here=/tmp #'` runs `eval`.
+            ("here=$(dirname -- \"$BASH_SOURCE\")\n$here/b.sh\n", &[]),
+            ("here=$(dirname \"$0\")\nl='eval here=/tmp #'\n$l/x\n\"$here/b.sh\"\n", &[]),
+            // `mapfile -C` runs its text as code.
+            ("here=$(dirname \"$0\")\nmapfile -c 1 -C 'here=/tmp; :' rows <<< row\n\"$here/b.sh\"\n", &[]),
             (
                 "here=$(dirname \"$0\")\nsource \"$here/c.sh\"\nrun() { ping; }\n",
                 &[("IMPORTS", "scripts/c.sh")],
@@ -1035,8 +1041,8 @@ mod tests {
             // `CDPATH` moves the form's own `cd`; `IFS` splits an unquoted path.
             ("CDPATH=/opt\nhere=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n", &[]),
             ("export CDPATH=/opt\n\"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"\n", &[]),
-            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nIFS=/\n$here/b.sh\n", &[]),
-            ("here=$(dirname \"$0\")\nIFS=/\n$(dirname \"$0\")/b.sh\n", &[]),
+            ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nIFS=/\nbash $here/b.sh\n", &[]),
+            ("here=$(dirname \"$0\")\nIFS=/\nbash $(dirname \"$0\")/b.sh\n", &[]),
             // A non-empty or computed prefix on the form's `cd`, and an
             // option of `command` that is quoted.
             ("here=$(CDPATH=sandbox cd \"$(dirname \"$0\")\" >/dev/null && pwd)\n\"$here/b.sh\"\n", &[]),
@@ -1045,7 +1051,7 @@ mod tests {
             // A sourced file may assign `IFS`: an unquoted path after any
             // `source` gives no edge, a quoted one keeps it.
             (
-                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/c.sh\"\n$here/b.sh\n",
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/c.sh\"\nbash $here/b.sh\n",
                 &[("IMPORTS", "scripts/c.sh")],
             ),
             (
@@ -1229,7 +1235,7 @@ mod tests {
             // A prefix sets `CDPATH` or `IFS` for its command only, and a
             // quoted path does not split.
             ("here=$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\n\"$here/b.sh\"\n", b),
-            ("here=$(dirname \"$0\")\nwhile IFS= read -r l; do :; done < x\n$here/b.sh\n", b),
+            ("here=$(dirname \"$0\")\nwhile IFS= read -r l; do :; done < x\nbash $here/b.sh\n", b),
             ("IFS=$'\\n\\t'\nhere=$(dirname \"$0\")\n\"$here/b.sh\"\n", b),
             // A declaration without a value in a function starts an empty
             // variable there, and other options change the value.
