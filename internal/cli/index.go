@@ -13,6 +13,7 @@ import (
 )
 
 type indexFlags struct {
+	Workers      int
 	Repo         string
 	Profile      string
 	CacheDir     string
@@ -65,6 +66,10 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	if err != nil {
 		return err
 	}
+	flags.Workers, err = opts.Env.resolveWorkers(flags.Workers)
+	if err != nil {
+		return err
+	}
 	if len(rest) != 0 {
 		command := "index"
 		if health {
@@ -107,6 +112,7 @@ func runIndexCommand(ctx context.Context, opts Options, args []string, health bo
 	var timings sem.IndexTimings
 	var store sem.IndexStoreStats
 	snapOptions := sem.ProviderSnapshotOptions{
+		Workers:          flags.Workers,
 		IndexResolution:  &resolution,
 		IndexFilesReused: &reused,
 		IndexMisses:      &misses,
@@ -373,6 +379,12 @@ func parseIndexFlags(args []string) (indexFlags, []string, error) {
 	var rest []string
 	for index := 0; index < len(args); index++ {
 		switch args[index] {
+		case "--workers":
+			var err error
+			flags.Workers, index, err = workerFlagValue(args, index)
+			if err != nil {
+				return flags, nil, err
+			}
 		case "--repo":
 			value, next, err := searchFlagValue(args, index)
 			if err != nil {

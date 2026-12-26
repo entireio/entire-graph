@@ -1,0 +1,11 @@
+stats files=2 parsed=2 symbols=3 relations=3 partial_failures=0 completeness=ok
+languages C=semantic Objective-C=semantic
+file "macro.h" C
+file "sample.h" Objective-C
+symbol C:macro.h:macro:DECL 1-1 "#define DECL(name, ret, ...) static ret (*name)(__VA_ARGS__)"
+symbol C:macro.h:function:next 3-3 "static int next(void)"
+symbol Objective-C:sample.h:function:value 1-1 "static id value(void)"
+DEFINES file:macro.h -> C:macro.h:function:next exact 1 file/symbol
+DEFINES file:macro.h -> C:macro.h:macro:DECL exact 1 file/symbol
+DEFINES file:sample.h -> Objective-C:sample.h:function:value exact 1 file/symbol
+records sha256 856b5807eeff92d32b224d88584c931315cfae00a77b69dab50d84375a0d67af
