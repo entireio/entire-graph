@@ -2,8 +2,7 @@
   "cli_version": "0.14.1",
   "checkpoint_id": "985fa01cf15a",
   "strategy": "manual-commit",
-  "branch": "graph/3656-brain-seam-ci",
-  "checkpoints_count": 1,
+  "checkpoints_count": 2,
   "files_touched": [
     "internal/cli/brain_seam_contract_test.go"
   ],
@@ -14,27 +13,35 @@
       "compact_transcript": "/98/5fa01cf15a/0/transcript.jsonl",
       "content_hash": "/98/5fa01cf15a/0/content_hash.txt",
       "prompt": "/98/5fa01cf15a/0/prompt.txt"
+    },
+    {
+      "metadata": "/98/5fa01cf15a/1/metadata.json",
+      "transcript": "/98/5fa01cf15a/1/full.jsonl",
+      "compact_transcript": "/98/5fa01cf15a/1/transcript.jsonl",
+      "content_hash": "/98/5fa01cf15a/1/content_hash.txt",
+      "prompt": "/98/5fa01cf15a/1/prompt.txt"
     }
   ],
   "token_usage": {
-    "input_tokens": 90,
-    "cache_creation_tokens": 112674,
-    "cache_read_tokens": 3926760,
-    "output_tokens": 18044,
-    "api_call_count": 42
+    "input_tokens": 144,
+    "cache_creation_tokens": 180228,
+    "cache_read_tokens": 5646110,
+    "output_tokens": 28218,
+    "api_call_count": 69
   },
   "redaction": {
-    "replacements": 7,
+    "replacements": 18,
     "layers": {
       "betterleaks": 0,
       "connection_string": 0,
       "credential_key": 0,
       "credential_value": 0,
       "credentialed_uri": 0,
-      "entropy": 7,
+      "entropy": 18,
       "key_context": 0,
       "provider_token": 0,
       "shell_stdin": 0
     }
-  }
+  },
+  "has_review": true
 }
