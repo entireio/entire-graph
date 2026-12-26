@@ -7,10 +7,10 @@ symbol Zig:a.zig:struct:Inner 5-9 "const Inner = struct { pub fn deep() i32 { re
 symbol Zig:a.zig:method:Inner.deep 6-8 "pub fn deep() i32" qualified "Inner.deep" in Zig:a.zig:struct:Inner
 symbol Zig:a.zig:function:viaFn 11-13 "pub fn viaFn() i32"
 symbol Zig:a.zig:test:plain 14-17 "test \"plain\""
-CALLS Zig:a.zig:function:viaFn -> Zig:a.zig:method:Inner.deep exact 0.82 file/symbol
+CALLS Zig:a.zig:function:viaFn -> Zig:a.zig:method:Inner.deep exact 0.92 file/symbol
 CALLS Zig:a.zig:method:Inner.deep -> Zig:a.zig:function:helper exact 0.92 file/symbol
 CALLS Zig:a.zig:test:plain -> Zig:a.zig:function:viaFn exact 0.92 file/symbol
-CALLS Zig:a.zig:test:plain -> Zig:a.zig:method:Inner.deep exact 0.82 file/symbol
+CALLS Zig:a.zig:test:plain -> Zig:a.zig:method:Inner.deep exact 0.92 file/symbol
 CONTAINS Zig:a.zig:struct:Inner -> Zig:a.zig:method:Inner.deep exact 1 file/symbol
 CONTAINS Zig:a.zig:struct:Point -> Zig:a.zig:struct:Inner exact 1 file/symbol
 DATA_FLOWS Zig:a.zig:function:helper -> Zig:a.zig:method:Inner.deep exact 0.75 file/symbol
@@ -20,4 +20,4 @@ DEFINES file:a.zig -> Zig:a.zig:method:Inner.deep exact 1 file/symbol
 DEFINES file:a.zig -> Zig:a.zig:struct:Inner exact 1 file/symbol
 DEFINES file:a.zig -> Zig:a.zig:struct:Point exact 1 file/symbol
 DEFINES file:a.zig -> Zig:a.zig:test:plain exact 1 file/symbol
-records sha256 851a6a16e70022758475c734896ced13b36b912a91b723c27dcd73e0c2b0d2e6
+records sha256 4f316f2ad8c1170b48ac637f3285bf338452f19420f6253673d833737dc05063
