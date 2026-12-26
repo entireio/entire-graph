@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/identity"
 )
 
 // A failed co-change history read used to drop every FILE_CHANGES_WITH edge with no trace, so a
@@ -155,7 +157,7 @@ func TestSearchCacheCochangeWarningTracksTheHistoryRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := newCacheEntry(cache, "search", searchSnapshotCacheVersion, key)
+	entry, err := newCacheEntry(cache, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,8 +247,8 @@ func missingBlobHistoryRepo(t *testing.T) (string, string) {
 // builds without W_COCHANGE_HISTORY_UNAVAILABLE wrote under: v21 on main before
 // it, and v22 from #374, which lands first.
 var recordsCacheVersionsBeforeCochangeWarning = []string{
-	"provider-records-v21-" + IdentityRevision,
-	"provider-records-v22-" + IdentityRevision,
+	"provider-records-v21-" + identity.Core(),
+	"provider-records-v22-" + identity.Core(),
 }
 
 // An older build keys a failed history read exactly as this one does (the
@@ -370,8 +372,8 @@ func gitOutput(t *testing.T, repo string, args ...string) string {
 // builds without W_COCHANGE_HISTORY_UNAVAILABLE wrote under: v26 on main before
 // it, and v27 from #374, which lands first.
 var searchCacheVersionsBeforeCochangeWarning = []string{
-	"search-snapshot-v26-" + IdentityRevision,
-	"search-snapshot-v27-" + IdentityRevision,
+	"search-snapshot-v26-" + identity.Core(),
+	"search-snapshot-v27-" + identity.Core(),
 }
 
 // `graph store` and `graph context` serve the persisted search entry and its
@@ -399,7 +401,7 @@ func TestStoreAndContextDoNotServeEntriesWrittenBeforeTheCochangeWarning(t *test
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+		entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), key)
 		if err != nil {
 			t.Fatal(err)
 		}

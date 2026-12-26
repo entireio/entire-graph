@@ -636,6 +636,7 @@ pub(crate) fn resolve_masked_with_sites(
             .symbols
             .iter()
             .map(|s| (s.container_id.as_str(), s.name.as_str()))
+            .chain(dart::local_declarers(f))
             .collect();
         if !stores.factories.is_empty() || tests.is_some() {
             vue.store_uses(f, &mut stores, emit);
@@ -685,6 +686,7 @@ pub(crate) fn resolve_masked_with_sites(
             source: f,
             lexical: Default::default(),
             objc: Default::default(),
+            dart_locals: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
             } else {
@@ -1241,6 +1243,8 @@ struct Calls<'a> {
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    // Call sites of this Dart source's local functions, collected on first use.
+    dart_locals: std::cell::OnceCell<dart::LocalSites>,
 }
 
 impl Calls<'_> {
@@ -1291,7 +1295,7 @@ impl Calls<'_> {
                 && (methods || s.kind != "method")
                 && (lang != "PHP" || !is_type(s))
                 && &s.id != id
-                && (!s.local || from.is_some_and(|p| js_calls::reachable(p, s)))
+                && (!s.local || from.is_some_and(|p| self.local_reachable(p, s)))
         };
         let python = (lang == "Python").then(|| python::mask(block));
         let template = (lang == "Rust")

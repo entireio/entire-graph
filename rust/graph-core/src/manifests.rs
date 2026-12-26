@@ -598,8 +598,7 @@ fn general_ref(r: &quick_xml::events::BytesRef<'_>) -> Option<String> {
     if let Some(c) = r.resolve_char_ref().ok()? {
         return Some(c.to_string());
     }
-    let name = r.decode().ok()?;
-    quick_xml::escape::resolve_predefined_entity(&name).map(str::to_owned)
+    quick_xml::escape::resolve_predefined_entity(r).map(str::to_owned)
 }
 
 fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
@@ -621,7 +620,7 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
         match &event {
             Event::Text(t) => {
                 if let Some(text) = run.get_or_insert_with(|| Some(String::new())) {
-                    text.push_str(&t.decode().ok()?);
+                    text.push_str(t);
                 }
                 continue;
             }
@@ -675,10 +674,7 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
         }
         match event {
             Event::Start(e) => {
-                let name = std::str::from_utf8(e.local_name().as_ref())
-                    .ok()?
-                    .to_owned();
-                path.push(name);
+                path.push(e.local_name().as_ref().to_owned());
                 let p: Vec<&str> = path.iter().map(String::as_str).collect();
                 match p.as_slice() {
                     ["project", "parent"] => out.parent = Some("../pom.xml".into()),
@@ -699,7 +695,7 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
                 }
             }
             Event::Empty(e) => {
-                if path == ["project", "parent"] && e.local_name().as_ref() == b"relativePath" {
+                if path == ["project", "parent"] && e.local_name().as_ref() == "relativePath" {
                     out.parent = Some(String::new());
                 }
             }

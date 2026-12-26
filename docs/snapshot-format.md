@@ -236,7 +236,9 @@ The signal is the `identity_revision` header field, described in
 must store `identity_revision` alongside them and re-index when it changes**;
 comparing the complete opaque string for equality is the whole protocol. A
 consumer that ignores it will silently serve IDs that no longer resolve, and
-entire-graph's own on-disk caches are namespaced by it for exactly this reason.
+entire-graph's own on-disk caches are keyed by the revisions it is derived
+from for exactly this reason (per language and core; see
+[ADR 0001](adr/0001-ga-schema-contract.md#parser-identity-corrections-and-consumer-upgrades)).
 
 Note that a correction moves IDs in both directions. Removing a phantom symbol
 can move a *real* symbol back to a shorter ID, because the phantom was forcing a
@@ -308,7 +310,7 @@ All `h`, `d`, data, and `m` bytes count as raw compact artifact bytes;
 dictionary overhead must never be subtracted. Compact output is loaded only
 through the production compact loader and queried with
 `snapshot-query --input <file> --symbol <id-or-name> [--from <stable-id>
---relation <TYPE>] --format ndjson`, which writes deterministically ordered
+--relation <TYPE>[,<TYPE>...]] --format ndjson`, which writes deterministically ordered
 native symbol/relation records. For an artifact produced by the same build, its
 decoded public projection and canonical semantic SHA-256 (normalized native
 records in record order) must equal the normal NDJSON snapshot; the lossless
