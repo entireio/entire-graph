@@ -39,9 +39,23 @@ class MergeConflictCheckTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def git(self, *args):
+    def git(self, *args, input=None):
         return subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True,
-                              stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.decode()
+                              input=input, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE).stdout.decode()
+
+    def commit_tree(self, files, message, *parents):
+        """Commit files (a map of path bytes to text) without a working tree,
+        so a path need not be a valid name on the local file system."""
+        entries = b""
+        for path, text in sorted(files.items()):
+            blob = self.git("hash-object", "-w", "--stdin", input=text.encode()).strip()
+            entries += b"100644 blob " + blob.encode() + b"\t" + path + b"\0"
+        tree = self.git("mktree", "-z", input=entries).strip()
+        args = ["commit-tree", tree, "-m", message]
+        for parent in parents:
+            args += ["-p", parent]
+        return self.git(*args).strip()
 
     def write(self, path, text):
         full = os.path.join(self.repo, path)
@@ -147,6 +161,29 @@ class MergeConflictCheckTest(unittest.TestCase):
         self.assertIn("  - x%0A::warning::injected (contents)\n", out)
         self.assertIn("  - ::notice::injected (contents)\n", out)
         self.assertIn("::error file=x%0A%3A%3Awarning%3A%3Ainjected,", out)
+
+    def test_a_path_that_is_not_utf8_does_not_cut_the_report_short(self):
+        # A pull request can name a file with bytes that are not valid UTF-8.
+        # The report shows those bytes as \\xNN escapes and still names every
+        # later file, the remedy and the summary.
+        bad, other = b"caf\xe9.txt", b"zeta.txt"
+        base = self.commit_tree({bad: "base\n", other: "base\n"}, "base")
+        head = self.commit_tree({bad: "pr\n", other: "pr\n"}, "pr", base)
+        main = self.commit_tree({bad: "main\n", other: "main\n"}, "main", base)
+
+        status, out = self.run_check(main, head)
+
+        self.assertEqual(status, 1, out)
+        self.assertIn("2 files conflict", out)
+        self.assertIn("::error file=caf\\xe9.txt,title=Conflicts with main::", out)
+        self.assertIn("::error file=zeta.txt,title=Conflicts with main::", out)
+        self.assertIn("  - caf\\xe9.txt (contents)\n", out)
+        self.assertIn("  - zeta.txt (contents)\n", out)
+        self.assertIn("the test workflow still needs a push", out.splitlines()[-1])
+        summary = self.read_summary()
+        self.assertIn("- <code>caf\\xe9.txt</code> (contents)", summary)
+        self.assertIn("- <code>zeta.txt</code> (contents)", summary)
+        self.assertIn("the test workflow still needs a push", summary)
 
     def test_conflict_without_summary_file_still_reports(self):
         self.branch_pr()

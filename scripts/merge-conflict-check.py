@@ -51,7 +51,10 @@ def merge(base, head):
     # -z output: <tree>NUL, then one <path>NUL per conflicting file, then an
     # empty field, then informational messages, each written as
     # <path count>NUL<path>NUL...<conflict type>NUL<message>NUL.
-    fields = proc.stdout.decode("utf-8", "surrogateescape").split("\0")
+    # A path that is not valid UTF-8 keeps its undecodable bytes as readable
+    # \xNN escapes, so every later write (stdout, annotations, the summary)
+    # gets text it can encode.
+    fields = proc.stdout.decode("utf-8", "backslashreplace").split("\0")
     index = 1
     files = []
     while index < len(fields) and fields[index] != "":
@@ -135,7 +138,7 @@ def report_conflict(files, kinds, base_name):
 
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
-        with open(summary, "a", encoding="utf-8", errors="surrogateescape") as out:
+        with open(summary, "a", encoding="utf-8") as out:
             out.write(f"### Merge conflict with {html.escape(base_name)}\n\n")
             out.write(html.escape(headline) + "\n\n")
             for path in files:
