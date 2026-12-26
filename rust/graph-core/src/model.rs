@@ -111,6 +111,8 @@ pub struct Parsed {
 // a new declaration elsewhere may require a previously unused scan.
 #[derive(Default, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct LocalFacts {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub imports: Option<Box<crate::syntax::import_context::Cached>>,
     #[serde(with = "lazy_facts")]
     pub values: std::sync::OnceLock<Vec<crate::syntax::go_values::Site>>,
     #[serde(with = "lazy_facts")]

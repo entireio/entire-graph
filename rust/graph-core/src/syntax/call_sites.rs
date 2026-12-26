@@ -563,7 +563,9 @@ pub(crate) fn restore(f: &mut File, full: bool) {
 }
 
 fn restore_sites(f: &mut File, parsed: Parsed) {
-    f.call_exclusions = parsed.call_exclusions;
+    if f.resolution.is_none() {
+        f.call_exclusions = parsed.call_exclusions;
+    }
     f.import_sites = parsed.import_sites;
     // The host owns cached declaration diagnostics. A timeout while
     // recovering transient sites is new and can leave relations incomplete.

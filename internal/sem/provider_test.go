@@ -674,6 +674,110 @@ export const value = feature()
 	})
 }
 
+// Only a real index across commits exercises both the private file frames and
+// the resolver fallback when a neighboring Python file changes.
+func TestRustImportCycleCacheRoundTrip(t *testing.T) {
+	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
+	t.Setenv(searchStoreEnv, "1")
+	for _, profile := range []string{ProfileFast, ProfileFull} {
+		t.Run(profile, func(t *testing.T) {
+			repo, cache := cacheTestRepo(t), t.TempDir()
+			files := map[string]string{
+				"entry.py":    "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import target\ndef get(): return __import__('later')\n",
+				"target.py":   "import entry\n",
+				"later.py":    "import entry\n",
+				"noise.py":    "\"\"\"\nimport entry\n\"\"\"\ndef read(__import__): return __import__('entry')\n",
+				"client.ts":   "const load = () => import('./part.js').then(use)\n",
+				"part.js":     "import './client.ts';\n",
+				"view.vue":    "<script setup>\nconst open = () => require('./part.js');\n</script>\n",
+				"pane.svelte": "<script>\nconst open = () => import('./part.js');\n</script>\n",
+				"tile.astro":  "---\nconst open = () => import('./part.js');\n---\n",
+				"view.php":    "<?php function open() { include './target.php'; }\n",
+				"target.php":  "<?php function run() {}\n",
+				"other.py":    "value = 1\n",
+			}
+			for name, source := range files {
+				write(t, repo, name, source)
+			}
+			ancestorTestCommit(t, repo, "import sites")
+			index := func(dir string, wantReuse int) ProviderSnapshot {
+				t.Helper()
+				var reused int
+				opts := ProviderSnapshotOptions{Profile: profile, IndexFilesReused: &reused}
+				s, hit, err := PreindexProviderSnapshot(t.Context(), repo, "test", opts, dir)
+				if err != nil || hit || reused != wantReuse || len(s.Header.PartialFailures) != 0 {
+					t.Fatalf("hit=%v reused=%d want=%d failures=%v err=%v", hit, reused, wantReuse, s.Header.PartialFailures, err)
+				}
+				return s
+			}
+			cold := index(cache, 0)
+			// A plain output comparison would also pass if the engine parsed
+			// every input again. Check the persisted facts, including empty
+			// and symbol-free files, and Python's separate resolution frame.
+			packs, err := filepath.Glob(filepath.Join(cache, "extraction", "*", "*.pack"))
+			if err != nil || len(packs) != 1 {
+				t.Fatalf("packs=%v err=%v", packs, err)
+			}
+			data, err := os.ReadFile(packs[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			frames := readExtractionPack(data)
+			for name := range files {
+				var facts struct{ Imports *json.RawMessage }
+				if err := json.Unmarshal(frames[name].Facts, &facts); err != nil || facts.Imports == nil {
+					t.Fatalf("missing cached import sites in %s: %v", name, err)
+				}
+			}
+			if profile == ProfileFull && len(frames["entry.py"].Resolution) == 0 {
+				t.Fatal("missing Python resolution frame")
+			}
+			write(t, repo, "other.py", "value = 2\n")
+			ancestorTestCommit(t, repo, "change only a neighboring file")
+			changed := index(cache, cold.Header.Stats.Files-1)
+			freshDir := t.TempDir()
+			fresh := index(freshDir, 0)
+			compareIndexWithForce(t, cache, freshDir)
+			if !reflect.DeepEqual(changed.Relations, fresh.Relations) || !reflect.DeepEqual(cold.Relations, changed.Relations) {
+				t.Fatal("import fixture relations differ across cold, incremental and fresh indexes")
+			}
+			key := changed.Header.RepoKey
+			if hasImportRelation(changed.Relations, "noise.py", fileID(key, "entry.py")) {
+				t.Fatal("docstring or shadowed call created an import")
+			}
+			for _, tc := range []struct {
+				from, to, reason string
+				line             int
+			}{
+				{"entry.py", "target.py", "TYPE_CHECKING", 3}, {"entry.py", "later.py", "function", 4},
+				{"client.ts", "part.js", "function", 1}, {"view.vue", "part.js", "function", 2},
+				{"pane.svelte", "part.js", "function", 2}, {"tile.astro", "part.js", "function", 2},
+				{"view.php", "target.php", "function", 1},
+			} {
+				var marks []Evidence
+				count := 0
+				for _, r := range changed.Relations {
+					if r.Type == "IMPORTS" && r.FromID == fileID(key, tc.from) && r.ToID == fileID(key, tc.to) {
+						count++
+						for _, e := range r.Evidence {
+							if e.Kind == "breakable_import" {
+								marks = append(marks, e)
+							}
+						}
+					}
+				}
+				var want []Evidence
+				if profile == ProfileFull {
+					want = []Evidence{{Kind: "breakable_import", FilePath: tc.from, Detail: tc.reason, StartLine: tc.line, EndLine: tc.line}}
+				}
+				if count != 1 || !slices.Equal(marks, want) {
+					t.Errorf("%s -> %s count=%d markers=%v want %v", tc.from, tc.to, count, marks, want)
+				}
+			}
+		})
+	}
+}
+
 func TestTypeScriptComputedRuntimeImportsResolveToLocalFiles(t *testing.T) {
 	repo := t.TempDir()
 	const app = "src/app.ts"

@@ -183,7 +183,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             sites.imports.push(Import {
                 spec: spec.to_owned(),
                 deferred: deferred.then(|| import_context::Site {
-                    reason: "function",
+                    reason: import_context::Reason::Function,
                     line: unsafe { ts_node_start_point(n).row as usize + 1 },
                 }),
                 filters: Vec::new(),

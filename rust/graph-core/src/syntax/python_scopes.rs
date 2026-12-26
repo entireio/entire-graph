@@ -331,40 +331,64 @@ fn walker_for_tree<'a>(root: Node, source: &'a str, symbols: &'a [Symbol]) -> Wa
 #[derive(Default)]
 pub(super) struct ImportBindings {
     pub guards: HashSet<usize>,
-    pub loaders: HashSet<usize>,
+    pub loaders: HashMap<usize, String>,
 }
 
-// Resolve guards and loader aliases on the existing tree, before symbols
-// have IDs. Check calls after the walk, when even a later assignment that
-// makes the loader local to a function is visible.
+// Nodes never leave the lifetime of the input tree. Keep the assignment
+// position as the key so two different scopes can use the same spelling.
+#[derive(Default)]
+struct ImportWalk<'a> {
+    calls: Vec<(usize, Node)>,
+    assignments: HashMap<usize, (usize, Node)>,
+    overwritten: HashMap<&'a str, usize>,
+    guards: HashSet<usize>,
+}
+
 pub(super) fn import_bindings(root: Node, src: &[u8]) -> ImportBindings {
-    let mut bindings = ImportBindings::default();
     let Ok(source) = std::str::from_utf8(src) else {
-        return bindings;
+        return ImportBindings::default();
     };
     let mut walker = walker_for_tree(root, source, &[]);
-    walker.collect(root, Some(&mut bindings.guards));
-    for &(scope, name, at) in &walker.calls {
-        let (binding, unbound) = walker.binding(scope, name, at, false, None);
-        if matches!(
-            binding,
-            Some(Binding::Import(("import_module", "importlib")))
-        ) || (binding.is_none() && unbound && name == "__import__")
-        {
-            bindings.loaders.insert(at);
-        }
+    let mut imports = ImportWalk::default();
+    walker.collect(root, Some(&mut imports));
+    // Resolve after collecting the entire scope. A parameter or a later
+    // local assignment hides an outer loader or path throughout a function.
+    let loaders = imports
+        .calls
+        .iter()
+        .filter_map(|&(scope, call)| {
+            let function = call.field(b"function")?;
+            let binding = |n: Node| walker.binding(scope, walker.text(n), n.start(), false, None);
+            let loader = match function.ty() {
+                b"identifier" => match binding(function) {
+                    (Some(Binding::Import(("import_module", "importlib"))), _) => true,
+                    (None, true) => walker.text(function) == "__import__",
+                    _ => false,
+                },
+                b"attribute" => {
+                    let object = function.field(b"object")?;
+                    object.ty() == b"identifier"
+                        && walker.text(function.field(b"attribute")?) == "import_module"
+                        && matches!(binding(object).0, Some(Binding::Module("importlib")))
+                }
+                _ => false,
+            };
+            if !loader {
+                return None;
+            }
+            let arg = call
+                .field(b"arguments")?
+                .children()
+                .into_iter()
+                .find(|n| n.ty() != b"comment")?;
+            let value = walker.import_value(scope, arg, &imports, &mut 64)?;
+            (!value.is_empty()).then_some((call.start(), value))
+        })
+        .collect();
+    ImportBindings {
+        guards: imports.guards,
+        loaders,
     }
-    for &(scope, name, method, at, _) in &walker.selectors {
-        if method == "import_module"
-            && matches!(
-                walker.binding(scope, name, at, false, None).0,
-                Some(Binding::Module("importlib"))
-            )
-        {
-            bindings.loaders.insert(at);
-        }
-    }
-    bindings
 }
 
 // A local class is not a module. Follow each attribute in that class's
@@ -874,12 +898,24 @@ impl<'a> Walker<'a> {
     }
     fn binding(
         &self,
+        i: usize,
+        name: &str,
+        pos: usize,
+        selector: bool,
+        hidden: Option<(&'a str, usize)>,
+    ) -> (Option<Binding<'a>>, bool) {
+        let (binding, generic) = self.binding_site(i, name, pos, selector, hidden);
+        (binding.map(|(_, binding)| binding), generic)
+    }
+
+    fn binding_site(
+        &self,
         mut i: usize,
         name: &str,
         pos: usize,
         selector: bool,
         mut hidden: Option<(&'a str, usize)>,
-    ) -> (Option<Binding<'a>>, bool) {
+    ) -> (Option<(usize, Binding<'a>)>, bool) {
         let header = hidden.is_some() || self.frames[i].kind == Kind::Header;
         let mut deferred = false;
         loop {
@@ -914,7 +950,7 @@ impl<'a> Walker<'a> {
                                 frame.owner.is_empty()
                             }
                         };
-                        return (Some(binding), generic);
+                        return (Some((at, binding)), generic);
                     }
                 }
                 if matches!(frame.kind, Kind::Function | Kind::Comprehension)
@@ -1312,43 +1348,120 @@ impl<'a> Walker<'a> {
             .filter(|t| self.lookup(scope, self.text(*t), t.start()).1)
     }
 
-    fn typing_guard(&self, scope: usize, mut condition: Node) -> bool {
-        while condition.ty() == b"parenthesized_expression" {
-            let Some(inner) = condition
-                .children()
-                .into_iter()
-                .find(|n| n.ty() != b"comment")
-            else {
-                return false;
-            };
-            condition = inner;
+    // Evaluate a complete parsed operand or none of it. The shared budget
+    // bounds both long chains and repeated expansion of the same constant.
+    fn import_value(
+        &self,
+        scope: usize,
+        n: Node,
+        imports: &ImportWalk,
+        budget: &mut usize,
+    ) -> Option<String> {
+        *budget = budget.checked_sub(1)?;
+        if n.has_error() {
+            return None;
         }
-        let binding = |n: Node| self.binding(scope, self.text(n), n.start(), false, None).0;
-        match condition.ty() {
-            b"identifier" => matches!(
-                binding(condition),
-                Some(Binding::Import((
-                    "TYPE_CHECKING",
-                    "typing" | "typing_extensions"
-                )))
-            ),
-            b"attribute" => {
-                condition
-                    .field(b"attribute")
-                    .is_some_and(|n| self.text(n) == "TYPE_CHECKING")
-                    && condition.field(b"object").is_some_and(|n| {
-                        n.ty() == b"identifier"
-                            && matches!(
-                                binding(n),
-                                Some(Binding::Module("typing" | "typing_extensions"))
-                            )
-                    })
+        let value = |part, budget: &mut usize| self.import_value(scope, part, imports, budget);
+        match n.ty() {
+            b"identifier" => {
+                let (at, _) = self
+                    .binding_site(scope, self.text(n), n.start(), false, None)
+                    .0?;
+                let &(owner, rhs) = imports.assignments.get(&at)?;
+                self.import_value(owner, rhs, imports, budget)
             }
-            _ => false,
+            b"parenthesized_expression" => value(
+                n.children().into_iter().find(|c| c.ty() != b"comment")?,
+                budget,
+            ),
+            b"binary_operator" if self.text(n.field(b"operator")?) == "+" => {
+                let mut result = value(n.field(b"left")?, budget)?;
+                result.push_str(&value(n.field(b"right")?, budget)?);
+                Some(result)
+            }
+            b"concatenated_string" => {
+                let mut result = String::new();
+                for part in n.children().into_iter().filter(|c| c.ty() != b"comment") {
+                    result.push_str(&value(part, budget)?);
+                }
+                Some(result)
+            }
+            b"string" => {
+                let mut values = crate::edges::routes::Values::new();
+                for part in n
+                    .children()
+                    .into_iter()
+                    .filter(|c| c.ty() == b"interpolation")
+                {
+                    let id = part
+                        .field(b"expression")
+                        .filter(|n| n.ty() == b"identifier")?;
+                    values.insert(self.text(id).to_owned(), value(id, budget)?);
+                }
+                crate::edges::routes::expression(self.text(n), &values)
+            }
+            _ => None,
         }
     }
 
-    fn collect(&mut self, root: Node, mut guards: Option<&mut HashSet<usize>>) {
+    fn typing_guard(&self, scope: usize, condition: Node, imports: &ImportWalk) -> bool {
+        let binding = |n: Node| {
+            self.binding_site(scope, self.text(n), n.start(), false, None)
+                .0
+        };
+        let mut todo = vec![condition];
+        while let Some(test) = todo.pop() {
+            match test.ty() {
+                b"parenthesized_expression" => todo.extend(test.children()),
+                // Every conjunct must be true to reach the positive suite.
+                // Do not descend through disjunctions or negation.
+                b"boolean_operator"
+                    if test
+                        .field(b"operator")
+                        .is_some_and(|op| self.text(op) == "and") =>
+                {
+                    todo.extend(test.field(b"left"));
+                    todo.extend(test.field(b"right"));
+                }
+                b"identifier" => {
+                    if let Some((
+                        at,
+                        Binding::Import((
+                            "TYPE_CHECKING",
+                            module @ ("typing" | "typing_extensions"),
+                        )),
+                    )) = binding(test)
+                    {
+                        if imports
+                            .overwritten
+                            .get(module)
+                            .is_none_or(|&write| write > at)
+                        {
+                            return true;
+                        }
+                    }
+                }
+                b"attribute"
+                    if test
+                        .field(b"attribute")
+                        .is_some_and(|n| self.text(n) == "TYPE_CHECKING") =>
+                {
+                    let object = test.field(b"object").filter(|n| n.ty() == b"identifier");
+                    if let Some((_, Binding::Module(module @ ("typing" | "typing_extensions")))) =
+                        object.and_then(binding)
+                    {
+                        if !imports.overwritten.contains_key(module) {
+                            return true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn collect(&mut self, root: Node, mut imports: Option<&mut ImportWalk<'a>>) {
         let mut todo = vec![(root, 0)];
         while let Some((n, scope)) = todo.pop() {
             if n.ty() == b"ERROR" {
@@ -1373,11 +1486,11 @@ impl<'a> Walker<'a> {
             }
             match n.ty() {
                 b"if_statement" | b"elif_clause" => {
-                    if let Some(guards) = guards.as_deref_mut() {
+                    if let Some(imports) = imports.as_deref_mut() {
                         if n.field(b"condition")
-                            .is_some_and(|c| self.typing_guard(scope, c))
+                            .is_some_and(|c| self.typing_guard(scope, c, imports))
                         {
-                            guards.insert(n.start());
+                            imports.guards.insert(n.start());
                         }
                     }
                 }
@@ -1394,7 +1507,7 @@ impl<'a> Walker<'a> {
                     }
                     // Import-site collection needs the lexical frame and
                     // parameters, but runs before symbol ownership exists.
-                    if let Some(name) = name.filter(|_| guards.is_none()) {
+                    if let Some(name) = name.filter(|_| imports.is_none()) {
                         let name_range = name.start()..name.end();
                         let name = self.text(name);
                         let line = unsafe { ts_node_start_point(n).row } as usize + 1;
@@ -1452,7 +1565,8 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 b"decorated_definition"
-                    if children.iter().any(|c| c.ty() == b"class_definition") =>
+                    if imports.is_none()
+                        && children.iter().any(|c| c.ty() == b"class_definition") =>
                 {
                     // A function already scans decorator expressions on local
                     // classes. Bare decorators still need a synthetic call.
@@ -1534,6 +1648,11 @@ impl<'a> Walker<'a> {
                     continue;
                 }
                 b"call" => {
+                    if let Some(imports) = imports.as_deref_mut() {
+                        imports.calls.push((scope, n));
+                        todo.extend(children.into_iter().rev().map(|child| (child, scope)));
+                        continue;
+                    }
                     // Only collect callee expressions in the class scope. A
                     // textual class-body scan would also pick up nested methods.
                     if self.frames[scope].class_body {
@@ -1593,6 +1712,32 @@ impl<'a> Walker<'a> {
                     } else {
                         n.end()
                     };
+                    if let (Some(imports), Some(left), Some(rhs)) =
+                        (imports.as_deref_mut(), n.field(b"left"), n.field(b"right"))
+                    {
+                        if left.ty() == b"identifier" && n.ty() == b"assignment" {
+                            imports.assignments.insert(at, (scope, rhs));
+                        }
+                        if left.ty() == b"attribute"
+                            && left
+                                .field(b"attribute")
+                                .is_some_and(|a| self.text(a) == "TYPE_CHECKING")
+                            && matches!(self.frames[scope].kind, Kind::Module | Kind::Class)
+                        {
+                            if let Some(obj) =
+                                left.field(b"object").filter(|n| n.ty() == b"identifier")
+                            {
+                                if let Some(Binding::Module(
+                                    module @ ("typing" | "typing_extensions"),
+                                )) = self
+                                    .binding(scope, self.text(obj), obj.start(), false, None)
+                                    .0
+                                {
+                                    imports.overwritten.entry(module).or_insert(at);
+                                }
+                            }
+                        }
+                    }
                     if n.ty() == b"assignment"
                         && at != usize::MAX
                         && self.frames[scope].method().is_some()

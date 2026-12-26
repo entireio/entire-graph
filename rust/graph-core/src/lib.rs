@@ -270,8 +270,8 @@ fn populate_stream<R>(
                     f.cached = false;
                     return (Vec::new(), None);
                 }
-                // Keep cached declarations. Recover call and import
-                // sites that are absent from private symbol rows.
+                // Import sites are file-local facts. They survive even
+                // when a changed neighbor invalidates resolution replay.
                 if !syntax_only {
                     if scip_sites && syntax::call_sites::needs_validation(&f.language) {
                         let parsed = syntax::parse_for_sites(f);
@@ -287,14 +287,15 @@ fn populate_stream<R>(
                             let frame = std::mem::take(&mut f.resolution_frame);
                             f.resolution = incremental::decode(&frame, f.content.len());
                         }
+                        let restored = syntax::import_context::Cached::restore(f);
+                        if !restored && (f.resolution.is_none() || f.language == "Python") {
+                            // A pack at its size limit or a symbols-only
+                            // input may lack the optional file facts.
+                            syntax::call_sites::restore(f, full);
+                        }
                         if let Some(state) = &f.resolution {
                             f.call_exclusions =
                                 syntax::call_sites::Exclusions::Native(state.exclusions.clone());
-                            if f.language == "Python" {
-                                syntax::call_sites::restore(f, full);
-                            }
-                        } else {
-                            syntax::call_sites::restore(f, full);
                         }
                     }
                 }

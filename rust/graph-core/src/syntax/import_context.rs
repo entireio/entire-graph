@@ -2,20 +2,88 @@
 //! Import positions are byte offsets in the original source, including when
 //! a component masks surrounding markup or a second script.
 use super::{js_scopes::Scan, python_scopes, ts_node_start_point, Language, Node};
-use std::{collections::BTreeMap, ops::Range};
+use crate::{edges::routes, model::File};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    ops::Range,
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Reason {
+    Function,
+    TypeChecking,
+}
+
+impl Reason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Function => "function",
+            Self::TypeChecking => "TYPE_CHECKING",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Site {
-    pub reason: &'static str,
+    pub reason: Reason,
     pub line: usize,
 }
 
-#[derive(Clone, Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Sites {
     // Python statement spans or JS module literals, keyed by the import keyword.
     pub declarations: BTreeMap<usize, Range<usize>>,
     // An eager import also needs a record so it can veto a deferred site.
     pub locations: BTreeMap<usize, Option<Site>>,
+    // Complete, statically resolved loader arguments, keyed by callee offset.
+    pub loaders: BTreeMap<usize, Loader>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Loader {
+    pub target: String,
+    pub end: usize,
+    pub computed: bool,
+}
+
+// These offsets are tied to the decoded file bytes, independent of the
+// surrounding repository. An empty set is conclusive even for a file with
+// no symbols or a component without a script.
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Cached {
+    sites: Option<Box<Sites>>,
+    exclusions: Vec<Range<usize>>,
+}
+
+impl Cached {
+    pub fn take(f: &mut File) -> Option<Box<Self>> {
+        if f.import_sites.is_none() && !matches!(f.language.as_str(), "Vue" | "Svelte" | "Astro") {
+            return None;
+        }
+        Some(Box::new(Self {
+            sites: f.import_sites.take(),
+            exclusions: f.call_exclusions.native().to_vec(),
+        }))
+    }
+
+    pub fn restore(f: &mut File) -> bool {
+        let Some(cached) = f.facts.as_mut().and_then(|facts| facts.imports.take()) else {
+            return false;
+        };
+        if cached
+            .exclusions
+            .iter()
+            .any(|r| r.start > r.end || r.end > f.content.len())
+        {
+            return false;
+        }
+        f.import_sites = cached.sites;
+        if f.resolution.is_none() {
+            f.call_exclusions = super::call_sites::Exclusions::Native(cached.exclusions);
+        }
+        true
+    }
 }
 
 pub(super) fn supported(lang: Language) -> bool {
@@ -31,7 +99,8 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     }
     let mut sites = Sites::default();
     let js = matches!(lang, Language::JavaScript | Language::TypeScript);
-    let mut shadows = None;
+    let mut script = Script::default();
+    let mut calls = Vec::new();
     let bindings = std::cell::OnceCell::new();
     let python = || bindings.get_or_init(|| python_scopes::import_bindings(root, src));
     let mut stack = vec![(root, None)];
@@ -45,7 +114,21 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 sites.declarations.insert(at, at..node.end());
                 true
             }
-            (Language::Python, b"call") => python().loaders.contains(&at),
+            (Language::Python, b"call") => {
+                if let Some(target) = python().loaders.get(&at) {
+                    sites.loaders.insert(
+                        at,
+                        Loader {
+                            target: target.clone(),
+                            end: node.end(),
+                            computed: false,
+                        },
+                    );
+                    true
+                } else {
+                    false
+                }
+            }
             (
                 Language::Php,
                 b"include_expression"
@@ -54,6 +137,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 | b"require_once_expression",
             ) => true,
             (_, b"import_statement") if js => {
+                script.imports(node, src);
                 // Include every side-effect import, even after a semicolon.
                 let source = node
                     .field(b"source")
@@ -67,22 +151,32 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 }
                 false
             }
-            (_, b"call_expression") if js => node.field(b"function").is_some_and(|callee| {
-                if callee.ty() == b"import" {
-                    return true;
+            (_, b"variable_declarator" | b"function_signature") if js => {
+                if let Some(name) = node.field(b"name").filter(|n| n.ty() == b"identifier") {
+                    script
+                        .declarations
+                        .entry(name.text(src))
+                        .or_default()
+                        .push(node);
                 }
-                if callee.ty() != b"identifier" || callee.text(src) != b"require" {
-                    return false;
+                false
+            }
+            (_, b"assignment_expression" | b"augmented_assignment_expression") if js => {
+                if let Some(name) = node.field(b"left").filter(|n| n.ty() == b"identifier") {
+                    script.writes.entry(name.text(src)).or_default().push(at);
                 }
-                let ranges = shadows.get_or_insert_with(|| {
-                    Scan::module_facts_from_tree(root, src)
-                        .bindings
-                        .into_iter()
-                        .filter_map(|(name, span)| (name == "require").then_some(span))
-                        .collect::<Vec<_>>()
-                });
-                !ranges.iter().any(|r| r.contains(&at))
-            }),
+                false
+            }
+            (_, b"call_expression") if js => {
+                if let Some(callee) = node.field(b"function") {
+                    if callee.ty() == b"import"
+                        || callee.ty() == b"identifier" && callee.text(src) == b"require"
+                    {
+                        calls.push((node, callee, scope));
+                    }
+                }
+                false
+            }
             _ => false,
         };
         if import {
@@ -107,12 +201,14 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             | b"method_declaration"
             | b"anonymous_function_creation_expression"
             | b"lambda"
-            | b"arrow_function" => node.field(b"body").map(|body| (body.start(), "function")),
+            | b"arrow_function" => node
+                .field(b"body")
+                .map(|body| (body.start(), Reason::Function)),
             b"if_statement" | b"elif_clause"
                 if lang == Language::Python && scope.is_none() && python().guards.contains(&at) =>
             {
                 node.field(b"consequence")
-                    .map(|body| (body.start(), "TYPE_CHECKING"))
+                    .map(|body| (body.start(), Reason::TypeChecking))
             }
             _ => None,
         };
@@ -130,12 +226,182 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
             stack.push((child, next));
         }
     }
+    // All lexical declarations, including those below the call, are now known.
+    if !calls.is_empty() {
+        for (name, span) in Scan::module_facts_from_tree(root, src).bindings {
+            script.scopes.entry(name).or_default().push(span);
+        }
+        for (node, callee, scope) in calls {
+            if callee.ty() != b"import" && !script.require(src, callee) {
+                continue;
+            }
+            let Some(args) = node.field(b"arguments").filter(|n| n.ty() == b"arguments") else {
+                continue;
+            };
+            let mut operands = args.children().into_iter().filter(|n| n.ty() != b"comment");
+            let Some(arg) = operands.next() else { continue };
+            if operands.next().is_some() {
+                continue;
+            }
+            if let Some(target) = script.value(src, arg, &mut 64).filter(|s| !s.is_empty()) {
+                sites.loaders.insert(
+                    node.start(),
+                    Loader {
+                        target,
+                        end: node.end(),
+                        computed: arg.ty() != b"string",
+                    },
+                );
+                sites.locations.insert(
+                    node.start(),
+                    scope.map(|reason| Site {
+                        reason,
+                        line: unsafe { ts_node_start_point(node).row as usize + 1 },
+                    }),
+                );
+            }
+        }
+    }
     Some(Box::new(sites))
+}
+
+// Reuse the scope walk's ranges. Only a declaration in the innermost
+// matching scope can supply a path or establish a local loader.
+#[derive(Default)]
+struct Script<'a> {
+    scopes: HashMap<String, Vec<Range<usize>>>,
+    declarations: HashMap<&'a [u8], Vec<Node>>,
+    writes: HashMap<&'a [u8], Vec<usize>>,
+    factories: HashSet<&'a [u8]>,
+    imported_require: bool,
+}
+
+impl<'a> Script<'a> {
+    fn imports(&mut self, node: Node, src: &'a [u8]) {
+        let module = node.field(b"source").is_some_and(|n| {
+            matches!(
+                n.text(src),
+                b"'node:module'" | b"\"node:module\"" | b"'module'" | b"\"module\""
+            )
+        });
+        let mut todo = node.children();
+        while let Some(part) = todo.pop() {
+            match part.ty() {
+                b"import_clause" | b"named_imports" | b"namespace_import" => {
+                    todo.extend(part.children())
+                }
+                b"identifier" => self.imported_require |= part.text(src) == b"require",
+                b"import_specifier" => {
+                    let Some(name) = part.field(b"name") else {
+                        continue;
+                    };
+                    let local = part.field(b"alias").unwrap_or(name).text(src);
+                    self.imported_require |= local == b"require";
+                    if module && name.text(src) == b"createRequire" {
+                        self.factories.insert(local);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn scope(&self, name: &[u8], pos: usize) -> Option<&Range<usize>> {
+        self.scopes
+            .get(std::str::from_utf8(name).ok()?)?
+            .iter()
+            .filter(|r| r.contains(&pos))
+            .min_by_key(|r| r.len())
+    }
+
+    fn declaration(&self, name: &[u8], pos: usize) -> Option<Node> {
+        let scope = self.scope(name, pos)?;
+        let mut matching = self
+            .declarations
+            .get(name)?
+            .iter()
+            .filter(|d| self.scope(name, d.start()) == Some(scope));
+        let declaration = *matching.next()?;
+        if matching.next().is_some()
+            || self.writes.get(name).is_some_and(|writes| {
+                writes
+                    .iter()
+                    .any(|&p| p < pos && self.scope(name, p) == Some(scope))
+            })
+        {
+            return None;
+        }
+        Some(declaration)
+    }
+
+    fn require(&self, src: &[u8], callee: Node) -> bool {
+        let at = callee.start();
+        if self.scope(b"require", at).is_none() {
+            return !self.imported_require;
+        }
+        let Some(decl) = self.declaration(b"require", at) else {
+            return false;
+        };
+        // An ambient type declaration creates no runtime value.
+        let parent = decl.parent();
+        if parent.is_some_and(|p| p.ty() == b"ambient_declaration")
+            || parent
+                .and_then(Node::parent)
+                .is_some_and(|p| p.ty() == b"ambient_declaration")
+        {
+            return true;
+        }
+        decl.end() <= at
+            && decl
+                .field(b"value")
+                .filter(|value| value.ty() == b"call_expression")
+                .and_then(|value| value.field(b"function"))
+                .is_some_and(|f| {
+                    f.ty() == b"identifier"
+                        && self.factories.contains(f.text(src))
+                        && self.scope(f.text(src), f.start()).is_none()
+                })
+    }
+
+    fn value(&self, src: &[u8], arg: Node, budget: &mut usize) -> Option<String> {
+        *budget = budget.checked_sub(1)?;
+        if arg.has_error() {
+            return None;
+        }
+        if arg.ty() == b"parenthesized_expression" {
+            return self.value(
+                src,
+                arg.children().into_iter().find(|n| n.ty() != b"comment")?,
+                budget,
+            );
+        }
+        let mut values = routes::Values::new();
+        let mut todo = vec![arg];
+        while let Some(n) = todo.pop() {
+            if n.ty() == b"identifier" {
+                let name = n.text(src);
+                if let Some(decl) = self
+                    .declaration(name, n.start())
+                    .filter(|d| d.end() <= n.start())
+                {
+                    if let Some(value) = decl
+                        .field(b"value")
+                        .and_then(|v| self.value(src, v, budget))
+                    {
+                        values.insert(std::str::from_utf8(name).ok()?.to_owned(), value);
+                    }
+                }
+            } else {
+                todo.extend(n.children());
+            }
+        }
+        routes::expression(std::str::from_utf8(arg.text(src)).ok()?, &values)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::model::File;
+    use crate::model::{File, Inventory, LocalFacts};
 
     #[test]
     fn import_sites_survive_cached_declaration_recovery() {
@@ -190,6 +456,24 @@ mod tests {
             );
             crate::syntax::call_sites::restore(&mut file, true);
             assert_eq!(cold, file.import_sites, "{path}");
+
+            let facts = LocalFacts {
+                imports: super::Cached::take(&mut file),
+                ..Default::default()
+            };
+            let frame = serde_json::to_vec(&facts).unwrap();
+            file.facts = Some(serde_json::from_slice(&frame).unwrap());
+            file.cached = true;
+            assert!(file.import_sites.is_none());
+            let mut inv = Inventory {
+                files: vec![file],
+                full: true,
+                ..Default::default()
+            };
+            crate::populate_with_options(&mut inv, 1, false);
+            let warm = &inv.files[0];
+            assert!(warm.facts.as_ref().unwrap().imports.is_none(), "{path}");
+            assert_eq!(cold, warm.import_sites, "{path}");
         }
     }
 }

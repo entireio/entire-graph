@@ -45,6 +45,9 @@ pub(crate) fn scope(file: &File, module: &Range<usize>, in_module: bool) -> File
             .declarations
             .retain(|at, _| module.contains(at) == in_module);
         sites
+            .loaders
+            .retain(|at, _| module.contains(at) == in_module);
+        sites
             .locations
             .retain(|at, _| module.contains(at) == in_module);
     }
@@ -767,6 +770,7 @@ pub(crate) fn parse(file: &File) -> (Parsed, View) {
                 let combined = result.import_sites.get_or_insert_with(Default::default);
                 combined.declarations.append(&mut sites.declarations);
                 combined.locations.append(&mut sites.locations);
+                combined.loaders.append(&mut sites.loaders);
             }
             result.failures.append(&mut scripts.failures);
             result.warnings.append(&mut scripts.warnings);

@@ -2125,3 +2125,215 @@ fn a_php_dir_concatenation_without_a_slash_links_no_file() {
     let rows = snapshot(&files, true);
     assert_eq!(imports(&rows, "app/index.php"), ["file:app/real.php"]);
 }
+
+// Check every spelling of a file pair: one unmarked edge cannot hide a
+// second, incorrectly marked one before the host coalesces the two.
+fn import_marker(rows: &[Relation], from: &str, to: &str, marker: Option<(&str, usize)>) {
+    let mut found = false;
+    for row in rows.iter().filter(|r| {
+        r.kind == "IMPORTS"
+            && r.from_id == format!("file:{from}")
+            && r.to_id == format!("file:{to}")
+    }) {
+        found = true;
+        let markers = row
+            .evidence
+            .iter()
+            .filter(|e| e.kind == "breakable_import")
+            .map(|e| (e.detail.as_str(), e.start_line))
+            .collect::<Vec<_>>();
+        assert_eq!(markers, marker.as_slice(), "{row:?}");
+    }
+    assert!(found, "lost {from} -> {to}: {:?}", imports(rows, from));
+}
+
+#[test]
+fn breakable_python_loaders_preserve_decorators_defaults_and_nested_calls() {
+    let files = [
+        (
+            "use.py",
+            r#"from importlib import import_module as load
+import importlib as lib
+@__import__("decorated").track
+class Top: pass
+@load("aliased").track
+class Other: pass
+def choose(default=__import__("early")):
+    import early
+    import decorated
+    @load("inside").track
+    class Nested: pass
+    return wrap(__import__("wrapped"))
+value = str(lib.import_module("outer"))
+def again(): import outer
+def shadow(__import__):
+    @__import__("masked").mark
+    class Local: pass
+def continued():
+    import os, \
+        continued_target
+"#,
+        ),
+        ("decorated.py", "import use"),
+        ("aliased.py", "import use"),
+        ("early.py", "import use"),
+        ("inside.py", "import use"),
+        ("wrapped.py", "import use"),
+        ("outer.py", "import use"),
+        ("masked.py", "import use"),
+        ("continued_target.py", "import use"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for to in ["decorated.py", "aliased.py", "early.py", "outer.py"] {
+            import_marker(&rows, "use.py", to, None);
+        }
+        for (to, line) in [
+            ("inside.py", 10),
+            ("wrapped.py", 12),
+            ("continued_target.py", 19),
+        ] {
+            resolved(&rows, "IMPORTS", "use.py", to);
+            if full {
+                import_marker(&rows, "use.py", to, Some(("function", line)));
+            }
+        }
+        absent(&rows, "IMPORTS", "use.py", "masked.py");
+    }
+}
+
+#[test]
+fn breakable_python_paths_use_the_complete_argument_and_lexical_value() {
+    let rows = snapshot(
+        &[
+            (
+                "paths.py",
+                r#"from importlib import import_module as read
+from typing import TYPE_CHECKING
+path = "prefix"
+def load(path):
+    read("prefix" + "_full")
+    __import__("prefix" "_adjacent")
+    __import__(path)
+    __import__("prefix" + unknown)
+if TYPE_CHECKING: read("prefix" + "_guarded")
+def local():
+    path = "prefix_local"
+    return read(path)
+"#,
+            ),
+            ("prefix.py", "import paths"),
+            ("prefix_full.py", "import paths"),
+            ("prefix_adjacent.py", "import paths"),
+            ("prefix_guarded.py", "import paths"),
+            ("prefix_local.py", "import paths"),
+        ],
+        true,
+    );
+    absent(&rows, "IMPORTS", "paths.py", "prefix.py");
+    for (to, reason, line) in [
+        ("prefix_full.py", "function", 5),
+        ("prefix_adjacent.py", "function", 6),
+        ("prefix_guarded.py", "TYPE_CHECKING", 9),
+        ("prefix_local.py", "function", 12),
+    ] {
+        import_marker(&rows, "paths.py", to, Some((reason, line)));
+    }
+}
+
+#[test]
+fn breakable_guards_require_a_positive_unmodified_typing_flag() {
+    let rows = snapshot(
+        &[
+            (
+                "use.py",
+                r#"from typing import TYPE_CHECKING as tc
+import typing as hints
+if tc and ok: import first
+if ok and (hints.TYPE_CHECKING and ready): import second
+if tc or ok: import either
+if not tc: import negative
+hints.TYPE_CHECKING = True
+if hints.TYPE_CHECKING: import changed
+from typing import TYPE_CHECKING as later
+if later: import after
+if tc: import original
+"#,
+            ),
+            ("first.py", "import use"),
+            ("second.py", "import use"),
+            ("either.py", "import use"),
+            ("negative.py", "import use"),
+            ("changed.py", "import use"),
+            ("after.py", "import use"),
+            ("original.py", "import use"),
+        ],
+        true,
+    );
+    for (to, line) in [("first.py", 3), ("second.py", 4), ("original.py", 11)] {
+        import_marker(&rows, "use.py", to, Some(("TYPE_CHECKING", line)));
+    }
+    for to in ["either.py", "negative.py", "changed.py", "after.py"] {
+        import_marker(&rows, "use.py", to, None);
+    }
+}
+
+#[test]
+fn breakable_script_loaders_distinguish_runtime_bindings_and_ambient_types() {
+    let files = [
+        ("ambient.ts","declare const require: (path: string) => unknown;\nconst get = () => require('./part');"),
+        ("factory.js",r#"import { createRequire as make } from "node:module";
+const require = make(import.meta.url);
+function load() { return require("./part"); }
+function local(require) { return require("./masked"); }
+"#),
+        ("fake.js", "function createRequire() {} const require = createRequire(); require('./masked');"),
+        ("local.js", "function require(x) { return x; } require('./masked');"),
+        ("part.js","export const ok = 1;"), ("masked.js","export const ok = 0;"),
+    ];
+    for full in [false, true] {
+        let rows = snapshot(&files, full);
+        for (from, line) in [("ambient.ts", 2), ("factory.js", 3)] {
+            resolved(&rows, "IMPORTS", from, "part.js");
+            if full {
+                import_marker(&rows, from, "part.js", Some(("function", line)));
+            }
+        }
+        for from in ["factory.js", "fake.js", "local.js"] {
+            absent(&rows, "IMPORTS", from, "masked.js");
+        }
+    }
+}
+
+#[test]
+fn breakable_script_loaders_use_parsed_arguments_and_visible_paths() {
+    let rows = snapshot(
+        &[
+            (
+                "use.js",
+                r#"// const commented = './wrong.js';
+const path = './wrong.js';
+const later = () => import('./early');
+require /* eager */ ('./early.js');
+const next = () => require('./other');
+require('./other.js' /* eager */);
+const load = () => require/* delayed */('./real');
+function masked(path) { import(path); import(commented); }
+function nested() { const path = './right.js'; return import(path); }
+"#,
+            ),
+            ("wrong.js", "import './use.js'"),
+            ("early.js", "import './use.js'"),
+            ("other.js", "import './use.js'"),
+            ("real.js", "import './use.js'"),
+            ("right.js", "import './use.js'"),
+        ],
+        true,
+    );
+    absent(&rows, "IMPORTS", "use.js", "wrong.js");
+    for to in ["early.js", "other.js"] {
+        import_marker(&rows, "use.js", to, None);
+    }
+    import_marker(&rows, "use.js", "real.js", Some(("function", 7)));
+    import_marker(&rows, "use.js", "right.js", Some(("function", 9)));
+}

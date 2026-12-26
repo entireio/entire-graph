@@ -275,8 +275,6 @@ fn python<'a>(
         let i = ranges.partition_point(|&(start, _)| start <= line);
         i == 0 || ranges[i - 1].1 < line
     };
-    let mut importlib = HashSet::from(["importlib".to_owned()]);
-    let mut functions = HashSet::from(["__import__".to_owned()]);
     // A statement can appear after a colon or semicolon. Use only parsed
     // statements when the tree is available, including for multiline forms.
     let statements = || {
@@ -286,39 +284,36 @@ fn python<'a>(
             .filter_map(|(&at, span)| content.get(span.clone()).map(|s| (at, s)))
             .chain(f.import_sites.is_none().then_some((0, content)))
     };
-    for (base, c) in statements().flat_map(|(at, text)| {
-        re!(r"(?m)^[ \t]*import\s+([^\n#]+)")
-            .captures_iter(text)
-            .map(move |c| (at, c))
-    }) {
-        let offset = base + c.get(0).unwrap().start();
-        for (i, item) in c[1].split(',').enumerate() {
-            let item = item.trim();
-            let Some(name) = re!(r"^[A-Za-z0-9_.]+").find(item).map(|s| s.as_str()) else {
-                continue;
-            };
-            if (i == 0 || modules.resolve(&f.path, name).is_some())
-                && !name.trim_matches('.').is_empty()
-            {
-                specs.record(f, name, offset);
+    for (base, text) in statements() {
+        let joined =
+            re!(r"\\\r?\n").replace_all(text, |c: &regex::Captures<'_>| " ".repeat(c[0].len()));
+        for c in re!(r"(?m)^[ \t]*import\s+([^\n#]+)").captures_iter(&joined) {
+            let offset = base + c.get(0).unwrap().start();
+            for (i, item) in c[1].split(',').enumerate() {
+                let item = item.trim();
+                let Some(name) = re!(r"^[A-Za-z0-9_.]+").find(item).map(|s| s.as_str()) else {
+                    continue;
+                };
+                if (i == 0 || modules.resolve(&f.path, name).is_some())
+                    && !name.trim_matches('.').is_empty()
+                {
+                    specs.record(f, name, offset);
+                }
+                let alias = item[name.len()..].trim().strip_prefix("as ").and_then(|s| {
+                    re!(r"^[A-Za-z_]\w*")
+                        .find(s.trim_start())
+                        .map(|m| m.as_str())
+                });
+                let first = name.split('.').next().unwrap();
+                let local = alias.unwrap_or(first);
+                bind(
+                    local,
+                    name,
+                    Some(if alias.is_some() { name } else { first }),
+                    "",
+                    module_scope(offset),
+                );
             }
-            let alias = item[name.len()..].trim().strip_prefix("as ").and_then(|s| {
-                re!(r"^[A-Za-z_]\w*")
-                    .find(s.trim_start())
-                    .map(|m| m.as_str())
-            });
-            let first = name.split('.').next().unwrap();
-            let local = alias.unwrap_or(first);
-            if name == "importlib" {
-                importlib.insert(local.to_owned());
-            }
-            bind(
-                local,
-                name,
-                Some(if alias.is_some() { name } else { first }),
-                "",
-                module_scope(offset),
-            );
         }
     }
     let mut from = |module: &str, items: &str, offset| {
@@ -334,9 +329,6 @@ fn python<'a>(
             let (name, local) = names(item);
             if name.is_empty() || name == "*" {
                 continue;
-            }
-            if module == "importlib" && name == "import_module" {
-                functions.insert(local.to_owned());
             }
             let child = if relative {
                 format!("{module}{name}")
@@ -373,27 +365,9 @@ fn python<'a>(
             from(module, items, base + at)
         });
     }
-    let constants = std::cell::OnceCell::new();
-    for c in re!(r"(?m)\b([a-zA-Z_]\w*)\s*(\.\s*import_module)?\s*\(\s*([^,\n)]+)")
-        .captures_iter(content)
-    {
-        if !(if c.get(2).is_some() {
-            importlib.contains(&c[1])
-        } else {
-            functions.contains(&c[1])
-        }) {
-            continue;
-        }
-        let Some(callee) = c.get(1) else { continue };
-        if let Some(lit) = re!(r#"^["']([^"']+)["']"#).captures(&c[3]) {
-            specs.record(f, lit[1].trim(), callee.start());
-        }
-        if let Some(spec) =
-            routes::expression(&c[3], constants.get_or_init(|| routes::constants(content)))
-        {
-            if !spec.trim().is_empty() {
-                specs.record(f, spec.trim(), callee.start());
-            }
+    if let Some(sites) = &f.import_sites {
+        for (&at, loader) in &sites.loaders {
+            specs.record(f, &loader.target, at);
         }
     }
 }
@@ -770,59 +744,36 @@ pub(super) fn declarations<'a>(
                 )
             }
             let mut namespaces = Vec::new();
-            // Dynamic imports may use multiline strings, constants, templates
-            // and concatenation. Ignore methods named "import" or "require".
-            let values = std::cell::OnceCell::new();
+            // Bind computed loaders at their parsed call boundaries. A
+            // comment between the callee and its argument is immaterial.
             let destructured: HashMap<_, _> =
                 re!(r"\b(?:const|let|var)\s+\{([^{}]+)\}\s*=\s*await\s+(import)\s*\(")
                     .captures_iter(content)
                     .map(|c| (c.get(2).unwrap().start(), c.get(1).unwrap()))
                     .collect();
             let mut pending = Vec::new();
-            for call in re!(r"\b(?:require|import)\s*\(").find_iter(content) {
-                if content[..call.start()].ends_with(['.', '$']) {
+            for (&at, loader) in f.import_sites.iter().flat_map(|sites| &sites.loaders) {
+                let value = loader.target.as_str();
+                imports_found.record(f, value, at);
+                if let Some(items) = destructured.get(&at) {
+                    for item in items.as_str().split(',') {
+                        let (member, local) = names(item);
+                        pending.push((local, value.to_owned(), member, items.start() - 1));
+                    }
                     continue;
                 }
-                let rest = &content[call.end()..];
-                let rest = re!(r"^(?:\s*(?:/\*(?s:.*?)\*/|//[^\n]*\n))+")
-                    .find(rest)
-                    .map_or(rest, |hint| &rest[hint.end()..]);
-                let Some(end) = routes::delimiter(rest, ')') else {
-                    continue;
-                };
-                let arg = &rest[..end];
-                if routes::delimiter(arg, ',').is_some() {
-                    continue;
-                }
-                if let Some(value) =
-                    routes::expression(arg, values.get_or_init(|| routes::constants(content)))
-                {
-                    if !value.trim().is_empty() {
-                        imports_found.record(f, value.trim(), call.start());
-                        if let Some(items) = destructured.get(&call.start()) {
-                            for item in items.as_str().split(',') {
-                                let (member, local) = names(item);
-                                pending.push((
-                                    local,
-                                    value.trim().to_owned(),
-                                    member,
-                                    items.start() - 1,
-                                ));
-                            }
-                            continue;
-                        }
-                        // Nonliteral CommonJS expressions need a name binding
-                        // in addition to the file-level IMPORTS record.
-                        if modules.full() && !arg.trim().starts_with(['\'', '"']) {
-                            let prefix = &content[..call.start()];
-                            let line = prefix.rsplit([';', '\n']).next().unwrap();
-                            if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
-                                for item in c.get(1).or_else(|| c.get(2)).unwrap().as_str().split(',') {
-                                    let tail = c.get(2).map(|_| &rest[end + 1..]);
-                                    let (local, selected, named) = loader_member(item, tail, call.as_str().starts_with("require"), &mut namespaces);
-                                    bind_member(local, value.trim(), selected, named, tail.is_some() && selected.is_none() && call.as_str().starts_with("import"));
-                                }
-                            }
+                if modules.full() && loader.computed {
+                    let Some(prefix) = content.get(..at) else {
+                        continue;
+                    };
+                    let line = prefix.rsplit([';', '\n']).next().unwrap_or_default();
+                    if let Some(c) = re!(r"\b(?:const|let|var)\s+(?:\{([^}]+)\}|([A-Za-z_$][\w$]*))\s*=\s*(?:await\s+)?$").captures(line) {
+                        let Some(names) = c.get(1).or_else(|| c.get(2)) else { continue };
+                        let require = content[at..].starts_with("require");
+                        for item in names.as_str().split(',') {
+                            let tail = c.get(2).and_then(|_| content.get(loader.end..));
+                            let (local, selected, named) = loader_member(item, tail, require, &mut namespaces);
+                            bind_member(local, value, selected, named, tail.is_some() && selected.is_none() && !require);
                         }
                     }
                 }
@@ -1291,7 +1242,7 @@ pub(super) fn emit_specs(
                     &f.path,
                     site.line,
                     site.line,
-                    site.reason,
+                    site.reason.as_str(),
                 ));
             }
         }
@@ -1437,27 +1388,25 @@ mod tests {
 
     #[test]
     fn python_runtime_imports_expand_only_known_constants() {
-        let file = File {
-            path: "loader.py".into(),
-            language: "Python".into(),
-            ..Default::default()
-        };
-        let inv = Inventory::default();
-        let modules = modules::Modules::new(&inv);
-        let mut imports = Vec::new();
-        scan(
-            &file,
-            r#"
+        let source = r#"
 PREFIX = "acme"
 MODULE = Fr"{PREFIX}.handlers"
 __import__(MODULE)
 __import__(f"{PREFIX}.tasks")
 __import__(rf"{unknown}.other")
 __import__(f"{PREFIX!r}.unknown")
-"#,
-            &modules,
-            &mut |r| imports.push(r.to_id),
-        );
+"#;
+        let mut file = File {
+            path: "loader.py".into(),
+            language: "Python".into(),
+            content: source.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        file.import_sites = crate::parse(&file).import_sites;
+        let inv = Inventory::default();
+        let modules = modules::Modules::new(&inv);
+        let mut imports = Vec::new();
+        scan(&file, source, &modules, &mut |r| imports.push(r.to_id));
         assert_eq!(
             imports,
             [
