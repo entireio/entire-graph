@@ -14,7 +14,7 @@ pub(in crate::edges) struct Files<'a> {
 
 struct Unit<'a> {
     file: &'a File,
-    imports: OnceLock<Vec<(usize, namespaces::Using)>>,
+    imports: OnceLock<Vec<namespaces::Using>>,
 }
 
 impl<'a> Files<'a> {
@@ -65,41 +65,63 @@ impl<'a> Files<'a> {
         self.namespaces.get(using.path.as_str()).copied()
     }
 
-    // Follow parsed includes once per translation unit. The first include
-    // that reaches a header determines visibility in the consumer. Never
-    // compare a byte offset in a header with a byte offset in its caller.
-    pub(in crate::edges) fn imports(&self, file: &File) -> &[(usize, namespaces::Using)] {
+    // Expand parsed includes in source order. An import can name an earlier
+    // one, even in a nested header. Only the outer include's offset is
+    // meaningful in the consumer. Visit each header once, including cycles.
+    pub(in crate::edges) fn imports(&self, file: &File) -> &[namespaces::Using] {
         let Some(unit) = self.by_path.get(file.path.as_str()) else {
             return &[];
         };
+        let Some(sites) = namespaces::sites(unit.file) else {
+            return &[];
+        };
+        if sites.includes.is_empty() {
+            return &sites.using;
+        }
         unit.imports.get_or_init(|| {
             let mut imports = Vec::new();
-            let Some(sites) = namespaces::sites(file) else {
-                return imports;
-            };
-            if sites.includes.is_empty() {
-                return imports;
-            }
-            let mut seen = HashSet::from([file.path.as_str()]);
-            let mut pending = Vec::new();
-            for include in &sites.includes {
-                pending.extend(self.header(file, include));
-                while let Some(header) = pending.pop() {
-                    if !seen.insert(header.path.as_str()) {
-                        continue;
+            let mut seen = HashSet::from([unit.file.path.as_str()]);
+            let mut pending = vec![(
+                unit.file,
+                None,
+                sites.using.as_slice(),
+                sites.includes.iter(),
+            )];
+            while let Some((source, at, using, mut includes)) = pending.pop() {
+                let next = includes.next();
+                let split = next.map_or(using.len(), |i| {
+                    using.partition_point(|u| u.span.start < i.at)
+                });
+                for u in &using[..split] {
+                    if let Some(start) = at {
+                        if u.block_start.is_none() {
+                            // The header's lexical range does not extend into
+                            // this file. Only its namespace remains visible.
+                            let mut imported = u.clone();
+                            imported.span = start..start;
+                            imports.push(imported);
+                        }
+                    } else {
+                        imports.push(u.clone());
                     }
-                    let Some(inner) = namespaces::sites(header) else {
-                        continue;
-                    };
-                    imports.extend(
-                        inner
-                            .using
-                            .iter()
-                            .filter(|u| u.block_start.is_none())
-                            .map(|u| (include.at, u.clone())),
-                    );
-                    pending.extend(inner.includes.iter().filter_map(|i| self.header(header, i)));
                 }
+                let Some(include) = next else { continue };
+                pending.push((source, at, &using[split..], includes));
+                let Some(header) = self.header(source, include) else {
+                    continue;
+                };
+                if !seen.insert(header.path.as_str()) {
+                    continue;
+                }
+                let Some(inner) = namespaces::sites(header) else {
+                    continue;
+                };
+                pending.push((
+                    header,
+                    Some(at.unwrap_or(include.at)),
+                    &inner.using,
+                    inner.includes.iter(),
+                ));
             }
             imports
         })
@@ -127,11 +149,71 @@ fn combine<'a>(a: Choice<'a>, b: Choice<'a>) -> Choice<'a> {
     }
 }
 
+// A using-declaration introduces a name, not another symbol. Bind it at
+// its declaration point, so later imports cannot change an earlier target.
+// Only consider suffixes of the requested spelling: for Box::read, a
+// using-declaration for Box must carry ::read through every hop.
+#[derive(Default)]
+struct Bindings<'a>(HashMap<String, Choice<'a>>);
+
+impl<'a> Bindings<'a> {
+    fn get(&self, name: &str) -> Option<Choice<'a>> {
+        self.0.get(name).map(|choice| match choice {
+            Choice::Bound(s) => Choice::Bound(s),
+            _ => Choice::Blocked,
+        })
+    }
+
+    fn collect(
+        imports: &[namespaces::Using],
+        name: &str,
+        candidates: impl Iterator<Item = &'a Symbol> + Clone,
+    ) -> Self {
+        let mut bindings = Self::default();
+        for u in imports {
+            if u.open || u.block_start.is_some() {
+                continue;
+            }
+            let Some(member) = u.path.rsplit('.').next() else {
+                continue;
+            };
+            let mut suffix = name;
+            loop {
+                let (first, rest) = suffix.split_once('.').unwrap_or((suffix, ""));
+                if first == member {
+                    let path = format!("{}{}", u.path, &suffix[first.len()..]);
+                    let mut choice = relative(&u.owner, &path, candidates.clone(), None, &bindings)
+                        .unwrap_or(Choice::Blocked);
+                    let key = qualified(&u.owner, suffix);
+                    if let Some(previous) = bindings.0.remove(&key) {
+                        choice = combine(previous, choice);
+                    }
+                    bindings.0.insert(key, choice);
+                }
+                if rest.is_empty() {
+                    break;
+                }
+                suffix = rest;
+            }
+        }
+        bindings
+    }
+}
+
+fn qualified(owner: &str, name: &str) -> String {
+    if owner.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{owner}.{name}")
+    }
+}
+
 fn relative<'a>(
     mut scope: &str,
     path: &str,
     candidates: impl Iterator<Item = &'a Symbol> + Clone,
     stop_before: Option<&str>,
+    bindings: &Bindings<'a>,
 ) -> Option<Choice<'a>> {
     let absolute = path.starts_with('.');
     loop {
@@ -145,6 +227,7 @@ fn relative<'a>(
             qualified = format!("{scope}.{path}");
             &qualified
         };
+        let imported = bindings.get(lookup);
         let mut found = candidates.clone().filter(|s| {
             s.qualified_name == lookup
                 || s.cpp.as_ref().is_some_and(|m| {
@@ -156,7 +239,10 @@ fn relative<'a>(
         });
         if let Some(first) = found.next() {
             let Some(second) = found.next() else {
-                return Some(Choice::Bound(first));
+                return Some(match imported {
+                    Some(other) => combine(Choice::Bound(first), other),
+                    None => Choice::Bound(first),
+                });
             };
             // A forward declaration and a definition can be in separate
             // files. Accept exactly one definition of the same class or
@@ -172,14 +258,14 @@ fn relative<'a>(
                     && decl.qualified_name == def.qualified_name
                     || super::super::full_c::definition(decl, &[def]).is_some()
             });
-            return Some(if same {
-                Choice::Bound(def)
-            } else {
-                Choice::Blocked
+            return Some(match (same, imported) {
+                (true, Some(other)) => combine(Choice::Bound(def), other),
+                (true, None) => Choice::Bound(def),
+                _ => Choice::Blocked,
             });
         }
-        if absolute || scope.is_empty() {
-            return None;
+        if imported.is_some() || absolute || scope.is_empty() {
+            return imported;
         }
         scope = parent(scope);
     }
@@ -223,9 +309,9 @@ pub(in crate::edges) fn choose<'a>(
     candidates: impl Iterator<Item = &'a Symbol> + Clone,
 ) -> Choice<'a> {
     use Choice::*;
-    let Some(sites) = namespaces::sites(file) else {
+    if namespaces::sites(file).is_none() {
         return Blocked;
-    };
+    }
     let normalized;
     let name = if spelling.contains("::") {
         normalized = spelling.replace("::", ".");
@@ -263,18 +349,16 @@ pub(in crate::edges) fn choose<'a>(
             .max_by_key(|s| s.qualified_name.len())
             .map_or("", |s| s.qualified_name.as_str())
     };
-    let local = sites.using.iter().filter(|u| {
-        u.span.contains(&at)
-            || u.block_start.is_none() && at >= u.span.start && encloses(&u.owner, scope)
-    });
-    let imported = files
-        .imports(file)
+    let imports = files.imports(file);
+    let visible = &imports[..imports.partition_point(|u| u.span.start <= at)];
+    let bindings = Bindings::collect(visible, name, candidates.clone());
+    let using = visible
         .iter()
-        .filter_map(|(start, u)| (*start <= at && encloses(&u.owner, scope)).then_some(u));
+        .filter(|u| u.span.contains(&at) || u.block_start.is_none() && encloses(&u.owner, scope));
     let root = name.split_once('.').map_or(name, |(first, _)| first);
     let mut nearest = None;
     let mut best = (None, 0, false);
-    for u in local.chain(imported).filter(|_| !root.is_empty()) {
+    for u in using.filter(|_| !root.is_empty()) {
         let (block, owner, choice) = if u.open {
             // A using-directive contributes names at the nearest namespace
             // enclosing both the directive and the nominated namespace.
@@ -286,7 +370,7 @@ pub(in crate::edges) fn choose<'a>(
                 owner = parent(owner);
             }
             let path = format!("{target}.{name}");
-            let Some(choice) = relative("", &path, candidates.clone(), None) else {
+            let Some(choice) = relative("", &path, candidates.clone(), None, &bindings) else {
                 continue;
             };
             (None, owner, choice)
@@ -294,8 +378,13 @@ pub(in crate::edges) fn choose<'a>(
             if u.path.rsplit('.').next() != Some(root) {
                 continue;
             }
-            let path = format!("{}{}", u.path, &name[root.len()..]);
-            let choice = relative(&u.owner, &path, candidates.clone(), None).unwrap_or(Blocked);
+            let choice = if u.block_start.is_some() {
+                let path = format!("{}{}", u.path, &name[root.len()..]);
+                relative(&u.owner, &path, candidates.clone(), None, &bindings)
+            } else {
+                bindings.get(&qualified(&u.owner, name))
+            }
+            .unwrap_or(Blocked);
             (u.block_start, u.owner.as_str(), choice)
         };
         // A block-local declaration wins over a namespace. Within a
@@ -316,7 +405,7 @@ pub(in crate::edges) fn choose<'a>(
         if block.is_some() {
             return choice;
         }
-        if let Some(closer) = relative(scope, name, candidates.clone(), Some(owner)) {
+        if let Some(closer) = relative(scope, name, candidates.clone(), Some(owner), &bindings) {
             return closer;
         }
         if explicit {
@@ -325,7 +414,7 @@ pub(in crate::edges) fn choose<'a>(
         // Include direct declarations at the same level, but never
         // continue up to a more distant namesake.
         let stop = (!owner.is_empty()).then(|| parent(owner));
-        return match relative(owner, name, candidates, stop) {
+        return match relative(owner, name, candidates, stop, &bindings) {
             Some(direct) => combine(direct, choice),
             None => choice,
         };
@@ -333,7 +422,7 @@ pub(in crate::edges) fn choose<'a>(
     if !name.contains('.') && !candidates.clone().any(|s| s.qualified_name.contains('.')) {
         return Unconstrained;
     }
-    if let Some(local) = relative(scope, name, candidates.clone(), None) {
+    if let Some(local) = relative(scope, name, candidates.clone(), None, &bindings) {
         return local;
     }
     if name.contains('.') {

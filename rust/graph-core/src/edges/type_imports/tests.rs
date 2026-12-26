@@ -3865,6 +3865,102 @@ namespace deck {
 }
 
 #[test]
+fn cpp_qualified_template_functions_keep_their_namespace() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace n { template<class T> int value() { return 1; } }
+namespace other { template<class T> int value() { return 2; } struct Tag {}; }
+int run() { return n::value<int>(); }
+int global() { return ::n::value<other::Tag>(); }
+int second() { return other::value<int>(); }
+"#,
+        )],
+    );
+    targets(&rows, ":function:run", "CALLS", ":function:n.value");
+    targets(&rows, ":function:global", "CALLS", ":function:n.value");
+    targets(&rows, ":function:second", "CALLS", ":function:other.value");
+}
+
+#[test]
+fn cpp_using_declarations_follow_namespace_imports() {
+    let rows = fixture(
+        true,
+        &[(
+            "app.cpp",
+            "C++",
+            r#"
+namespace a { struct S { int get() {return 1;} }; }
+namespace other { struct S { int get() {return 2;} }; }
+namespace b { using a::S; }
+using b::S;
+void consume(S& s) {}
+namespace c { using ::b::S; using a::S; }
+int read(c::S& s) { return s.get(); }
+namespace client { using c::S; S make(S& s) { return S(); } }
+"#,
+        )],
+    );
+    for caller in [
+        ":function:consume",
+        ":function:read",
+        ":function:client.make",
+    ] {
+        for kind in ["PARAM_TYPE", "USES_TYPE"] {
+            targets(&rows, caller, kind, ":struct:a.S");
+        }
+    }
+    targets(&rows, ":function:read", "CALLS", ":method:a.S.get");
+    for kind in ["RETURNS_TYPE", "CONSTRUCTS"] {
+        targets(&rows, ":function:client.make", kind, ":struct:a.S");
+    }
+}
+
+#[test]
+fn cpp_chained_using_declarations_observe_scope_order_and_ambiguity() {
+    let rows = fixture(
+        true,
+        &[
+            (
+                "base.hpp",
+                "C++",
+                "namespace a { struct S {}; } namespace b { using a::S; }",
+            ),
+            (
+                "api.hpp",
+                "C++",
+                "#include \"base.hpp\"\nnamespace api { using b::S; }",
+            ),
+            (
+                "app.cpp",
+                "C++",
+                r#"
+namespace other { struct S {}; }
+namespace local { void f() { using other::S; } }
+namespace hidden { using local::S; void block(S&) {} }
+namespace early { using api::S; }
+#include "api.hpp"
+namespace early { void before(S&) {} }
+namespace ok { using api::S; void after(S&) {} }
+namespace api { using other::S; }
+namespace bad { using api::S; void ambiguous(S&) {} }
+"#,
+            ),
+        ],
+    );
+    for kind in ["PARAM_TYPE", "USES_TYPE"] {
+        targets(&rows, ":function:ok.after", kind, ":struct:a.S");
+    }
+    for caller in ["hidden.block", "early.before", "bad.ambiguous"] {
+        assert!(!rows.iter().any(|r| r.from_id.ends_with(caller)
+            && matches!(r.kind.as_str(), "PARAM_TYPE" | "USES_TYPE")));
+    }
+}
+
+#[test]
 fn cpp_qualified_template_types_keep_their_namespace_and_skip_arguments() {
     let rows = fixture(
         true,

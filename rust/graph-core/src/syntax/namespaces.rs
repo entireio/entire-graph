@@ -27,7 +27,7 @@ pub(super) fn path(node: Node, src: &[u8]) -> Option<String> {
             }
             // A C++ template-id contributes its base to the qualified
             // path. Its arguments are type references, never path segments.
-            b"template_type" => pending.push(n.field(b"name")?),
+            b"template_type" | b"template_function" => pending.push(n.field(b"name")?),
             b"namespace_identifier"
             | b"name"
             | b"identifier"
