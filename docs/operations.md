@@ -445,10 +445,12 @@ words and simple variables such as `$X` or `${X}`, with its own environment
 assignments and redirects, optionally piped into `head` or `tail` with a count
 or `grep` with plain options and one pattern. It must be reached at the top level of the script through
 nothing but statements separated by `;` or newlines and `&&` or `||` lists.
-Every other member of such a list must be one of `cd` with one literal target,
+Every other member of such a list must be one of `cd` with one unquoted literal
+target,
 `pushd`, `popd`, `echo` or `printf` with a redirect, `true` or `:`, and the members before the
 command must be joined by `&&`. Every statement before it must be one of
-those, `export NAME=literal`, or itself a counted command in an allowed shape.
+those, `export NAME=literal` for a name other than `CDPATH`, or itself a
+counted command in an allowed shape.
 
 Everything else leaves the command unconfirmed, without a list of its own: a
 function definition, `set`, `trap`, `exec`, `eval`, `source` or `.`, `exit`,
@@ -462,8 +464,8 @@ query` count no call, while `cd sub && entire graph query` and
 `entire graph query --query Q | head` do. When no command of a batch is
 confirmed, stats records an `unconfirmed_batches` entry and adds the output to
 `unattributed_returned_bytes` without counting the possible call. In the test
-transcripts of this repository, 51 of 98 distinct commands changed bucket when
-the earlier model of the shell gave way to this rule: 44 from counted to
+transcripts of this repository, 52 of 98 distinct commands changed bucket when
+the earlier model of the shell gave way to this rule: 45 from counted to
 unconfirmed, 6 from not counted to unconfirmed and 1, `cd sub && entire graph
 query`, from unconfirmed to counted.
 
@@ -478,8 +480,8 @@ has only a completion record, its first observable call is at completion.
 
 A literal `cd sub; entire graph query --repo .` prices files under `sub`, as
 does a literal `workdir` on a wrapped `exec_command`. A dynamic directory such
-as `cd "$TARGET"`, a `cd` inside a list, `pushd` or `popd` leaves the root of
-later lookups unknown, so their results contribute no gross covered bytes.
+as `cd "$TARGET"` leaves later lookups unconfirmed. A `cd` inside a list,
+`pushd` or `popd` leaves the root of later lookups unknown, so their results contribute no gross covered bytes.
 `pushd` and `popd` print the directory stack, so their batch output is
 unattributed.
 

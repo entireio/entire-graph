@@ -201,6 +201,14 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"X=1 cd /other; entire graph query", nil},
 		{"cd -; entire graph query", nil},
 		{"popd; entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
+		{"cd \"-\"; entire graph query", nil},
+		{"cd ~/src; entire graph query", nil},
+		{"export CDPATH=/srv; cd app; entire graph query", nil},
+		{"rg -l foo | grep \"-re.\"", nil},
+		{"rg -l foo | grep $P", nil},
+		{"entire graph query | grep 'two words'", []string{"entire graph query"}},
+		{"entire graph query --query x <<'EOF' >out\nEOF", nil},
+		{"2>/dev/null entire graph query", nil},
 		// Allowed shapes.
 		{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null | head -5", []string{"FOO=1 entire graph query --query \"$Q\" 2>/dev/null"}},
 		{"cd sub && entire graph query --repo .", []string{"pushd; entire graph query --repo ."}},
@@ -601,8 +609,9 @@ func TestStatsCodexConditionalAndWorkingDirectory(t *testing.T) {
 		codexExec("b", "cd $UNKNOWN; entire graph query --repo ."), codexOutput("b", "x.go:2"),
 		codexExec("c", "cd sub && entire graph query --repo ."), codexOutput("c", "x.go:3"))
 	r := runStatsJSON(t, "--repo", repo, "--sessions-dir", dir, "--since", "all", "--format", "json")
+	// A cd to a variable is not neutral, so the lookup after it is unconfirmed.
 	// After cd in a list the root is unknown, so only the first call covers bytes.
-	if r.GraphCalls != 3 || r.GrossCoveredBytes != 94 || r.UnconfirmedBatches != 0 || r.UnattributedReturnedBytes != 0 || r.GraphReturnedBytes != 18 {
+	if r.GraphCalls != 2 || r.GrossCoveredBytes != 94 || r.UnconfirmedBatches != 1 || r.UnattributedReturnedBytes != 6 || r.GraphReturnedBytes != 12 {
 		t.Fatalf("cwd attribution: %+v", r)
 	}
 }

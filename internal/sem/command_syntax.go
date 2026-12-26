@@ -138,7 +138,11 @@ func attributedStatement(n *sitter.Node, src []byte, visit func(ShellStage) bool
 	case "declaration_command":
 		ok = n.ChildCount() > 1 && n.Child(0).Type() == "export"
 		for i := 0; i < int(n.NamedChildCount()) && ok; i++ {
-			ok = n.NamedChild(i).Type() == "variable_assignment" && plainWords(n.NamedChild(i))
+			// CDPATH changes where a later cd goes and makes it print.
+			assignment := n.NamedChild(i)
+			name := assignment.ChildByFieldName("name")
+			ok = assignment.Type() == "variable_assignment" && plainWords(assignment) &&
+				name != nil && name.Content(src) != "CDPATH"
 		}
 		return ok, ok
 	case "list":
@@ -209,8 +213,10 @@ func neutral(s ShellStage) bool {
 	case "echo", "printf":
 		return s.Redirected
 	case "cd":
-		// One literal target: cd - and a CDPATH assignment print.
-		return !s.assigns && len(s.Args) == 1 && s.Args[0] != "-"
+		// One unquoted literal target: cd -, a CDPATH assignment and a
+		// home directory print or move elsewhere.
+		return !s.assigns && len(s.Args) == 1 && s.Args[0] != "" &&
+			!strings.ContainsAny(s.Args[0], "\"'\\$") && !strings.ContainsAny(s.Args[0][:1], "-~")
 	case "pushd", "popd":
 		return !s.assigns
 	}
@@ -234,7 +240,8 @@ func simpleStage(n *sitter.Node, src []byte) (ShellStage, bool) {
 		if c.Type() == "redirected_statement" {
 			c = c.ChildByFieldName("body")
 		}
-		if c == nil || c.Type() != "command" || !plainWords(statement) {
+		// A redirect before the command name is not a shape stats reads.
+		if c == nil || c.Type() != "command" || !plainWords(statement) || strings.HasSuffix(c.NamedChild(0).Type(), "redirect") {
 			return ShellStage{}, false
 		}
 		stages = append(stages, shellStage(c, src))
@@ -266,6 +273,11 @@ func plainWords(statement *sitter.Node) bool {
 
 func plainWord(n *sitter.Node) bool {
 	switch n.Type() {
+	case "heredoc_redirect":
+		// A redirect inside it would hide where the output goes.
+		if hasChildType(n, "file_redirect") || hasChildType(n, "herestring_redirect") {
+			return false
+		}
 	case "expansion":
 		// Only ${NAME}: an operator such as ${NAME:?} can stop the shell.
 		name := n.NamedChild(0)
@@ -274,7 +286,7 @@ func plainWord(n *sitter.Node) bool {
 	case "command_name", "word", "number", "raw_string", "string", "string_content",
 		"ansi_c_string", "concatenation", "simple_expansion", "variable_name",
 		"special_variable_name", "variable_assignment", "file_redirect", "file_descriptor",
-		"heredoc_redirect", "heredoc_start", "heredoc_body", "heredoc_content", "heredoc_end",
+		"heredoc_start", "heredoc_body", "heredoc_content", "heredoc_end",
 		"herestring_redirect":
 	default:
 		return false

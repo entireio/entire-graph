@@ -105,7 +105,8 @@ func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int,
 		if !cmd.Attributed || !textFilters(cmd.Pipe) {
 			// The command may not have run, or not as written. Keep the
 			// output visible without counting a call or pricing a result.
-			if _, ok := graphVerbFromCommand(stage); ok || isExploringShellCommand(stage) {
+			words := strings.Join(append([]string{cmd.Name}, cmd.Args...), " ")
+			if _, ok := graphVerbFromCommand(words); ok || isExploringShellCommand(words) {
 				b.conditional = true
 			}
 			if !silentShellCommand(shellCommandWord(stage)) {
@@ -194,6 +195,10 @@ func textFilters(pipe []sem.ShellStage) bool {
 		case "grep", "egrep", "fgrep":
 			patterns := 0
 			for _, arg := range stage.Args {
+				// A quoted or expanded word may still reach grep as an option.
+				if bare := strings.TrimLeft(arg, "\"'\\$"); bare != arg && (bare == "" || bare[0] == '-' || strings.ContainsRune(arg, '$')) {
+					return false
+				}
 				switch {
 				case len(arg) > 1 && arg[0] == '-' && arg[1] != '-':
 					if strings.Trim(arg[1:], "iEFvnwxcoqshHz") != "" {
