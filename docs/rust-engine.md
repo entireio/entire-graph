@@ -140,7 +140,7 @@ Each Go test file has one entry in the [tier list](../scripts/go-test-tiers.txt)
 Use `local` or the area name following `test:` in the table. Update the list
 when a file is added, moved or removed. `mise run test:tiers` validates it on
 every host, including files excluded by build tags. To inspect the selected
-commands without running tests, use `go run scripts/go-test-tiers.go -plan`.
+commands without running tests, use `python3 -B scripts/go_test_tiers.py -plan`.
 The selection follows the target's Go build constraints and includes all
 subtests of a selected root.
 

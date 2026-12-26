@@ -1,14 +1,12 @@
 //go:build ignore
 
-// Run one area of the plain Go suite, or print all selections with -plan.
+// Turn the package inventory from go list on stdin into exact test selections.
 // CI still inventories and runs the entire suite independently of this tool.
 package main
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/doc"
@@ -18,14 +16,14 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	toml "github.com/pelletier/go-toml/v2"
 )
 
 const manifest = "scripts/go-test-tiers.txt"
@@ -143,19 +141,13 @@ type plan map[string][][]string
 // Use go list's target selection, including external tests. Keep whole
 // packages together so go test can schedule them as usual.
 func selections(files map[string]string) (plan, error) {
-	cmd := exec.Command("go", "list", "-find", "-json=Dir,TestGoFiles,XTestGoFiles", "./...")
-	cmd.Stderr = os.Stderr
-	out, err := cmd.Output()
-	if err != nil {
-		return nil, err
-	}
 	root, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
 	result := plan{}
 	whole := map[string][]string{}
-	decoder := json.NewDecoder(bytes.NewReader(out))
+	decoder := json.NewDecoder(os.Stdin)
 	for {
 		var pkg struct {
 			Dir                       string
@@ -208,7 +200,8 @@ func selections(files map[string]string) (plan, error) {
 			}
 			slices.Sort(names)
 			for len(names) > 0 {
-				n, size := 0, 0
+				// Count both anchors and parentheses, with one fewer | than names.
+				n, size := 0, len("^()$")-1
 				for n < len(names) && size+len(names[n])+1 <= limit {
 					size += len(names[n]) + 1
 					n++
@@ -229,12 +222,23 @@ func selections(files map[string]string) (plan, error) {
 }
 
 func run() error {
-	if len(os.Args) != 2 || (os.Args[1] != "-plan" && !slices.Contains(areas, os.Args[1])) {
-		return fmt.Errorf("expected -plan or one of %v", areas)
+	// Let the tier guard inspect the real task definitions with the same
+	// TOML decoder as the CLI tests. Python 3.9 has no built-in TOML reader.
+	if len(os.Args) == 2 && os.Args[1] == "-tasks" {
+		raw, err := os.ReadFile("mise.toml")
+		if err != nil {
+			return err
+		}
+		var cfg struct {
+			Tasks map[string]any `toml:"tasks"`
+		}
+		if err := toml.Unmarshal(raw, &cfg); err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(cfg.Tasks)
 	}
-	// Apply to discovery and to every test subprocess, including direct runs.
-	if err := os.Setenv("GIT_TERMINAL_PROMPT", "0"); err != nil {
-		return err
+	if len(os.Args) != 2 || os.Args[1] != "-plan" {
+		return fmt.Errorf("use scripts/go_test_tiers.py to select a tier")
 	}
 	files, err := assignments()
 	if err != nil {
@@ -244,41 +248,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if os.Args[1] == "-plan" {
-		return json.NewEncoder(os.Stdout).Encode(tasks)
+	if len(tasks) == 0 {
+		return fmt.Errorf("no runnable Go tests in package inventory")
 	}
-	commands := tasks[os.Args[1]]
-	if len(commands) == 0 {
-		return fmt.Errorf("no runnable Go tests for %s", os.Args[1])
-	}
-	// Preserve package-level concurrency, but never run two batches of
-	// one package at once. Leave test parallelism to the existing tests.
-	groups := map[string][][]string{}
-	for _, args := range commands {
-		pkg := args[len(args)-1]
-		groups[pkg] = append(groups[pkg], args)
-	}
-	var wg sync.WaitGroup
-	failures := make(chan error, len(groups))
-	for _, group := range groups {
-		wg.Go(func() {
-			for _, args := range group {
-				cmd := exec.Command("go", args...)
-				cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-				if err := cmd.Run(); err != nil {
-					failures <- fmt.Errorf("%s: %w", args[len(args)-1], err)
-					return
-				}
-			}
-		})
-	}
-	wg.Wait()
-	close(failures)
-	var errs []error
-	for err := range failures {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
+	return json.NewEncoder(os.Stdout).Encode(tasks)
 }
 
 func main() {

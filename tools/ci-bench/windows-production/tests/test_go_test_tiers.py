@@ -1,15 +1,21 @@
 """Check tier coverage in the native CI harness without running the tiers."""
 
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(ROOT / "scripts"))
+import go_test_tiers as tiers
+sys.path.pop(0)
 
 
 class GoTestTiers(unittest.TestCase):
@@ -20,12 +26,15 @@ class GoTestTiers(unittest.TestCase):
         cls.runner = Path(temp.name) / ("tiers.exe" if os.name == "nt" else "tiers")
         subprocess.run(
             ["go", "build", "-o", str(cls.runner), "scripts/go-test-tiers.go"],
-            cwd=ROOT, check=True,
+            cwd=ROOT, check=True, env=tiers.go_env(),
         )
 
     def plan(self, root, error=None):
+        if root != ROOT and not (root / "go.mod").exists():
+            (root / "go.mod").write_text("module sample\n\ngo 1.23\n", encoding="utf-8")
         result = subprocess.run(
-            [str(self.runner), "-plan"], cwd=root, text=True, capture_output=True,
+            [str(self.runner), "-plan"], cwd=root, input=tiers.inventory(root).decode("utf-8"),
+            text=True, encoding="utf-8", capture_output=True,
         )
         if error is not None:
             self.assertNotEqual(result.returncode, 0)
@@ -33,6 +42,115 @@ class GoTestTiers(unittest.TestCase):
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def tasks(self):
+        return json.loads(subprocess.check_output([self.runner, "-tasks"], cwd=ROOT))
+
+    def test_local_gate_runs_only_the_local_tier_and_full_has_no_replay(self):
+        tasks = self.tasks()
+
+        def steps(root):
+            seen = set()
+
+            def visit(invocation):
+                if invocation in seen:
+                    return
+                seen.add(invocation)
+                name = invocation.split()[0]
+                for dependency in tasks[name].get("depends", []):
+                    visit(dependency)
+
+            visit(root)
+            return seen
+
+        local, full = steps("check"), steps("check:full")
+        self.assertIn("test:local", local)
+        self.assertEqual({s for s in local if s.startswith("test:tier ")}, {"test:tier local"})
+        self.assertFalse(any(s.startswith("test:tier ") for s in full))
+        for invocation in local | full:
+            name = invocation.split()[0]
+            run = tasks[name].get("run", [])
+            for command in [run] if isinstance(run, str) else run:
+                self.assertIsInstance(command, str, invocation)
+                if invocation in local:
+                    self.assertFalse(command.startswith("go test "), invocation)
+                if "scripts/go_test_tiers.py" in command:
+                    self.assertEqual(invocation, "test:tier local")
+
+    def test_area_tasks_inherit_plain_suite_isolation(self):
+        tasks = self.tasks()
+        tier = tasks["test:tier"]
+        self.assertEqual(tier["run"], "python3 -B scripts/go_test_tiers.py")
+        self.assertEqual(tier["depends"], ["build:rust"])
+        for area in ("local", "search", "repo", "cache", "diff-risk", "robustness"):
+            task = tasks["test:" + area]
+            self.assertEqual(task["depends"], ["test:tier " + area])
+            self.assertNotIn("run", task)
+        with mock.patch.dict(os.environ, {**tier["env"], "GIT_TERMINAL_PROMPT": "1"}, clear=True):
+            env = tiers.go_env()
+        self.assertEqual(env["GIT_TERMINAL_PROMPT"], "0")
+        for key, value in tasks["test"]["env"].items():
+            self.assertEqual(env.get(key), value, key)
+
+    def test_selector_byte_limit_and_exact_partition(self):
+        limit = (24 if os.name == "nt" else 96) * 1024
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "scripts").mkdir()
+            (root / "scripts/go-test-tiers.txt").write_text(
+                "local a_test.go\nrepo b_test.go\n", encoding="utf-8",
+            )
+            header = 'package sample\nimport "testing"\n'
+            (root / "b_test.go").write_text(
+                header + "func TestOther(t *testing.T) {}\n", encoding="utf-8",
+            )
+            # Including the anchors, parentheses and |, the first two roots
+            # use exactly the budget, then one byte more on the next pass.
+            for extra in (0, 1):
+                first = "TestA".ljust(limit - 10 + extra, "x")
+                names = [first, "TestB", "TestC"]
+                (root / "a_test.go").write_text(
+                    header + "".join(f"func {n}(t *testing.T) {{}}\n" for n in names),
+                    encoding="utf-8",
+                )
+                batches = self.plan(root)["local"]
+                expected = [names[:2], names[2:]] if not extra else [names[:1], names[1:]]
+                self.assertEqual(len(batches), len(expected))
+                for args, batch in zip(batches, expected):
+                    self.assertLessEqual(len(args[4].encode()), limit)
+                    self.assertEqual(args[4], "^(" + "|".join(batch) + ")$")
+                    self.assertEqual(args[5:], ["."])
+            oversized = "TestX".ljust(limit - 3, "x")
+            (root / "a_test.go").write_text(
+                header + f"func {oversized}(t *testing.T) {{}}\n", encoding="utf-8",
+            )
+            self.plan(root, "test name too long")
+
+    def test_group_output_and_failures_preserve_commands_and_stop_later_batches(self):
+        split = [["test", "-run", name, "./split"] for name in ("TestA", "TestB", "TestC")]
+        whole = ["test", "./one", "./two"]
+        calls = []
+
+        def stand_in(cmd, **kwargs):
+            self.assertEqual(kwargs["env"]["GIT_TERMINAL_PROMPT"], "0")
+            self.assertEqual(kwargs["stderr"], subprocess.STDOUT)
+            calls.append(cmd[1:])
+            label = cmd[3] if "-run" in cmd else "whole"
+            kwargs["stdout"].write((label + "\n").encode())
+            return subprocess.CompletedProcess(cmd, 0 if label == "TestA" else 29)
+
+        output = io.BytesIO()
+        with mock.patch.object(subprocess, "run", side_effect=stand_in), \
+                mock.patch.object(sys, "stdout", buffer=output), self.assertRaises(SystemExit) as failure:
+            tiers.execute([*split, whole])
+        self.assertEqual([cmd for cmd in calls if "-run" in cmd], split[:2])
+        self.assertEqual(calls.count(whole), 1)
+        self.assertIn(output.getvalue(), [b"TestA\nTestB\nwhole\n", b"whole\nTestA\nTestB\n"])
+        for failed in (split[1], whole):
+            self.assertIn("go " + " ".join(failed) + " failed with exit code 29", str(failure.exception))
+
+        with mock.patch.object(subprocess, "run", side_effect=OSError("cannot start")):
+            self.assertIn("go test ./one ./two", tiers.run_group([whole], io.BytesIO()))
 
     def test_every_repository_test_file_has_one_tier(self):
         plan = self.plan(ROOT)

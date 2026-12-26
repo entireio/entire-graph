@@ -49,31 +49,16 @@ func (task miseTask) commands() []string {
 	return nil
 }
 
-// The CI parity and opt-in assertions target the full variant of the gate.
-// Also check the local variant here so the opt-in rule covers both gates.
-func closure(t *testing.T, tasks map[string]miseTask, gate string) []string {
+// The two existing parity tests call the original gate "check". Identify
+// its new name explicitly in their failure output. The local gate has its
+// own test in test_go_test_tiers.py.
+func closure(t *testing.T, tasks map[string]miseTask, root string) []string {
 	t.Helper()
-	local := taskClosure(t, tasks, gate)
-	full := taskClosure(t, tasks, gate+":full")
-	const runner = "go run scripts/go-test-tiers.go "
-	if !slices.Contains(local, "test:local") || !slices.Equal(tasks["test:local"].commands(), []string{runner + "local"}) {
-		t.Errorf("%s must run the local Go tier", gate)
+	if root == "check" {
+		t.Log("Checking check:full. All references to check in this test mean check:full.")
+		return taskClosure(t, tasks, "check:full")
 	}
-	for _, name := range local {
-		for _, cmd := range tasks[name].commands() {
-			if strings.HasPrefix(cmd, "go test ") || (name != "test:local" && strings.HasPrefix(cmd, runner)) {
-				t.Errorf("%s includes a non-local Go test command %q", gate, cmd)
-			}
-		}
-	}
-	for _, name := range full {
-		for _, cmd := range tasks[name].commands() {
-			if strings.HasPrefix(cmd, runner) {
-				t.Errorf("%s:full repeats part of the plain suite with %q", gate, cmd)
-			}
-		}
-	}
-	return full
+	return taskClosure(t, tasks, root)
 }
 
 // taskClosure returns root and every task it depends on, transitively.

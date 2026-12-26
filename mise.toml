@@ -19,44 +19,38 @@ depends = ["build:rust"]
 env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
 run = "go test -timeout 30m ./..."
 
-# These selections share the plain suite's companion and Git isolation.
-# The runner also prevents Git prompts in discovery and all test processes.
+# Keep all six selections on the same companion and Git settings. The
+# runner disables prompts before starting Go, including for direct runs.
+[tasks."test:tier"]
+hide = true
+depends = ["build:rust"]
+env = { ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
+run = "python3 -B scripts/go_test_tiers.py"
+
 [tasks."test:local"]
 description = "Run language, golden, engine, CLI, corpus and small-package Go tests"
-depends = ["build:rust"]
-env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
-run = "go run scripts/go-test-tiers.go local"
+depends = ["test:tier local"]
 
 [tasks."test:search"]
 description = "Run Go search tests, including the exact-name sweeps"
-depends = ["build:rust"]
-env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
-run = "go run scripts/go-test-tiers.go search"
+depends = ["test:tier search"]
 
 [tasks."test:repo"]
 description = "Run repository access and Git tests"
-depends = ["build:rust"]
-env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
-run = "go run scripts/go-test-tiers.go repo"
+depends = ["test:tier repo"]
 
 [tasks."test:cache"]
 description = "Run cache, record, store and index tests"
-depends = ["build:rust"]
-env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
-run = "go run scripts/go-test-tiers.go cache"
+depends = ["test:tier cache"]
 
 [tasks."test:diff-risk"]
 description = "Run diff, risk and merge-base comparison tool tests"
 alias = ["test:diff", "test:risk"]
-depends = ["build:rust"]
-env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
-run = "go run scripts/go-test-tiers.go diff-risk"
+depends = ["test:tier diff-risk"]
 
 [tasks."test:robustness"]
 description = "Run robustness, resource limit and benchmark command tests"
-depends = ["build:rust"]
-env = { GIT_TERMINAL_PROMPT = "0", ENTIRE_GRAPH_TEST_PIN = "1", ENTIRE_GRAPH_RUST_BINARY = "{{config_root}}/standalone-graph{% if os() == 'windows' %}.exe{% endif %}", GIT_CONFIG_GLOBAL = "/dev/null", GIT_CONFIG_SYSTEM = "/dev/null" }
-run = "go run scripts/go-test-tiers.go robustness"
+depends = ["test:tier robustness"]
 
 [tasks."test:tiers"]
 description = "Check Go test file assignments and tier selection"
