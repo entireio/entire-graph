@@ -340,14 +340,18 @@ pub(crate) struct ScalaCall {
 
 fn scala_callee(n: Node, children: &[Node]) -> Option<Node> {
     if n.ty() == b"infix_expression" {
-        // The grammar represents a parenthesized right operand according
-        // to its arity, without an arguments node.
-        return match n.field(b"right")?.ty() {
-            b"parenthesized_expression" | b"tuple_expression" | b"unit" => {
-                n.field(b"operator").filter(|op| op.ty() == b"identifier")
-            }
-            _ => None,
-        };
+        let op = n.field(b"operator").filter(|op| op.ty() == b"identifier")?;
+        // In `this save(1).toInt` the selection belongs to the right
+        // operand. Follow only its receiver or callee, never its arguments.
+        let mut right = n.field(b"right")?;
+        loop {
+            right = match right.ty() {
+                b"parenthesized_expression" | b"tuple_expression" | b"unit" => return Some(op),
+                b"field_expression" => right.field(b"value")?,
+                b"call_expression" | b"generic_function" => right.field(b"function")?,
+                _ => return None,
+            };
+        }
     }
     if !matches!(n.ty(), b"instance_expression" | b"call_expression")
         || n.field(b"arguments")?.ty() != b"arguments"
@@ -758,11 +762,14 @@ mod tests {
             assert_eq!(
                 calls,
                 [
+                    "CALLS Service.chained -> Service.save",
                     "CALLS Service.fresh -> Service.save",
                     "CALLS Service.nested -> Service.echo",
                     "CALLS Service.nested -> Service.save",
                     "CALLS Service.pack -> Service.echo",
                     "CALLS Service.run -> Service.save",
+                    "CALLS Service.selected -> Service.save",
+                    "CALLS Service.typed -> Service.save",
                     "CONSTRUCTS Service.fresh -> Box",
                     "CONSTRUCTS Service.pack -> Box",
                 ],
