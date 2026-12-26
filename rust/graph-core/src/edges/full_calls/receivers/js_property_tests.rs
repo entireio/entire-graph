@@ -2099,3 +2099,157 @@ fn js_binding_parse_timeout_is_cached_after_one_attempt() {
         "timed-out binding parse should run once, got {parses}"
     );
 }
+
+#[test]
+fn object_method_this_alias_does_not_bind_enclosing_class_property() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class Svc {
+    repo = new Repo();
+    make() {
+        return {
+            run() {
+                const alias = this.repo;
+                alias.save();
+            },
+        };
+    }
+    save() {
+        this.repo.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.save", &["Repo.save"]);
+    let object_targets: BTreeSet<&str> = calls
+        .iter()
+        .filter(|(caller, _)| caller.as_str() != "Svc.save" && caller.as_str() != "Svc.make")
+        .flat_map(|(_, targets)| targets.iter().map(String::as_str))
+        .collect();
+    assert!(
+        !object_targets.contains("Repo.save"),
+        "object-literal method alias must not bind the enclosing class property; all={calls:?}"
+    );
+}
+
+#[test]
+fn annotated_any_this_property_alias_does_not_bind_member_call() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class Svc {
+    constructor(private repo: Repo) {}
+    run() {
+        const alias: any = this.repo;
+        alias.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &[]);
+}
+
+#[test]
+fn annotated_this_property_alias_uses_declared_type() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class Svc {
+    repo;
+    run() {
+        const alias: Repo = this.repo;
+        alias.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &["Repo.save"]);
+}
+
+#[test]
+fn unannotated_this_property_alias_still_binds_member_call() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class Svc {
+    constructor(private repo: Repo) {}
+    run() {
+        const repo = this.repo;
+        repo.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &["Repo.save"]);
+}
+
+#[test]
+fn declared_assignment_from_this_property_keeps_annotation() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+class Repo {
+    save() {}
+}
+class Svc {
+    constructor(private repo: Repo) {}
+    run() {
+        let alias: any;
+        alias = this.repo;
+        alias.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.run", &[]);
+}
+
+#[test]
+fn union_abstract_property_reaches_unique_implementation() {
+    let calls = calls_full(&[(
+        "svc.ts",
+        r#"
+abstract class Store {
+    abstract save(): void;
+}
+class Repo extends Store {
+    save() {}
+}
+abstract class Archive {
+    abstract save(): void;
+}
+class Disk extends Archive {
+    save() {}
+}
+class Svc {
+    repo: Store;
+    mixed: Store | Archive;
+    single() {
+        this.repo.save();
+    }
+    union() {
+        this.mixed.save();
+    }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.single", &["Store.save", "Repo.save"]);
+    assert_calls(
+        &calls,
+        "Svc.union",
+        &["Store.save", "Repo.save", "Archive.save", "Disk.save"],
+    );
+}

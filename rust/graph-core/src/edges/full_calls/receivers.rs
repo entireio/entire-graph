@@ -480,6 +480,144 @@ impl<'a> Calls<'a> {
         }
         owners
     }
+    /// Emit the method, interface, and TypeScript implementation edges for one
+    /// typed receiver owner. Union and single-owner calls share this tail so
+    /// inherited confidence, interface fan-out, and abstract `UNIQUE_IMPL`
+    /// edges cannot drift apart.
+    fn emit_owner_method(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        call: &Site<'_>,
+        container: &str,
+        method: &Symbol,
+        inherited: bool,
+        mut confidence: f64,
+        reason: &str,
+        send: &dyn Fn(&Site<'_>, Relation, &mut dyn FnMut(Relation)),
+        emit: &mut dyn FnMut(Relation),
+    ) -> bool {
+        if method.id == from.id {
+            return false;
+        }
+        let method = self.definition(method);
+        let inherited_reason;
+        let reason = if inherited {
+            confidence = confidence.min(0.82);
+            inherited_reason = format!("{reason} (inherited from a base type)");
+            inherited_reason.as_str()
+        } else {
+            reason
+        };
+        send(
+            call,
+            call.call(from, method, confidence, reason, "type_inferred"),
+            emit,
+        );
+        if matches!(
+            from.language.as_str(),
+            "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
+        ) && idx.interfaces.contains(container)
+        {
+            for to in idx.implementations(container, call.method, Some(method)) {
+                if to.id != from.id {
+                    send(
+                        call,
+                        call.call(
+                            from,
+                            to,
+                            confidence.min(0.7),
+                            INTERFACE_IMPL,
+                            "type_inferred",
+                        ),
+                        emit,
+                    );
+                }
+            }
+        }
+        if from.language == "TypeScript" && method.signature.trim().starts_with("abstract ") {
+            if let Some(imp) = idx
+                .implementation(container, call.method)
+                .filter(|s| s.id != method.id)
+            {
+                send(
+                    call,
+                    call.call(
+                        from,
+                        imp,
+                        confidence.min(0.72),
+                        UNIQUE_IMPL,
+                        "type_inferred",
+                    ),
+                    emit,
+                );
+            }
+        }
+        true
+    }
+
+    /// Resolve one typed owner when method lookup missed: TypeScript unique
+    /// implementation, then interface implementations.
+    fn emit_missing_typed_owner(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        call: &Site<'_>,
+        container: &str,
+        score: f64,
+        send: &dyn Fn(&Site<'_>, Relation, &mut dyn FnMut(Relation)),
+        emit: &mut dyn FnMut(Relation),
+    ) -> bool {
+        if from.language != "TypeScript" {
+            return false;
+        }
+        if let Some(imp) = idx.implementation(container, call.method) {
+            return self.emit_owner_method(
+                idx,
+                from,
+                call,
+                container,
+                imp,
+                false,
+                score.min(0.72),
+                UNIQUE_IMPL,
+                send,
+                emit,
+            );
+        }
+        if idx.interfaces.contains(container) {
+            let targets = idx.implementations(container, call.method, None);
+            for &to in targets.iter().filter(|to| to.id != from.id) {
+                send(
+                    call,
+                    call.call(from, to, score.min(0.7), INTERFACE_IMPL, "type_inferred"),
+                    emit,
+                );
+            }
+            return !targets.is_empty();
+        }
+        false
+    }
+
+    fn resolve_typed_owner(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        call: &Site<'_>,
+        container: &str,
+        score: f64,
+        why: &str,
+        send: &dyn Fn(&Site<'_>, Relation, &mut dyn FnMut(Relation)),
+        emit: &mut dyn FnMut(Relation),
+    ) -> bool {
+        if let Some((method, inherited)) = idx.lookup(container, call.method) {
+            return self.emit_owner_method(
+                idx, from, call, container, method, inherited, score, why, send, emit,
+            );
+        }
+        self.emit_missing_typed_owner(idx, from, call, container, score, send, emit)
+    }
+
     fn emit_js_union_owners(
         &self,
         idx: &Index<'_>,
@@ -492,74 +630,106 @@ impl<'a> Calls<'a> {
         emit: &mut dyn FnMut(Relation),
     ) {
         for owner in owners {
-            if let Some((method, inherited)) = idx.lookup(&owner.id, call.method) {
-                if method.id == from.id {
-                    continue;
-                }
-                let method = self.definition(method);
-                let mut confidence = score;
-                let mut reason = why.to_owned();
-                if inherited {
-                    confidence = confidence.min(0.82);
-                    reason.push_str(" (inherited from a base type)");
-                }
-                send(
-                    call,
-                    call.call(from, method, confidence, &reason, "type_inferred"),
-                    emit,
-                );
-                if matches!(
-                    from.language.as_str(),
-                    "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
-                ) && idx.interfaces.contains(owner.id.as_str())
-                {
-                    for to in idx.implementations(&owner.id, call.method, Some(method)) {
-                        if to.id != from.id {
-                            send(
-                                call,
-                                call.call(
-                                    from,
-                                    to,
-                                    confidence.min(0.7),
-                                    INTERFACE_IMPL,
-                                    "type_inferred",
-                                ),
-                                emit,
-                            );
-                        }
-                    }
-                }
-                continue;
-            }
-            if from.language == "TypeScript" {
-                if let Some(imp) = idx.implementation(&owner.id, call.method) {
-                    if imp.id != from.id {
-                        send(
-                            call,
-                            call.call(from, imp, score.min(0.72), UNIQUE_IMPL, "type_inferred"),
-                            emit,
-                        );
-                    }
-                } else if idx.interfaces.contains(owner.id.as_str()) {
-                    for to in idx.implementations(&owner.id, call.method, None) {
-                        if to.id != from.id {
-                            send(
-                                call,
-                                call.call(
-                                    from,
-                                    to,
-                                    score.min(0.7),
-                                    INTERFACE_IMPL,
-                                    "type_inferred",
-                                ),
-                                emit,
-                            );
-                        }
-                    }
-                }
-            }
+            let _ = self.resolve_typed_owner(idx, from, call, &owner.id, score, why, send, emit);
         }
         call.resolved = true;
+    }
+
+    fn js_binding_active(
+        &self,
+        from: &Symbol,
+        js_bindings: Option<&crate::syntax::js_properties::LocalBindings>,
+        callable_range: &std::ops::Range<usize>,
+        name: &str,
+    ) -> bool {
+        if !js(&from.language) {
+            return false;
+        }
+        let root = name.split('.').next().unwrap_or(name);
+        let Some(bindings) = js_bindings else {
+            return false;
+        };
+        bindings.has_special_in(root, callable_range)
+            || ((self.named(root).any(is_type) || self.bindings.contains_key(root))
+                && bindings.has_any_in(root, callable_range))
+    }
+
+    /// One ordered JS/TS shadowing check: parameters, inferred locals, AST
+    /// bindings, live loaders, then the scope scan.
+    fn js_receiver_shadowed(
+        &self,
+        from: &Symbol,
+        vars: &Variables,
+        js_bindings: Option<&crate::syntax::js_properties::LocalBindings>,
+        offset: usize,
+        name: &str,
+        open: Option<usize>,
+    ) -> bool {
+        if !js(&from.language) {
+            return false;
+        }
+        let root = name.split('.').next().unwrap_or(name);
+        if from
+            .parameter_names
+            .as_deref()
+            .is_some_and(|params| params.iter().any(|p| p == root))
+        {
+            return true;
+        }
+        if let Some(pos) = open {
+            if vars.shadow_at(root, pos).is_some() {
+                return true;
+            }
+            if js_bindings.and_then(|b| b.at(root, offset + pos)).is_some() {
+                return true;
+            }
+            let live_local_loader = self.bindings.get(root).is_some_and(|binding| {
+                binding.js_local_loader
+                    && if binding.js_whole_require {
+                        self.js
+                            .get(self.source.path.as_str())
+                            .is_some_and(|scan| scan.require_visible(root, offset + pos))
+                    } else {
+                        binding.js_namespace
+                    }
+            });
+            if !live_local_loader
+                && self
+                    .js
+                    .get(self.source.path.as_str())
+                    .is_some_and(|scan| scan.shadows_receiver(root, offset + pos))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn js_local_typed(
+        &self,
+        from: &Symbol,
+        vars: &Variables,
+        js_bindings: Option<&crate::syntax::js_properties::LocalBindings>,
+        callable_range: &std::ops::Range<usize>,
+        offset: usize,
+        call: &Site<'_>,
+    ) -> bool {
+        if !js(&from.language) {
+            return false;
+        }
+        let root = call.receiver.split('.').next().unwrap_or(call.receiver);
+        if self.js_binding_active(from, js_bindings, callable_range, call.receiver) {
+            call.arg_open
+                .and_then(|pos| js_bindings?.at(root, offset + pos))
+                .is_some_and(|b| {
+                    !matches!(
+                        b.kind,
+                        crate::syntax::js_properties::BindingKind::Value(None)
+                    )
+                })
+        } else {
+            vars.methods.contains_key(call.receiver)
+        }
     }
     // The bare-call scanner excludes names after a dot. Resolve a qualified
     // new expression as a type path, never as a call to its final identifier.
@@ -935,18 +1105,7 @@ impl<'a> Calls<'a> {
             None
         };
         let callable_range = offset..offset + stripped.len();
-        let js_binding_active = |name: &str| -> bool {
-            if !js_like {
-                return false;
-            }
-            let root = name.split('.').next().unwrap_or(name);
-            let Some(bindings) = js_bindings.as_deref() else {
-                return false;
-            };
-            bindings.has_special_in(root, &callable_range)
-                || ((self.named(root).any(is_type) || self.bindings.contains_key(root))
-                    && bindings.has_any_in(root, &callable_range))
-        };
+        let js_bindings_ref = js_bindings.as_deref();
         let pattern = if javascript {
             js_receiver_calls()
         } else if js_like {
@@ -1112,7 +1271,13 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
-                    || (!js_this_prop && js_binding_active(receiver))
+                    || (!js_this_prop
+                        && self.js_binding_active(
+                            from,
+                            js_bindings_ref,
+                            &callable_range,
+                            receiver,
+                        ))
                     || first((receiver, method, capture(open), js_this_prop), &c))
             {
                 calls.push(Site {
@@ -1248,86 +1413,30 @@ impl<'a> Calls<'a> {
         }
         let is_this_dotted =
             |call: &Site<'_>| call.arg_open.is_some_and(|pos| this_dotted.contains(&pos));
-        // JS/TS shadowing consults one ordered list: parameters, inferred
-        // locals, AST bindings, live loaders, then the scope scan.
-        let js_shadowed = |name: &str, open: Option<usize>| -> bool {
-            if !js_like {
-                return false;
-            }
-            let root = name.split('.').next().unwrap_or(name);
-            if from
-                .parameter_names
-                .as_deref()
-                .is_some_and(|params| params.iter().any(|p| p == root))
-            {
-                return true;
-            }
-            if let Some(pos) = open {
-                if vars.shadow_at(root, pos).is_some() {
-                    return true;
-                }
-                if js_bindings
-                    .as_deref()
-                    .and_then(|b| b.at(root, offset + pos))
-                    .is_some()
-                {
-                    return true;
-                }
-                let live_local_loader = self.bindings.get(root).is_some_and(|binding| {
-                    binding.js_local_loader
-                        && if binding.js_whole_require {
-                            self.js
-                                .get(self.source.path.as_str())
-                                .is_some_and(|scan| scan.require_visible(root, offset + pos))
-                        } else {
-                            binding.js_namespace
-                        }
-                });
-                if !live_local_loader
-                    && self
-                        .js
-                        .get(self.source.path.as_str())
-                        .is_some_and(|scan| scan.shadows_receiver(root, offset + pos))
-                {
-                    return true;
-                }
-            }
-            false
-        };
         let send = |call: &Site<'_>, edge: Relation, emit: &mut dyn FnMut(Relation)| {
             if let Some(positions) = &positions {
                 positions.record(self, call, &edge, true, is_this_dotted(call));
             }
             emit(edge);
         };
-        let js_local_typed = |call: &Site<'_>| -> bool {
-            if !js_like {
-                return false;
-            }
-            let root = call.receiver.split('.').next().unwrap_or(call.receiver);
-            if js_binding_active(call.receiver) {
-                call.arg_open
-                    .and_then(|pos| js_bindings.as_deref()?.at(root, offset + pos))
-                    .is_some_and(|b| {
-                        !matches!(
-                            b.kind,
-                            crate::syntax::js_properties::BindingKind::Value(None)
-                        )
-                    })
-            } else {
-                vars.methods.contains_key(call.receiver)
-            }
-        };
         // Qualified calls take precedence over inferred types, including for
         // static methods whose receiver also names a type.
         for call in &mut calls {
             let root = call.receiver.split('.').next().unwrap_or(call.receiver);
-            let js_local_typed = js_local_typed(call);
+            let js_local_typed =
+                self.js_local_typed(from, &vars, js_bindings_ref, &callable_range, offset, call);
             if (js_like
                 && (is_this_dotted(call)
                     || js_local_typed
                     || ((self.named(root).any(is_type) || self.bindings.contains_key(root))
-                        && js_shadowed(call.receiver, call.arg_open))))
+                        && self.js_receiver_shadowed(
+                            from,
+                            &vars,
+                            js_bindings_ref,
+                            offset,
+                            call.receiver,
+                            call.arg_open,
+                        ))))
                 || commonjs(call.receiver)
                 || matches!(from.language.as_str(), "Java" | "C++" | "Kotlin")
                     && call
@@ -1492,7 +1601,9 @@ impl<'a> Calls<'a> {
                     0.8,
                     "method call resolved via typed property receiver",
                 )
-            } else if js_like && js_binding_active(name) {
+            } else if js_like
+                && self.js_binding_active(from, js_bindings_ref, &callable_range, name)
+            {
                 use crate::syntax::js_properties::{BindingKind, BindingSource};
                 let root = name.split('.').next().unwrap_or(name);
                 if let Some(alias) = call.arg_open.and_then(|pos| vars.shadow_at(name, pos)) {
@@ -1507,7 +1618,7 @@ impl<'a> Calls<'a> {
                     )
                 } else if let Some(binding) = call
                     .arg_open
-                    .and_then(|pos| js_bindings.as_deref()?.at(root, offset + pos))
+                    .and_then(|pos| js_bindings_ref?.at(root, offset + pos))
                 {
                     if root != name {
                         // A shadowed namespace root (e.g. `ns.Host.m()` where `ns` is local)
@@ -1578,7 +1689,14 @@ impl<'a> Calls<'a> {
                         }
                         BindingKind::Value(None) => continue,
                     }
-                } else if js_shadowed(name, call.arg_open) {
+                } else if self.js_receiver_shadowed(
+                    from,
+                    &vars,
+                    js_bindings_ref,
+                    offset,
+                    name,
+                    call.arg_open,
+                ) {
                     continue;
                 } else if self.js_imported_alias(name) {
                     continue;
@@ -1624,7 +1742,14 @@ impl<'a> Calls<'a> {
                     Source::Local => (0.85, "method call resolved via inferred receiver type"),
                 };
                 (&owner.id, score, why)
-            } else if js_shadowed(name, call.arg_open) {
+            } else if self.js_receiver_shadowed(
+                from,
+                &vars,
+                js_bindings_ref,
+                offset,
+                name,
+                call.arg_open,
+            ) {
                 // An untyped local or parameter hides any imported or file-level class.
                 continue;
             } else if self.js_imported_alias(name) {
@@ -1711,34 +1836,12 @@ impl<'a> Calls<'a> {
                 resolved = idx.lookup(container, "initialize");
                 reason = "Ruby Class.new call resolved to the class initialize constructor";
             }
-            if resolved.is_none() && from.language == "TypeScript" {
-                resolved = idx
-                    .implementation(container, call.method)
-                    .map(|m| (m, false));
-                confidence = confidence.min(0.72);
-                reason = UNIQUE_IMPL;
-                // TypeScript records no method for an interface member, so a
-                // call through it can only land on the implementations.
-                if resolved.is_none() && idx.interfaces.contains(container) {
-                    let targets = idx.implementations(container, call.method, None);
-                    for &to in targets.iter().filter(|to| to.id != from.id) {
-                        send(
-                            call,
-                            call.call(
-                                from,
-                                to,
-                                confidence.min(0.7),
-                                INTERFACE_IMPL,
-                                "type_inferred",
-                            ),
-                            emit,
-                        );
-                    }
-                    if !targets.is_empty() {
-                        call.resolved = true;
-                        continue;
-                    }
-                }
+            if resolved.is_none()
+                && self
+                    .emit_missing_typed_owner(idx, from, call, container, confidence, &send, emit)
+            {
+                call.resolved = true;
+                continue;
             }
             if resolved.is_none() && matches!(from.language.as_str(), "Java" | "Kotlin") {
                 if let Some(default) = idx.interface_default(container, call.method) {
@@ -1749,69 +1852,18 @@ impl<'a> Calls<'a> {
             let Some((method, inherited)) = resolved else {
                 continue;
             };
-            if method.id == from.id {
-                continue;
+            if self.emit_owner_method(
+                idx, from, call, container, method, inherited, confidence, reason, &send, emit,
+            ) {
+                call.resolved = true;
             }
-            let method = self.definition(method);
-            let inherited_reason;
-            if inherited {
-                confidence = confidence.min(0.82);
-                inherited_reason = format!("{reason} (inherited from a base type)");
-                reason = &inherited_reason;
-            }
-            send(
-                call,
-                call.call(from, method, confidence, reason, "type_inferred"),
-                emit,
-            );
-            if matches!(
-                from.language.as_str(),
-                "Java" | "Kotlin" | "C#" | "Python" | "TypeScript"
-            ) && idx.interfaces.contains(container)
-            {
-                for to in idx.implementations(container, call.method, Some(method)) {
-                    if to.id != from.id {
-                        send(
-                            call,
-                            call.call(
-                                from,
-                                to,
-                                confidence.min(0.7),
-                                INTERFACE_IMPL,
-                                "type_inferred",
-                            ),
-                            emit,
-                        );
-                    }
-                }
-            }
-            if from.language == "TypeScript" && method.signature.trim().starts_with("abstract ") {
-                if let Some(imp) = idx
-                    .implementation(container, call.method)
-                    .filter(|s| s.id != method.id)
-                {
-                    send(
-                        call,
-                        call.call(
-                            from,
-                            imp,
-                            confidence.min(0.72),
-                            UNIQUE_IMPL,
-                            "type_inferred",
-                        ),
-                        emit,
-                    )
-                }
-            }
-            call.resolved = true
         }
         if from.language == "TypeScript" && !from.container_id.is_empty() {
             for call in &calls {
                 let untyped_js_shadow = js_like
                     && call.arg_open.is_some_and(|pos| {
                         let root = call.receiver.split('.').next().unwrap_or(call.receiver);
-                        js_bindings
-                            .as_deref()
+                        js_bindings_ref
                             .and_then(|b| b.at(root, offset + pos))
                             .is_some_and(|b| {
                                 matches!(
@@ -1828,7 +1880,14 @@ impl<'a> Calls<'a> {
                         .arg_open
                         .is_some_and(|pos| vars.shadow_at(call.receiver, pos).is_some())
                     || (variable(call.receiver, call.arg_open).is_none()
-                        && js_shadowed(call.receiver, call.arg_open))
+                        && self.js_receiver_shadowed(
+                            from,
+                            &vars,
+                            js_bindings_ref,
+                            offset,
+                            call.receiver,
+                            call.arg_open,
+                        ))
                 {
                     continue;
                 }
@@ -1902,11 +1961,25 @@ impl<'a> Calls<'a> {
         for call in calls
             .iter()
             .filter(|call| {
-                let js_local_typed = js_local_typed(call);
+                let js_local_typed = self.js_local_typed(
+                    from,
+                    &vars,
+                    js_bindings_ref,
+                    &callable_range,
+                    offset,
+                    call,
+                );
                 !(js_like
                     && (is_this_dotted(call)
                         || js_local_typed
-                        || js_shadowed(call.receiver, call.arg_open)))
+                        || self.js_receiver_shadowed(
+                            from,
+                            &vars,
+                            js_bindings_ref,
+                            offset,
+                            call.receiver,
+                            call.arg_open,
+                        )))
                     && !commonjs(call.receiver)
             })
             .chain(&object_calls)

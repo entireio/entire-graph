@@ -1299,12 +1299,14 @@ fn walk_bindings_node(
         }
         b"method_definition" => {
             let static_method = has_keyword(src, node, b"static");
+            let class_method = parent.is_some_and(|p| p.ty() == b"class_body");
             let body_range = node.start()..node.end();
             record_callable_params(src, node, body_range.clone(), returns, false, out);
             next_ctx.block = body_range.clone();
             next_ctx.function = body_range;
             next_ctx.in_inner = true;
-            if static_method {
+            if static_method || !class_method {
+                // Object-literal methods rebind `this` away from the enclosing class.
                 next_ctx.this_class = None;
             }
         }
@@ -1399,21 +1401,26 @@ fn walk_bindings_node(
                     }
                     if pat.ty() == b"identifier" {
                         let name = text(src, pat);
-                        if let (Some(class_start), Some(value)) = (ctx.this_class, val) {
-                            if let Some(prop) = this_member_property(src, value) {
-                                out.push(
-                                    name,
-                                    LocalBinding {
-                                        range: scope.clone(),
-                                        kind: BindingKind::ThisProperty { class_start, prop },
-                                        source: BindingSource::Property,
-                                        declared: false,
-                                    },
-                                );
-                                continue;
+                        let annotated = annotated_type(child);
+                        // An explicit annotation wins over a `this.prop` alias,
+                        // including `any`/`unknown` and a typed local whose
+                        // property itself has no declared type.
+                        if annotated.is_none() {
+                            if let (Some(class_start), Some(value)) = (ctx.this_class, val) {
+                                if let Some(prop) = this_member_property(src, value) {
+                                    out.push(
+                                        name,
+                                        LocalBinding {
+                                            range: scope.clone(),
+                                            kind: BindingKind::ThisProperty { class_start, prop },
+                                            source: BindingSource::Property,
+                                            declared: false,
+                                        },
+                                    );
+                                    continue;
+                                }
                             }
                         }
-                        let annotated = annotated_type(child);
                         let locals = if annotated.is_some() {
                             HashMap::new()
                         } else {
@@ -1530,9 +1537,10 @@ fn walk_bindings_node(
                             .at(name, node.start())
                             .map(|b| (b.range.end, b.source, b.kind.clone(), b.declared))
                         {
-                            if let (Some(class_start), Some(prop)) =
-                                (ctx.this_class, this_member_property(src, right))
-                            {
+                            let alias = (!declared)
+                                .then(|| ctx.this_class.zip(this_member_property(src, right)))
+                                .flatten();
+                            if let Some((class_start, prop)) = alias {
                                 out.push(
                                     name,
                                     LocalBinding {
