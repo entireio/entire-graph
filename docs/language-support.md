@@ -578,25 +578,35 @@ The lookup gives one of three answers for a path, each with one consequence:
 - Known: the path names a declaration of the repository, which is bound, or
   names none, as a member no container or file declares and no
   `usingnamespace` there brings in: no edge.
-- Outside: the root names something outside the repository: no edge, never a
-  local function or type of the same last name. That is a path rooted in
-  `@import("std")` or `@import("builtin")`, so `std.mem.eql(...)` and
-  `std.heap.ArenaAllocator.init(...)` never bind to a local `eql`, `init` or
-  `ArenaAllocator`, and a parameter of type `std.mem.Allocator` never to a
-  local `Allocator`; a path through `@import("name")` of a package or module
-  that no build step of the repository declares; and a member a container
-  could only bring in through a `usingnamespace` of such a path, as
+- Outside: the root certainly names something outside the repository: no
+  edge, never a local function or type of the same last name. That is a path
+  rooted in `@import("builtin")`, or in `@import("std")` where the repository
+  holds no standard library of its own (no `std/std.zig`), so
+  `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never bind to a
+  local `eql`, `init` or `ArenaAllocator`, and a parameter of type
+  `std.mem.Allocator` never to a local `Allocator`; a file path that climbs
+  above the repository's root; a path through `@import("name")` of a package
+  or module that no build step of the repository may declare, where the
+  repository has a `build.zig`, every Zig file was read whole and every build
+  step names its modules by string literals; and a member a container could
+  only bring in through a `usingnamespace` of such a path, as
   `usingnamespace std.mem;`.
-- Unknown: where the syntax tree cannot decide, the general rules decide as
-  before. That is a path rooted in a value (a variable, parameter or field,
-  as in `list.append()` or `self.helper()`) or in a call (`Gen(u8).Inner`), a
-  member that is a variable, field or constant a container or file declares
-  (`N.cache.clear()`), a module a build step in any file of the repository
-  declares (`b.addModule("mylib", ...)`, `addImport`, or `.name = "mylib"`;
-  any module when a step names one by anything but a string literal) or
-  `@import("root")`, the build's root source file, two equally near
-  declarations of the name, and a path past a walk limit, also in a file the
-  walk limit cut off.
+- Unknown: every other path the lookup cannot resolve; the general rules
+  decide as before. That is a path rooted in a value (a variable, parameter
+  or field, as in `list.append()` or `self.helper()`) or in a call
+  (`Gen(u8).Inner`), a member that is a variable, field or constant a
+  container or file declares (`N.cache.clear()`), a file path in the
+  repository that names no Zig file the inventory read (a generated file, a
+  skipped one, a `.zon` file, a spelling that differs only in case), a
+  committed link to a Zig file in another directory (a link beside its
+  target names the target), a module a build step in any file of the
+  repository declares (`b.addModule("mylib", ...)`, `addImport`,
+  `addOptions`, an entry put into a module table, or `.name = "mylib"`; any
+  module when one of these names a module by anything but a string literal,
+  when a Zig file was skipped, could not be parsed or was cut off by the walk
+  limit, or when the repository has no `build.zig`) or `@import("root")`, the
+  build's root source file, two equally near declarations of the name, and a
+  path past a walk limit, also in a file the walk limit cut off.
 
 A bare call such as `eql(...)` still binds to the local `eql`.
 

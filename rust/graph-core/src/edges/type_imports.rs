@@ -14,12 +14,35 @@ pub(super) struct Index<'a> {
     // The name paths of each Zig file, read from its syntax tree.
     zig: HashMap<&'a str, (&'a File, crate::syntax::zig_paths::Facts)>,
     // The module names the Zig build steps of the workspace declare, and
-    // whether one names a module by anything but a string literal.
+    // whether any name may be declared: a step names a module by anything
+    // but a string literal, or a Zig file was not read whole.
     zig_modules: HashSet<String>,
     zig_any_module: bool,
+    // Whether the workspace holds a `build.zig`, and a `std/std.zig`, the
+    // root of a standard library of its own.
+    zig_build: bool,
+    zig_std: bool,
+    // Each committed symlink to a Zig file of the workspace in the same
+    // directory: link -> target.
+    zig_links: HashMap<&'a str, &'a str>,
     // The signature of each Zig declaration, by symbol id: its index in the
     // `signatures` of its file's name paths.
     zig_signatures: HashMap<&'a str, usize>,
+}
+
+// The directory of `path`.
+fn zig_dir(path: &str) -> &str {
+    path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+// Whether `path` is a Zig build file.
+fn zig_build_file(path: &str) -> bool {
+    path == "build.zig" || path.ends_with("/build.zig")
+}
+
+// Whether `path` is the root file of a Zig standard library.
+fn zig_std_root(path: &str) -> bool {
+    path == "std/std.zig" || path.ends_with("/std/std.zig")
 }
 
 struct PythonModule<'a> {
@@ -861,6 +884,18 @@ impl<'a> Index<'a> {
         if csharp {
             this.csharp_types = this.names.values().cloned().collect();
         }
+        // A link in another directory than its target imports relative to
+        // the link, so the target's own imports may name other files: only a
+        // link beside its target names it.
+        for (link, target) in &inv.aliases {
+            if let Some(&(file, _)) = this.zig.get(target.as_str()) {
+                this.zig_build |= zig_build_file(link);
+                this.zig_std |= zig_std_root(link);
+                if zig_dir(link) == zig_dir(target) {
+                    this.zig_links.insert(link, &file.path);
+                }
+            }
+        }
         this
     }
 
@@ -965,8 +1000,18 @@ impl<'a> Index<'a> {
     // that span for each type; a type with no entry is declared at file level.
     // Tests come from the syntax tree, which also has those in a container.
     fn zig_owners(&mut self, file: &'a File) {
+        self.zig_build |= zig_build_file(&file.path);
+        self.zig_std |= zig_std_root(&file.path);
+        // A file not read whole may hold a build step that declares any
+        // module. A file the inventory skipped has no syntax facts: what a
+        // path into it names is unknown.
+        if file.skip {
+            self.zig_any_module = true;
+            return;
+        }
         // The file's own bytes, which symbol byte ranges count.
         let facts = crate::syntax::zig_paths::read(&file.content);
+        self.zig_any_module |= facts.as_ref().is_none_or(|f| f.cut);
         let tests = facts
             .iter()
             .flat_map(|f| &f.tests)
@@ -1011,9 +1056,27 @@ impl<'a> Index<'a> {
         Some(uses)
     }
 
-    // Whether a Zig build step of the workspace may declare a module `name`.
+    // Whether a module `name` may be declared in the workspace: a Zig build
+    // step declares it or may declare any name, or the workspace holds no
+    // `build.zig`, so that its modules are declared elsewhere, such as on a
+    // compiler command line.
     pub(super) fn zig_module(&self, name: &str) -> bool {
-        self.zig_any_module || self.zig_modules.contains(name)
+        self.zig_any_module || !self.zig_build || self.zig_modules.contains(name)
+    }
+
+    // Whether the workspace holds a standard library of its own, which
+    // `@import("std")` may name.
+    pub(super) fn zig_std(&self) -> bool {
+        self.zig_std
+    }
+
+    // The Zig file of the workspace with syntax facts that the path `path`
+    // names: that file, or the target of a link beside it.
+    pub(super) fn zig_source(&self, path: &str) -> Option<&'a str> {
+        match self.zig.get(path) {
+            Some((file, _)) => Some(&file.path),
+            None => self.zig_links.get(path).copied(),
+        }
     }
 
     // The name paths of a Zig file, read from its syntax tree.

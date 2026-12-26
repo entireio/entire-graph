@@ -22,6 +22,11 @@ pub fn open() u8 {
     return 0;
 }
 
+file "build.zig" 40
+pub fn build(b: *B) void {
+    _ = b;
+}
+
 file "control.lua" 128
 local m = require("m")
 

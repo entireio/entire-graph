@@ -7,9 +7,11 @@
 //!   is bound; or the tree shows that it names none, such as a member that a
 //!   container and everything its `usingnamespace` brings in lack: no edge.
 //! - Outside: the root certainly names something outside the repository
-//!   (`std`, `builtin`, a package or module import that resolves to no
-//!   repository file, a `usingnamespace` of such): no edge, never a same-file
-//!   function or type of the last name.
+//!   (`std` where the repository holds no standard library, `builtin`, a
+//!   file path that climbs above the repository's root, a package that no
+//!   build file of the repository may declare, a `usingnamespace` of such):
+//!   no edge, never a same-file function or type of the last name. Any other
+//!   path the lookup cannot resolve is Unknown.
 //! - Unknown: anything the tree cannot decide (a root that is a value or a
 //!   call, a member that is a variable or field, two equally near
 //!   candidates, a walk limit): the general rules decide, as without this
@@ -199,19 +201,41 @@ impl<'a, 's> Paths<'a, 's> {
             return Named::Unknown;
         }
         match root {
-            // A file path names that file, outside the repository when the
-            // path leaves it; `std` and `builtin` are the compiler's. `root`,
-            // the build's root source file, is in the repository but not
-            // known here. Any other name is a package or a module a build
-            // declares: outside the repository unless a build file of the
-            // repository declares a module of that name, which may map it to
-            // a file of the repository.
-            Root::Import(spec) if spec.ends_with(".zig") => match join(&file.path, spec) {
-                Some(target) => self.inside(&target, None, members, depth),
-                None => Named::Outside,
-            },
-            Root::Import(spec) if matches!(spec.as_str(), "std" | "builtin") => Named::Outside,
-            Root::Import(spec) if spec == "root" || self.types.zig_module(spec) => Named::Unknown,
+            // A file path names that file, outside the repository only when
+            // the path climbs above the repository's root: Zig joins the
+            // path to the importing file's directory by its text. A path in
+            // the repository names a Zig file of the workspace, directly or
+            // through a link beside it, or something unknown, such as a
+            // generated file, one the inventory skipped or a `.zon` file.
+            Root::Import(spec) if spec.ends_with(".zig") || spec.ends_with(".zon") => {
+                match join(&file.path, spec) {
+                    None => Named::Outside,
+                    Some(target) => match self.types.zig_source(&target) {
+                        Some(path) if spec.ends_with(".zig") => {
+                            self.inside(path, None, members, depth)
+                        }
+                        _ => Named::Unknown,
+                    },
+                }
+            }
+            // `builtin` is the module the compiler generates for each
+            // compilation, `std` its standard library, unless the
+            // repository holds one of its own. The compiler reserves both
+            // names, and `root`, the build's root source file, which is in
+            // the repository but not known here.
+            Root::Import(spec) if spec == "builtin" || (spec == "std" && !self.types.zig_std()) => {
+                Named::Outside
+            }
+            // Any other name is a package or a module a build declares:
+            // outside the repository only when the workspace's build files
+            // were read whole, name no module but by string literals, and
+            // none of them names this one, which may map it to a file of
+            // the repository.
+            Root::Import(spec)
+                if spec == "std" || spec == "root" || self.types.zig_module(spec) =>
+            {
+                Named::Unknown
+            }
             Root::Import(_) => Named::Outside,
             Root::Unknown => Named::Unknown,
             // `@This()` is the innermost container enclosing it in the
@@ -392,8 +416,9 @@ impl<'a, 's> Paths<'a, 's> {
                 (Some(s), None) => owner = Some(s),
                 (Some(_), Some(_)) => return Named::Unknown,
                 (None, _) => {
+                    // A file without syntax facts may declare anything.
                     let Some((file, facts)) = self.types.zig_file(path) else {
-                        return Named::Outside;
+                        return Named::Unknown;
                     };
                     // Past the walk limit a declaration may be missing.
                     if facts.cut {
@@ -444,7 +469,7 @@ impl<'a, 's> Paths<'a, 's> {
             None => self
                 .types
                 .zig_file(path)
-                .map_or(Named::Outside, |(f, _)| Named::File(&f.path)),
+                .map_or(Named::Unknown, |(f, _)| Named::File(&f.path)),
         }
     }
 

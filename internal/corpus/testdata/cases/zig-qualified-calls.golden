@@ -1,7 +1,8 @@
-stats files=9 parsed=9 symbols=63 relations=115 partial_failures=0 completeness=ok
+stats files=10 parsed=10 symbols=64 relations=116 partial_failures=0 completeness=ok
 languages Lua=semantic Zig=semantic
 file "answers.zig" Zig
 file "box.zig" Zig
+file "build.zig" Zig
 file "control.lua" Lua
 file "lib/sub.zig" Zig
 file "local.zig" Zig
@@ -17,6 +18,7 @@ symbol Zig:answers.zig:function:viaOther 8-10 "fn viaOther() void"
 symbol Zig:answers.zig:function:viaValue 11-16 "fn viaValue() void"
 symbol Zig:answers.zig:struct:N 12-14 "const N = struct { var cache = Cache{}; }" in Zig:answers.zig:function:viaValue
 symbol Zig:box.zig:function:open 1-3 "pub fn open() u8"
+symbol Zig:build.zig:function:build 1-3 "pub fn build(b: *B) void"
 symbol Lua:control.lua:function:eql 1-5 "local function eql(a, b)"
 symbol Lua:control.lua:function:run 5-9 "function run()"
 symbol Zig:lib/sub.zig:function:run 1-3 "pub fn run() u8"
@@ -121,6 +123,7 @@ DEFINES file:answers.zig -> Zig:answers.zig:method:Cache.clear exact 1 file/symb
 DEFINES file:answers.zig -> Zig:answers.zig:struct:Cache exact 1 file/symbol
 DEFINES file:answers.zig -> Zig:answers.zig:struct:N exact 1 file/symbol
 DEFINES file:box.zig -> Zig:box.zig:function:open exact 1 file/symbol
+DEFINES file:build.zig -> Zig:build.zig:function:build exact 1 file/symbol
 DEFINES file:control.lua -> Lua:control.lua:function:eql exact 1 file/symbol
 DEFINES file:control.lua -> Lua:control.lua:function:run exact 1 file/symbol
 DEFINES file:lib/sub.zig -> Zig:lib/sub.zig:function:run exact 1 file/symbol
@@ -188,4 +191,4 @@ USES_TYPE Zig:main.zig:method:A.make -> Zig:main.zig:struct:A exact 0.85 file/sy
 USES_TYPE Zig:main.zig:method:A.make -> Zig:main.zig:struct:Inner exact 0.85 file/symbol
 USES_TYPE Zig:main.zig:method:ArenaAllocator.init -> Zig:main.zig:struct:ArenaAllocator exact 0.85 file/symbol
 USES_TYPE Zig:main.zig:method:Inner.init -> Zig:main.zig:struct:Inner exact 0.85 file/symbol
-records sha256 bd279d929cd50ed40e65434765ae467f3f9f11cf3f846d48b077fadc06a77d96
+records sha256 a5d32e45529297d56df1a0d205e4d45900fa26456e2527d4254921a3e239c817

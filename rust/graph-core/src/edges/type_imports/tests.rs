@@ -4814,7 +4814,14 @@ fn viaState() void {
     let named = "pub fn add(b: *B, name: []const u8) void {\n    _ = b.addModule(name, .{});\n}\n";
     for (deps, edge) in [(helper, true), (named, true), ("", false)] {
         for full in [true, false] {
-            let of = zig_edges(full, &[("a.zig", caller), ("src/deps.zig", deps)]);
+            let of = zig_edges(
+                full,
+                &[
+                    ("a.zig", caller),
+                    ("src/deps.zig", deps),
+                    ("build.zig", "pub fn build(b: *B) void {\n    _ = b;\n}\n"),
+                ],
+            );
             let want = if edge {
                 vec![(
                     "CALLS".to_owned(),
@@ -4924,5 +4931,192 @@ fn declaresOnly() void {
             "full={full}"
         );
         assert_eq!(from("declaresOnly"), [], "full={full}");
+    }
+}
+
+// Outside is the answer only where the repository cannot hold what a path
+// names; every other path the lookup cannot resolve is Unknown, and keeps
+// the edges of the general rules, as without the lookup: here the call of
+// the same-file `eql`. One case per place that answers Outside, each beside
+// the evidence that keeps it Outside.
+#[test]
+fn zig_outside_only_where_the_repository_cannot_hold_the_path() {
+    let build = "pub fn build(b: *B) void {\n    _ = b;\n}\n";
+    // The edges of `f` in `sub/a.zig`, which calls `m.<path>()` for
+    // `const m = <root>`, beside `files`, with `edit` applied to the
+    // inventory.
+    let edges = |call: &str, files: &[(&str, &str)], full: bool, edit: &dyn Fn(&mut Inventory)| {
+        let (root, path) = call.split_once(").").unwrap();
+        let path = path.trim_end_matches("();");
+        let caller = format!(
+            "const m = {root});\nfn eql() void {{}} // eql\nfn f() void {{\n    m.{path}();\n}}\n"
+        );
+        let mut all = vec![("sub/a.zig", "Zig", caller.as_str())];
+        all.extend(files.iter().map(|&(p, s)| (p, "Zig", s)));
+        let mut inv = parsed(full, &all);
+        edit(&mut inv);
+        let of = zig_edges_of(inv);
+        of("sub/a.zig", line_of(&caller, "fn f("))
+    };
+    let local = || {
+        vec![(
+            "CALLS".to_owned(),
+            "exact".to_owned(),
+            ("sub/a.zig".to_owned(), 2),
+        )]
+    };
+    let none = |_: &mut Inventory| {};
+    for full in [true, false] {
+        // A file path above the repository's root: Outside. One in the
+        // repository that names no Zig file of the workspace (a generated
+        // file, a `.zon` file, a spelling that differs in case only on a
+        // file system that ignores case) is Unknown.
+        let up = edges(
+            "@import(\"../../x.zig\").eql();",
+            &[("build.zig", build)],
+            full,
+            &none,
+        );
+        assert_eq!(up, [], "full={full}");
+        for import in ["../gen.zig", "missing.zig", "data.zon", "Util.zig"] {
+            let call = format!("@import(\"{import}\").eql();");
+            let got = edges(
+                &call,
+                &[
+                    ("build.zig", build),
+                    ("sub/util.zig", "pub fn go() void {}\n"),
+                ],
+                full,
+                &none,
+            );
+            assert_eq!(got, local(), "{import} full={full}");
+        }
+        // A committed link beside its target names the target; a link in
+        // another directory imports relative to the link: Unknown.
+        let real = "pub fn eql() void {} // real\n";
+        let link = |link: &'static str, target: &'static str| {
+            move |inv: &mut Inventory| {
+                inv.aliases.insert(link.into(), target.into());
+            }
+        };
+        let through = edges(
+            "@import(\"link.zig\").eql();",
+            &[("build.zig", build), ("sub/real.zig", real)],
+            full,
+            &link("sub/link.zig", "sub/real.zig"),
+        );
+        assert_eq!(
+            through,
+            [(
+                "CALLS".to_owned(),
+                "import_resolved".to_owned(),
+                ("sub/real.zig".to_owned(), 1)
+            )],
+            "full={full}"
+        );
+        let away = edges(
+            "@import(\"link.zig\").eql();",
+            &[("build.zig", build), ("lib/real.zig", real)],
+            full,
+            &link("sub/link.zig", "lib/real.zig"),
+        );
+        assert_eq!(away, local(), "full={full}");
+        // A file the inventory skipped has no syntax facts: Unknown, and it
+        // may hold a build step that declares any module.
+        let skip = |inv: &mut Inventory| {
+            for f in inv.files.iter_mut().filter(|f| f.path == "sub/big.zig") {
+                f.skip = true;
+                f.content.clear();
+                f.symbols.clear();
+            }
+        };
+        let big = [
+            ("build.zig", build),
+            ("sub/big.zig", "pub fn go() void {}\n"),
+        ];
+        assert_eq!(
+            edges("@import(\"big.zig\").eql();", &big, full, &skip),
+            local(),
+            "full={full}"
+        );
+        assert_eq!(
+            edges("@import(\"core\").eql();", &big, full, &skip),
+            local(),
+            "full={full}"
+        );
+        // So does a `usingnamespace` of such a file.
+        let using = "const U = struct {\n    pub usingnamespace @import(\"missing.zig\");\n};\n";
+        let got = edges(
+            "@import(\"u.zig\").U.eql();",
+            &[("build.zig", build), ("sub/u.zig", using)],
+            full,
+            &none,
+        );
+        assert_eq!(got, local(), "full={full}");
+        // `std`: Outside, unless the repository holds a standard library
+        // of its own. `builtin` is always the compiler's.
+        let std_root = [
+            ("build.zig", build),
+            ("lib/std/std.zig", "pub const mem = struct {};\n"),
+        ];
+        assert_eq!(
+            edges(
+                "@import(\"std\").mem.eql();",
+                &[("build.zig", build)],
+                full,
+                &none
+            ),
+            [],
+            "full={full}"
+        );
+        assert_eq!(
+            edges("@import(\"std\").mem.eql();", &std_root, full, &none),
+            local(),
+            "full={full}"
+        );
+        assert_eq!(
+            edges("@import(\"builtin\").eql();", &std_root, full, &none),
+            [],
+            "full={full}"
+        );
+        // A package: Outside only where the workspace has a build file,
+        // every Zig file was read whole, and no build step names a module
+        // but by a string literal, nor this one.
+        assert_eq!(
+            edges(
+                "@import(\"core\").eql();",
+                &[("build.zig", build)],
+                full,
+                &none
+            ),
+            [],
+            "full={full}"
+        );
+        assert_eq!(
+            edges("@import(\"core\").eql();", &[], full, &none),
+            local(),
+            "full={full}"
+        );
+        for step in [
+            "const dep_name = \"core\";\npub fn build(b: *B) void {\n    _ = b.createModule(.{ .imports = &.{.{ .name = dep_name, .module = b.dep }} });\n}\n",
+            "pub fn build(b: *B) void {\n    b.exe.root_module.addOptions(\"core\", b.opts);\n}\n",
+            "pub fn build(b: *B) void {\n    b.modules.put(\"core\", b.m) catch {};\n}\n",
+            "pub fn build(b: *B) void {\n    b.m.import_table.put(b.name, b.d) catch {};\n}\n",
+        ] {
+            let got = edges("@import(\"core\").eql();", &[("build.zig", step)], full, &none);
+            assert_eq!(got, local(), "{step} full={full}");
+        }
+        let deep = format!(
+            "{}{}",
+            "const S = struct {\n".repeat(3_000),
+            "};\n".repeat(3_000)
+        );
+        let got = edges(
+            "@import(\"core\").eql();",
+            &[("build.zig", build), ("deep.zig", &deep)],
+            full,
+            &none,
+        );
+        assert_eq!(got, local(), "full={full}");
     }
 }
