@@ -62,6 +62,65 @@ fn assert_calls(files: &[(&str, &str)], expected: &[&str]) {
     }
 }
 
+#[test]
+fn recursive_siblings_bind_both_ways_only_inside_their_module() {
+    let source = r#"let step n = n
+module Other = struct let step n = n + 1 end
+module Path = struct
+  module Steps = struct
+    let before n = step n
+    let rec first n = if n = 0 then 0 else step (n - 1)
+    and step n = last n
+    and last n = first n
+    let after n = step n
+    let shadow step n = step n
+  end
+  let outside n = step n
+end
+"#;
+    assert_calls(
+        &[("path.ml", source)],
+        &[
+            "path.ml:method:Path.outside -> path.ml:function:step",
+            "path.ml:method:Steps.after -> path.ml:method:Steps.step",
+            "path.ml:method:Steps.before -> path.ml:function:step",
+            "path.ml:method:Steps.first -> path.ml:method:Steps.step",
+            "path.ml:method:Steps.last -> path.ml:method:Steps.first",
+            "path.ml:method:Steps.step -> path.ml:method:Steps.last",
+        ],
+    );
+}
+
+#[test]
+fn same_line_recursive_siblings_own_only_their_own_calls() {
+    let source = r#"module Pair = struct
+  let rec left n = right n and right n = if n = 0 then 0 else left (n - 1)
+  let rec a n = (let b x = x in b n) and b n = a n
+end
+"#;
+    for full in [false, true] {
+        let (inv, rows) = populated(&[("pair.ml", source)], full);
+        let symbols = &inv.files[0].symbols;
+        let symbol = |id: &str| symbols.iter().find(|s| s.id == id).unwrap();
+        let mut calls = Vec::new();
+        for r in rows.iter().filter(|r| r.kind == "CALLS") {
+            let (from, to) = (symbol(&r.from_id), symbol(&r.to_id));
+            assert_eq!(r.resolution, "exact");
+            assert_eq!(from.container_id, to.container_id);
+            calls.push((from.name.as_str(), to.name.as_str()));
+        }
+        calls.sort_unstable();
+        assert_eq!(calls, [("b", "a"), ("left", "right"), ("right", "left")]);
+        let left = symbols.iter().find(|s| s.name == "left").unwrap();
+        assert_eq!(left.signature, "let rec left n = right n");
+        let right = symbols.iter().find(|s| s.name == "right").unwrap();
+        assert_eq!(
+            right.signature,
+            "and right n = if n = 0 then 0 else left (n - 1)"
+        );
+    }
+}
+
 const SHAPES: &str = r#"module Square = struct
   let make s = s
   let area s = s * s

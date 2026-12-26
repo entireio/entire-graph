@@ -311,6 +311,14 @@ impl Scope<'_> {
     }
 
     fn visible_at(&self, binding: &Symbol, at: usize) -> bool {
+        if binding.kind == "method"
+            && self
+                .tree()
+                .and_then(|tree| tree.recursive_groups.get(&binding.source_start_byte))
+                .is_some_and(|group| group.contains(&at))
+        {
+            return true;
+        }
         if binding.source_end_byte <= at {
             return binding.kind == "function";
         }

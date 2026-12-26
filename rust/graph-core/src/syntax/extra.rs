@@ -775,6 +775,25 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
             }
             continue;
         }
+        if lang == Language::OCaml && n.ty() == b"value_definition" && ctx.owner.is_some() {
+            if let Some(members) = ocaml_modules::recursive_members(n, n.parent(), src) {
+                for member in members {
+                    let row = out.emit(
+                        member.binding,
+                        Method,
+                        ctx.owner,
+                        member.name.text(src),
+                        ELEMENT,
+                    );
+                    let line = unsafe { ts_node_start_point(member.keyword).row as usize + 1 };
+                    out.elements
+                        .insert(row, (member.keyword.start(), member.binding.end(), line));
+                }
+                ctx.local = true;
+                stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
+                continue;
+            }
+        }
         if ctx.owner.is_some() {
             let names = fields(n, src, lang, ctx.local);
             if !names.is_empty() {
@@ -1123,9 +1142,9 @@ pub(super) fn adjust(
             }
         }
         Language::Hcl => return super::hcl::adjust(row, src, e),
-        Language::Php if n.ty() == b"enum_case" && row.kind == Kind::Variable => {
-            // Publish the span a class constant's const_element would have:
-            // from the name through the value, which the mask blanked.
+        Language::Php | Language::OCaml if row.flags & ELEMENT != 0 => {
+            // A PHP constant includes the value the mask blanked. An OCaml
+            // binding includes its keyword and ends before the next member.
             let Some((start, end, line)) = element else {
                 return e;
             };

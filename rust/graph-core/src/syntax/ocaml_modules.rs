@@ -26,6 +26,9 @@ pub(crate) struct Modules {
     /// The names binding forms other than items introduce, each with the
     /// code it is in effect for.
     pub binders: Vec<Binder>,
+    /// Each named member starts at its own `let` or `and`, but is visible
+    /// throughout the same recursive definition, including earlier bodies.
+    pub recursive_groups: HashMap<usize, Range<usize>>,
     /// Every first-class module unpacked with `(val e : S)`: its `val`
     /// binds no name.
     pub packed: Vec<Range<usize>>,
@@ -258,6 +261,47 @@ impl Modules {
     }
 }
 
+/// One binding in a module's `let rec ... and ...` item. The keyword is a
+/// sibling of the binding in the tree, outside the binding's own span.
+pub(super) struct Member {
+    pub keyword: Node,
+    pub binding: Node,
+    pub name: Node,
+}
+
+/// Split only intact groups of simple names directly in a structure.
+/// File-level definitions and local `let ... in` expressions keep their
+/// existing representation.
+pub(super) fn recursive_members(n: Node, parent: Option<Node>, src: &[u8]) -> Option<Vec<Member>> {
+    if parent?.ty() != b"structure" || n.has_error() {
+        return None;
+    }
+    let children = n.all_children();
+    if !children.iter().any(|c| c.ty() == b"rec") {
+        return None;
+    }
+    let mut keyword = Some(n);
+    let mut members = Vec::new();
+    for child in children {
+        match child.ty() {
+            b"and" => keyword = Some(child),
+            b"let_binding" => {
+                let name = child.field(b"pattern")?;
+                if name.ty() != b"value_name" || name.text(src) == b"_" {
+                    return None;
+                }
+                members.push(Member {
+                    keyword: keyword.take()?,
+                    binding: child,
+                    name,
+                });
+            }
+            _ => {}
+        }
+    }
+    (members.len() > 1).then_some(members)
+}
+
 /// None when the tree has an error, so no module of the file is known.
 pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     let masked = module_sites::parse_text(Language::OCaml, src);
@@ -377,7 +421,11 @@ pub(crate) fn read(src: &[u8]) -> Option<Modules> {
     let mut stack = vec![(root, None::<Node>, root)];
     while let Some((n, parent, item)) = stack.pop() {
         let children = n.children();
-        for (pattern, scope, values) in super::call_sites::ocaml::patterns(n, || parent, &children)
+        let group = |start, range| {
+            out.recursive_groups.insert(start, range);
+        };
+        for (pattern, scope, values) in
+            super::call_sites::ocaml::patterns(n, || parent, &children, src, group)
         {
             if values {
                 let mut names = Vec::new();
