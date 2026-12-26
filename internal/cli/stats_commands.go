@@ -107,7 +107,9 @@ func (b *codexBatch) shellBatch(ctx context.Context, script string, depth int) {
 func (b *codexBatch) shellBatchIn(ctx context.Context, script string, depth int, dirPrefix string) {
 	ambiguous := sem.WalkShellStages(ctx, script, func(cmd sem.ShellStage) bool {
 		stage := cmd.Source
-		if !cmd.Attributed || !textFilters(cmd.Pipe) {
+		// A wrapper such as time, env or sudo may print, move or not run
+		// the command it wraps.
+		if !cmd.Attributed || commandPrefixes[cmd.Name] || !textFilters(cmd.Pipe) {
 			// The command may not have run, or not as written. Keep the
 			// output visible without counting a call or pricing a result.
 			words := strings.Join(append([]string{cmd.Name}, cmd.Args...), " ")

@@ -459,7 +459,8 @@ loop, `case`, group, subshell, background job, negation, command or process
 substitution around the command; an expansion other than a literal or a simple
 variable in its words, such as `${X:?}`; a command joined inside a
 here-document redirect; a glob or brace word in a filter or a `cd` target;
-a nested shell started with options other than `-c` or `-lc`; a pipe into
+a nested shell started with options other than `-c` or `-lc`; a wrapper such
+as `time`, `env`, `sudo` or `xargs` in front of the command; a pipe into
 any other filter; any other command before
 it; and a script that does not parse. So `die() { exit 1; }; entire graph query` and `set -e; entire graph
 query` count no call, while `cd sub && entire graph query` and
