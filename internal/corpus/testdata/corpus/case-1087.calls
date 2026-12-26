@@ -1,0 +1,3 @@
+Plain.id overrides Base.id without constructing the class declared on the same line
++ OVERRIDES Scala:Point.scala:method:Plain.id -> Scala:Show.scala:method:Base.id exact
+- CONSTRUCTS Scala:Point.scala:method:Plain.id -> Scala:Point.scala:class:Plain

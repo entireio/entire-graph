@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 const cliFakeGitMarkerEnv = "ENTIRE_GRAPH_CLI_TEST_FAKE_GIT_MARKER"
@@ -19,7 +21,7 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(marker, []byte("started"), 0o600)
 		os.Exit(23)
 	}
-	os.Exit(m.Run())
+	os.Exit(testenv.OfflineGit(m.Run))
 }
 
 func installCLIFakeGitMarker(t *testing.T) string {

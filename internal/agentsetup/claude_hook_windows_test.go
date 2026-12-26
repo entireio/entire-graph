@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/entireio/entire-graph/internal/testenv"
 	"golang.org/x/sys/windows"
 )
 
@@ -36,7 +37,7 @@ func TestMain(m *testing.M) {
 		fmt.Print("hook-context")
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(testenv.OfflineGit(m.Run))
 }
 
 // Windows PowerShell 5.1 exits before evaluating -Command if it starts

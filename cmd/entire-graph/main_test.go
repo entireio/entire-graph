@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 // runMainEnv makes the test binary re-execute its own main() instead of running
@@ -25,7 +27,7 @@ func TestMain(m *testing.M) {
 		main()
 		return
 	}
-	os.Exit(m.Run())
+	os.Exit(testenv.OfflineGit(m.Run))
 }
 
 // TestFatalErrorEscapesTerminalControlBytes pins the last unescaped sink.

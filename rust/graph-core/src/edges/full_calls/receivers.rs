@@ -1,4 +1,6 @@
 use super::*;
+mod csharp;
+pub(in crate::edges) use csharp::CsharpFacts;
 mod declared;
 #[cfg(test)]
 mod js_property_tests;
@@ -9,10 +11,12 @@ mod extensions;
 mod idioms;
 pub(super) mod kotlin;
 mod swift;
+mod zig;
 pub(in crate::edges) use dynamic::php_mask;
 pub(super) use dynamic::php_properties;
 pub(super) use swift::swift_annotations;
 use variables::{Source, Variables};
+pub(in crate::edges) use zig::ZigSites;
 
 const UNIQUE_IMPL: &str =
     "interface-typed receiver call resolved to the unique TypeScript implementation";
@@ -331,9 +335,26 @@ impl<'a> Calls<'a> {
     }
     fn receiver_types<'s>(
         &'s self,
+        csharp_access: bool,
         source: &File,
         from: &Symbol,
         name: &str,
+    ) -> (
+        type_imports::Choice<'a>,
+        impl Iterator<Item = &'a Symbol> + Clone + 's,
+    ) {
+        self.receiver_types_in(csharp_access, source, from, name, false)
+    }
+    // Like `receiver_types`. A Zig type is chosen by scope only for a call
+    // `T.m()` whose path is a `Member` (`zig_scoped`); any other Zig
+    // receiver is left to the general rules.
+    fn receiver_types_in<'s>(
+        &'s self,
+        csharp_access: bool,
+        source: &File,
+        from: &Symbol,
+        name: &str,
+        zig_scoped: bool,
     ) -> (
         type_imports::Choice<'a>,
         impl Iterator<Item = &'a Symbol> + Clone + 's,
@@ -345,6 +366,22 @@ impl<'a> Calls<'a> {
                 name,
             )))
             .filter(|s| is_type(s));
+        // A C# type the caller cannot access takes no part in the lookup.
+        let caller = (csharp_access && source.language == "C#")
+            .then(|| {
+                let scopes = self.lexical(&from.file_path)?;
+                self.csharp_caller(source, &scopes, from.source_start_byte)
+            })
+            .flatten()
+            .map(std::rc::Rc::new);
+        let candidates = candidates.filter(move |s| {
+            caller
+                .as_ref()
+                .is_none_or(|caller| self.csharp_type_accessible(s, caller))
+        });
+        if source.language == "Zig" && !zig_scoped {
+            return (type_imports::Choice::Unconstrained, candidates);
+        }
         if source.language == "Python" && source.path == self.source.path {
             let (root, attribute) = name
                 .split_once('.')
@@ -410,7 +447,7 @@ impl<'a> Calls<'a> {
                 continue;
             }
             let name: String = cap[1].split_whitespace().collect();
-            let (choice, _) = self.receiver_types(self.source, from, &name);
+            let (choice, _) = self.receiver_types(false, self.source, from, &name);
             choice.emit_constructor(|to, confidence, reason, resolution| {
                 let first = seen.insert(&to.id);
                 if !first && self.sites.is_none() {
@@ -451,6 +488,17 @@ impl<'a> Calls<'a> {
         name: &str,
         method: Option<&str>,
     ) -> Option<&'a Symbol> {
+        self.nearest_in(idx, from, name, method, false)
+    }
+    // Like `nearest`, with `zig_scoped` as in `receiver_types_in`.
+    fn nearest_in(
+        &self,
+        idx: &Index<'_>,
+        from: &Symbol,
+        name: &str,
+        method: Option<&str>,
+        zig_scoped: bool,
+    ) -> Option<&'a Symbol> {
         // A field's spelling belongs to its declaration, which can be in a
         // different file from the call. Never apply the caller's imports
         // or proximity ranking to that type.
@@ -459,7 +507,7 @@ impl<'a> Calls<'a> {
         } else {
             self.modules.file(&from.file_path)?
         };
-        let (choice, candidates) = self.receiver_types(source, from, name);
+        let (choice, candidates) = self.receiver_types_in(true, source, from, name, zig_scoped);
         let owner = choice.or_else(|| {
             candidates.clone().min_by_key(|s| {
                 (
@@ -710,6 +758,12 @@ impl<'a> Calls<'a> {
             }
         }
         self.declared_calls(idx, from, &stripped, offset, &mut vars, emit);
+        // The Zig calls whose receiver's type the syntax tree decides.
+        let zig_typed = if from.language == "Zig" {
+            self.zig_typed_calls(idx, from, block, offset, emit)
+        } else {
+            HashSet::new()
+        };
         let mut seen = HashSet::new();
         let mut positions = self
             .sites
@@ -727,7 +781,13 @@ impl<'a> Calls<'a> {
                 .get(&(offset + open))
                 .map(String::as_str)
         };
+        // The C# file's lexical scopes, held here so a receiver chain can
+        // borrow from them; `lexical` parses the file once per source file.
+        let csharp_scopes = std::cell::OnceCell::new();
         let mut calls = Vec::new();
+        // The argument list of each Zig call `T.m()` whose path is a
+        // `Member`, the only receivers whose type Zig chooses by scope.
+        let mut zig_members = HashSet::new();
         let mut object_calls = Vec::new();
         let mut property_calls = Vec::new();
         // Kotlin sites whose receiver follows a dot, as in ui.Fallback.icon():
@@ -735,6 +795,9 @@ impl<'a> Calls<'a> {
         let mut dotted = HashSet::new();
         // Of those, sites after `this.`, which name a property of the class.
         let mut this_dotted = HashSet::new();
+        // C# bare receivers named like a type nested in a `using static`
+        // target, by call site: the type the whole name lookup finds there.
+        let mut csharp_static_nested = HashMap::new();
         let this_prefix = |start: usize| {
             stripped[..start]
                 .trim_end()
@@ -854,16 +917,69 @@ impl<'a> Calls<'a> {
                     }
                 }
             }
-            if from.language == "C#"
-                && stripped[..raw.start()]
-                    .trim_end()
-                    .ends_with(['.', '?', ')', ']'])
+            // What `csharp_static_nested` finds for a bare C# receiver.
+            let mut nested = None;
+            // A Zig call through a namespace path is the direct pass's: it
+            // binds only to what the path names.
+            let zig = (from.language == "Zig")
+                .then(|| c.get(2).and_then(|m| self.zig_call(offset + m.start())))
+                .flatten();
+            if matches!(
+                zig,
+                Some(
+                    zig_paths::Named::To(_) | zig_paths::Named::Outside | zig_paths::Named::Absent
+                )
+            ) || c
+                .get(2)
+                .is_some_and(|m| zig_typed.contains(&(offset + m.start())))
             {
                 continue;
             }
-            let receiver = self.qualified_receiver(&stripped, raw);
+            let receiver = if from.language == "C#" {
+                let before = stripped[..raw.start()].trim_end();
+                if before.ends_with('.') {
+                    // After a dot only a type path, as in `Outer.Inner.Ping()`,
+                    // is a receiver this pass can type. Its last segment is
+                    // a declared type; only then is the file's tree read.
+                    if self.csharp_types(raw.as_str()).next().is_none() {
+                        continue;
+                    }
+                    let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
+                    let at = offset + raw.start();
+                    match self.csharp_type_receiver(idx, from, scopes.as_deref(), at) {
+                        Some(path) => path,
+                        None => continue,
+                    }
+                } else if before.ends_with(['?', ')', ']']) {
+                    continue;
+                } else {
+                    // A nested type `using static` imports is hidden by any
+                    // value of its name, as an event is in `Foo.Invoke()`.
+                    // The tree is read only where such a directive applies.
+                    let at = offset + raw.start();
+                    if self
+                        .type_imports
+                        .csharp_static_types(&from.file_path, at)
+                        .next()
+                        .is_some()
+                    {
+                        let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
+                        nested =
+                            self.csharp_static_nested(from, scopes.as_deref(), raw.as_str(), at);
+                    }
+                    self.qualified_receiver(&stripped, raw)
+                }
+            } else {
+                self.qualified_receiver(&stripped, raw)
+            };
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
+            if let Some(found) = nested {
+                csharp_static_nested.insert(open, found);
+            }
+            if matches!(zig, Some(zig_paths::Named::Member)) {
+                zig_members.insert(open);
+            }
             if python && self.python_object_name(idx, receiver) {
                 // Never use the merged module fallback for a name that
                 // denotes an object in another scope. Module calls are
@@ -932,6 +1048,9 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
+                    // Each such C# site keeps its own lookup: a local of
+                    // one call site does not hide the type at another.
+                    || csharp_static_nested.contains_key(&open)
                     || first((receiver, method, capture(open)), &c))
             {
                 calls.push(Site {
@@ -1073,7 +1192,9 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
-            let (choice, mut types) = self.receiver_types(self.source, from, call.receiver);
+            let member = call.arg_open.is_some_and(|pos| zig_members.contains(&pos));
+            let (choice, mut types) =
+                self.receiver_types_in(true, self.source, from, call.receiver, member);
             if types.next().is_some() && !matches!(choice, type_imports::Choice::Unconstrained) {
                 // The typed pass below must choose the owner before looking up a method.
                 continue;
@@ -1222,19 +1343,26 @@ impl<'a> Calls<'a> {
                     continue;
                 };
                 protocol = owner.kind == "protocol";
-                let (score, why) = match source {
-                    Source::Parameter => {
-                        (0.83, "method call resolved via typed parameter receiver")
-                    }
-                    Source::Factory => (
-                        0.77,
-                        "method call resolved via assigned returned receiver type",
-                    ),
-                    Source::Property => (0.8, "method call resolved via typed property receiver"),
-                    Source::Local => (0.85, "method call resolved via inferred receiver type"),
-                };
+                let (score, why) = source.receiver_call();
                 (&owner.id, score, why)
-            } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
+            } else if let Some(ty) = self
+                .nearest_in(
+                    idx,
+                    from,
+                    name,
+                    Some(call.method),
+                    call.arg_open.is_some_and(|pos| zig_members.contains(&pos)),
+                )
+                .filter(|ty| {
+                    call.arg_open
+                        .and_then(|open| csharp_static_nested.get(&open))
+                        .is_none_or(|found| {
+                            found.as_deref().is_some_and(|path| {
+                                self.type_imports.type_path(&ty.id) == Some(path)
+                            })
+                        })
+                })
+            {
                 (
                     &ty.id,
                     0.82,

@@ -1,0 +1,4 @@
+Objective-C selectors distinguish one and two arguments
+- Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run:
++ Objective-C:Demo.m:method:Controller.go2 -> Objective-C:Demo.m:method:Guide.run:with:
++ Objective-C:Demo.m:method:Controller.go -> Objective-C:Demo.m:method:Worker.show

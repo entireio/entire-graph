@@ -116,8 +116,9 @@ func (s lineSpan) overlaps(o lineSpan) bool {
 // status line's checkpoint of a scanner (fileScanner); what the memo caches is the resulting class
 // on the locate call's summaryCall.
 type timelineEntry struct {
-	Kind  timelineKind `json:"kind"`
-	Paths []string     `json:"paths"` // read/edit: the file(s) touched; locate: the paths its output named
+	BatchSibling bool         `json:"batch_sibling,omitempty"` // shares the preceding call’s window slot
+	Kind         timelineKind `json:"kind"`
+	Paths        []string     `json:"paths"` // read/edit: the file(s) touched; locate: the paths its output named
 	// read: the requested span, when known (Read tool). locate: delivered spans per named path,
 	// only when the output parsed as a complete search response (nil otherwise, not empty).
 	ReadSpan  *lineSpan             `json:"read_span"`
@@ -669,10 +670,16 @@ func classifyFollowUp(timeline []timelineEntry, index, window int, claimed map[i
 		return followUpIneligible
 	}
 	start := entry.DeliveredAt
-	end := min(len(timeline), start+window)
+	slots := 0
 	var edited []string
-	for at := start; at < end; at++ {
+	for at := start; at < len(timeline); at++ {
 		next := timeline[at]
+		if !next.BatchSibling {
+			if slots == window {
+				break
+			}
+			slots++
+		}
 		switch next.Kind {
 		case timelineLocate, timelineRequery:
 			return followUpRequery
@@ -689,7 +696,7 @@ func classifyFollowUp(timeline []timelineEntry, index, window int, claimed map[i
 			return readSubclass(entry, next, edited)
 		}
 	}
-	if end-start < window {
+	if slots < window {
 		return followUpCensored
 	}
 	return followUpNone
