@@ -37,6 +37,11 @@ Once metadata exists, stale legacy instructions cannot override it.
 repository activation without persisting that addition. Outside a repository it
 prints the standalone reference without activation metadata.
 
+The [named Codex installer](agents.md#codex) records ownership in the live
+`AGENTS.md` block, separately from activation metadata. Standard setup
+replaces this annotation along with the block and takes over both shared
+files. Named uninstall then leaves them alone.
+
 Runtime data deletion, plugin removal, and temporary tool unavailability do not
 remove repository activation. To explicitly remove a product, remove its name
 from the metadata's enabled list, then regenerate using a remaining enabled
