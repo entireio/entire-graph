@@ -1,0 +1,62 @@
+name: Entire Brain seam
+
+# Entire Brain consumes this provider's output: `graph version --json`, the
+# NDJSON stream, the `diff` envelope and identity_revision. This job builds the
+# head under test and runs Brain, at its default branch, against it, so a break
+# in that seam shows on the pull request rather than after a release. What it
+# runs and what fails it: scripts/brain-seam.py. Whether the check is required
+# is a branch-protection setting.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: brain-seam-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  brain-seam:
+    name: Entire Brain seam
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Record the start time
+        run: echo "BRAIN_SEAM_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: ./.github/actions/graph-core
+      - name: Build the head under test
+        run: |
+          mkdir -p "$RUNNER_TEMP/graph"
+          go build -o "$RUNNER_TEMP/graph/entire-graph" ./cmd/entire-graph
+          cp dist/core/standalone-graph "$RUNNER_TEMP/graph/"
+          "$RUNNER_TEMP/graph/entire-graph" version --json
+      # Entire Brain is public: the checkout needs no token beyond the
+      # read-only one, and keeps none.
+      - name: Check out Entire Brain at its default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: entireio/entire-brain
+          path: .brain-seam/entire-brain
+          persist-credentials: false
+      - name: Run Entire Brain's Graph provider tests against the build
+        run: python3 -I scripts/brain-seam.py --brain .brain-seam/entire-brain --graph "$RUNNER_TEMP/graph/entire-graph"
+      - name: Report the job's run time
+        if: always()
+        run: |
+          elapsed=$(( $(date +%s) - BRAIN_SEAM_STARTED ))
+          echo "- Job run time: ${elapsed}s (checkout, both builds and Brain's tests)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Job run time: ${elapsed}s"
