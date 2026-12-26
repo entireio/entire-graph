@@ -3916,15 +3916,20 @@ fn local() u8 { // local
 fn library(a: std.mem.Allocator) void { // library
     _ = a;
 }
-fn values(list: anytype) void { // values
-    list.helper();
+const mylib = @import("mylib");
+fn package() u8 { // package
+    return mylib.parse();
 }
 "#;
     let util = r#"pub const Box = @import("box.zig");
 pub fn eql(a: u8, b: u8) bool { // util.eql
     return a != b;
 }
+test "eql" {
+    _ = eql(1, 2);
+}
 "#;
+    let parse = "pub fn parse() u8 { // mylib.parse\n    return 3;\n}\n";
     let boxed = "pub fn open() u8 { // box.open\n    return 0;\n}\n";
     let sub = "pub fn run() u8 { // sub.run\n    return 2;\n}\n";
     let files = [
@@ -3932,6 +3937,7 @@ pub fn eql(a: u8, b: u8) bool { // util.eql
         ("util.zig", util),
         ("box.zig", boxed),
         ("lib/sub.zig", sub),
+        ("mylib/root.zig", parse),
     ];
     // The file and line holding the marker comment `// <mark>`.
     let mark = |mark: &str| {
@@ -3992,7 +3998,8 @@ pub fn eql(a: u8, b: u8) bool { // util.eql
         // A bare call still binds to the local function.
         assert_eq!(of("bare"), [call("exact", "eql")], "full={full}");
         // A path into an imported file binds there, also through an alias
-        // the imported file declares; a member it lacks gives no edge.
+        // the imported file declares, and beside a test of the same name;
+        // a member it lacks gives no edge.
         let mut imported = vec![
             call("import_resolved", "util.eql"),
             call("import_resolved", "box.open"),
@@ -4009,11 +4016,12 @@ pub fn eql(a: u8, b: u8) bool { // util.eql
         ];
         local.sort_unstable();
         assert_eq!(of("local"), local, "full={full}");
-        // A call through a value keeps the general rules.
-        assert_eq!(of("values"), [call("exact", "helper")], "full={full}");
         if !full {
             continue;
         }
+        // A module the build declares may be in the repository: the general
+        // rules decide, as for any other name.
+        assert_eq!(of("package"), [call("name_only", "mylib.parse")]);
         // `@This()` in a container is that container.
         let again = of("A.again");
         assert!(again.contains(&call("exact", "A.make")), "{again:?}");
@@ -4077,8 +4085,12 @@ fn run() void { // run
             ))
         })
         .collect();
+    // Every call from run reaches Inner.init and nothing else.
+    assert!(!calls.is_empty(), "{calls:?}");
     assert!(
-        calls.contains(&(line("run"), line("Inner.init"))),
+        calls
+            .iter()
+            .all(|&call| call == (line("run"), line("Inner.init"))),
         "{calls:?}"
     );
 }

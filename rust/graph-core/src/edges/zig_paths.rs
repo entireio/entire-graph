@@ -99,14 +99,17 @@ impl<'s> Paths<'_, 's> {
             return Named::Nothing;
         }
         match root {
-            Root::Import(spec) => match spec
-                .ends_with(".zig")
-                .then(|| join(&file.path, spec))
-                .flatten()
-            {
+            // A file path names that file; `std`, `builtin` and `root` are
+            // the compiler's. Any other name is a module the build declares,
+            // which may be in the repository: the general rules decide.
+            Root::Import(spec) if spec.ends_with(".zig") => match join(&file.path, spec) {
                 Some(target) => self.inside(&target, None, members, depth),
                 None => Named::Nothing,
             },
+            Root::Import(spec) if matches!(spec.as_str(), "std" | "builtin" | "root") => {
+                Named::Nothing
+            }
+            Root::Import(_) => Named::Value,
             Root::This => {
                 let container = file
                     .symbols
@@ -177,6 +180,10 @@ impl<'s> Paths<'_, 's> {
         members: &[String],
         depth: usize,
     ) -> Named<'s> {
+        let member_of = |s: &Symbol, owner: Option<&Symbol>| match owner {
+            Some(o) => s.container_id == o.id,
+            None => s.container_id.is_empty() && (!is_type(s) || self.types.zig_top_level(s)),
+        };
         for (i, name) in members.iter().enumerate() {
             let last = i + 1 == members.len();
             let mut found = self
@@ -188,18 +195,24 @@ impl<'s> Paths<'_, 's> {
                 .filter(|s| {
                     s.file_path == path
                         && s.language == "Zig"
-                        && (last || is_type(s))
-                        && match owner {
-                            Some(o) => s.container_id == o.id,
-                            None => {
-                                s.container_id.is_empty()
-                                    && (!is_type(s) || self.types.zig_top_level(s))
-                            }
-                        }
+                        && member_of(s, owner)
+                        && (is_type(s) || last && matches!(s.kind.as_str(), "function" | "method"))
                 });
             match (found.next(), found.next()) {
                 (Some(s), None) => owner = Some(s),
                 (Some(_), Some(_)) => return Named::Nothing,
+                // A value declared there, such as a field or a variable,
+                // leaves the rest of the path to the general rules.
+                (None, _)
+                    if self.all.get(name.as_str()).into_iter().flatten().any(|s| {
+                        s.file_path == path
+                            && !is_type(s)
+                            && !matches!(s.kind.as_str(), "function" | "method" | "test")
+                            && member_of(s, owner)
+                    }) =>
+                {
+                    return Named::Value;
+                }
                 (None, _) => {
                     let Some((file, facts)) = self.types.zig_file(path) else {
                         return Named::Nothing;
@@ -212,7 +225,11 @@ impl<'s> Paths<'_, 's> {
                                     .symbols
                                     .iter()
                                     .filter(|s| {
-                                        is_type(s)
+                                        (is_type(s)
+                                            || matches!(
+                                                s.kind.as_str(),
+                                                "function" | "method" | "test"
+                                            ))
                                             && s.source_start_byte <= a.scope.start
                                             && a.scope.end <= s.source_end_byte
                                     })

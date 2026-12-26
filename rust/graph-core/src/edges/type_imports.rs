@@ -958,7 +958,8 @@ impl<'a> Index<'a> {
     // that span for each type; a type with no entry is declared at file level.
     // Tests come from the syntax tree, which also has those in a container.
     fn zig_owners(&mut self, file: &'a File) {
-        let facts = crate::syntax::zig_paths::read(edge_source(file).as_bytes());
+        // The file's own bytes, which symbol byte ranges count.
+        let facts = crate::syntax::zig_paths::read(&file.content);
         let tests = facts
             .iter()
             .flat_map(|f| &f.tests)

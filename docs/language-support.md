@@ -549,12 +549,15 @@ read from the syntax tree, in every profile that resolves it:
   `const mem = std.mem;` is `std.mem.eql()`, and `@This()` is the container
   that encloses it, or the file at file level.
 
-A path rooted in an import of a package outside the repository (`std`,
-`builtin`, a dependency) names nothing in the repository and gives no edge,
+A path rooted in `@import("std")`, `@import("builtin")` or `@import("root")`
+names nothing in the repository and gives no edge,
 so `std.mem.eql(...)` and `std.heap.ArenaAllocator.init(...)` never bind to a
 local `eql`, `init` or `ArenaAllocator`, and a parameter of type
 `std.mem.Allocator` never to a local `Allocator`. A member no container or
-file declares gives no edge either. A bare call such as `eql(...)` still binds
+file declares gives no edge either. A module imported by a name the build
+declares (`@import("mylib")`) may be in the repository, so a path from it,
+like a path through a field or variable a container declares, keeps the
+general rules. A bare call such as `eql(...)` still binds
 to the local `eql`, and a call through a value (a variable, parameter or
 field, as in `list.append()` or `self.helper()`) is resolved as before.
 
