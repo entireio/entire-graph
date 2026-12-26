@@ -40,7 +40,13 @@ impl Index {
         }
     }
 
-    pub(super) fn collect(&mut self, root: Node, src: &[u8], lang: Language) {
+    pub(super) fn collect(
+        &mut self,
+        root: Node,
+        src: &[u8],
+        lang: Language,
+        excluded: &[Range<usize>],
+    ) {
         // Traverse in source order. A matching parameter shadows the outer
         // function only through the end of its declaring callable.
         let mut bound = HashMap::<&[u8], usize>::new();
@@ -80,7 +86,12 @@ impl Index {
                         };
                         if let Some(name) = name {
                             let key = function.text(src);
-                            if !bound.get(key).is_some_and(|&end| name.start() < end) {
+                            // Use the same lexical exclusions as the native
+                            // resolver, including within a mixed-scope edge.
+                            if excluded
+                                .binary_search_by_key(&function.start(), |r| r.start)
+                                .is_err()
+                            {
                                 self.insert(key, name);
                             }
                         }
@@ -90,7 +101,6 @@ impl Index {
                 // rebound. Ordinary Haskell parameters are already excluded
                 // by Imports::scan.
                 (Language::Haskell, b"let_in" | b"lambda" | b"case" | b"do" | b"local_binds")
-                | (Language::OCaml, b"let_expression" | b"fun_expression" | b"match_case")
                 | (
                     Language::Julia,
                     b"quote_statement"
@@ -99,10 +109,8 @@ impl Index {
                     | b"arrow_function_expression"
                     | b"macrocall_expression",
                 ) => continue,
-                (Language::OCaml, b"let_binding" | b"method_definition")
-                | (Language::Julia, b"function_definition") => scope_end = node.end(),
-                (Language::OCaml, b"parameter")
-                | (Language::Julia, b"signature" | b"local_statement") => {
+                (Language::Julia, b"function_definition") => scope_end = node.end(),
+                (Language::Julia, b"signature" | b"local_statement") => {
                     bind(node, src, scope_end, &mut bound);
                     continue;
                 }

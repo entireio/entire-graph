@@ -250,6 +250,10 @@ auto-generated notes on
 
 ### Fixed
 
+- OCaml calls through parameters, patterns, local `let` bindings and loop
+  variables no longer create `CALLS` edges to outer functions of the same
+  name. Local functions no longer make `def` ambiguous.
+
 - Ruby method declarations such as `def initialize(amount)` no longer create
   false `CALLS` edges from enclosing modules. The full profile still resolves
   `Invoice.new` to `Invoice.initialize`.
