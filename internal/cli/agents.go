@@ -373,7 +373,7 @@ func runSetup(ctx context.Context, opts Options, args []string) error {
 	if len(args) > 0 {
 		switch args[0] {
 		case "detect", "install", "uninstall":
-			return runHostSetup(opts, args)
+			return runHostSetup(ctx, opts, args)
 		}
 	}
 	return graphAgentCommand(ctx, opts, args, true)

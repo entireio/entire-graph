@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"context"
 	"flag"
 	"fmt"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -14,7 +16,7 @@ import (
 
 // Discovery is advisory. Explicit installs also work when preparing a checkout
 // for another machine, and removing a host never needs its executable.
-func runHostSetup(opts Options, args []string) error {
+func runHostSetup(ctx context.Context, opts Options, args []string) error {
 	action := args[0]
 	if action == "detect" {
 		if len(args) != 1 {
@@ -71,9 +73,14 @@ func runHostSetup(opts Options, args []string) error {
 	}
 	if repo == "" {
 		if outer := agentsetup.OuterRepo(root); outer != "" && !isHomeDir(outer) {
-			fmt.Fprintf(opts.Stderr, "%s %s is a git repository inside %s. To target the outer repository, run:\n    entire graph setup %s --repo %s\n",
-				warnPrefix(opts.Stderr, "warning:"), termsafe.Line(root), termsafe.Line(outer), label, shellQuotedRepoDir(outer))
+			if err := warnNestedHostRepo(opts.Stderr, root, outer, label); err != nil {
+				return err
+			}
 		}
+	}
+	// The warning write can finish at the same time as cancellation.
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	changes, err := agentsetup.SetupHost(root, host, agentsetup.HostOptions{Uninstall: action == "uninstall", DryRun: *dryRun})
 	if err != nil {
@@ -93,4 +100,16 @@ func runHostSetup(opts Options, args []string) error {
 		}
 	}
 	return nil
+}
+
+func warnNestedHostRepo(w io.Writer, root, outer, label string) error {
+	// A display escape in a pasted command would name a different directory.
+	shown := termsafe.Line(outer)
+	hint := "pass its path explicitly with --repo."
+	if shown == outer {
+		hint = fmt.Sprintf("run:\n    entire graph setup %s --repo %s", label, shellQuotedRepoDir(outer))
+	}
+	_, err := fmt.Fprintf(w, "%s %s is a git repository inside %s. To target the outer repository, %s\n",
+		warnPrefix(w, "warning:"), termsafe.Line(root), shown, hint)
+	return err
 }

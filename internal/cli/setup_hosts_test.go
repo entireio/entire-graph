@@ -2,6 +2,9 @@ package cli
 
 import (
 	"bytes"
+	"context"
+	"errors"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -9,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/entireio/entire-graph/internal/agentsetup"
 )
@@ -222,15 +226,21 @@ func TestSetupHostHelp(t *testing.T) {
 	}
 }
 
-func TestSetupHostNestedDryRun(t *testing.T) {
-	outer := t.TempDir()
-	inner := filepath.Join(outer, "inner")
+func nestedHostRepos(t *testing.T) (outer, inner string) {
+	t.Helper()
+	outer = filepath.Join(t.TempDir(), "outer's project")
+	inner = filepath.Join(outer, "inner")
 	for _, root := range []string{outer, inner} {
 		if err := os.MkdirAll(filepath.Join(root, ".git"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	t.Setenv("GIT_CEILING_DIRECTORIES", filepath.Dir(outer))
+	return outer, inner
+}
+
+func TestSetupHostNestedDryRun(t *testing.T) {
+	outer, inner := nestedHostRepos(t)
 	t.Setenv("NO_COLOR", "")
 	t.Setenv("FORCE_COLOR", "")
 	before := hostTree(t, outer)
@@ -249,6 +259,109 @@ func TestSetupHostNestedDryRun(t *testing.T) {
 			}
 			if !strings.HasPrefix(warning.String(), tc.prefix) {
 				t.Errorf("%s warning prefix: got %q, want %q", action, warning.String(), tc.prefix)
+			}
+		}
+	}
+}
+
+func TestSetupHostCanceledAtNestedWarning(t *testing.T) {
+	for _, action := range []string{"install", "uninstall"} {
+		t.Run(action, func(t *testing.T) {
+			outer, inner := nestedHostRepos(t)
+			if action == "uninstall" {
+				if err := Run(t.Context(), Options{}, []string{"setup", "install", "codex", "--repo", inner}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := hostTree(t, outer)
+			args := []string{"setup", action, "codex"}
+			sink := newStalledPipe()
+			defer close(sink.release)
+			opts := Options{Env: EntireEnv{RepoRoot: inner}, Stderr: sink}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- Run(ctx, opts, args) }()
+			select {
+			case <-sink.entered:
+			case err := <-done:
+				t.Fatalf("returned before the warning: %v", err)
+			case <-time.After(30 * time.Second):
+				t.Fatal("never reached the nested warning")
+			}
+			if !maps.Equal(before, hostTree(t, outer)) {
+				t.Fatal("changed the checkout before warning")
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("got %v, want context cancellation", err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("cancellation did not interrupt the blocked warning")
+			}
+			if !maps.Equal(before, hostTree(t, outer)) {
+				t.Fatal("cancellation at the warning changed paths or file contents")
+			}
+		})
+	}
+}
+
+func TestSetupHostWarningWriteFailure(t *testing.T) {
+	outer, inner := nestedHostRepos(t)
+	before := hostTree(t, outer)
+	reader, writer := io.Pipe()
+	reader.Close()
+	defer writer.Close()
+	opts := Options{Env: EntireEnv{RepoRoot: inner}, Stderr: writer}
+	err := Run(t.Context(), opts, []string{"setup", "install", "codex"})
+	if !errors.Is(err, io.ErrClosedPipe) || !maps.Equal(before, hostTree(t, outer)) {
+		t.Fatalf("expected a failed warning to prevent installation, got %v", err)
+	}
+}
+
+func TestSetupHostCanceledWithoutWarning(t *testing.T) {
+	t.Parallel()
+	repo := t.TempDir()
+	before := hostTree(t, repo)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	err := Run(ctx, Options{}, []string{"setup", "install", "codex", "--repo", repo})
+	if !errors.Is(err, context.Canceled) || !maps.Equal(before, hostTree(t, repo)) {
+		t.Fatalf("expected cancellation before installation, got %v", err)
+	}
+}
+
+func TestSetupHostNestedWarningEscapesPaths(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	t.Setenv("FORCE_COLOR", "")
+	// Render directly so these cases also run on filesystems that prohibit
+	// control characters in directory names.
+	for _, tc := range []struct{ force, prefix string }{
+		{"", "warning: "},
+		{"1", "\x1b[33mwarning:\x1b[0m "},
+	} {
+		t.Setenv("ENTIRE_GRAPH_FORCE_COLOR", tc.force)
+		for _, action := range []string{"install", "uninstall"} {
+			for _, path := range []struct{ raw, shown string }{
+				{"a\nb", "a\\x0ab"},
+				{"a\rb", "a\\x0db"},
+				{"a\tb", "a\\x09b"},
+				{"a\x1b", "a\\x1b"},
+				{"a\u009bb", "a\\u009bb"},
+				{"a\u2028b", "a\\u2028b"},
+				{"a\u202eb", "a\\u202eb"},
+			} {
+				var warning bytes.Buffer
+				if err := warnNestedHostRepo(&warning, path.raw+"/inner", path.raw, action+" codex --dry-run"); err != nil {
+					t.Fatal(err)
+				}
+				want := tc.prefix + path.shown + "/inner is a git repository inside " + path.shown +
+					". To target the outer repository, pass its path explicitly with --repo.\n"
+				if got := warning.String(); got != want {
+					t.Errorf("%s with %q: got %q, want %q", action, path.raw, got, want)
+				}
 			}
 		}
 	}
