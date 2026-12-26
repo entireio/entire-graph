@@ -2688,7 +2688,7 @@ impl<'a> Resolver<'a> {
                     if let Some(&closure) = args.iter().find(|n| n.ty() == b"func_literal") {
                         let seed = recv_node.and_then(|rn| {
                             let (pb, pbid) = self.resolve_receiver(rn)?;
-                            if pb.kind != BindingKind::Known {
+                            if !matches!(pb.kind, BindingKind::Known | BindingKind::Untracked) {
                                 return Some((Binding::unknown(true, "", self.fn_depth + 1), None));
                             }
                             let prefix = if first.ty() == b"func_literal" {
@@ -4023,5 +4023,67 @@ func setup() {
                 "unexpected {bad} in {ids:?}"
             );
         }
+    }
+
+    #[test]
+    fn untracked_receiver_group_and_route_closure() {
+        let src = r#"package p
+import "github.com/go-chi/chi/v5"
+type Router struct{ *chi.Mux }
+func h() {}
+func reg(r *Router, dynPrefix string) {
+	r.Group("/v1").GET("/x", h)
+	r.Route("/a", func(sub chi.Router) { sub.Get("/y", h) })
+	r.Group(dynPrefix).GET("/bad", h)
+}
+"#;
+        let ids = route_ids(src);
+        assert_eq!(ids.len(), 2, "got {ids:?}");
+        assert!(
+            ids.contains(&"external:route:/v1/x".to_owned()),
+            "got {ids:?}"
+        );
+        assert!(
+            ids.contains(&"external:route:/a/y".to_owned()),
+            "got {ids:?}"
+        );
+        assert!(
+            !ids.contains(&"external:route:/bad".to_owned()),
+            "got {ids:?}"
+        );
+    }
+
+    #[test]
+    fn deep_block_nesting_trips_budget_and_masks_file() {
+        let build = |depth: usize| {
+            let mut s = String::from("package p\nfunc reg(e *Echo) {\n\tg := e.Group(\"/api\")\n");
+            for i in 0..depth {
+                s.push_str(&format!("{{ g.GET(\"/x{i}\", func(){{}})\n"));
+            }
+            s.push_str(&"}".repeat(depth));
+            s.push_str("\n}\n");
+            s
+        };
+        let (ok_reg, ok_rows) = resolve_source(build(1));
+        assert!(
+            ok_reg.failures.is_empty(),
+            "unexpected {:?}",
+            ok_reg.failures
+        );
+        assert_eq!(ok_rows.len(), 1, "got {ok_rows:?}");
+
+        let deep_src = build(4000);
+        let deep_len = deep_src.len();
+        let (bad_reg, bad_rows) = resolve_source(deep_src);
+        assert!(
+            bad_reg
+                .failures
+                .iter()
+                .any(|d| d.code == "E_GO_ROUTE_BUDGET_EXCEEDED"),
+            "expected budget failure, got {:?}",
+            bad_reg.failures
+        );
+        assert_eq!(bad_reg.masks.get("p.go"), Some(&vec![(0, deep_len)]));
+        assert!(bad_rows.is_empty(), "got {bad_rows:?}");
     }
 }
