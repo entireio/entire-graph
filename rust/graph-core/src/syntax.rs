@@ -21,6 +21,7 @@ mod groovy;
 mod hcl;
 mod js_parameters;
 pub(crate) mod kotlin_members;
+pub(crate) mod ocaml_modules;
 mod parameters;
 mod reparse;
 pub(crate) mod secrets;
@@ -48,6 +49,7 @@ pub(crate) mod references;
 pub(crate) use recovery::anonymous_default;
 #[path = "routes.rs"]
 pub(crate) mod registrations;
+pub(crate) mod rust_receivers;
 mod secondary;
 pub(crate) mod solidity;
 mod sql;

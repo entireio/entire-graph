@@ -9,6 +9,33 @@ cases/kotlin-lambda Kotlin lambda parameters and receiver scopes take precedence
 - Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:method:Svc.handle
 - Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:method:Host.handle
 
+cases/ocaml-same-file-module OCaml binds a qualified call to the member of the module every name of the qualifier leads to, follows aliases and functor applications whose functor is in the repository, and binds a bare call through the latest open that provides it; the Python control a class-qualified one
++ OCaml:shapes.ml:function:run -> OCaml:shapes.ml:method:Square.make exact
+- OCaml:shapes.ml:function:run -> OCaml:shapes.ml:method:Circle.make
++ OCaml:shapes.ml:function:both -> OCaml:shapes.ml:method:Circle.make exact
+- OCaml:shapes.ml:function:both -> OCaml:shapes.ml:method:Square.make
++ OCaml:shapes.ml:function:nested -> OCaml:shapes.ml:method:Inner.make exact
++ OCaml:shapes.ml:method:Outer.build -> OCaml:shapes.ml:method:Inner.make exact
++ file:shapes.ml -> OCaml:shapes.ml:method:Square.area exact
++ OCaml:shapes.ml:function:via_alias -> OCaml:shapes.ml:method:Square.make exact
++ OCaml:shapes.ml:function:via_functor -> OCaml:shapes.ml:method:Make.scale exact
+- OCaml:shapes.ml:function:via_functor -> OCaml:names.ml:function:scale
+- OCaml:shapes.ml:function:via_library -> OCaml:names.ml:function:add
++ OCaml:opened.ml:function:first -> OCaml:opened.ml:method:Square.make import_resolved
++ OCaml:opened.ml:function:shadowed -> OCaml:opened.ml:method:Square.area import_resolved
+- OCaml:opened.ml:function:shadowed -> OCaml:opened.ml:function:area
++ OCaml:opened.ml:function:later -> OCaml:opened.ml:method:Circle.make import_resolved
+- OCaml:opened.ml:function:later -> OCaml:opened.ml:method:Square.make
+- OCaml:opened.ml:function:local -> OCaml:opened.ml:method:Circle.make
+- OCaml:opened.ml:function:local -> OCaml:opened.ml:method:Square.make
++ OCaml:cross.ml:function:square -> OCaml:geo.ml:method:Square.make exact
+- OCaml:cross.ml:function:square -> OCaml:geo.ml:method:Circle.make
+- OCaml:cross.ml:function:square -> OCaml:geo.ml:function:make
++ OCaml:cross.ml:function:top -> OCaml:geo.ml:function:make exact
+- OCaml:cross.ml:function:top -> OCaml:geo.ml:method:Square.make
++ Python:shapes.py:function:run -> Python:shapes.py:method:Square.make
+- Python:shapes.py:function:run -> Python:shapes.py:method:Circle.make
+
 cases/py-class-method A Python workspace alias selects Workspace.open and excludes Door.open
 - Python:aliased.py:function:aliased -> Python:ws.py:method:Door.open
 + Python:aliased.py:function:aliased -> Python:ws.py:method:Workspace.open
@@ -145,7 +172,17 @@ corpus/case-0277 A Kotlin callback parameter shadows the member for bare calls o
 + Kotlin:Widget.kt:method:Widget.viaMember -> Kotlin:Widget.kt:method:Widget.render
 + Kotlin:Widget.kt:method:Widget.viaThis -> Kotlin:Widget.kt:method:Widget.render
 
+corpus/case-0280 Rust binds a method call on a struct literal, through Self, parentheses and references
++ Rust:src/lib.rs:function:lit -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:paren -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:refp -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:method:Foo.me -> Rust:src/lib.rs:method:Foo.bar type_inferred
+- Rust:src/lib.rs:function:refp -> Rust:src/lib.rs:method:Foo.bar
+
 corpus/case-0281 Rust resolves new on a local type and at the start of a method chain
++ Rust:src/lib.rs:function:chain -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:chain_ref -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:method:Foo.me -> Rust:src/lib.rs:method:Foo.bar type_inferred
 + Rust:src/lib.rs:function:make_baz -> Rust:src/lib.rs:method:Baz.new
 + Rust:src/lib.rs:function:chain -> Rust:src/lib.rs:method:Foo.new
 
@@ -511,6 +548,103 @@ corpus/case-1688 A TypeScript parameter shadows an unrelated class of the same n
 
 corpus/case-1732 C++ function prototypes do not create file-level invocations
 - file:ui/text.hpp -> C++:ui/text.cpp:function:text_size
+
+cases/rust-same-expression-receiver Rust binds a method call on a struct literal or an associated call's result to the type its path names, with Self, references, imported, qualified, block-local and workspace-crate types and results unwrapped by ?, the same for a let-bound value, and withholds it when the type or return type is unknown or the tokens are not evaluated
++ Rust:src/lib.rs:method:Foo.self_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:method:Foo.self_new -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:method:Foo.named_literal -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:method:Foo.named_new -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:function:reference -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:function:imported -> Rust:src/item.rs:method:Item.only_item type_inferred
++ Rust:src/lib.rs:function:returned_elsewhere -> Rust:src/other.rs:method:Other.only_other type_inferred
++ Rust:src/lib.rs:function:Foo.nested.inner -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:function:macro_reference -> Rust:src/lib.rs:method:Baz.bar type_inferred
++ Rust:src/lib.rs:function:macro_named -> Rust:src/lib.rs:method:Foo.bar type_inferred
++ Rust:src/lib.rs:method:Foo.clone -> Rust:src/lib.rs:method:Foo.bar type_inferred
+- Rust:src/lib.rs:method:Foo.unknown_return -> Rust:src/lib.rs:method:Foo.bar
+- Rust:src/lib.rs:method:Foo.nested -> Rust:src/lib.rs:method:Baz.bar
+- Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Foo.bar
+- Rust:src/lib.rs:method:Shape.draw -> Rust:src/lib.rs:method:Baz.bar
+- Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Output.bar
++ Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Baz.bar type_inferred
+- Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Foo.bar
+- Rust:src/lib.rs:function:unit_return -> Rust:src/lib.rs:method:Output.bar
+- Rust:src/lib.rs:function:unit_return -> Rust:src/lib.rs:method:Baz.bar
+- Rust:src/lib.rs:function:unit_return -> Rust:src/lib.rs:method:Foo.bar
++ Rust:src/modules.rs:function:dup_make_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/modules.rs:function:dup_make_a -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb type_inferred
++ Rust:src/modules.rs:function:dup_literal_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/modules.rs:function:returned_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/modules.rs:function:outer_gear -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0 type_inferred
++ Rust:src/modules.rs:function:aliased -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2 type_inferred
++ Rust:src/modules.rs:function:local_gear -> Rust:src/modules.rs:method:Gear.turn#sig:2ec5bc4a6d7984b6
++ Rust:src/macros.rs:function:printed -> Rust:src/macros.rs:method:Holder.hold type_inferred
+- Rust:src/modules.rs:function:dup_make_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/modules.rs:function:dup_make_a -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2
+- Rust:src/modules.rs:function:dup_literal_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/modules.rs:function:returned_b -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/modules.rs:function:bare_unknown -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/modules.rs:function:bare_unknown -> Rust:src/modules.rs:method:Dup.go#sig:b16c1cb8532e30eb#2
+- Rust:src/modules.rs:function:outer_gear -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2
+- Rust:src/modules.rs:function:aliased -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0
+- Rust:src/modules.rs:function:local_gear -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0
+- Rust:src/modules.rs:function:local_gear -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0#2
+- Rust:src/macros.rs:method:Holder.strself -> Rust:src/macros.rs:method:Holder.hold
+- Rust:src/macros.rs:function:stringify_make -> Rust:src/macros.rs:method:Holder.hold
+- Rust:src/macros.rs:function:macro_rules_def -> Rust:src/macros.rs:method:Holder.hold
+- Rust:src/shadow.rs:function:shadowed -> Rust:src/macros.rs:method:Holder.hold
+- Rust:src/generic.rs:function:param -> Rust:src/generic.rs:method:T.poke
+- Rust:src/generic.rs:function:future -> Rust:src/generic.rs:method:Fut.poll_it
++ Rust:src/workspace.rs:function:imported -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred
++ Rust:src/workspace.rs:function:qualified -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred
++ Rust:src/workspace.rs:function:absolute -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred
++ Rust:src/workspace.rs:function:imported_local -> Rust:widgets/src/lib.rs:method:Widget.spin type_inferred
++ Rust:src/workspace.rs:function:by_lib_name -> Rust:engine/src/lib.rs:method:Engine.run type_inferred
++ Rust:src/workspace.rs:function:raw_type -> Rust:src/macros.rs:method:Holder.hold type_inferred
++ Rust:src/workspace.rs:function:tried_local -> Rust:src/workspace.rs:method:Opened.len type_inferred
++ Rust:src/workspace.rs:function:tried_chain -> Rust:src/workspace.rs:method:Opened.len type_inferred
++ Rust:src/shadow.rs:function:qualified -> Rust:src/macros.rs:method:Holder.hold type_inferred
+- Rust:src/workspace.rs:function:outside_crate -> Rust:widgets/src/lib.rs:method:Gear.turn
+- Rust:src/workspace.rs:function:outside_crate -> Rust:src/modules.rs:method:Gear.turn#sig:479b59b3d1b9c3d0
++ Rust:src/workspace.rs:function:traced -> Rust:src/macros.rs:method:Holder.hold type_inferred
++ Rust:src/macros.rs:function:custom_ignored -> Rust:src/macros.rs:method:Holder.hold type_inferred
++ Rust:src/macros.rs:function:evaluated_custom -> Rust:src/macros.rs:method:Holder.hold type_inferred
++ Rust:src/shadow.rs:function:shadowed_far -> Rust:src/macros.rs:method:Holder.hold type_inferred
+- Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Product.len
++ Rust:src/workspace.rs:function:associated_local -> Rust:src/workspace.rs:method:Opened.len type_inferred
++ Rust:src/bound.rs:function:qualified_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/bound.rs:function:qualified_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/bound.rs:function:returned_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/bound.rs:function:returned_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/bound.rs:function:alias_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/bound.rs:function:alias_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/bound.rs:function:test_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb#2 type_inferred
++ Rust:src/bound.rs:method:Lamp.self_chain -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred
++ Rust:src/bound.rs:method:Lamp.self_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred
++ Rust:src/bound.rs:function:test_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7 type_inferred
++ Rust:src/bound.rs:function:shadow_let -> Rust:src/bound.rs:method:Lamp.glow#sig:9df50f8cf0469610
+- Rust:src/bound.rs:function:qualified_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/bound.rs:function:qualified_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/bound.rs:function:returned_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/bound.rs:function:returned_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/bound.rs:function:alias_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/bound.rs:function:alias_let -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/bound.rs:function:test_chain -> Rust:src/bound.rs:method:Dup.go#sig:b16c1cb8532e30eb
+- Rust:src/bound.rs:function:shadow_let -> Rust:src/bound.rs:method:Lamp.glow#sig:cea1490a6d7516d7
+- Rust:src/workspace.rs:function:stringified -> Rust:src/workspace.rs:method:Opened.len
++ Rust:src/answers.rs:function:shared_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:shared_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:boxed_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:boxed_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:referenced_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:referenced_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:counted_let -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:counted_chain -> Rust:src/answers.rs:method:Shared.touch type_inferred
++ Rust:src/answers.rs:function:guarded -> Rust:src/answers.rs:method:Shared.check type_inferred
+- Rust:src/answers.rs:function:opened_let -> Rust:src/answers.rs:method:Shared.touch
+- Rust:src/answers.rs:function:opened_chain -> Rust:src/answers.rs:method:Shared.touch
+- Rust:src/answers.rs:function:outside_let -> Rust:src/answers.rs:method:Shared.touch
+- Rust:src/answers.rs:function:outside_chain -> Rust:src/answers.rs:method:Shared.touch
 
 cases/dart-local-function-scope Dart binds a call to a local function only inside the declaring block after its declaration, and never through another function, a part file or a receiver
 + Dart:lib/nested/nested.dart:function:outer -> Dart:lib/nested/nested.dart:function:helper exact
