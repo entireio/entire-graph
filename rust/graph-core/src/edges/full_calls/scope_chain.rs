@@ -112,8 +112,11 @@ impl Calls<'_> {
                     if declared.members.iter().any(|m| m == name) {
                         return true;
                     }
+                    // A type declared as `@Base` keeps the `@` in its
+                    // symbol name; a base list may spell it either way.
                     for base in &declared.bases {
                         queue.extend(types(base));
+                        queue.extend(types(&format!("@{base}")));
                     }
                 }
             }

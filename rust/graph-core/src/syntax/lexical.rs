@@ -14,7 +14,8 @@ use std::ops::Range;
 pub(crate) struct Container {
     pub(crate) span: Range<usize>,
     pub(crate) name: String,
-    /// Base types named in a C# base list, by their last segment.
+    /// Base types named in a C# base list, by their last segment, without
+    /// the `@` of a verbatim identifier.
     pub(crate) bases: Vec<String>,
     /// Names a C# type declares directly, of every member kind a simple
     /// name can denote: methods, properties, fields and constants, events
@@ -240,7 +241,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                     } else {
                         name
                     };
-                    Some(text(name))
+                    Some(csharp_name(text(name)))
                 })
                 .collect();
             let members = n

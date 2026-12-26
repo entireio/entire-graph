@@ -400,7 +400,9 @@ mod tests {
     #[test]
     fn verbatim_names_are_the_names_they_spell() {
         // `@Foo` declares the variable Foo, and `@Foo.Inner` spells Foo.Inner,
-        // whatever declares the value: the value hides the type Foo.
+        // whatever declares the value: the value hides the type Foo. A base
+        // type spelled with or without `@` is the same type, and its field
+        // Foo hides the type too.
         let sources = [
             HOLDER,
             (
@@ -408,6 +410,11 @@ mod tests {
                 "using Lib;\n\
                  public class Field { private Holder @Foo; void M() { Foo.Inner.Ping(); } }\n\
                  public class Prop { Holder @Foo { get; set; } void M() { Foo.Inner.Ping(); } }\n\
+                 public class Base { public Holder Foo; }\n\
+                 public class @Verbatim { public Holder Foo; }\n\
+                 public class SpelledBase : @Base { void M() { Foo.Inner.Ping(); } }\n\
+                 public class PlainBase : Verbatim { void M() { Foo.Inner.Ping(); } }\n\
+                 public class BothBase : @Verbatim { void M() { Foo.Inner.Ping(); } }\n\
                  public class Use {\n\
                  void Param(Holder @Foo) { Foo.Inner.Ping(); }\n\
                  void Local() { Holder @Foo = null; Foo.Inner.Ping(); }\n\
@@ -429,6 +436,9 @@ mod tests {
         for from in [
             "Field.M",
             "Prop.M",
+            "SpelledBase.M",
+            "PlainBase.M",
+            "BothBase.M",
             "Use.Param",
             "Use.Local",
             "Use.Spelled",
@@ -452,7 +462,10 @@ mod tests {
     #[test]
     fn accessor_value_is_a_value() {
         // `value` in a set, init, add or remove accessor is the implicit
-        // parameter, never the type `value`; elsewhere it is the type.
+        // parameter, never the type `value`; elsewhere it is the type. The
+        // caller of a call in an accessor is the whole property, so in the
+        // getter of a property with a setter the engine cannot tell the two
+        // apart and gives no edge.
         let sources = [
             HOLDER,
             (
@@ -466,6 +479,7 @@ mod tests {
                  event System.Action<Holder> Remove { add {} remove { value.Inner.Ping(); } }\n\
                  Holder Nested { set { System.Action a = () => value.Inner.Ping(); } }\n\
                  Holder Get { get { value.Inner.Ping(); return null; } }\n\
+                 Holder Both { get { value.Inner.Ping(); return null; } set {} }\n\
                  void M() { value.Inner.Ping(); }\n\
                  }",
             ),
