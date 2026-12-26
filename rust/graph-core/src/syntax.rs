@@ -22,6 +22,7 @@ mod hcl;
 pub(crate) mod import_context;
 mod js_parameters;
 pub(crate) mod kotlin_members;
+pub(crate) mod ocaml_modules;
 mod parameters;
 mod reparse;
 pub(crate) mod secrets;
