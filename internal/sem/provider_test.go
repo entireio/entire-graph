@@ -679,8 +679,8 @@ export const value = feature()
 func TestRustImportCycleCacheRoundTrip(t *testing.T) {
 	t.Setenv("ENTIRE_GRAPH_ENGINE", "rust")
 	t.Setenv(searchStoreEnv, "1")
-	for _, profile := range []string{ProfileFast, ProfileFull} {
-		t.Run(profile, func(t *testing.T) {
+	for _, profile := range []Profile{ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
 			repo, cache := cacheTestRepo(t), t.TempDir()
 			files := map[string]string{
 				"entry.py":    "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import target\ndef get(): return __import__('later')\n",

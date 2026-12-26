@@ -1984,7 +1984,7 @@ class Base { function hit(){} private Wrong $client; }",
 
     #[test]
     fn dynamic_imports_handle_static_paths_and_ignore_unknowns() {
-        let f = file(
+        let mut f = file(
             "app.ts",
             "TypeScript",
             r#"
@@ -1994,6 +1994,7 @@ import('/' + 'app' + '/');
 import(unbound);
 "#,
         );
+        f.import_sites = crate::parse(&f).import_sites;
         let mut out = Vec::new();
         resolve(
             &Inventory {
