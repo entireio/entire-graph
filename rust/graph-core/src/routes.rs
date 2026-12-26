@@ -271,7 +271,6 @@ fn bind_router_rhs<'a>(
     let is_local_declared = |id: &str| ctx.locals.iter().any(|(l, _, _)| *l == id);
     let shadow = |ctx: &mut GoBindState<'a, '_>| {
         if is_short {
-            ctx.deferred_unknowns.push((apply_at, name, true));
             ctx.deferred_roots.push((apply_at, name, false));
             ctx.deferred_routers
                 .push((apply_at, name, end, None, false, false, decl_start));
@@ -650,7 +649,6 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                             deferred_roots.push((n.end(), name, true));
                         }
                     } else if has_type {
-                        deferred_unknowns.push((n.end(), name, true));
                         deferred_roots.push((n.end(), name, false));
                         deferred_routers.push((
                             n.end(),
@@ -743,8 +741,16 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                             let name = text(item);
                             if is_short {
                                 deferred_locals.push((n.end(), name, end, None));
-                                deferred_unknowns.push((n.end(), name, true));
                                 deferred_roots.push((n.end(), name, false));
+                                deferred_routers.push((
+                                    n.end(),
+                                    name,
+                                    end,
+                                    None,
+                                    false,
+                                    false,
+                                    item.start(),
+                                ));
                             } else {
                                 unknown.insert(name);
                                 roots.remove(name);
@@ -779,29 +785,6 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                             }
                             continue;
                         }
-                        if in_receiver {
-                            let bare = text(t).trim_start_matches('*');
-                            if !bare.is_empty()
-                                && !bare.contains(['.', '[', '(', '{', ' '])
-                                && !routers.bindings.iter().any(|b| {
-                                    b.name == pname
-                                        && !placements
-                                            .pkg_routers
-                                            .iter()
-                                            .any(|p| p.decl_start == b.decl_start)
-                                })
-                            {
-                                routers.push_binding(
-                                    pname,
-                                    end,
-                                    Some(String::new()),
-                                    false,
-                                    false,
-                                    decl_start,
-                                );
-                            }
-                            continue;
-                        }
                         let has_local_binding = routers.bindings.iter().any(|b| {
                             b.name == pname
                                 && !placements
@@ -809,6 +792,29 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                                     .iter()
                                     .any(|p| p.decl_start == b.decl_start)
                         });
+                        if in_receiver {
+                            if !has_local_binding {
+                                let bare = text(t).trim_start_matches('*');
+                                if let Some(&fw) = placements.embedded_routers.get(bare) {
+                                    let is_http = fw == "http";
+                                    if is_http {
+                                        roots.insert(pname);
+                                    }
+                                    routers.push_binding(
+                                        pname,
+                                        end,
+                                        Some(String::new()),
+                                        false,
+                                        is_http,
+                                        decl_start,
+                                    );
+                                } else {
+                                    routers
+                                        .push_binding(pname, end, None, false, false, decl_start);
+                                }
+                            }
+                            continue;
+                        }
                         if let Some((fw, type_unplaced)) =
                             go_placement::param_root_type(t, src, &placements.imports)
                         {
@@ -851,7 +857,6 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
                         } else if (text(t).contains('.') || text(t).contains("Group"))
                             && !has_local_binding
                         {
-                            unknown.insert(pname);
                             routers.push_binding(pname, end, None, false, false, decl_start);
                         } else {
                             let bare = text(t).trim_start_matches('*');
@@ -1036,12 +1041,11 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
         let field_info = recv_node.and_then(|rn| {
             go_placement::field_router(rn, src, &placements.router_fields, is_local_declared)
         });
+        let is_pkg_http = !is_local_declared(recv)
+            && go_placement::framework_of(recv, &placements.imports) == "http";
         if recv.is_empty()
             || unknown.contains(recv)
-            || chained_parts.is_none()
-                && recv.contains('.')
-                && field_info.is_none()
-                && recv != "http"
+            || chained_parts.is_none() && recv.contains('.') && field_info.is_none() && !is_pkg_http
         {
             continue;
         }
@@ -1066,7 +1070,6 @@ fn go(f: &File, reg: &mut Registered, named: &mut Vec<Relation>, inline: &mut Ve
             Some(p) => p,
             None => continue,
         };
-        let is_pkg_http = recv == "http" && !is_local_declared("http");
         let is_http = is_pkg_http
             || roots.contains(recv)
             || field_info.is_some_and(|(_, fw)| fw == "http")

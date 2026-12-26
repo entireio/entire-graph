@@ -21,6 +21,7 @@ pub(super) struct Placements<'a> {
     pub rewritten_decls: HashSet<usize>,
     pub imports: HashMap<&'a str, &'static str>,
     pub router_fields: HashMap<&'a str, &'static str>,
+    pub embedded_routers: HashMap<&'a str, &'static str>,
     pub pkg_consts: HashMap<&'a str, String>,
     pub pkg_routers: Vec<PkgRouter<'a>>,
     pub unplaced_params: HashSet<usize>,
@@ -533,10 +534,15 @@ fn compute_router_fields<'a>(
     src: &'a str,
     imports: &HashMap<&'a str, &'static str>,
     budget: &mut usize,
-) -> Option<HashMap<&'a str, &'static str>> {
+) -> Option<(
+    HashMap<&'a str, &'static str>,
+    HashMap<&'a str, &'static str>,
+)> {
     let text = |n: Node| &src[n.start()..n.end()];
     let mut fields: HashMap<&'a str, &'static str> = HashMap::new();
     let mut excluded: HashSet<&'a str> = HashSet::new();
+    let mut embedded: HashMap<&'a str, &'static str> = HashMap::new();
+    let mut embedded_excluded: HashSet<&'a str> = HashSet::new();
     let note = |fields: &mut HashMap<&'a str, &'static str>,
                 excluded: &mut HashSet<&'a str>,
                 name: &'a str,
@@ -594,6 +600,33 @@ fn compute_router_fields<'a>(
             return None;
         }
         match n.ty() {
+            b"type_spec" => {
+                if let (Some(name), Some(ty)) = (n.field(b"name"), n.field(b"type")) {
+                    if ty.ty() == b"struct_type" {
+                        let type_name = text(name);
+                        for child in ty.children() {
+                            if child.ty() != b"field_declaration_list" {
+                                continue;
+                            }
+                            for f in child.children() {
+                                if f.ty() != b"field_declaration" {
+                                    continue;
+                                }
+                                let has_name =
+                                    f.children().iter().any(|c| c.ty() == b"field_identifier");
+                                if !has_name {
+                                    if let Some(fw) = f
+                                        .field(b"type")
+                                        .and_then(|t| type_framework(t, src, imports))
+                                    {
+                                        note(&mut embedded, &mut embedded_excluded, type_name, fw);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             b"struct_type" => {
                 for child in n.children() {
                     if child.ty() == b"field_declaration_list" {
@@ -687,7 +720,10 @@ fn compute_router_fields<'a>(
     for name in excluded {
         fields.remove(name);
     }
-    Some(fields)
+    for name in embedded_excluded {
+        embedded.remove(name);
+    }
+    Some((fields, embedded))
 }
 
 pub(super) fn list_items(node: Node) -> Vec<Node> {
@@ -1669,7 +1705,10 @@ impl<'a> Placements<'a> {
         let mut result = Self::default();
         let text = |n: Node| &src[n.start()..n.end()];
         result.imports = go_imports(root, src);
-        result.router_fields = compute_router_fields(root, src, &result.imports, budget)?;
+        let (router_fields, embedded_routers) =
+            compute_router_fields(root, src, &result.imports, budget)?;
+        result.router_fields = router_fields;
+        result.embedded_routers = embedded_routers;
         let (pkg_consts, pkg_routers) = collect_pkg_decls(root, src, &result.imports, budget)?;
         result.pkg_consts = pkg_consts;
         result.pkg_routers = pkg_routers;
@@ -2893,6 +2932,23 @@ func (r *Router) register() {
     }
 
     #[test]
+    fn non_router_receiver_emits_no_route() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import "github.com/gin-gonic/gin"
+var c = gin.Default()
+type Client struct { name string }
+func h() {}
+func (c *Client) load() {
+	c.Get("/key", h)
+}
+"#
+            .to_owned(),
+        );
+        assert!(rows.is_empty(), "expected no routes, got {rows:?}");
+    }
+
+    #[test]
     fn qualified_non_root_param_shadows_pkg_router() {
         let (_, rows) = resolve_source(
             r#"package p
@@ -2953,5 +3009,50 @@ func reg() {
             ids.contains(&"external:route:/v1/mounted"),
             "missing /v1/mounted in {ids:?}"
         );
+    }
+
+    #[test]
+    fn inner_block_non_router_shadow_preserves_outer_router() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import (
+	"github.com/gin-gonic/gin"
+	"example.com/other"
+)
+func setup() any { return nil }
+func h() {}
+func reg() {
+	r := gin.New()
+	{
+		var r *other.T
+		_ = r
+	}
+	{
+		r := setup()
+		_ = r
+	}
+	r.GET("/x", h)
+}
+"#
+            .to_owned(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/x"]);
+    }
+
+    #[test]
+    fn net_http_import_alias_keeps_handlefunc_route() {
+        let (_, rows) = resolve_source(
+            r#"package p
+import nethttp "net/http"
+func h(w nethttp.ResponseWriter, r *nethttp.Request) {}
+func reg() {
+	nethttp.HandleFunc("/x", h)
+}
+"#
+            .to_owned(),
+        );
+        let ids: Vec<&str> = rows.iter().map(|r| r.to_id.as_str()).collect();
+        assert_eq!(ids, vec!["external:route:/x"]);
     }
 }
