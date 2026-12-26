@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"github.com/entireio/entire-graph/internal/testenv"
 )
 
 // consoleProbeEnv turns this test binary into a console probe. A test copies
@@ -57,7 +59,7 @@ func TestMain(m *testing.M) {
 		_ = os.WriteFile(verdictFile, []byte(probeConsoleVerdict()), 0o600)
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	os.Exit(testenv.OfflineGit(m.Run))
 }
 
 // probeConsoleVerdict reports this process's console in two lines. The first

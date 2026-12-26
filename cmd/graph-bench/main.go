@@ -134,10 +134,10 @@ func run(manifestPath, cacheDir, outDir, lockPath, languages, profileName string
 	if err != nil {
 		return fmt.Errorf("resolve graph-bench executable: %w", err)
 	}
-	return runWithWorkerCommand(manifestPath, cacheDir, outDir, lockPath, languages, profileName, limit, jobs, depth, skipClone, updateLock, providerVer, progress, minLOCPerSec, maxRSSBytes, exactOutputBytes, []string{executable, "-measure-worker"})
+	return runWithWorkerCommand(manifestPath, cacheDir, outDir, lockPath, languages, profileName, limit, jobs, depth, skipClone, updateLock, providerVer, progress, minLOCPerSec, maxRSSBytes, exactOutputBytes, []string{executable, "-measure-worker"}, repoSpec.cloneURL)
 }
 
-func runWithWorkerCommand(manifestPath, cacheDir, outDir, lockPath, languages, profileName string, limit, jobs, depth int, skipClone, updateLock bool, providerVer string, progress bool, minLOCPerSec float64, maxRSSBytes uint64, exactOutputBytes bool, workerCommand []string) error {
+func runWithWorkerCommand(manifestPath, cacheDir, outDir, lockPath, languages, profileName string, limit, jobs, depth int, skipClone, updateLock bool, providerVer string, progress bool, minLOCPerSec float64, maxRSSBytes uint64, exactOutputBytes bool, workerCommand []string, cloneURL func(repoSpec) string) error {
 	profile, err := parseProfile(profileName)
 	if err != nil {
 		return err
@@ -161,7 +161,7 @@ func runWithWorkerCommand(manifestPath, cacheDir, outDir, lockPath, languages, p
 
 	if !skipClone {
 		fmt.Fprintf(os.Stderr, "Cloning %d repositories into %s...\n", len(specs), cacheDir)
-		cloneFailures = cloneAll(ctx, specs, cacheDir, lock, depth, updateLock, jobs, func(repoPath, sha string) {
+		cloneFailures = cloneAll(ctx, specs, cacheDir, lock, depth, updateLock, jobs, cloneURL, func(repoPath, sha string) {
 			resolvedMu.Lock()
 			resolved[repoPath] = sha
 			resolvedMu.Unlock()
@@ -305,7 +305,7 @@ func loadSpecs(manifestPath, languages string, limit int) ([]repoSpec, error) {
 // fresh checkout from a stale one by looking at it. Reporting the failure is
 // what stops the caller measuring the stale checkout and printing it as an
 // ordinary result.
-func cloneAll(ctx context.Context, specs []repoSpec, cacheDir string, lock map[string]string, depth int, updateLock bool, jobs int, record func(repoPath, sha string)) map[string]error {
+func cloneAll(ctx context.Context, specs []repoSpec, cacheDir string, lock map[string]string, depth int, updateLock bool, jobs int, cloneURL func(repoSpec) string, record func(repoPath, sha string)) map[string]error {
 	if jobs < 1 {
 		jobs = 1
 	}
@@ -326,7 +326,7 @@ func cloneAll(ctx context.Context, specs []repoSpec, cacheDir string, lock map[s
 				}
 			}
 			dir := spec.cachePath(cacheDir)
-			sha, err := ensureRepo(ctx, spec.cloneURL(), ref, dir, depth, origin)
+			sha, err := ensureRepo(ctx, cloneURL(spec), ref, dir, depth, origin)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "  clone FAIL %-40s %v\n", spec.repoPath, err)
 				failuresMu.Lock()
@@ -758,6 +758,9 @@ func runGit(ctx context.Context, dir string, args ...string) (string, error) {
 	if dir != "" {
 		cmd.Dir = dir
 	}
+	// A background clone or ref lookup must fail if Git needs terminal input.
+	// Keep the caller's configured credentials and transport settings.
+	cmd.Env = append(cmd.Environ(), "GIT_TERMINAL_PROMPT=0")
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err
 }

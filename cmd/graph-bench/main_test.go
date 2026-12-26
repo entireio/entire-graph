@@ -77,7 +77,7 @@ func TestMaxRSSGuardFailsRunEvenWhenViolatingRowIsExcludedFromAggregates(t *test
 	t.Setenv("ENTIRE_GRAPH_BENCH_MAIN_TEST_WORKER", "1")
 	worker := []string{os.Args[0], "-test.run=^TestGraphBenchMeasureWorker$"}
 	outDir := filepath.Join(dir, "out")
-	err := runWithWorkerCommand(manifestPath, cacheDir, outDir, filepath.Join(dir, "lock.json"), "", "fast", 0, 1, 1, true, false, "test", false, 0, 1, false, worker)
+	err := runWithWorkerCommand(manifestPath, cacheDir, outDir, filepath.Join(dir, "lock.json"), "", "fast", 0, 1, 1, true, false, "test", false, 0, 1, false, worker, repoSpec.cloneURL)
 	if err == nil || !strings.Contains(err.Error(), "memory guardrail failed") {
 		t.Fatalf("run guard error = %v", err)
 	}
@@ -1329,15 +1329,33 @@ func TestEnsureRepoStillResolvesNonHexLockEntryAsARef(t *testing.T) {
 	}
 }
 
+// The empty bare repository answers ls-remote successfully without
+// publishing the dash-prefixed branch or tag.
+func runWithEmptyUpstream(t *testing.T, dir string) bench.Report {
+	t.Helper()
+	upstream := t.TempDir()
+	benchGit(t, upstream, "init", "--quiet", "--bare", ".")
+	cloneURL := func(repoSpec) string { return upstream }
+	t.Setenv("ENTIRE_GRAPH_BENCH_MAIN_TEST_WORKER", "1")
+	worker := []string{os.Args[0], "-test.run=^TestGraphBenchMeasureWorker$"}
+	outDir := filepath.Join(dir, "out")
+	err := runWithWorkerCommand(filepath.Join(dir, "manifest.json"), filepath.Join(dir, "cache"), outDir,
+		filepath.Join(dir, "lock.json"), "", "syntax-only", 0, 1, 1, false, false, "bench-test", false, 0, 0, false, worker, cloneURL)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	return readOnlyReport(t, outDir)
+}
+
+const missingDashRef = `clone failed: invalid git ref "-evil": the remote publishes no branch or tag`
+
 // cloneAll only logged a failed clone, and the cache outlives a run: the
 // directory an earlier run left behind is still there, at some other commit, so
 // the measurement loop measured it and printed an ordinary result row. The
 // failure has to reach the report instead.
 //
-// The ref here is refused by validateRef before any git process starts, so the
-// test needs no network -- which is also the shape of a real failure that leaves
-// a stale cache in place (a refused ref, an ls-remote that could not reach the
-// remote).
+// Git looks up -evil in the local bare repository. The missing ref fails
+// resolution before the stale checkout can be touched.
 func TestRunReportsCloneFailureInsteadOfMeasuringTheStaleCache(t *testing.T) {
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, "manifest.json")
@@ -1354,18 +1372,13 @@ func TestRunReportsCloneFailureInsteadOfMeasuringTheStaleCache(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	outDir := filepath.Join(dir, "out")
-	if err := run(manifestPath, cacheDir, outDir, filepath.Join(dir, "lock.json"), "", "syntax-only", 0, 1, 1, false, false, "bench-test", false, 0, 0, false); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-
-	report := readOnlyReport(t, outDir)
+	report := runWithEmptyUpstream(t, dir)
 	if len(report.Repos) != 1 {
 		t.Fatalf("repos = %#v, want one row", report.Repos)
 	}
 	got := report.Repos[0]
-	if !strings.Contains(got.Error, "clone failed") {
-		t.Fatalf("row error = %q, want the clone failure; the stale cache was measured instead of being reported as not cloned", got.Error)
+	if !strings.HasPrefix(got.Error, missingDashRef) {
+		t.Fatalf("row error = %q, want the missing-ref clone failure", got.Error)
 	}
 	if got.LOC != 0 || got.Files != 0 {
 		t.Fatalf("row measured the stale checkout: %#v", got)
@@ -1382,9 +1395,8 @@ func TestRunReportsCloneFailureInsteadOfMeasuringTheStaleCache(t *testing.T) {
 // The key has to be the checkout whose freshness is in doubt, which is the
 // cache directory, not the repository name.
 //
-// No network: the failing spec is refused by validateRef before any git process
-// starts, and the succeeding spec names no ref, so ensureRepo finds .git in the
-// cache and only runs rev-parse.
+// The Rust lookup finds no -evil ref in the local bare repository. The Go
+// entry has no ref, so Git reads HEAD from the existing cached checkout.
 func TestRunKeepsCloneFailuresToTheirOwnCacheDirectory(t *testing.T) {
 	dir := t.TempDir()
 	manifestPath := filepath.Join(dir, "manifest.json")
@@ -1405,23 +1417,17 @@ func TestRunKeepsCloneFailuresToTheirOwnCacheDirectory(t *testing.T) {
 	benchGit(t, goDir, "add", ".")
 	benchGit(t, goDir, "commit", "--quiet", "-m", "init")
 
-	t.Setenv("ENTIRE_GRAPH_BENCH_MAIN_TEST_WORKER", "1")
-	worker := []string{os.Args[0], "-test.run=^TestGraphBenchMeasureWorker$"}
-	outDir := filepath.Join(dir, "out")
-	if err := runWithWorkerCommand(manifestPath, filepath.Join(dir, "cache"), outDir, filepath.Join(dir, "lock.json"), "", "syntax-only", 0, 1, 1, false, false, "bench-test", false, 0, 0, false, worker); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-
+	report := runWithEmptyUpstream(t, dir)
 	rows := map[string]bench.RepoMetrics{}
-	for _, row := range readOnlyReport(t, outDir).Repos {
+	for _, row := range report.Repos {
 		rows[row.Language] = row
 	}
 	if len(rows) != 2 {
 		t.Fatalf("rows = %#v, want one per language", rows)
 	}
 	// The language that failed still has to be reported as a failure.
-	if !strings.Contains(rows["Rust"].Error, "clone failed") {
-		t.Fatalf("Rust row error = %q, want the clone failure", rows["Rust"].Error)
+	if !strings.HasPrefix(rows["Rust"].Error, missingDashRef) {
+		t.Fatalf("Rust row error = %q, want the missing-ref clone failure", rows["Rust"].Error)
 	}
 	// The language that cloned cleanly has to be measured.
 	if rows["Go"].Error != "" {
