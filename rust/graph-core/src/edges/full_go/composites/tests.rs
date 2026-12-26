@@ -424,3 +424,197 @@ func copyNotes(raw []byte) {
         }
     }
 }
+
+#[test]
+fn local_type_headers_keep_their_own_literal_sites() {
+    let src = r#"package packing
+type Mark [4]int
+type Rack struct{}
+func (Rack) Stock() {
+    _ = Mark{}
+    type Tray [len(Mark{})]byte
+    type Slot struct { field [len(Mark{})]byte }
+    type Form interface { Print([len(Mark{})]int) }
+    type Scale = [len(Mark{})]int
+    type Stack = Tray
+    _ = Stack{}
+    _ = Mark{}
+}
+func Init() {
+    type Count [len(Mark{})]int
+    _ = Count{}
+}
+"#;
+    for full in [false, true] {
+        let (edges, sites) = resolve_literals(full, &[("rack.go", src)]);
+        let expected = [
+            (":method:Rack.Stock", "Mark", "Mark", &[5, 12][..]),
+            (":type:Tray", "Mark", "Mark", &[6]),
+            (":type:Slot", "Mark", "Mark", &[7]),
+            (":method:Form.Print", "Mark", "Mark", &[8]),
+            ("file:rack.go", "Mark", "Mark", &[9]),
+            (":method:Rack.Stock", "Tray", "Stack", &[11]),
+            (":type:Count", "Mark", "Mark", &[15]),
+            (":function:Init", "Count", "Count", &[16]),
+        ];
+        assert_eq!(edges.len(), expected.len(), "{edges:?}");
+        for (owner, target, spelling, lines) in expected {
+            let edge = edges.iter().find(|e| {
+                e.from_id.ends_with(owner) && e.to_id.ends_with(&format!(":type:{target}"))
+            });
+            let Some(edge) = edge else {
+                panic!("missing {owner} -> {target} in {edges:?}");
+            };
+            if full {
+                assert_eq!(
+                    edge.evidence
+                        .iter()
+                        .map(|e| e.start_line)
+                        .collect::<Vec<_>>(),
+                    lines,
+                    "{owner}"
+                );
+                assert!(edge
+                    .evidence
+                    .iter()
+                    .all(|e| e.kind == "composite_literal" && e.detail == spelling));
+            } else {
+                assert!(edge.evidence.is_empty());
+            }
+        }
+        if full {
+            assert_eq!(sites.len(), 9);
+        }
+    }
+}
+
+#[test]
+fn anonymous_interface_methods_keep_the_nearest_declared_owner() {
+    let src = r#"package packing
+type Mark [4]int
+type Envelope struct {
+    Service interface { Accept([len(Mark{})]int) }
+}
+func Ship(x interface { Submit([len(Mark{})]int) }) {
+    var y interface { Print([len(Mark{})]int) }
+    _ = y
+}
+"#;
+    for full in [false, true] {
+        let (edges, _) = resolve_literals(full, &[("ship.go", src)]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        for (owner, lines) in [(":type:Envelope", &[4][..]), (":function:Ship", &[6, 7])] {
+            let edge = edges.iter().find(|e| e.from_id.ends_with(owner)).unwrap();
+            assert!(edge.to_id.ends_with(":type:Mark"));
+            if full {
+                assert_eq!(
+                    edge.evidence
+                        .iter()
+                        .map(|e| e.start_line)
+                        .collect::<Vec<_>>(),
+                    lines
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn fast_dispatch_bounds_retained_memory_for_repeated_literals() {
+    // A short example checks edge deduplication but misses retaining one
+    // allocation per occurrence in the index and its cached dispatch facts.
+    let src = format!(
+        "package packing\ntype Label struct{{}}\ntype Tag struct{{}}\nfunc mark() {{\n{}\n}}\n",
+        "_ = Label{}\n_ = Tag{}\n".repeat(4096),
+    );
+    let mut inv = Inventory {
+        key: "local/unit".into(),
+        files: vec![File {
+            path: "mark.go".into(),
+            id: "file:mark.go".into(),
+            language: "Go".into(),
+            content: src.into_bytes(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    crate::populate_for_provider(&mut inv, 1, false, false);
+    assert!(inv.failures.is_empty(), "{:?}", inv.failures);
+    let mut index = Index::new(&inv);
+    index.index_dispatch(&inv, &HashMap::new(), &mut |_| {}, None);
+    let facts = &index.dispatch;
+    assert!(facts.plans.is_empty());
+    assert_eq!(facts.literals.len(), 1);
+    let sites = facts.literals.values().next().unwrap();
+    assert_eq!(sites.len(), 2);
+    assert!(sites.capacity() * size_of::<Site>() <= 1024);
+    assert!(serde_json::to_vec(facts).unwrap().len() <= 2048);
+    let mut edges = Vec::new();
+    index
+        .composites(&inv.files[0], None, false)
+        .flush(&mut |r| edges.push(r));
+    assert_eq!(edges.len(), 2);
+    for name in ["Label", "Tag"] {
+        assert!(edges
+            .iter()
+            .any(|e| e.to_id.ends_with(&format!(":type:{name}"))));
+    }
+}
+
+#[test]
+fn literals_receivers_and_signatures_share_parsed_imports_and_aliases() {
+    let src = r#"package packing
+import crate /* gap */ "parcels/sh\x61pe"
+type (
+    Label = crate.Box
+)
+type Agent interface { Ship(Label) }
+type Shipper struct{}
+func (Shipper) Ship(crate.Box) {}
+func Pack(a Agent, b crate.Box) {
+    a.Ship(Label{})
+    b.Seal()
+}
+"#;
+    let model = "package shape\ntype Box struct{}\nfunc (Box) Seal() {}\n";
+    let (edges, _) = resolve_go(
+        true,
+        &[("pack.go", src), ("shape/box.go", model)],
+        &["CONSTRUCTS", "IMPLEMENTS", "CALLS"],
+    );
+    for (owner, kind, target) in [
+        (":function:Pack", "CONSTRUCTS", "shape/box.go:type:Box"),
+        (":function:Pack", "CALLS", "shape/box.go:method:Box.Seal"),
+        (":type:Shipper", "IMPLEMENTS", ":type:Agent"),
+    ] {
+        assert!(
+            edges
+                .iter()
+                .any(|e| e.from_id.ends_with(owner) && e.kind == kind && e.to_id.ends_with(target)),
+            "missing {owner} {kind} {target} in {edges:?}"
+        );
+    }
+}
+
+#[test]
+fn repeated_import_names_do_not_select_a_literal_or_receiver_by_order() {
+    let src = r#"package packing
+import box "parcels/east"
+import box "parcels/west"
+func CloseAll(b box.Bin) { _ = box.Bin{}; b.Close() }
+"#;
+    let east = "package east\ntype Bin struct{}\nfunc (Bin) Close() {}\n";
+    let west = "package west\ntype Bin struct{}\nfunc (Bin) Close() {}\n";
+    for full in [false, true] {
+        let (edges, _) = resolve_go(
+            full,
+            &[
+                ("pack.go", src),
+                ("east/bin.go", east),
+                ("west/bin.go", west),
+            ],
+            &["CONSTRUCTS", "CALLS"],
+        );
+        assert!(edges.is_empty(), "{edges:?}");
+    }
+}

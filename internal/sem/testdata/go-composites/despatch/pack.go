@@ -20,3 +20,14 @@ func Empty() any {
 	_ = "Batch[Item]{}"
 	return []Item{}
 }
+
+type Flags [3]int
+
+func Prepare() {
+	type Width = [len(Flags{})]byte
+	type Slots [len(Flags{})]byte
+	type Form interface{ Print([len(Flags{})]int) }
+	type Stack = Slots
+	_ = Stack{}
+	_ = Flags{}
+}

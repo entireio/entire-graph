@@ -71,18 +71,12 @@ impl<'a> Index<'a> {
         {
             return false;
         }
-        match &name.qualifier {
-            Some(alias) => self
-                .dispatch
-                .literal_imports
-                .get(from)
-                .is_some_and(|imports| imports.matches(alias, path, package)),
-            None => self
-                .dispatch
-                .dot_imports
-                .get(from)
-                .is_some_and(|paths| paths.contains(path)),
-        }
+        self.imports
+            .get(from)
+            .is_some_and(|imports| match &name.qualifier {
+                Some(alias) => imports.get(alias) == Some(path),
+                None => imports.dots.contains(path),
+            })
     }
 
     fn composite_type(&self, f: &File, site: &Site) -> Option<&'a Symbol> {
@@ -105,8 +99,7 @@ impl<'a> Index<'a> {
                     && self.visible_type(file, &s.file_path, name)
             });
             let mut aliases = self
-                .dispatch
-                .literal_aliases
+                .aliases
                 .get(&name.name)
                 .into_iter()
                 .flatten()

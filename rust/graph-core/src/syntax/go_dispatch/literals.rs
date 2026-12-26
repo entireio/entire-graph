@@ -4,30 +4,58 @@ use super::*;
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Imports {
     named: HashMap<String, Option<String>>,
-    implicit: HashSet<String>,
+    implicit: Vec<String>,
+    pub(crate) dots: HashSet<String>,
 }
 
 impl Imports {
-    pub(super) fn add(&mut self, alias: Option<&str>, path: &str) {
-        if let Some(alias) = alias {
-            self.named
-                .entry(alias.into())
-                .and_modify(|entry| *entry = None)
-                .or_insert_with(|| Some(path.into()));
-        } else {
-            self.implicit.insert(path.into());
+    pub(super) fn add(&mut self, alias: Option<&str>, path: String) {
+        match alias {
+            Some("_") => {}
+            Some(".") => {
+                self.dots.insert(path);
+            }
+            Some(name) => self.bind(name.into(), path),
+            None => self.implicit.push(path),
         }
     }
 
-    pub(crate) fn matches(&self, qualifier: &str, path: &str, package: &str) -> bool {
-        match self.named.get(qualifier) {
-            Some(bound) => bound.as_deref() == Some(path),
-            None => qualifier == package && self.implicit.contains(path),
+    fn bind(&mut self, name: String, path: String) {
+        self.named
+            .entry(name)
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(path));
+    }
+
+    // An implicit import is named by the imported package clause. Keep
+    // the existing external name only for paths outside the inventory.
+    pub(crate) fn bind_packages(&mut self, packages: &HashMap<&str, Option<&str>>) {
+        for path in std::mem::take(&mut self.implicit) {
+            let name = match packages.get(path.as_str()) {
+                Some(Some(name)) => (*name).to_owned(),
+                Some(None) => continue,
+                None => path
+                    .trim_matches('/')
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches(".git")
+                    .replace('-', "_"),
+            };
+            self.bind(name, path);
         }
+    }
+
+    pub(crate) fn get(&self, name: &str) -> Option<&String> {
+        self.named.get(name)?.as_ref()
+    }
+
+    pub(crate) fn contains_key(&self, name: &str) -> bool {
+        self.named.contains_key(name)
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Name {
     pub qualifier: Option<String>,
     pub name: String,
@@ -48,6 +76,8 @@ impl Name {
 pub(crate) struct Alias {
     pub file: String,
     pub target: Option<Name>,
+    // Signatures can also use aliases of unnamed types such as func(*T).
+    pub ty: std::ops::Range<usize>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -57,16 +87,31 @@ pub(crate) struct Site {
     pub line: usize,
 }
 
+// A method inside an anonymous interface need not have a symbol. Keep
+// the enclosing declaration in that case. An alias uses the file fallback.
+pub(super) fn owns_header(n: Node, by_offset: &HashMap<usize, &String>) -> bool {
+    match n.ty() {
+        b"type_alias" => true,
+        b"type_spec" | b"method_elem" | b"method_spec" => by_offset.contains_key(&n.start()),
+        _ => false,
+    }
+}
+
 // Array lengths in types and signatures can contain literals, as in
 // [len(Flags{})]byte. Stop at the body, where value parameters enter scope.
-pub(super) fn header(decl: Node) -> impl Iterator<Item = (Node, usize)> {
-    let mut pending = vec![(decl, decl.start())];
+pub(super) fn header<'a>(
+    decl: Node,
+    owner: usize,
+    by_offset: &'a HashMap<usize, &'a String>,
+) -> impl Iterator<Item = (Node, usize)> + 'a {
+    let mut pending = vec![(decl, owner)];
     std::iter::from_fn(move || {
         while let Some((node, mut owner)) = pending.pop() {
-            match node.ty() {
-                b"block" => continue,
-                b"method_elem" | b"method_spec" => owner = node.start(),
-                _ => {}
+            if node.ty() == b"block" {
+                continue;
+            }
+            if owns_header(node, by_offset) {
+                owner = node.start();
             }
             pending.extend(node.children().into_iter().rev().map(|n| (n, owner)));
             if node.ty() == b"composite_literal" {
@@ -80,35 +125,34 @@ pub(super) fn header(decl: Node) -> impl Iterator<Item = (Node, usize)> {
 impl Dispatch {
     // A Go alias has no symbol of its own. Resolve its target in the file
     // where the alias is declared, which can have different import names.
-    pub(super) fn literal_alias(&mut self, spec: Node, file: &str, src: &str) {
-        let Some(name) = spec.field(b"name") else {
+    pub(super) fn type_alias(&mut self, spec: Node, file: &str, src: &str) {
+        let (Some(name), Some(ty)) = (spec.field(b"name"), spec.field(b"type")) else {
             return;
         };
         let mut scope = Scope::default();
         scope.bind_type_parameters(spec, src);
-        self.literal_aliases
+        self.aliases
             .entry(src[name.start()..name.end()].into())
             .or_default()
             .push(Alias {
                 file: file.into(),
                 target: alias_target(spec, src, &scope),
+                ty: ty.start()..ty.end(),
             });
     }
+}
 
-    pub(super) fn header_literals(
-        &mut self,
-        decl: Node,
-        id: &str,
-        src: &str,
-        by_offset: &HashMap<usize, &String>,
-    ) {
-        let mut scope = Scope::default();
-        scope.bind_type_parameters(decl, src);
-        for (literal, owner) in header(decl) {
-            if let Some(site) = site(literal, src, &scope) {
-                let from = by_offset.get(&owner).map_or(id, |s| s.as_str());
-                self.literals.entry(from.into()).or_default().push(site);
-            }
+pub(super) fn header_literals(
+    decl: Node,
+    src: &str,
+    by_offset: &HashMap<usize, &String>,
+    record: &mut impl FnMut(usize, Site),
+) {
+    let mut scope = Scope::default();
+    scope.bind_type_parameters(decl, src);
+    for (literal, owner) in header(decl, decl.start(), by_offset) {
+        if let Some(site) = site(literal, src, &scope) {
+            record(owner, site);
         }
     }
 }
