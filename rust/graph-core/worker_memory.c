@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // The Linux probe reads its files under a root directory, so the tests can
@@ -16,20 +17,36 @@ static int is_space(char c) {
 }
 
 // A whole file's contents under root, or the empty string if it cannot be
-// read. Returns buf.
-static char *read_under(const char *root, const char *name, char *buf, size_t size) {
-    char path[8192];
-    buf[0] = 0;
-    int n = snprintf(path, sizeof(path), "%s/%s", root, name);
-    if (n < 0 || (size_t)n >= sizeof(path))
-        return buf;
-    FILE *file = fopen(path, "rb");
-    if (!file)
-        return buf;
-    size_t got = fread(buf, 1, size - 1, file);
-    fclose(file);
-    buf[got] = 0;
+// read; NULL only when memory runs out. The caller frees the result.
+static char *read_under(const char *root, const char *name) {
+    size_t size = strlen(root) + strlen(name) + 2, cap = 4096, len = 0, got;
+    char *path = malloc(size), *buf = malloc(cap);
+    FILE *file = NULL;
+    if (!path || !buf)
+        goto fail;
+    snprintf(path, size, "%s/%s", root, name);
+    file = fopen(path, "rb");
+    while (file && (got = fread(buf + len, 1, cap - len - 1, file)) > 0) {
+        len += got;
+        if (len + 1 == cap) {
+            char *grown = realloc(buf, cap * 2);
+            if (!grown)
+                goto fail;
+            buf = grown;
+            cap *= 2;
+        }
+    }
+    if (file)
+        fclose(file);
+    free(path);
+    buf[len] = 0;
     return buf;
+fail:
+    if (file)
+        fclose(file);
+    free(path);
+    free(buf);
+    return NULL;
 }
 
 // A decimal integer at least zero, surrounded by optional white space, as
@@ -80,19 +97,27 @@ static int counter(const char *text, const char *key, int64_t *out) {
 }
 
 static int read_non_negative(const char *root, const char *name, int64_t *out) {
-    char text[4096];
-    read_under(root, name, text, sizeof(text));
-    return non_negative(text, strlen(text), out);
+    char *text = read_under(root, name);
+    int ok = text && non_negative(text, strlen(text), out);
+    free(text);
+    return ok;
 }
 
 // Lowers available by the memory limit of the group and of every ancestor
 // up to and including the mount root, as membudget.applyMemoryLimits does.
 // memory.high counts as a limit on cgroup v2. Usage includes page cache.
-static void apply_limits(const char *root, const char *mount, const char *group,
+// Returns zero only when memory runs out.
+static int apply_limits(const char *root, const char *mount, const char *group,
         size_t size, int unified, int64_t *available) {
     // path.Clean: drop empty and "." elements, and let ".." remove one.
-    char clean[4096];
-    size_t len = 0;
+    // The cleaned path is at most one byte longer than the group.
+    size_t len = 0, name_size = strlen(mount) + size + 32;
+    char *clean = malloc(size + 2), *name = malloc(name_size);
+    if (!clean || !name) {
+        free(clean);
+        free(name);
+        return 0;
+    }
     for (const char *c = group, *end = group + size; c < end;) {
         const char *slash = memchr(c, '/', end - c);
         if (!slash)
@@ -102,8 +127,6 @@ static void apply_limits(const char *root, const char *mount, const char *group,
             while (len > 0 && clean[--len] != '/')
                 ;
         } else if (n > 0 && !(n == 1 && c[0] == '.')) {
-            if (len + 1 + n >= sizeof(clean))
-                return;
             clean[len++] = '/';
             memcpy(clean + len, c, n);
             len += n;
@@ -114,9 +137,8 @@ static void apply_limits(const char *root, const char *mount, const char *group,
     const char *limit_file = unified ? "memory.max" : "memory.limit_in_bytes";
     const char *usage_file = unified ? "memory.current" : "memory.usage_in_bytes";
     for (;;) {
-        char name[8192];
         int64_t limit = 0, high = 0, used = 0;
-#define AT(file) (snprintf(name, sizeof(name), "%s%s/%s", mount, clean, file), name)
+#define AT(file) (snprintf(name, name_size, "%s%s/%s", mount, clean, file), name)
         int limited = read_non_negative(root, AT(limit_file), &limit);
         if (unified && read_non_negative(root, AT("memory.high"), &high)
                 && (!limited || high < limit)) {
@@ -134,26 +156,32 @@ static void apply_limits(const char *root, const char *mount, const char *group,
         }
 #undef AT
         if (len == 0)
-            return;
+            break;
         while (clean[--len] != '/')
             ;
         clean[len] = 0;
     }
+    free(clean);
+    free(name);
+    return 1;
 }
 
 // Available bytes under root as membudget.linuxSample computes them:
 // MemAvailable capped at MemTotal, lowered by the memory limits of each
 // cgroup named in /proc/self/cgroup. Minus one when meminfo gives no
-// estimate. Zero means the budget is exhausted.
+// estimate (or memory runs out). Zero means the budget is exhausted.
 int64_t graph_linux_headroom(const char *root) {
-    char text[16384];
     int64_t total, available;
-    read_under(root, "proc/meminfo", text, sizeof(text));
-    if (!counter(text, "MemTotal:", &total) || !counter(text, "MemAvailable:", &available)
-            || total <= 0 || total > INT64_MAX / 1024)
+    char *text = read_under(root, "proc/meminfo");
+    int known = text && counter(text, "MemTotal:", &total)
+        && counter(text, "MemAvailable:", &available) && total > 0 && total <= INT64_MAX / 1024;
+    free(text);
+    if (!known)
         return -1;
     available = (available < total ? available : total) * 1024;
-    read_under(root, "proc/self/cgroup", text, sizeof(text));
+    text = read_under(root, "proc/self/cgroup");
+    if (!text)
+        return -1;
     for (const char *line = text; *line;) {
         const char *eol = strchr(line, '\n');
         if (!eol)
@@ -164,14 +192,15 @@ int64_t graph_linux_headroom(const char *root) {
             const char *group = b + 1;
             size_t size = eol - group;
             if (a - line == 1 && line[0] == '0' && b == a + 1) {
-                apply_limits(root, "sys/fs/cgroup", group, size, 1, &available);
+                known = apply_limits(root, "sys/fs/cgroup", group, size, 1, &available);
             } else {
                 for (const char *c = a + 1; c < b;) {
                     const char *comma = memchr(c, ',', b - c);
                     if (!comma)
                         comma = b;
                     if (comma - c == 6 && memcmp(c, "memory", 6) == 0) {
-                        apply_limits(root, "sys/fs/cgroup/memory", group, size, 0, &available);
+                        known = apply_limits(root, "sys/fs/cgroup/memory", group, size, 0,
+                            &available);
                         break;
                     }
                     c = comma + 1;
@@ -179,8 +208,11 @@ int64_t graph_linux_headroom(const char *root) {
             }
         }
         line = *eol ? eol + 1 : eol;
+        if (!known)
+            break;
     }
-    return available;
+    free(text);
+    return known ? available : -1;
 }
 
 #if defined(__APPLE__)
