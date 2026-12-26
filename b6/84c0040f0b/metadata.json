@@ -1,0 +1,40 @@
+{
+  "cli_version": "0.14.1",
+  "checkpoint_id": "b684c0040f0b",
+  "strategy": "manual-commit",
+  "branch": "graph/3655-merge-base-compare",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "internal/gitutil/lazy_fetch_guard_test.go"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b6/84c0040f0b/0/metadata.json",
+      "transcript": "/b6/84c0040f0b/0/full.jsonl",
+      "compact_transcript": "/b6/84c0040f0b/0/transcript.jsonl",
+      "content_hash": "/b6/84c0040f0b/0/content_hash.txt",
+      "prompt": "/b6/84c0040f0b/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 86,
+    "cache_creation_tokens": 43864,
+    "cache_read_tokens": 9322132,
+    "output_tokens": 20852,
+    "api_call_count": 43
+  },
+  "redaction": {
+    "replacements": 23,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 21,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  }
+}

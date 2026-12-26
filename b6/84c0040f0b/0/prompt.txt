@@ -1,0 +1,27 @@
+<task-notification>
+<task-id>bbe86izs5</task-id>
+<tool-use-id>toolu_01NsSyxQngcxvgfrZkGYuUko</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/687b32dc-24c4-4b4c-939a-d0e8137f70ef/tasks/bbe86izs5.output</output-file>
+<status>completed</status>
+<summary>Background command "Run local task on demo drop branch" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>b8u1a2n95</task-id>
+<tool-use-id>toolu_01MiXFkCLBFRX3P5eSvG34zx</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/687b32dc-24c4-4b4c-939a-d0e8137f70ef/tasks/b8u1a2n95.output</output-file>
+<status>completed</status>
+<summary>Background command "Run intended and add-only demos" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bwitihhh2</task-id>
+<tool-use-id>toolu_01K8M4TBEw1yh9SaFLSJyHeh</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/687b32dc-24c4-4b4c-939a-d0e8137f70ef/tasks/bwitihhh2.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for demo runs to finish" completed (exit code 0)</summary>
+</task-notification>
