@@ -1,0 +1,67 @@
+<task-notification>
+<task-id>boo5sesn1</task-id>
+<tool-use-id>toolu_012dwHTY4UFbhLZxphzoHAX9</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/boo5sesn1.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for streams, compare and snapshot checks" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfqrbtxj2</task-id>
+<tool-use-id>toolu_01XU58PrFsqzmYVv3q9kMWjq</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/bfqrbtxj2.output</output-file>
+<status>completed</status>
+<summary>Background command "Run queued heavy checks via lock" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bfa8ri6w1</task-id>
+<tool-use-id>toolu_018R2cgZ9FbmNpQ7yW79pJbf</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/bfa8ri6w1.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for real-build release scoping test" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bdhtbmcg5</task-id>
+<tool-use-id>toolu_01C9BPmrQ3RQsFJMBZbVwcMo</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/bdhtbmcg5.output</output-file>
+<status>completed</status>
+<summary>Background command "Queue full mise run check via lock" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>blpltp14o</task-id>
+<tool-use-id>toolu_011M3wRxxua9ZuEcvXDqZkCY</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/blpltp14o.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for mise run check result" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>bk4l1qtvt</task-id>
+<tool-use-id>toolu_01BaDF1q5Ls3pHqtNuvQDUkU</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/bk4l1qtvt.output</output-file>
+<status>completed</status>
+<summary>Background command "Rerun real-build test via lock" completed (exit code 0)</summary>
+</task-notification>
+
+---
+
+<task-notification>
+<task-id>btdss5fn3</task-id>
+<tool-use-id>toolu_01Y3GAx9Gf39NJDcxczKbfNs</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-m1-Projects-entire-graph/c300be9d-7539-4189-a6bc-04263f49a2e3/tasks/btdss5fn3.output</output-file>
+<status>completed</status>
+<summary>Background command "Wait for check and real-build rerun" completed (exit code 0)</summary>
+</task-notification>
