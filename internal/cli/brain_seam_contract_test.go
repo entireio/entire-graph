@@ -33,8 +33,40 @@ type brainSeamField struct {
 
 // brainSeamFields lists every field Entire Brain decodes from this provider's
 // `version --json`, NDJSON stream (header, file, symbol and relation records,
-// trailing summary) and `diff --json` envelope. It was derived from Brain's
-// decoding code: the struct tags and map lookups below.
+// trailing summary) and `diff --json` envelope.
+//
+// The rows come from every place Brain (default branch, 22e5bdfa9ea6) runs this
+// provider for those surfaces. The places were found from Brain's provider
+// runner calls (runner.Run with a "graph" argument), followed to their callers
+// and checked against a literal search for each sub-command name. Each call
+// site, its decoder and the fields it reads:
+//
+//   - graph version --json: internal/entityindex/identity.go ProviderIdentity
+//     (called by the entities backfill, show, view-load, refresh and migrate
+//     paths) decodes identity_revision.
+//   - graph version --json: internal/cli/setup_ui.go setupGraphProviderFacts
+//     (called by detectSetupFacts) decodes provider, version and
+//     identity_revision. When provider is empty, setup reports Graph as absent.
+//   - graph version, without --json: internal/cli/host_cli.go
+//     semanticProviderOnHost (read by status_render.go and agent_surface.go)
+//     reads only the exit status, so there is no field to pin.
+//   - graph diff --json: internal/entityindex/graphdiff.go diffCommit (called by
+//     DiffCommit and the entity-index build's indexCommit) decodes graphResult,
+//     graphFileChange and graphEntityChange (through ParseDiff and
+//     entityDeltaFrom), and each warning through isUnsupportedMetadataWarning.
+//   - graph snapshot --format ndjson: internal/cli/legacy_stream_fixture_test.go
+//     streamSemanticSnapshot pipes it through internal/cli/semantic_stream.go
+//     scanSemanticStream. That decodes the header as manifest.SemanticHeader,
+//     each record as semstore.Record (with Evidence), warnings and partial
+//     failures as manifest.SemanticWarning, and the summary as semanticSummary
+//     (stats.completeness_level through CompletenessLevelFromStats). Brain runs
+//     this only from its tests (migration and compatibility fixtures). Its production
+//     index reads the same header through `graph store` and `graph index`
+//     (GraphStoreDescriptor.header, the SnapshotHeader this stream writes),
+//     and reads records from the store. Those commands are outside this test.
+//
+// Brain runs no `symbols` or `edges` command, and no diff variant other than
+// `graph diff`.
 //
 // Decoded by Brain but deliberately not rows:
 //   - header repo_root: scanSemanticStream blanks it right after decoding.
@@ -54,6 +86,7 @@ type brainSeamField struct {
 var brainSeamFields = func() []brainSeamField {
 	const (
 		identity = "internal/entityindex/identity.go ProviderIdentity"
+		setup    = "internal/cli/setup_ui.go setupGraphProviderFacts"
 		header   = "internal/cli/internal/manifest/manifest.go SemanticHeader (scanSemanticStream)"
 		record   = "internal/cli/internal/semstore/record.go Record (scanSemanticStream)"
 		evidence = "internal/cli/internal/semstore/record.go Evidence"
@@ -65,7 +98,9 @@ var brainSeamFields = func() []brainSeamField {
 		diffWarn = "internal/entityindex/graphdiff.go isUnsupportedMetadataWarning"
 	)
 	rows := []brainSeamField{
-		{seamVersion, "", "identity_revision", "string", identity},
+		{seamVersion, "", "identity_revision", "string", identity + ", " + setup},
+		{seamVersion, "", "provider", "string", setup},
+		{seamVersion, "", "version", "string", setup},
 	}
 	for _, f := range [][2]string{
 		{"schema_version", "string"}, {"provider", "string"}, {"provider_version", "string"},
