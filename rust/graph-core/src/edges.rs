@@ -472,6 +472,11 @@ pub(crate) fn resolve_masked_with_sites(
     let python_imports = std::cell::RefCell::new(HashMap::new());
     // The C# files' lexical scopes, parsed once per snapshot.
     let csharp_trees = full_calls::CsharpTrees::new(inv);
+    // Each Rust file's chained calls and return types, parsed once per
+    // snapshot.
+    let rust_facts = std::cell::RefCell::new(HashMap::new());
+    // The names the repository's `macro_rules!` macros declare.
+    let rust_macros = std::cell::OnceCell::new();
     let mut pending = flows::Pending::new(inv);
     // Resolve each Svelte script independently. Keep a single file ordinal
     // for data flows and allocate the two masks only while visiting that file.
@@ -691,6 +696,8 @@ pub(crate) fn resolve_masked_with_sites(
             csharp_bases: Default::default(),
             csharp_verbatim: Default::default(),
             objc: Default::default(),
+            rust_facts: &rust_facts,
+            rust_macros: &rust_macros,
             dart_locals: Default::default(),
             php_included: if f.language == "PHP" {
                 modules.php_included(f)
@@ -1250,6 +1257,13 @@ struct Calls<'a> {
     python_imports: &'a std::cell::RefCell<HashMap<String, Option<full_calls::FromImports>>>,
     // Objective-C message facts of this source file, parsed on first use.
     objc: std::cell::OnceCell<Option<crate::syntax::objc::Facts>>,
+    // Rust chained calls and return types per file, parsed on first use.
+    rust_facts: &'a std::cell::RefCell<
+        HashMap<String, Option<std::rc::Rc<crate::syntax::rust_receivers::Facts>>>,
+    >,
+    // The names the repository's `macro_rules!` macros declare, read from
+    // every Rust file's facts on first use.
+    rust_macros: &'a std::cell::OnceCell<HashSet<String>>,
     // Call sites of this Dart source's local functions, collected on first use.
     dart_locals: std::cell::OnceCell<dart::LocalSites>,
 }
