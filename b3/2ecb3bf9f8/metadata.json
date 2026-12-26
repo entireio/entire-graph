@@ -1,0 +1,74 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "b32ecb3bf9f8",
+  "strategy": "manual-commit",
+  "branch": "graph/3634-dart-local-function-scope",
+  "checkpoints_count": 1,
+  "files_touched": [
+    ".github/workflows/merge-base-compare.yml",
+    "NOTICES",
+    "changelog.d/changed/3664-compress.md",
+    "changelog.d/changed/573-quick-xml.md",
+    "changelog.d/fixed/3632-property-receivers.md",
+    "go.mod",
+    "go.sum",
+    "internal/corpus/testdata/corpus/case-0344.gap",
+    "internal/corpus/testdata/corpus/case-0344.golden",
+    "internal/corpus/testdata/corpus/case-1156.golden",
+    "internal/corpus/testdata/corpus/case-1159.golden",
+    "internal/corpus/testdata/corpus/case-1161.gap",
+    "internal/corpus/testdata/corpus/case-1161.golden",
+    "internal/corpus/testdata/corpus/case-1163.gap",
+    "internal/corpus/testdata/corpus/case-1163.golden",
+    "rust/graph-core/Cargo.lock",
+    "rust/graph-core/Cargo.toml",
+    "rust/graph-core/src/dotnet/markup.rs",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/full_calls/receivers.rs",
+    "rust/graph-core/src/edges/full_calls/receivers/js_property_tests.rs",
+    "rust/graph-core/src/edges/full_calls/variables.rs",
+    "rust/graph-core/src/inventory.rs",
+    "rust/graph-core/src/manifests.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/syntax/js_scopes.rs",
+    "rust/graph-core/src/syntax/js_scopes/properties.rs",
+    "tools/mergebasecompare/README.md",
+    "tools/mergebasecompare/ci-inputs.sh",
+    "tools/mergebasecompare/ci_inputs_test.go",
+    "tools/mergebasecompare/intended-removals.txt"
+  ],
+  "sessions": [
+    {
+      "metadata": "/b3/2ecb3bf9f8/0/metadata.json",
+      "transcript": "/b3/2ecb3bf9f8/0/full.jsonl",
+      "compact_transcript": "/b3/2ecb3bf9f8/0/transcript.jsonl",
+      "content_hash": "/b3/2ecb3bf9f8/0/content_hash.txt",
+      "prompt": "/b3/2ecb3bf9f8/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 22,
+    "cache_creation_tokens": 48218,
+    "cache_read_tokens": 510754,
+    "output_tokens": 5074,
+    "api_call_count": 11
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "8260aa230e36cc7b9de52ba09daf51c640042471"
+  ]
+}
