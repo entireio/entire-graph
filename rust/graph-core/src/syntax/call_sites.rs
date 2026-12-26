@@ -2,6 +2,7 @@
 //! parser still owns the syntax tree. Never change declaration text or IDs.
 use super::*;
 use std::ops::Range;
+mod ocaml;
 mod specialists;
 mod types;
 pub(crate) use types::TypeToken;
@@ -85,7 +86,7 @@ pub(super) fn scip_exclusions(root: Node, src: &[u8], lang: Language) -> Exclusi
         }
         Language::Rust => rust_calls(root, src, &mut facts),
         Language::Erlang | Language::Haskell | Language::OCaml | Language::Julia => {
-            facts.specialists.collect(root, src, lang)
+            facts.specialists.collect(root, src, lang, &facts.native)
         }
         _ => facts.excluded = trivia(root),
     }
@@ -315,7 +316,7 @@ static IMPORT: std::sync::LazyLock<regex::bytes::Regex> =
 
 pub(super) fn needed(lang: Language, src: &[u8]) -> bool {
     match lang {
-        Language::Clojure | Language::Go => true,
+        Language::Clojure | Language::Go | Language::OCaml => true,
         Language::Ruby => src.windows(3).any(|s| s == b"def"),
         Language::TypeScript => IMPORT.is_match(src),
         Language::Kotlin => src.windows(2).any(|s| s == b"->"),
@@ -410,6 +411,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Vec<Range<usize
             (Language::Php, b"arguments") => {
                 children.iter().any(|c| c.ty() == b"variadic_placeholder")
             }
+            (Language::OCaml, _) => ocaml::exclude(n, src, &children, &mut params, &mut ranges),
             (Language::Kotlin, b"lambda_literal") => {
                 if let Some(list) = children.iter().find(|c| c.ty() == b"lambda_parameters") {
                     for param in list.children() {
@@ -548,7 +550,7 @@ fn go_scope_end(n: Node) -> Option<usize> {
 pub(crate) fn restore(f: &mut File, full: bool) {
     let parsed = match f.language.as_str() {
         "C" if full => c_family::parse(f),
-        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" => {
+        "TypeScript" | "PHP" | "Kotlin" | "Clojure" | "ClojureScript" | "Go" | "Ruby" | "OCaml" => {
             parse_mode(&f.path, &f.language, &f.content, ParseMode::Exclusions)
         }
         _ => return,
@@ -572,6 +574,11 @@ pub(crate) fn filtered(f: &File, source: &str) -> Option<String> {
                 *b = b' ';
             }
         }
+        // Retain an argument in `outer local` so masking a shadowed
+        // value cannot also erase the call to outer.
+        if f.language == "OCaml" && excluded.first() == Some(&b' ') {
+            excluded[0] = b'0';
+        }
         // A whitespace-only Ruby declaration would let the preceding
         // expression bind to the parameter list across a newline.
         if f.language == "Ruby" && excluded.first() == Some(&b' ') {
@@ -588,6 +595,12 @@ mod tests {
     #[test]
     fn restored_masks_preserve_live_calls_offsets_and_line_breaks() {
         for (path, language, src, excluded) in [
+            (
+                "scope.ml",
+                "OCaml",
+                "let f ghost = (ghost 1, live ghost)",
+                "ghost",
+            ),
             (
                 "unit.rb",
                 "Ruby",
