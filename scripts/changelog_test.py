@@ -18,10 +18,12 @@ ROOT = HERE.parent
 sys.path.insert(0, str(HERE))
 import changelog  # noqa: E402
 
-# A frozen copy of CHANGELOG.md as it was when fragments were introduced:
-# a long hand-written [Unreleased] above the released 0.5.0. The release and
-# layout tests read this copy, so they keep passing after a real release
-# empties the live file's [Unreleased]. LIVE is checked for structure only.
+# A real-world sample: CHANGELOG.md as it stood while fragments were being
+# introduced, a long hand-written [Unreleased] above the released 0.5.0. It is
+# test data, never synced, so it differs from the live file as entries land;
+# the release and layout tests read it so they keep passing after a real
+# release empties the live file's [Unreleased]. LIVE, the current file, is
+# checked for structure.
 REAL = (HERE / "testdata/changelog-before-fragments.md").read_text(encoding="utf-8")
 LIVE = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
 GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
@@ -139,6 +141,15 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(changelog.ChangelogError, message):
                 changelog.assemble(*args)
 
+    def test_repeated_unreleased_heading_is_refused(self):
+        text = ("# Changelog\n\n## [Unreleased]\n\n### Added\n\n- One.\n\n"
+                "### Fixed\n\n- Fix.\n\n### Added\n\n- Two.\n\n"
+                "## [1.0.0] - 2026-01-01\n\n- A fix.\n")
+        for call in (lambda: changelog.assemble(text, [], "1.1.0", "2026-02-02"),
+                     lambda: changelog.preview(text, [])):
+            with self.assertRaisesRegex(changelog.ChangelogError, "'### Added' more than once"):
+                call()
+
     def test_release_notes_script_reads_the_assembled_section(self):
         out = changelog.assemble(emptied(REAL), explode(REAL), "9.9.9", "2027-01-02")
         with tempfile.TemporaryDirectory() as tmp:
@@ -167,10 +178,23 @@ class FragmentTest(unittest.TestCase):
             ("changelog.d/new/x.md", "T", "unknown section"),
             ("changelog.d/added/x.md", "\n \n", "empty"),
             ("changelog.d/added/x.md", "- T", "list marker"),
-            ("changelog.d/added/x.md", "T\n### Fixed\n", "heading"),
+            ("changelog.d/added/x.md", "T\n### Fixed\n", "headings"),
+            ("changelog.d/added/x.md", "# T\n", "headings"),
+            ("changelog.d/added/x.md", "T\n#\n", "headings"),
+            ("changelog.d/added/x.md", "T\n   ## Indented\n", "headings"),
         ]:
             found = self.problems(path, text)
             self.assertTrue(any(message in p for p in found), (path, text, found))
+
+    def test_hash_that_is_not_a_heading(self):
+        for text in ("Wrapped text naming\n#1234 is fixed.\n", "Tags\n#tag and ####### seven.\n",
+                     "Code:\n\n    # indented four is code\n"):
+            self.assertEqual(self.problems("changelog.d/fixed/1-x.md", text), [], text)
+
+    def test_non_regular_entry_is_refused_unread(self):
+        f = changelog.Fragment("changelog.d/fixed/1-x.md", "", regular=False)
+        self.assertEqual(len(f.problems()), 1)
+        self.assertIn("not a regular file", f.problems()[0])
 
     def test_user_visible_paths(self):
         for path, visible in [
@@ -181,8 +205,27 @@ class FragmentTest(unittest.TestCase):
             ("entire-plugin.yml", True), ("action/run.sh", True),
             ("action/comment_test.py", False), ("docs/commands.md", False),
             ("scripts/release.sh", False), (".github/workflows/test.yml", False),
+            ("scripts/entire-graph-statusline.sh", True),
+            ("scripts/entire-graph-statusline_test.sh", False),
         ]:
             self.assertEqual(changelog.is_user_visible(path), visible, path)
+        shipped = {"scripts/run.py"}
+        self.assertTrue(changelog.is_user_visible("scripts/run.py", shipped))
+        self.assertFalse(changelog.is_user_visible("scripts/dev.py", shipped))
+
+    def test_repository_plugin_files_are_user_visible(self):
+        # Read from this repository's committed manifests: the prompt-context
+        # hook's script ships, development scripts beside it do not.
+        shipped = changelog.plugin_run_files(ROOT, "HEAD")
+        self.assertIn("scripts/entire-graph-prompt-context.py", shipped)
+        for path in shipped:
+            self.assertTrue((ROOT / path).is_file(), path)
+        self.assertFalse(changelog.is_user_visible("scripts/changelog.py", shipped))
+        # Every settings-run script is one setup still recognizes.
+        setup = (ROOT / "internal/agentsetup/claude_statusline.go").read_text(encoding="utf-8")
+        for path in changelog.SETTINGS_SCRIPTS:
+            self.assertTrue((ROOT / path).is_file(), path)
+            self.assertIn(f'"{Path(path).name}"', setup, path)
 
 
 class GitTest(unittest.TestCase):
@@ -309,6 +352,70 @@ class GitTest(unittest.TestCase):
         (self.dir / "changelog.d/added/1-a.md").unlink()
         self.commit("drop")
         self.assertTrue(any("removed only by a release" in p for p in self.check()))
+
+    def test_script_run_by_a_plugin_hook_needs_a_fragment(self):
+        self.write("hooks/hooks.json", json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [{
+            "type": "command",
+            "command": 'python3 "${CLAUDE_PLUGIN_ROOT}/scripts/hook.py"; exit 0'}]}]}}))
+        self.write("scripts/hook.py", "print(1)\n")
+        self.write("scripts/dev.py", "print(1)\n")
+        self.commit("hook")
+        self.branch("hook-change")
+        self.write("scripts/dev.py", "print(2)\n")
+        self.commit("dev tooling")
+        self.assertEqual(self.check(), [])
+        self.write("scripts/hook.py", "print(2)\n")
+        self.commit("hook behavior")
+        problems = self.check()
+        self.assertTrue(any("scripts/hook.py" in p and "no changelog fragment" in p
+                            for p in problems), problems)
+
+    def test_editing_an_existing_fragment_is_not_a_new_entry(self):
+        self.write("changelog.d/added/1-a.md", "Landed.\n")
+        self.commit("fragment on main")
+        self.branch("edit")
+        self.write("changelog.d/added/1-a.md", "Landed, typo fixed.\n")
+        self.write("internal/a.go", "package a // changed\n")
+        self.commit("edit")
+        self.assertTrue(any("no changelog fragment" in p for p in self.check()))
+        self.write("changelog.d/fixed/2-b.md", "Own entry.\n")
+        self.commit("own fragment")
+        self.assertEqual(self.check(), [])
+
+    def test_moving_a_misfiled_fragment_passes(self):
+        self.write("changelog.d/added/1-a.md", "A fix that was filed as an addition.\n")
+        self.commit("fragment on main")
+        self.branch("move")
+        (self.dir / "changelog.d/fixed").mkdir()
+        self.git("mv", "changelog.d/added/1-a.md", "changelog.d/fixed/1-a-renamed.md")
+        self.commit("move")
+        self.assertEqual(self.check(), [])
+
+    def test_symlinked_fragment_is_refused_and_never_read(self):
+        secret = self.dir.parent / (self.dir.name + "-secret.txt")
+        secret.write_text("SECRET-CONTENT\n", encoding="utf-8")
+        try:
+            (self.dir / "changelog.d/fixed").mkdir(parents=True)
+            os.symlink(secret, self.dir / "changelog.d/fixed/1-x.md")
+            os.symlink(secret.parent, self.dir / "changelog.d/added")
+            before = (self.dir / "CHANGELOG.md").read_text(encoding="utf-8")
+            for args in (["check"], ["preview"], ["release", "1.0.0", "--date", "2027-01-01"]):
+                result = self.cli(*args)
+                self.assertEqual(result.returncode, 1, (args, result.stderr))
+                self.assertIn("changelog.d/fixed/1-x.md: not a regular file", result.stderr)
+                self.assertIn("changelog.d/added: not a regular file", result.stderr)
+                self.assertNotIn("SECRET-CONTENT", result.stdout + result.stderr)
+            self.assertEqual((self.dir / "CHANGELOG.md").read_text(encoding="utf-8"), before)
+            self.assertTrue((self.dir / "changelog.d/fixed/1-x.md").is_symlink())
+            self.branch("link")
+            self.write("internal/a.go", "package a // changed\n")
+            self.commit("link")
+            problems = self.check()
+            self.assertTrue(any("1-x.md: not a regular file" in p for p in problems), problems)
+            self.assertTrue(any("changelog.d/added: not a regular file" in p
+                                for p in problems), problems)
+        finally:
+            secret.unlink()
 
     def test_cli_reads_labels_and_body_from_the_event(self):
         self.branch("event")

@@ -14,12 +14,14 @@ Create `changelog.d/<section>/<name>.md`:
   heading of the release.
 - `<name>` is unique to the change. Start it with the trail or pull request
   number, for example `3657-changelog-fragments.md`. A release lists the
-  fragments of a section in natural file-name order, ahead of any entries
-  already written in `CHANGELOG.md`.
+  fragments of a section in natural file-name order (`99-…` before `100-…`),
+  ahead of any entries already written in `CHANGELOG.md`.
 - The file holds the entry text without the leading `- `, wrapped as it
   should appear. Follow the rest of `CHANGELOG.md`: describe user-visible
-  behavior. A blank line starts a new paragraph of the same entry. Headings
-  are rejected.
+  behavior. A blank line starts a new paragraph of the same entry. Markdown
+  headings are rejected; a line such as `#1234 is fixed` is text.
+- The file is a plain file. Symlinks and submodules anywhere under
+  `changelog.d/` are rejected, and a release never reads what they point to.
 
 ```text
 changelog.d/fixed/1234-impact-method-callers.md:
@@ -39,11 +41,15 @@ The `changelog` workflow fails a pull request that:
 - edits `CHANGELOG.md` other than by a release. A pull request labeled
   `changelog-edit` may correct an entry that was already released.
 - changes shipped code (`cmd/`, `internal/`, `rust/`, `action/`, `hooks/`,
-  `skills/`, `.claude-plugin/`, `action.yml`, `entire-plugin.yml` or `go.mod`,
-  except tests and test data) without adding a fragment. When users see no
-  difference, put a line `Changelog: none` in the pull request description,
-  or label the pull request `no-changelog`.
-- adds a malformed fragment, or deletes one outside a release.
+  `skills/`, `.claude-plugin/`, `action.yml`, `entire-plugin.yml`, `go.mod`,
+  any file the plugin's `hooks/hooks.json` or `.claude-plugin/plugin.json`
+  runs through `${CLAUDE_PLUGIN_ROOT}`, and the legacy status line script
+  `scripts/entire-graph-statusline.sh`, except tests and test data) without
+  adding a new fragment. Editing or moving an existing fragment does not
+  count. When users see no difference, put a line `Changelog: none` in the
+  pull request description, or label the pull request `no-changelog`.
+- adds a malformed fragment, or deletes one outside a release. Moving or
+  renaming a fragment, to fix its section for example, is allowed.
 
 ## Releasing
 

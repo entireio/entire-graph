@@ -56,7 +56,8 @@ CHANGELOG_EDIT_LABEL = "changelog-edit"
 
 # Paths that reach users: the binary's sources, the plugin manifest, the
 # GitHub Action and the agent plugin files. Tests and fixtures under them do
-# not (see is_user_visible).
+# not (see is_user_visible). Files the plugin runs from elsewhere in the
+# repository come from its manifests (see plugin_run_files).
 USER_VISIBLE_PREFIXES = (
     "cmd/",
     "internal/",
@@ -67,6 +68,23 @@ USER_VISIBLE_PREFIXES = (
     ".claude-plugin/",
 )
 USER_VISIBLE_FILES = ("action.yml", "entire-plugin.yml", "go.mod")
+
+# The plugin installs the whole repository, so what users run outside the
+# directories above is what its manifests name relative to the plugin root.
+PLUGIN_MANIFESTS = ("hooks/hooks.json", ".claude-plugin/plugin.json")
+PLUGIN_ROOT_REF = re.compile(r"\$\{?CLAUDE_PLUGIN_ROOT\}?/([^\s\"'`;|&<>)]+)")
+# Scripts that no manifest names but that user settings written by earlier
+# releases still run: `setup` recognizes this one (legacyStatusLineScript in
+# internal/agentsetup/claude_statusline.go) as a legacy status line.
+SETTINGS_SCRIPTS = ("scripts/entire-graph-statusline.sh",)
+
+# A Markdown ATX heading: up to three spaces, one to six '#', then a space or
+# the end of the line. '#1234 is fixed' is text.
+ATX_HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
+
+# Tree modes of a regular file; anything else (symlink 120000, submodule
+# 160000) is refused as a fragment.
+REGULAR_MODES = ("100644", "100755")
 
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$")
 
@@ -79,8 +97,11 @@ class ChangelogError(Exception):
 
 
 class Fragment:
-    def __init__(self, path, text):
+    def __init__(self, path, text, regular=True):
         self.path = path
+        # False for a symlink, submodule or other non-file entry: its text is
+        # never read, so a release cannot copy what a link points to.
+        self.regular = regular
         parts = path.split("/")
         self.section = parts[1] if len(parts) == 3 else None
         self.name = parts[-1]
@@ -91,6 +112,9 @@ class Fragment:
         return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", self.name)]
 
     def problems(self):
+        if not self.regular:
+            return [f"{self.path}: not a regular file; everything in {FRAGMENT_DIR}/ "
+                    "must be a plain file (no symlinks or submodules)"]
         if self.section is None or not self.name.endswith(".md") or self.name == ".md":
             return [f"{self.path}: fragments are {FRAGMENT_DIR}/<section>/<name>.md"]
         if self.section not in SECTION_HEADING:
@@ -110,8 +134,8 @@ class Fragment:
             marker = stripped[:3]
             if marker in ("```", "~~~"):
                 fence = None if fence == marker else (fence or marker)
-            elif fence is None and line.startswith("#"):
-                out.append(f"{self.path}:{n}: a heading would split the section; "
+            elif fence is None and ATX_HEADING.match(line):
+                out.append(f"{self.path}:{n}: an entry has no headings; "
                            "the directory names the section")
         return out
 
@@ -136,16 +160,24 @@ def is_fragment_path(path):
 
 
 def worktree_fragments(root):
+    """Every fragment in the working tree, plus every entry that is not a
+    regular file (as a Fragment with regular=False, which fails validation).
+    Symlinks, to files or directories, are never followed."""
     base = root / FRAGMENT_DIR
+    if base.is_symlink() or (base.exists() and not base.is_dir()):
+        return [Fragment(FRAGMENT_DIR, "", regular=False)]
     if not base.is_dir():
         return []
     out = []
-    for p in sorted(base.rglob("*")):
-        if p.is_file():
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        for name in dirnames + filenames:
+            p = Path(dirpath, name)
             rel = p.relative_to(root).as_posix()
-            if is_fragment_path(rel):
+            if p.is_symlink() or not (p.is_dir() or p.is_file()):
+                out.append(Fragment(rel, "", regular=False))
+            elif p.is_file() and is_fragment_path(rel):
                 out.append(Fragment(rel, p.read_text(encoding="utf-8")))
-    return out
+    return sorted(out, key=lambda f: f.path)
 
 
 def validate(fragments):
@@ -243,12 +275,20 @@ def split_subsections(body):
 def merged_unreleased(body, fragments):
     """The [Unreleased] body with fragments placed under their headings.
 
-    Fragments go first in their subsection, in file-name order: entries in
-    CHANGELOG.md read newest first, and every fragment is newer than the
-    hand-written entries already there. Existing subsections keep their text.
+    Fragments go ahead of the entries already written in a subsection, since
+    every fragment is newer than those. Among themselves they follow natural
+    file-name order (99-x.md before 100-x.md), which is not a date order: a
+    name is any unique name. Existing subsections keep their text; a heading
+    that appears twice is refused rather than merged or dropped.
     """
     lead, subs = split_subsections(body)
     lead = entry_lines("\n".join(lead))
+    seen = set()
+    for heading, _ in subs:
+        if heading in seen:
+            raise ChangelogError(f"{CHANGELOG} [Unreleased] has '### {heading}' more than "
+                                 "once; merge them into one before releasing")
+        seen.add(heading)
     existing = dict(subs)
     by_section = {}
     for f in sorted(fragments, key=Fragment.sort_key):
@@ -317,13 +357,54 @@ def git_file(root, rev, path):
 
 
 def revision_fragments(root, rev):
-    out = git(root, "ls-tree", "-r", "--name-only", "-z", rev, "--", FRAGMENT_DIR)
-    return [Fragment(p, git_file(root, rev, p))
-            for p in out.split("\0") if p and is_fragment_path(p)]
+    """Fragments at rev; entries whose tree mode is not a regular file come
+    back with regular=False and their content unread."""
+    out = []
+    for record in git(root, "ls-tree", "-r", "-z", rev, "--", FRAGMENT_DIR).split("\0"):
+        if not record:
+            continue
+        meta, path = record.split("\t", 1)
+        mode = meta.split(" ", 1)[0]
+        if mode not in REGULAR_MODES:
+            out.append(Fragment(path, "", regular=False))
+        elif is_fragment_path(path):
+            out.append(Fragment(path, git_file(root, rev, path)))
+    return out
 
 
-def is_user_visible(path):
-    if path not in USER_VISIBLE_FILES and not path.startswith(USER_VISIBLE_PREFIXES):
+def plugin_run_files(root, rev):
+    """Repository paths the plugin's manifests at rev run through
+    ${CLAUDE_PLUGIN_ROOT}, read from every string in the parsed JSON."""
+    found = set()
+
+    def walk(value):
+        if isinstance(value, str):
+            found.update(m.group(1) for m in PLUGIN_ROOT_REF.finditer(value))
+        elif isinstance(value, dict):
+            for v in value.values():
+                walk(v)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+
+    for manifest in PLUGIN_MANIFESTS:
+        try:
+            text = git_file(root, rev, manifest)
+        except subprocess.CalledProcessError:
+            continue  # not present at this revision
+        try:
+            walk(json.loads(text))
+        except json.JSONDecodeError as e:
+            raise ChangelogError(f"{manifest} at {rev} is not valid JSON: {e}") from e
+    return found
+
+
+def is_user_visible(path, shipped=()):
+    """Whether a change to path reaches users. shipped holds further files the
+    plugin runs (plugin_run_files); SETTINGS_SCRIPTS always count."""
+    if (path not in USER_VISIBLE_FILES and path not in shipped
+            and path not in SETTINGS_SCRIPTS
+            and not path.startswith(USER_VISIBLE_PREFIXES)):
         return False
     parts = path.split("/")
     name = parts[-1]
@@ -375,17 +456,29 @@ def pull_request_context(event_path):
 def check_pr(root, base, head, labels, body):
     """Problems with a pull request from base to head; empty when it passes."""
     merge_base = git(root, "merge-base", base, head).strip()
-    changes = []
-    for line in git(root, "diff", "--no-renames", "--name-status", "-z",
-                    merge_base, head).split("\0"):
-        if line:
-            changes.append(line)
-    # -z with --name-status alternates status and path.
-    changed = list(zip(changes[0::2], changes[1::2]))
+    # Rename detection pairs a moved or renamed fragment (a misfiled section,
+    # say) into one R record, so a move is neither a deletion nor a new entry.
+    fields = git(root, "diff", "--find-renames", "--name-status", "-z",
+                 merge_base, head).split("\0")
+    changed = []  # (status letter, old path, new path)
+    i = 0
+    while i < len(fields) and fields[i]:
+        status = fields[i][0]
+        if status in "RC":
+            changed.append((status, fields[i + 1], fields[i + 2]))
+            i += 3
+        else:
+            changed.append((status, fields[i + 1], fields[i + 1]))
+            i += 2
+    paths = {p for _, old, new in changed for p in (old, new)}
     problems = [p for p in validate(revision_fragments(root, head))]
-    added = [p for s, p in changed if s != "D" and is_fragment_path(p)]
-    deleted = [p for s, p in changed if s == "D" and is_fragment_path(p)]
-    edits_changelog = any(p == CHANGELOG for _, p in changed)
+    # Only a fragment that did not exist before is a new entry: editing or
+    # moving an existing one documents some earlier change, not this one.
+    added = [new for s, old, new in changed if is_fragment_path(new) and
+             (s in "AC" or (s == "R" and not is_fragment_path(old)))]
+    deleted = [old for s, old, new in changed if is_fragment_path(old) and
+               (s == "D" or (s == "R" and not is_fragment_path(new)))]
+    edits_changelog = CHANGELOG in paths
     is_release = False
     if edits_changelog and CHANGELOG_EDIT_LABEL not in labels:
         why = release_problem(root, merge_base, head)
@@ -399,7 +492,8 @@ def check_pr(root, base, head, labels, body):
                 f"'{CHANGELOG_EDIT_LABEL}' to correct a released entry.")
     elif deleted and not edits_changelog:
         problems.append(f"fragments are removed only by a release: {', '.join(deleted)}")
-    visible = [p for _, p in changed if is_user_visible(p)]
+    shipped = plugin_run_files(root, merge_base) | plugin_run_files(root, head)
+    visible = sorted(p for p in paths if is_user_visible(p, shipped))
     opted_out = (NO_CHANGELOG_LABEL in labels or
                  any(line.strip() == NO_CHANGELOG_MARKER for line in body.splitlines()))
     if visible and not added and not is_release and not opted_out:

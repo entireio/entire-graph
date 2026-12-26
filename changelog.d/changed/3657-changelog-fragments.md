@@ -1,4 +1,4 @@
-Changelog entries are one file per change under `changelog.d/`, so pull
-requests no longer conflict on `CHANGELOG.md`. A release assembles them with
-`mise run changelog:release <version>`, and the `changelog` pull request
-check rejects direct edits and shipped changes without an entry.
+New unreleased entries are kept as one file per change under `changelog.d/`
+and enter `CHANGELOG.md` only at a release, so its `[Unreleased]` section no
+longer lists them as they land. To see what the next release will list, read
+`changelog.d/` or run `python3 scripts/changelog.py preview`.
