@@ -467,6 +467,9 @@ impl<'a> Calls<'a> {
                 if level.verbatim_namespace || level.unreadable {
                     facts.uncertain_files.insert(path.to_owned());
                 }
+                // A compilation unit that cannot be read whole, such as a
+                // directive under `#if`, may hide a `global using`.
+                facts.global_usings |= level.unreadable && level.namespace.is_empty();
                 let mut namespace = level.namespace.as_str();
                 while !namespace.is_empty() {
                     facts.namespaces.insert(namespace.to_owned());
@@ -2714,6 +2717,28 @@ mod tests {
             ["Global.cs:Leaf.Ping"],
             "{edges:?}"
         );
+    }
+
+    #[test]
+    fn a_compilation_unit_read_in_part_may_hide_a_global_using() {
+        // `global using Foo = Other.Foo;` under `#if` holds in some builds,
+        // where `Foo` is Other.Foo, not the Lib.Foo `using Lib;` imports.
+        let other = "namespace Other { public class Foo { public class Inner { \
+                     public static void Ping() {} } } }";
+        let lib = "namespace Lib { public class Foo { public class Inner { \
+                   public static void Ping() {} } } }";
+        let caller = "using Lib; namespace App { class C { void M() { Foo.Inner.Ping(); } } }";
+        let hidden = "#if DEBUG\nglobal using Foo = Other.Foo;\n#endif\n";
+        let edges = calls(&[
+            ("G.cs", hidden),
+            ("Other.cs", other),
+            ("Lib.cs", lib),
+            ("C.cs", caller),
+        ]);
+        assert!(targets(&edges, "C.M").is_empty(), "{edges:?}");
+        // Without it, `using Lib;` answers.
+        let edges = calls(&[("Other.cs", other), ("Lib.cs", lib), ("C.cs", caller)]);
+        assert_eq!(targets(&edges, "C.M"), ["Lib.cs:Inner.Ping"], "{edges:?}");
     }
 
     #[test]

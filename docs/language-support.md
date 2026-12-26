@@ -203,8 +203,9 @@ Each later segment must be a type nested in the one before.
 No edge is given where the engine cannot be sure which declaration C# picks:
 a type and a value, or two types, at one level; a generic namesake; two
 `file` types of one path in different files; a first segment no step finds;
-the compilation unit once some file holds a `global using` or cannot be
-parsed; a `using static` target named like a repository type but not
+the compilation unit once some file holds a `global using`, cannot be
+parsed, or holds a compilation-unit directive the engine cannot read (as under
+`#if`); a `using static` target named like a repository type but not
 resolved to one; a level holding a directive under `#if`, with a syntax
 error, with a target that is no plain path, or with an `extern alias`; a
 `using` target inside a namespace that an outer alias, import or `global
