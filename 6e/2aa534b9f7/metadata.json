@@ -1,0 +1,43 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "6e2aa534b9f7",
+  "strategy": "manual-commit",
+  "branch": "graph/3635-zig-nested-type-lookup",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "tools/mergebasecompare/intended-removals.txt"
+  ],
+  "sessions": [
+    {
+      "metadata": "/6e/2aa534b9f7/0/metadata.json",
+      "transcript": "/6e/2aa534b9f7/0/full.jsonl",
+      "compact_transcript": "/6e/2aa534b9f7/0/transcript.jsonl",
+      "content_hash": "/6e/2aa534b9f7/0/content_hash.txt",
+      "prompt": "/6e/2aa534b9f7/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 56,
+    "cache_creation_tokens": 27551,
+    "cache_read_tokens": 7662577,
+    "output_tokens": 12214,
+    "api_call_count": 28
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "365563d9eb8d705cbd1b4d0c60e8feb907c134bb"
+  ]
+}
