@@ -1131,6 +1131,11 @@ pub(super) fn emit_specs(
         } else {
             modules.resolve(&f.path, target)
         };
+        // A missing file under a shell script's own directory has no
+        // external name to stand for.
+        if found.is_none() && spec.starts_with(crate::syntax::module_sites::OWN_DIR) {
+            continue;
+        }
         if let Some((i, confidence, reason)) = found {
             r.to_id = modules.id(i).to_owned();
             r.confidence = confidence;

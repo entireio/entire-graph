@@ -1,0 +1,52 @@
+fixture-archive v1
+file "root-only.sh" 10
+echo root
+
+file "scripts/app.js" 20
+console.log("app");
+
+file "scripts/b.sh" 7
+echo b
+
+file "scripts/cd-pwd.sh" 49
+here=$(cd "$(dirname "$0")" && pwd)
+"$here/b.sh"
+
+file "scripts/dirname.sh" 23
+"$(dirname "$0")/b.sh"
+
+file "scripts/interpreters.sh" 88
+here=$(dirname "$0")
+python3 tool.py
+node "$here/app.js"
+ruby task.rb
+bash "$here/b.sh"
+
+file "scripts/lib.sh" 17
+ping() { true; }
+
+file "scripts/negatives.sh" 146
+here=$(dirname "$0")
+other=/tmp
+"$other/b.sh"
+"${HOME}/b.sh"
+"$here/missing.sh"
+source "$here/missing.sh"
+"$here/root-only.sh"
+python3 missing.py
+
+file "scripts/script-dir.sh" 92
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" &>/dev/null && pwd)"
+"${SCRIPT_DIR}/b.sh"
+
+file "scripts/source.sh" 74
+here=$(cd "$(dirname "$0")" && pwd)
+source "$here/lib.sh"
+run() { ping; }
+
+file "scripts/task.rb" 12
+puts "task"
+
+file "scripts/tool.py" 14
+print("tool")
+

@@ -215,6 +215,27 @@ the same resolution and evidence rules as JSX. Use the explicit `.astro` or
 expressions also count as renders. Other template expressions, style blocks
 and browser-side script tags in Astro are outside this analysis.
 
+## Shell scripts
+
+In Bash, a command that names a script file (`./b.sh`, `bash b.sh`) is a
+`CALLS` edge from the caller to that file, and `source` or `.` of a file is an
+`IMPORTS` edge through which its functions resolve. A literal path resolves
+beside the calling script, then from the repository root.
+
+A path built from the script's own directory resolves beside the script and
+nowhere else: `"$(dirname "$0")/b.sh"`, or `"$here/b.sh"` and
+`"${SCRIPT_DIR}/b.sh"` after `here=$(dirname "$0")` or
+`SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"`. This holds for
+commands, `source` and `.`, and interpreter arguments. A variable counts as the
+script's directory only if every assignment visible where it is read stores
+that directory, and one of them comes first; a `local` assignment is visible
+only in its function. Any other variable, or a path to a file that does not
+exist there, gives no edge.
+
+`python`, `python3`, `node`, `ruby`, `bash` and `sh` followed by a script path
+are a `CALLS` edge to that file when it exists in the interpreter's language
+(Python, JavaScript, Ruby or Bash).
+
 ## Verilog and SystemVerilog
 
 The default Rust engine advertises `optional_local_only_features.rust_verilog`

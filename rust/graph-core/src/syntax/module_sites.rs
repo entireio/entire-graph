@@ -37,8 +37,303 @@ pub(crate) struct Call {
     pub span: Range<usize>,
     pub line: usize,
     pub script: bool,
+    // The language of a script run through an interpreter such as
+    // `python3 tool.py`. Without one a script is in the caller's language.
+    pub language: Option<&'static str>,
     pub arity: Option<usize>,
     pub awaited: bool,
+}
+
+/// How a shell path built from the script's own directory is spelled in a
+/// module reference, whichever variable or substitution named that
+/// directory. It resolves beside the script and nowhere else.
+pub(crate) const OWN_DIR: &str = "$(dirname \"$0\")/";
+
+// The interpreters that run a script file named by their first argument.
+// `bash` and `sh` run one in the caller's own language.
+fn interpreter(command: &str) -> Option<Option<&'static str>> {
+    Some(match command {
+        "bash" | "sh" => None,
+        "python" | "python2" | "python3" => Some("Python"),
+        "node" | "nodejs" => Some("JavaScript"),
+        "ruby" => Some("Ruby"),
+        _ => return None,
+    })
+}
+
+// One write to a shell variable: where it happens, the range it is visible
+// in (its function for `local`, `declare` and `typeset` there, otherwise
+// the whole file), whether it is outside every function, and whether the
+// value it writes is the script's own directory.
+struct Write {
+    at: usize,
+    scope: Range<usize>,
+    top: bool,
+    dir: bool,
+}
+
+// The shell variables of one file that hold the script's own directory,
+// such as `here=$(cd "$(dirname "$0")" && pwd)`, and the function bodies.
+#[derive(Default)]
+struct OwnDirs {
+    writes: HashMap<String, Vec<Write>>,
+    functions: Vec<Range<usize>>,
+}
+
+impl OwnDirs {
+    fn collect(root: Node, src: &str) -> Self {
+        let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
+        let mut dirs = Self::default();
+        let mut stack = vec![(root, root, None::<Range<usize>>, 0)];
+        while let Some((n, parent, function, depth)) = stack.pop() {
+            if depth >= LIMIT {
+                continue;
+            }
+            let function = if n.ty() == b"function_definition" {
+                dirs.functions.push(n.start()..n.end());
+                Some(n.start()..n.end())
+            } else {
+                function
+            };
+            for child in n.children().into_iter().rev() {
+                stack.push((child, n, function.clone(), depth + 1));
+            }
+            let local = parent.ty() == b"declaration_command"
+                && matches!(
+                    parent.all_children().first().map(|k| text(*k)),
+                    Some("local" | "declare" | "typeset")
+                );
+            let scope = match &function {
+                Some(body) if local => body.clone(),
+                _ => 0..src.len(),
+            };
+            let mut write = |name: &str, dir: bool| {
+                dirs.writes.entry(name.into()).or_default().push(Write {
+                    at: n.start(),
+                    scope: scope.clone(),
+                    top: function.is_none(),
+                    dir,
+                });
+            };
+            match n.ty() {
+                b"variable_assignment" => {
+                    // An element assignment such as `a[0]=x` writes an
+                    // array, which no path here reads.
+                    if let Some(name) = n.field(b"name").filter(|v| v.ty() == b"variable_name") {
+                        let dir = n.field(b"value").is_some_and(|v| own_dir(v, src));
+                        write(text(name), dir);
+                    }
+                }
+                // `local here` without a value starts an empty variable in
+                // its function. `export here` keeps the value it had.
+                b"variable_name" if local && function.is_some() => write(text(n), false),
+                b"unset_command" => {
+                    for name in n.children() {
+                        write(text(name), false);
+                    }
+                }
+                b"for_statement" => {
+                    if let Some(name) = n.field(b"variable") {
+                        write(text(name), false)
+                    }
+                }
+                b"command" => {
+                    let Some(name) = n.field(b"name").map(text) else {
+                        continue;
+                    };
+                    // Commands that write or remove the variables they name.
+                    if matches!(
+                        name,
+                        "read" | "getopts" | "printf" | "mapfile" | "readarray"
+                    ) {
+                        for arg in arguments(n).into_iter().filter(|a| a.ty() == b"word") {
+                            write(text(arg), false);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        dirs
+    }
+
+    // Whether `name` holds the script's own directory where it is read at
+    // `at`. Every write visible there must store that directory, and one
+    // must have happened first: before `at`, or outside every function
+    // when `at` is inside one, since a function runs once it is called.
+    fn holds(&self, name: &str, at: usize) -> bool {
+        let Some(writes) = self.writes.get(name) else {
+            return false;
+        };
+        let in_function = self.functions.iter().any(|f| f.contains(&at));
+        let mut set = false;
+        for w in writes.iter().filter(|w| w.scope.contains(&at)) {
+            if !w.dir {
+                return false;
+            }
+            set |= w.at < at || (w.top && in_function);
+        }
+        set
+    }
+
+    // A path under the script's own directory, spelled as
+    // `OWN_DIR` and the rest: `"$here/b.sh"`, `"${SCRIPT_DIR}/b.sh"`,
+    // `$here/b.sh` or `"$(dirname "$0")/b.sh"`. Any other expansion in the
+    // word leaves the path unknown.
+    fn path(&self, word: Node, src: &str) -> Option<String> {
+        let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
+        let mut parts = vec![];
+        flatten(unwrap(word, b"command_name"), &mut parts);
+        let (head, rest) = parts.split_first()?;
+        let base = match head.ty() {
+            b"command_substitution" => own_dir(*head, src),
+            b"simple_expansion" | b"expansion" => {
+                plain_variable(*head).is_some_and(|v| self.holds(text(v), head.start()))
+            }
+            _ => false,
+        };
+        if !base {
+            return None;
+        }
+        let mut tail = String::new();
+        for part in rest {
+            let piece = match part.ty() {
+                b"word" | b"string_content" => text(*part),
+                b"raw_string" => text(*part).strip_prefix('\'')?.strip_suffix('\'')?,
+                _ => return None,
+            };
+            tail.push_str(piece);
+        }
+        let file = tail.strip_prefix('/')?.trim_start_matches('/');
+        literal(file).map(|file| format!("{OWN_DIR}{file}"))
+    }
+}
+
+// A command's arguments: its words after the name, without redirections.
+fn arguments(command: Node) -> Vec<Node> {
+    let Some(name) = command.field(b"name") else {
+        return vec![];
+    };
+    command
+        .children()
+        .into_iter()
+        .filter(|c| c.start() >= name.end() && !c.ty().ends_with(b"_redirect"))
+        .filter(|c| c.ty() != b"comment")
+        .collect()
+}
+
+// The node a wrapper holds when it holds exactly one, such as the string
+// of `"$(...)"` or the command name of `"$here/b.sh"`.
+fn unwrap(node: Node, wrapper: &[u8]) -> Node {
+    match node.children().as_slice() {
+        [only] if node.ty() == wrapper => *only,
+        _ => node,
+    }
+}
+
+// The pieces a shell word concatenates, with quoted strings opened up.
+fn flatten(word: Node, parts: &mut Vec<Node>) {
+    match word.ty() {
+        b"string" | b"concatenation" => {
+            for part in word.children() {
+                flatten(part, parts);
+            }
+        }
+        _ => parts.push(word),
+    }
+}
+
+// The variable of a bare `$name` or `${name}` expansion: no operator,
+// default value, length or index.
+fn plain_variable(expansion: Node) -> Option<Node> {
+    match (expansion.ty(), expansion.children().as_slice()) {
+        (b"simple_expansion", [name]) if name.ty() == b"variable_name" => Some(*name),
+        (b"expansion", [name])
+            if name.ty() == b"variable_name"
+                && expansion.end() - expansion.start() == name.end() - name.start() + 3 =>
+        {
+            Some(*name)
+        }
+        _ => None,
+    }
+}
+
+// `$0`, `${BASH_SOURCE}` or `${BASH_SOURCE[0]}`, quoted or bare: the path of
+// the script itself.
+fn this_script(word: Node, src: &str) -> bool {
+    let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
+    let word = unwrap(word, b"string");
+    if !matches!(word.ty(), b"simple_expansion" | b"expansion") {
+        return false;
+    }
+    match word.children().as_slice() {
+        [name] if name.ty() == b"special_variable_name" => text(*name) == "0",
+        [name] if name.ty() == b"variable_name" => {
+            text(*name) == "BASH_SOURCE" && plain_variable(word).is_some()
+        }
+        [subscript] if subscript.ty() == b"subscript" => {
+            subscript.field(b"name").map(text) == Some("BASH_SOURCE")
+                && subscript.field(b"index").map(text) == Some("0")
+                && text(word) == format!("${{{}}}", text(*subscript))
+        }
+        _ => false,
+    }
+}
+
+// A value that is the script's own directory: `$(dirname "$0")`, or a
+// `$(cd ... && pwd)` wrapper of one, quoted or bare, with `BASH_SOURCE` in
+// place of `$0` and the options that keep the directory the same.
+fn own_dir(value: Node, src: &str) -> bool {
+    let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
+    let value = unwrap(value, b"string");
+    if value.ty() != b"command_substitution" {
+        return false;
+    }
+    let statements = value.children();
+    let [statement] = statements.as_slice() else {
+        return false;
+    };
+    // The single operand after the options a command accepts here.
+    let operand = |command: Node, name: &str, options: &[&str]| {
+        if command.ty() != b"command" || command.field(b"name").map(text) != Some(name) {
+            return None;
+        }
+        let args = arguments(command);
+        let start = args
+            .iter()
+            .position(|a| !options.contains(&text(*a)))
+            .unwrap_or(args.len());
+        match &args[start..] {
+            [only] => Some(Some(*only)),
+            [] => Some(None),
+            _ => None,
+        }
+    };
+    match statement.ty() {
+        b"command" => operand(*statement, "dirname", &["--"])
+            .flatten()
+            .is_some_and(|arg| this_script(arg, src)),
+        b"list" => {
+            let children = statement.all_children();
+            let [cd, op, pwd] = children.as_slice() else {
+                return false;
+            };
+            // Output redirections on `cd` leave the directory unchanged.
+            let cd = match cd.ty() {
+                b"redirected_statement" => match cd.field(b"body") {
+                    Some(body) => body,
+                    None => return false,
+                },
+                _ => *cd,
+            };
+            op.ty() == b"&&"
+                && matches!(operand(*pwd, "pwd", &["-P", "-L"]), Some(None))
+                && operand(cd, "cd", &["-P", "-L", "--"])
+                    .flatten()
+                    .is_some_and(|dir| own_dir(dir, src))
+        }
+        _ => false,
+    }
 }
 
 fn literal(s: &str) -> Option<&str> {
@@ -134,6 +429,13 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
     let text = |node: Node| src.get(node.start()..node.end()).unwrap_or_default();
     let mut sites = Sites::default();
     let mut lua_loaders = Vec::new();
+    let own_dirs = (lang == Bash).then(|| OwnDirs::collect(root, src));
+    // A static path: a literal word, or one under the script's own directory.
+    let path = |node: Node| {
+        literal(text(node))
+            .map(str::to_owned)
+            .or_else(|| own_dirs.as_ref()?.path(node, src))
+    };
     let mut stack = vec![(root, root, root.end(), 0)];
     while let Some((n, parent, end, depth)) = stack.pop() {
         if depth >= LIMIT {
@@ -194,6 +496,7 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 span,
                 line,
                 script,
+                language: None,
                 awaited: lang == Dart && parent.ty() == b"await_expression",
                 arity: (lang == Elixir).then(|| {
                     let piped = parent.ty() == b"binary_operator"
@@ -523,21 +826,32 @@ pub(super) fn collect(root: Node, src: &[u8], lang: Language) -> Option<Box<Site
                 let Some(cmd) = n.field(b"name") else {
                     continue;
                 };
+                let arg = n.field(b"argument").and_then(|a| path(a).map(|s| (a, s)));
                 let Some(name) = literal(text(cmd)) else {
+                    // `"$here/b.sh"` runs a script under the script's own
+                    // directory. Any other computed command stays unknown.
+                    if let Some(spec) = path(cmd) {
+                        call(spec, cmd.start()..cmd.end(), true);
+                    }
                     continue;
                 };
-                let arg = n
-                    .field(b"argument")
-                    .and_then(|a| literal(text(a)).map(|s| (a, s)));
                 match name {
                     "source" | "." => {
                         if let Some((_, spec)) = arg {
-                            import(spec, "")
+                            import(&spec, "")
                         }
                     }
-                    "bash" | "sh" => {
+                    _ if interpreter(name).is_some() => {
+                        // A shell function of the same name still answers
+                        // `python3`; only `bash` and `sh` were never calls.
+                        if !matches!(name, "bash" | "sh") {
+                            call(name.into(), cmd.start()..cmd.end(), false);
+                        }
                         if let Some((a, spec)) = arg {
-                            call(spec.into(), a.start()..a.end(), true)
+                            call(spec, a.start()..a.end(), true);
+                            if let Some(script) = sites.calls.last_mut() {
+                                script.language = interpreter(name).flatten();
+                            }
                         }
                     }
                     _ => call(

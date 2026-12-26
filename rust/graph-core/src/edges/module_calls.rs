@@ -37,7 +37,7 @@ impl Modules<'_> {
                 }
             }
             "Dart" if !spec.contains(':') => relative(spec),
-            "Bash" => relative(spec).or_else(|| local(&clean("", spec))),
+            "Bash" => self.script_file(f, spec, lang),
             // Path literals keep their dots. Luau's file resolver also
             // handles its extension precedence and directory initializers.
             "Lua" if spec.starts_with("./") || spec.starts_with("../") => self
@@ -57,6 +57,25 @@ impl Modules<'_> {
                 None
             }
             _ => None,
+        }
+    }
+
+    // A shell script path in `language`: beside the caller or under the
+    // repository root, or only beside the caller when the path was built
+    // from the script's own directory.
+    fn script_file(&self, f: &File, spec: &str, language: &str) -> Option<usize> {
+        let local = |path: &str| {
+            self.local
+                .file(path)
+                .filter(|&i| self.inv.files[i].language == language)
+        };
+        let relative = |s: &str| local(&clean(directory(&f.path), s));
+        if spec.starts_with('/') || spec.is_empty() {
+            return None;
+        }
+        match spec.strip_prefix(crate::syntax::module_sites::OWN_DIR) {
+            Some(rest) => relative(rest),
+            None => relative(spec).or_else(|| local(&clean("", spec))),
         }
     }
 
@@ -178,7 +197,11 @@ impl Modules<'_> {
                 ..Default::default()
             };
             if call.script {
-                if let Some(i) = self.module_file(f, &call.name) {
+                let found = match call.language {
+                    Some(language) => self.script_file(f, &call.name, language),
+                    None => self.module_file(f, &call.name),
+                };
+                if let Some(i) = found {
                     let target = &self.inv.files[i];
                     if target.id != f.id {
                         let mut edge = relation();
@@ -620,10 +643,12 @@ mod tests {
             inv.files.push(File {
                 path: path.into(),
                 id: format!("file:{path}"),
-                language: if path.ends_with(".yaml") {
-                    "YAML"
-                } else {
-                    language
+                language: match path.rsplit('.').next() {
+                    Some("yaml") => "YAML",
+                    Some("py") => "Python",
+                    Some("js") => "JavaScript",
+                    Some("rb") => "Ruby",
+                    _ => language,
                 }
                 .into(),
                 content: content.into(),
@@ -646,6 +671,123 @@ mod tests {
             serde_json::to_string(&cached).unwrap()
         );
         (inv, edges)
+    }
+
+    #[test]
+    fn scripts_under_their_own_directory_and_through_interpreters() {
+        let targets = [
+            ("scripts/b.sh", "echo b\n"),
+            ("scripts/c.sh", "ping() { true; }\n"),
+            ("scripts/tool.py", "print('tool')\n"),
+            ("scripts/app.js", "console.log('app')\n"),
+            ("scripts/task.rb", "puts 'task'\n"),
+            // Only at the root: a path under the script's directory misses it.
+            ("root.sh", "echo root\n"),
+            ("c.sh", "ping() { false; }\n"),
+        ];
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            ("\"$(dirname \"$0\")/b.sh\"\n", &[("CALLS", "scripts/b.sh")]),
+            (
+                "SCRIPT_DIR=\"$(cd \"$(dirname \"${BASH_SOURCE[0]}\")\" &>/dev/null && pwd -P)\"\n\"${SCRIPT_DIR}/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname -- \"$BASH_SOURCE\")\n$here/b.sh\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/c.sh\"\nrun() { ping; }\n",
+                &[("IMPORTS", "scripts/c.sh")],
+            ),
+            (
+                ". \"$(dirname \"${BASH_SOURCE[0]}\")\"/c.sh\n",
+                &[("IMPORTS", "scripts/c.sh")],
+            ),
+            (
+                "python3 tool.py\nnode app.js\nruby task.rb\n",
+                &[
+                    ("CALLS", "scripts/tool.py"),
+                    ("CALLS", "scripts/app.js"),
+                    ("CALLS", "scripts/task.rb"),
+                ],
+            ),
+            (
+                "here=$(dirname \"$0\")\npython3 \"$here/tool.py\"\nbash \"$here/b.sh\"\n",
+                &[("CALLS", "scripts/tool.py"), ("CALLS", "scripts/b.sh")],
+            ),
+            // A function runs after the top-level assignment that follows it.
+            (
+                "run() { \"$here/b.sh\"; }\nhere=$(dirname \"$0\")\nrun\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // `export` keeps the value the variable has.
+            (
+                "here=$(dirname \"$0\")\nexport here\n\"$here/b.sh\"\n",
+                &[("CALLS", "scripts/b.sh")],
+            ),
+            // Any other variable, or one that is not the directory everywhere.
+            ("here=$(dirname \"$0\")\nread -r here\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nfor here in a; do \"$here/b.sh\"; done\n", &[]),
+            ("other=/tmp\n\"$other/b.sh\"\n\"$HOME/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nhere=/tmp\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\nunset here\n\"$here/b.sh\"\n", &[]),
+            ("\"$here/b.sh\"\nhere=$(dirname \"$0\")\n", &[]),
+            ("here=$(dirname \"$1\")\n\"$here/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n\"${here:-.}/b.sh\"\n", &[]),
+            ("here=$(dirname \"$0\")\n\"$here/$name.sh\"\n", &[]),
+            ("here=$(cd \"$(dirname \"$0\")/..\" && pwd)\n\"$here/b.sh\"\n", &[]),
+            (
+                "f() { local here=$(dirname \"$0\"); }\ng() { \"$here/b.sh\"; }\n",
+                &[],
+            ),
+            (
+                "here=$(dirname \"$0\")\nf() { local here; \"$here/b.sh\"; }\n",
+                &[],
+            ),
+            // Missing files, including one that exists only at the root.
+            (
+                "here=$(dirname \"$0\")\n\"$here/missing.sh\"\nsource \"$here/missing.sh\"\n\"$here/root.sh\"\nsource \"$here/root.sh\"\npython3 missing.py\n",
+                &[],
+            ),
+        ];
+        for full in [false, true] {
+            for (source, expected) in cases {
+                let mut files = vec![("scripts/a.sh", *source)];
+                files.extend(targets);
+                let (inv, edges) = fixture("Bash", full, &files);
+                let caller = &inv.files[0];
+                let mut found: Vec<_> = edges
+                    .iter()
+                    .filter(|e| {
+                        let inside = e.from_id == caller.id
+                            || caller.symbols.iter().any(|s| s.id == e.from_id);
+                        inside && e.kind != "DEFINES" && e.to_id.starts_with("file:")
+                    })
+                    .map(|e| (e.kind.as_str(), e.to_id.as_str()))
+                    .collect();
+                found.sort_unstable();
+                let mut want: Vec<_> = expected
+                    .iter()
+                    .map(|&(kind, path)| (kind, format!("file:{path}")))
+                    .collect();
+                want.sort_unstable();
+                let want: Vec<_> = want.iter().map(|(k, p)| (*k, p.as_str())).collect();
+                assert_eq!(found, want, "{source}");
+                if source.contains("run() { ping; }") {
+                    // The sourced file's functions resolve through it.
+                    assert!(
+                        edges.iter().any(|e| e.kind == "CALLS"
+                            && e.from_id.ends_with(":run")
+                            && e.to_id.contains("scripts/c.sh")),
+                        "{edges:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
