@@ -591,6 +591,17 @@ fn python(text: &str, lines: &Lines) -> Option<Manifest> {
 
 // --------------------------------------------------------------------- pom.xml
 
+/// The text a reference stands for: a character reference or one of XML's
+/// predefined entities. Any other entity is unresolved, as quick-xml's
+/// unescape treated it.
+fn general_ref(r: &quick_xml::events::BytesRef<'_>) -> Option<String> {
+    if let Some(c) = r.resolve_char_ref().ok()? {
+        return Some(c.to_string());
+    }
+    let name = r.decode().ok()?;
+    quick_xml::escape::resolve_predefined_entity(&name).map(str::to_owned)
+}
+
 fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
     use quick_xml::events::Event;
     let mut xml = quick_xml::Reader::from_str(text);
@@ -598,9 +609,71 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
     let mut path: Vec<String> = Vec::new();
     let mut current: Option<Dependency> = None;
     let (mut group, mut parent_group, mut artifact) = (String::new(), String::new(), String::new());
+    // quick-xml reports each entity or character reference as its own event.
+    // Join a run of text and references, as one text event carried it before,
+    // and handle the run at the next markup event. A run holding a reference
+    // that cannot be resolved is None: it rejects the document only where a
+    // path reads it, as unescaping that text did.
+    let mut run: Option<Option<String>> = None;
     loop {
-        let before = xml.buffer_position();
-        match xml.read_event().ok()? {
+        let before = usize::try_from(xml.buffer_position()).ok()?;
+        let event = xml.read_event().ok()?;
+        match &event {
+            Event::Text(t) => {
+                if let Some(text) = run.get_or_insert_with(|| Some(String::new())) {
+                    text.push_str(&t.decode().ok()?);
+                }
+                continue;
+            }
+            Event::GeneralRef(r) => {
+                let entry = run.get_or_insert_with(|| Some(String::new()));
+                match (entry.as_mut(), general_ref(r)) {
+                    (Some(text), Some(value)) => text.push_str(&value),
+                    _ => *entry = None,
+                }
+                continue;
+            }
+            _ => {}
+        }
+        if let Some(text) = run.take() {
+            'text: {
+                if path == ["project", "parent", "relativePath"] {
+                    out.parent = Some(text.as_deref()?.trim().to_owned());
+                    break 'text;
+                }
+                if path.len() == 3 && path[0] == "project" && path[1] == "properties" {
+                    let value = text.as_deref()?.trim().to_owned();
+                    out.properties.insert(path[2].clone(), value);
+                    break 'text;
+                }
+                let own = |field: &str| path == ["project", field];
+                if own("groupId") || own("artifactId") || path == ["project", "parent", "groupId"] {
+                    let value = text.as_deref()?.trim().to_owned();
+                    match path.as_slice() {
+                        [_, field] if field == "artifactId" => artifact = value,
+                        [_, field] if field == "groupId" => group = value,
+                        _ => parent_group = value,
+                    }
+                    break 'text;
+                }
+                let (Some(d), Some(field)) = (current.as_mut(), path.last()) else {
+                    break 'text;
+                };
+                // Only the dependency's own children, not its exclusions.
+                if path.len() < 2 || path[path.len() - 2] != "dependency" {
+                    break 'text;
+                }
+                let value = text.as_deref()?.trim().to_owned();
+                match field.as_str() {
+                    "groupId" => d.group = value,
+                    "artifactId" => d.name = value,
+                    "version" => d.constraint = value,
+                    "scope" => d.note = value,
+                    _ => {}
+                }
+            }
+        }
+        match event {
             Event::Start(e) => {
                 let name = std::str::from_utf8(e.local_name().as_ref())
                     .ok()?
@@ -630,46 +703,14 @@ fn maven(text: &str, lines: &Lines) -> Option<Manifest> {
                     out.parent = Some(String::new());
                 }
             }
-            Event::Text(t) => {
-                if path == ["project", "parent", "relativePath"] {
-                    out.parent = Some(t.unescape().ok()?.trim().to_owned());
-                    continue;
-                }
-                if path.len() == 3 && path[0] == "project" && path[1] == "properties" {
-                    let value = t.unescape().ok()?.trim().to_owned();
-                    out.properties.insert(path[2].clone(), value);
-                    continue;
-                }
-                let own = |field: &str| path == ["project", field];
-                if own("groupId") || own("artifactId") || path == ["project", "parent", "groupId"] {
-                    let value = t.unescape().ok()?.trim().to_owned();
-                    match path.as_slice() {
-                        [_, field] if field == "artifactId" => artifact = value,
-                        [_, field] if field == "groupId" => group = value,
-                        _ => parent_group = value,
-                    }
-                    continue;
-                }
-                let (Some(d), Some(field)) = (current.as_mut(), path.last()) else {
-                    continue;
-                };
-                // Only the dependency's own children, not its exclusions.
-                if path.len() < 2 || path[path.len() - 2] != "dependency" {
-                    continue;
-                }
-                let value = t.unescape().ok()?.trim().to_owned();
-                match field.as_str() {
-                    "groupId" => d.group = value,
-                    "artifactId" => d.name = value,
-                    "version" => d.constraint = value,
-                    "scope" => d.note = value,
-                    _ => {}
-                }
-            }
             Event::End(_) => {
                 if path.last().map(String::as_str) == Some("dependency") {
                     if let Some(mut d) = current.take() {
-                        d.end_line = lines.line(xml.buffer_position().saturating_sub(1));
+                        d.end_line = lines.line(
+                            usize::try_from(xml.buffer_position())
+                                .ok()?
+                                .saturating_sub(1),
+                        );
                         out.dependencies.push(d);
                     }
                 }

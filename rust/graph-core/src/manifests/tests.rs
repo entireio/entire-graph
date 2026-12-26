@@ -206,6 +206,29 @@ mkdocs = { version = "^1.5" }
     assert_eq!(python_name("zope.interface"), python_name("Zope-Interface"));
 }
 
+// quick-xml reports each reference as its own event. One it cannot resolve,
+// such as an HTML entity in a description, rejects the pom only where a read
+// path holds it; a resolvable one inside a value reads as before.
+#[test]
+fn pom_unresolved_entities_reject_only_read_values() {
+    let unread = r#"<project>
+  <name>Caf&eacute; &copy; 2026</name>
+  <description>&nbsp;Docs</description>
+  <dependencies>
+    <dependency><groupId>a&#38;b</groupId><artifactId>x&lt;y</artifactId></dependency>
+  </dependencies>
+</project>
+"#;
+    assert_eq!(deps("u/pom.xml", unread), ["5-5 dependencies: a&b:x<y"]);
+    let read = r#"<project>
+  <dependencies>
+    <dependency><groupId>g</groupId><artifactId>a</artifactId><version>&nbsp;1</version></dependency>
+  </dependencies>
+</project>
+"#;
+    assert!(deps("r/pom.xml", read).is_empty());
+}
+
 #[test]
 fn pom_reads_direct_dependencies_only() {
     let src = r#"<?xml version="1.0"?>

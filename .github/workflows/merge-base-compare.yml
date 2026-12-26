@@ -1,0 +1,183 @@
+name: merge-base compare
+
+# Builds a pull request's merge base and its head, replays the fixture corpus
+# through both builds in every profile, and fails when a symbol or relation
+# the merge base records is absent at the head and not listed, with a reason,
+# in tools/mergebasecompare/intended-removals.txt. The job summary lists the
+# records added, removed and changed, grouped by language and relation type.
+# `mise run compare:merge-base` runs the same comparison locally; see
+# tools/mergebasecompare/README.md.
+#
+# The merge base is computed here from the pull request's own commits and
+# built here; no baseline build or record set is taken from anywhere else.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: merge-base-compare-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  BASE_TIP: ${{ github.event.pull_request.base.sha }}
+  # Corpus shards; the compare matrix below lists 0 .. SHARDS-1.
+  SHARDS: "8"
+
+jobs:
+  build:
+    name: merge-base compare / build ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: true
+      matrix:
+        side: [base, head]
+    steps:
+      # Commits only: enough to compute the merge base. The checked-out tree
+      # and, below, the merge base's tree are fetched on demand.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          filter: tree:0
+          persist-credentials: false
+      - name: Check out the ${{ matrix.side }}
+        id: rev
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "$BASE_TIP" "$HEAD_SHA")
+          if [ "${{ matrix.side }}" = base ]; then
+            git checkout --quiet --detach "$base"
+          fi
+          echo "merge base of $BASE_TIP and $HEAD_SHA: $base"
+          echo "building ${{ matrix.side }} at $(git rev-parse HEAD)"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # The companion cache this action keys on the Rust inputs is shared
+      # with the test workflow, so a merge base that main already built is
+      # restored rather than compiled.
+      - uses: ./.github/actions/graph-core
+      # Written outside dist/core, which the action above saves to the
+      # shared companion cache: that cache holds only the companion.
+      - name: Build the host
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/out"
+          mkdir -p "$out"
+          go build -o "$out/entire-graph" ./cmd/entire-graph
+          cp dist/core/standalone-graph "$out/standalone-graph"
+          git rev-parse HEAD > "$out/commit"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merge-base-compare-${{ matrix.side }}
+          path: |
+            ${{ runner.temp }}/out/entire-graph
+            ${{ runner.temp }}/out/standalone-graph
+            ${{ runner.temp }}/out/commit
+          if-no-files-found: error
+          retention-days: 1
+
+  compare:
+    name: merge-base compare / shard ${{ matrix.shard }}
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          filter: tree:0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: merge-base-compare-base
+          path: ${{ runner.temp }}/base
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: merge-base-compare-head
+          path: ${{ runner.temp }}/head
+      - name: Compare shard ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "$BASE_TIP" "$HEAD_SHA")
+          # The builds must be of exactly these two commits.
+          test "$(cat "$RUNNER_TEMP/base/commit")" = "$base"
+          test "$(cat "$RUNNER_TEMP/head/commit")" = "$HEAD_SHA"
+          chmod +x "$RUNNER_TEMP"/base/*-graph "$RUNNER_TEMP"/head/*-graph
+          # The merge base's fixtures, for any the head deleted.
+          git worktree add --quiet --no-checkout --detach "$RUNNER_TEMP/base-src" "$base"
+          git -C "$RUNNER_TEMP/base-src" sparse-checkout set --no-cone \
+            /internal/corpus/testdata/ /internal/sem/testdata/fixtures/
+          git -C "$RUNNER_TEMP/base-src" checkout --quiet
+          go build -o "$RUNNER_TEMP/mergebasecompare" ./tools/mergebasecompare
+          "$RUNNER_TEMP/mergebasecompare" collect \
+            --base-graph "$RUNNER_TEMP/base/entire-graph" --base-core "$RUNNER_TEMP/base/standalone-graph" \
+            --head-graph "$RUNNER_TEMP/head/entire-graph" --head-core "$RUNNER_TEMP/head/standalone-graph" \
+            --base-src "$RUNNER_TEMP/base-src" --head-src . \
+            --base-label "${base:0:12}" --head-label "${HEAD_SHA:0:12}" \
+            --shard "${{ matrix.shard }}/$SHARDS" --work "$RUNNER_TEMP/work" \
+            --out "$RUNNER_TEMP/shard-${{ matrix.shard }}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: merge-base-compare-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 3
+
+  # The one check to read: it fails when a shard failed or when an unlisted
+  # symbol or relation was removed, and writes the summary.
+  report:
+    name: merge-base compare
+    needs: compare
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require every shard
+        if: ${{ needs.compare.result != 'success' }}
+        run: |
+          echo "a build or compare job did not succeed (${{ needs.compare.result }}); see its log" >&2
+          exit 1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          fetch-depth: 0
+          filter: tree:0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: merge-base-compare-shard-*
+          path: ${{ runner.temp }}/shards
+          merge-multiple: true
+      - name: Report
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "$BASE_TIP" "$HEAD_SHA")
+          intended=tools/mergebasecompare/intended-removals.txt
+          # Entries already on the merge base accept nothing for this change.
+          git show "$base:$intended" > "$RUNNER_TEMP/intended-base.txt" 2>/dev/null || : > "$RUNNER_TEMP/intended-base.txt"
+          go build -o "$RUNNER_TEMP/mergebasecompare" ./tools/mergebasecompare
+          "$RUNNER_TEMP/mergebasecompare" report \
+            --intended-base "$RUNNER_TEMP/intended-base.txt" --intended-head "$intended" \
+            --summary "$GITHUB_STEP_SUMMARY" "$RUNNER_TEMP"/shards/shard-*.json

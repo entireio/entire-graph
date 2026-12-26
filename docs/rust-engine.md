@@ -134,6 +134,18 @@ only by test setup. On macOS the Git-heavy test packages also shorten the
 default system temporary path to reduce repeated filesystem checks. A custom
 `TMPDIR` is preserved.
 
+Engine code must not gain new `unwrap` or `expect` calls outside tests.
+`scripts/unwrap-allowlist.py check` compares the calls in
+`rust/graph-core/src` with `rust/graph-core/unwrap-allowlist.txt`, a count
+per file, and fails when a file has more calls than its entry or fewer.
+Handle the missing case in new code. After removing calls, run
+`python3 scripts/unwrap-allowlist.py update` so the list only shrinks.
+`mise run lint:rust` (part of `check`) and the security workflow run the
+check. The security workflow also runs `cargo deny` against
+`rust/graph-core/deny.toml` for advisories, licences and sources, and
+`scripts/cargo-deny-canary.py` proves the policy fails on a seeded
+advisory and a seeded licence.
+
 Without mise, build the companion and CLI in the repository root. Test
 binaries live in temporary directories, so pass an absolute path to the
 trusted companion for direct Go tests. On Windows append `.exe`.
@@ -210,6 +222,13 @@ output is known to be wrong. `TestCorpus00` to `TestCorpus15` run it in
 `go test`, one top-level test per CI shard. A parser or resolver change that
 moves a fixture's output fails it until the golden is regenerated and
 reviewed; see that directory's README.
+
+A regenerated golden passes whatever it removed, so CI also replays the corpus
+through a build of each pull request's merge base and a build of its head, in
+all three profiles. The `merge-base compare` check fails when a symbol or
+relation recorded at the merge base is absent at the head and not listed, with
+a reason, as an intended removal. Run it locally with
+`mise run compare:merge-base`; see `tools/mergebasecompare/README.md`.
 
 ```sh
 ENTIRE_GRAPH_RUST_BINARY="$PWD/standalone-graph" go test ./internal/corpus \
