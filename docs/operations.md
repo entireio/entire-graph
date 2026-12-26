@@ -466,8 +466,8 @@ That includes:
   character or a leading `=` in a graph lookup's words, which can stop zsh
   before it runs;
 - a word after a redirect, a brace, glob or leading `=` in a redirect target,
-  a duplicate of a descriptor other than 1 or 2 or a closed one, a
-  here-string, a command joined inside or words after a here-document start;
+  a duplicate of a descriptor other than 1 or 2 or a closed one, an input
+  duplicate, an input redirect of a descriptor other than 0, a here-string, a command joined inside or words after a here-document start;
 - a glob or brace word in a filter or a `cd` target, and a pipe into any other
   filter;
 - a wrapper such as `time`, `timeout`, `env`, `sudo` or `xargs` in front of the

@@ -360,9 +360,15 @@ func plainWord(n *sitter.Node, src []byte) bool {
 		}
 		// A duplicate of a descriptor other than 1 or 2, or a closed one,
 		// may fail or lose the output.
-		if _, operator, destination := redirectParts(n, src); operator == ">&-" || operator == "<&-" {
+		descriptor, operator, destination := redirectParts(n, src)
+		switch {
+		case operator == "<&" || operator == "<&-" || operator == ">&-" || operator == "<>":
+			// An input duplicate or a read-write open can replace standard
+			// output too, and a closed descriptor loses it.
 			return false
-		} else if operator == ">&" || operator == "<&" {
+		case operator == "<" && descriptor != "" && descriptor != "0":
+			return false
+		case operator == ">&":
 			fd := strings.TrimLeft(destination, "0")
 			if destination == "" || destination == "-" || digits(destination) && fd != "1" && fd != "2" {
 				return false
