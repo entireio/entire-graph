@@ -74,7 +74,9 @@ class RunningTest:
     tail: collections.deque = field(default_factory=lambda: collections.deque(maxlen=TAIL_LINES))
 
     def seconds(self, now: float) -> float:
-        return self.active + (now - self.resumed_at if self.resumed_at is not None else 0.0)
+        # The reader thread stamps events with its own clock reads, so a stamp
+        # can be a moment later than the watcher's `now`.
+        return self.active + (max(0.0, now - self.resumed_at) if self.resumed_at is not None else 0.0)
 
 
 class Tracker:
@@ -139,7 +141,7 @@ class Tracker:
 
     def idle_seconds(self, now: float) -> float:
         with self.lock:
-            return now - self.last_event
+            return max(0.0, now - self.last_event)
 
 
 @dataclass

@@ -247,6 +247,12 @@ class TrackerTests(unittest.TestCase):
         trigger = watchdog.check(tracker, 101.0, 100.0, None)
         self.assertEqual(trigger.tests, ["TestBusy"])
 
+    def test_an_event_stamped_after_the_watchers_clock_read_counts_as_no_time(self):
+        tracker = watchdog.Tracker(0.0)
+        self.feed(tracker, 5.0, "run", "TestA")
+        self.assertEqual(tracker.snapshot(4.6)[0]["seconds"], 0.0)
+        self.assertEqual(tracker.idle_seconds(4.6), 0.0)
+
     def test_output_outside_tests_and_non_json_lines_go_to_the_package_tail(self):
         tracker = watchdog.Tracker(0.0)
         self.feed(tracker, 0.0, "output", None, "panic: boom\n")
