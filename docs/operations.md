@@ -481,13 +481,15 @@ That includes:
   `/usr/bin/rg` names the command by its last component;
 - a nested shell started with options other than `-c` or `-lc`, or whose
   script the outer shell expands;
-- in a JavaScript wrapper, any top-level statement other than an expression,
-  a comment or a `const`, `let` or `var` declaration that gives each new plain
-  name a literal (a string, number, boolean, `null`, a template without
+- in a JavaScript wrapper, any top-level statement other than a comment, an
+  expression or a `const`, `let` or `var` declaration that gives each new
+  plain name a literal (a string, number, boolean, `null`, a template without
   substitutions, or an array or object of such values), such as a function or
   class declaration, a computed initialiser, a pattern, a repeated name or a
   name the wrapper calls through such as `tools` or `text`, a `throw`, a
-  `return` or a branch.
+  `return` or a branch; and the calls after a top-level expression other than
+  a direct call of `exec_command`, `text`, `notify` or `Promise.all`, under
+  `await` or parentheses at most, such as an assignment or another call.
 
 So `die() { exit 1; }; entire graph query` and `set -e; entire graph query`
 count no call, while `cd sub && entire graph query` and

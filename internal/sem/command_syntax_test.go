@@ -26,16 +26,23 @@ func TestWrappedShellScriptsDeclarations(t *testing.T) {
 	call := "; text((await tools.exec_command({cmd:'rg x'})).output)"
 	for prefix, unattributed := range map[string]bool{
 		"const n = 1, s = 'a', t = `b`; var o = {a: [1, \"x\", null, true], 'b': false}": false,
-		"let u":                  true,
-		"const n = 1; let n = 2": true,
-		"const tools = null":     true,
-		"let text = 1":           true,
-		"const {a} = null":       true,
-		"const [a] = 1":          true,
-		"const t = `${x}`":       true,
-		"const f = () => 1":      true,
-		"const o = {[k]: 1}":     true,
-		"const o = {a}":          true,
+		"let u":                               true,
+		"const n = 1; let n = 2":              true,
+		"const tools = null":                  true,
+		"let undefined = 1":                   true,
+		"tools = null":                        true,
+		"text = 1":                            true,
+		"null.x":                              true,
+		"setup()":                             true,
+		"await notify('start')":               false,
+		"(tools.exec_command({cmd:'cat y'}))": false,
+		"let text = 1":                        true,
+		"const {a} = null":                    true,
+		"const [a] = 1":                       true,
+		"const t = `${x}`":                    true,
+		"const f = () => 1":                   true,
+		"const o = {[k]: 1}":                  true,
+		"const o = {a}":                       true,
 		"const r = await tools.exec_command({cmd:'cat y'})": true,
 		"function f() {}": true,
 		"class A {}":      true,
@@ -44,6 +51,16 @@ func TestWrappedShellScriptsDeclarations(t *testing.T) {
 		if len(got) == 0 || got[len(got)-1].Script != "rg x" || got[len(got)-1].Unattributed != unattributed {
 			t.Errorf("%q: %+v", prefix, got)
 		}
+	}
+}
+
+// An expression other than a wrapper call may stop the calls after it, not
+// the ones before.
+func TestWrappedShellScriptsLaterExpression(t *testing.T) {
+	t.Parallel()
+	got, ambiguous := WrappedShellScripts(t.Context(), "text((await tools.exec_command({cmd:'rg x'})).output); tools = null; await tools.exec_command({cmd:'rg y'})")
+	if !ambiguous || !reflect.DeepEqual(got, []WrappedScript{{Script: "rg x"}, {Script: "rg y", Unattributed: true}}) {
+		t.Fatalf("scripts %+v ambiguous=%v", got, ambiguous)
 	}
 }
 

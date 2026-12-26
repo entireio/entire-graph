@@ -641,10 +641,18 @@ type WrappedScript struct {
 // wrappers and flags outputs that cannot be attributed to one command.
 func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedScript, ambiguous bool) {
 	outputs, stops, declared := 0, false, map[string]bool{}
+	// Calls that start at or after stopFrom may not have run.
+	stopFrom, starts := uint32(len(script)+1), []uint32{}
 	commandSyntax(ctx, script, javascript.GetLanguage(), func(n *sitter.Node, src []byte) bool {
 		if parent := n.Parent(); parent != nil && parent.Type() == "program" {
 			switch n.Type() {
-			case "expression_statement", "comment", "empty_statement":
+			case "comment", "empty_statement":
+			case "expression_statement":
+				// Any other expression, such as tools = null or an unknown
+				// call, may throw or replace what the later calls use.
+				if !wrapperCall(n.NamedChild(0), src) {
+					stopFrom, ambiguous = min(stopFrom, n.StartByte()), true
+				}
 			case "lexical_declaration", "variable_declaration":
 				// An initialiser other than a literal may run code, a pattern
 				// may throw, a repeated name is a syntax error and a wrapper
@@ -687,7 +695,7 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 			case "Promise.all", "Promise.allSettled":
 			case "tools.exec_command", "functions.exec_command", "exec_command":
 				if cmd, ok := wrappedCommand(args, src); ok {
-					scripts = append(scripts, cmd)
+					scripts, starts = append(scripts, cmd), append(starts, n.StartByte())
 				} else {
 					ambiguous = true
 				}
@@ -700,13 +708,33 @@ func WrappedShellScripts(ctx context.Context, script string) (scripts []WrappedS
 		return false
 	})
 	for i := range scripts {
-		scripts[i].Unattributed = stops
+		scripts[i].Unattributed = stops || starts[i] >= stopFrom
 	}
 	return scripts, ambiguous
 }
 
-// wrapperNames are the names a wrapper's calls and displays go through.
-var wrapperNames = map[string]bool{"tools": true, "functions": true, "exec_command": true, "text": true, "notify": true, "Promise": true}
+// wrapperNames are the names a wrapper's calls and displays go through, and
+// names a declaration may not take without a syntax error.
+var wrapperNames = map[string]bool{
+	"tools": true, "functions": true, "exec_command": true, "text": true, "notify": true, "Promise": true,
+	"undefined": true, "NaN": true, "Infinity": true, "await": true,
+}
+
+// wrapperCall reports a direct call of exec_command, text, notify or
+// Promise.all, under await or parentheses at most.
+func wrapperCall(n *sitter.Node, src []byte) bool {
+	for n != nil && (n.Type() == "await_expression" || n.Type() == "parenthesized_expression") && n.NamedChildCount() == 1 {
+		n = n.NamedChild(0)
+	}
+	if n == nil || n.Type() != "call_expression" {
+		return false
+	}
+	switch fn := n.ChildByFieldName("function"); fn.Content(src) {
+	case "tools.exec_command", "functions.exec_command", "exec_command", "text", "notify", "Promise.all", "Promise.allSettled":
+		return true
+	}
+	return false
+}
 
 // literalValue reports a string, number, boolean, null, a template without
 // substitutions, or an array or object of such values.
