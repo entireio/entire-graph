@@ -1037,6 +1037,16 @@ mod tests {
             ("export CDPATH=/opt\n\"$(cd \"$(dirname \"$0\")\" && pwd)/b.sh\"\n", &[]),
             ("here=$(cd \"$(dirname \"$0\")\" && pwd)\nIFS=/\n$here/b.sh\n", &[]),
             ("here=$(dirname \"$0\")\nIFS=/\n$(dirname \"$0\")/b.sh\n", &[]),
+            // A sourced file may assign `IFS`: an unquoted path after any
+            // `source` gives no edge, a quoted one keeps it.
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/c.sh\"\n$here/b.sh\n",
+                &[("IMPORTS", "scripts/c.sh")],
+            ),
+            (
+                "here=$(cd \"$(dirname \"$0\")\" && pwd)\nsource \"$here/c.sh\"\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/c.sh"), ("CALLS", "scripts/b.sh")],
+            ),
             ("here=$(dirname \"$0\")\nread -ahere < x\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nprintf -v\"$n\" /opt\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nwait -p \"$n\"\n\"$here/b.sh\"\n", &[]),

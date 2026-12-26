@@ -224,7 +224,7 @@ struct Events {
     paths: HashMap<usize, (String, usize)>,
     sites: usize,
     // The sites whose path is not quoted, and whether the file assigns
-    // `IFS`, which splits them.
+    // `IFS`, which splits them; so may a file it sources.
     split: HashSet<usize>,
     splits: bool,
 }
@@ -1011,7 +1011,9 @@ impl Events {
                 _ => {}
             }
         }
-        for site in self.split.iter().filter(|_| self.splits) {
+        // A file it sources may assign `IFS` too.
+        let splits = self.splits || !self.sources.is_empty();
+        for site in self.split.iter().filter(|_| splits) {
             sites[*site].trusted = false;
         }
         sites
