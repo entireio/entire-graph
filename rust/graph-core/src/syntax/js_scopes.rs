@@ -476,7 +476,17 @@ fn module_bindings(root: Node, src: &[u8], facts: &mut ModuleFacts) {
                     .filter(|n| n.ty() == b"export_clause")
                     .flat_map(|clause| clause.children())
             };
-            if type_only(stmt) {
+            // The parser reads `export type *` with the keyword blanked;
+            // the original bytes between `export` and `*` still hold it.
+            let children = stmt.all_children();
+            let star_type = matches!(
+                children.as_slice(),
+                [export, star, ..] if export.ty() == b"export"
+                    && matches!(star.ty(), b"*" | b"namespace_export")
+                    && src.get(export.end()..star.start())
+                        .is_some_and(|gap| gap.trim_ascii() == b"type")
+            );
+            if star_type || type_only(stmt) {
                 let star = stmt
                     .children()
                     .into_iter()
@@ -665,6 +675,17 @@ impl ModuleFacts {
     pub fn module_level(&self, name: &str, at: usize) -> bool {
         self.declaration_at(name, at)
             .is_none_or(|scope| *scope == self.program)
+    }
+
+    /// Whether the module scope binds `name`: a top-level declaration or
+    /// an import, type-only or not.
+    pub fn binds(&self, name: &str) -> bool {
+        self.imports.contains_key(name)
+            || self.type_imports.contains(name)
+            || self
+                .bindings
+                .iter()
+                .any(|(bound, scope)| bound == name && *scope == self.program)
     }
 
     /// The dotted namespace path that encloses a byte offset.
@@ -2130,6 +2151,7 @@ impl Scan {
                 b"function_declaration" => bind(node.field(b"name"), &function),
                 b"generator_function_declaration"
                 | b"class_declaration"
+                | b"abstract_class_declaration"
                 | b"function_signature" => bind(node.field(b"name"), &block),
                 // A named function, generator or class expression binds
                 // its name only inside itself.

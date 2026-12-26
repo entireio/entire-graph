@@ -215,12 +215,19 @@ impl<'a> Aliases<'_, 'a> {
                     }
                     Some(_) => return false,
                     None => {
-                        // The module exports a binding of its own, which
-                        // may be an import again, or only a type-only star.
-                        let Some(origin) = modules.local_export(target, &current) else {
+                        // The module exports a binding of its own, renamed
+                        // or under its own name, which may be an import
+                        // again; else only a type-only star can export it.
+                        if let Some(origin) = modules.local_export(target, &current) {
+                            name = origin.to_owned();
+                        } else if self
+                            .with(modules.path(target), |facts| Some(facts.binds(&current)))
+                            .unwrap_or(false)
+                        {
+                            name = current;
+                        } else {
                             return typed_star;
-                        };
-                        name = origin.to_owned();
+                        }
                         break;
                     }
                 }
@@ -1681,6 +1688,54 @@ mod tests {
         assert_eq!(
             typed_in(&files, &["CALLS", "CONSTRUCTS"], false),
             sorted(&calls)
+        );
+    }
+
+    #[test]
+    fn a_type_only_star_hides_only_the_names_it_exports() {
+        // `export type *` exports types only, whether or not the parser
+        // sees the keyword. A module that also declares the name itself
+        // still exports that value.
+        let star = "export type * from \"./alias\";\n";
+        let own = "import { baseRun } from \"./base\";\n\
+            export type * from \"./types\";\n\
+            export const run = baseRun;\n";
+        let types = "export interface Shape { kind: string }\n";
+        let user = "import { run } from \"./star\";\n\
+            export function viaStar(): void { run(); }\n";
+        let own_user = "import { run } from \"./own\";\n\
+            export function viaOwn(): void { run(); }\n";
+        let files = [
+            ("base.ts", BASE),
+            ("alias.ts", ALIAS),
+            ("star.ts", star),
+            ("own.ts", own),
+            ("types.ts", types),
+            ("use.ts", user),
+            ("own_use.ts", own_user),
+        ];
+        for full in [true, false] {
+            assert_eq!(
+                typed_in(&files, &["CALLS", "CONSTRUCTS"], full),
+                ["CALLS own_use.ts:viaOwn[function] -> base.ts:baseRun[function] import_resolved 0.86"],
+                "full={full}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_nested_abstract_class_hides_a_const_alias() {
+        let source = "import { BaseStore } from \"./base\";\n\
+            const Store = BaseStore;\n\
+            export function f() {\n  abstract class Store {}\n  class D extends Store {}\n}\n\
+            export class Top extends Store {}\n";
+        let rows = typed(&[("base.ts", BASE), ("abs.ts", source)], &["EXTENDS"]);
+        assert_eq!(
+            leaving(&rows, "abs.ts"),
+            [
+                "EXTENDS abs.ts:D[class] -> abs.ts:Store[class] exact 0.9",
+                "EXTENDS abs.ts:Top[class] -> base.ts:BaseStore[class] name_only 0.85",
+            ]
         );
     }
 
