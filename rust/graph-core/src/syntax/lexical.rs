@@ -211,9 +211,10 @@ fn csharp_member_names(member: Node) -> Vec<Node> {
 fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(Node) -> String) {
     let span = n.start()..n.end();
     let ty = n.ty();
+    // A verbatim identifier `@x` names the same variable as `x`.
     let mut declare = |scope: Range<usize>, node: Option<Node>| {
         if let Some(node) = node {
-            out.decls.push((scope, text(node)));
+            out.decls.push((scope, csharp_name(text(node))));
         }
     };
     match ty {
@@ -248,7 +249,7 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
                 .filter(|c| c.ty() == b"declaration_list")
                 .flat_map(|list| list.children())
                 .flat_map(|member| csharp_member_names(member))
-                .map(text)
+                .map(|name| csharp_name(text(name)))
                 .collect();
             if let Some(name) = name_of(n) {
                 out.containers.push(Container {
@@ -283,7 +284,23 @@ fn csharp_node(n: Node, block: &Range<usize>, out: &mut Scopes, text: &dyn Fn(No
         declare(block.clone(), Some(name));
     }
     if ty == b"foreach_statement" {
-        declare(span, n.field(b"left"));
+        declare(span.clone(), n.field(b"left"));
+    }
+    // A `set`, `init`, `add` or `remove` accessor, of a property, an
+    // indexer or an event, declares its implicit `value` parameter.
+    if ty == b"accessor_declaration"
+        && n.field(b"name")
+            .is_some_and(|k| matches!(text(k).as_str(), "set" | "init" | "add" | "remove"))
+    {
+        out.decls.push((span, "value".to_owned()));
+    }
+}
+
+// A C# name as written, without the `@` of a verbatim identifier.
+fn csharp_name(name: String) -> String {
+    match name.strip_prefix('@') {
+        Some(bare) => bare.to_owned(),
+        None => name,
     }
 }
 

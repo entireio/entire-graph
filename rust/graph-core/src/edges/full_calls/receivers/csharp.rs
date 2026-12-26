@@ -334,8 +334,13 @@ mod tests {
                 "Lib.cs",
                 "namespace Lib { public class Foo { public class Inner { public static void Ping() {} } }\n\
                  public class Holder { public Item Inner; }\n\
-                 public class Item { public void Ping() {} }\n\
-                 public class Inner { public static void Ping() {} } }",
+                 public class Item { public void Ping() {} } }",
+            ),
+            // The top-level Lib.Inner sits in a file of its own, so that
+            // `Lib.cs:Inner.Ping` can only be Lib.Foo.Inner.Ping.
+            (
+                "LibInner.cs",
+                "namespace Lib { public class Inner { public static void Ping() {} } }",
             ),
             (
                 "Other.cs",
@@ -362,8 +367,9 @@ mod tests {
         assert_eq!(targets(&edges, "Field.M"), ["Lib.cs:Item.Ping"]);
         assert_eq!(targets(&edges, "Use.Param"), ["Lib.cs:Item.Ping"]);
         assert!(
-            !targets(&edges, "Use.Local").contains(&"Lib.cs:Inner.Ping")
-                && !targets(&edges, "Use.Local").contains(&"Other.cs:Inner.Ping"),
+            !targets(&edges, "Use.Local")
+                .iter()
+                .any(|t| t.ends_with("Inner.Ping")),
             "{edges:?}"
         );
         // Two imported namespaces both declare Foo.Inner.
@@ -380,6 +386,97 @@ mod tests {
             targets(&edges, "Use.Qualified"),
             ["Lib.cs:Inner.Ping", "Other.cs:Inner.Ping"]
         );
+    }
+
+    // Foo.Inner is a type path, and Holder has a field Inner of type Item.
+    const HOLDER: (&str, &str) = (
+        "Lib.cs",
+        "namespace Lib { public class Foo { public class Inner { public static void Ping() {} } }\n\
+         public class value { public class Inner { public static void Ping() {} } }\n\
+         public class Holder { public Item Inner; }\n\
+         public class Item { public void Ping() {} } }",
+    );
+
+    #[test]
+    fn verbatim_names_are_the_names_they_spell() {
+        // `@Foo` declares the variable Foo, and `@Foo.Inner` spells Foo.Inner,
+        // whatever declares the value: the value hides the type Foo.
+        let sources = [
+            HOLDER,
+            (
+                "Use.cs",
+                "using Lib;\n\
+                 public class Field { private Holder @Foo; void M() { Foo.Inner.Ping(); } }\n\
+                 public class Prop { Holder @Foo { get; set; } void M() { Foo.Inner.Ping(); } }\n\
+                 public class Use {\n\
+                 void Param(Holder @Foo) { Foo.Inner.Ping(); }\n\
+                 void Local() { Holder @Foo = null; Foo.Inner.Ping(); }\n\
+                 void Spelled(Holder Foo) { @Foo.Inner.Ping(); }\n\
+                 void Pattern(object o) { if (o is Holder @Foo) { Foo.Inner.Ping(); } }\n\
+                 void Out() { Make(out var @Foo); Foo.Inner.Ping(); }\n\
+                 void Each(Holder[] hs) { foreach (var @Foo in hs) { Foo.Inner.Ping(); } }\n\
+                 void Using() { using (var @Foo = Get()) { Foo.Inner.Ping(); } }\n\
+                 void Lambda() { System.Action<Holder> a = (Holder @Foo) => Foo.Inner.Ping(); }\n\
+                 void Implicit() { System.Action<Holder> a = @Foo => Foo.Inner.Ping(); }\n\
+                 void Query(Holder[] hs) { var q = from @Foo in hs select Foo.Inner.Ping(); }\n\
+                 void Type() { @Foo.Inner.Ping(); }\n\
+                 static void Make(out Holder h) { h = null; }\n\
+                 static Holder Get() => null;\n\
+                 }",
+            ),
+        ];
+        let edges = calls(&sources);
+        for from in [
+            "Field.M",
+            "Prop.M",
+            "Use.Param",
+            "Use.Local",
+            "Use.Spelled",
+            "Use.Pattern",
+            "Use.Out",
+            "Use.Each",
+            "Use.Using",
+            "Use.Lambda",
+            "Use.Implicit",
+            "Use.Query",
+        ] {
+            assert!(
+                !targets(&edges, from).contains(&"Lib.cs:Inner.Ping"),
+                "{from}: {edges:?}"
+            );
+        }
+        // With no value named Foo, `@Foo.Inner` is the type path.
+        assert_eq!(targets(&edges, "Use.Type"), ["Lib.cs:Inner.Ping"]);
+    }
+
+    #[test]
+    fn accessor_value_is_a_value() {
+        // `value` in a set, init, add or remove accessor is the implicit
+        // parameter, never the type `value`; elsewhere it is the type.
+        let sources = [
+            HOLDER,
+            (
+                "Use.cs",
+                "using Lib;\n\
+                 public class P {\n\
+                 Holder Set { set { value.Inner.Ping(); } }\n\
+                 Holder Init { init { value.Inner.Ping(); } }\n\
+                 Holder this[int i] { set { value.Inner.Ping(); } }\n\
+                 event System.Action<Holder> Add { add { value.Inner.Ping(); } remove {} }\n\
+                 event System.Action<Holder> Remove { add {} remove { value.Inner.Ping(); } }\n\
+                 Holder Nested { set { System.Action a = () => value.Inner.Ping(); } }\n\
+                 Holder Get { get { value.Inner.Ping(); return null; } }\n\
+                 void M() { value.Inner.Ping(); }\n\
+                 }",
+            ),
+        ];
+        let edges = calls(&sources);
+        let wrong: Vec<_> = edges
+            .iter()
+            .filter(|(_, to)| to == "Lib.cs:Inner.Ping")
+            .map(|(from, _)| from.as_str())
+            .collect();
+        assert_eq!(wrong, ["P.Get", "P.M"], "{edges:?}");
     }
 
     #[test]

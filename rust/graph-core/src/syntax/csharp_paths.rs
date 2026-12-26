@@ -20,7 +20,11 @@ pub(super) fn receiver_chain(n: Node, src: &str) -> Option<(usize, String)> {
     if callee.ty() != b"member_access_expression" {
         return None;
     }
-    let text = |n: Node| src.get(n.start()..n.end());
+    // A verbatim identifier `@x` spells the same name as `x`.
+    let text = |n: Node| {
+        src.get(n.start()..n.end())
+            .map(|t| t.strip_prefix('@').unwrap_or(t))
+    };
     let mut node = callee.field(b"expression")?;
     let mut segments = Vec::new();
     let mut last = None;
