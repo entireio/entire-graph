@@ -2,11 +2,14 @@
 use super::*;
 use std::collections::BTreeMap;
 
+/// Keep a name only when `keep` accepts the byte offset in `text` where it
+/// is spelled.
 pub(super) fn extend<'a>(
     lang: &str,
     text: &'a str,
     names: &mut BTreeMap<&'a str, bool>,
     mut tokens: Option<&mut scip::Tokens>,
+    keep: &mut dyn FnMut(usize) -> bool,
 ) {
     let pattern = match lang {
         "Clojure" | "ClojureScript" => re!(r"\(\s*([A-Za-z0-9_.$!?*+\-<>=/]+)"),
@@ -190,6 +193,9 @@ pub(super) fn extend<'a>(
         {
             continue;
         }
+        if !keep(span.start) {
+            continue;
+        }
         names.insert(name, false);
         if let Some(tokens) = tokens.as_deref_mut() {
             // Lua and Zig additions are member accesses. Their bare calls
@@ -240,7 +246,13 @@ mod tests {
             let mut tokens = scip::Tokens::default();
             let file = File { language: lang.into(), ..Default::default() };
             let filtered = crate::syntax::call_sites::filtered(&file, text);
-            extend(lang, filtered.as_deref().unwrap_or(text), &mut names, Some(&mut tokens));
+            extend(
+                lang,
+                filtered.as_deref().unwrap_or(text),
+                &mut names,
+                Some(&mut tokens),
+                &mut |_| true,
+            );
             let offsets: Vec<_> = text.match_indices(name).map(|(i, _)| i).collect();
             assert_eq!(tokens.offsets(name), &offsets[1..3], "{lang}");
         }
@@ -256,7 +268,7 @@ mod tests {
             ("Julia", "update!(a)", "update!"),
         ] {
             let mut names = BTreeMap::new();
-            extend(lang, body, &mut names, None);
+            extend(lang, body, &mut names, None, &mut |_| true);
             assert_eq!(names.into_keys().collect::<Vec<_>>(), [name], "{lang}");
         }
     }

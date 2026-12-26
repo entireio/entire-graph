@@ -1,0 +1,187 @@
+fixture-archive v1
+file "box.zig" 35
+pub fn open() u8 {
+    return 0;
+}
+
+file "control.lua" 128
+local m = require("m")
+
+local function eql(a, b)
+    return a == b
+end
+
+function run()
+    return m.eql(1, 2) and eql(1, 2)
+end
+
+file "lib/sub.zig" 34
+pub fn run() u8 {
+    return 2;
+}
+
+file "local.zig" 752
+const L = struct {
+    fn lf() void {}
+};
+fn lf() void {}
+fn outer() void {
+    const L = struct {
+        fn lf() void {}
+    };
+    L.lf();
+}
+fn lacks() void {
+    const M = struct {
+        fn other() void {}
+    };
+    M.lf();
+}
+fn siblings(x: bool) void {
+    if (x) {
+        const K = struct {
+            fn lf() void {}
+        };
+        K.lf();
+    } else {
+        const K = struct {
+            fn lf() void {}
+        };
+        K.lf();
+    }
+}
+fn before() void {
+    N.lf();
+    const N = struct {
+        fn lf() void {}
+    };
+    _ = N;
+}
+fn beforeOuter() void {
+    L.lf();
+    const L = struct {
+        fn lf() void {}
+    };
+    _ = L;
+}
+fn declaresOnly() void {
+    const P = struct {
+        fn lf() void {}
+    };
+    _ = P;
+}
+
+file "main.zig" 956
+const std = @import("std");
+const mem = std.mem;
+const util = @import("util.zig");
+const sub = @import("lib/sub.zig");
+const Self = @This();
+
+fn eql(a: u8, b: u8) bool {
+    return a == b;
+}
+
+fn init() u8 {
+    return 0;
+}
+
+fn helper() u8 {
+    return 1;
+}
+
+const ArenaAllocator = struct {
+    fn init() ArenaAllocator {
+        return .{};
+    }
+};
+
+const A = struct {
+    const Inner = struct {
+        fn init() Inner {
+            return .{};
+        }
+    };
+
+    fn make() A.Inner {
+        return A.Inner.init();
+    }
+};
+
+const Alias = A.Inner;
+
+fn qualified() bool {
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    _ = arena;
+    _ = std.mem.eql(u8, "a", "b");
+    return mem.eql(u8, "a", "b");
+}
+
+fn bare() bool {
+    return eql(1, 2);
+}
+
+fn imported() u8 {
+    _ = util.eql(1, 2);
+    _ = util.Box.open();
+    return sub.run();
+}
+
+fn local() u8 {
+    _ = Self.helper();
+    _ = Alias.init();
+    return Self.init();
+}
+
+file "plugin.zig" 25
+pub fn plugged() void {}
+
+file "using.zig" 662
+const std = @import("std");
+const T = struct {
+    pub usingnamespace @import("plugin.zig");
+};
+const Base = struct {
+    pub fn based() void {}
+};
+const U = struct {
+    pub usingnamespace Base;
+};
+const BaseAlias = Base;
+const V = struct {
+    pub usingnamespace BaseAlias;
+};
+const W = struct {
+    pub usingnamespace U;
+};
+const X = struct {
+    pub usingnamespace std.mem;
+};
+fn zap() void {}
+fn nothere() void {}
+fn viaImport() void {
+    T.plugged();
+}
+fn viaContainer() void {
+    U.based();
+}
+fn viaAlias() void {
+    V.based();
+}
+fn viaTwoLevels() void {
+    W.based();
+}
+fn viaPackage() void {
+    X.zap();
+}
+fn viaMissing() void {
+    U.nothere();
+}
+
+file "util.zig" 90
+pub const Box = @import("box.zig");
+
+pub fn eql(a: u8, b: u8) bool {
+    return a != b;
+}
+

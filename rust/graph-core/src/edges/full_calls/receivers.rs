@@ -833,6 +833,18 @@ impl<'a> Calls<'a> {
             {
                 continue;
             }
+            // A Zig call through a namespace path is the direct pass's: it
+            // binds only to what the path names.
+            if from.language == "Zig"
+                && c.get(2).is_some_and(|m| {
+                    matches!(
+                        self.zig_call(offset + m.start()),
+                        Some(zig_paths::Named::To(_) | zig_paths::Named::Nothing)
+                    )
+                })
+            {
+                continue;
+            }
             let receiver = self.qualified_receiver(&stripped, raw);
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;

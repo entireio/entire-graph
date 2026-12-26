@@ -574,6 +574,23 @@ mod tests {
     }
 
     #[test]
+    fn zig_path_calls_keep_every_site_of_one_relation() {
+        // Two calls through the same path give one relation and two sites.
+        let source = "const A = struct {\n    const Inner = struct {\n        fn init() void {}\n    };\n};\nfn run() void {\n    A.Inner.init();\n    A.Inner.init();\n}\n";
+        let (native, _) = resolve("Zig", "app.zig", source, false);
+        let (measured, mut sites) = resolve("Zig", "app.zig", source, true);
+        assert_eq!(native, measured);
+        assert_eq!(
+            String::from_utf8_lossy(&native)
+                .matches("\"CALLS\"")
+                .count(),
+            1
+        );
+        sites.sort_unstable();
+        assert_eq!(sites, [[6, 12, 6, 16], [7, 12, 7, 16]]);
+    }
+
+    #[test]
     fn scripts_check_lexical_binding_without_an_import_collision() {
         let source = "function work() {}\nfunction run() { work(); { const work = () => {}; work() }; work() }\nfunction pass(work) { work(); }\nfunction next() { const z = /work()/; work() }\n";
         for (lang, path) in [("TypeScript", "app.ts"), ("JavaScript", "app.js")] {

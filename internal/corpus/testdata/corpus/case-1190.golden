@@ -9,9 +9,9 @@ symbol PowerShell:a.ps1:function:Use-Thing 2-2 "function Use-Thing"
 symbol Zig:b.zig:function:main 3-3 "pub fn main() void"
 symbol Zig:other.zig:function:go 1-1 "pub fn go() void"
 CALLS PowerShell:a.ps1:function:Use-Thing -> PowerShell:a.ps1:function:Get-Thing exact 0.95 file/symbol
-CALLS Zig:b.zig:function:main -> Zig:other.zig:function:go name_only 0.68 workspace/symbol
+CALLS Zig:b.zig:function:main -> Zig:other.zig:function:go import_resolved 0.86 module/symbol
 DEFINES file:a.ps1 -> PowerShell:a.ps1:function:Get-Thing exact 1 file/symbol
 DEFINES file:a.ps1 -> PowerShell:a.ps1:function:Use-Thing exact 1 file/symbol
 DEFINES file:b.zig -> Zig:b.zig:function:main exact 1 file/symbol
 DEFINES file:other.zig -> Zig:other.zig:function:go exact 1 file/symbol
-records sha256 c7378477fed81483434bce78e3103b792ffd7f523daa285a0c92f75ab4d694a8
+records sha256 c38a9ba97f6cba889a55b34a710fe75d18b524061a38909f195815e36db11b22

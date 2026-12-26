@@ -3646,3 +3646,874 @@ class User {{
         });
     }
 }
+
+// A Zig type name is looked up from the innermost scope (container,
+// function or test) enclosing the use outwards to the file level. A namesake
+// declared in a scope that does not enclose the use is out of scope.
+#[test]
+fn zig_nested_types_resolve_from_the_innermost_scope() {
+    let source = r#"const Inner = struct { // file
+    fn init() Inner { return .{}; } // file.init
+};
+const A = struct { // struct A
+    const Inner = struct { // A
+        fn init() Inner { return .{}; } // A.init
+    };
+    fn make() Inner { return Inner.init(); } // A.make
+    const Deep = struct {
+        fn make() Inner { return Inner.init(); } // A.Deep.make
+    };
+};
+const B = enum {
+    one,
+    const Inner = union { // B
+        x: u8,
+        fn init() Inner { return .{ .x = 0 }; } // B.init
+    };
+    fn make() Inner { return Inner.init(); } // B.make
+};
+const C = struct {
+    fn make() Inner { return Inner.init(); } // C.make
+};
+const E = struct {
+    const Inner = struct { // E
+        fn init() Inner { return .{}; } // E.init
+    };
+    fn other() A.Inner { return A.Inner.init(); } // E.other
+    fn mixed(x: Inner) A.Inner { _ = x; return A.Inner.init(); } // E.mixed
+};
+const F = struct {
+    test "in F" {
+        const Hidden = struct {
+            fn init() void {} // F.Hidden.init
+        };
+        Hidden.init();
+    }
+    fn use() void { Hidden.init(); } // F.use
+};
+const G = struct {
+    const Hidden = struct {
+        fn init() void {} // G.Hidden.init
+    };
+};
+fn local() void { // local
+    const Box = struct { // local.Box
+        fn init() Box { return .{}; } // local.Box.init
+    };
+    _ = Box.init();
+}
+fn other() void { // other
+    const Box = struct { // other.Box
+        fn init() Box { return .{}; } // other.Box.init
+    };
+    _ = Box.init();
+}
+test "first" { // first
+    const S = struct {
+        fn a() void {} // first.S.a
+    };
+    S.a();
+}
+test "second" { // second
+    const S = struct {
+        fn b() void {} // second.S.b
+    };
+    S.b();
+}
+fn blocks(x: bool) void { // blocks
+    if (x) {
+        const T = struct {
+            fn p() void {} // blocks.T.p
+        };
+        T.p();
+    } else {
+        const T = struct {
+            fn q() void {} // blocks.T.q
+        };
+        T.q();
+    }
+}
+fn twins(x: bool) void { // twins
+    if (x) {
+        const T = struct {
+            fn p() void {} // twins.first.p
+        };
+        T.p();
+    } else {
+        const T = struct {
+            fn p() void {} // twins.second.p
+        };
+        T.p();
+    }
+}
+const Solo = struct {
+    fn init() Solo { return .{}; } // Solo.init
+};
+fn solo() void { // solo
+    _ = Solo.init();
+}
+const D = struct {
+    const Hidden = struct {
+        fn init() void {} // D.Hidden.init
+    };
+};
+fn outside() void { // outside
+    _ = Hidden.init();
+}
+"#;
+    // The line holding the marker comment `// <mark>`.
+    let line = |mark: &str| {
+        let tag = format!("// {mark}");
+        let found: Vec<_> = source
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.ends_with(&tag))
+            .map(|(i, _)| i + 1)
+            .collect();
+        assert_eq!(found.len(), 1, "{mark}");
+        found[0]
+    };
+    let inv = inventory(true, &[("nested.zig", "Zig", source)]);
+    let symbols: HashMap<_, _> = inv.files[0].symbols.iter().map(|s| (&s.id, s)).collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    signature::resolve(&inv, &mut |r| edges.push(r));
+    // The relations leaving the symbol on the marked line, as (relation,
+    // resolution, target line).
+    let of = |mark: &str| {
+        let at = line(mark);
+        let mut found: Vec<_> = edges
+            .iter()
+            .filter(|r| {
+                symbols
+                    .get(&r.from_id)
+                    .is_some_and(|s| s.relation_start() == at)
+            })
+            .filter_map(|r| {
+                let to = symbols.get(&r.to_id)?;
+                Some((r.kind.as_str(), r.resolution.as_str(), to.relation_start()))
+            })
+            .collect();
+        found.sort_unstable();
+        found
+    };
+    let call = |resolution, init: &str| ("CALLS", resolution, line(init));
+    let typed = |ty: &str| {
+        [
+            ("RETURNS_TYPE", "exact", line(ty)),
+            ("USES_TYPE", "exact", line(ty)),
+        ]
+    };
+    let sorted = |mut v: Vec<(&'static str, &'static str, usize)>| {
+        v.sort_unstable();
+        v
+    };
+    let make = |init: &str, ty: &str| {
+        let mut v = vec![call("type_inferred", init)];
+        v.extend(typed(ty));
+        sorted(v)
+    };
+    // A's and B's own nested Inner, the nearest enclosing one for A.Deep,
+    // and the file-level Inner where no container declares one. B is an
+    // enum and its Inner a union.
+    assert_eq!(of("A.make"), make("A.init", "A"));
+    assert_eq!(of("B.make"), make("B.init", "B"));
+    assert_eq!(of("A.Deep.make"), make("A.init", "A"));
+    assert_eq!(of("C.make"), make("file.init", "file"));
+    // Each nested init returns its own container's Inner.
+    for (init, ty) in [("file.init", "file"), ("A.init", "A"), ("B.init", "B")] {
+        assert_eq!(of(init), sorted(typed(ty).to_vec()));
+    }
+    // `A.Inner` names A's member, as a call receiver and as a signature
+    // type: the Inner in scope inside E is not it.
+    // The root `A` is a type use too.
+    let mut other = vec![call("exact", "A.init")];
+    other.extend(typed("A"));
+    other.extend(typed("struct A"));
+    assert_eq!(of("E.other"), sorted(other));
+    // A bare `Inner` beside `A.Inner` in one signature still binds by scope.
+    let mut mixed = vec![
+        call("exact", "A.init"),
+        ("PARAM_TYPE", "exact", line("E")),
+        ("RETURNS_TYPE", "exact", line("A")),
+        ("USES_TYPE", "exact", line("E")),
+        ("USES_TYPE", "exact", line("A")),
+    ];
+    mixed.extend(typed("struct A"));
+    let mixed = sorted(mixed);
+    assert_eq!(of("E.mixed"), mixed);
+    // A type declared in a container's test belongs to that test: a sibling
+    // method does not see it, though another container declares the name.
+    assert_eq!(of("F.use"), []);
+    // A type declared in a function or test body belongs to that body.
+    assert_eq!(of("local"), [call("type_inferred", "local.Box.init")]);
+    assert_eq!(of("other"), [call("type_inferred", "other.Box.init")]);
+    assert_eq!(of("local.Box.init"), sorted(typed("local.Box").to_vec()));
+    assert_eq!(of("other.Box.init"), sorted(typed("other.Box").to_vec()));
+    assert_eq!(of("first"), [call("type_inferred", "first.S.a")]);
+    assert_eq!(of("second"), [call("type_inferred", "second.S.b")]);
+    // Sibling blocks of one function each declare their own T: each call
+    // reaches its own block's method, also when both have the same name.
+    let mut blocks: Vec<_> = of("blocks").into_iter().map(|(_, _, to)| to).collect();
+    blocks.sort_unstable();
+    blocks.dedup();
+    assert_eq!(blocks, [line("blocks.T.p"), line("blocks.T.q")]);
+    assert_eq!(
+        of("twins"),
+        [
+            call("exact", "twins.first.p"),
+            call("exact", "twins.second.p")
+        ]
+    );
+    // The only same-file declaration keeps the general lookup, with its
+    // same-file qualified method edge.
+    let solo = of("solo");
+    assert!(solo.contains(&call("exact", "Solo.init")), "{solo:?}");
+    assert!(
+        solo.iter().all(|&(_, _, to)| to == line("Solo.init")),
+        "{solo:?}"
+    );
+    // D.Hidden is not visible at file level.
+    assert_eq!(of("outside"), []);
+}
+
+// A Zig call through a path binds only to what the path names: a member of a
+// container declared in the file, or of a file `@import` brings in. A path
+// rooted in an import of a package outside the repository names nothing
+// here, so it never falls back to a same-file namesake of its last name. A
+// bare call, and a call through a value, keep the general rules.
+#[test]
+fn zig_qualified_calls_bind_only_to_what_their_path_names() {
+    let main = r#"const std = @import("std");
+const mem = std.mem;
+const util = @import("util.zig");
+const sub = @import("lib/sub.zig");
+const Self = @This();
+
+fn eql(a: u8, b: u8) bool { // eql
+    return a == b;
+}
+fn init() u8 { // init
+    return 0;
+}
+fn helper() u8 { // helper
+    return 1;
+}
+const Allocator = struct { x: u8 }; // Allocator
+const ArenaAllocator = struct {
+    fn init() ArenaAllocator { return .{}; } // ArenaAllocator.init
+};
+const A = struct {
+    const Inner = struct { // A.Inner
+        fn init() Inner { return .{}; } // A.Inner.init
+    };
+    const Me = @This();
+    fn make() A.Inner { return A.Inner.init(); } // A.make
+    fn again() A.Inner { return Me.make(); } // A.again
+};
+const Alias = A.Inner;
+fn qualified() bool { // qualified
+    var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    _ = arena;
+    _ = @import("std").debug.print("é→", .{});
+    _ = std.mem.eql(u8, "é", "b");
+    return mem.eql(u8, "a", "b");
+}
+fn bare() bool { // bare
+    return eql(1, 2);
+}
+fn imported() u8 { // imported
+    _ = util.eql(1, 2);
+    _ = util.Box.open();
+    _ = util.missing();
+    return sub.run();
+}
+fn local() u8 { // local
+    _ = Self.helper();
+    _ = Alias.init();
+    return Self.init();
+}
+fn library(a: std.mem.Allocator) void { // library
+    _ = a;
+}
+const mylib = @import("mylib");
+fn package() u8 { // package
+    return mylib.parse();
+}
+const root = @import("root");
+const more = @import("more.zig");
+fn reexported() u8 { // reexported
+    _ = more.extra();
+    return root.handler();
+}
+"#;
+    let util = r#"pub const Box = @import("box.zig");
+pub fn eql(a: u8, b: u8) bool { // util.eql
+    return a != b;
+}
+test "eql" {
+    _ = eql(1, 2);
+}
+"#;
+    let parse = "pub fn parse() u8 { // mylib.parse\n    return 3;\n}\n";
+    let boxed = "pub fn open() u8 { // box.open\n    return 0;\n}\n";
+    let sub = "pub fn run() u8 { // sub.run\n    return 2;\n}\n";
+    let more = "pub usingnamespace @import(\"extra.zig\");\n";
+    let extra = "pub fn extra() u8 { // extra.extra\n    return 4;\n}\n";
+    let handler = "pub fn handler() u8 { // handler\n    return 5;\n}\n";
+    let files = [
+        ("main.zig", main),
+        ("util.zig", util),
+        ("box.zig", boxed),
+        ("lib/sub.zig", sub),
+        ("mylib/root.zig", parse),
+        ("more.zig", more),
+        ("extra.zig", extra),
+        ("app/root.zig", handler),
+    ];
+    // The file and line holding the marker comment `// <mark>`.
+    let mark = |mark: &str| {
+        let tag = format!("// {mark}");
+        let found: Vec<_> = files
+            .iter()
+            .flat_map(|(path, source)| {
+                source
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, l)| l.ends_with(&tag))
+                    .map(move |(i, _)| (*path, i + 1))
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{mark}");
+        found[0]
+    };
+    for full in [true, false] {
+        let inv = inventory(full, &files.map(|(path, source)| (path, "Zig", source)));
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s))
+            .collect();
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        if full {
+            signature::resolve(&inv, &mut |r| edges.push(r));
+        }
+        // The relations leaving the symbol at the mark, as (relation,
+        // resolution, target mark position).
+        let of = |from: &str| {
+            let at = mark(from);
+            let mut found: Vec<_> = edges
+                .iter()
+                .filter(|r| {
+                    symbols
+                        .get(&r.from_id)
+                        .is_some_and(|s| (s.file_path.as_str(), s.relation_start()) == at)
+                })
+                .filter_map(|r| {
+                    let to = symbols.get(&r.to_id)?;
+                    Some((
+                        r.kind.as_str(),
+                        r.resolution.as_str(),
+                        (to.file_path.as_str(), to.relation_start()),
+                    ))
+                })
+                .collect();
+            found.sort_unstable();
+            found
+        };
+        let call = |resolution, to: &str| ("CALLS", resolution, mark(to));
+        // The three qualified calls give no edge to the local functions,
+        // nor a local type of the same name.
+        assert_eq!(of("qualified"), [], "full={full}");
+        // A bare call still binds to the local function.
+        assert_eq!(of("bare"), [call("exact", "eql")], "full={full}");
+        // A path into an imported file binds there, also through an alias
+        // the imported file declares, and beside a test of the same name;
+        // a member it lacks gives no edge.
+        let mut imported = vec![
+            call("import_resolved", "util.eql"),
+            call("import_resolved", "box.open"),
+            call("import_resolved", "sub.run"),
+        ];
+        imported.sort_unstable();
+        assert_eq!(of("imported"), imported, "full={full}");
+        // `@This()` at file level is the file, and an alias of a path is
+        // that path: Alias.init() is A.Inner's init, never the file's init.
+        let mut local = vec![
+            call("exact", "helper"),
+            call("exact", "init"),
+            call("exact", "A.Inner.init"),
+        ];
+        local.sort_unstable();
+        assert_eq!(of("local"), local, "full={full}");
+        if !full {
+            continue;
+        }
+        // A module the build declares may be in the repository: the general
+        // rules decide, as for any other name.
+        assert_eq!(of("package"), [call("name_only", "mylib.parse")]);
+        // `@import("root")` is the build's root source file: the general
+        // rules decide. A member a file brings in through `usingnamespace`
+        // of another file of the workspace is that file's.
+        let reexported = of("reexported");
+        assert!(
+            reexported.contains(&call("import_resolved", "extra.extra")),
+            "{reexported:?}"
+        );
+        let mut reexported: Vec<_> = reexported.into_iter().map(|(_, _, to)| to).collect();
+        reexported.sort_unstable();
+        assert_eq!(
+            reexported,
+            [mark("handler"), mark("extra.extra")],
+            "{reexported:?}"
+        );
+        // `@This()` in a container is that container.
+        let again = of("A.again");
+        assert!(again.contains(&call("exact", "A.make")), "{again:?}");
+        // `A.Inner` names A's Inner, as a receiver and as a return type.
+        let make = of("A.make");
+        assert!(make.contains(&call("exact", "A.Inner.init")), "{make:?}");
+        for kind in ["RETURNS_TYPE", "USES_TYPE"] {
+            assert!(make.contains(&(kind, "exact", mark("A.Inner"))), "{make:?}");
+        }
+        // A type in a package outside the repository is not the local one.
+        assert_eq!(of("library"), []);
+    }
+}
+
+// The receiver path of a Zig call comes from the syntax tree. Text that is
+// not ASCII just before a call, even where the tree has an error, neither
+// stops the run nor changes the receiver.
+#[test]
+fn zig_receivers_beside_text_that_is_not_ascii() {
+    let source = r#"const Inner = struct {
+    fn init() void {} // Inner.init
+};
+fn run() void { // run
+    _ = ×.Inner.init();
+    _ = "→"; _ = Inner.init();
+    const s =
+        \\é→
+    ; _ = Inner.init();
+    _ = s;
+}
+"#;
+    let mut inv = Inventory {
+        full: true,
+        ..Default::default()
+    };
+    inv.files.push(File {
+        id: "file:run.zig".into(),
+        path: "run.zig".into(),
+        language: "Zig".into(),
+        content: source.as_bytes().to_vec(),
+        ..Default::default()
+    });
+    crate::populate_with_options(&mut inv, 1, false);
+    let symbols: HashMap<_, _> = inv.files[0].symbols.iter().map(|s| (&s.id, s)).collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    let line = |mark: &str| {
+        source
+            .lines()
+            .position(|l| l.ends_with(&format!("// {mark}")))
+            .unwrap()
+            + 1
+    };
+    let calls: Vec<_> = edges
+        .iter()
+        .filter(|r| r.kind == "CALLS")
+        .filter_map(|r| {
+            Some((
+                symbols.get(&r.from_id)?.relation_start(),
+                symbols.get(&r.to_id)?.relation_start(),
+            ))
+        })
+        .collect();
+    // Every call from run reaches Inner.init and nothing else.
+    assert!(!calls.is_empty(), "{calls:?}");
+    assert!(
+        calls
+            .iter()
+            .all(|&call| call == (line("run"), line("Inner.init"))),
+        "{calls:?}"
+    );
+}
+
+// A Zig file with a very long member chain, or very deeply nested
+// containers, indexes without exhausting the stack. The paths are read with
+// loops and bounded walks (the limit itself is tested in `syntax::zig_paths`),
+// and the calls in the other files still resolve. The nesting is indexed
+// once: walking it is slow in every profile.
+#[test]
+fn zig_deep_paths_and_nesting_index_without_a_crash() {
+    // One chain to a file, so each parse stays well inside its time budget;
+    // the calls that must still resolve are in a file of their own.
+    let chain = format!("a{}", ".b".repeat(100_000));
+    let call = format!("fn chained() void {{ _ = {chain}(); }}\n");
+    let alias = format!("const deep = {chain};\n");
+    let param = format!("fn take(x: {chain}) void {{ _ = x; }}\n");
+    let ok = "const Inner = struct {\n    fn init() void {}\n};\nfn run() void { Inner.init(); }\nfn helper() void {}\nfn bare() void { helper(); }\n"
+        .to_string();
+    let nested = format!(
+        "{}fn init() void {{}}\nfn go() void {{ S.init(); }}\n{}fn top() void {{}}\nfn call() void {{ top(); }}\n",
+        "const S = struct {\n".repeat(10_000),
+        "};\n".repeat(10_000)
+    );
+    for full in [true, false] {
+        let mut inv = Inventory {
+            full,
+            ..Default::default()
+        };
+        let mut files = vec![
+            ("call.zig", &call),
+            ("alias.zig", &alias),
+            ("param.zig", &param),
+            ("ok.zig", &ok),
+        ];
+        if full {
+            files.push(("nested.zig", &nested));
+        }
+        for (path, source) in files {
+            inv.files.push(File {
+                id: format!("file:{path}"),
+                path: path.into(),
+                language: "Zig".into(),
+                content: source.as_bytes().to_vec(),
+                ..Default::default()
+            });
+        }
+        crate::populate_with_options(&mut inv, 1, false);
+        let mut edges = vec![];
+        super::super::resolve(&inv, &mut |r| edges.push(r));
+        if full {
+            signature::resolve(&inv, &mut |r| edges.push(r));
+        }
+        let symbols: HashMap<_, _> = inv
+            .files
+            .iter()
+            .flat_map(|f| &f.symbols)
+            .map(|s| (&s.id, s.qualified_name.as_str()))
+            .collect();
+        let calls: Vec<_> = edges
+            .iter()
+            .filter(|r| r.kind == "CALLS")
+            .filter_map(|r| Some((*symbols.get(&r.from_id)?, *symbols.get(&r.to_id)?)))
+            .collect();
+        // The receiver call binds only in the full profile, as before.
+        let expected: &[_] = if full {
+            &[("bare", "helper"), ("call", "top"), ("run", "Inner.init")]
+        } else {
+            &[("bare", "helper")]
+        };
+        // The caller deduplicates relations, so compare distinct pairs.
+        let mut found = calls.clone();
+        found.sort_unstable();
+        found.dedup();
+        assert_eq!(found, expected, "full={full} {:?}", inv.failures);
+    }
+}
+
+// The relations leaving each symbol of a set of Zig files, by the file and
+// line of the symbol, as (relation, resolution, target file and line).
+fn zig_edges(
+    full: bool,
+    files: &[(&str, &str)],
+) -> impl Fn(&str, usize) -> Vec<(String, String, (String, usize))> {
+    let inv = inventory(
+        full,
+        &files
+            .iter()
+            .map(|&(p, s)| (p, "Zig", s))
+            .collect::<Vec<_>>(),
+    );
+    let symbols: HashMap<_, _> = inv
+        .files
+        .iter()
+        .flat_map(|f| &f.symbols)
+        .map(|s| (s.id.clone(), (s.file_path.to_string(), s.relation_start())))
+        .collect();
+    let mut edges = vec![];
+    super::super::resolve(&inv, &mut |r| edges.push(r));
+    if full {
+        signature::resolve(&inv, &mut |r| edges.push(r));
+    }
+    move |file, line| {
+        let mut found: Vec<_> = edges
+            .iter()
+            .filter(|r| {
+                symbols
+                    .get(&r.from_id)
+                    .is_some_and(|(f, l)| f == file && *l == line)
+            })
+            .filter_map(|r| {
+                Some((
+                    r.kind.to_string(),
+                    r.resolution.to_string(),
+                    symbols.get(&r.to_id)?.clone(),
+                ))
+            })
+            .collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+// The line of `needle` in `source`, which must hold it once.
+fn line_of(source: &str, needle: &str) -> usize {
+    let found: Vec<_> = source
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains(needle))
+        .map(|(i, _)| i + 1)
+        .collect();
+    assert_eq!(found.len(), 1, "{needle}");
+    found[0]
+}
+
+// A prefix type operator before a path (`?A.Inner`, `*const A.Inner`,
+// `E!A.Inner`, ...) applies to the whole path: the signature names A's
+// Inner, as without the operator, never a file-level Inner, and the path
+// still names it where the file declares no namesake.
+#[test]
+fn zig_prefix_type_operators_apply_to_the_whole_path() {
+    let operators = [
+        "?",
+        "!",
+        "E!",
+        "*",
+        "*const ",
+        "[*]",
+        "[*:0]",
+        "[]",
+        "[]const ",
+        "[4]",
+        "?*",
+        "?[]const ",
+        "anyerror!?*",
+    ];
+    for namesake in [true, false] {
+        let mut source = "const A = struct {\n    const Inner = struct { x: u8 };\n};\n".to_owned();
+        if namesake {
+            source.push_str("const Inner = struct { x: u8 }; // file\n");
+        }
+        let mut spellings: Vec<(String, String)> = operators
+            .iter()
+            .map(|op| (format!("{op}A.Inner"), (*op).to_owned()))
+            .collect();
+        spellings.push(("?(A.Inner)".into(), "paren".into()));
+        spellings.push(("A.Inner".into(), "none".into()));
+        for (i, (ty, _)) in spellings.iter().enumerate() {
+            source.push_str(&format!("fn r{i}() {ty} {{ unreachable; }}\n"));
+            source.push_str(&format!("fn p{i}(x: {ty}) void {{ _ = x; }}\n"));
+        }
+        let of = zig_edges(true, &[("w.zig", &source)]);
+        let at = |line| ("w.zig".to_owned(), line);
+        let (a, inner) = (1, 2);
+        for (i, (ty, op)) in spellings.iter().enumerate() {
+            for (decl, kind) in [
+                (format!("fn r{i}("), "RETURNS_TYPE"),
+                (format!("fn p{i}("), "PARAM_TYPE"),
+            ] {
+                let mut want: Vec<_> = [
+                    (kind, a),
+                    (kind, inner),
+                    ("USES_TYPE", a),
+                    ("USES_TYPE", inner),
+                ]
+                .into_iter()
+                .map(|(k, l)| (k.to_owned(), "exact".to_owned(), at(l)))
+                .collect();
+                want.sort_unstable();
+                assert_eq!(
+                    of("w.zig", line_of(&source, &decl)),
+                    want,
+                    "{ty} ({op}), namesake={namesake}"
+                );
+            }
+        }
+    }
+}
+
+// A member a container lacks may come from a `usingnamespace` in it. Where
+// the operand names a file or a container of the workspace, directly, through
+// an alias or through another `usingnamespace`, the member is looked up
+// there, and a member none of them declares gives no edge. An operand that
+// names neither, such as a part of a package outside the repository, leaves
+// the call to the general rules.
+#[test]
+fn zig_usingnamespace_in_a_container_brings_in_members() {
+    let plugin = "pub fn plugged() void {}\n";
+    let using = r#"const std = @import("std");
+const T = struct {
+    pub usingnamespace @import("plugin.zig");
+};
+const Base = struct {
+    pub fn based() void {}
+};
+const U = struct {
+    pub usingnamespace Base;
+};
+const BaseAlias = Base;
+const V = struct {
+    pub usingnamespace BaseAlias;
+};
+const W = struct {
+    pub usingnamespace U;
+};
+const X = struct {
+    pub usingnamespace std.mem;
+};
+fn zap() void {}
+fn nothere() void {}
+fn viaImport() void {
+    T.plugged();
+}
+fn viaContainer() void {
+    U.based();
+}
+fn viaAlias() void {
+    V.based();
+}
+fn viaTwoLevels() void {
+    W.based();
+}
+fn viaPackage() void {
+    X.zap();
+}
+fn viaMissing() void {
+    U.nothere();
+}
+"#;
+    let line = |needle: &str| line_of(using, needle);
+    for full in [true, false] {
+        let of = zig_edges(full, &[("plugin.zig", plugin), ("using.zig", using)]);
+        let call = |res: &str, file: &str, at: usize| {
+            vec![("CALLS".to_owned(), res.to_owned(), (file.to_owned(), at))]
+        };
+        let from = |name: &str| of("using.zig", line(&format!("fn {name}(")));
+        assert_eq!(
+            from("viaImport"),
+            call("import_resolved", "plugin.zig", 1),
+            "full={full}"
+        );
+        let based = call("exact", "using.zig", line("fn based("));
+        for name in ["viaContainer", "viaAlias", "viaTwoLevels"] {
+            assert_eq!(from(name), based, "{name} full={full}");
+        }
+        // The edge the general rules give.
+        assert_eq!(
+            from("viaPackage"),
+            call("exact", "using.zig", line("fn zap(")),
+            "full={full}"
+        );
+        assert_eq!(from("viaMissing"), [], "full={full}");
+    }
+    // Many `usingnamespace` declarations at every step, here of the
+    // container itself, end within a bounded number of steps with no edge.
+    let cycle = format!(
+        "const A = struct {{\n{}}};\nfn nope() void {{}}\nfn f() void {{\n    A.nope();\n}}\n",
+        "    pub usingnamespace A;\n".repeat(10)
+    );
+    for full in [true, false] {
+        let of = zig_edges(full, &[("cycle.zig", &cycle)]);
+        assert_eq!(of("cycle.zig", line_of(&cycle, "fn f(")), [], "full={full}");
+    }
+}
+
+// A container declared in a function body is found from the innermost block
+// outwards, visible from its declaration to the end of its block, as Zig
+// scopes a local constant: `L.lf()` names the local L's lf, sibling blocks
+// each their own K, and a container declared after the call is not visible
+// there. A declaration `fn lf()` in such a container is not a call of the
+// file-level `lf`, nor is a member a container lacks.
+#[test]
+fn zig_containers_declared_in_a_function_body_scope_by_block() {
+    let source = r#"const L = struct {
+    fn lf() void {} // file L
+};
+fn lf() void {} // file
+fn outer() void {
+    const L = struct {
+        fn lf() void {} // outer L
+    };
+    L.lf();
+}
+fn lacks() void {
+    const M = struct {
+        fn other() void {}
+    };
+    M.lf();
+}
+fn siblings(x: bool) void {
+    if (x) {
+        const K = struct {
+            fn lf() void {} // first K
+        };
+        K.lf();
+    } else {
+        const K = struct {
+            fn lf() void {} // second K
+        };
+        K.lf();
+    }
+}
+fn before() void {
+    N.lf();
+    const N = struct {
+        fn lf() void {}
+    };
+    _ = N;
+}
+fn beforeOuter() void {
+    L.lf();
+    const L = struct {
+        fn lf() void {}
+    };
+    _ = L;
+}
+fn declaresOnly() void {
+    const P = struct {
+        fn lf() void {}
+    };
+    _ = P;
+}
+"#;
+    let line = |needle: &str| line_of(source, needle);
+    for full in [true, false] {
+        let of = zig_edges(full, &[("local.zig", source)]);
+        let from = |name: &str| of("local.zig", line(&format!("fn {name}(")));
+        let call = |res: &str, mark: &str| {
+            (
+                "CALLS".to_owned(),
+                res.to_owned(),
+                ("local.zig".to_owned(), line(mark)),
+            )
+        };
+        // The receiver pass of the full profile binds the local L.
+        let outer = if full {
+            vec![call("type_inferred", "// outer L")]
+        } else {
+            vec![]
+        };
+        assert_eq!(from("outer"), outer, "full={full}");
+        assert_eq!(from("lacks"), [], "full={full}");
+        assert_eq!(
+            from("siblings"),
+            [call("exact", "// first K"), call("exact", "// second K")],
+            "full={full}"
+        );
+        assert_eq!(from("before"), [], "full={full}");
+        // The local L is declared after the call: the file-level L is the
+        // one in scope there.
+        assert_eq!(
+            from("beforeOuter"),
+            [call("exact", "// file L")],
+            "full={full}"
+        );
+        assert_eq!(from("declaresOnly"), [], "full={full}");
+    }
+}

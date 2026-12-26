@@ -1,0 +1,507 @@
+stats files=4 parsed=4 symbols=91 relations=409 partial_failures=0 completeness=ok
+languages Swift=semantic Zig=semantic
+file "control.swift" Swift
+file "nested.zig" Zig
+file "wrapped.zig" Zig
+file "wrapped_only.zig" Zig
+symbol Swift:control.swift:struct:Left 1-9 "struct Left"
+symbol Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 2-4 "struct Item" in Swift:control.swift:struct:Left
+symbol Swift:control.swift:method:Item.build#sig:e3627ae51003a43e 3-3 "static func build() -> Item" qualified "Item.build" in Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8
+symbol Swift:control.swift:method:Left.make 6-8 "func make() -> Item" qualified "Left.make" in Swift:control.swift:struct:Left
+symbol Swift:control.swift:struct:Right 11-19 "struct Right"
+symbol Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 12-14 "struct Item" in Swift:control.swift:struct:Right
+symbol Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 13-13 "static func build() -> Item" qualified "Item.build" in Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2
+symbol Swift:control.swift:method:Right.make 16-18 "func make() -> Item" qualified "Right.make" in Swift:control.swift:struct:Right
+symbol Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 1-5 "const Inner = struct { fn init() Inner { return .{}; } }"
+symbol Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c 2-4 "fn init() Inner" qualified "Inner.init" in Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0
+symbol Zig:nested.zig:struct:A 7-17 "const A = struct { const Inner = struct { fn init() Inner { return .{}; } }; fn make() Inner { return Inner.init(); } }"
+symbol Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 8-12 "const Inner = struct { fn init() Inner { return .{}; } }" in Zig:nested.zig:struct:A
+symbol Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 9-11 "fn init() Inner" qualified "Inner.init" in Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2
+symbol Zig:nested.zig:method:A.make 14-16 "fn make() Inner" qualified "A.make" in Zig:nested.zig:struct:A
+symbol Zig:nested.zig:struct:B 19-35 "const B = struct { const Inner = struct { fn init() Inner { return .{}; } }; fn make() Inner { return Inner.init(); } const Deep = struct { fn make() Inner { return Inner.init(); } }; }"
+symbol Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 20-24 "const Inner = struct { fn init() Inner { return .{}; } }" in Zig:nested.zig:struct:B
+symbol Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 21-23 "fn init() Inner" qualified "Inner.init" in Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3
+symbol Zig:nested.zig:method:B.make 26-28 "fn make() Inner" qualified "B.make" in Zig:nested.zig:struct:B
+symbol Zig:nested.zig:struct:Deep 30-34 "const Deep = struct { fn make() Inner { return Inner.init(); } }" in Zig:nested.zig:struct:B
+symbol Zig:nested.zig:method:Deep.make 31-33 "fn make() Inner" qualified "Deep.make" in Zig:nested.zig:struct:Deep
+symbol Zig:nested.zig:struct:C 37-41 "const C = struct { fn make() Inner { return Inner.init(); } }"
+symbol Zig:nested.zig:method:C.make 38-40 "fn make() Inner" qualified "C.make" in Zig:nested.zig:struct:C
+symbol Zig:nested.zig:struct:E 43-53 "const E = struct { const Inner = struct { fn init() Inner { return .{}; } }; fn other() A.Inner { return A.Inner.init(); } }"
+symbol Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 44-48 "const Inner = struct { fn init() Inner { return .{}; } }" in Zig:nested.zig:struct:E
+symbol Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 45-47 "fn init() Inner" qualified "Inner.init" in Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4
+symbol Zig:nested.zig:method:E.other 50-52 "fn other() A.Inner" qualified "E.other" in Zig:nested.zig:struct:E
+symbol Zig:wrapped.zig:struct:Wrap 1-3 "const Wrap = struct { const Part = struct { x: u8 }; }"
+symbol Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 2-2 "const Part = struct { x: u8 }" in Zig:wrapped.zig:struct:Wrap
+symbol Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963#2 4-4 "const Part = struct { x: u8 }"
+symbol Zig:wrapped.zig:function:r_base 5-5 "fn r_base() Wrap.Part"
+symbol Zig:wrapped.zig:function:p_base 6-6 "fn p_base(x: Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r0 7-7 "fn r0() ?Wrap.Part"
+symbol Zig:wrapped.zig:function:p0 8-8 "fn p0(x: ?Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r1 9-9 "fn r1() !Wrap.Part"
+symbol Zig:wrapped.zig:function:p1 10-10 "fn p1(x: !Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r2 11-11 "fn r2() E!Wrap.Part"
+symbol Zig:wrapped.zig:function:p2 12-12 "fn p2(x: E!Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r3 13-13 "fn r3() *Wrap.Part"
+symbol Zig:wrapped.zig:function:p3 14-14 "fn p3(x: *Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r4 15-15 "fn r4() *const Wrap.Part"
+symbol Zig:wrapped.zig:function:p4 16-16 "fn p4(x: *const Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r5 17-17 "fn r5() [*]Wrap.Part"
+symbol Zig:wrapped.zig:function:p5 18-18 "fn p5(x: [*]Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r6 19-19 "fn r6() [*:0]Wrap.Part"
+symbol Zig:wrapped.zig:function:p6 20-20 "fn p6(x: [*:0]Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r7 21-21 "fn r7() []Wrap.Part"
+symbol Zig:wrapped.zig:function:p7 22-22 "fn p7(x: []Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r8 23-23 "fn r8() []const Wrap.Part"
+symbol Zig:wrapped.zig:function:p8 24-24 "fn p8(x: []const Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r9 25-25 "fn r9() [4]Wrap.Part"
+symbol Zig:wrapped.zig:function:p9 26-26 "fn p9(x: [4]Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r10 27-27 "fn r10() ?*Wrap.Part"
+symbol Zig:wrapped.zig:function:p10 28-28 "fn p10(x: ?*Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r11 29-29 "fn r11() ?[]const Wrap.Part"
+symbol Zig:wrapped.zig:function:p11 30-30 "fn p11(x: ?[]const Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r12 31-31 "fn r12() anyerror!?*Wrap.Part"
+symbol Zig:wrapped.zig:function:p12 32-32 "fn p12(x: anyerror!?*Wrap.Part) void"
+symbol Zig:wrapped.zig:function:r_paren 33-33 "fn r_paren() ?(Wrap.Part)"
+symbol Zig:wrapped.zig:function:p_paren 34-34 "fn p_paren(x: ?(Wrap.Part)) void"
+symbol Zig:wrapped_only.zig:struct:Holder 1-3 "const Holder = struct { const Only = struct { x: u8 }; }"
+symbol Zig:wrapped_only.zig:struct:Only 2-2 "const Only = struct { x: u8 }" in Zig:wrapped_only.zig:struct:Holder
+symbol Zig:wrapped_only.zig:function:r_base 4-4 "fn r_base() Holder.Only"
+symbol Zig:wrapped_only.zig:function:p_base 5-5 "fn p_base(x: Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r0 6-6 "fn r0() ?Holder.Only"
+symbol Zig:wrapped_only.zig:function:p0 7-7 "fn p0(x: ?Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r1 8-8 "fn r1() !Holder.Only"
+symbol Zig:wrapped_only.zig:function:p1 9-9 "fn p1(x: !Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r2 10-10 "fn r2() E!Holder.Only"
+symbol Zig:wrapped_only.zig:function:p2 11-11 "fn p2(x: E!Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r3 12-12 "fn r3() *Holder.Only"
+symbol Zig:wrapped_only.zig:function:p3 13-13 "fn p3(x: *Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r4 14-14 "fn r4() *const Holder.Only"
+symbol Zig:wrapped_only.zig:function:p4 15-15 "fn p4(x: *const Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r5 16-16 "fn r5() [*]Holder.Only"
+symbol Zig:wrapped_only.zig:function:p5 17-17 "fn p5(x: [*]Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r6 18-18 "fn r6() [*:0]Holder.Only"
+symbol Zig:wrapped_only.zig:function:p6 19-19 "fn p6(x: [*:0]Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r7 20-20 "fn r7() []Holder.Only"
+symbol Zig:wrapped_only.zig:function:p7 21-21 "fn p7(x: []Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r8 22-22 "fn r8() []const Holder.Only"
+symbol Zig:wrapped_only.zig:function:p8 23-23 "fn p8(x: []const Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r9 24-24 "fn r9() [4]Holder.Only"
+symbol Zig:wrapped_only.zig:function:p9 25-25 "fn p9(x: [4]Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r10 26-26 "fn r10() ?*Holder.Only"
+symbol Zig:wrapped_only.zig:function:p10 27-27 "fn p10(x: ?*Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r11 28-28 "fn r11() ?[]const Holder.Only"
+symbol Zig:wrapped_only.zig:function:p11 29-29 "fn p11(x: ?[]const Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r12 30-30 "fn r12() anyerror!?*Holder.Only"
+symbol Zig:wrapped_only.zig:function:p12 31-31 "fn p12(x: anyerror!?*Holder.Only) void"
+symbol Zig:wrapped_only.zig:function:r_paren 32-32 "fn r_paren() ?(Holder.Only)"
+symbol Zig:wrapped_only.zig:function:p_paren 33-33 "fn p_paren(x: ?(Holder.Only)) void"
+CALLS Swift:control.swift:method:Left.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e type_inferred 0.82 file/symbol
+CALLS Swift:control.swift:method:Right.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 type_inferred 0.82 file/symbol
+CALLS Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 type_inferred 0.82 file/symbol
+CALLS Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 type_inferred 0.82 file/symbol
+CALLS Zig:nested.zig:method:C.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c type_inferred 0.82 file/symbol
+CALLS Zig:nested.zig:method:Deep.make -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 type_inferred 0.82 file/symbol
+CALLS Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 exact 0.92 file/symbol
+CONSTRUCTS Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 import_resolved 0.86 module/symbol
+CONSTRUCTS Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.86 module/symbol
+CONTAINS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 exact 1 file/symbol
+CONTAINS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e exact 1 file/symbol
+CONTAINS Swift:control.swift:struct:Left -> Swift:control.swift:method:Left.make exact 1 file/symbol
+CONTAINS Swift:control.swift:struct:Left -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 exact 1 file/symbol
+CONTAINS Swift:control.swift:struct:Right -> Swift:control.swift:method:Right.make exact 1 file/symbol
+CONTAINS Swift:control.swift:struct:Right -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:A -> Zig:nested.zig:method:A.make exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:A -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:B -> Zig:nested.zig:method:B.make exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:B -> Zig:nested.zig:struct:Deep exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:B -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:C -> Zig:nested.zig:method:C.make exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:Deep -> Zig:nested.zig:method:Deep.make exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:E -> Zig:nested.zig:method:E.other exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:E -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 exact 1 file/symbol
+CONTAINS Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c exact 1 file/symbol
+CONTAINS Zig:wrapped.zig:struct:Wrap -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 1 file/symbol
+CONTAINS Zig:wrapped_only.zig:struct:Holder -> Zig:wrapped_only.zig:struct:Only exact 1 file/symbol
+DATA_FLOWS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 import_resolved 0.75 module/symbol
+DATA_FLOWS Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e import_resolved 0.75 module/symbol
+DEFINES file:control.swift -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:method:Left.make exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:method:Right.make exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:struct:Left exact 1 file/symbol
+DEFINES file:control.swift -> Swift:control.swift:struct:Right exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:A.make exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:B.make exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:C.make exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:Deep.make exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:E.other exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:A exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:B exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:C exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:Deep exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:E exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 1 file/symbol
+DEFINES file:nested.zig -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p0 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p1 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p10 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p11 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p12 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p2 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p3 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p4 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p5 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p6 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p7 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p8 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p9 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p_base exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:p_paren exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r0 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r1 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r10 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r11 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r12 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r2 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r3 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r4 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r5 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r6 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r7 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r8 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r9 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r_base exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:function:r_paren exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963#2 exact 1 file/symbol
+DEFINES file:wrapped.zig -> Zig:wrapped.zig:struct:Wrap exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p0 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p1 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p10 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p11 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p12 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p2 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p3 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p4 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p5 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p6 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p7 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p8 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p9 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p_base exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:p_paren exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r0 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r1 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r10 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r11 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r12 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r2 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r3 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r4 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r5 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r6 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r7 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r8 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r9 exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r_base exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:function:r_paren exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:struct:Holder exact 1 file/symbol
+DEFINES file:wrapped_only.zig -> Zig:wrapped_only.zig:struct:Only exact 1 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p0 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p0 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p10 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p10 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p11 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p11 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p12 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p12 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p1 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p1 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p2 -> Zig:nested.zig:struct:E name_only 0.75 module/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p2 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p2 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p3 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p3 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p4 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p4 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p5 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p5 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p6 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p6 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p7 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p7 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p8 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p8 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p9 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p9 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p_base -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p_base -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p_paren -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped.zig:function:p_paren -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p0 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p0 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p10 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p10 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p11 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p11 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p12 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p12 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p1 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p1 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p2 -> Zig:nested.zig:struct:E name_only 0.75 module/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p2 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p2 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p3 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p3 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p4 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p4 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p5 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p5 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p6 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p6 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p7 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p7 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p8 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p8 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p9 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p9 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p_base -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p_base -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p_paren -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+PARAM_TYPE Zig:wrapped_only.zig:function:p_paren -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:A.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:B.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:C.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:Deep.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:E.other -> Zig:nested.zig:struct:A exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:E.other -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 exact 0.85 file/symbol
+RETURNS_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r0 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r0 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r10 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r10 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r11 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r11 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r12 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r12 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r1 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r1 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r2 -> Zig:nested.zig:struct:E name_only 0.75 module/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r2 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r2 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r3 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r3 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r4 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r4 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r5 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r5 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r6 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r6 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r7 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r7 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r8 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r8 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r9 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r9 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r_base -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r_base -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r_paren -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped.zig:function:r_paren -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r0 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r0 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r10 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r10 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r11 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r11 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r12 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r12 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r1 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r1 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r2 -> Zig:nested.zig:struct:E name_only 0.75 module/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r2 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r2 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r3 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r3 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r4 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r4 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r5 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r5 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r6 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r6 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r7 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r7 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r8 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r8 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r9 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r9 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r_base -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r_base -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r_paren -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+RETURNS_TYPE Zig:wrapped_only.zig:function:r_paren -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+SIMILAR_TO Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 pattern 1 workspace/symbol
+SIMILAR_TO Swift:control.swift:method:Left.make -> Swift:control.swift:method:Right.make pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:A.make -> Zig:nested.zig:method:B.make pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:A.make -> Zig:nested.zig:method:C.make pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:A.make -> Zig:nested.zig:method:Deep.make pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:B.make -> Zig:nested.zig:method:C.make pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:B.make -> Zig:nested.zig:method:Deep.make pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:C.make -> Zig:nested.zig:method:Deep.make pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 pattern 1 workspace/symbol
+SIMILAR_TO Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 pattern 1 workspace/symbol
+USES_TYPE Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2 -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 import_resolved 0.85 module/symbol
+USES_TYPE Swift:control.swift:method:Item.build#sig:e3627ae51003a43e -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.85 module/symbol
+USES_TYPE Swift:control.swift:method:Left.make -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8 import_resolved 0.85 module/symbol
+USES_TYPE Swift:control.swift:method:Right.make -> Swift:control.swift:struct:Item#sig:bf8e1c08dc4f13e8#2 import_resolved 0.85 module/symbol
+USES_TYPE Zig:nested.zig:method:A.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:B.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:C.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:Deep.make -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:E.other -> Zig:nested.zig:struct:A exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:E.other -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#2 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#2 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#3 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#3 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c#4 -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0#4 exact 0.85 file/symbol
+USES_TYPE Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c -> Zig:nested.zig:struct:Inner#sig:cc4e3548ccd7bdd0 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p0 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p0 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p10 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p10 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p11 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p11 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p12 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p12 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p1 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p1 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p2 -> Zig:nested.zig:struct:E name_only 0.75 module/symbol
+USES_TYPE Zig:wrapped.zig:function:p2 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p2 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p3 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p3 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p4 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p4 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p5 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p5 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p6 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p6 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p7 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p7 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p8 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p8 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p9 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p9 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p_base -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p_base -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p_paren -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:p_paren -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r0 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r0 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r10 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r10 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r11 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r11 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r12 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r12 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r1 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r1 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r2 -> Zig:nested.zig:struct:E name_only 0.75 module/symbol
+USES_TYPE Zig:wrapped.zig:function:r2 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r2 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r3 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r3 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r4 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r4 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r5 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r5 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r6 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r6 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r7 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r7 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r8 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r8 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r9 -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r9 -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r_base -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r_base -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r_paren -> Zig:wrapped.zig:struct:Part#sig:714f2ae34b691963 exact 0.85 file/symbol
+USES_TYPE Zig:wrapped.zig:function:r_paren -> Zig:wrapped.zig:struct:Wrap exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p0 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p0 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p10 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p10 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p11 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p11 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p12 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p12 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p1 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p1 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p2 -> Zig:nested.zig:struct:E name_only 0.75 module/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p2 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p2 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p3 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p3 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p4 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p4 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p5 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p5 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p6 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p6 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p7 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p7 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p8 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p8 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p9 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p9 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p_base -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p_base -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p_paren -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:p_paren -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r0 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r0 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r10 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r10 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r11 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r11 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r12 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r12 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r1 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r1 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r2 -> Zig:nested.zig:struct:E name_only 0.75 module/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r2 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r2 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r3 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r3 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r4 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r4 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r5 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r5 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r6 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r6 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r7 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r7 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r8 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r8 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r9 -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r9 -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r_base -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r_base -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r_paren -> Zig:wrapped_only.zig:struct:Holder exact 0.85 file/symbol
+USES_TYPE Zig:wrapped_only.zig:function:r_paren -> Zig:wrapped_only.zig:struct:Only exact 0.85 file/symbol
+records sha256 bd9fc7b38062b5bfb9523ca26ee4b06703899e253752607d07806d789141776a
