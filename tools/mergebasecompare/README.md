@@ -1,0 +1,95 @@
+# Merge-base comparison on the fixture corpus
+
+The corpus goldens compare a change with the goldens the same change carries,
+so a change that regenerates them with `-update` passes whatever it removed.
+This comparison checks the other direction mechanically: every symbol and
+relation that the change's merge base records on the fixture corpus must still
+be recorded at the head, unless the change says it means to remove it.
+
+It runs on every pull request as the `merge-base compare` workflow
+(`.github/workflows/merge-base-compare.yml`) and locally as
+
+    mise run compare:merge-base            # against origin/main
+    mise run compare:merge-base -- --base-ref upstream/main --summary /tmp/summary.md
+
+## What it does
+
+1. Computes the merge base of the head and the base branch, and builds both
+   commits (the `entire-graph` host and its `standalone-graph` companion). CI
+   takes the merge base from the pull request's own commits and builds it in
+   the run; no baseline build or record set comes from anywhere else. The
+   local task keeps each merge-base build under its cache directory
+   (`~/.cache/entire-graph-merge-base-compare`, or `ENTIRE_GRAPH_COMPARE_CACHE`),
+   keyed by commit. The fixtures go to a scratch directory in the system
+   temporary directory. The comparison runs on Linux and macOS and refuses,
+   with one message before any fixture is written, on Windows or when that
+   directory lies inside a Git repository (set `TMPDIR` or pass `--work`
+   outside it).
+2. Replays the fixture corpus through both builds in the `syntax-only`,
+   `fast` and `full` profiles, each build through its own
+   `entire-graph snapshot --format ndjson`. The corpus is every fixture under
+   `internal/corpus/testdata` and every directory under
+   `internal/sem/testdata/fixtures`. A fixture the head deleted is replayed
+   too, from the merge base's copy. Where both commits have a fixture, both
+   builds read the head's files: the comparison is of two builds on one
+   input. A fixture is read from a plain directory, or committed to a new
+   repository when its committed tree differs from the plain directory
+   (`corpus.PlainEligible`), as the corpus test does.
+3. Compares the file, external-endpoint, symbol and relation records of each
+   fixture and profile by key: a symbol by its id, a relation by its type and
+   its two endpoints, a file by its path. A key only the merge base has is
+   *removed*, one only the head has is *added*, and one whose fields differ is
+   *changed*. Where one key holds several records, the differing ones are
+   paired as changed and the unpaired ones on either side are removed or
+   added. The diagnostics of the closing summary (or of the header, when a
+   stream has no summary) are compared too: each partial failure by code and
+   file, each warning by code, and each language's tier. The rest of the
+   header (build metadata such as the identity revision and provider
+   version) and the summary's totals are not compared, and identity-revision
+   fields are dropped from every record, so a revision bump alone reports
+   nothing. A build that refuses a fixture records the refusal in place of
+   its records.
+4. Fails when a symbol or relation is removed and the change does not list it
+   as intended. Other differences, diagnostics included, are reported, not
+   judged: whether an added edge is correct is for review.
+
+The summary (the job summary in CI, standard output locally) counts the
+records added, removed and changed by language and record type (the relation
+type for relations), lists every blocking removal, every removal accepted with
+its reason, and the other differences, each difference in one list only.
+
+The comparison runs on Linux and macOS, with the system temporary directory
+outside every Git repository. Otherwise the tool refuses with one message
+before any fixture is written; the local task has already built both trees
+by then. On Windows the step that writes each fixture to disk cannot create
+some of the corpus's file names.
+
+## Intended removals
+
+A change that means to remove a record lists it in
+[`intended-removals.txt`](intended-removals.txt), one line per record, copied
+from the summary's list of removals and followed by the reason:
+
+    corpus/case-0001 fast,full relation CALLS Python:m.py:function:a -> Python:m.py:function:b # resolved through a dynamic table, never right
+
+The second field is a comma-separated list of profiles, or `*` for all three.
+A token that contains a space, `"`, `#` or `\` is written Go-quoted, as the
+summary prints it. Only lines the change adds count: lines already present at
+the merge base were added by earlier changes and accept nothing, so the file
+can be cleared whenever it grows. A line that matches no removal is reported
+as a warning.
+
+## Shards and run time
+
+The corpus is about 1,800 fixtures; three profiles on two builds make about
+10,800 snapshot runs, roughly 1,700 CPU-seconds. CI splits them into eight
+shards by position in the sorted fixture list (`collect --shard I/8`); the
+`report` step requires every shard exactly once and that together they
+replayed every fixture. The merge-base companion is usually restored from
+the companion cache that the test workflow fills on `main`.
+
+## Exit status
+
+0 nothing blocks; 1 an unlisted symbol or relation was removed; 2 the
+comparison could not run (a build failed its probe, a shard is missing, the
+intended-removals file does not parse).
