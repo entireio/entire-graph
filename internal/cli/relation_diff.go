@@ -91,11 +91,11 @@ func parseRelationDiffFlags(args []string) (relationDiffFlags, error) {
 					flags.Head = value
 				}
 			case "--relation":
-				for _, part := range strings.Split(value, ",") {
-					if part = strings.ToUpper(strings.TrimSpace(part)); part != "" {
-						flags.Relations = append(flags.Relations, part)
-					}
+				relations, err := appendRelationFilter(flags.Relations, value)
+				if err != nil {
+					return flags, err
 				}
+				flags.Relations = relations
 			case "--file":
 				flags.Files = append(flags.Files, value)
 			}

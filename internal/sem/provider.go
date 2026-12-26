@@ -323,6 +323,12 @@ var relationTypes = []string{
 	"FILE_CHANGES_WITH",
 }
 
+// RelationTypes returns a copy of every relation type the provider can emit, the
+// names a --relation filter accepts.
+func RelationTypes() []string {
+	return append([]string(nil), relationTypes...)
+}
+
 // heuristicRelationTypes are relation kinds the graph documents as pattern/heuristic matches
 // rather than resolved code relationships (routing tables, event names, near-clone detection,
 // and the like — see CapabilityReport.HeuristicRelationTypes). Declared once here and reused
