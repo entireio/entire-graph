@@ -344,12 +344,6 @@ impl<'a> Index<'a> {
                 index.properties.insert(&file.path, props);
                 index.swift_cases.insert(&file.path, cases);
             }
-            if file.language == "TypeScript" && !file.skip {
-                let properties = variables::properties(file);
-                if !properties.is_empty() {
-                    index.properties.insert(&file.path, properties);
-                }
-            }
             for s in modules.workspace_symbols(file) {
                 if s.language == "Swift" && s.kind == "field" {
                     index.swift_fields.entry(&s.name).or_default().push(s);
@@ -373,7 +367,9 @@ impl<'a> Index<'a> {
                             .extend(returns);
                     }
                 }
-                if s.container_id.is_empty() {
+                // A Dart local function in a method has the class as its
+                // container, yet no receiver reaches it.
+                if s.container_id.is_empty() || s.local && s.language == "Dart" {
                     continue;
                 }
                 if s.kind == "method" {

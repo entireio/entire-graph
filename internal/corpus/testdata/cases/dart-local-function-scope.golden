@@ -1,0 +1,98 @@
+stats files=8 parsed=8 symbols=29 relations=58 partial_failures=0 completeness=ok
+languages Dart=semantic YAML=semantic
+file "lib/accessors/accessors.dart" Dart
+file "lib/blocks/blocks.dart" Dart
+file "lib/closures/closures.dart" Dart
+file "lib/members/box.dart" Dart
+file "lib/nested/nested.dart" Dart
+file "lib/parts/library.dart" Dart
+file "lib/parts/piece.dart" Dart
+file "pubspec.yaml" YAML
+symbol Dart:lib/accessors/accessors.dart:class:Gauge 1-17 "class Gauge"
+symbol Dart:lib/accessors/accessors.dart:method:Gauge.Gauge 4-7 "Gauge()" qualified "Gauge.Gauge" in Dart:lib/accessors/accessors.dart:class:Gauge
+symbol Dart:lib/accessors/accessors.dart:method:Gauge.seed 5-5 "int seed()" qualified "Gauge.seed" in Dart:lib/accessors/accessors.dart:class:Gauge
+symbol Dart:lib/accessors/accessors.dart:method:Gauge.level 9-12 "int get level" qualified "Gauge.level" in Dart:lib/accessors/accessors.dart:class:Gauge
+symbol Dart:lib/accessors/accessors.dart:method:Gauge.read 10-10 "int read()" qualified "Gauge.read" in Dart:lib/accessors/accessors.dart:class:Gauge
+symbol Dart:lib/accessors/accessors.dart:method:Gauge.peek 14-16 "int peek()" qualified "Gauge.peek" in Dart:lib/accessors/accessors.dart:class:Gauge
+symbol Dart:lib/blocks/blocks.dart:function:inside 1-6 "void inside(bool a)"
+symbol Dart:lib/blocks/blocks.dart:function:inner 3-3 "void inner()" in Dart:lib/blocks/blocks.dart:function:inside
+symbol Dart:lib/blocks/blocks.dart:function:after 8-13 "void after(bool a)"
+symbol Dart:lib/blocks/blocks.dart:function:gone 10-10 "void gone()" in Dart:lib/blocks/blocks.dart:function:after
+symbol Dart:lib/blocks/blocks.dart:function:early 15-18 "void early()"
+symbol Dart:lib/blocks/blocks.dart:function:late0 17-17 "void late0()" in Dart:lib/blocks/blocks.dart:function:early
+symbol Dart:lib/closures/closures.dart:function:inner 1-7 "void inner()"
+symbol Dart:lib/closures/closures.dart:function:deep 3-3 "void deep()" in Dart:lib/closures/closures.dart:function:inner
+symbol Dart:lib/closures/closures.dart:function:outer 9-15 "void outer()"
+symbol Dart:lib/closures/closures.dart:function:hidden 11-11 "void hidden()" in Dart:lib/closures/closures.dart:function:outer
+symbol Dart:lib/members/box.dart:function:step 1-1 "void step()"
+symbol Dart:lib/members/box.dart:class:Box 3-16 "class Box"
+symbol Dart:lib/members/box.dart:method:Box.run 4-7 "void run()" qualified "Box.run" in Dart:lib/members/box.dart:class:Box
+symbol Dart:lib/members/box.dart:method:Box.step 5-5 "void step()" qualified "Box.step" in Dart:lib/members/box.dart:class:Box
+symbol Dart:lib/members/box.dart:method:Box.walk 9-11 "void walk()" qualified "Box.walk" in Dart:lib/members/box.dart:class:Box
+symbol Dart:lib/members/box.dart:method:Box.poke 13-15 "void poke()" qualified "Box.poke" in Dart:lib/members/box.dart:class:Box
+symbol Dart:lib/members/box.dart:function:use 18-20 "void use(Box b)"
+symbol Dart:lib/nested/nested.dart:function:outer 1-4 "void outer()"
+symbol Dart:lib/nested/nested.dart:function:helper 2-2 "void helper()" in Dart:lib/nested/nested.dart:function:outer
+symbol Dart:lib/nested/nested.dart:function:other 6-8 "void other()"
+symbol Dart:lib/parts/library.dart:function:owner 3-6 "void owner()"
+symbol Dart:lib/parts/library.dart:function:tool 4-4 "void tool()" in Dart:lib/parts/library.dart:function:owner
+symbol Dart:lib/parts/piece.dart:function:stranger 3-5 "void stranger()"
+CALLS Dart:lib/accessors/accessors.dart:method:Gauge.Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.seed exact 0.92 file/symbol
+CALLS Dart:lib/accessors/accessors.dart:method:Gauge.level -> Dart:lib/accessors/accessors.dart:method:Gauge.read exact 0.92 file/symbol
+CALLS Dart:lib/blocks/blocks.dart:function:inside -> Dart:lib/blocks/blocks.dart:function:inner exact 0.92 file/symbol
+CALLS Dart:lib/closures/closures.dart:function:inner -> Dart:lib/closures/closures.dart:function:deep exact 0.92 file/symbol
+CALLS Dart:lib/members/box.dart:method:Box.run -> Dart:lib/members/box.dart:method:Box.step exact 0.92 file/symbol
+CALLS Dart:lib/members/box.dart:method:Box.walk -> Dart:lib/members/box.dart:function:step exact 0.92 file/symbol
+CALLS Dart:lib/nested/nested.dart:function:outer -> Dart:lib/nested/nested.dart:function:helper exact 0.92 file/symbol
+CALLS Dart:lib/parts/library.dart:function:owner -> Dart:lib/parts/library.dart:function:tool exact 0.92 file/symbol
+CONTAINS Dart:lib/accessors/accessors.dart:class:Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.Gauge exact 1 file/symbol
+CONTAINS Dart:lib/accessors/accessors.dart:class:Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.level exact 1 file/symbol
+CONTAINS Dart:lib/accessors/accessors.dart:class:Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.peek exact 1 file/symbol
+CONTAINS Dart:lib/accessors/accessors.dart:class:Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.read exact 1 file/symbol
+CONTAINS Dart:lib/accessors/accessors.dart:class:Gauge -> Dart:lib/accessors/accessors.dart:method:Gauge.seed exact 1 file/symbol
+CONTAINS Dart:lib/blocks/blocks.dart:function:after -> Dart:lib/blocks/blocks.dart:function:gone exact 1 file/symbol
+CONTAINS Dart:lib/blocks/blocks.dart:function:early -> Dart:lib/blocks/blocks.dart:function:late0 exact 1 file/symbol
+CONTAINS Dart:lib/blocks/blocks.dart:function:inside -> Dart:lib/blocks/blocks.dart:function:inner exact 1 file/symbol
+CONTAINS Dart:lib/closures/closures.dart:function:inner -> Dart:lib/closures/closures.dart:function:deep exact 1 file/symbol
+CONTAINS Dart:lib/closures/closures.dart:function:outer -> Dart:lib/closures/closures.dart:function:hidden exact 1 file/symbol
+CONTAINS Dart:lib/members/box.dart:class:Box -> Dart:lib/members/box.dart:method:Box.poke exact 1 file/symbol
+CONTAINS Dart:lib/members/box.dart:class:Box -> Dart:lib/members/box.dart:method:Box.run exact 1 file/symbol
+CONTAINS Dart:lib/members/box.dart:class:Box -> Dart:lib/members/box.dart:method:Box.step exact 1 file/symbol
+CONTAINS Dart:lib/members/box.dart:class:Box -> Dart:lib/members/box.dart:method:Box.walk exact 1 file/symbol
+CONTAINS Dart:lib/nested/nested.dart:function:outer -> Dart:lib/nested/nested.dart:function:helper exact 1 file/symbol
+CONTAINS Dart:lib/parts/library.dart:function:owner -> Dart:lib/parts/library.dart:function:tool exact 1 file/symbol
+DATA_FLOWS Dart:lib/accessors/accessors.dart:method:Gauge.read -> Dart:lib/accessors/accessors.dart:method:Gauge.level exact 0.75 file/symbol
+DEFINES file:lib/accessors/accessors.dart -> Dart:lib/accessors/accessors.dart:class:Gauge exact 1 file/symbol
+DEFINES file:lib/accessors/accessors.dart -> Dart:lib/accessors/accessors.dart:method:Gauge.Gauge exact 1 file/symbol
+DEFINES file:lib/accessors/accessors.dart -> Dart:lib/accessors/accessors.dart:method:Gauge.level exact 1 file/symbol
+DEFINES file:lib/accessors/accessors.dart -> Dart:lib/accessors/accessors.dart:method:Gauge.peek exact 1 file/symbol
+DEFINES file:lib/accessors/accessors.dart -> Dart:lib/accessors/accessors.dart:method:Gauge.read exact 1 file/symbol
+DEFINES file:lib/accessors/accessors.dart -> Dart:lib/accessors/accessors.dart:method:Gauge.seed exact 1 file/symbol
+DEFINES file:lib/blocks/blocks.dart -> Dart:lib/blocks/blocks.dart:function:after exact 1 file/symbol
+DEFINES file:lib/blocks/blocks.dart -> Dart:lib/blocks/blocks.dart:function:early exact 1 file/symbol
+DEFINES file:lib/blocks/blocks.dart -> Dart:lib/blocks/blocks.dart:function:gone exact 1 file/symbol
+DEFINES file:lib/blocks/blocks.dart -> Dart:lib/blocks/blocks.dart:function:inner exact 1 file/symbol
+DEFINES file:lib/blocks/blocks.dart -> Dart:lib/blocks/blocks.dart:function:inside exact 1 file/symbol
+DEFINES file:lib/blocks/blocks.dart -> Dart:lib/blocks/blocks.dart:function:late0 exact 1 file/symbol
+DEFINES file:lib/closures/closures.dart -> Dart:lib/closures/closures.dart:function:deep exact 1 file/symbol
+DEFINES file:lib/closures/closures.dart -> Dart:lib/closures/closures.dart:function:hidden exact 1 file/symbol
+DEFINES file:lib/closures/closures.dart -> Dart:lib/closures/closures.dart:function:inner exact 1 file/symbol
+DEFINES file:lib/closures/closures.dart -> Dart:lib/closures/closures.dart:function:outer exact 1 file/symbol
+DEFINES file:lib/members/box.dart -> Dart:lib/members/box.dart:class:Box exact 1 file/symbol
+DEFINES file:lib/members/box.dart -> Dart:lib/members/box.dart:function:step exact 1 file/symbol
+DEFINES file:lib/members/box.dart -> Dart:lib/members/box.dart:function:use exact 1 file/symbol
+DEFINES file:lib/members/box.dart -> Dart:lib/members/box.dart:method:Box.poke exact 1 file/symbol
+DEFINES file:lib/members/box.dart -> Dart:lib/members/box.dart:method:Box.run exact 1 file/symbol
+DEFINES file:lib/members/box.dart -> Dart:lib/members/box.dart:method:Box.step exact 1 file/symbol
+DEFINES file:lib/members/box.dart -> Dart:lib/members/box.dart:method:Box.walk exact 1 file/symbol
+DEFINES file:lib/nested/nested.dart -> Dart:lib/nested/nested.dart:function:helper exact 1 file/symbol
+DEFINES file:lib/nested/nested.dart -> Dart:lib/nested/nested.dart:function:other exact 1 file/symbol
+DEFINES file:lib/nested/nested.dart -> Dart:lib/nested/nested.dart:function:outer exact 1 file/symbol
+DEFINES file:lib/parts/library.dart -> Dart:lib/parts/library.dart:function:owner exact 1 file/symbol
+DEFINES file:lib/parts/library.dart -> Dart:lib/parts/library.dart:function:tool exact 1 file/symbol
+DEFINES file:lib/parts/piece.dart -> Dart:lib/parts/piece.dart:function:stranger exact 1 file/symbol
+IMPORTS file:lib/parts/library.dart -> file:lib/parts/piece.dart import_resolved 0.9 module/file
+IMPORTS file:lib/parts/piece.dart -> file:lib/parts/library.dart import_resolved 0.9 module/file
+PARAM_TYPE Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:class:Box exact 0.85 file/symbol
+USES_TYPE Dart:lib/members/box.dart:function:use -> Dart:lib/members/box.dart:class:Box exact 0.85 file/symbol
+records sha256 7900739355532debc711871c5af847ec9227af4e540714a5c38d627c85b504c0
