@@ -22,6 +22,7 @@ mod groovy;
 mod hcl;
 mod js_parameters;
 pub(crate) mod kotlin_members;
+pub(crate) mod ocaml_modules;
 mod parameters;
 mod reparse;
 pub(crate) mod secrets;
