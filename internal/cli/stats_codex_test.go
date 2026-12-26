@@ -255,6 +255,8 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"entire graph query x >&0", nil},
 		{"entire graph query --query x 2>out 1<&2", nil},
 		{"entire graph query --query x 1<in", nil},
+		{"entire graph query --repo . --query x <<EOF\n`kill -9 $$`\nEOF", nil},
+		{"entire graph query --repo . --query x <<'EOF'\n`literal`\nEOF", []string{"entire graph query --repo . --query x"}},
 		{"entire graph query --query x < in", []string{"entire graph query --query x"}},
 		{"entire graph query x 2> --repo=/abs", []string{"entire graph query x"}},
 		{"entire graph' 'query --repo . --query x", nil},

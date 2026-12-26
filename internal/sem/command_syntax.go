@@ -340,6 +340,17 @@ func plainWord(n *sitter.Node, src []byte) bool {
 		if !heredocEnds(n, src) {
 			return false
 		}
+		// With an unquoted delimiter the shell expands the body, and the
+		// parser shows no node for a backtick substitution in it.
+		for i := 0; i < int(n.NamedChildCount()); i++ {
+			child := n.NamedChild(i)
+			if child.Type() == "heredoc_start" && strings.ContainsAny(child.Content(src), "'\"\\") {
+				break
+			}
+			if child.Type() == "heredoc_body" && strings.ContainsAny(child.Content(src), "`$\\") {
+				return false
+			}
+		}
 	case "file_redirect":
 		// The parser reads words after a redirect as more destinations,
 		// where the shell passes them to the command.
