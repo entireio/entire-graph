@@ -546,6 +546,12 @@ impl<'a> Modules<'a> {
         self.rust.crate_named(path, head)
     }
 
+    // Whether a Rust path's first segment names a package of this
+    // repository, even one several manifests declare.
+    pub(super) fn rust_declares_crate(&self, path: &str, head: &str) -> bool {
+        self.rust.declares_crate(path, head)
+    }
+
     // Files a PHP source includes. Their functions are global once loaded.
     // Includes are followed transitively, with cycle detection and a bound,
     // so a namespaced function loaded through another file is not missed.

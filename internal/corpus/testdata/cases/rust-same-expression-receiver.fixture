@@ -25,6 +25,117 @@ impl Engine {
     pub fn run(&self) {}
 }
 
+file "src/bound.rs" 1428
+pub mod a {
+    pub struct Dup {}
+
+    impl Dup {
+        pub fn make() -> Self {
+            Dup {}
+        }
+
+        pub fn go(&self) {}
+    }
+}
+
+pub mod b {
+    pub struct Dup {}
+
+    impl Dup {
+        pub fn make() -> Self {
+            Dup {}
+        }
+
+        pub fn go(&self) {}
+    }
+}
+
+use b as other;
+
+pub struct Conv {}
+
+impl Conv {
+    pub fn to_b() -> b::Dup {
+        b::Dup {}
+    }
+}
+
+pub struct Lamp {}
+
+impl Lamp {
+    pub fn make() -> Self {
+        Lamp {}
+    }
+
+    pub fn glow(&self) {}
+
+    pub fn self_chain(&self) {
+        Self::make().glow();
+    }
+
+    pub fn self_let(&self) {
+        let x = Self::make();
+        x.glow();
+    }
+}
+
+pub fn qualified_chain() {
+    b::Dup::make().go();
+}
+
+pub fn qualified_let() {
+    let x = b::Dup::make();
+    x.go();
+}
+
+pub fn returned_chain() {
+    Conv::to_b().go();
+}
+
+pub fn returned_let() {
+    let x = Conv::to_b();
+    x.go();
+}
+
+pub fn alias_chain() {
+    other::Dup::make().go();
+}
+
+pub fn alias_let() {
+    let x = other::Dup::make();
+    x.go();
+}
+
+pub fn shadow_let() {
+    struct Lamp {}
+
+    impl Lamp {
+        fn make() -> Lamp {
+            Lamp {}
+        }
+
+        fn glow(&self) {}
+    }
+
+    let x = Lamp::make();
+    x.glow();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use outside::prelude::*;
+
+    fn test_chain() {
+        Conv::to_b().go();
+    }
+
+    fn test_let() {
+        let x = Lamp::make();
+        x.glow();
+    }
+}
+
 file "src/generic.rs" 349
 use crate::Make;
 

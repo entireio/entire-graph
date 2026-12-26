@@ -509,7 +509,14 @@ impl<'a> Calls<'a> {
                 .push(path.to_owned());
             let source = String::from_utf8_lossy(&f.content);
             let module = self.modules.rust_place(path).map(|(_, module)| module);
-            match crate::syntax::rust_receivers::facts(f, &source, self.scope_timeout, module) {
+            let workspace = |head: &str| self.modules.rust_declares_crate(path, head);
+            match crate::syntax::rust_receivers::facts(
+                f,
+                &source,
+                self.scope_timeout,
+                module,
+                &workspace,
+            ) {
                 Ok(facts) => Some(std::rc::Rc::new(facts)),
                 Err(mut d) => {
                     d.effect_on_semantic_completeness = "relation-phase scope parse failed; Rust method calls on a struct literal or an associated call's result that depend on this file get no edge".into();
@@ -552,6 +559,53 @@ impl<'a> Calls<'a> {
             // the type under a name the caller's file does not.
             Returns::Named(ty) => self.rust_type(&declared.file_path, ty),
             Returns::Tried(_) | Returns::Unknown => None,
+        }
+    }
+
+    /// The type of the value the `let` initializer starting at file offset
+    /// `at` binds, read as `rust_chains` reads a receiver built the same
+    /// way: the owner's path resolved by `rust_type`, an associated call's
+    /// result by `rust_returned`. `None` when the syntax tree cannot tell
+    /// the owner; `Some(None)` when the owner declares the function but no
+    /// type it returns can be told. A function the owner does not declare,
+    /// such as a derived `default()`, builds the owner.
+    fn rust_bound(&self, idx: &Index<'_>, at: usize) -> Option<Option<(&'a Symbol, Source)>> {
+        use crate::syntax::rust_receivers::Built;
+        let facts = self.rust_facts(&self.source.path)?;
+        let bound = facts.bound(at)?;
+        let owner = self.rust_type(&self.source.path, bound.ty.as_ref()?)?;
+        Some(match &bound.built {
+            Built::Literal => Some((owner, Source::Local)),
+            Built::Call(function) | Built::Tried(function)
+                if idx.lookup(&owner.id, function).is_none() =>
+            {
+                Some((owner, Source::Local))
+            }
+            Built::Call(function) => self
+                .rust_returned(idx, owner, function, false)
+                .map(|ty| (ty, Source::Factory)),
+            Built::Tried(function) => self
+                .rust_returned(idx, owner, function, true)
+                .map(|ty| (ty, Source::Factory)),
+        })
+    }
+
+    /// The type an associated function's signature names after `->`, found
+    /// by name nearest the owner: how a let binding was typed before the
+    /// syntax tree resolved owners, kept for an owner the tree cannot tell.
+    fn rust_signature_return(
+        &self,
+        idx: &Index<'_>,
+        owner: &'a Symbol,
+        method: &str,
+    ) -> Option<&'a Symbol> {
+        let (ctor, _) = idx.lookup(&owner.id, method)?;
+        let result = ctor.signature.split_once("->")?.1.trim();
+        let ty = re!(r"^(?:\w+::)*(\w+)(?:<.*>)?(?:\s+where\s+.*)?$").captures(result)?;
+        if &ty[1] == "Self" {
+            Some(owner)
+        } else {
+            self.nearest(idx, owner, &ty[1], None)
         }
     }
 
@@ -744,31 +798,34 @@ impl<'a> Calls<'a> {
                 let value = &block[token.end()..];
                 if let Some(init) = ctor.captures(value) {
                     tracked.insert(name);
-                    if let Some(method) = init.get(3) {
-                        let owner = self.nearest(idx, from, &init[2], None);
-                        match owner.map(|t| (t, idx.lookup(&t.id, method.as_str()).is_some())) {
-                            // The declared return type, as the chain
-                            // `Owner::method().call()` reads it: none for
-                            // one the tree cannot name.
-                            Some((t, true)) => {
-                                // `let x = Owner::method()?;` (or with
-                                // `.unwrap()`) binds what that unwraps.
-                                let tried = self
-                                    .rust_facts(&self.source.path)
-                                    .is_some_and(|f| f.tried(offset + token.end()));
+                    match self.rust_bound(idx, offset + token.end()) {
+                        // The type the chain built the same way binds,
+                        // kept as its symbol's id.
+                        Some(Some((resolved, from_call))) => {
+                            ty = resolved.id.clone();
+                            source = from_call;
+                        }
+                        // A declared function whose return type names no
+                        // type the tree can tell: none.
+                        Some(None) => {}
+                        // An owner the tree cannot tell: the owner and its
+                        // signature by name, as before the tree read it.
+                        None => {
+                            if let Some(method) = init.get(3) {
                                 if let Some(ret) =
-                                    self.rust_returned(idx, t, method.as_str(), tried)
+                                    self.nearest(idx, from, &init[2], None).and_then(|t| {
+                                        self.rust_signature_return(idx, t, method.as_str())
+                                    })
                                 {
                                     ty = ret.name.clone();
                                     source = Source::Factory;
+                                } else {
+                                    ty = init[2].to_owned();
                                 }
+                            } else if !rust_variant_prefix(&init[1]) {
+                                ty = init[2].to_owned();
                             }
-                            // No declaration to read, as for a derived
-                            // `default()`: the owner.
-                            _ => ty = init[2].to_owned(),
                         }
-                    } else if !rust_variant_prefix(&init[1]) {
-                        ty = init[2].to_owned();
                     }
                 } else if let Some(ret) = returns.and_then(|types| {
                     let factory = re!(r"^([a-z_]\w*)\s*\(").captures(value)?;
@@ -905,7 +962,7 @@ impl<'a> Calls<'a> {
                         .map(|p| p.0)
                         .or_else(|| vars.methods.get(&c[1]).map(|p| p.0.as_str()))
                         .unwrap_or(&c[1]);
-                    let Some(parent) = self.nearest(idx, from, ty, None) else {
+                    let Some(parent) = self.receiver_owner(idx, from, ty, None) else {
                         continue;
                     };
                     &parent.id

@@ -654,6 +654,113 @@ pub fn prelude() { Vec::new().push(1); }
 }
 
 #[test]
+fn rust_let_bound_values_take_the_type_the_chained_call_binds() {
+    let lib = br#"
+pub mod a {
+ pub struct Dup {}
+ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+}
+pub mod b {
+ pub struct Dup {}
+ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
+}
+pub struct Conv {}
+impl Conv { pub fn to_b() -> b::Dup { b::Dup {} } }
+pub struct Gear {}
+impl Gear { pub fn new() -> Gear { Gear {} } pub fn go(&self) {} }
+mod m {
+ pub struct Gear {}
+ impl Gear { pub fn new() -> Gear { Gear {} } pub fn go(&self) {} }
+}
+use b as other;
+use m::Gear as Cog;
+pub struct Lamp {}
+impl Lamp {
+ pub fn make() -> Self { Lamp {} }
+ pub fn go(&self) {}
+ pub fn self_chain(&self) { Self::make().go(); }
+ pub fn self_let(&self) { let x = Self::make(); x.go(); }
+}
+pub fn qualified_chain() { b::Dup::make().go(); }
+pub fn qualified_let() { let x = b::Dup::make(); x.go(); }
+pub fn returned_chain() { Conv::to_b().go(); }
+pub fn returned_let() { let x = Conv::to_b(); x.go(); }
+pub fn shadow_chain() {
+ struct Gear {}
+ impl Gear { fn new() -> Gear { Gear {} } fn go(&self) {} }
+ Gear::new().go();
+}
+pub fn shadow_let() {
+ struct Gear {}
+ impl Gear { fn new() -> Gear { Gear {} } fn go(&self) {} }
+ let x = Gear::new(); x.go();
+}
+pub fn alias_chain() { other::Dup::make().go(); Cog::new().go(); }
+pub fn alias_let() { let x = other::Dup::make(); x.go(); let y = Cog::new(); y.go(); }
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    let go = |from: &str| {
+        calls_from(&edges, from)
+            .into_iter()
+            .filter(|to| to.contains(".go@"))
+            .collect::<Vec<_>>()
+    };
+    // Each shape binds one exact target, the same chained and let-bound:
+    // the path qualifier, a block-local type, a `use ... as` alias, a
+    // declared return type and `Self` all count.
+    for (shape, want) in [
+        ("Lamp.self_", &["Lamp.go@src/lib.rs:23"][..]),
+        ("qualified_", &["Dup.go@src/lib.rs:8"]),
+        ("returned_", &["Dup.go@src/lib.rs:8"]),
+        ("alias_", &["Dup.go@src/lib.rs:8", "Gear.go@src/lib.rs:16"]),
+    ] {
+        for form in ["chain", "let"] {
+            assert_eq!(go(&format!("{shape}{form}")), want, "{shape}{form}");
+        }
+    }
+    assert_eq!(go("shadow_chain"), ["Gear.go@src/lib.rs:33"]);
+    assert_eq!(go("shadow_let"), ["Gear.go@src/lib.rs:38"]);
+}
+
+#[test]
+fn rust_a_test_module_glob_beside_another_crates_glob_keeps_its_name() {
+    let lib = br#"
+pub struct Foo {}
+impl Foo { pub fn new() -> Self { Foo {} } pub fn bar(&self) {} }
+pub mod inner {
+ pub struct Foo {}
+ impl Foo { pub fn new() -> Self { Foo {} } pub fn bar(&self) {} }
+}
+#[cfg(test)]
+mod tests {
+ use super::*;
+ use outside::prelude::*;
+ fn tests_chained() { Foo::new().bar(); }
+ fn tests_bound() { let x = Foo::new(); x.bar(); }
+}
+mod both {
+ use super::*;
+ use super::inner::*;
+ fn both_chained() { Foo::new().bar(); }
+}
+"#;
+    let edges = rust_calls(&[("src/lib.rs", lib)]);
+    let bar = |from: &str| {
+        edges
+            .iter()
+            .filter(|(f, to)| f.ends_with(from) && to.contains(".bar@"))
+            .map(|(_, to)| to.clone())
+            .collect::<Vec<_>>()
+    };
+    // `outside` is no package of this repository: `Foo` can come only from
+    // `super::*`.
+    assert_eq!(bar("tests_chained"), ["Foo.bar@src/lib.rs:3"]);
+    assert_eq!(bar("tests_bound"), ["Foo.bar@src/lib.rs:3"]);
+    // Two globs of this repository both supply a `Foo`.
+    assert_eq!(bar("both_chained"), Vec::<String>::new());
+}
+
+#[test]
 fn rust_tokens_a_macro_does_not_evaluate_are_no_calls() {
     let lib = br#"
 pub struct Foo {}

@@ -117,6 +117,16 @@ pub(crate) struct Chain {
     pub function: Option<Range<usize>>,
 }
 
+/// A `let` initializer that builds its value as a chain's receiver is built:
+/// `let x = Foo::new();`, `let x = Foo::open()?;` (or with `.unwrap()` or
+/// `.expect(..)`) or `let x = Foo {};`.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Bound {
+    /// The type the value is built from, resolved as a chain's is.
+    pub ty: Option<TypeRef>,
+    pub built: Built,
+}
+
 /// The type a function item declares it returns.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Returns {
@@ -150,9 +160,9 @@ pub(crate) struct Facts {
     /// Each function item's byte range and declared return type, ordered by
     /// start.
     returns: Vec<(Range<usize>, Returns)>,
-    /// Where each call that `?`, `.unwrap()` or `.expect(..)` unwraps
+    /// Each `let` initializer built as a chain's receiver is, by where it
     /// starts, ordered.
-    tried: Vec<usize>,
+    bound: Vec<(usize, Bound)>,
     /// Where each type declared in a module (not in a block) ends, and the
     /// path of inline modules around it, ordered by end.
     declared: Vec<(usize, Vec<String>)>,
@@ -178,10 +188,14 @@ impl Facts {
         Some(&self.declared[i].1)
     }
 
-    /// Whether a call starting at offset `at` is unwrapped by `?`,
-    /// `.unwrap()` or `.expect(..)`.
-    pub(crate) fn tried(&self, at: usize) -> bool {
-        self.tried.binary_search(&at).is_ok()
+    /// The value of the `let` initializer that starts at offset `at`, when
+    /// it is a struct literal or an associated call.
+    pub(crate) fn bound(&self, at: usize) -> Option<&Bound> {
+        let i = self
+            .bound
+            .binary_search_by_key(&at, |(start, _)| *start)
+            .ok()?;
+        Some(&self.bound[i].1)
     }
 
     /// Whether offset `at` lies in a token tree whose tokens are not read.
@@ -245,14 +259,16 @@ const MAX_DEPTH: u8 = 8;
 /// exponential in their depth.
 const MAX_STEPS: u32 = 512;
 
-struct Scopes {
+struct Scopes<'w> {
     scopes: Vec<Scope>,
     /// The file's module path from its crate's root, when known.
     module: Option<Vec<String>>,
+    /// Whether a crate name names a package of this repository.
+    workspace: &'w dyn Fn(&str) -> bool,
     steps: std::cell::Cell<u32>,
 }
 
-impl Scopes {
+impl Scopes<'_> {
     fn new_scope(&mut self, parent: usize, name: Option<String>) -> usize {
         let id = self.scopes.len();
         let module = match name {
@@ -408,27 +424,41 @@ impl Scopes {
         // scope cannot follow leaves the name unknown here.
         let mut found = Vec::new();
         let mut outside = Vec::new();
+        let mut external = Vec::new();
         let mut unknown = false;
         for glob in &s.globs {
             match self.resolve(scope, glob, depth + 1, false) {
                 Found::Module(m) if m == scope => {}
                 Found::Module(m) => found.extend(self.member(m, name, depth + 1, false)),
+                // A crate no package of this repository is.
+                Found::Outside(Root::Crate(head), path) if !(self.workspace)(&head) => {
+                    external.push((Root::Crate(head), path))
+                }
                 Found::Outside(root, path) => outside.push((root, path)),
                 // Another crate's module, an enum's variants, or a glob
                 // past the bounds.
                 _ => unknown = true,
             }
         }
-        match (found.len(), outside.as_slice(), unknown) {
-            (0, [], false) => None,
-            (1, [], false) => found.pop(),
-            // The one glob into another file: only a type declared at that
-            // module will do.
-            (0, [module], false) => Some(Found::Type(TypeRef::Elsewhere {
-                name: name.to_owned(),
-                module: module.clone(),
-                exact: true,
-            })),
+        // Code that compiles takes a name from one glob only, so a name one
+        // glob of this repository supplies is not also another crate's; a
+        // glob into another file of this repository supplies only a type
+        // declared at that module.
+        match (
+            found.len(),
+            outside.as_slice(),
+            external.as_slice(),
+            unknown,
+        ) {
+            (0, [], [], false) => None,
+            (1, [], _, false) => found.pop(),
+            (0, [module], _, false) | (0, [], [module], false) => {
+                Some(Found::Type(TypeRef::Elsewhere {
+                    name: name.to_owned(),
+                    module: module.clone(),
+                    exact: true,
+                }))
+            }
             _ => Some(Found::Unknown),
         }
     }
@@ -526,6 +556,7 @@ pub(crate) fn facts(
     source: &str,
     budget: Option<&(u64, String)>,
     module: Option<Vec<String>>,
+    workspace: &dyn Fn(&str) -> bool,
 ) -> Result<Facts, Diagnostic> {
     let tree = receiver_tree(file, source, budget)?;
     let root = unsafe { ts_tree_root_node(tree.0) };
@@ -533,11 +564,12 @@ pub(crate) fn facts(
     let mut scopes = Scopes {
         scopes: vec![Scope::default()],
         module,
+        workspace,
         steps: Default::default(),
     };
     let mut pending = Vec::new();
     let mut returns = Vec::new();
-    let mut tried = Vec::new();
+    let mut bound = Vec::new();
     let mut macros = Vec::new();
     let mut defined_macros = Vec::new();
     let mut unread = Vec::new();
@@ -611,31 +643,10 @@ pub(crate) fn facts(
                 if let Some(found) = chain(n, src, &cx) {
                     pending.push(found);
                 }
-                // `Foo::open().unwrap()`: what a `Result` or `Option` holds.
-                if let Some(callee) = n
-                    .field(b"function")
-                    .filter(|f| f.ty() == b"field_expression")
-                {
-                    let unwraps = callee
-                        .field(b"field")
-                        .and_then(|f| raw_text(f, src))
-                        .is_some_and(|f| matches!(f.as_str(), "unwrap" | "expect"));
-                    if let Some(value) = callee
-                        .field(b"value")
-                        .filter(|v| unwraps && v.ty() == b"call_expression")
-                    {
-                        tried.push(value.start());
-                    }
-                }
             }
-            b"try_expression" => {
-                if let Some(call) = n
-                    .children()
-                    .into_iter()
-                    .next()
-                    .filter(|c| c.ty() == b"call_expression")
-                {
-                    tried.push(call.start());
+            b"let_declaration" => {
+                if let Some(found) = n.field(b"value").and_then(|v| let_value(v, src, &cx)) {
+                    bound.push(found);
                 }
             }
             b"macro_definition" => {
@@ -699,6 +710,14 @@ pub(crate) fn facts(
         chain.ty = scopes.type_at(scope, &segments);
         out.chains.push(chain);
     }
+    out.bound = bound
+        .into_iter()
+        .map(|(start, scope, segments, built)| {
+            let ty = scopes.type_at(scope, &segments);
+            (start, Bound { ty, built })
+        })
+        .collect();
+    out.bound.sort_unstable_by_key(|(start, _)| *start);
     let resolve = |declared: PendingReturn| match declared {
         PendingReturn::SelfType => Returns::SelfType,
         PendingReturn::Path(scope, path) => scopes
@@ -717,8 +736,6 @@ pub(crate) fn facts(
         .into_iter()
         .map(|(range, declared)| (range, resolve(declared)))
         .collect();
-    tried.sort_unstable();
-    out.tried = tried;
     for (i, s) in scopes.scopes.iter().enumerate() {
         if s.module != i {
             continue;
@@ -840,7 +857,7 @@ fn uses(
 struct Standard<'s> {
     /// The names `macro_rules!` defines anywhere in the file.
     defined: Vec<String>,
-    scopes: &'s Scopes,
+    scopes: &'s Scopes<'s>,
 }
 
 impl Standard<'_> {
@@ -1027,9 +1044,38 @@ fn chain(call: Node, src: &[u8], cx: &Context) -> Option<Pending> {
         .field(b"field")
         .filter(|f| f.ty() == b"field_identifier")?;
     let (name, at) = (raw_text(method, src)?, method.start()..method.end());
-    let mut receiver = callee.field(b"value")?;
-    // Parentheses and references do not change the receiver's type; `?`
-    // unwraps the call it follows.
+    let (path, built) = receiver_path(callee.field(b"value")?, src)?;
+    finish(path, built, name, at, callee.start()..callee.end(), cx)
+}
+
+/// What a `let` initializer starting at its first byte builds, as `chain`
+/// reads a receiver, with the type scope its path resolves in. `.unwrap()`
+/// or `.expect(..)` on an associated call unwraps it as `?` does.
+fn let_value(value: Node, src: &[u8], cx: &Context) -> Option<(usize, usize, Vec<String>, Built)> {
+    let unwrapped = value
+        .field(b"function")
+        .filter(|f| value.ty() == b"call_expression" && f.ty() == b"field_expression")
+        .filter(|f| {
+            f.field(b"field")
+                .and_then(|m| raw_text(m, src))
+                .is_some_and(|m| matches!(m.as_str(), "unwrap" | "expect"))
+        })
+        .and_then(|f| f.field(b"value"));
+    let (path, built) = match unwrapped {
+        Some(inner) => match receiver_path(inner, src)? {
+            (path, Built::Call(function)) => (path, Built::Tried(function)),
+            _ => return None,
+        },
+        None => receiver_path(value, src)?,
+    };
+    let (scope, segments) = type_scope(path, cx)?;
+    Some((value.start(), scope, segments, built))
+}
+
+/// The type path of a struct literal or an associated call, and how it is
+/// built. Parentheses and references do not change its type; `?` unwraps
+/// the call it follows.
+fn receiver_path(mut receiver: Node, src: &[u8]) -> Option<(Vec<String>, Built)> {
     let mut tried = false;
     loop {
         receiver = match receiver.ty() {
@@ -1068,11 +1114,29 @@ fn chain(call: Node, src: &[u8], cx: &Context) -> Option<Pending> {
     if tried && built == Built::Literal {
         return None;
     }
-    finish(path, built, name, at, callee.start()..callee.end(), cx)
+    Some((path, built))
 }
 
-/// A chain whose receiver type is spelled `path`: `Self`, or a path whose
-/// last segment is a type name by the capitalised convention.
+/// The scope a type spelled `path` resolves in, and the path to resolve:
+/// `Self`, or a path whose last segment is a type name by the capitalised
+/// convention.
+fn type_scope(path: Vec<String>, cx: &Context) -> Option<(usize, Vec<String>)> {
+    if path == ["Self"] {
+        cx.self_path.clone()
+    } else if !path.last().is_some_and(crate::unicode::capitalised) {
+        // A lowercase segment names a module or a primitive, not a type
+        // this repository declares by convention.
+        None
+    } else if cx.generics.contains(&path[0]) {
+        // A type parameter, or its associated item, names no declared
+        // type: kept with no type, so no pass binds it.
+        Some((cx.scope, Vec::new()))
+    } else {
+        Some((cx.scope, path))
+    }
+}
+
+/// A chain whose receiver type is spelled `path`.
 fn finish(
     path: Vec<String>,
     built: Built,
@@ -1081,19 +1145,7 @@ fn finish(
     call: Range<usize>,
     cx: &Context,
 ) -> Option<Pending> {
-    let (scope, segments) = if path == ["Self"] {
-        cx.self_path.clone()?
-    } else if !path.last().is_some_and(crate::unicode::capitalised) {
-        // A lowercase segment names a module or a primitive, not a type
-        // this repository declares by convention.
-        return None;
-    } else if cx.generics.contains(&path[0]) {
-        // A type parameter, or its associated item, names no declared
-        // type: the chain is kept, with no type, so no pass binds it.
-        (cx.scope, Vec::new())
-    } else {
-        (cx.scope, path)
-    };
+    let (scope, segments) = type_scope(path, cx)?;
     Some(Pending {
         chain: Chain {
             method,

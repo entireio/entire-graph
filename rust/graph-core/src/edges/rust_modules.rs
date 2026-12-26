@@ -1051,6 +1051,19 @@ impl Registry {
         }
     }
 
+    // Whether the first segment `head` of a path in `path` names a package
+    // of this repository, by any manifest.
+    pub fn declares_crate(&self, path: &str, head: &str) -> bool {
+        let (_, cargo) = self.context(path);
+        let cargo = cargo.split('#').next().unwrap_or_default();
+        let name = self
+            .renames
+            .get(cargo)
+            .and_then(|r| r.get(head))
+            .map_or(head, String::as_str);
+        self.names.contains_key(name)
+    }
+
     pub fn resolve(&self, path: &str, spec: &str) -> Option<usize> {
         self.lookup(path, spec, false)
     }
@@ -1272,6 +1285,8 @@ mod tests {
         assert_eq!(named("app").as_deref(), Some("app"));
         assert_eq!(named("twin"), None);
         assert_eq!(named("serde"), None);
+        let declared = |head: &str| registry.declares_crate("src/lib.rs", head);
+        assert!(declared("kernel") && declared("twin") && !declared("serde"));
     }
 
     #[test]

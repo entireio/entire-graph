@@ -8,7 +8,7 @@ fn parse_in(module: Option<&[&str]>, src: &str) -> Facts {
         ..Default::default()
     };
     let module = module.map(|m| m.iter().map(|s| (*s).to_owned()).collect());
-    facts(&file, src, None, module).unwrap()
+    facts(&file, src, None, module, &|head| head == "mine").unwrap()
 }
 
 /// The facts of a crate root.
@@ -246,16 +246,28 @@ mod two { use crate::shapes::*; use glam::*; fn f() { Circle {}.area(); } }
 mod three { use crate::shapes::*; use crate::forms::*; fn f() { Circle {}.area(); } }
 struct Circle;
 fn four() { use crate::shapes::*; Circle {}.area(); }
-fn five() { use glam::*; Circle {}.area(); }";
+fn five() { use glam::*; Circle {}.area(); }
+mod six { use super::*; use outside::prelude::*; fn f() { Circle {}.six(); } }
+mod seven { use super::*; use crate::inner::*; fn f() { Circle {}.seven(); } }
+mod inner { pub struct Circle; }
+mod eight { use super::*; use mine::*; fn f() { Circle {}.eight(); } }
+mod nine { use mine::*; use glam::*; fn f() { Circle {}.nine(); } }";
     // A glob in a block shadows the module's own `Circle`; one that cannot
-    // be followed leaves it unknown.
+    // be followed leaves it unknown. Beside globs into other crates, the
+    // one glob of this repository that supplies the name does: code that
+    // compiles cannot take it from both. Two of this repository's globs
+    // that may both supply it, a package of this repository (`mine`)
+    // among them, leave it unknown.
     assert_eq!(
         read(src),
         [
             row("len", "Vec3 in glam::", "::new()"),
             row("area", "Circle in crate::shapes only", "{}"),
             row("area", "Circle in crate::shapes only", "{}"),
+            row("area", "Circle in crate::shapes only", "{}"),
             row("area", "Circle in glam:: only", "{}"),
+            row("six", "Circle@7", "{}"),
+            row("nine", "Circle in mine:: only", "{}"),
         ]
     );
     let found = parse(src);
@@ -560,7 +572,7 @@ fn a_call_unwrapped_by_question_mark_is_recorded() {
     let src = "struct Foo;
 impl Foo { fn open() -> Result<Self, ()> { todo!() } }
 fn f() -> Result<(), ()> { Foo::open()?.bar(); let x = Foo::open()?; (&Foo::open()?).baz(); Foo {}.ok(); Ok(()) }
-fn g() { let y = Foo::open().unwrap(); let z = Foo::open().expect(\"z\"); }";
+fn g() { let y = Foo::open().unwrap(); let z = Foo::open().expect(\"z\"); let w = Foo {}; let v = Foo::open(); }";
     assert_eq!(
         read(src),
         [
@@ -572,11 +584,30 @@ fn g() { let y = Foo::open().unwrap(); let z = Foo::open().expect(\"z\"); }";
             row("expect", "Foo@1", "::open()"),
         ]
     );
+    // A `let` value is read as a receiver is, `.unwrap()` and `.expect(..)`
+    // unwrapping as `?` does.
     let facts = parse(src);
-    let calls: Vec<_> = src.match_indices("Foo::open()").map(|(at, _)| at).collect();
-    assert_eq!(calls.len(), 5);
-    assert!(calls.iter().all(|&at| facts.tried(at)), "{calls:?}");
-    assert!(!facts.tried(src.find("Foo {}").unwrap()));
+    let bound = |at: &str| {
+        let at = src.find(at).unwrap();
+        facts.bound(at).map(|b| {
+            let built = match &b.built {
+                Built::Literal => "{}".to_owned(),
+                Built::Call(f) => format!("::{f}()"),
+                Built::Tried(f) => format!("::{f}()?"),
+            };
+            format!("{} {built}", spell(src, b.ty.as_ref().unwrap()))
+        })
+    };
+    for (at, want) in [
+        ("Foo::open()?; (&", "Foo@1 ::open()?"),
+        ("Foo::open().unwrap()", "Foo@1 ::open()?"),
+        ("Foo::open().expect", "Foo@1 ::open()?"),
+        ("Foo {}; let v", "Foo@1 {}"),
+        ("Foo::open(); }", "Foo@1 ::open()"),
+    ] {
+        assert_eq!(bound(at).as_deref(), Some(want), "{at}");
+    }
+    assert_eq!(bound("Foo::open()?.bar"), None);
 }
 
 // Each method call inside a long evaluating macro reads only back to its

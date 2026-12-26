@@ -211,7 +211,11 @@ that crate the same way, as `use other_crate::Widget;` or
 module, as for a re-export, the call links only if the repository declares
 one Rust type of that name outside the file (inside the named crate, for a
 path into another package). A name brought in by a glob
-import from another file must be declared at that module. A type from a crate
+import from another file must be declared at that module. Beside glob imports
+of crates no package of the repository is, as in a test module with
+`use super::*;` and another crate's prelude, the one glob import of the
+repository that supplies the name names the type; two glob imports of the
+repository that may both supply it give no edge. A type from a crate
 no package of the repository is, or one that two packages are named, a
 prelude name such as `Vec`, a name no declaration or import in scope
 provides, a type parameter, a type alias or a name declared twice (as under
@@ -229,8 +233,11 @@ function item nested in a body. A declared `Result<T, E>` or `Option<T>`,
 under any path or alias of that name such as `io::Result<T>`, has the type `T`
 once `?`, `.unwrap()` or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
 `let x = Foo::open().unwrap();`) and no type before. A value bound
-with `let x = Foo::make();` and then called (`x.bar()`) takes the same type as
-the chained call, and none when the chained call would have none. Such a call
+with `let x = Foo::make();` and then called (`x.bar()`) takes the type the
+chained call `Foo::make().bar()` binds, its receiver's path and return type
+resolved the same way, and none when that return type cannot be told. When
+the syntax tree cannot tell which type the path names, the binding keeps the
+type found by name, as before. Such a call
 inside a nested function item is attributed to that item only, not to the
 function around it.
 

@@ -10,8 +10,10 @@ return type written as a path, such as `b::Dup::make().go()`, `-> b::Dup` or
 through the whole path, and a type declared in a block shadows an outer one;
 when more than one type of that name remains possible, or the path names a
 crate the repository does not declare or declares twice, the call gets no
-edge instead of binding a type by name. A value bound with `let` takes the
-same type as the chained call. Call chains inside a macro are read only in the
+edge instead of binding a type by name. Beside glob imports of other crates,
+as in a test module with `use super::*;`, the one glob import of the
+repository that supplies a name names its type. A value bound with `let`
+takes the type the chained call binds, resolved the same way. Call chains inside a macro are read only in the
 arguments of standard macros that evaluate them, such as `println!` and
 `assert_eq!`; tokens of `stringify!`, of custom and third-party macros such as
 `log::info!` and of `macro_rules!` bodies no longer give edges. A call whose
