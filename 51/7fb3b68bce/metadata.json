@@ -1,0 +1,44 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "517fb3b68bce",
+  "strategy": "manual-commit",
+  "branch": "codex/3495-security-ci",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "scripts/unwrap-allowlist.py",
+    "scripts/unwrap-allowlist_test.py"
+  ],
+  "sessions": [
+    {
+      "metadata": "/51/7fb3b68bce/0/metadata.json",
+      "transcript": "/51/7fb3b68bce/0/full.jsonl",
+      "compact_transcript": "/51/7fb3b68bce/0/transcript.jsonl",
+      "content_hash": "/51/7fb3b68bce/0/content_hash.txt",
+      "prompt": "/51/7fb3b68bce/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 59,
+    "cache_creation_tokens": 425998,
+    "cache_read_tokens": 11829178,
+    "output_tokens": 25930,
+    "api_call_count": 30
+  },
+  "redaction": {
+    "replacements": 4,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 2,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "31f5095304760b9408f317d568463cb5d1ef7525"
+  ]
+}
