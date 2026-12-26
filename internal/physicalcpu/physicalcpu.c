@@ -1,5 +1,6 @@
-// Shared by the Go host and standalone Rust snapshots. Zero means the
-// topology is unavailable. Each caller falls back to its own CPU limit.
+// Shared by the Go host and standalone Rust snapshots: rust/graph-core/build.rs
+// compiles this file too. Zero means the topology is unavailable. Each caller
+// falls back to its own CPU limit.
 #if defined(__APPLE__)
 #include <sys/types.h>
 #include <sys/sysctl.h>

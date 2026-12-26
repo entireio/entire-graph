@@ -14,7 +14,12 @@ fn main() {
     // and quoted includes both resolve to the pinned header.
     let mut vendored = Vec::new();
     let mut native = cc::Build::new();
-    for source in ["physicalcpu.c", "worker_memory.c"] {
+    // The Go host builds the topology probe from its package directory, where
+    // the Go build cache tracks it; compile that same file here.
+    for source in [
+        "../../internal/physicalcpu/physicalcpu.c",
+        "worker_memory.c",
+    ] {
         println!("cargo:rerun-if-changed={source}");
         native.file(source);
     }
