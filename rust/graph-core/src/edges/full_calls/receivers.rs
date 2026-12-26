@@ -363,6 +363,34 @@ impl<'a> Calls<'a> {
         if source.language == "Zig" && !zig_scoped {
             return (type_imports::Choice::Unconstrained, candidates);
         }
+        if source.language == "Python" && source.path == self.source.path {
+            let (root, attribute) = name
+                .split_once('.')
+                .map_or((name, None), |(m, ty)| (m, Some(ty)));
+            if let Some((spec, member)) = self
+                .bindings
+                .get(root)
+                .and_then(|b| b.python_member(root, attribute))
+            {
+                // Leave direct imports to the existing receiver paths.
+                // A re-export may name a class absent from the candidates.
+                if let Some((path, original)) =
+                    self.modules.python_origin(&source.path, spec, member)
+                {
+                    let mut classes = self.named(original).filter(|s| {
+                        s.kind == "class"
+                            && s.file_path == path
+                            && !s.local
+                            && s.container_id.is_empty()
+                    });
+                    let choice = match (classes.next(), classes.next()) {
+                        (Some(class), None) => type_imports::Choice::Bound(class),
+                        _ => type_imports::Choice::Blocked,
+                    };
+                    return (choice, candidates);
+                }
+            }
+        }
         let choice = self.type_imports.choose(
             source,
             Some(from),
@@ -1651,7 +1679,35 @@ impl<'a> Calls<'a> {
                 );
             } else if !found {
                 for module in &binding.raw {
-                    external(from, module, call.method, &call.detail(), &mut |edge| {
+                    let class;
+                    let (module, method) = if python
+                        && self.modules.resolve(&from.file_path, module).is_some()
+                    {
+                        if binding.module {
+                            let Some(target) =
+                                self.modules
+                                    .python_external(&from.file_path, module, call.method)
+                            else {
+                                continue;
+                            };
+                            target
+                        } else {
+                            let Some((spec, member)) = binding.python_member(call.receiver, None)
+                            else {
+                                continue;
+                            };
+                            let Some((upstream, original)) =
+                                self.modules.python_external(&from.file_path, spec, member)
+                            else {
+                                continue;
+                            };
+                            class = format!("{upstream}.{original}");
+                            (class.as_str(), call.method)
+                        }
+                    } else {
+                        (module.as_str(), call.method)
+                    };
+                    external(from, module, method, &call.detail(), &mut |edge| {
                         send(call, edge, emit)
                     })
                 }

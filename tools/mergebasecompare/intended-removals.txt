@@ -10,6 +10,19 @@
 # Only lines a change adds count for that change; lines already on main
 # accept nothing, so this file may be cleared at any time.
 corpus/case-0344 full relation CALLS TypeScript:conn.ts:method:Conn.direct -> TypeScript:room.ts:method:GameRoom.endGame # Bare Host.endGame() calls the imported Host, not the GameRoom stored in this.Host.
+corpus/case-0848 full external external:type:Base # Base is the default import of EsmBase.ts; the extends clause now leads to that class.
+corpus/case-0848 full relation EXTENDS TypeScript:Esm.ts:class:Esm -> external:type:Base # Base is the default import of class EsmBase, not an external type.
+corpus/case-0848 full relation INHERITS TypeScript:Esm.ts:class:Esm -> external:type:Base # Base is the default import of class EsmBase, not an external type.
+corpus/case-1662 full external external:type:Renamed # Renamed is a renaming re-export of class Base; the extends clause now leads to it.
+corpus/case-1662 full relation EXTENDS TypeScript:src/use.ts:class:A5 -> external:type:Renamed # Renamed re-exports class Base under another name, not an external type.
+corpus/case-1662 full relation INHERITS TypeScript:src/use.ts:class:A5 -> external:type:Renamed # Renamed re-exports class Base under another name, not an external type.
+cases/ts-const-alias full external external:type:Store # Store is a const alias of class BaseStore in every file of the fixture; the extends clauses now lead to that class.
+cases/ts-const-alias full relation EXTENDS JavaScript:js/use.js:class:FileStore -> external:type:Store # Store is imported from js/alias.js, where const Store = BaseStore.
+cases/ts-const-alias full relation INHERITS JavaScript:js/use.js:class:FileStore -> external:type:Store # Store is imported from js/alias.js, where const Store = BaseStore.
+cases/ts-const-alias full relation EXTENDS TypeScript:ts/alias.ts:class:LocalStore -> external:type:Store # Store is declared in the same file as export const Store = BaseStore.
+cases/ts-const-alias full relation INHERITS TypeScript:ts/alias.ts:class:LocalStore -> external:type:Store # Store is declared in the same file as export const Store = BaseStore.
+cases/ts-const-alias full relation EXTENDS TypeScript:ts/use.ts:class:FileStore -> external:type:Store # Store is imported from ts/alias.ts, where export const Store = BaseStore.
+cases/ts-const-alias full relation INHERITS TypeScript:ts/use.ts:class:FileStore -> external:type:Store # Store is imported from ts/alias.ts, where export const Store = BaseStore.
 cases/rust-same-expression-receiver full relation CALLS Rust:src/lib.rs:function:associated_type -> Rust:src/lib.rs:method:Output.bar # trail 3637: Maker::make() returns the associated type Self::Output, which names no type; the returned-receiver pass bound make by name and read it as Output
 cases/rust-same-expression-receiver full relation CALLS Rust:src/lib.rs:method:Foo.nested -> Rust:src/lib.rs:method:Baz.bar # trail 3637: the call is made inside fn inner nested in Foo.nested, which keeps its own edge; the enclosing function does not make it
 cases/rust-same-expression-receiver full relation CALLS Rust:src/generic.rs:function:future -> Rust:src/generic.rs:method:Fut.poll_it # trail 3637: Fut::start is an async fn, so the call yields a future, not a Fut
@@ -80,6 +93,14 @@ cases/zig-path-scopes full relation CALLS Zig:shadowstd.zig:method:B.make -> Zig
 cases/zig-path-scopes full relation CALLS Zig:shadowfile.zig:function:top -> Zig:shadowfile.zig:method:Inner.init # wrong: at file level Inner is the import of helper.zig, so Inner.init() is helper.zig's init, never B's nested Inner
 cases/zig-path-scopes full relation CALLS Zig:gen.zig:function:Gen -> Zig:helper.zig:function:init # wrong: the text of the declaration fn init() of a container in Gen's body is not a call
 cases/zig-path-scopes full relation CALLS Zig:gen2.zig:function:c -> Zig:gen.zig:function:Gen # wrong: Wrap.Gen(u8) names the Gen that Wrap declares, never the Gen of another file
+corpus/case-0796 full relation CALLS Python:frm.py:function:go2 -> external:symbol:pkg.helper # pkg rebinds helper to a module, so neither spelling calls an external function.
+corpus/case-0796 full relation CALLS Python:main.py:function:go -> external:symbol:pkg.helper # pkg rebinds helper to a module, so neither spelling calls an external function.
+corpus/case-1015 full relation CALLS Python:app.py:function:go -> external:symbol:pkg.run # The import inside lazy does not export run from the local package.
+corpus/case-1359 full relation CALLS Python:after/app.py:function:start -> external:symbol:pkg.run # The local package has no unambiguous callable export for run.
+corpus/case-1359 full relation CALLS Python:before/app.py:function:start -> external:symbol:pkg.run # The local package has no unambiguous callable export for run.
+corpus/case-1365 full relation CALLS Python:hard/reexport_leaf.py:function:uses_reexported -> external:symbol:hard.reexport_mid.original_function # The re-export resolves to hard/reexport_base.py instead of an external symbol.
+corpus/case-1374 full relation CALLS Python:app.py:function:start -> external:symbol:pkg.run # The local package initializer does not export core.run.
+corpus/case-1626 full relation CALLS Python:app/main.py:function:absent -> external:symbol:app.services.billing.nothing_here # The local billing module has no nothing_here attribute.
 cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:square -> OCaml:geo.ml:function:make # Geo.Square.make names make in module Square of geo.ml, not its top-level make.
 cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:square -> OCaml:geo.ml:method:Circle.make # Geo.Square.make names module Square of geo.ml; Circle is another module.
 cases/ocaml-same-file-module fast,full relation CALLS OCaml:cross.ml:function:top -> OCaml:geo.ml:method:Circle.make # Geo.make names the top-level make of geo.ml, not a member of its module Circle.
