@@ -199,11 +199,14 @@ it is written: the inline modules and blocks of the file, `self::`, `super::`,
 `crate::` and the `use` declarations in scope, aliases included
 (`use m::Gear as Cog`). A type declared in a block shadows one of the same
 name outside it. A path into another file of the crate names a module by its
-file (`src/a/b.rs` or `src/a/b/mod.rs` is the module `a::b`). When the path
-cannot be followed, the call links only if the repository declares one Rust
-type of that name outside the file; when more than one remains possible, it
-gets no edge. A type parameter, a type alias or a name declared twice (as
-under `#[cfg]`) gives no edge.
+file (`src/a/b.rs` or `src/a/b/mod.rs` is the module `a::b`); when no type of
+that name is declared at that module, as for a re-export, the call links only
+if the repository declares one Rust type of that name outside the file. A
+name brought in by a glob import from another file must be declared at that
+module. A type from another crate, a prelude name such as `Vec`, a name no
+declaration or import in scope provides, a type parameter, a type alias or a
+name declared twice (as under `#[cfg]`) gives no edge, and so does any path
+for which more than one type remains possible.
 
 The associated function must be declared in the repository. Its result has
 the type its declaration names, without type arguments (`Wrapper` for

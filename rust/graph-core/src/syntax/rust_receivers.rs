@@ -68,12 +68,15 @@ pub(crate) enum Built {
 pub(crate) enum TypeRef {
     /// Declared in this file under `name`; its declaration ends at `end`.
     Here { name: String, end: usize },
-    /// Declared in another file under `name`. `module` is the crate (the
-    /// directory holding its `src/`) and the module path from the crate
-    /// root, when the path names them.
+    /// Declared in another file of this crate under `name`. `module` is
+    /// the crate (the directory holding its `src/`) and the module path from
+    /// the crate root. `exact` when only a type at that path will do: the
+    /// name came through a glob import, which a namesake elsewhere, from
+    /// another crate or the prelude, could also have supplied.
     Elsewhere {
         name: String,
-        module: Option<(String, Vec<String>)>,
+        module: (String, Vec<String>),
+        exact: bool,
     },
 }
 
@@ -234,18 +237,24 @@ enum Found {
     Type(TypeRef),
     /// A module of this file, by its scope.
     Module(usize),
-    /// A module outside this file, by its path from the crate root when
-    /// known.
-    Outside(Option<Vec<String>>),
+    /// A module of this crate outside this file, by its path from the
+    /// crate root.
+    Outside(Vec<String>),
     Unknown,
 }
 
 /// Recursion bound for `use` declarations that lead through one another.
 const MAX_DEPTH: u8 = 8;
 
+/// Resolution steps one path may take; past them it names nothing. `use`
+/// aliases that lead through one another could otherwise take time
+/// exponential in their depth.
+const MAX_STEPS: u32 = 512;
+
 struct Scopes {
     scopes: Vec<Scope>,
     module: Option<(String, Vec<String>)>,
+    steps: std::cell::Cell<u32>,
 }
 
 impl Scopes {
@@ -278,6 +287,7 @@ impl Scopes {
 
     /// The type a path written in `scope` names.
     fn type_at(&self, scope: usize, segments: &[String]) -> Option<TypeRef> {
+        self.steps.set(0);
         match self.resolve(scope, segments, 0, true) {
             Found::Type(ty) => Some(ty),
             _ => None,
@@ -290,11 +300,12 @@ impl Scopes {
         let Some((head, rest)) = segments.split_first() else {
             return Found::Unknown;
         };
-        if depth > MAX_DEPTH {
+        self.steps.set(self.steps.get() + 1);
+        if depth > MAX_DEPTH || self.steps.get() > MAX_STEPS {
             return Found::Unknown;
         }
         let mut at = match head.as_str() {
-            "crate" if self.module.is_some() => self.outside(Some(Vec::new())),
+            "crate" if self.module.is_some() => self.outside(Vec::new()),
             "crate" => Found::Unknown,
             "self" => Found::Module(self.scopes[scope].module),
             "super" => self.parent(self.scopes[scope].module),
@@ -306,8 +317,8 @@ impl Scopes {
             let last = i + 1 == rest.len();
             at = match (at, segment.as_str()) {
                 (Found::Module(m), "super") => self.parent(m),
-                (Found::Outside(Some(path)), "super") if !path.is_empty() => {
-                    self.outside(Some(path[..path.len() - 1].to_vec()))
+                (Found::Outside(path), "super") if !path.is_empty() => {
+                    self.outside(path[..path.len() - 1].to_vec())
                 }
                 (at @ (Found::Module(_) | Found::Outside(_)), "self") => at,
                 (Found::Module(m), _) => self
@@ -323,37 +334,50 @@ impl Scopes {
 
     /// `name` as the first segment of a path in `scope`: declared in the
     /// scope or an enclosing one up to its module, imported there, or
-    /// brought in by a glob import. Otherwise a capitalised last segment
-    /// names a type of another file, and a lowercase first segment another
-    /// crate.
+    /// brought in by a glob import from a module of this file. Otherwise a
+    /// capitalised last segment names a type of another file only through
+    /// the one glob import in scope that leads to a module of this crate;
+    /// anything else (another crate, the prelude, a macro's output) names
+    /// nothing the tree can tell.
     fn lookup(&self, scope: usize, name: &str, last: bool, depth: u8, globs: bool) -> Found {
+        let mut chain = vec![scope];
         let mut s = scope;
-        loop {
-            if let Some(found) = self.member(s, name, depth, globs) {
-                return found;
-            }
-            if self.scopes[s].module == s {
-                break;
-            }
+        while self.scopes[s].module != s {
             match self.scopes[s].parent {
-                Some(p) => s = p,
+                Some(p) => {
+                    s = p;
+                    chain.push(p);
+                }
                 None => break,
             }
         }
-        if last {
-            return if crate::unicode::capitalised(name) {
-                Found::Type(TypeRef::Elsewhere {
-                    name: name.to_owned(),
-                    module: None,
-                })
-            } else {
-                Found::Unknown
-            };
+        for &s in &chain {
+            if let Some(found) = self.member(s, name, depth, globs) {
+                return found;
+            }
         }
-        if crate::unicode::capitalised(name) || STANDARD_CRATES.contains(&name) {
-            Found::Unknown
-        } else {
-            Found::Outside(None)
+        if !last || !globs || !crate::unicode::capitalised(name) {
+            return Found::Unknown;
+        }
+        let mut modules = Vec::new();
+        for &s in &chain {
+            for glob in &self.scopes[s].globs {
+                match self.resolve(s, glob, depth + 1, false) {
+                    Found::Outside(path) => modules.push(path),
+                    // Searched by `member`.
+                    Found::Module(_) => {}
+                    // Another crate's glob may supply the name.
+                    _ => return Found::Unknown,
+                }
+            }
+        }
+        match (&self.module, modules.as_slice()) {
+            (Some((krate, _)), [path]) => Found::Type(TypeRef::Elsewhere {
+                name: name.to_owned(),
+                module: (krate.clone(), path.clone()),
+                exact: true,
+            }),
+            _ => Found::Unknown,
         }
     }
 
@@ -368,14 +392,15 @@ impl Scopes {
                     end,
                 }),
                 Item::Inline(m) => Found::Module(m),
-                Item::File => {
-                    let mut path = self.module.as_ref().map(|(_, file)| file.clone());
-                    if let Some(path) = path.as_mut() {
+                Item::File => match &self.module {
+                    Some((_, file)) => {
+                        let mut path = file.clone();
                         path.extend(self.scopes[s.module].path.iter().cloned());
                         path.push(name.to_owned());
+                        Found::Outside(path)
                     }
-                    Found::Outside(path)
-                }
+                    None => Found::Unknown,
+                },
                 Item::Alias | Item::Ambiguous => Found::Unknown,
             });
         }
@@ -408,7 +433,7 @@ impl Scopes {
             Some(p) => Found::Module(self.scopes[p].module),
             None => match &self.module {
                 Some((_, file)) if !file.is_empty() => {
-                    self.outside(Some(file[..file.len() - 1].to_vec()))
+                    self.outside(file[..file.len() - 1].to_vec())
                 }
                 _ => Found::Unknown,
             },
@@ -417,44 +442,36 @@ impl Scopes {
 
     /// The module of the crate at `path` from its root: a module of this
     /// file when the path leads into it.
-    fn outside(&self, path: Option<Vec<String>>) -> Found {
-        let (Some(path), Some((_, file))) = (&path, &self.module) else {
-            return Found::Outside(path);
+    fn outside(&self, path: Vec<String>) -> Found {
+        let Some((_, file)) = &self.module else {
+            return Found::Unknown;
         };
         let Some(inner) = path.strip_prefix(file.as_slice()) else {
-            return Found::Outside(Some(path.clone()));
+            return Found::Outside(path);
         };
         let mut m = 0;
         for segment in inner {
             match self.scopes[m].items.get(segment) {
                 Some(Item::Inline(next)) => m = *next,
-                Some(Item::File) => return Found::Outside(Some(path.clone())),
+                Some(Item::File) => return Found::Outside(path),
                 _ => return Found::Unknown,
             }
         }
         Found::Module(m)
     }
 
-    fn step_outside(&self, path: Option<Vec<String>>, segment: &str, last: bool) -> Found {
-        if crate::unicode::capitalised(segment) {
-            return if last {
-                Found::Type(TypeRef::Elsewhere {
-                    name: segment.to_owned(),
-                    module: self
-                        .module
-                        .as_ref()
-                        .and_then(|(krate, _)| Some((krate.clone(), path?))),
-                })
-            } else {
-                Found::Unknown
-            };
+    fn step_outside(&self, mut path: Vec<String>, segment: &str, last: bool) -> Found {
+        if !crate::unicode::capitalised(segment) {
+            path.push(segment.to_owned());
+            return self.outside(path);
         }
-        match path {
-            Some(mut path) => {
-                path.push(segment.to_owned());
-                self.outside(Some(path))
-            }
-            None => Found::Outside(None),
+        match (&self.module, last) {
+            (Some((krate, _)), true) => Found::Type(TypeRef::Elsewhere {
+                name: segment.to_owned(),
+                module: (krate.clone(), path),
+                exact: false,
+            }),
+            _ => Found::Unknown,
         }
     }
 }
@@ -502,6 +519,7 @@ pub(crate) fn facts(
     let mut scopes = Scopes {
         scopes: vec![Scope::default()],
         module: file_module(&file.path),
+        steps: Default::default(),
     };
     let mut pending = Vec::new();
     let mut returns = Vec::new();

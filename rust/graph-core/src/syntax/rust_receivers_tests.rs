@@ -10,8 +10,8 @@ fn parse(path: &str, src: &str) -> Facts {
 }
 
 /// A type as the tests spell it: `Dup@3` for the one declared on line 3 of
-/// the file, `Dup in src/::m` for one of module `m` of another file, and
-/// `Dup elsewhere` when the module is unknown.
+/// the file, `Dup in src/::m` for one of module `m` of another file, with
+/// `only` when only a type at that module will do.
 fn spell(src: &str, ty: &TypeRef) -> String {
     match ty {
         TypeRef::Here { name, end } => {
@@ -19,9 +19,13 @@ fn spell(src: &str, ty: &TypeRef) -> String {
         }
         TypeRef::Elsewhere {
             name,
-            module: Some((krate, path)),
-        } => format!("{name} in {krate}::{}", path.join("::")),
-        TypeRef::Elsewhere { name, module: None } => format!("{name} elsewhere"),
+            module: (krate, path),
+            exact,
+        } => format!(
+            "{name} in {krate}::{}{}",
+            path.join("::"),
+            if *exact { " only" } else { "" }
+        ),
     }
 }
 
@@ -120,8 +124,7 @@ pub fn from_root() { b::Dup::make().go(); a::Dup {}.go(); Dup::make().go(); }";
             row("go", "Dup@6", "::make()"),
             row("go", "Dup@6", "::make()"),
             row("go", "Dup@2", "{}"),
-            // No `Dup` is visible at the crate root: another file's, if any.
-            row("go", "Dup elsewhere", "::make()"),
+            // No `Dup` is visible at the crate root: no type.
         ]
     );
 }
@@ -164,8 +167,7 @@ fn f() { Cog::new().go(); Wheel {}.go(); d::Wheel::new().go(); Axle {}.go(); Gea
             row("go", "Wheel@3", "{}"),
             row("go", "Wheel@3", "::new()"),
             row("go", "Axle@3", "{}"),
-            // `Gear` is not imported under its own name.
-            row("go", "Gear elsewhere", "{}"),
+            // `Gear` is not imported under its own name: no type.
         ]
     );
 }
@@ -206,9 +208,22 @@ fn f() {
             row("go", "Foo in crates/k/src/::m", "::new()"),
             row("go", "Top in crates/k/src/::", "{}"),
             row("go", "Deep in crates/k/src/::a::b::inner", "{}"),
-            row("go", "Foo elsewhere", "{}"),
         ]
     );
+    // Another crate's types, its glob imports and the prelude name nothing
+    // a namesake of this repository could stand for.
+    let src = "use glam::Vec3; mod shapes; mod forms;
+fn f() { Vec3::new().len(); Vec::new().push(1); Box::new(1).leak(); }
+fn g() -> glam::Vec3 { todo!() }
+mod one { use crate::shapes::*; fn f() { Circle {}.area(); } }
+mod two { use crate::shapes::*; use glam::*; fn f() { Circle {}.area(); } }
+mod three { use crate::shapes::*; use crate::forms::*; fn f() { Circle {}.area(); } }";
+    assert_eq!(
+        read(src),
+        [row("area", "Circle in src/::shapes only", "{}")]
+    );
+    let found = parse("src/lib.rs", src);
+    assert!(found.returns.iter().all(|(_, r)| *r == Returns::Unknown));
     // From the crate root, `crate::` leads back into the file.
     let src = "mod m { pub struct Foo; }
 fn f() { crate::m::Foo {}.go(); super::Foo {}.go(); }";
@@ -355,4 +370,20 @@ fn j() -> Self { todo!() }";
     assert_eq!(returns("n").as_deref(), Some("Dup@4"));
     // `Self` outside an impl names nothing; the walk still records it.
     assert_eq!(returns("j").as_deref(), Some("Self"));
+}
+
+#[test]
+fn aliases_leading_through_one_another_stay_bounded() {
+    // Each alias leads back to the root through twenty of the previous
+    // one: without a step budget this takes about 20^7 resolutions.
+    let mut src = String::from("struct Foo;\nuse self as a7;\n");
+    for n in (0..7).rev() {
+        let hops = vec![format!("a{}", n + 1); 20].join("::");
+        src.push_str(&format!("use self::{hops} as a{n};\n"));
+    }
+    src.push_str("fn f() { a0::Foo::new().bar(); Foo {}.baz(); }\n");
+    let started = std::time::Instant::now();
+    let found = read(&src);
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert!(found.contains(&row("baz", "Foo@1", "{}")), "{found:?}");
 }

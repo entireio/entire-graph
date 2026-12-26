@@ -605,7 +605,27 @@ impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
 pub struct Dup {}
 impl Dup { pub fn make() -> Self { Dup {} } pub fn go(&self) {} }
 "#;
-    let edges = rust_calls(&[("src/lib.rs", lib), ("src/x.rs", x), ("src/y.rs", y)]);
+    let geo = br#"
+pub struct Vec3 {}
+impl Vec3 { pub fn new() -> Self { Vec3 {} } pub fn len(&self) {} }
+pub struct Boxed {}
+"#;
+    let other_crate = br#"
+use glam::Vec3;
+pub fn external() { Vec3::new().len(); }
+pub fn prelude() { Vec::new().push(1); }
+"#;
+    let edges = rust_calls(&[
+        ("src/lib.rs", lib),
+        ("src/x.rs", x),
+        ("src/y.rs", y),
+        ("src/geo.rs", geo),
+        ("src/ext.rs", other_crate),
+    ]);
+    // `glam::Vec3` is another crate's, not the repository's only `Vec3`.
+    assert!(!calls_from(&edges, "external")
+        .iter()
+        .any(|to| to.contains(".len@")));
     let go = |from: &str| {
         calls_from(&edges, from)
             .into_iter()

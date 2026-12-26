@@ -548,9 +548,9 @@ impl<'a> Calls<'a> {
     }
 
     /// The type symbol a Rust type path written in `file` names. A type of
-    /// another file is found by its module path in the crate, or else as
-    /// the one Rust type of that name outside `file`; when several remain,
-    /// none.
+    /// another file is found by its module path in the crate, or else, for
+    /// a path that names that module, as the one Rust type of that name
+    /// outside `file`; when several remain, none.
     fn rust_type(
         &self,
         file: &str,
@@ -567,26 +567,28 @@ impl<'a> Calls<'a> {
             TypeRef::Here { name, end } => one(self
                 .named(name)
                 .filter(|s| is_type(s) && s.file_path == file && s.source_end_byte == *end)),
-            TypeRef::Elsewhere { name, module } => {
+            TypeRef::Elsewhere {
+                name,
+                module: (krate, path),
+                exact,
+            } => {
                 let others = self
                     .named(name)
                     .filter(|s| is_type(s) && s.language == "Rust" && s.file_path != file);
-                if let Some((krate, path)) = module {
-                    let mut exact = others.clone().filter(|s| {
-                        self.rust_facts(&s.file_path).is_some_and(|facts| {
-                            facts
-                                .module_of(s.source_end_byte)
-                                .is_some_and(|(k, p)| k == krate && &p == path)
-                        })
-                    });
-                    match (exact.next(), exact.next()) {
-                        (Some(ty), None) => return Some(ty),
-                        (Some(_), Some(_)) => return None,
-                        // Re-exported, or declared under a path attribute.
-                        _ => {}
-                    }
+                let mut at_path = others.clone().filter(|s| {
+                    self.rust_facts(&s.file_path).is_some_and(|facts| {
+                        facts
+                            .module_of(s.source_end_byte)
+                            .is_some_and(|(k, p)| k == krate && &p == path)
+                    })
+                });
+                match (at_path.next(), at_path.next()) {
+                    (Some(ty), None) => Some(ty),
+                    // Re-exported, or declared under a path attribute: the
+                    // one Rust type of that name outside this file.
+                    (None, _) if !exact => one(others),
+                    _ => None,
                 }
-                one(others)
             }
         }
     }
