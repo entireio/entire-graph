@@ -94,6 +94,9 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
     let mut open = Vec::<usize>::new();
     let mut out = Vec::<Symbol>::with_capacity(entities.len());
     let mut names = HashMap::<&str, usize>::new();
+    // File-local Lua tables have their own bindings. A nested function
+    // with the same name must neither replace a table nor borrow its members.
+    let mut lua_tables = HashMap::<&str, usize>::new();
     // Pascal folds only lookup keys. Public names, signatures and IDs
     // retain the spelling used at the declaration or implementation.
     let mut pascal_names = HashMap::<String, usize>::new();
@@ -219,6 +222,7 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         } else {
             let owner = match parent(&e.name) {
                 Some(p) if lang == "Pascal" => pascal_names.get(&p.to_lowercase()).copied(),
+                Some(p) if e.lua_member => lua_tables.get(p).copied(),
                 Some(p) => names.get(p).copied(),
                 None => lexical,
             };
@@ -258,6 +262,8 @@ pub fn records(key: &str, file: &File, entities: Vec<Entity>) -> Vec<Symbol> {
         };
         if lang == "Pascal" {
             pascal_names.insert(e.name.to_lowercase(), i);
+        } else if lang == "Lua" && e.kind == "module" {
+            lua_tables.insert(&e.name, i);
         } else if !dependency {
             names.insert(&e.name, i);
         }

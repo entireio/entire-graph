@@ -2,6 +2,8 @@
 //! Keep the walk iterative and restrict generic node names by language.
 use super::*;
 
+mod lua;
+
 extern "C" {
     fn ts_node_next_named_sibling(n: Node) -> Node;
     fn ts_node_prev_named_sibling(n: Node) -> Node;
@@ -936,6 +938,9 @@ pub(super) fn walk(root: Node, src: &[u8], lang: Language) -> Declarations {
         }
         stack.extend(n.children().into_iter().rev().map(|c| (c, depth + 1, ctx)));
     }
+    if lang == Language::Lua {
+        lua::modules(root, src, &mut out);
+    }
     drop_scope_only(&mut out);
     out
 }
@@ -1002,7 +1007,22 @@ pub(super) fn adjust(
 ) -> Entity {
     let n = row.node;
     let header = |end: usize| normalize(&String::from_utf8_lossy(&src[n.start()..end]));
+    if lang == Language::Lua {
+        e.lua_member = row.flags & lua::MEMBER != 0;
+    }
     match lang {
+        Language::Lua if row.kind == Kind::Module => {
+            // Keep table contents out of the signature, including data fields.
+            e.signature = format!("local {}", e.name);
+            let head = lua_head_start(n);
+            e.start_line += src[n.start()..head].iter().filter(|&&c| c == b'\n').count();
+            e.source_start_byte = head;
+            let block = String::from_utf8_lossy(&src[head..n.end()]);
+            e.body_hash = hash(&normalize(&block));
+            e.fingerprint = fingerprint(&e, &block);
+            e.declaration_line = e.start_line;
+            return e;
+        }
         Language::Lua if n.ty() == b"function_statement" => {
             // The Lua grammar includes preceding whitespace in the node.
             // Keep the published span, but do not consume a sibling on the

@@ -118,6 +118,16 @@ while the literal text around the braces never is. A file the dialect grammar al
 its partial failure. So does a valid file with a construct that cannot be
 rewritten, and its detail says the file is valid ArkTS or Luau.
 
+In Lua and Luau, a file-level `local Invoice = {}` becomes a `module`
+symbol when the file returns `Invoice` or gives it a function member.
+Both `function Invoice.total(self)` and `function Invoice:total()` keep
+the qualified name `Invoice.total`. Named function literals in the table
+constructor or assigned directly to the table are members too. Use
+`entire graph def Invoice --repo .` to find the table and
+`entire graph neighbors --repo . --symbol Invoice --relation CONTAINS --direction out`
+to list its functions. Plain data tables, computed keys and returns from
+inside a function do not establish module ownership.
+
 Protocol Buffers support covers proto3 and legacy proto2 declarations,
 including files that omit the syntax declaration, proto2 field labels, and
 groups. Compatibility parsing preserves original source locations, signatures,

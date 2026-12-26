@@ -77,6 +77,10 @@ pub struct Entity {
     pub js_block: std::ops::Range<u32>,
     #[serde(skip)]
     pub js_object_owner: u32,
+    /// A direct function member of a live local Lua table. Only needed
+    /// while assigning container IDs, which are themselves cached.
+    #[serde(skip)]
+    pub lua_member: bool,
     pub name_line: usize,
     pub declaration_line: usize,
     pub parameter_names: Option<Vec<String>>,

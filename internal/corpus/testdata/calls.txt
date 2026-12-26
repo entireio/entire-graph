@@ -9,6 +9,13 @@ cases/kotlin-lambda Kotlin lambda parameters and receiver scopes take precedence
 - Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:method:Svc.handle
 - Kotlin:A.kt:method:Host.recv -> Kotlin:A.kt:method:Host.handle
 
+cases/lua-module-tables Lua and Luau module members keep calls on their own table
++ Lua:invoice.lua:function:Invoice.net -> Lua:invoice.lua:function:Invoice.total
+- Lua:invoice.lua:function:Invoice.net -> Lua:receipt.luau:function:Receipt.total
++ Lua:receipt.luau:function:Receipt.read -> Lua:receipt.luau:function:Receipt.total
+- Lua:receipt.luau:function:Receipt.read -> Lua:invoice.lua:function:Invoice.total
+- file:receipt.luau -> Lua:receipt.luau:function:Receipt.total
+
 cases/ocaml-same-file-module OCaml binds a qualified call to the member of the module every name of the qualifier leads to, follows aliases and functor applications whose functor is in the repository, and binds a bare call through the latest open that provides it; the Python control a class-qualified one
 + OCaml:shapes.ml:function:run -> OCaml:shapes.ml:method:Square.make exact
 - OCaml:shapes.ml:function:run -> OCaml:shapes.ml:method:Circle.make

@@ -118,7 +118,12 @@ fn luau_in_a_lua_file_yields_its_functions_and_calls() {
         assert!(inv.failures.is_empty(), "{path}: {:?}", failures(&inv));
         assert_eq!(
             symbols(&inv, path),
-            ["function M.add", "function helper", "function M.run"],
+            [
+                "module M",
+                "function M.add",
+                "function helper",
+                "function M.run"
+            ],
             "{path}"
         );
         assert_eq!(calls(&inv), ["M.run -> M.add", "M.run -> helper"], "{path}");
@@ -129,9 +134,127 @@ fn luau_in_a_lua_file_yields_its_functions_and_calls() {
     assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
     assert_eq!(
         symbols(&inv, "plain.lua"),
-        ["function helper", "function M.run"]
+        ["module M", "function helper", "function M.run"]
     );
     assert_eq!(calls(&inv), ["M.run -> helper"]);
+}
+
+#[test]
+fn lua_module_tables_own_only_their_direct_functions() {
+    let source = r#"
+local Invoice = {}
+local data = { amount = 3 }
+function Invoice.total(self) return self.amount end
+function Invoice:net() return Invoice.total(self) end
+local Other = { new = function() end, ["read"] = function() end }
+Other.save = function() end
+Other["clear"] = function() end
+local function inspect(Invoice)
+    function Invoice.hidden() end
+    return data
+end
+Other = data
+function Other.late() end
+return Invoice
+"#;
+    for path in ["invoice.lua", "invoice.luau"] {
+        let inv = inventory(&[("Lua", path, source)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        let owners: Vec<_> = inv.files[0]
+            .symbols
+            .iter()
+            .map(|s| {
+                (
+                    s.qualified_name.as_str(),
+                    s.container_id.rsplit(':').next().unwrap_or_default(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            owners,
+            [
+                ("Invoice", ""),
+                ("Invoice.total", "Invoice"),
+                ("Invoice.net", "Invoice"),
+                ("Other", ""),
+                ("Other.new", "Other"),
+                ("Other.read", "Other"),
+                ("Other.save", "Other"),
+                ("Other.clear", "Other"),
+                ("inspect", ""),
+                ("Invoice.hidden", ""),
+                ("Other.late", ""),
+            ]
+        );
+        assert!(calls(&inv)
+            .iter()
+            .any(|c| c == "Invoice.net -> Invoice.total"));
+    }
+}
+
+#[test]
+fn lua_table_promotion_follows_file_bindings() {
+    let source = r#"
+local stale = {}
+local stale = load()
+local staleFn = {}
+local function staleFn() end
+local payload = { note = "function payload.run() end", nested = { f = function() end } }
+local computed = {}
+computed[key] = function() end
+-- function payload.missing() end
+local left, Export = payload.note, { value = 4 }
+return (Export), stale, staleFn, payload.note, computed[key]
+"#;
+    let inv = inventory(&[("Lua", "export.lua", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    assert_eq!(
+        symbols(&inv, "export.lua"),
+        ["function staleFn", "module Export"]
+    );
+
+    let typed = "export type Entry = { amount: number }\nlocal Invoice: any = {}\nfunction Invoice.total(item: Entry): number\n  return item.amount\nend\n";
+    for path in ["bill.lua", "bill.luau"] {
+        let inv = inventory(&[("Lua", path, typed)]);
+        assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+        assert_eq!(
+            symbols(&inv, path),
+            ["module Invoice", "function Invoice.total"]
+        );
+        let table = &inv.files[0].symbols[0];
+        assert_eq!(
+            (table.start_line, table.end_line, table.signature.as_str()),
+            (2, 2, "local Invoice")
+        );
+        assert_eq!(inv.files[0].symbols[1].container_id.as_str(), table.id);
+    }
+}
+
+#[test]
+fn lua_table_initializer_and_function_calls_have_distinct_owners() {
+    let source = "local function init() return 0 end\nlocal function read() return 1 end\nlocal Store = { value = init(), get = function() return read() end }\nreturn Store\n";
+    let inv = inventory(&[("Lua", "store.lua", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    assert_eq!(
+        calls(&inv),
+        ["Store.get -> read", "repo:file:store.lua -> init"]
+    );
+}
+
+#[test]
+fn lua_nested_function_does_not_replace_a_module_binding() {
+    let source = "local Invoice = {}\nlocal function nested()\n  local function Invoice() end\nend\nfunction Invoice.total() end\n";
+    let inv = inventory(&[("Lua", "invoice.lua", source)]);
+    assert!(inv.failures.is_empty(), "{:?}", failures(&inv));
+    let total = inv.files[0]
+        .symbols
+        .iter()
+        .find(|s| s.qualified_name == "Invoice.total")
+        .unwrap();
+    assert_eq!(
+        total.container_id.as_str(),
+        "repo:Lua:invoice.lua:module:Invoice"
+    );
 }
 
 #[test]
