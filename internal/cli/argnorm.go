@@ -47,7 +47,7 @@ type commandArgSpec struct {
 
 var (
 	policyFlags       = []string{"--ignore-file", "--include-file"}
-	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
+	providerArgValues = []string{"--repo", "--output", "--format", "--profile", "--workers", "--ignore-file", "--include-file", "--cache-dir", "--to", "--from", "--relation", "--min-confidence", "--confidence-below", "--resolution", "--provenance"}
 	analyzeArgValues  = []string{"--max-seconds", "--repo", "--base", "--head", "--ignore-file", "--include-file"}
 )
 
@@ -65,12 +65,12 @@ var commandArgSpecs = map[string]commandArgSpec{
 		json:       jsonViaFormat,
 	},
 	"index": {
-		values:     []string{"--repo", "--profile", "--cache-dir", "--report", "--ignore-file", "--include-file", "--format"},
+		values:     []string{"--repo", "--profile", "--workers", "--cache-dir", "--report", "--ignore-file", "--include-file", "--format"},
 		repeatable: policyFlags,
 		json:       jsonViaFormat,
 	},
 	"health": {
-		values:     []string{"--repo", "--profile", "--cache-dir", "--format", "--ignore-file", "--include-file"},
+		values:     []string{"--repo", "--profile", "--workers", "--cache-dir", "--format", "--ignore-file", "--include-file"},
 		repeatable: policyFlags,
 		json:       jsonViaBoth,
 	},
@@ -81,8 +81,9 @@ var commandArgSpecs = map[string]commandArgSpec{
 	},
 	"neighbors": {
 		values: []string{"--repo", "--symbol", "--file", "--line", "--kind", "--format", "--profile", "--relation", "--direction", "--depth", "--limit", "--max-context-bytes", "--ignore-file", "--include-file", "--cache-dir"},
-		// Each --symbol is answered as its own lookup (runPerSymbol).
-		repeatable: append([]string{"--symbol"}, policyFlags...),
+		// Each --symbol is answered as its own lookup (runPerSymbol); each
+		// --relation adds to the relation list, as for path and edges.
+		repeatable: append([]string{"--symbol", "--relation"}, policyFlags...),
 		json:       jsonViaFormat,
 	},
 	"impact": {
@@ -128,7 +129,7 @@ var commandArgSpecs = map[string]commandArgSpec{
 	"snapshot":       {values: providerArgValues, repeatable: append([]string{"--relation", "--resolution", "--provenance"}, policyFlags...), json: jsonNone},
 	"symbols":        {values: providerArgValues, repeatable: append([]string{"--relation", "--resolution", "--provenance"}, policyFlags...), json: jsonNone},
 	"edges":          {values: providerArgValues, repeatable: append([]string{"--relation", "--resolution", "--provenance"}, policyFlags...), json: jsonNone},
-	"snapshot-query": {values: []string{"--input", "--symbol", "--from", "--relation", "--format"}},
+	"snapshot-query": {values: []string{"--input", "--symbol", "--from", "--relation", "--format"}, repeatable: []string{"--relation"}},
 	"diff":           {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
 	"commit":         {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},
 	"checkpoint":     {values: analyzeArgValues, repeatable: policyFlags, json: jsonViaBool},

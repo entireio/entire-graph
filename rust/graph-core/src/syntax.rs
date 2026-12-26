@@ -869,6 +869,13 @@ fn parse_masked(
         if pass < 4 && lang == Language::Kotlin && mask::kotlin_lost(root, masked.to_mut()) {
             continue;
         }
+        if pass < 4 && lang == Language::ObjectiveC && root.has_error() {
+            let types = c_family::macros::type_arguments(root, &masked, grammar, None);
+            if !types.is_empty() {
+                c_family::macros::apply(masked.to_mut(), &types);
+                continue;
+            }
+        }
         if let ParseMode::Scip { cached } = mode {
             parsed.call_exclusions = call_sites::scip_exclusions(root, src, lang);
             if cached {

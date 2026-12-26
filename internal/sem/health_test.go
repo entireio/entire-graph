@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+
+	"github.com/entireio/entire-graph/internal/identity"
 )
 
 func healthSourceFixture(total int) ([]FileRecord, ProviderStats) {
@@ -180,7 +182,7 @@ func TestGraphHealthRejectsObsoleteCachedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion, key)
+	entry, err := newCacheEntry(cacheDir, "search", searchSnapshotCacheVersion(), key)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +190,7 @@ func TestGraphHealthRejectsObsoleteCachedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored.CacheVersion = "search-snapshot-v15-" + IdentityRevision
+	stored.CacheVersion = "search-snapshot-v15-" + identity.Core()
 	stored.Snapshot.Header.Stats.CompletenessLevel = "unsafe"
 	stored.Snapshot.Header.Completeness.Health = GraphHealth{}
 	if err := writeSearchSnapshot(entry, stored); err != nil {
@@ -217,7 +219,7 @@ func TestGraphHealthRejectsObsoleteCachedStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	records.CacheVersion = "provider-records-v10-" + IdentityRevision
+	records.CacheVersion = "provider-records-v10-" + identity.Core()
 	if err := writeProviderRecords(transaction.entry, records); err != nil {
 		t.Fatal(err)
 	}

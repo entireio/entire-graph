@@ -3,6 +3,7 @@ package sem
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -22,9 +23,11 @@ type CompactSnapshotIndex struct {
 }
 
 type CompactSnapshotQuery struct {
-	Symbol   string
-	FromID   string
-	Relation string
+	Symbol string
+	FromID string
+	// Relations keeps only relations whose type is one of these, compared
+	// case-insensitively; empty keeps every type.
+	Relations []string
 }
 type CompactSnapshotQueryResult struct {
 	Symbols   []SymbolRecord
@@ -95,9 +98,13 @@ func (index *CompactSnapshotIndex) Query(query CompactSnapshotQuery) CompactSnap
 			result.Symbols = append(result.Symbols, index.Snapshot.Symbols[position])
 		}
 	}
+	relations := make([]string, len(query.Relations))
+	for i, relationType := range query.Relations {
+		relations[i] = strings.ToUpper(relationType)
+	}
 	for _, position := range index.relationsByFrom[query.FromID] {
 		relation := index.Snapshot.Relations[position]
-		if query.Relation != "" && relation.Type != strings.ToUpper(query.Relation) {
+		if len(relations) > 0 && !slices.Contains(relations, strings.ToUpper(relation.Type)) {
 			continue
 		}
 		result.Relations = append(result.Relations, relation)
