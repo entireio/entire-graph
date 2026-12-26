@@ -114,7 +114,7 @@ signal saved
 func save():
 	pass
 
-file "scripts/inline.gd" 815
+file "scripts/inline.gd" 900
 class_name Inline
 extends Node
 
@@ -134,6 +134,8 @@ func run(c):
 	pass
 func node_path(): $Enemy.hurt()
 func constructed(): const T = preload("res://scripts/tool.gd"); T.new().run()
+func inner(): Tool.Part.new().run()
+func shadowed_inner(Tool): Tool.Part.new().run()
 
 class Nested:
 	func first():
@@ -141,7 +143,7 @@ class Nested:
 	func preload_inline(): const T = preload("res://scripts/tool.gd"); T.smash()
 	func typed_inline(e: Enemy): e.hurt()
 
-file "scripts/tool.gd" 63
+file "scripts/tool.gd" 96
 class_name Tool
 
 static func smash():
@@ -149,6 +151,10 @@ static func smash():
 
 func run():
 	pass
+
+class Part:
+	func run():
+		pass
 
 file "ui/hud.tscn" 54
 [gd_scene format=3]

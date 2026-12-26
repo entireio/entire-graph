@@ -1,4 +1,4 @@
-cases/gdscript-typed-receivers GDScript binds calls on typed and constructed receivers and super calls to the class's method, inherited ones included, connects signals to their handlers and resolves enabled autoload singletons to their script; an untyped or reassigned receiver, a lambda handler, a disabled or scene autoload and a shadowing local give no edge; a body written on the signature line binds like the same statements on the following lines
+cases/gdscript-typed-receivers GDScript binds calls on typed and constructed receivers and super calls to the class's method, inherited ones included, connects signals to their handlers and resolves enabled autoload singletons to their script; an untyped or reassigned receiver, a lambda handler, a disabled or scene autoload and a shadowing local give no edge; an inner class built through its global class name binds, and through a parameter of that name gives no edge; a body written on the signature line binds like the same statements on the following lines
 + GDScript:scripts/boss.gd:function:Boss.typed -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 + GDScript:scripts/boss.gd:function:Boss.built -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 + GDScript:scripts/boss.gd:function:Boss.ping -> GDScript:scripts/enemy.gd:function:Enemy.ping
@@ -29,6 +29,9 @@ cases/gdscript-typed-receivers GDScript binds calls on typed and constructed rec
 + GDScript:scripts/inline.gd:function:Inline.Nested.typed_inline -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 + GDScript:scripts/inline.gd:function:Inline.constructed -> GDScript:scripts/tool.gd:function:Tool.run
 - GDScript:scripts/inline.gd:function:Inline.constructed -> GDScript:scripts/inline.gd:function:Inline.run
++ GDScript:scripts/inline.gd:function:Inline.inner -> GDScript:scripts/tool.gd:function:Tool.Part.run
+- GDScript:scripts/inline.gd:function:Inline.shadowed_inner -> GDScript:scripts/tool.gd:function:Tool.Part.run
+- GDScript:scripts/inline.gd:function:Inline.shadowed_inner -> GDScript:scripts/inline.gd:function:Inline.run
 - GDScript:scripts/inline.gd:function:Inline.node_path -> GDScript:scripts/enemy.gd:function:Enemy.hurt
 
 cases/csharp-nested-static-call C# resolves a static call through nested types segment by segment, also through a namespace, an alias, using static and global::, beside namesakes in another namespace, and a parameter named like the outer type still hides it

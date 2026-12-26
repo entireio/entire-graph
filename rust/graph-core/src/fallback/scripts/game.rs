@@ -419,14 +419,31 @@ impl Vars {
             .find(|&i| self.records[i].name == name)
     }
 
-    // The innermost record of a name declared before record `before`: what
-    // the name meant where that record was declared.
-    fn find_before(&self, name: &str, before: usize) -> Option<usize> {
-        self.visible
+    // The one reader of a class written `A(.B)*`: the innermost variable
+    // its leading name `A` finds, declared before record `before` where
+    // given (what the name meant where that record was declared). A
+    // variable that preloads a script names that script's class when the
+    // class is `A` itself; any other parameter, local, loop, lambda or
+    // pattern variable, whatever it holds, hides every class `A` starts. A
+    // name no variable finds is left to the resolver, which reads the
+    // members that hide it.
+    fn class(&self, name: String, before: Option<usize>) -> Built {
+        let lead = name.split('.').next().unwrap_or_default();
+        let found = self
+            .visible
             .iter()
             .rev()
             .copied()
-            .find(|&i| i < before && self.records[i].name == name)
+            .find(|&i| before.is_none_or(|b| i < b) && self.records[i].name == lead);
+        let binding = found
+            .and_then(|i| self.records[i].import)
+            .filter(|_| lead.len() == name.len());
+        Built {
+            hidden: found.is_some() && binding.is_none(),
+            name,
+            found,
+            binding,
+        }
     }
 
     fn assign(&mut self, class: usize, target: Target, value: Option<String>) {
@@ -434,22 +451,13 @@ impl Vars {
             Target::Name(name) => self.find(name),
             Target::Own(_) => None,
         };
-        let value = value.map(|name| {
-            let found = self.find(&name);
-            let import = found.map(|i| self.records[i].import);
-            Built {
-                name,
-                found,
-                binding: import.flatten(),
-                hidden: import.is_some_and(|i| i.is_none()),
-            }
-        });
+        let value = value.map(|name| self.class(name, None));
         // The variable the first class's name found where the local was
         // declared; the same name means the same class only where it finds
         // the same variable.
         let first = local.and_then(|i| {
-            let class = self.records[i].class.as_ref()?;
-            self.find_before(class, i)
+            let class = self.records[i].class.clone()?;
+            self.class(class, Some(i)).found
         });
         match (local, target) {
             (Some(i), _) => {
@@ -1196,13 +1204,10 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
                 (names.len() >= 2 && !b.foreign(b.head(new)))
                     .then(|| names[..names.len() - 1].join("."))
             });
-            if let Some(made) = made {
-                match vars.find(&made).map(|i| vars.records[i].import) {
-                    Some(None) => {}
-                    import => {
-                        binding = import.flatten();
-                        class = Some(made);
-                    }
+            if let Some(built) = made.map(|made| vars.class(made, None)) {
+                if !built.hidden {
+                    binding = built.binding;
+                    class = Some(built.name);
                 }
             }
         }
@@ -1216,29 +1221,34 @@ fn call(b: &Body, k: usize, vars: &mut Vars, out: &mut Scan) {
                 Otherwise::Keep,
             ))
         }
-        [receiver, _] if !matches!(*receiver, "self" | "super") => match vars.find(receiver) {
-            Some(i) if vars.records[i].import.is_some() => binding = vars.records[i].import,
-            Some(i) => {
-                let Some(held) = vars.records[i].class.clone() else {
-                    return;
-                };
-                // A class held in a script binding names that script; any
-                // other variable of the class's name declared before the
-                // receiver hides the class.
-                match vars.find_before(&held, i).map(|c| vars.records[c].import) {
-                    Some(None) => return,
-                    import => binding = import.flatten(),
+        [receiver, _] if !matches!(*receiver, "self" | "super") => {
+            match vars.class((*receiver).to_owned(), None) {
+                Built {
+                    binding: Some(script),
+                    ..
+                } => binding = Some(script),
+                Built { found: Some(i), .. } => {
+                    let Some(held) = vars.records[i].class.clone() else {
+                        return;
+                    };
+                    // The class is what its name meant where the receiver was
+                    // declared.
+                    let built = vars.class(held, Some(i));
+                    if built.hidden {
+                        return;
+                    }
+                    binding = built.binding;
+                    pending = Some((Holder::Local(i), Otherwise::Drop, Otherwise::Drop));
                 }
-                pending = Some((Holder::Local(i), Otherwise::Drop, Otherwise::Drop));
+                Built { found: None, .. } => {
+                    pending = Some((
+                        Holder::Member(b.class, (*receiver).to_owned()),
+                        Otherwise::Keep,
+                        Otherwise::Keep,
+                    ))
+                }
             }
-            None => {
-                pending = Some((
-                    Holder::Member(b.class, (*receiver).to_owned()),
-                    Otherwise::Keep,
-                    Otherwise::Keep,
-                ))
-            }
-        },
+        }
         _ => {}
     }
     out.call(b.caller, &name, b.line_of(t.start));
@@ -1332,16 +1342,17 @@ fn connection(b: &Body, h: usize, k: usize, vars: &mut Vars, out: &mut Scan) {
             Otherwise::Drop,
             Otherwise::Drop,
         )),
-        Some(Target::Name(name)) => match vars.find(name) {
+        Some(Target::Name(name)) => match vars.class(name.clone(), None).found {
             Some(i) => {
                 let r = &vars.records[i];
-                let Some(held) = r.class.as_ref().filter(|_| r.import.is_none()) else {
+                let Some(held) = r.class.clone().filter(|_| r.import.is_none()) else {
                     return;
                 };
-                match vars.find_before(held, i).map(|c| vars.records[c].import) {
-                    Some(None) => return,
-                    import => binding = import.flatten(),
+                let built = vars.class(held, Some(i));
+                if built.hidden {
+                    return;
                 }
+                binding = built.binding;
                 Some((Holder::Local(i), Otherwise::Drop, Otherwise::Drop))
             }
             None => Some((

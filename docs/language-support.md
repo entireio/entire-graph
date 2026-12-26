@@ -871,7 +871,11 @@ node path. `super.name()`
 starts at the parent script, and a method the class does not declare is
 looked up in its parents. Classes are found as inner classes of the same
 script, by `class_name` or by script path; a script without `class_name`
-cannot be named, and an untyped receiver gives no edge. Inline headers
+cannot be named, and an untyped receiver gives no edge. A class written `A`
+or `A.B` names a class only where no parameter, local, loop, lambda or
+pattern variable, nor a member, named `A` is in effect where it is written;
+otherwise its constructor, static call or typed or inferred receiver gives no
+edge, since `A` may hold any value. Inline headers
 (`if a: if b: ...`) are read to any depth; past 64 lambdas nested on one
 line, the rest of that line gives no edge and the file reports an
 `E_PARSE_ERROR` partial failure, while its other lines keep their relations.
