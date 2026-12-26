@@ -1,0 +1,48 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "9e7eff48fccf",
+  "strategy": "manual-commit",
+  "branch": "graph/3640-ruby-self-class-method",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3640-ruby-self-class-method.md",
+    "internal/corpus/testdata/calls.txt",
+    "internal/corpus/testdata/cases/ruby-self-class-method.fixture",
+    "internal/corpus/testdata/cases/ruby-self-class-method.golden",
+    "rust/graph-core/src/edges/full_calls/self_class.rs",
+    "rust/graph-core/src/syntax/ruby_scopes.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9e/7eff48fccf/0/metadata.json",
+      "transcript": "/9e/7eff48fccf/0/full.jsonl",
+      "compact_transcript": "/9e/7eff48fccf/0/transcript.jsonl",
+      "content_hash": "/9e/7eff48fccf/0/content_hash.txt",
+      "prompt": "/9e/7eff48fccf/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 101,
+    "cache_creation_tokens": 141408,
+    "cache_read_tokens": 5587500,
+    "output_tokens": 34311,
+    "api_call_count": 51
+  },
+  "redaction": {
+    "replacements": 0,
+    "layers": {
+      "betterleaks": 0,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "2fbe5018123e036222b2947c54eb20d82c0bd9eb"
+  ]
+}
