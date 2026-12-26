@@ -330,7 +330,7 @@ func runFixture(t *testing.T, name string, calls callCase) {
 	if got != string(want) && plainPath(files) && buildFixture(t, files, false) == string(want) {
 		t.Fatalf("testdata/%s.fixture: the plain-directory replay differs from the golden but the Git path matches it.\n"+
 			"This is the harness, not the graph: the provider's working-tree walk now treats this fixture differently\n"+
-			"from a commit (see plainPath and untrackedSkippedDirs).\n%s", name, lineDiff(string(want), got))
+			"from a commit (see plainPath and corpus.PlainEligible).\n%s", name, lineDiff(string(want), got))
 	}
 	if got != string(want) {
 		gap := ""
@@ -397,35 +397,9 @@ func tempInsideRepository() bool {
 }
 
 // plainEligible reports whether the plain-directory path gives this fixture
-// its Git-path output; see plainPath.
+// its Git-path output; see plainPath and corpus.PlainEligible.
 func plainEligible(files []corpus.File) bool {
-	if needsGit(files) {
-		return false
-	}
-	for _, file := range files {
-		parts := strings.Split(file.Path, "/")
-		// Entire's own state under .entire is skipped by path.
-		if parts[0] == ".entire" {
-			return false
-		}
-		for _, part := range parts[:len(parts)-1] {
-			if untrackedSkippedDirs[part] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-// untrackedSkippedDirs mirrors the directory names the provider's worktree
-// walk skips when Git does not track them.
-var untrackedSkippedDirs = map[string]bool{
-	"build": true, "dist": true, "external": true, "deps": true,
-	".venv": true, "venv": true, "site-packages": true, "__pycache__": true, ".pytest_cache": true,
-	".mypy_cache": true, ".ruff_cache": true, ".tox": true, ".nox": true, ".eggs": true,
-	".gradle": true, ".terraform": true, ".yarn": true, ".pnpm-store": true, "bower_components": true,
-	".stack-work": true, ".dart_tool": true, ".svelte-kit": true, ".nuxt": true, ".parcel-cache": true,
-	".turbo": true, ".idea": true, ".vs": true, "DerivedData": true, "node_modules": true, "vendor": true,
+	return corpus.PlainEligible(files)
 }
 
 // buildFixture writes the fixture's files into a fresh directory, builds its

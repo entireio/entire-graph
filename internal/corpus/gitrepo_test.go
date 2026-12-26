@@ -34,7 +34,7 @@ func hasFile(files []corpus.File, base string) bool {
 // ignore or attributes file changes what `git add -A` stores, and only Git
 // applies those rules faithfully.
 func needsGit(files []corpus.File) bool {
-	return hasFile(files, ".gitignore") || hasFile(files, ".gitattributes")
+	return corpus.NeedsGit(files)
 }
 
 // writeRepo creates dir/.git holding one commit of exactly these files, in

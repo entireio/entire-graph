@@ -233,7 +233,7 @@ func TestPlainPathMatchesGitPath(t *testing.T) {
 	})
 }
 
-// TestUntrackedSkippedDirsCoverTheProvider keeps untrackedSkippedDirs in step
+// TestUntrackedSkippedDirsCoverTheProvider keeps corpus.UntrackedSkippedDir in step
 // with the provider: every directory name its working-tree walk skips when
 // untracked must send a fixture to the Git path, or that fixture would be
 // replayed from a walk that differs from a commit.
@@ -269,8 +269,8 @@ func TestUntrackedSkippedDirsCoverTheProvider(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if !untrackedSkippedDirs[name] {
-						t.Errorf("provider skips untracked %q (%s) but untrackedSkippedDirs lacks it", name, fn.Name.Name)
+					if !corpus.UntrackedSkippedDir(name) {
+						t.Errorf("provider skips untracked %q (%s) but corpus.UntrackedSkippedDir lacks it", name, fn.Name.Name)
 					}
 				}
 			}
