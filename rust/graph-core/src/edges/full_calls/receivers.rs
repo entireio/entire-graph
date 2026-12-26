@@ -726,6 +726,9 @@ impl<'a> Calls<'a> {
         let mut dotted = HashSet::new();
         // Of those, sites after `this.`, which name a property of the class.
         let mut this_dotted = HashSet::new();
+        // C# bare receivers named like a type nested in a `using static`
+        // target, by call site: the type the whole name lookup finds there.
+        let mut csharp_static_nested = HashMap::new();
         let this_prefix = |start: usize| {
             stripped[..start]
                 .trim_end()
@@ -845,6 +848,8 @@ impl<'a> Calls<'a> {
                     }
                 }
             }
+            // What `csharp_static_nested` finds for a bare C# receiver.
+            let mut nested = None;
             let receiver = if from.language == "C#" {
                 let before = stripped[..raw.start()].trim_end();
                 if before.ends_with('.') {
@@ -863,6 +868,11 @@ impl<'a> Calls<'a> {
                 } else if before.ends_with(['?', ')', ']']) {
                     continue;
                 } else {
+                    // A nested type `using static` imports is hidden by any
+                    // value of its name, as an event is in `Foo.Invoke()`.
+                    let scopes = csharp_scopes.get_or_init(|| self.lexical(&from.file_path));
+                    let at = offset + raw.start();
+                    nested = self.csharp_static_nested(from, scopes.as_deref(), raw.as_str(), at);
                     self.qualified_receiver(&stripped, raw)
                 }
             } else {
@@ -870,6 +880,9 @@ impl<'a> Calls<'a> {
             };
             let method = c.get(2).unwrap().as_str();
             let open = c.get(0).unwrap().end() - 1;
+            if let Some(found) = nested {
+                csharp_static_nested.insert(open, found);
+            }
             if python && self.python_object_name(idx, receiver) {
                 // Never use the merged module fallback for a name that
                 // denotes an object in another scope. Module calls are
@@ -938,6 +951,9 @@ impl<'a> Calls<'a> {
             if !receiver.is_empty()
                 && (required
                     || vars.shadows.contains_key(receiver)
+                    // Each such C# site keeps its own lookup: a local of
+                    // one call site does not hide the type at another.
+                    || csharp_static_nested.contains_key(&open)
                     || first((receiver, method, capture(open)), &c))
             {
                 calls.push(Site {
@@ -1240,7 +1256,18 @@ impl<'a> Calls<'a> {
                     Source::Local => (0.85, "method call resolved via inferred receiver type"),
                 };
                 (&owner.id, score, why)
-            } else if let Some(ty) = self.nearest(idx, from, name, Some(call.method)) {
+            } else if let Some(ty) = self
+                .nearest(idx, from, name, Some(call.method))
+                .filter(|ty| {
+                    call.arg_open
+                        .and_then(|open| csharp_static_nested.get(&open))
+                        .is_none_or(|found| {
+                            found.as_deref().is_some_and(|path| {
+                                self.type_imports.type_path(&ty.id) == Some(path)
+                            })
+                        })
+                })
+            {
                 (
                     &ty.id,
                     0.82,

@@ -6,6 +6,9 @@
 //! The edge is given when the chain names the same type its whole-path
 //! resolution found. Any other chain, such as a property of a field, gets
 //! no edge from this pass.
+//! A bare receiver, as in `Foo.Ping()`, named like a type nested in a
+//! `using static` target is looked up the same way (`csharp_static_nested`):
+//! only the type that lookup finds receives the static call.
 //!
 //! `csharp_lookup` alone looks up the first name of a path, nearest first:
 //! (1) locals and parameters; (2) each enclosing type, innermost out, then
@@ -180,6 +183,62 @@ impl<'a> Calls<'a> {
         let path = self.type_imports.type_path(&owner.id)?;
         self.csharp_names(from, scopes, at, chain, path)
             .then_some(spelling)
+    }
+
+    /// For a bare receiver `name` at file byte `at` that a type nested in a
+    /// `using static` target there is named like: Some with the type the
+    /// whole lookup finds, directly or through a using alias; None inside
+    /// Some when it finds none (a local, a member such as an event, a tie,
+    /// a level it cannot read whole, a verbatim declaration or directive).
+    /// None when no such nested type is named like it, and the call keeps
+    /// the static lookup.
+    pub(super) fn csharp_static_nested(
+        &self,
+        from: &Symbol,
+        scopes: Option<&Scopes>,
+        name: &str,
+        at: usize,
+    ) -> Option<Option<String>> {
+        let mut statics = self
+            .type_imports
+            .csharp_static_types(&from.file_path, at)
+            .peekable();
+        statics.peek()?;
+        let statics: Vec<&str> = statics.collect();
+        let nested: Vec<&str> = spellings(name)
+            .iter()
+            .flat_map(|n| self.named(n))
+            .filter(|s| is_type(s) && s.language == "C#")
+            .filter_map(|s| self.type_imports.type_path(&s.id))
+            .filter(|path| {
+                path.rsplit_once('.')
+                    .is_some_and(|(parent, _)| statics.iter().any(|t| same_path(t, parent)))
+            })
+            .collect();
+        if nested.is_empty() {
+            return None;
+        }
+        let found = || {
+            let scopes = scopes?;
+            if scopes.declares_local(name, at) {
+                return None;
+            }
+            let caller = self.csharp_caller(self.source, scopes, at)?;
+            self.csharp_verbatim
+                .set(scopes.verbatim_usings() || self.csharp_facts().global_verbatim);
+            let found = self.csharp_lookup(&from.file_path, at, name, 0, &caller, Want::Any);
+            let verbatim = self.csharp_verbatim.replace(false);
+            match found {
+                _ if verbatim => None,
+                Found::Type(path) => Some(path),
+                Found::Alias(target) => match self.csharp_target(&target, &caller)? {
+                    Step::Type(path) => Some(path),
+                    Step::Namespace(_) => None,
+                },
+                _ => None,
+            }
+        };
+        Some(found())
     }
 
     // Whether `chain`, whose last segment starts at file byte `at` in
@@ -1313,6 +1372,64 @@ mod tests {
         let edges = calls(&sources);
         assert!(targets(&edges, "T.Nested1").is_empty(), "{edges:?}");
         assert!(targets(&edges, "T.Deep").is_empty(), "{edges:?}");
+    }
+
+    #[test]
+    fn a_value_hides_a_bare_nested_type_of_a_static_import() {
+        // Each value named Foo hides S.Foo, which `using static S` brings;
+        // Other.Foo, a namesake, cannot be chosen by its name either.
+        let sources = [
+            (
+                "S.cs",
+                "public static class S { public class Foo { public static void Invoke() {} } }",
+            ),
+            (
+                "Other.cs",
+                "public class Other { public class Foo { public static void Invoke() {} } }",
+            ),
+            (
+                "U.cs",
+                "using static S;\n\
+                 public class U {\n\
+                 event System.Action Foo;\n\
+                 void Raise() { Foo.Invoke(); }\n\
+                 }\n\
+                 public class P {\n\
+                 System.Action Foo { get; set; }\n\
+                 void Raise() { Foo.Invoke(); }\n\
+                 }\n\
+                 public class L {\n\
+                 void Raise(System.Action Foo) { Foo.Invoke(); }\n\
+                 void Local() { System.Action Foo = null; Foo.Invoke(); }\n\
+                 }\n\
+                 public class T { void Call() { Foo.Invoke(); } }",
+            ),
+        ];
+        let edges = calls(&sources);
+        for from in ["U.Raise", "P.Raise", "L.Raise", "L.Local"] {
+            assert!(targets(&edges, from).is_empty(), "{from}: {edges:?}");
+        }
+        // With no value of the name, the static import binds it.
+        assert_eq!(targets(&edges, "T.Call"), ["S.cs:Foo.Invoke"]);
+        // A local of one call site hides the type at that site only.
+        let mut sources = sources.to_vec();
+        sources[2] = (
+            "U.cs",
+            "using static S;\n\
+             public class M {\n\
+             void Both(bool x) { if (x) { System.Action Foo = null; Foo.Invoke(); } Foo.Invoke(); }\n\
+             }",
+        );
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "M.Both"), ["S.cs:Foo.Invoke"]);
+        // A using alias of the name names its target, not the static import's.
+        sources[2] = (
+            "U.cs",
+            "using static S;\nusing Foo = Other.Foo;\n\
+             public class A { void Call() { Foo.Invoke(); } }",
+        );
+        let edges = calls(&sources);
+        assert_eq!(targets(&edges, "A.Call"), ["Other.cs:Foo.Invoke"]);
     }
 
     #[test]
