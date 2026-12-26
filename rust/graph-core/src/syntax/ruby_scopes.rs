@@ -201,9 +201,11 @@ struct At {
     /// Parameters of the enclosing blocks and lambdas in this body, which
     /// a bare name reads instead of calling a method.
     locals: Locals,
-    /// The node is the receiver of a call, the value of `class << x` or
-    /// the object of `def x.name`, or one in parentheses there.
-    receiver: bool,
+    /// A `self` here hands the class to no other code: the receiver of a
+    /// call or an operator, the value of `class << x`, the object of
+    /// `def x.name`, the scope of `x::NAME`, the value a method returns as
+    /// its last statement, or one in parentheses there.
+    kept: bool,
 }
 
 /// Parameter names of the enclosing blocks and lambdas, innermost first,
@@ -496,7 +498,7 @@ pub(crate) fn facts(
         assigned: false,
         bare: false,
         locals: Locals::default(),
-        receiver: false,
+        kept: false,
     };
     let mut stack = vec![(root, top)];
     while let Some((n, at)) = stack.pop() {
@@ -573,7 +575,7 @@ pub(crate) fn facts(
                         assigned: false,
                         bare: false,
                         locals: Locals::default(),
-                        receiver: false,
+                        kept: false,
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
                     continue;
@@ -615,7 +617,7 @@ pub(crate) fn facts(
                     assigned: false,
                     bare: false,
                     locals: Locals::default(),
-                    receiver: false,
+                    kept: false,
                 };
             }
             b"singleton_class" => {
@@ -700,7 +702,7 @@ pub(crate) fn facts(
             // Where `self` is the class, `self` anywhere but as a receiver
             // hands the class to other code, as `Registry.register(self)`,
             // `ME = self` or `[self].each { |k| }` do, which may change it.
-            b"self" if self_is_class && !main && !at.receiver => add(&mut out, Fact::Meta),
+            b"self" if self_is_class && !main && !at.kept => add(&mut out, Fact::Meta),
             b"lambda" => inner.locals = with_parameters(n, src, &at.locals),
             b"block" | b"do_block" => {
                 inner.locals = with_parameters(n, src, &at.locals);
@@ -765,7 +767,7 @@ pub(crate) fn facts(
                             At {
                                 assigned: target,
                                 bare: false,
-                                receiver: false,
+                                kept: false,
                                 role: demoted(at.role),
                                 ..at.clone()
                             },
@@ -880,22 +882,40 @@ pub(crate) fn facts(
                 b"left_assignment_list" | b"destructured_left_assignment" | b"rest_assignment"
             );
         // Reversed, so the stack visits the tree in source order.
-        for child in n.children().into_iter().rev() {
+        let children = n.children();
+        let single = children.len() == 1;
+        let last = children
+            .iter()
+            .rev()
+            .find(|c| c.ty() != b"comment")
+            .map(|c| (c.start(), c.end()));
+        for child in children.into_iter().rev() {
             let holds = |field: &[u8]| {
                 n.field(field)
                     .is_some_and(|f| f.start() == child.start() && f.end() == child.end())
             };
-            let receiver = match n.ty() {
+            // The caller of a method already holds what it returns.
+            let kept = match n.ty() {
                 b"call" => holds(b"receiver"),
                 b"singleton_class" => holds(b"value"),
-                b"singleton_method" => holds(b"object"),
-                b"parenthesized_statements" => at.receiver && unwrapped(n).is_some(),
+                b"singleton_method" => holds(b"object") || holds(b"body"),
+                b"method" => holds(b"body"),
+                b"scope_resolution" => holds(b"scope"),
+                // `self || x` and `self or x` are `self` itself.
+                b"binary" => {
+                    holds(b"left")
+                        && n.field(b"operator")
+                            .is_some_and(|o| !matches!(o.text(src), b"||" | b"or"))
+                }
+                b"unary" => holds(b"operand"),
+                b"parenthesized_statements" => at.kept && single,
+                b"body_statement" => at.kept && last == Some((child.start(), child.end())),
                 _ => false,
             };
             let mut scope = At {
                 assigned: targets,
                 bare: child.ty() == b"identifier" && !names_no_call(n, child),
-                receiver,
+                kept,
                 ..inner.clone()
             };
             scope.role = demoted(scope.role);

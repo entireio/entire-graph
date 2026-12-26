@@ -226,9 +226,12 @@ that is not a constant counts as one on `self`, since it may be `self` under
 another name: a local variable assigned from `self`, `itself`, a block
 parameter of `then`, or the result of `send` with a computed name. Where
 `self` is the class (the body, its blocks, `class << self` and singleton
-methods), `self` anywhere but as a receiver hands the class to other code,
-as `Registry.register(self)`, `ME = self`, `[self].each { |k| }` and
-`yield self` do, and counts as metaprogramming on the class. In the body, a
+methods), `self` hands the class to other code, as `Registry.register(self)`,
+`ME = self`, `[self].each { |k| }`, `x == self` and `yield self` do, and
+counts as metaprogramming on the class, anywhere except as the receiver of
+a call or the left operand of an operator other than `||` and `or`, in `class << self`, `def self.x`
+and `self::NAME`, and as the value a method returns as its last statement,
+whose caller holds the class already. In the body, a
 call on a value with an instance, class or global variable in it, as in
 `[@me].first.has_many :items`, counts as a call on the class by the rule for
 the body; text, symbols and numbers are values of their own, so a constant
