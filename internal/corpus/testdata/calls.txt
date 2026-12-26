@@ -1,9 +1,10 @@
 cases/java-foreach-catch Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
-+ Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go
-+ Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report
-+ Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:method:Foo.go
-+ Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:method:Foo.go
-+ Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:method:Foo.go
++ Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go type_inferred
++ Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report type_inferred
++ Java:p/Use.java:method:Use.arr -> Java:p/Foo.java:method:Foo.go type_inferred
++ Java:p/Use.java:method:Use.twr -> Java:p/Foo.java:method:Foo.go type_inferred
++ Java:p/Use.java:method:Use.typed -> Java:p/Foo.java:method:Foo.go type_inferred
++ Java:p/Use.java:method:Use.varargs -> Java:p/Foo.java:method:Foo.go type_inferred
 
 cases/kotlin-lambda Kotlin lambda parameters and receiver scopes take precedence over Host members
 - Kotlin:A.kt:method:Host.lam -> Kotlin:A.kt:method:Svc.handle
@@ -196,12 +197,15 @@ corpus/case-0737 Kotlin nested builders retain the outer class that supplies set
 
 corpus/case-0739 Java selects an overload using the argument count
 - Java:Over.java:method:Over.c1 -> Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4
-+ Java:Over.java:method:Over.c1 -> Java:Over.java:method:Over.run#sig:cbc16e1a7dbd6b29
++ Java:Over.java:method:Over.c1 -> Java:Over.java:method:Over.run#sig:cbc16e1a7dbd6b29 type_inferred
++ Java:Over.java:method:Over.c2 -> Java:Over.java:method:Over.run#sig:abf2b6dac10f89a4 type_inferred
 
 corpus/case-0740 Cross-language overload calls respect arity for equivalent signatures
 - C#:Over.cs:method:OverC.C1 -> C#:Over.cs:method:OverC.Run#sig:0eae5ac22152b3b6
 - Java:Over.java:method:OverJ.c1 -> Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4
 + Kotlin:Over.kt:method:OverK.c1 -> Kotlin:Over.kt:method:OverK.run#sig:cd4591fc8a821ecb
++ Java:Over.java:method:OverJ.c1 -> Java:Over.java:method:OverJ.run#sig:cbc16e1a7dbd6b29 type_inferred
++ Java:Over.java:method:OverJ.c2 -> Java:Over.java:method:OverJ.run#sig:abf2b6dac10f89a4 type_inferred
 
 corpus/case-0767 Go attributes a provider call inside an anonymous function to its owner
 + Go:cmd/m.go:variable:resourceDBProvider -> Go:dbimpl/d.go:function:ProvideResourceDB
@@ -221,7 +225,7 @@ corpus/case-0827 TypeScript resolves destructured exports through module imports
 + TypeScript:page.ts:function:page -> TypeScript:auth.ts:variable:auth
 
 corpus/case-0840 Java resolves an unqualified inherited method in the child
-+ Java:Child.java:method:Child.pay -> Java:Base.java:method:Base.audit
++ Java:Child.java:method:Child.pay -> Java:Base.java:method:Base.audit type_inferred
 
 corpus/case-0843 TypeScript resolves private and dollar-prefixed methods on this
 + TypeScript:info.ts:method:ExportsInfo.run -> TypeScript:info.ts:method:ExportsInfo.#close
@@ -238,7 +242,9 @@ corpus/case-0859 A Java constructor parameter shadows a field with the same name
 corpus/case-0861 Java distinguishes one, two and three arguments at the same receiver
 - Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54
 - Java:User.java:method:User.three -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54
-+ Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa
++ Java:User.java:method:User.two -> Java:Svc.java:method:Svc.build#sig:04bb4d5e4170a1fa type_inferred
++ Java:User.java:method:User.one -> Java:Svc.java:method:Svc.build#sig:7f180e6eb9a98f54 type_inferred
++ Java:User.java:method:User.three -> Java:Svc.java:method:Svc.build#sig:375432f1177ad284 type_inferred
 
 corpus/case-0876 Kotlin imported and aliased names avoid repeated path components
 - Kotlin:Ledger.kt:method:Ledger.total -> external:symbol:bank.core.zero.zero
@@ -408,8 +414,10 @@ corpus/case-1515 Rust resolves Cache.new as a local associated function
 corpus/case-1525 Java selects two-argument overloads on fields, parameters and implicit receivers
 - Java:Svc.java:method:Svc.put2 -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
 - Java:Svc.java:method:Svc.param -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
-+ Java:Svc.java:method:Svc.render#sig:48ea42459de3127e -> Java:Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b
-+ Java:Svc.java:method:Svc.put -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed
++ Java:Svc.java:method:Svc.render#sig:48ea42459de3127e -> Java:Svc.java:method:Svc.render#sig:c5b17a0f4fb62f2b type_inferred
++ Java:Svc.java:method:Svc.put -> Java:Store.java:method:Store.save#sig:ca6af543e3a712ed type_inferred
++ Java:Svc.java:method:Svc.put2 -> Java:Store.java:method:Store.save#sig:689ed34c3bcaad47 type_inferred
++ Java:Svc.java:method:Svc.param -> Java:Store.java:method:Store.save#sig:689ed34c3bcaad47 type_inferred
 
 corpus/case-1547 Rust resolves a qualified import through its nested module
 + Rust:src/lexical.rs:function:lex -> Rust:src/a/b.rs:function:make

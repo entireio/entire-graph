@@ -186,6 +186,27 @@ The Rust engine excludes method definition names from call scans, including
 methods in nested classes and modules. In the full profile, a resolved
 `Invoice.new` call targets the class’s `initialize` method.
 
+## Java receiver calls
+
+In the full profile, the Rust engine uses the declared type of a Java
+enhanced `for` variable inside the loop and of a catch parameter inside its
+handler. A multi-catch resolves a call only when all alternatives lead to
+the same method. For `steps[i]` on a varargs parameter, lookup uses the
+element type. An enhanced `for` with `var` can infer its element type from
+an array, a varargs parameter or an explicitly imported or qualified
+`java.util.List`, `java.util.Set`, `java.util.Collection` or `java.lang.Iterable`
+parameter or local with one type argument.
+
+A `super` call starts at the declared parent. A direct superinterface
+call such as `Handler.super.work()` selects its default method without
+dispatching to other implementations. Lookup considers inherited overloads
+and interface defaults. A nearer override hides the matching
+signature. For these calls, the engine uses the argument count and known
+argument types, including primitive widening before expanding varargs.
+A tie that the available evidence cannot distinguish produces no inferred
+target. Successful receiver matches have `type_inferred` resolution.
+This analysis does not implement the complete Java overload rules.
+
 ## Overrides and interface calls
 
 In the full profile, a method that redefines a method of a supertype gets an

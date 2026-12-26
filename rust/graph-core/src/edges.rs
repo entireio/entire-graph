@@ -861,6 +861,11 @@ pub(crate) fn resolve_masked_with_sites(
                 .as_deref()
                 .or(own_executable.as_deref())
                 .unwrap_or(executable);
+            let java = extra
+                .as_ref()
+                .filter(|_| f.language == "Java")
+                .and_then(|idx| calls.java_receivers(idx, from, call_block, range.start, emit));
+            let call_block = java.as_deref().unwrap_or(call_block);
             if f.language == "Erlang" {
                 specialists::scan(f, range.clone(), sites, emit, |emit| {
                     erlang::scan(from, block, &global, &erlang_modules, emit)

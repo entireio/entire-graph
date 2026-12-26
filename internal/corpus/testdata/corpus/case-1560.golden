@@ -9,7 +9,7 @@ symbol Java:Z.java:method:Inner.b 2-2 "void b()" qualified "Inner.b" in Java:Z.j
 symbol Java:Z.java:class:Outer2 2-2 "class Outer2"
 symbol Java:Z.java:class:Z 3-3 "class Z extends Outer2.Inner"
 symbol Java:Z.java:method:Z.go 3-3 "void go()" qualified "Z.go" in Java:Z.java:class:Z
-CALLS Java:Z.java:method:Z.go -> Java:Z.java:method:Inner.b exact 0.92 file/symbol
+CALLS Java:Z.java:method:Z.go -> Java:Z.java:method:Inner.b type_inferred 0.82 file/symbol
 CONTAINS Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2 -> Java:Z.java:method:Inner.b exact 1 file/symbol
 CONTAINS Java:Z.java:class:Inner#sig:b817fbfcc5f44b92 -> Java:Z.java:method:Inner.a exact 1 file/symbol
 CONTAINS Java:Z.java:class:Z -> Java:Z.java:method:Z.go exact 1 file/symbol
@@ -23,4 +23,4 @@ DEFINES file:Z.java -> Java:Z.java:method:Inner.b exact 1 file/symbol
 DEFINES file:Z.java -> Java:Z.java:method:Z.go exact 1 file/symbol
 EXTENDS Java:Z.java:class:Z -> Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2 exact 0.9 file/symbol
 INHERITS Java:Z.java:class:Z -> Java:Z.java:class:Inner#sig:b817fbfcc5f44b92#2 exact 0.9 file/symbol
-records sha256 634f09ab9505c9e356d33f47faf43aa6be72f44a66c618d326483c25c2adc9ed
+records sha256 998bd575e033b56620a5b0e2840be1dfc4f7d31d882db8ad930392dab92a0c66

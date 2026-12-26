@@ -196,3 +196,15 @@ func TestJavaConstructorChainCalls(t *testing.T) {
 		t.Fatal("unexpected tab")
 	}
 }
+
+// The loop and catch have no field to trigger scope collection. Check the
+// complete stream, including overloaded targets, confidence and call evidence.
+func TestJavaReceiverWorkerOrder(t *testing.T) {
+	repo := t.TempDir()
+	copyFixtureTree(t, "testdata/java-receivers", repo)
+	for _, profile := range []Profile{ProfileSyntaxOnly, ProfileFast, ProfileFull} {
+		t.Run(string(profile), func(t *testing.T) {
+			assertSnapshotWorkerOrder(t, repo, ProviderSnapshotOptions{Worktree: true, Profile: profile})
+		})
+	}
+}
