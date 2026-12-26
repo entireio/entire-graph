@@ -8,28 +8,46 @@ struct Owner {
     is_static: bool,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum PropertyType {
+    Named(String),
+    Factory(String),
+    Inherited,
+}
+
 #[derive(Default)]
 pub(super) struct Properties<'a> {
     members: HashMap<usize, Owner>,
-    types: HashMap<(Owner, &'a str), Option<&'a str>>,
-    annotations: HashMap<(Owner, &'a str), Option<&'a str>>,
+    types: HashMap<(Owner, &'a str), Option<PropertyType>>,
+    annotations: HashMap<(Owner, &'a str), Option<PropertyType>>,
     unpacked: HashMap<&'a str, HashMap<Span, (usize, Owner)>>,
     candidates: Vec<(usize, &'a str)>,
     uses: Vec<(usize, Owner, &'a str)>,
 }
 
-fn constructed(src: &[u8], expr: Node) -> Option<&str> {
+fn constructed(src: &[u8], expr: Node) -> Option<PropertyType> {
+    let expr = if expr.ty() == b"await_expression" {
+        expr.children().into_iter().find(|n| n.ty() != b"comment")?
+    } else {
+        expr
+    };
     let ty = match expr.ty() {
         b"new_expression" => expr.field(b"constructor")?,
         b"call_expression" if text(src, expr.field(b"function")?) == "inject" => {
             expr.field(b"arguments")?.children().into_iter().next()?
         }
+        b"call_expression" => {
+            let function = expr.field(b"function")?;
+            return (function.ty() == b"identifier")
+                .then(|| PropertyType::Factory(text(src, function).into()));
+        }
         _ => return None,
     };
-    matches!(ty.ty(), b"identifier" | b"member_expression").then(|| text(src, ty))
+    matches!(ty.ty(), b"identifier" | b"member_expression")
+        .then(|| PropertyType::Named(text(src, ty).into()))
 }
 
-fn declared(src: &[u8], node: Node) -> Option<&str> {
+fn declared(src: &[u8], node: Node) -> Option<PropertyType> {
     let Some(annotation) = node.field(b"type") else {
         return constructed(src, node.field(b"value")?);
     };
@@ -59,11 +77,11 @@ fn declared(src: &[u8], node: Node) -> Option<&str> {
         }
         result = Some(name);
     }
-    result
+    result.map(|name| PropertyType::Named(name.into()))
 }
 
 impl<'a> Properties<'a> {
-    fn record(&mut self, owner: Owner, name: &'a str, ty: Option<&'a str>) {
+    fn record(&mut self, owner: Owner, name: &'a str, ty: Option<PropertyType>) {
         self.types
             .entry((owner, name))
             .and_modify(|old| {
@@ -185,7 +203,7 @@ impl<'a> Properties<'a> {
     pub(super) fn finish(
         mut self,
         hidden: &[(&str, Span, Option<usize>)],
-    ) -> HashMap<usize, Option<String>> {
+    ) -> HashMap<usize, PropertyType> {
         // Reuse lexical bindings for shorthand `const { repo } = this`.
         let mut spans = HashMap::<_, Vec<_>>::new();
         if !self.candidates.is_empty() {
@@ -217,8 +235,8 @@ impl<'a> Properties<'a> {
         self.uses
             .into_iter()
             .filter_map(|(pos, owner, name)| match self.types.get(&(owner, name)) {
-                Some(Some(ty)) => Some((pos, Some(ty.to_string()))),
-                None if !owner.is_static => Some((pos, None)),
+                Some(Some(ty)) => Some((pos, ty.clone())),
+                None if !owner.is_static => Some((pos, PropertyType::Inherited)),
                 _ => None,
             })
             .collect()

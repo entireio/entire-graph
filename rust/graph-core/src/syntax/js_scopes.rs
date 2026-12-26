@@ -1,6 +1,7 @@
 //! Resolve only lexical TypeScript namespace receivers. A dotted call
 //! on an ordinary object never becomes a bare workspace name.
 mod properties;
+pub(crate) use properties::PropertyType;
 pub(crate) mod specs;
 pub(crate) mod stores;
 use super::{tree_sitter_tsx, tree_sitter_typescript, ts_tree_root_node, File, Node, Parser};
@@ -443,7 +444,7 @@ pub(crate) struct AliasBinding {
 pub(crate) struct Scan {
     pub(crate) aliases: HashMap<String, Vec<AliasBinding>>,
     pub(crate) dynamic_this: HashSet<usize>,
-    pub(crate) property_types: HashMap<usize, Option<String>>,
+    pub(crate) property_types: HashMap<usize, PropertyType>,
     pub(crate) renders: Vec<Render>,
     pub(crate) exports: ExportSummary,
     shadows: HashMap<String, Vec<Span>>,
@@ -1100,7 +1101,7 @@ struct LexicalScopes<'a> {
     namespaces: Vec<Namespace>,
     initializers: HashMap<usize, (usize, &'a str, Option<usize>)>,
     dynamic_this: HashSet<usize>,
-    pub(crate) property_types: HashMap<usize, Option<String>>,
+    pub(crate) property_types: HashMap<usize, PropertyType>,
     hidden: Vec<(&'a str, Span, Option<usize>)>,
     declarations: Vec<(&'a str, String, Span, usize)>,
     template_refs: HashMap<(&'a str, Span), (usize, &'a str)>,

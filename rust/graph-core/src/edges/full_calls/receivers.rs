@@ -745,19 +745,40 @@ impl<'a> Calls<'a> {
             if javascript || from.language == "TypeScript" {
                 let scan = self.js.get(from.file_path.as_str());
                 if let Some(ty) = scan.and_then(|s| s.property_types.get(&(offset + raw.start()))) {
-                    let ty = ty.as_deref().or_else(|| {
-                        // Resolve an inherited declaration only in this file:
-                        // an imported base may use a different type binding.
-                        let field = idx.field_declaration(&from.container_id, raw.as_str())?;
-                        if field.file_path != from.file_path
-                            || field.container_id == from.container_id
-                            || field.signature.split_whitespace().any(|s| s == "static")
-                        {
-                            return None;
+                    use crate::syntax::js_scopes::PropertyType;
+                    let ty = match ty {
+                        PropertyType::Named(name) => name.as_str(),
+                        PropertyType::Factory(name) => {
+                            let Some([ty]) = idx
+                                .returns
+                                .get(from.file_path.as_str())
+                                .and_then(|map| map.get(name.as_str()))
+                                .map(Vec::as_slice)
+                            else {
+                                continue;
+                            };
+                            ty.as_str()
                         }
-                        Some(field.signature.split_once(':')?.1.trim())
-                    });
-                    let Some(ty) = ty else { continue };
+                        PropertyType::Inherited => {
+                            // Resolve an inherited declaration only in this file:
+                            // an imported base may use a different type binding.
+                            let Some(field) =
+                                idx.field_declaration(&from.container_id, raw.as_str())
+                            else {
+                                continue;
+                            };
+                            if field.file_path != from.file_path
+                                || field.container_id == from.container_id
+                                || field.signature.split_whitespace().any(|s| s == "static")
+                            {
+                                continue;
+                            }
+                            let Some((_, ty)) = field.signature.split_once(':') else {
+                                continue;
+                            };
+                            ty.trim()
+                        }
+                    };
                     property_calls.push((
                         Site {
                             receiver: raw.as_str(),

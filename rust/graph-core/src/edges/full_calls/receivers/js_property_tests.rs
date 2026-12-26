@@ -382,3 +382,22 @@ class Svc {
     assert_calls(&calls, "Svc.useConflict", &[]);
     assert_calls(&calls, "Svc.useUnknown", &[]);
 }
+
+#[test]
+fn factory_assignment_does_not_type_the_bare_receiver() {
+    let calls = calls_full(&[(
+        "factory.ts",
+        r#"
+class Repo { save() {} }
+class Host { static save() {} }
+function makeRepo(): Repo { return new Repo(); }
+class Svc {
+    constructor(private repo: Repo | undefined) {}
+    setup() { this.Host = makeRepo(); this.Host.save(); Host.save(); }
+    run() { if (this.repo) this.repo.save(); }
+}
+"#,
+    )]);
+    assert_calls(&calls, "Svc.setup", &["makeRepo", "Repo.save", "Host.save"]);
+    assert_calls(&calls, "Svc.run", &["Repo.save"]);
+}
