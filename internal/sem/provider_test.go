@@ -17769,6 +17769,12 @@ fn resolveVarDeclAlias(t: Type) void {
 fn definitionToken() void {
     analysis.resolveVarDeclAlias(Type{});
 }
+
+const empty = struct {};
+
+fn throughEmpty() void {
+    empty.resolveTypeOfNode();
+}
 `)
 
 	snapshot, err := BuildProviderSnapshotWithOptions(t.Context(), repo, "test-version", ProviderSnapshotOptions{Worktree: true})
@@ -17783,6 +17789,12 @@ fn definitionToken() void {
 	}
 	if !hasRelationBySymbolName(snapshot, "CALLS", "resolveVarDeclAlias", "lookupSymbol") {
 		t.Errorf("missing Zig receiver CALLS resolveVarDeclAlias->lookupSymbol: %#v", relationsOfType(snapshot.Relations, "CALLS"))
+	}
+	if !slices.ContainsFunc(snapshot.Symbols, func(s SymbolRecord) bool { return s.Name == "throughEmpty" }) {
+		t.Fatalf("missing Zig symbol throughEmpty: %#v", snapshot.Symbols)
+	}
+	if hasRelationBySymbolName(snapshot, "CALLS", "throughEmpty", "resolveTypeOfNode") {
+		t.Errorf("unexpected Zig CALLS throughEmpty->resolveTypeOfNode through a container without it: %#v", relationsOfType(snapshot.Relations, "CALLS"))
 	}
 }
 
