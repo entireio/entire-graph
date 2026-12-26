@@ -317,6 +317,7 @@ impl<'a> Index<'a> {
         vue: &vue::Vue<'a>,
         modules: &modules::Modules<'a>,
         failures: &mut Vec<Diagnostic>,
+        scope_failures: &std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
         bindings: impl Fn(&str) -> Option<&'b imports::Bindings<'b>>,
     ) -> Self {
         let type_imports = &modules.type_imports;
@@ -326,6 +327,7 @@ impl<'a> Index<'a> {
         let mut aliases = js_calls::BaseFacts {
             modules,
             budget: inv.scope_timeout.as_ref(),
+            reported: scope_failures,
             cache: HashMap::new(),
             bindings: HashMap::new(),
         };
@@ -533,7 +535,7 @@ impl<'a> Index<'a> {
                         })
                 });
                 // `const Base = Other` names Other in an extends clause.
-                let aliased = aliases.base(file, from, &spelling, binding, failures);
+                let aliased = aliases.base(file, from, &spelling, binding);
                 let choice = if let Some((module, member)) = &imported {
                     type_imports.python_type(
                         modules,

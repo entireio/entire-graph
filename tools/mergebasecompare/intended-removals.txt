@@ -16,3 +16,10 @@ corpus/case-0848 full relation INHERITS TypeScript:Esm.ts:class:Esm -> external:
 corpus/case-1662 full external external:type:Renamed # Renamed is a renaming re-export of class Base; the extends clause now leads to it.
 corpus/case-1662 full relation EXTENDS TypeScript:src/use.ts:class:A5 -> external:type:Renamed # Renamed re-exports class Base under another name, not an external type.
 corpus/case-1662 full relation INHERITS TypeScript:src/use.ts:class:A5 -> external:type:Renamed # Renamed re-exports class Base under another name, not an external type.
+cases/ts-const-alias full external external:type:Store # Store is a const alias of class BaseStore in every file of the fixture; the extends clauses now lead to that class.
+cases/ts-const-alias full relation EXTENDS JavaScript:js/use.js:class:FileStore -> external:type:Store # Store is imported from js/alias.js, where const Store = BaseStore.
+cases/ts-const-alias full relation INHERITS JavaScript:js/use.js:class:FileStore -> external:type:Store # Store is imported from js/alias.js, where const Store = BaseStore.
+cases/ts-const-alias full relation EXTENDS TypeScript:ts/alias.ts:class:LocalStore -> external:type:Store # Store is declared in the same file as export const Store = BaseStore.
+cases/ts-const-alias full relation INHERITS TypeScript:ts/alias.ts:class:LocalStore -> external:type:Store # Store is declared in the same file as export const Store = BaseStore.
+cases/ts-const-alias full relation EXTENDS TypeScript:ts/use.ts:class:FileStore -> external:type:Store # Store is imported from ts/alias.ts, where export const Store = BaseStore.
+cases/ts-const-alias full relation INHERITS TypeScript:ts/use.ts:class:FileStore -> external:type:Store # Store is imported from ts/alias.ts, where export const Store = BaseStore.

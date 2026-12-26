@@ -410,13 +410,22 @@ pub(crate) fn resolve_masked_with_sites(
         );
     }
 
+    // Files whose module facts could not be parsed, reported in path order.
+    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     let mut extra = inv.full.then(|| {
-        full_calls::Index::new(inv, &vue, &modules, &mut failures, |path| {
-            prepared
-                .get(path)
-                .map(|p| &p.0)
-                .or_else(|| deferred.get(path).map(|p| &p.0))
-        })
+        full_calls::Index::new(
+            inv,
+            &vue,
+            &modules,
+            &mut failures,
+            &scope_failures,
+            |path| {
+                prepared
+                    .get(path)
+                    .map(|p| &p.0)
+                    .or_else(|| deferred.get(path).map(|p| &p.0))
+            },
+        )
     });
     let apex = apex::Index::new(inv);
     let powershell = powershell::Index::new(inv);
@@ -465,8 +474,6 @@ pub(crate) fn resolve_masked_with_sites(
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // Where each JavaScript or TypeScript file declares global names.
     let js_scripts = std::cell::RefCell::new(HashMap::new());
-    // Files whose module facts could not be parsed, reported in path order.
-    let scope_failures = std::cell::RefCell::new(std::collections::BTreeMap::new());
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
     let mut pending = flows::Pending::new(inv);
@@ -1169,15 +1176,7 @@ pub(crate) fn resolve_masked_with_sites(
     if let Some(index) = go {
         failures.extend(index.failures());
     }
-    // The inheritance pass may already have reported the same scope parse.
-    for d in scope_failures.into_inner().into_values() {
-        if !failures.iter().any(|f| {
-            (&f.file_path, &f.code, &f.effect_on_semantic_completeness)
-                == (&d.file_path, &d.code, &d.effect_on_semantic_completeness)
-        }) {
-            failures.push(d);
-        }
-    }
+    failures.extend(scope_failures.into_inner().into_values());
     // After the ordinary scans: an edge they already emit keeps their row,
     // and this pass adds only what they do not resolve.
     failures.extend(references::resolve(inv, emit));

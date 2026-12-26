@@ -143,6 +143,20 @@ impl<'a> Imported<'a> {
         }
     }
 
+    /// The function or class this import names only through an exported
+    /// const alias. A declaration the import reaches directly is left to
+    /// the ordinary import resolution and its reasons.
+    pub(super) fn through_alias(
+        self,
+        modules: &modules::Modules<'a>,
+        aliases: &mut AliasFacts<'_>,
+    ) -> Option<&'a Symbol> {
+        match self.reach(aliases)? {
+            Reached::Value(_) => None,
+            Reached::Alias(file) => chain(modules, aliases, file, self.local, Some(self.public)),
+        }
+    }
+
     // A declaration every reached file agrees on, else the one reached
     // file that declares the name as a const alias.
     fn reach(&self, aliases: &mut AliasFacts<'_>) -> Option<Reached<'a>> {
@@ -222,11 +236,12 @@ fn chain<'a>(
 }
 
 /// Module facts parsed for extends clauses before call resolution, once
-/// per file. Call resolution parses with its own cache; the two report a
-/// parse failure of one file once between them.
+/// per file. Call resolution parses with its own cache; both keep a file's
+/// first parse failure in `reported`, so it is reported once.
 pub(super) struct BaseFacts<'m, 'a> {
     pub(super) modules: &'m modules::Modules<'a>,
     pub(super) budget: Option<&'m (u64, String)>,
+    pub(super) reported: &'m std::cell::RefCell<std::collections::BTreeMap<String, Diagnostic>>,
     pub(super) cache: HashMap<String, Option<ModuleFacts>>,
     // Import bindings of JavaScript files, which the hierarchy pass does
     // not keep, read once per file.
@@ -234,8 +249,8 @@ pub(super) struct BaseFacts<'m, 'a> {
 }
 
 impl<'a> BaseFacts<'_, 'a> {
-    fn get(&mut self, path: &str, failures: &mut Vec<Diagnostic>) -> Option<&ModuleFacts> {
-        let (modules, budget) = (self.modules, self.budget);
+    fn get(&mut self, path: &str) -> Option<&ModuleFacts> {
+        let (modules, budget, reported) = (self.modules, self.budget, self.reported);
         self.cache
             .entry(path.to_owned())
             .or_insert_with(|| {
@@ -245,23 +260,21 @@ impl<'a> BaseFacts<'_, 'a> {
                 }
                 let mut found = Vec::new();
                 let facts = Scan::module_facts(file, budget, &mut found);
-                failures.extend(found);
+                let mut reported = reported.borrow_mut();
+                for d in found {
+                    reported.entry(path.to_owned()).or_insert(d);
+                }
                 facts
             })
             .as_ref()
     }
 
-    fn alias(
-        &mut self,
-        path: &str,
-        name: &str,
-        failures: &mut Vec<Diagnostic>,
-    ) -> Option<ConstAlias> {
+    fn alias(&mut self, path: &str, name: &str) -> Option<ConstAlias> {
         let file = self.modules.file(path)?;
         if !may_alias(file, name) || !self.cache.contains_key(path) && !has_const(file) {
             return None;
         }
-        self.get(path, failures)?.aliases.get(name).cloned()
+        self.get(path)?.aliases.get(name).cloned()
     }
 
     /// The class an extends clause names through a `const Name = Base`
@@ -273,7 +286,6 @@ impl<'a> BaseFacts<'_, 'a> {
         from: &Symbol,
         spelling: &str,
         binding: Option<&imports::Binding<'_>>,
-        failures: &mut Vec<Diagnostic>,
     ) -> Option<&'a Symbol> {
         if spelling.contains('.')
             || !matches!(from.language.as_str(), "JavaScript" | "TypeScript" | "Vue")
@@ -285,7 +297,7 @@ impl<'a> BaseFacts<'_, 'a> {
             Imported::of_binding(modules, bound, bound.member.as_deref().unwrap_or(spelling))
         };
         let to = if let Some(bound) = binding {
-            imported(bound).target(modules, &mut |p, n| self.alias(p, n, failures))?
+            imported(bound).target(modules, &mut |p, n| self.alias(p, n))?
         } else if let Some(import) = (from.language == "JavaScript")
             .then(|| {
                 let own = self.bindings.entry(file.path.clone()).or_insert_with(|| {
@@ -295,23 +307,14 @@ impl<'a> BaseFacts<'_, 'a> {
             })
             .flatten()
         {
-            import.target(modules, &mut |p, n| self.alias(p, n, failures))?
+            import.target(modules, &mut |p, n| self.alias(p, n))?
         } else {
-            self.alias(&file.path, spelling, failures)?;
-            if !alias_visible(
-                self.get(&file.path, failures)?,
-                spelling,
-                from.source_start_byte,
-            ) {
+            self.alias(&file.path, spelling)?;
+            if !alias_visible(self.get(&file.path)?, spelling, from.source_start_byte) {
                 return None;
             }
             let file = modules.file(&file.path)?;
-            alias_target(
-                modules,
-                &mut |p, n| self.alias(p, n, failures),
-                file,
-                spelling,
-            )?
+            alias_target(modules, &mut |p, n| self.alias(p, n), file, spelling)?
         };
         (to.kind == "class" && to.id != from.id).then_some(to)
     }
@@ -378,9 +381,8 @@ impl Calls<'_> {
         }
         let mut facts = |p: &str, n: &str| self.const_alias(p, n);
         let to = match binding {
-            Some(bound) => {
-                Imported::of_binding(self.modules, bound, name).target(self.modules, &mut facts)?
-            }
+            Some(bound) => Imported::of_binding(self.modules, bound, name)
+                .through_alias(self.modules, &mut facts)?,
             None => self.local_alias(from, name)?,
         };
         if from.is_some_and(|caller| caller.id == to.id) {
@@ -978,6 +980,29 @@ mod tests {
                 full,
             );
             assert_silent(&rows, "use.ts:caller");
+        }
+    }
+
+    #[test]
+    fn a_plain_import_keeps_its_own_reason() {
+        // No const alias on the way: the ordinary import resolution answers.
+        let user = "import { baseRun, BaseStore } from \"./base\";\n\
+            export function call(): void {\n  baseRun();\n  new BaseStore();\n}\n";
+        for full in [false, true] {
+            let inv = inventory(&[("base.ts", BASE), ("use.ts", user)], full);
+            let mut reasons = Vec::new();
+            resolve(&inv, &mut |r| {
+                if matches!(r.kind.as_str(), "CALLS" | "CONSTRUCTS") {
+                    reasons.push(r.reason.clone());
+                }
+            });
+            assert_eq!(reasons.len(), 2, "{reasons:?}");
+            assert!(
+                !reasons
+                    .iter()
+                    .any(|r| r == IMPORTED_ALIAS || r == SAME_FILE_ALIAS),
+                "full={full}: {reasons:?}"
+            );
         }
     }
 
