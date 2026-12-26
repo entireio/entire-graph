@@ -1,4 +1,4 @@
-stats files=2 parsed=2 symbols=15 relations=32 partial_failures=0 completeness=ok
+stats files=2 parsed=2 symbols=15 relations=34 partial_failures=0 completeness=ok
 languages Rust=semantic TOML=inventory-only
 file "Cargo.toml" TOML
 file "src/lib.rs" Rust
@@ -23,7 +23,9 @@ symbol Rust:src/lib.rs:function:chain_ref 14-14 "pub fn chain_ref() -> i32"
 symbol Rust:src/lib.rs:function:chain_free 15-15 "pub fn chain_free() -> i32"
 CALLS Rust:src/lib.rs:function:chain_free -> Rust:src/lib.rs:function:make_baz exact 0.92 file/symbol
 CALLS Rust:src/lib.rs:function:chain_free -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.78 file/symbol
+CALLS Rust:src/lib.rs:function:chain_ref -> Rust:src/lib.rs:method:Baz.bar type_inferred 0.81 file/symbol
 CALLS Rust:src/lib.rs:function:chain -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
+CALLS Rust:src/lib.rs:method:Foo.me -> Rust:src/lib.rs:method:Foo.bar type_inferred 0.81 file/symbol
 CONFIGURES TOML:Cargo.toml:section:package -> external:config:toml/package pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:edition -> external:config:toml/edition pattern 0.7 external/config
 CONFIGURES TOML:Cargo.toml:setting:name -> external:config:toml/name pattern 0.7 external/config
@@ -53,4 +55,4 @@ RETURNS_TYPE Rust:src/lib.rs:method:Baz.new -> Rust:src/lib.rs:struct:Baz exact 
 SIMILAR_TO Rust:src/lib.rs:method:Baz.bar -> Rust:src/lib.rs:method:Foo.bar pattern 1 workspace/symbol
 USES_TYPE Rust:src/lib.rs:function:make_baz -> Rust:src/lib.rs:struct:Baz exact 0.85 file/symbol
 USES_TYPE Rust:src/lib.rs:method:Baz.new -> Rust:src/lib.rs:struct:Baz exact 0.85 file/symbol
-records sha256 210973d25452c1737b1fa404b251cb9445a96cdd79b0b3e6861e31abef059869
+records sha256 5319252ba8725b91d004e3af5bcdfd6dddd88f3ba5b1c95b1f0b5f29bdd90416

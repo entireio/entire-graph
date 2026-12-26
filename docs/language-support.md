@@ -146,6 +146,21 @@ config governing a source references it.
 `extends` from a package in `node_modules` is not followed. The Go fallback
 reads only the repository-root config.
 
+A top-level `const` whose initialiser is a single identifier, as in
+`export const run = baseRun` or `const Store = BaseStore; export { Store }`,
+is an alias of what that identifier names: a call, a `new` expression or a
+class's `extends` clause that names the alias, in the same file or through
+an import, leads to the aliased function or class. The alias is a value, so
+an interface's `extends`, an `implements` clause and a type annotation keep
+naming the type of that name. Chains of such aliases are
+followed for at most eight steps; a longer chain, a cycle or an alias the
+importing file cannot see (one its module does not export under the
+imported name, exports only as a type, one reached through a type-only
+import or re-export, or one a nested binding of the same name hides at the
+call, `new` expression or `extends` clause) leads nowhere. A `const` initialised by a
+call, a member access, a type assertion or any other expression is a value
+of its own, not an alias.
+
 Vue single-file components support JavaScript, JSX, TypeScript and TSX in
 `<script>` and `<script setup>`. Script locations refer to the original
 `.vue` file. An unsupported inline script language produces a partial failure
@@ -166,6 +181,26 @@ variable annotation before a generic initializer, and a Python annotation
 before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
+
+## Go composite literals
+
+In the fast and full profiles, the Rust engine links a named composite
+literal to its type with `CONSTRUCTS`. For example, `&Batch[Item]{First: Item{}}`
+constructs both `Batch` and `Item`. The enclosing function, method or type
+declaration owns the edge. A package initializer or an alias declaration
+without its own symbol uses the file as its owner.
+An alias to a named type resolves to that type in the alias's declaration scope.
+
+Repeated literals from the same owner to the same type share one edge.
+When a conversion already produces that `CONSTRUCTS` edge, it retains its
+evidence alongside the literal sites. A qualified conversion reported as
+`CALLS` keeps its separate edge. In full, `composite_literal` evidence records
+the line and spelling of the written name, up to eight items per edge.
+
+The type must resolve to one visible declaration in lexical scope, the
+package or an imported package. A type parameter hides a package type with
+the same name. An empty `[]Item{}` constructs no `Item`, and an elided
+element such as `{}` in `[]Item{{}}` has no written name to resolve.
 
 ## OCaml local bindings
 
@@ -271,6 +306,106 @@ new.
 The Rust engine excludes method definition names from call scans, including
 methods in nested classes and modules. In the full profile, a resolved
 `Invoice.new` call targets the class’s `initialize` method.
+
+## Rust calls on a value built in the same expression
+
+In the full profile, a Rust method call whose receiver is a struct literal or
+an associated function's result, such as `Foo {}.bar()`, `Foo::new().bar()`
+or `Item::make().only_item()`, links to the method of the receiver's type.
+`Self` names the type of the enclosing `impl`, and parentheses and references
+around the receiver (`(&Baz::new()).bar()`) are seen through. A type
+written `r#Foo` is the type `Foo`; a raw method or function name such as
+`r#type` is matched as declared.
+
+A type written as a path resolves through the whole path from the scope where
+it is written: the inline modules and blocks of the file, `self::`, `super::`,
+`crate::` and the `use` declarations in scope, aliases included
+(`use m::Gear as Cog`). A type declared in a block shadows one of the same
+name outside it. A path into another file of the crate names a module as the
+Rust import resolver places files, from the crate's `Cargo.toml` (`src/a/b.rs`
+or `src/a/b/mod.rs` is the module `a::b`, a `[lib] path` moves the root, and
+`tests/`, `examples/`, `benches/` and `src/bin/` files are crates of their
+own). A path whose first segment names a package of this repository, by its
+`[package] name` with `-` read as `_` or by its `[lib] name`, resolves inside
+that crate the same way, as `use other_crate::Widget;` or
+`::other_crate::Widget::new()`. When no type of that name is declared at that
+module, as for a re-export, the call links only if the repository declares
+one Rust type of that name outside the file (inside the named crate, for a
+path into another package). A name brought in by a glob
+import from another file must be declared at that module. Beside glob imports
+of crates no package of the repository is, as in a test module with
+`use super::*;` and another crate's prelude, the one glob import of the
+repository that supplies the name names the type; two glob imports of the
+repository that may both supply it give no edge. A type from a crate
+no package of the repository is, or one that two packages are named, a
+prelude name such as `Vec`, a name no declaration or import in scope
+provides, a type parameter, a type alias or a name declared twice (as under
+`#[cfg]`) gives no edge, and so does any path for which more than one type
+remains possible.
+
+For the type of the value a call is made on, the syntax tree gives one of
+three answers, and both the chained form (`Foo::make().bar()`) and the
+let-bound form (`let x = Foo::make(); x.bar()`) act on it alike:
+
+- **Known**: a repository type. The call links to that type's method.
+- **Outside**: certainly no repository type. The call gets no edge. This is
+  the answer for a path into a crate no package of the repository is (as
+  `othercrate::Widget::new()`, though the repository declares a `Widget`),
+  a type parameter, a declared `Result` or `Option` that is not unwrapped,
+  and a function with no return type, a unit, primitive, tuple, array,
+  slice, raw pointer, function or never return type, or an `async fn`.
+- **Unknown**: anything else the tree cannot decide. The call is resolved as
+  it was before the tree read it, by the receiver's name, so it keeps or
+  lacks the edge it had then.
+
+An associated call's result has the type its declaration names, resolved
+where the function is declared, so the type may be imported there and not at
+the call. Type arguments are dropped (`Wrapper` for `-> Wrapper<Item>`). A
+reference, `Box<T>`, `Rc<T>`, `Arc<T>` and `Pin<P>` are seen through, nested
+too (`-> Arc<Self>` and `-> Pin<Box<Self>>` are `Self`), because a method call
+dereferences them. `Self::Output` is the type the enclosing `impl` declares
+for `Output`. A declared `Result<T, E>` or `Option<T>`, as the prelude's or
+under a path or alias of that name in another crate such as `io::Result<T>`,
+has the type `T` once `?`, `.unwrap()`
+or `.expect(..)` unwraps it (`Foo::open()?.bar()`,
+`let x = Foo::open().unwrap();`). The answer is Unknown for `impl Trait`,
+`dyn Trait`, a type alias, any other generic type of another crate such as
+`Vec<Self>` or `Cow<Foo>` (it may dereference to a repository type), a
+`Result`, `Option`, `Box`, `Rc`, `Arc` or `Pin` that the scope may resolve to
+a type or alias of the repository rather than the prelude or another crate
+(a declaration, an import or a glob import of the repository that supplies
+the name, also a repository alias of the standard `Result`), an
+associated type the `impl` does not declare, a function the type does not
+declare (such as a derived `default()`), a crate that two packages of the
+repository are named, a prelude name, a name declared twice (as under
+`#[cfg]`), a name two glob imports may supply and one a glob the module
+cannot follow may supply. `extern crate a as b;` makes `b::` a path into `a`.
+A method a `Box`, `Rc`, `Arc` or `Pin` answers itself, such as `clone` on a
+function returning `Arc<Self>`, is Unknown, in the chained form and on a value
+bound with `let` alike, and is resolved as before; other methods on that
+value stay Known, whether it is bound directly (`let x = Held::shared();`) or
+through `&` or parentheses (`let x = &Held::shared();`). `Self` in a
+trait or in a function item nested in a body names nothing. A call inside a nested function
+item is attributed to that item only, not to the function around it.
+
+Inside a macro invocation, the tree reads call chains only in the arguments
+of the standard macros that evaluate them as expressions: the printing and
+formatting family (`print!`, `println!`, `eprint!`, `eprintln!`, `format!`,
+`format_args!`, `write!`, `writeln!`), the assertion family (`assert!`,
+`assert_eq!`, `assert_ne!` and their `debug_` forms), `dbg!`, `vec!`, the
+scrutinee and the guard of `matches!`, the messages of `panic!`, `todo!`,
+`unimplemented!` and `unreachable!`, and `try!`. A bare name counts unless
+the file defines or imports a macro of that name or a `macro_rules!` macro
+anywhere in the repository declares it; a path through `std`, `core` or
+`alloc` (`std::println!`) counts unless the file declares a module or import
+of that name, and `::std::` always counts. The tokens of the standard macros
+that do not evaluate them (`stringify!`, `concat!`, `env!`, `include!` and
+the like), under the same conditions, of a `macro_rules!` body and of
+attributes give no call-chain edge. The tokens of any other macro, a
+`macro_rules!` macro of the repository, a macro of another crate or a name the
+repository defines nowhere, are not known to be expressions: calls in them are
+resolved as before the tree read them. Call chains outside every macro are
+read as before.
 
 ## Overrides and interface calls
 

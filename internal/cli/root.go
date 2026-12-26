@@ -447,6 +447,10 @@ func dispatch(ctx context.Context, opts Options, args []string) error {
 		fmt.Fprintln(opts.Stdout, opts.Version)
 		return nil
 	case "help", "--help", "-h":
+		if args[0] == "help" && len(args) == 2 {
+			renderCommandHelp(opts.Stdout, args[1])
+			return nil
+		}
 		printHelp(opts.Stdout)
 		return nil
 	case "init-agents":

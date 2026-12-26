@@ -264,6 +264,12 @@ func (p *rustProvider) decode(ctx context.Context, v any) error {
 	return nil
 }
 
+// The companion classifies ambiguous sources it parses and also inspects
+// the prefix of a skipped Pascal include.
+func (r *providerFileResult) mayBeUnclassified() bool {
+	return pascalInclude(r.path, r.language) || (r.parsed && rustMayDeclineSource(r.path, r.language))
+}
+
 func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult) error) error {
 	var header []int
 	if err := p.decode(ctx, &header); err != nil {
@@ -296,8 +302,7 @@ func (p *rustProvider) files(ctx context.Context, reduce func(providerFileResult
 				return err
 			}
 			if f.Unclassified {
-				canDecline := pascalInclude(r.path, r.language) || (r.parsed && rustMayDeclineSource(r.path, r.language))
-				if rustHostPath(f.ID) != r.file.ID || !canDecline || r.reused || f.Language != "" || f.Count == nil || *f.Count != 0 {
+				if rustHostPath(f.ID) != r.file.ID || !r.mayBeUnclassified() || r.reused || f.Language != "" || f.Count == nil || *f.Count != 0 {
 					return fmt.Errorf("unexpected unclassified Rust source %q", r.path)
 				}
 				// Flow ordinals cover only the files retained for resolution.

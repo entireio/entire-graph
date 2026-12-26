@@ -74,7 +74,7 @@ above a Markdown heading of the same name.
 
 | Command | What it does |
 | --- | --- |
-| `setup` | Writes `.entire/agent-guide.md` and managed blocks in `AGENTS.md`/`CLAUDE.md`. Registers a Claude Code `SubagentStart` hook by default and offers an optional status line. See [agent activation](agents.md). |
+| `setup` | Standard setup writes the shared guide and managed blocks in `AGENTS.md` and `CLAUDE.md`, registers a Claude Code `SubagentStart` hook by default and offers an optional status line. `setup detect` checks for Codex on `PATH`. [`setup install codex` and `setup uninstall codex`](agents.md#codex) manage only `AGENTS.md` and `.entire/agent-guide.md`. Preview either action with `--dry-run`. |
 | `agent-guide` | Prints the operating guide `setup` installs, for inspection or piping elsewhere. |
 | `index` | Prewarms one committed-tree cache variant before a batch of `--head` queries. Defaults to `--profile full`; see the [operations cache guide](operations.md#cache). `--strict` exits 4 on any structural failure, after caching the partial graph. |
 | `capabilities` | Reports semantic vs inventory-only languages, relation types, profiles, and features as JSON, plus `identity_revisions`: the core identity revision and each language's own, from which `identity_revision` is derived. Feature-detect with this before relying on a relation family. |
@@ -91,6 +91,30 @@ default**; `--head` switches to the committed tree.
 | `explain` | Resolves symbols named by a failing build or test into definitions and context. |
 | `neighbors` | Direct relations of one symbol (`--relation`, `--direction`, `--depth 1\|2`). Ambiguous names return a definition list; disambiguate with `--file`. |
 | `impact` | By default, two hops of callers plus callees, types, readers of a constant, data flows, co-change and siblings, and the files that import the symbol when any do. Use `--depth N` above two or `--depth all` for [dependency paths and tests](#dependency-paths-and-tests). |
+
+Use `--in <dir>` with `query` or `neighbors` to search one directory and its
+descendants. The directory is relative to `--repo`. Paths in the answer
+remain relative to that same root. For example, `--in api` includes
+`api/worker/nest.py` and excludes `api-old/legacy.py`.
+
+```sh
+entire graph query --repo . --in internal/cli --top-k 3 "parse arguments"
+entire graph neighbors --repo . --in internal/cli --symbol parseNeighborFlags --direction in
+```
+
+`query` limits the search corpus before selecting files and ranking results.
+`neighbors` limits both the matching definitions and the endpoints of
+recorded relations before disambiguation, limits and two-hop paths. Keep
+`--file` relative to the repository root. Omit `--in` to follow relations
+across the directory boundary. The JSON response keeps repository-wide
+diagnostics. `completeness_scope` still classifies them by the language of
+the matching definitions.
+
+Both commands check the selected view after ignore rules. A directory
+with no indexed files, including a missing directory or a file passed as
+a directory, gives an error (exit 1). A valid directory with no matching
+result or definition gives the usual miss (exit 2). Use `--in .` for the
+whole repository. Absolute paths and paths that escape the root are invalid.
 
 `neighbors` and `impact` accept `--symbol` more than once. Each name is
 answered as its own lookup, in order: JSON as one object per line, text under
@@ -487,7 +511,7 @@ Stream and record formats are specified in
 | `doctor` | Checks the provider environment and reports its no-egress policy, plus the cache location and size (`--cache-dir` selects the root). Fails when the Rust engine is missing, does not start, or does not complete a provider exchange of this wrapper's protocol version, and warns about a second `entire` on PATH. `--repo DIR` also fails when that repository's guide or Claude Code hook is missing, stale or unresolvable, including from a linked worktree. `--assert "<command line>"` validates flags without running the command. |
 | `cache prune` | Removes cache artifacts unwritten for `--older-than` (default `30d`), staging files left by killed runs, and older idle version directories. `--dry-run` reports without removing. |
 | `version` | Prints the installed version. `--json` also reports the provider and parser identity revision. |
-| `help` | Lists public commands. Use `<command> --help` for command-specific flags. |
+| `help` | Lists public commands. Use `help setup` or `setup --help` to see setup actions and flags. |
 
 ## Report
 
