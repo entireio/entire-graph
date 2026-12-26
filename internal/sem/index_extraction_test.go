@@ -103,7 +103,14 @@ import greet from './lib'
 			return
 		}
 	}
-	index(t, dir, "other-version", false, 0)
+	// Another provider version keeps every file's frames (the engine term and
+	// the revisions identify them; see writeCacheEngine), but not the
+	// snapshot, which records the version.
+	var reused int
+	header, hit, err := PreindexProviderSummary(t.Context(), repo, "other-version", ProviderSnapshotOptions{Profile: ProfileFull, IndexFilesReused: &reused}, dir)
+	if err != nil || hit || reused == 0 || reused != header.Stats.Files {
+		t.Fatalf("other provider version: hit=%v reused=%d of %d err=%v, want a miss reusing every file", hit, reused, header.Stats.Files, err)
+	}
 }
 
 func TestIndexExtractionCorruptPack(t *testing.T) {
@@ -154,7 +161,7 @@ func TestIndexExtractionRejectedFramesRecapture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), "test", optsKey)
+	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), optsKey)
 	c.start()
 	d, ok := c.previous["app.go"]
 	if !ok {
@@ -386,7 +393,7 @@ func TestIndexResolutionMissingFragment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), "missing", policy)
+	c := newIndexExtraction(t.Context(), dir, repo, repoKey(t.Context(), repo), policy)
 	c.start()
 	d := c.previous["app.go"]
 	if len(d.Resolution) == 0 {
