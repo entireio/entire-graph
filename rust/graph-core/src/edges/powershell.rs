@@ -34,6 +34,7 @@ fn bind<'a, K: std::hash::Hash + Eq>(
 }
 
 struct LiteralPath {
+    name: String,
     path: String,
     script_relative: bool,
 }
@@ -45,11 +46,24 @@ fn literal(text: &str) -> Option<LiteralPath> {
 }
 
 fn static_path(text: &str) -> Option<LiteralPath> {
-    let path = match text.chars().next()? {
-        quote @ ('\'' | '"') => text[1..].strip_suffix(quote)?,
-        _ => text,
+    let name = match text.chars().next()? {
+        quote @ ('\'' | '"') => {
+            // Only the matching delimiter needs doubling. A lone inner
+            // delimiter would mean this is not a single string literal.
+            let mut chars = text[1..].strip_suffix(quote)?.chars();
+            let mut value = String::new();
+            while let Some(ch) = chars.next() {
+                if ch == quote && chars.next() != Some(quote) {
+                    return None;
+                }
+                value.push(ch);
+            }
+            value
+        }
+        _ if text.contains(['"', '\'']) => return None,
+        _ => text.to_owned(),
     };
-    let mut path = path.replace('\\', "/").to_lowercase();
+    let mut path = name.replace('\\', "/").to_lowercase();
     let mut script_relative = false;
     if !text.starts_with('\'') {
         for prefix in ["$psscriptroot/", "${psscriptroot}/"] {
@@ -61,8 +75,12 @@ fn static_path(text: &str) -> Option<LiteralPath> {
                 break;
             }
         }
+        if path.contains(['$', '`']) {
+            return None;
+        }
     }
-    (!path.is_empty() && !path.contains(['$', '`', '*', '?', '"', '\''])).then_some(LiteralPath {
+    (!path.is_empty() && !path.contains(['*', '?'])).then_some(LiteralPath {
+        name,
         path,
         script_relative,
     })
@@ -178,6 +196,25 @@ impl<'a> Index<'a> {
             ""
         };
         let spec = spec.path;
+        // A bare module name must be unique across the repository. Trying
+        // root-relative candidates first would silently prefer a root copy.
+        if module && !spec.contains('/') {
+            let name = spec
+                .strip_suffix(".psm1")
+                .or_else(|| spec.strip_suffix(".psd1"))
+                .unwrap_or(&spec);
+            if let Some(location) = self.modules.get(name) {
+                let base = location.as_ref()?;
+                let suffix = &spec[name.len()..];
+                if !suffix.is_empty() {
+                    return *self.paths.get(&format!("{base}{suffix}"))?;
+                }
+                return *self
+                    .paths
+                    .get(&format!("{base}.psd1"))
+                    .or_else(|| self.paths.get(&format!("{base}.psm1")))?;
+            }
+        }
         let path = modules::clean(&base.to_lowercase(), &spec);
         if let Some(target) = self.paths.get(&path) {
             if !module && path.ends_with(".psd1") {
@@ -196,23 +233,6 @@ impl<'a> Index<'a> {
                 if let Some(target) = self.paths.get(&candidate) {
                     return *target;
                 }
-            }
-            if !spec.contains('/') {
-                let (name, ext) = if let Some(name) = spec.strip_suffix(".psm1") {
-                    (name, "psm1")
-                } else if let Some(name) = spec.strip_suffix(".psd1") {
-                    (name, "psd1")
-                } else {
-                    (spec.as_str(), "")
-                };
-                let base = self.modules.get(name)?.as_ref()?;
-                if !ext.is_empty() {
-                    return *self.paths.get(&format!("{base}.{ext}"))?;
-                }
-                return *self
-                    .paths
-                    .get(&format!("{base}.psd1"))
-                    .or_else(|| self.paths.get(&format!("{base}.psm1")))?;
             }
         }
         None
@@ -561,8 +581,11 @@ impl<'a> Index<'a> {
                 let Invocation::Module(import) = &cmd.kind else {
                     continue;
                 };
-                let name = import.path.trim_matches(['\'', '"']);
-                if static_path(&import.path).is_none() || !unbound.insert(name.to_lowercase()) {
+                let Some(spec) = static_path(&import.path) else {
+                    continue;
+                };
+                let name = spec.name;
+                if !unbound.insert(name.to_lowercase()) {
                     continue;
                 }
                 emit(Relation {
@@ -576,7 +599,7 @@ impl<'a> Index<'a> {
                     resolution: "name_only".into(),
                     target_kind: "external".into(),
                     evidence: vec![Evidence::new(
-                        "import", &file.path, cmd.line, cmd.line, name,
+                        "import", &file.path, cmd.line, cmd.line, &name,
                     )],
                     provenance: "EXTRACTED".into(),
                     ..Default::default()
@@ -948,6 +971,70 @@ Get-Thing"#,
     }
 
     #[test]
+    fn bare_module_names_do_not_prefer_a_root_copy() {
+        for (command, name) in [
+            ("using module", "Mosaic"),
+            ("Import-Module -Name", "MOSAIC"),
+            ("Import-Module", "Mosaic.psm1"),
+        ] {
+            for root in ["Mosaic.psm1", "Mosaic/Mosaic.psm1"] {
+                let edges = run(&[
+                    ("run.ps1", &format!("{command} {name}\nGet-Tile")),
+                    (root, "function Get-Tile {}"),
+                    ("nested/Mosaic.psm1", "function Get-Tile {}"),
+                ]);
+                assert_eq!(edges.len(), 1, "{command}, {root}: {edges:?}");
+                assert_eq!(edges[0].kind, "IMPORTS");
+                assert_eq!(edges[0].resolution, "name_only");
+                assert_eq!(edges[0].to_id, format!("external:import:{name}"));
+            }
+        }
+        let edges = run(&[
+            ("run.ps1", "Import-Module ./Mosaic.psm1\nGet-Tile"),
+            ("Mosaic.psm1", "function Get-Tile {}"),
+            ("nested/Mosaic.psm1", "function Get-Tile {}"),
+        ]);
+        assert_eq!(edges.len(), 2, "{edges:?}");
+        assert_eq!(edges[0].to_id, "Mosaic.psm1");
+        assert_eq!(edges[1].to_id, ":PowerShell:Mosaic.psm1:function:Get-Tile");
+    }
+
+    #[test]
+    fn quoted_module_paths_preserve_literal_characters() {
+        for command in ["using module", "Import-Module -Name"] {
+            let edges = run(&[
+                (
+                    "run.ps1",
+                    &format!(
+                        r#"{command} "./O'Brien.psm1"
+{command} './With$Tag.psm1'
+{command} './Can''t$Find.psm1'
+Get-Book
+Get-Tag"#
+                    ),
+                ),
+                ("O'Brien.psm1", "function Get-Book {}"),
+                ("With$Tag.psm1", "function Get-Tag {}"),
+            ]);
+            let targets: Vec<_> = edges
+                .iter()
+                .map(|r| (r.kind.as_str(), r.to_id.as_str()))
+                .collect();
+            assert_eq!(
+                targets,
+                [
+                    ("IMPORTS", "O'Brien.psm1"),
+                    ("IMPORTS", "With$Tag.psm1"),
+                    ("IMPORTS", "external:import:./Can't$Find.psm1"),
+                    ("CALLS", ":PowerShell:O'Brien.psm1:function:Get-Book"),
+                    ("CALLS", ":PowerShell:With$Tag.psm1:function:Get-Tag"),
+                ],
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
     fn only_static_module_arguments_and_standalone_directives_are_imports() {
         let edges = run(&[
             (
@@ -957,6 +1044,7 @@ using assembly Tools
 using module $variable
 using module @{ModuleName='Tools'}
 using module "$PSScriptRoot/Tools.psm1"
+using module "./With$Tag.psm1"
 # using module Tools
 & using module Tools
 Write-Output 'using module Tools'
@@ -967,9 +1055,12 @@ Import-Module (Get-Name)
 Import-Module @options
 Import-Module -Name @{ModuleName='Tools'}
 Import-Module "$dir/Tools.psm1"
+Import-Module "./With$Tag.psm1"
+Get-Tag
 Get-Thing"#,
             ),
             ("Tools.psm1", "function Get-Thing {}"),
+            ("With$Tag.psm1", "function Get-Tag {}"),
         ]);
         assert!(edges.is_empty(), "{edges:?}");
     }

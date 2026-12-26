@@ -186,8 +186,9 @@ fn using_directives(statements: &[Node], src: &[u8], script: &mut Script) -> usi
         let Some(path) = module_path(arg, src) else {
             continue;
         };
-        // Directives are processed before variables are available.
-        if path.contains('$') {
+        // Directives run before variables are available. Single-quoted
+        // strings do not interpolate variables.
+        if !path.starts_with('\'') && path.contains('$') {
             continue;
         }
         script.commands.push(Command {
