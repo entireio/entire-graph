@@ -15,6 +15,11 @@ import (
 // macOS TMPDIR adds several components to every path safety check. Keep custom
 // roots, including the one inherited by subprocess tests.
 func Run(run func() int, useCompanion bool) int {
+	// Allocate the Git trace only after selecting the private temporary root.
+	return runWithTempDir(func() int { return OfflineGit(run) }, useCompanion)
+}
+
+func runWithTempDir(run func() int, useCompanion bool) int {
 	tmp := filepath.Clean(os.TempDir())
 	shallow, _ := filepath.Match("/var/folders/*/*/T", strings.TrimPrefix(tmp, "/private"))
 	shallow = shallow && runtime.GOOS == "darwin"
