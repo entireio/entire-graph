@@ -1,0 +1,60 @@
+{
+  "cli_version": "0.14.2-nightly.202612240615.360fff117",
+  "checkpoint_id": "9ab8a0296bec",
+  "strategy": "manual-commit",
+  "branch": "graph/3584-objective-cpp",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/added/3584-objective-cpp.md",
+    "docs/language-support.md",
+    "docs/snapshot-format.md",
+    "internal/corpus/corpus_test.go",
+    "internal/sem/identity_revision_test.go",
+    "internal/sem/language_matrix_test.go",
+    "internal/sem/provider.go",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/full_calls/objc.rs",
+    "rust/graph-core/src/edges/full_calls/objc/objcpp.rs",
+    "rust/graph-core/src/lib.rs",
+    "rust/graph-core/src/model.rs",
+    "rust/graph-core/src/stream.rs",
+    "rust/graph-core/src/symbols.rs",
+    "rust/graph-core/src/syntax/c_family.rs",
+    "rust/graph-core/src/syntax/c_family/objcpp.rs",
+    "rust/graph-core/src/syntax/c_family/objcpp/native.rs",
+    "rust/graph-core/src/syntax/c_family/objcpp/tests.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/9a/b8a0296bec/0/metadata.json",
+      "transcript": "/9a/b8a0296bec/0/full.jsonl",
+      "compact_transcript": "/9a/b8a0296bec/0/transcript.jsonl",
+      "content_hash": "/9a/b8a0296bec/0/content_hash.txt",
+      "prompt": "/9a/b8a0296bec/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 1266,
+    "cache_creation_tokens": 0,
+    "cache_read_tokens": 512963,
+    "output_tokens": 512,
+    "api_call_count": 3
+  },
+  "redaction": {
+    "replacements": 55,
+    "layers": {
+      "betterleaks": 146,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 3,
+      "credentialed_uri": 36,
+      "entropy": 14,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "bc9e93820abf449cefcb159aed45ba9e10a247e9"
+  ]
+}
