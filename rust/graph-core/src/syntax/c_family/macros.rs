@@ -200,8 +200,11 @@ fn first_identifier(arg: &[u8], grammar: *const c_void) -> Option<&[u8]> {
     for _ in 0..LIMIT {
         let children = n.all_children();
         if children.is_empty() {
-            return matches!(n.ty(), b"identifier" | b"type_identifier")
-                .then(|| &arg[n.start()..n.end()]);
+            return matches!(
+                n.ty(),
+                b"identifier" | b"type_identifier" | b"primitive_type"
+            )
+            .then(|| &arg[n.start()..n.end()]);
         }
         n = children
             .into_iter()
@@ -361,9 +364,15 @@ pub(in crate::syntax) fn type_arguments(
 // not recovered.
 const POSSIBLE: usize = 16;
 
+// Closing a conditional merges each name it changed into the one around it,
+// so a change is merged once per enclosing conditional. With conditionals
+// nested deeper than this nothing in the file is recovered, which keeps the
+// replay linear in the tokens.
+const DEPTH: usize = 32;
+
 // The replay takes at most this many steps. Past them nothing in the file is
-// recovered, as if it had no declaration macros. Every step is bounded by a
-// constant, and the steps are linear in the tokens, so only a file far beyond
+// recovered, as if it had no declaration macros. Each step is bounded by a
+// constant and the steps are linear in the tokens, so only a file far beyond
 // any real header reaches this.
 const BUDGET: usize = 1 << 26;
 
@@ -401,6 +410,9 @@ fn replay(
                 replay.set(name, types.as_ref().map(|_| vec![i]));
             }
             Token::Undefine(_, name) => replay.set(name, None),
+            Token::Open(_) if replay.frames.len() == DEPTH => {
+                return (Vec::new(), replay.steps);
+            }
             Token::Open(_) => replay.frames.push(Frame {
                 start: replay.undo.len(),
                 ..Frame::default()
@@ -652,7 +664,7 @@ mod tests {
         // Each shape with twice the directives takes at most twice the
         // steps, plus a constant.
         let repeat = |n: usize, f: &dyn Fn(usize) -> String| (0..n).map(f).collect::<String>();
-        let shapes: [(&str, &dyn Fn(usize) -> String); 7] = [
+        let shapes: [(&str, &dyn Fn(usize) -> String); 8] = [
             ("redefined under #ifdef", &|n| {
                 format!(
                     "{TYPE}{}D(p, int *);\nint x = ;\n",
@@ -688,6 +700,14 @@ mod tests {
                     ))
                 )
             }),
+            ("many names in nested conditionals", &|n| {
+                format!(
+                    "{}{}{}",
+                    repeat(n, &|i| format!("#ifdef X{i}\n")),
+                    repeat(n, &|i| format!("#define D{i}(name, t) static t *name\n")),
+                    repeat(n, &|_| "#endif\n".into())
+                )
+            }),
             ("many names under one conditional", &|n| {
                 format!(
                     "#ifdef A\n{}#endif\n",
@@ -699,7 +719,7 @@ mod tests {
             ("many calls", &|n| {
                 format!(
                     "{TYPE}{}{}",
-                    repeat(16, &|i| format!("#ifdef X{i}\n{TYPE}#endif\n")),
+                    repeat(15, &|i| format!("#ifdef X{i}\n{TYPE}#endif\n")),
                     repeat(n, &|i| format!("D(p{i}, int *);\n"))
                 )
             }),

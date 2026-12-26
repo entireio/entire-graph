@@ -1269,6 +1269,11 @@ mod tests {
                 [false, false],
             ),
             (
+                "#undef of a name the grammar reads as a type",
+                "#define size_t(name, t) static t *name\n#undef size_t // done\nsize_t(p, int *);\n",
+                [false, false],
+            ),
+            (
                 "#undef of another name, commented",
                 &format!("{TYPE}#undef E // D\n{USE}"),
                 [true, true],
@@ -1280,7 +1285,7 @@ mod tests {
     fn declaration_macro_possible_definitions_are_bounded() {
         // Sixteen definitions that all take the type may be in effect at a
         // call; with one more the name may be anything and the call keeps
-        // its error.
+        // its error. Conditionals nested deeper than 32 recover nothing.
         const TYPE: &str = "#define D(name, t) static t *name\n";
         let blocks = |n: usize| {
             (0..n)
@@ -1288,6 +1293,24 @@ mod tests {
                 .collect::<String>()
         };
         assert_declaration_macro_cases(&[
+            (
+                "nested 32 deep",
+                &format!(
+                    "{}{TYPE}D(p, int *);\n{}",
+                    "#ifdef A\n".repeat(32),
+                    "#endif\n".repeat(32)
+                ),
+                [true, true],
+            ),
+            (
+                "nested 33 deep",
+                &format!(
+                    "{}{TYPE}D(p, int *);\n{}",
+                    "#ifdef A\n".repeat(33),
+                    "#endif\n".repeat(33)
+                ),
+                [false, false],
+            ),
             (
                 "sixteen",
                 &format!("{TYPE}{}D(p, int *);\n", blocks(15)),
