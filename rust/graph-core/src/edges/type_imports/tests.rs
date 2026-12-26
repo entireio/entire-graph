@@ -4403,6 +4403,51 @@ fn c() void { // [c]
     }
 }
 
+// `@This()` names the innermost container enclosing it. In an anonymous
+// container, such as the struct a generic function returns, it names no
+// type symbol: unknown, never the enclosing named type, so `Self.helper()`
+// there gets no edge to that type's `helper`. In a named container it is
+// that container.
+#[test]
+fn zig_this_in_an_anonymous_container_names_no_enclosing_type() {
+    let source = r#"const Outer = struct {
+    fn helper() void {} // [Outer.helper]
+    fn Gen(comptime T: type) type {
+        _ = T;
+        return struct {
+            const Self = @This();
+            fn run() void { // [run]
+                Self.helper();
+            }
+        };
+    }
+};
+const Named = struct {
+    const Me = @This();
+    fn tool() void {} // [Named.tool]
+    fn use() void { // [Named.use]
+        Me.tool();
+    }
+};
+"#;
+    for full in [false, true] {
+        let edges = zig_edges(full, &[("this.zig", source)]);
+        let calls = |mark: &str| -> Vec<_> {
+            edges("this.zig", line_of(source, &format!("// [{mark}]")))
+                .into_iter()
+                .filter(|(kind, _, _)| kind == "CALLS")
+                .map(|(_, _, to)| to)
+                .collect()
+        };
+        assert_eq!(calls("run"), [], "full={full}");
+        assert_eq!(
+            calls("Named.use"),
+            [("this.zig".to_string(), line_of(source, "// [Named.tool]"))],
+            "full={full}"
+        );
+    }
+}
+
 // The line of `needle` in `source`, which must hold it once.
 fn line_of(source: &str, needle: &str) -> usize {
     let found: Vec<_> = source

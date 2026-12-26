@@ -1,10 +1,11 @@
-stats files=5 parsed=5 symbols=20 relations=43 partial_failures=0 completeness=ok
+stats files=6 parsed=6 symbols=27 relations=56 partial_failures=0 completeness=ok
 languages Zig=semantic
 file "gen.zig" Zig
 file "gen2.zig" Zig
 file "helper.zig" Zig
 file "shadowfile.zig" Zig
 file "shadowstd.zig" Zig
+file "this.zig" Zig
 symbol Zig:gen.zig:function:Gen 1-8 "fn Gen(comptime T: type) type"
 symbol Zig:gen.zig:struct:Inner 4-6 "const Inner = struct { fn init() void {} }" in Zig:gen.zig:function:Gen
 symbol Zig:gen.zig:method:Inner.init 5-5 "fn init() void" qualified "Inner.init" in Zig:gen.zig:struct:Inner
@@ -25,6 +26,13 @@ symbol Zig:shadowstd.zig:struct:B 2-9 "const B = struct { const Inner = struct {
 symbol Zig:shadowstd.zig:struct:Inner 3-5 "const Inner = struct { fn init() void {} }" in Zig:shadowstd.zig:struct:B
 symbol Zig:shadowstd.zig:method:Inner.init 4-4 "fn init() void" qualified "Inner.init" in Zig:shadowstd.zig:struct:Inner
 symbol Zig:shadowstd.zig:method:B.make 6-8 "fn make() void" qualified "B.make" in Zig:shadowstd.zig:struct:B
+symbol Zig:this.zig:struct:Outer 1-12 "const Outer = struct { fn helper() void {} fn Gen(comptime T: type) type { _ = T; return struct { const Self = @This(); fn run() void { Self.helper(); } }; } }"
+symbol Zig:this.zig:method:Outer.helper 2-2 "fn helper() void" qualified "Outer.helper" in Zig:this.zig:struct:Outer
+symbol Zig:this.zig:method:Outer.Gen 3-11 "fn Gen(comptime T: type) type" qualified "Outer.Gen" in Zig:this.zig:struct:Outer
+symbol Zig:this.zig:method:Outer.run 7-9 "fn run() void" qualified "Outer.run" in Zig:this.zig:struct:Outer
+symbol Zig:this.zig:struct:Named 13-19 "const Named = struct { const Me = @This(); fn tool() void {} fn use() void { Me.tool(); } }"
+symbol Zig:this.zig:method:Named.tool 15-15 "fn tool() void" qualified "Named.tool" in Zig:this.zig:struct:Named
+symbol Zig:this.zig:method:Named.use 16-18 "fn use() void" qualified "Named.use" in Zig:this.zig:struct:Named
 CALLS Zig:gen.zig:function:b2 -> Zig:gen.zig:method:Inner.init exact 0.82 file/symbol
 CALLS Zig:gen.zig:function:b2 -> Zig:helper.zig:function:init name_only 0.68 workspace/symbol
 CALLS Zig:gen.zig:function:b -> Zig:gen.zig:function:Gen exact 0.92 file/symbol
@@ -35,6 +43,7 @@ CALLS Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Wrap.Gen exact 0.82 file/sy
 CALLS Zig:shadowfile.zig:function:top -> Zig:helper.zig:function:init import_resolved 0.86 module/symbol
 CALLS Zig:shadowfile.zig:method:B.make -> Zig:shadowfile.zig:method:Inner.init exact 0.82 file/symbol
 CALLS Zig:shadowstd.zig:method:B.make -> Zig:shadowstd.zig:method:Inner.init exact 0.82 file/symbol
+CALLS Zig:this.zig:method:Named.use -> Zig:this.zig:method:Named.tool exact 0.92 file/symbol
 CALLS file:gen.zig -> Zig:gen.zig:function:Gen exact 0.8 file/symbol
 CONTAINS Zig:gen.zig:function:Gen -> Zig:gen.zig:struct:Inner exact 1 file/symbol
 CONTAINS Zig:gen.zig:struct:Inner -> Zig:gen.zig:method:Inner.init exact 1 file/symbol
@@ -47,6 +56,11 @@ CONTAINS Zig:shadowfile.zig:struct:Inner -> Zig:shadowfile.zig:method:Inner.init
 CONTAINS Zig:shadowstd.zig:struct:B -> Zig:shadowstd.zig:method:B.make exact 1 file/symbol
 CONTAINS Zig:shadowstd.zig:struct:B -> Zig:shadowstd.zig:struct:Inner exact 1 file/symbol
 CONTAINS Zig:shadowstd.zig:struct:Inner -> Zig:shadowstd.zig:method:Inner.init exact 1 file/symbol
+CONTAINS Zig:this.zig:struct:Named -> Zig:this.zig:method:Named.tool exact 1 file/symbol
+CONTAINS Zig:this.zig:struct:Named -> Zig:this.zig:method:Named.use exact 1 file/symbol
+CONTAINS Zig:this.zig:struct:Outer -> Zig:this.zig:method:Outer.Gen exact 1 file/symbol
+CONTAINS Zig:this.zig:struct:Outer -> Zig:this.zig:method:Outer.helper exact 1 file/symbol
+CONTAINS Zig:this.zig:struct:Outer -> Zig:this.zig:method:Outer.run exact 1 file/symbol
 DEFINES file:gen.zig -> Zig:gen.zig:function:Gen exact 1 file/symbol
 DEFINES file:gen.zig -> Zig:gen.zig:function:b exact 1 file/symbol
 DEFINES file:gen.zig -> Zig:gen.zig:function:b2 exact 1 file/symbol
@@ -67,5 +81,12 @@ DEFINES file:shadowstd.zig -> Zig:shadowstd.zig:method:B.make exact 1 file/symbo
 DEFINES file:shadowstd.zig -> Zig:shadowstd.zig:method:Inner.init exact 1 file/symbol
 DEFINES file:shadowstd.zig -> Zig:shadowstd.zig:struct:B exact 1 file/symbol
 DEFINES file:shadowstd.zig -> Zig:shadowstd.zig:struct:Inner exact 1 file/symbol
+DEFINES file:this.zig -> Zig:this.zig:method:Named.tool exact 1 file/symbol
+DEFINES file:this.zig -> Zig:this.zig:method:Named.use exact 1 file/symbol
+DEFINES file:this.zig -> Zig:this.zig:method:Outer.Gen exact 1 file/symbol
+DEFINES file:this.zig -> Zig:this.zig:method:Outer.helper exact 1 file/symbol
+DEFINES file:this.zig -> Zig:this.zig:method:Outer.run exact 1 file/symbol
+DEFINES file:this.zig -> Zig:this.zig:struct:Named exact 1 file/symbol
+DEFINES file:this.zig -> Zig:this.zig:struct:Outer exact 1 file/symbol
 SIMILAR_TO Zig:shadowfile.zig:method:B.make -> Zig:shadowstd.zig:method:B.make pattern 1 workspace/symbol
-records sha256 9c944d1166879a01bebe08cc956cef35deb6bcba04cb7b7dae4670b02125192f
+records sha256 986b8c251e07493273244aea99bf3eae10c6af9a329155daeaa01725cc463cd2

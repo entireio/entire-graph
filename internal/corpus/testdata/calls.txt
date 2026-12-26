@@ -53,7 +53,7 @@ cases/zig-nested-type-lookup A Zig nested type name binds from the innermost enc
 - Zig:nested.zig:method:E.other -> Zig:nested.zig:method:Inner.init#sig:893d23d26e99066c
 + Swift:control.swift:method:Right.make -> Swift:control.swift:method:Item.build#sig:e3627ae51003a43e#2
 
-cases/zig-path-scopes A Zig name is looked up from the innermost enclosing scope outwards, so a container's own Inner hides a file-level import alias of that name, and a call through a generic type path keeps the general rules
+cases/zig-path-scopes A Zig name is looked up from the innermost enclosing scope outwards, so a container's own Inner hides a file-level import alias of that name, a call through a generic type path keeps the general rules, and @This() in an anonymous container never names an enclosing named type
 + Zig:shadowfile.zig:method:B.make -> Zig:shadowfile.zig:method:Inner.init exact
 - Zig:shadowfile.zig:method:B.make -> Zig:helper.zig:function:init
 + Zig:shadowfile.zig:function:top -> Zig:helper.zig:function:init import_resolved
@@ -63,6 +63,8 @@ cases/zig-path-scopes A Zig name is looked up from the innermost enclosing scope
 + Zig:gen.zig:function:b2 -> Zig:gen.zig:method:Inner.init exact
 + Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Inner.start exact
 + Zig:gen2.zig:function:c -> Zig:gen2.zig:method:Wrap.Gen exact
+- Zig:this.zig:method:Outer.run -> Zig:this.zig:method:Outer.helper
++ Zig:this.zig:method:Named.use -> Zig:this.zig:method:Named.tool exact
 
 cases/zig-qualified-calls A Zig call through a path binds only to what the path names, never to a same-file namesake of its last name, also through a usingnamespace and a container declared in a function body, a call through a variable member keeps the general rules, and a Lua control keeps its calls
 - Zig:main.zig:function:qualified -> Zig:main.zig:function:eql

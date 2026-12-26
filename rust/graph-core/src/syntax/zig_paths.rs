@@ -86,6 +86,9 @@ pub(crate) struct Facts {
     pub(crate) functions: Vec<Range<usize>>,
     /// Every test declaration, also those inside a container.
     pub(crate) tests: Vec<Range<usize>>,
+    /// The bytes of every container (`struct`, `enum`, `union`, `opaque`),
+    /// also an anonymous one.
+    pub(crate) containers: Vec<Range<usize>>,
     /// The types each function declaration's signature names, by the bytes
     /// of the declaration, in source order.
     pub(crate) signatures: Vec<(Range<usize>, Vec<TypeUse>)>,
@@ -511,6 +514,8 @@ pub(crate) fn read(src: &[u8]) -> Option<Facts> {
         ) {
             if n.ty() == b"block" {
                 blocks.insert((n.start(), n.end()));
+            } else {
+                facts.containers.push(n.start()..n.end());
             }
             n.start()..n.end()
         } else {

@@ -214,13 +214,49 @@ impl<'a, 's> Paths<'a, 's> {
             Root::Import(spec) if spec == "root" || self.types.zig_module(spec) => Named::Unknown,
             Root::Import(_) => Named::Outside,
             Root::Unknown => Named::Unknown,
+            // `@This()` is the innermost container enclosing it in the
+            // syntax tree, or the file outside every container. An
+            // anonymous container, such as the struct a generic function
+            // returns, has no type symbol: what it names is unknown, never
+            // an enclosing named type.
             Root::This => {
-                let container = file
+                // Past the walk limit a container may be missing.
+                if facts.cut {
+                    return Named::Unknown;
+                }
+                let enclosing = |c: &&std::ops::Range<usize>| c.contains(&at);
+                let Some(inner) = facts
+                    .containers
+                    .iter()
+                    .filter(enclosing)
+                    .min_by_key(|c| c.len())
+                else {
+                    return self.inside(&file.path, None, members, depth);
+                };
+                // The type whose own container that is: no other container
+                // enclosing `at` lies within its declaration.
+                let own = |s: &Symbol, c: &std::ops::Range<usize>| {
+                    s.source_start_byte <= c.start && c.end <= s.source_end_byte
+                };
+                match file
                     .symbols
                     .iter()
-                    .filter(|s| is_type(s) && s.source_start_byte <= at && at < s.source_end_byte)
-                    .min_by_key(|s| s.source_end_byte - s.source_start_byte);
-                self.inside(&file.path, container, members, depth)
+                    .filter(|s| is_type(s) && own(s, inner))
+                    .min_by_key(|s| s.source_end_byte - s.source_start_byte)
+                {
+                    Some(ty)
+                        if facts
+                            .containers
+                            .iter()
+                            .filter(enclosing)
+                            .filter(|c| own(ty, c))
+                            .count()
+                            == 1 =>
+                    {
+                        self.inside(&file.path, Some(ty), members, depth)
+                    }
+                    _ => Named::Unknown,
+                }
             }
             Root::Name(name) => match self.declared(file, facts, name, at) {
                 Some(Declared::Alias(alias)) => {
