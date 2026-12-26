@@ -251,9 +251,12 @@ form and a variable, pass the same checks:
   the functions that call it in turn, and at any point after a use of its
   name other than as a command, such as an argument (to `trap`, `xargs` or a
   function that takes a callback) or a value (`hook=cleanup`), and at any
-  point after a `source`, whose file may call it. A call in a subshell stays
-  there. A function the script never calls does nothing in it. The text of
-  an `alias` is read the same way, from the `alias` on. Literal `trap` code for any signal other than `EXIT` alone is read
+  point after a `source` whose file may call it, or after a call, following
+  a `source`, of a command the script does not define (a function of the
+  sourced file may call it). Each counts only for functions defined by then.
+  A call in a subshell stays there. A function the script never calls does
+  nothing in it. The text of an `alias` is read the same way, from the
+  `alias` on; alias text that is computed or does not parse is unknown code. Literal `trap` code for any signal other than `EXIT` alone is read
   the same way, as code that may run at any point after its `trap`, so
   `trap cleanup EXIT INT TERM` or `trap 'echo failed' ERR` changes nothing
   when the code changes nothing; code for `EXIT` alone runs after every

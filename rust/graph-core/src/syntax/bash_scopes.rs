@@ -1046,14 +1046,18 @@ impl Events {
                         writes.extend(operands(&word).map(String::from));
                     }
                     // `alias g='cd /tmp'` defines a command of that name, whose
-                    // text runs like trap code wherever it is used.
+                    // text runs like trap code wherever it is used. Text that is
+                    // computed or does not parse is unknown code.
                     let defined = unquoted(*arg, src).filter(|_| name == "alias");
                     if let Some((alias, code)) = defined.as_deref().and_then(|w| w.split_once('='))
                     {
                         self.aliases.push(alias.to_owned());
-                        if let Some(code) = Events::parse(code) {
-                            self.adopt(code, span.clone(), scope);
+                        match Events::parse(code) {
+                            Some(code) => self.adopt(code, span.clone(), scope),
+                            None => opaque = true,
                         }
+                    } else if name == "alias" && defined.is_none() && text(*arg).contains('=') {
+                        opaque = true;
                     }
                 }
             }
@@ -1408,6 +1412,26 @@ impl<'a> Flow<'a> {
         // The sourced file runs once the command's own words are expanded.
         for e in sources {
             for i in self.at(e.end, &e.scope, active) {
+                found.push(i.onward());
+            }
+        }
+        // So may a command this file does not define, after a `source`: it
+        // may be a function of the sourced file that calls one of these.
+        let sourced = (events.list.iter())
+            .filter(|e| matches!(e.kind, Kind::Source))
+            .map(|e| e.at)
+            .min();
+        let foreign: Vec<_> = (events.calls.iter())
+            .filter(|(word, at, scope)| {
+                name.is_some()
+                    && !events.defines.contains(word)
+                    && !f.contains(at)
+                    && sourced.is_some_and(|s| s < *at || scope.function.is_some())
+                    && (f.start < *at || scope.function.is_some())
+            })
+            .collect();
+        for (_, at, scope) in foreign {
+            for i in self.at(*at, scope, active) {
                 found.push(i.onward());
             }
         }

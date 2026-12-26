@@ -1679,6 +1679,7 @@ mod tests {
             ("scripts/b.sh", "echo b\n"),
             ("scripts/callgo.sh", "go\n"),
             ("scripts/quiet.sh", "x=1\n"),
+            ("scripts/hooks.sh", "run_hooks() { go; }\n"),
         ];
         let b: &[(&str, &str)] = &[("CALLS", "scripts/b.sh")];
         let cases: &[(&str, &[(&str, &str)])] = &[
@@ -1701,6 +1702,11 @@ mod tests {
                 &[("IMPORTS", "scripts/callgo.sh"), ("CALLS", "scripts/b.sh")],
             ),
             ("here=$(dirname \"$0\")\n\"$here/b.sh\"\nalias g='cd /tmp'\n", b),
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/hooks.sh\"\ngo() { cd /tmp; }\n\"$here/b.sh\"\nrun_hooks\n",
+                &[("IMPORTS", "scripts/hooks.sh"), ("CALLS", "scripts/b.sh")],
+            ),
+            ("here=$(dirname \"$0\")\nalias ll='ls -l'\nll\n\"$here/b.sh\"\n", b),
             // A file sourced before a function is defined cannot call it.
             (
                 "here=$(dirname \"$0\")\nsource \"$here/callgo.sh\"\ngo() { cd /tmp; }\n\"$here/b.sh\"\n",
@@ -1735,6 +1741,16 @@ mod tests {
             // An alias runs its text where it is used.
             ("shopt -s expand_aliases\nhere=$(dirname \"$0\")\ngo() { cd /tmp; }\nalias g=go\ng\n\"$here/b.sh\"\n", &[]),
             ("here=$(dirname \"$0\")\nalias g='cd /tmp'\ng\n\"$here/b.sh\"\n", &[]),
+            (
+                "shopt -s expand_aliases\nhere=$(dirname \"$0\")\nalias into='cd /tmp &&'\ninto true\n\"$here/b.sh\"\n",
+                &[],
+            ),
+            ("here=$(dirname \"$0\")\nalias g=\"cd $d\"\ng\n\"$here/b.sh\"\n", &[]),
+            // A function of a sourced file may call one defined later.
+            (
+                "here=$(dirname \"$0\")\nsource \"$here/hooks.sh\"\ngo() { cd /tmp; }\nrun_hooks\n\"$here/b.sh\"\n",
+                &[("IMPORTS", "scripts/hooks.sh")],
+            ),
         ];
         own_dir_cases(&targets, cases);
     }
