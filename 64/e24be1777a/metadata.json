@@ -1,0 +1,55 @@
+{
+  "cli_version": "0.14.2-nightly.202612230615.337bc7084",
+  "checkpoint_id": "64e24be1777a",
+  "strategy": "manual-commit",
+  "branch": "graph/3634-dart-local-function-scope",
+  "checkpoints_count": 1,
+  "files_touched": [
+    "changelog.d/fixed/3634-dart-local-function-scope.md",
+    "internal/corpus/corpus_test.go",
+    "internal/corpus/testdata/calls.txt",
+    "internal/corpus/testdata/cases/dart-local-function-scope.fixture",
+    "internal/corpus/testdata/cases/dart-local-function-scope.golden",
+    "internal/corpus/testdata/cases/dart-local-function-shadow.fixture",
+    "internal/corpus/testdata/cases/dart-local-function-shadow.golden",
+    "rust/graph-core/src/edges.rs",
+    "rust/graph-core/src/edges/dart.rs",
+    "rust/graph-core/src/edges/full_calls/hierarchy.rs",
+    "rust/graph-core/src/edges/js_calls.rs",
+    "rust/graph-core/src/edges/module_calls.rs",
+    "rust/graph-core/src/syntax/extra.rs"
+  ],
+  "sessions": [
+    {
+      "metadata": "/64/e24be1777a/0/metadata.json",
+      "transcript": "/64/e24be1777a/0/full.jsonl",
+      "compact_transcript": "/64/e24be1777a/0/transcript.jsonl",
+      "content_hash": "/64/e24be1777a/0/content_hash.txt",
+      "prompt": "/64/e24be1777a/0/prompt.txt"
+    }
+  ],
+  "token_usage": {
+    "input_tokens": 239,
+    "cache_creation_tokens": 200316,
+    "cache_read_tokens": 15199788,
+    "output_tokens": 60695,
+    "api_call_count": 120
+  },
+  "redaction": {
+    "replacements": 2,
+    "layers": {
+      "betterleaks": 2,
+      "connection_string": 0,
+      "credential_key": 0,
+      "credential_value": 0,
+      "credentialed_uri": 0,
+      "entropy": 0,
+      "key_context": 0,
+      "provider_token": 0,
+      "shell_stdin": 0
+    }
+  },
+  "written_by_commits": [
+    "117f0614682f86783d98d2480f1414cc9813b21d"
+  ]
+}
