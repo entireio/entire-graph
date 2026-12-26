@@ -293,15 +293,19 @@ the pattern's scope.
 
 A `super` call starts at the declared parent. A direct superinterface
 call such as `Handler.super.work()` selects its default method without
-dispatching to other implementations. Lookup considers inherited overloads
-and interface defaults. A nearer override hides the matching signature.
+dispatching to other implementations. Overload selection on a class
+includes inherited abstract interface methods and defaults. A nearer
+override hides the matching signature.
 Types nested in the same top-level declaration can access each other's
 private overloads. The engine resolves type names in the file that
 declares them. A string literal has type `java.lang.String` even if a
 local class is named `String`.
 
 For overloads, the engine tries fixed arity with widening first, then
-boxing or unboxing, then expanded varargs. It recognizes signed numeric
+boxing or unboxing, then expanded varargs. A `null` literal can match any
+reference type, including an array. For example, `put(null)` selects
+`put(String)` over `put(Object)`. Unrelated reference types can still
+tie. The engine recognizes signed numeric
 arguments and common platform supertypes such as `Number` and
 `CharSequence`. Reference arrays follow the hierarchy of their component
 types. Primitive array components must match exactly. Dimensions on the

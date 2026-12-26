@@ -1,10 +1,12 @@
 The full profile now follows Java enhanced `for` variables, caught
 exceptions, indexed varargs elements and `super` calls. It distinguishes
 overloads using argument types, imports, access within nested classes,
-boxing, array component types and empty varargs. It preserves all array
+boxing, array component types and empty varargs. A `null` argument can
+select the most specific reference type. Classes inherit abstract interface
+overloads alongside default methods. The resolver preserves all array
 dimensions after a name. Missing type information can still leave one
 possible overload. When it could change the winner, the engine leaves
 the call unresolved.
 Pattern variables hide same-named fields on paths that
 require a match, including after a loop that exits only on a match.
-Java identity revision 5 refreshes cached calls for these targets.
+Java identity revision 6 refreshes cached calls for these targets.

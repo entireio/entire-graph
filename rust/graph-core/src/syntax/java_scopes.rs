@@ -67,6 +67,7 @@ pub(crate) enum Receiver {
 }
 
 pub(crate) enum Argument {
+    Null,
     Type(String),
     Signed(Box<Argument>),
     Field(String),
@@ -494,6 +495,7 @@ impl<'s> JavaBindings<'s> {
             b"object_creation_expression" | b"cast_expression" => {
                 n.field(b"type").map(|n| self.java_type_name(n, source))
             }
+            b"null_literal" => return Argument::Null,
             b"string_literal" => Some("java.lang.String".into()),
             b"character_literal" => Some("char".into()),
             b"true" | b"false" => Some("boolean".into()),

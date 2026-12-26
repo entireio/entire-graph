@@ -332,7 +332,12 @@ impl<'a> Calls<'a> {
                 continue;
             };
             let target = selection.target;
-            if qualified_super && !resolver.method(target).is_some_and(|m| m.is_default) {
+            // An abstract interface method can win overload selection, but
+            // only a default has a body that super can invoke.
+            if matches!(call.receiver, Receiver::Super | Receiver::QualifiedSuper)
+                && idx.interfaces.contains(target.container_id.as_str())
+                && !resolver.method(target).is_some_and(|m| m.is_default)
+            {
                 continue;
             }
             // An ordinary call stays with the existing scanner, but its

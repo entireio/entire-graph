@@ -483,6 +483,109 @@ class Use { void actual(Item... items) { items[0].run(); } }
 }
 
 #[test]
+fn java_receivers_convert_null_only_to_references() {
+    check(
+        &[(
+            "NullCalls.java",
+            r#"
+class Writer {
+    void put(Object x) {}
+    void put(String x) {}
+    void save(int n) {}
+    void save(Integer n) {}
+    void batch(Object x) {}
+    void batch(int[] xs) {}
+    void append(Object x) {}
+    void append(String... xs) {}
+}
+class NullCalls {
+    void literal(Writer[] ws) { for (Writer w : ws) w.put(null); }
+    void cast(Writer w) { w.put((Object) null); }
+    void boxed(Writer w) { w.save((null)); }
+    void array(Writer w) { w.batch(null); }
+    void fixed(Writer w) { w.append(null); }
+}
+"#,
+        )],
+        &[
+            "NullCalls.literal -> NullCalls.java:Writer.put | void put(String x)",
+            "NullCalls.cast -> NullCalls.java:Writer.put | void put(Object x)",
+            "NullCalls.boxed -> NullCalls.java:Writer.save | void save(Integer n)",
+            "NullCalls.array -> NullCalls.java:Writer.batch | void batch(int[] xs)",
+            "NullCalls.fixed -> NullCalls.java:Writer.append | void append(String... xs)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_include_inherited_abstract_interface_overloads() {
+    check(
+        &[(
+            "InheritedCalls.java",
+            r#"
+interface Port {
+    void send(String x);
+    default void send(Object x) {}
+    static void send(Integer x) {}
+    private void send(Double x) {}
+}
+abstract class Sink implements Port {}
+class Writer extends Sink {
+    public void send(String x) {}
+}
+interface Base { default void reset(String x) {} }
+interface Child extends Base { void reset(String x); }
+abstract class Adapter implements Child {}
+class InheritedCalls {
+    void literal(Sink[] sinks) { for (Sink s : sinks) s.send("x"); }
+    void nil(Sink... sinks) { sinks[0].send(null); }
+    void fallback(Sink[] sinks, Object x) { for (Sink s : sinks) s.send(x); }
+    void override(Writer[] ws) { for (Writer w : ws) w.send("x"); }
+    void nearer(Adapter[] parts) { for (Adapter a : parts) a.reset("x"); }
+}
+"#,
+        )],
+        &[
+            "InheritedCalls.literal -> InheritedCalls.java:Port.send | void send(String x)",
+            "InheritedCalls.nil -> InheritedCalls.java:Port.send | void send(String x)",
+            "InheritedCalls.fallback -> InheritedCalls.java:Port.send | default void send(Object x)",
+            "InheritedCalls.override -> InheritedCalls.java:Writer.send | public void send(String x)",
+            "InheritedCalls.nearer -> InheritedCalls.java:Child.reset | void reset(String x)",
+        ],
+    );
+}
+
+#[test]
+fn java_receivers_reject_ambiguous_or_inapplicable_calls() {
+    check(
+        &[(
+            "NoTarget.java",
+            r#"
+class Sink {
+    void choose(String x) {}
+    void choose(Integer x) {}
+    void accept(int n) {}
+    void put(Object x) {}
+    void put(String x) {}
+}
+interface Port {
+    void send(String x);
+    default void send(Object x) {}
+}
+abstract class Parent implements Port {}
+abstract class NoTarget extends Parent {
+    void tie(Sink... ss) { ss[0].choose(null); }
+    void primitive(Sink... ss) { ss[0].accept(null); }
+    void unknown(Sink s, boolean b) { s.put(b ? "x" : "y"); }
+    void base() { super.send("x"); }
+}
+"#,
+        )],
+        &[],
+    );
+}
+
+#[test]
 fn java_receivers_dispatch_the_selected_interface_signature() {
     check(
         &[

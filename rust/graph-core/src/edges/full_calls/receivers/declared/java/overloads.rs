@@ -14,6 +14,12 @@ pub(super) struct Selection<'a> {
     pub(super) used_factory: bool,
 }
 
+// A null literal has a known conversion even though it has no named type.
+enum Actual {
+    Null,
+    Named(String),
+}
+
 impl<'a> Resolver<'_, 'a> {
     fn declaring_package(&self, symbol: &Symbol) -> &str {
         self.calls
@@ -136,13 +142,9 @@ impl<'a> Resolver<'_, 'a> {
                 interfaces.push((base, depth + 1));
             }
         }
-        // Even an abstract redeclaration hides a less specific default.
+        // Classes inherit abstract interface signatures as well as defaults.
+        // A more specific redeclaration hides either kind of method.
         for &method in &inherited {
-            if !self.idx.interfaces.contains(receiver)
-                && !self.method(method).is_some_and(|m| m.is_default)
-            {
-                continue;
-            }
             if !inherited.iter().any(|other| {
                 other.container_id != method.container_id
                     && self.idx.extends(&other.container_id, &method.container_id)
@@ -154,22 +156,25 @@ impl<'a> Resolver<'_, 'a> {
         methods
     }
 
-    fn argument_type(&self, arg: &Argument) -> Option<String> {
-        match arg {
-            Argument::Unknown => None,
-            Argument::Type(ty) => Some(self.identity(self.from, ty)),
+    fn argument_type(&self, arg: &Argument) -> Option<Actual> {
+        let ty = match arg {
+            Argument::Unknown => return None,
+            Argument::Null => return Some(Actual::Null),
+            Argument::Type(ty) => self.identity(self.from, ty),
             Argument::Signed(value) => {
-                let ty = self.argument_type(value)?;
+                let Actual::Named(ty) = self.argument_type(value)? else {
+                    return None;
+                };
                 match unboxed(&ty).unwrap_or(&ty) {
-                    "byte" | "char" | "short" => Some("int".into()),
-                    n @ ("int" | "long" | "float" | "double") => Some(n.into()),
-                    _ => None,
+                    "byte" | "char" | "short" => "int".into(),
+                    n @ ("int" | "long" | "float" | "double") => n.into(),
+                    _ => return None,
                 }
             }
             Argument::Field(name) => {
                 let field = self.idx.field_declaration(&self.from.container_id, name)?;
                 let ty = self.facts(field)?.fields.get(&field.source_start_byte)?;
-                Some(self.identity(field, ty))
+                self.identity(field, ty)
             }
             Argument::Factory(name, arity) => {
                 let mut methods = self
@@ -179,9 +184,10 @@ impl<'a> Resolver<'_, 'a> {
                     .filter(|(_, d)| !d.spread && d.types.len() == *arity);
                 let (factory, meta) = methods.next()?;
                 (methods.next().is_none() && !meta.result.is_empty())
-                    .then(|| self.identity(factory, &meta.result))
+                    .then(|| self.identity(factory, &meta.result))?
             }
-        }
+        };
+        Some(Actual::Named(ty))
     }
 
     pub(super) fn select(&self, call: &Call, methods: &[&'a Symbol]) -> Option<Selection<'a>> {
@@ -193,14 +199,17 @@ impl<'a> Resolver<'_, 'a> {
                 choices.push((method, d));
             }
         }
-        if let [(target, _)] = choices[..] {
-            return Some(Selection {
-                target,
-                used_factory: false,
-            });
-        }
-        if choices.is_empty() {
-            return None;
+        match choices[..] {
+            [] => return None,
+            // Even a sole candidate can require an impossible null-to-primitive
+            // conversion. A varargs array, however, can itself receive null.
+            [(target, _)] if !call.arguments.iter().any(|a| matches!(a, Argument::Null)) => {
+                return Some(Selection {
+                    target,
+                    used_factory: false,
+                });
+            }
+            _ => {}
         }
         let types: Vec<_> = call
             .arguments
@@ -290,7 +299,7 @@ impl<'a> Resolver<'_, 'a> {
         &self,
         params: &[String],
         other: &[String],
-        types: &[Option<String>],
+        types: &[Option<Actual>],
         phase: Phase,
     ) -> bool {
         params.iter().zip(other).enumerate().all(|(i, (a, b))| {
@@ -301,7 +310,7 @@ impl<'a> Resolver<'_, 'a> {
                 Some(None) => false,
                 // If the rival can apply without boxing this argument,
                 // an identity match is at least as specific either way.
-                Some(Some(ty))
+                Some(Some(Actual::Named(ty)))
                     if ty == a
                         && (phase == Phase::Strict || boxed(a).is_none() && boxed(b).is_none()) =>
                 {
@@ -312,7 +321,14 @@ impl<'a> Resolver<'_, 'a> {
         })
     }
 
-    fn applicable(&self, actual: &str, formal: &str, phase: Phase) -> Conversion {
+    fn applicable(&self, actual: &Actual, formal: &str, phase: Phase) -> Conversion {
+        let Actual::Named(actual) = actual else {
+            return if formal.is_empty() {
+                Conversion::Unknown
+            } else {
+                Conversion::from(boxed(formal).is_none())
+            };
+        };
         let direct = self.assignable(actual, formal);
         if phase == Phase::Strict || direct == Conversion::Proven {
             return direct;
