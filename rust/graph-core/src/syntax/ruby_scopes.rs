@@ -201,9 +201,9 @@ struct At {
     /// Parameters of the enclosing blocks and lambdas in this body, which
     /// a bare name reads instead of calling a method.
     locals: Locals,
-    /// The parameters of a block here may be `self`: the call it is given
-    /// to has no receiver, or mentions `self` or may be it.
-    yields_self: bool,
+    /// The node is the receiver of a call, the value of `class << x` or
+    /// the object of `def x.name`, or one in parentheses there.
+    receiver: bool,
 }
 
 /// Parameter names of the enclosing blocks and lambdas, innermost first,
@@ -215,27 +215,20 @@ struct Locals(Option<Rc<Frame>>);
 struct Frame {
     names: HashSet<String>,
     depth: usize,
-    /// The block's parameters may be `self`, as in `[self].each { |k| }`.
-    yields_self: bool,
     outer: Locals,
 }
 
 impl Locals {
-    // The innermost frame that declares `name`.
-    fn frame(&self, name: &[u8]) -> Option<&Frame> {
+    fn contains(&self, name: &[u8]) -> bool {
         let name = String::from_utf8_lossy(name);
         std::iter::successors(self.0.as_deref(), |f| f.outer.0.as_deref())
-            .find(|f| f.names.contains(name.as_ref()))
-    }
-
-    fn contains(&self, name: &[u8]) -> bool {
-        self.frame(name).is_some()
+            .any(|f| f.names.contains(name.as_ref()))
     }
 }
 
 // The names a block's or lambda's parameter list declares, in a frame
 // inside `outer`.
-fn with_parameters(node: Node, src: &[u8], outer: &Locals, yields_self: bool) -> Locals {
+fn with_parameters(node: Node, src: &[u8], outer: &Locals) -> Locals {
     let depth = outer.0.as_ref().map_or(0, |f| f.depth);
     let Some(params) = node.field(b"parameters").filter(|_| depth < DEPTH) else {
         return outer.clone();
@@ -258,7 +251,6 @@ fn with_parameters(node: Node, src: &[u8], outer: &Locals, yields_self: bool) ->
     Locals(Some(Rc::new(Frame {
         names,
         depth: depth + 1,
-        yields_self,
         outer: outer.clone(),
     })))
 }
@@ -316,14 +308,15 @@ fn is_self(node: Node) -> bool {
     unwrapped(node).is_some_and(|n| n.ty() == b"self")
 }
 
-// Whether a value may be `self`, or hold it: anywhere inside it, `self`,
-// an instance, class or global variable, or a parameter of a block that
-// may be given `self`, as in `[@me].first` or `Wrap.new(self)`. Text,
-// symbols and numbers are values of their own and are not entered, so a
-// constant list of any length is plain. A bare name that is no parameter
-// is not counted: in a class body it is a call on the class already. Past
-// `TAINT_NODES` nodes the value counts as one that may be `self`.
-fn tainted(node: Node, locals: &Locals, src: &[u8]) -> bool {
+// Whether a value may be the class, or hold it, in its body: anywhere
+// inside it, `self` or an instance, class or global variable, as in
+// `[@me].first`. Every other way the class reaches a value passes `self`
+// on, which counts as metaprogramming by itself (see `receiver`), and a
+// bare name there is a call on the class already. Text, symbols and
+// numbers are values of their own and are not entered, so a constant list
+// of any length is plain. Past `TAINT_NODES` nodes the value counts as one
+// that may be the class.
+fn tainted(node: Node) -> bool {
     let mut todo = vec![node];
     let mut seen = 0;
     while let Some(n) = todo.pop() {
@@ -333,9 +326,6 @@ fn tainted(node: Node, locals: &Locals, src: &[u8]) -> bool {
         }
         match n.ty() {
             b"self" | b"instance_variable" | b"class_variable" | b"global_variable" => return true,
-            b"identifier" if locals.frame(n.text(src)).is_some_and(|f| f.yields_self) => {
-                return true
-            }
             b"string" | b"string_array" | b"symbol_array" | b"simple_symbol"
             | b"delimited_symbol" | b"integer" | b"float" | b"rational" | b"complex"
             | b"character" | b"regex" | b"heredoc_body" | b"comment" => {}
@@ -506,7 +496,7 @@ pub(crate) fn facts(
         assigned: false,
         bare: false,
         locals: Locals::default(),
-        yields_self: false,
+        receiver: false,
     };
     let mut stack = vec![(root, top)];
     while let Some((n, at)) = stack.pop() {
@@ -583,7 +573,7 @@ pub(crate) fn facts(
                         assigned: false,
                         bare: false,
                         locals: Locals::default(),
-                        yields_self: false,
+                        receiver: false,
                     };
                     stack.extend(n.children().into_iter().rev().map(|c| (c, inner.clone())));
                     continue;
@@ -625,7 +615,7 @@ pub(crate) fn facts(
                     assigned: false,
                     bare: false,
                     locals: Locals::default(),
-                    yields_self: false,
+                    receiver: false,
                 };
             }
             b"singleton_class" => {
@@ -707,10 +697,13 @@ pub(crate) fn facts(
                     }
                 }
             }
-            b"lambda" => inner.locals = with_parameters(n, src, &at.locals, false),
+            // Where `self` is the class, `self` anywhere but as a receiver
+            // hands the class to other code, as `Registry.register(self)`,
+            // `ME = self` or `[self].each { |k| }` do, which may change it.
+            b"self" if self_is_class && !main && !at.receiver => add(&mut out, Fact::Meta),
+            b"lambda" => inner.locals = with_parameters(n, src, &at.locals),
             b"block" | b"do_block" => {
-                inner.locals = with_parameters(n, src, &at.locals, at.yields_self);
-                inner.yields_self = false;
+                inner.locals = with_parameters(n, src, &at.locals);
                 inner.role = match at.role {
                     Role::Body | Role::Block => Role::Block,
                     Role::Singleton(_) => Role::Singleton(false),
@@ -762,14 +755,6 @@ pub(crate) fn facts(
                         } else {
                             assigned.insert(path);
                         }
-                        // `ME = self` in the body names the class anew.
-                        let value = n.field(b"right");
-                        if on_class(at.role)
-                            && !main
-                            && value.is_some_and(|v| tainted(v, &at.locals, src))
-                        {
-                            add(&mut out, Fact::Meta);
-                        }
                     }
                 }
                 if let Some(left) = left {
@@ -780,6 +765,7 @@ pub(crate) fn facts(
                             At {
                                 assigned: target,
                                 bare: false,
+                                receiver: false,
                                 role: demoted(at.role),
                                 ..at.clone()
                             },
@@ -847,19 +833,11 @@ pub(crate) fn facts(
                 // call on a constant as a call on that constant, which may
                 // name the class.
                 let body = on_class(at.role);
-                let maybe =
-                    body && receiver.is_some_and(|r| !is_self(r) && tainted(r, &at.locals, src));
+                let maybe = body && receiver.is_some_and(|r| !is_self(r) && tainted(r));
                 let constant = matches!(&target, Some(Ok(o)) if matches!(**o, Owner::Constant(_)));
                 if body && facts.is_empty() && ((!known && maybe) || (known && constant)) {
                     facts.push(Fact::Macro(String::from_utf8_lossy(method).into_owned()));
                 }
-                // A block given to this call in the body may be passed
-                // `self`.
-                inner.yields_self = body
-                    && (receiver.map_or(true, |r| is_self(r) || maybe)
-                        || arguments(n)
-                            .into_iter()
-                            .any(|a| tainted(a, &at.locals, src)));
                 // `private` in `class << self`, bare or on `self`, hides
                 // class methods.
                 if receiver.map_or(true, is_self)
@@ -903,9 +881,21 @@ pub(crate) fn facts(
             );
         // Reversed, so the stack visits the tree in source order.
         for child in n.children().into_iter().rev() {
+            let holds = |field: &[u8]| {
+                n.field(field)
+                    .is_some_and(|f| f.start() == child.start() && f.end() == child.end())
+            };
+            let receiver = match n.ty() {
+                b"call" => holds(b"receiver"),
+                b"singleton_class" => holds(b"value"),
+                b"singleton_method" => holds(b"object"),
+                b"parenthesized_statements" => at.receiver && unwrapped(n).is_some(),
+                _ => false,
+            };
             let mut scope = At {
                 assigned: targets,
                 bare: child.ty() == b"identifier" && !names_no_call(n, child),
+                receiver,
                 ..inner.clone()
             };
             scope.role = demoted(scope.role);
@@ -1028,10 +1018,9 @@ mod tests {
         // Top-level code outside a method runs on the main object.
         let top = "me = self\nme.define_singleton_method(:class) { Target }\n";
         assert!(!owned(top, "Object").contains(&Fact::Meta));
-        // In the body, a call on what may be the class is a call on it; a
-        // parameter of a block given `self` may be it, one of a block over
-        // a literal is not.
-        let src = "class C\n  Hooks.each(self) { |k| k.has_many :items }\n  @me.validates :x\n  \
+        // In the body, a call on a value that may hold the class is a call
+        // on it; one over a literal is not.
+        let src = "class C\n  @me.validates :x\n  [@me].first.has_many :items\n  \
                    KEYS = %w[a].map { |k| k.upcase }.freeze\n  Hooks.each(1) { |k| k.strip }\nend\n";
         let facts = owned(src, "C");
         for name in ["has_many", "validates"] {
@@ -1047,6 +1036,26 @@ mod tests {
             );
         }
         assert!(!facts.contains(&Fact::Meta), "{facts:?}");
+        // `self` anywhere but as a receiver, where it is the class, hands
+        // the class to other code.
+        for code in [
+            "Hooks.each(self) { |k| k.has_many :items }",
+            "Registry.register(self)",
+            "REG = []\n  REG << self",
+            "ME, = self",
+            "->(k) { k.has_many :items }.call(self)",
+            "H = {}\n  H[:me] = self",
+            "def self.build\n    yield self\n  end",
+            "class << self\n    def make\n      Registry.register(self)\n    end\n  end",
+        ] {
+            let src = format!("class C\n  {code}\nend\n");
+            assert!(owned(&src, "C").contains(&Fact::Meta), "{code}");
+        }
+        // As a receiver, in parentheses too, and in an instance method,
+        // where it is the instance, it is not.
+        let src = "class C\n  self.private :run\n  ((self)).attr_reader :size\n  class << (self)\n  end\n  \
+                   def (self).x; end\n  def run\n    Registry.register(self)\n  end\nend\n";
+        assert!(!owned(src, "C").contains(&Fact::Meta));
         // A call on a constant in the body is one on that constant, and a
         // constant assigned `self` names the class anew.
         let src = "class C\n  C.has_many :items\n  ME = self\nend\n";

@@ -224,17 +224,17 @@ its reopenings:
 class body and its methods, a metaprogramming call on any other receiver
 that is not a constant counts as one on `self`, since it may be `self` under
 another name: a local variable assigned from `self`, `itself`, a block
-parameter of `then`, or the result of `send` with a computed name. In the
-body, any other call on a value that may be the class or hold it counts as
-a call on the class by the rule for the body: a value with `self`, an
-instance, class or global variable, or a parameter of a block given such a
-value anywhere in it, as in `[@me].first.has_many :items`,
-`Wrap.new(self).has_many :items` or `Hooks.each(self) { |k| k.has_many :items }`.
-Text, symbols and numbers are values of their own, so a constant list such
-as `%w[a b].freeze` changes nothing. A call on a constant in the body or in
-top-level code, such as `C.has_many :items`, counts as a call on that
-constant's class by the same rule, and a constant assigned such a value in
-the body, as in `ME = self`, counts as metaprogramming on the class.
+parameter of `then`, or the result of `send` with a computed name. Where
+`self` is the class (the body, its blocks, `class << self` and singleton
+methods), `self` anywhere but as a receiver hands the class to other code,
+as `Registry.register(self)`, `ME = self`, `[self].each { |k| }` and
+`yield self` do, and counts as metaprogramming on the class. In the body, a
+call on a value with an instance, class or global variable in it, as in
+`[@me].first.has_many :items`, counts as a call on the class by the rule for
+the body; text, symbols and numbers are values of their own, so a constant
+list such as `%w[a b].freeze` changes nothing. A call on a constant in the
+body or in top-level code, such as `C.has_many :items`, counts as a call on
+that constant's class by the same rule.
 
 The repository's superclasses above the defining class, reopenings of
 `Object`, `BasicObject`, `Kernel`, `Module` and `Class`, and top-level code
@@ -261,8 +261,10 @@ Stated limits: a superclass outside the repository above the defining class is
 not checked; a change made through a variable that holds another class, by
 top-level code outside a method through a variable, to an instance from
 code outside its class, such as a method of another class it is passed to
-that calls `define_singleton_method(:class)` on it, or by a method that
-evaluates the calling block with another `self`, is not seen; and
+that calls `define_singleton_method(:class)` on it, to the class through its
+constant handed to other code as a value, as in `Hooks.each(C) { |k| }`, or
+by a method that evaluates the calling block with another `self`, is not
+seen; and
 a subclass that redefines the class method is not followed.
 
 ## Overrides and interface calls
