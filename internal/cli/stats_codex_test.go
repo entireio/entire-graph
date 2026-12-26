@@ -240,6 +240,8 @@ func TestStatsCodexCommands(t *testing.T) {
 		{"true <<-EOF\n\tEOF\nentire graph query", []string{"entire graph query"}},
 		{"entire graph def Foo 2>&1 --repo /abs/other", nil},
 		{"rg x >out y", nil},
+		{"export V='; exit 0'; bash -c \"true $V; entire graph query --repo . x\"", nil},
+		{"bash -c 'true $V; entire graph query --repo . x'", []string{"entire graph query --repo . x"}},
 		{"command pushd sub && entire graph query --repo .", nil},
 		{"export R=/abs/repo; entire graph query --repo $R", []string{"pushd; entire graph query --repo $R"}},
 		{"entire graph query --repo ~/proj", []string{"pushd; entire graph query --repo ~/proj"}},
