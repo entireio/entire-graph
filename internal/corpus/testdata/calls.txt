@@ -1,3 +1,26 @@
+cases/csharp-nested-static-call C# resolves a static call through nested types segment by segment, also through a namespace, an alias, using static and global::, beside namesakes in another namespace, and a parameter named like the outer type still hides it
++ C#:Caller.cs:method:Caller.FooTop -> C#:Foo.cs:method:Foo.Top
++ C#:Caller.cs:method:Caller.FooInner -> C#:Foo.cs:method:Inner.Ping
+- C#:Caller.cs:method:Caller.FooInner -> C#:Bar.cs:method:Inner.Ping
++ C#:Caller.cs:method:Caller.BarInner -> C#:Bar.cs:method:Inner.Ping
+- C#:Caller.cs:method:Caller.BarInner -> C#:Foo.cs:method:Inner.Ping
++ C#:Caller.cs:method:Caller.OuterTop -> C#:Ns/Outer.cs:method:Outer.Top
++ C#:Caller.cs:method:Caller.OuterNested -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.FullNested -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.GlobalNested -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.OuterDeep -> C#:Ns/Outer.cs:method:Deep.Ping
+- C#:Caller.cs:method:Caller.OuterDeep -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.AliasTop -> C#:Ns/Outer.cs:method:Outer.Top
++ C#:Caller.cs:method:Caller.AliasNested -> C#:Ns/Outer.cs:method:Nested.Ping
++ C#:Caller.cs:method:Caller.NestedAliasDeep -> C#:Ns/Outer.cs:method:Deep.Ping
++ C#:Caller.cs:method:Caller.ParameterHides -> C#:Ns/Outer.cs:method:Item.Ping
+- C#:Caller.cs:method:Caller.ParameterHides -> C#:Foo.cs:method:Inner.Ping
++ C#:Ns/Outer.cs:method:Outer.FromOuter -> C#:Ns/Outer.cs:method:Deep.Ping
++ C#:Static.cs:method:Static.StaticNested -> C#:Ns/Outer.cs:method:Nested.Ping type_inferred
++ C#:Static.cs:method:Static.StaticDeep -> C#:Ns/Outer.cs:method:Deep.Ping
+- C#:Static.cs:method:Static.StaticNested -> C#:Ns/Elsewhere.cs:method:Nested.Ping
+- C#:Static.cs:method:Static.StaticDeep -> C#:Ns/Elsewhere.cs:method:Deep.Ping
+
 cases/java-foreach-catch Java resolves enhanced-for variables, caught exceptions and vararg elements by their element type
 + Java:p/Use.java:method:Use.each -> Java:p/Foo.java:method:Foo.go
 + Java:p/Use.java:method:Use.caught -> Java:p/Err.java:method:Err.report

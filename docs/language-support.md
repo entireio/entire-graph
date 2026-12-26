@@ -182,6 +182,55 @@ before the `TypeVar` assignment name the real type. Go methods on generic
 types are named after the receiver type, such as `Queue.Push`. The frozen Go
 engine (`ENTIRE_GRAPH_ENGINE=go`) does neither.
 
+## C# calls through nested types
+
+In the full profile, a static call through a nested type, such as
+`Foo.Inner.Ping()`, gets a `CALLS` edge to the method of that nested type,
+also for a namespace-qualified path (`App.Core.Outer.Nested.Ping()`), a
+`global::` path and a using alias of the outer or the nested type. The first
+segment is looked up as C# does: locals and parameters, then the members of
+each enclosing type and of its bases, nearest level first, then each
+namespace declaration, innermost out, with a namespace of that name in it,
+its own types, its using alias, and together the types its usings import and
+the static members and nested types its `using static` directives import.
+Each later segment must be a type nested in the one before.
+
+- `using static T` brings T's accessible static members and nested types,
+  never an instance member or an extension method.
+- A value named like the first segment hides the type: a local, parameter,
+  field, property, method, event, constant or enum member, also one inherited
+  from a base or brought in by `using static`, and the implicit `value` of a
+  `set`, `init`, `add` or `remove` accessor. So does any member declared
+  under `#if`, `#elif` or `#else`, which only some builds hold: no edge.
+- A base is the type its full written path names (`A.Base`, not every type
+  named `Base`). A library base is assumed to hide nothing; a repository base
+  the lookup cannot settle gives no edge. An interface a class or a struct
+  implements, and an explicit interface implementation, hide nothing in it.
+- A declaration the caller cannot access (a `private` member outside its
+  type, a `protected` one outside its type and the types deriving from it, a
+  nested type of an inaccessible type, a `file` type of another file) neither
+  binds, hides nor makes the lookup ambiguous.
+- Namespace declarations and `using` directives are read from the syntax
+  tree. A `using` target is rooted where its first segment is first found,
+  from its namespace outward; when the whole target is no declared namespace
+  or type there, such as a nested type inherited from a base, it is not
+  followed.
+
+No edge is given where the engine cannot be sure which declaration C# picks:
+a type and a value, or two types, at one level; a generic namesake; two
+`file` types of one path in different files; a first segment no step finds;
+the compilation unit once some file holds a `global using`, cannot be
+parsed, or holds a compilation-unit directive the engine cannot read (as under
+`#if`); a `using static` target named like a repository type but not
+resolved to one; a level holding a directive under `#if`, with a syntax
+error, with a target that is no plain path, or with an `extern alias`; a
+`using` target inside a namespace that an outer alias, import or `global
+using` may answer; a type declared in a file the engine cannot parse or
+reads two ways; and a name written verbatim (`@Foo`) in the call's path, in
+a `using` directive or namespace name of the calling file, in a `global
+using`, or in the declaration of a type, value or namespace the lookup
+considers. A file whose parse fails is reported as a partial failure.
+
 ## Go composite literals
 
 In the fast and full profiles, the Rust engine links a named composite

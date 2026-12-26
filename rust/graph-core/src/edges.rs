@@ -480,6 +480,8 @@ pub(crate) fn resolve_masked_with_sites(
     foreign.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     // Each Python file's from-imports, parsed once per snapshot.
     let python_imports = std::cell::RefCell::new(HashMap::new());
+    // The C# files' lexical scopes, parsed once per snapshot.
+    let csharp_trees = full_calls::CsharpTrees::new(inv);
     // Each Rust file's chained calls and return types, parsed once per
     // snapshot.
     let rust_facts = std::cell::RefCell::new(HashMap::new());
@@ -702,6 +704,9 @@ pub(crate) fn resolve_masked_with_sites(
             python_imports: &python_imports,
             source: f,
             lexical: Default::default(),
+            csharp_trees: &csharp_trees,
+            csharp_bases: Default::default(),
+            csharp_verbatim: Default::default(),
             objc: Default::default(),
             alias_gate: Default::default(),
             rust_facts: &rust_facts,
@@ -1248,9 +1253,17 @@ struct Calls<'a> {
     bindings: &'a imports::Bindings<'a>,
     // Files this PHP source includes. Their global functions are loaded.
     php_included: Vec<usize>,
-    // Lexical scopes of C# and Rust files, parsed on first use.
+    // Lexical scopes of Rust and Java files, parsed on first use.
     lexical:
         std::cell::RefCell<HashMap<String, Option<std::rc::Rc<crate::syntax::lexical::Scopes>>>>,
+    // Those of the C# files, and what they tell, shared by every source file.
+    csharp_trees: &'a full_calls::CsharpTrees<'a>,
+    // The direct bases of C# types by full path, resolved on first use,
+    // whether one of them could not be resolved, and whether resolving
+    // them met a name written verbatim.
+    csharp_bases: std::cell::RefCell<HashMap<String, std::rc::Rc<(Vec<String>, bool, bool)>>>,
+    // Whether the C# type-path lookup under way met a name written verbatim.
+    csharp_verbatim: std::cell::Cell<bool>,
     python_stars: std::cell::OnceCell<full_calls::PythonStars>,
     js_scripts:
         &'a std::cell::RefCell<HashMap<String, Option<crate::syntax::js_scopes::ModuleFacts>>>,
