@@ -285,8 +285,9 @@ func assertSnapshotWorkerOrder(t *testing.T, repo string, opts ProviderSnapshotO
 // worker-order test and profile has its own expectation under streamsDir;
 // three representative streams also keep their record order verbatim.
 // Neither form keeps the header fields that are not output of the fixture,
-// the identity revision among them. Only the temporary checkout and Git
-// object IDs vary between runs.
+// the identity revision among them, and both replace the commit and tree with
+// a placeholder. Only the temporary checkout and Git object IDs vary between
+// runs.
 func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 	t.Helper()
 	header, _, _ := bytes.Cut(raw, []byte("\n"))
@@ -312,19 +313,10 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 			stream = strings.ReplaceAll(stream, id, "<git-id>")
 		}
 	}
-	var fixture string
-	switch t.Name() {
-	case "TestRustProviderWorkerOrder/full/head":
-		fixture = "provider"
-	case "TestRustMixedLanguageWorkerOrder/full":
-		fixture = "mixed"
-	case "TestVueCorpusWorkerOrder/helpdesk/full":
-		fixture = "vue-helpdesk"
-	}
-	if fixture != "" {
+	if path, ok := representativeStreams[t.Name()]; ok {
+		recordStreamExpectation(path)
 		header, records, _ := strings.Cut(stream, "\n")
 		stream = streamExpectationHeader(t, header) + "\n" + records
-		path := filepath.Join("testdata", "rust-"+fixture+".ndjson.golden")
 		if *updateGolden || *updateStreams {
 			if err := os.WriteFile(path, []byte(stream), 0644); err != nil {
 				t.Fatal(err)
@@ -338,15 +330,15 @@ func checkRustStreamGolden(t *testing.T, repo string, raw []byte) {
 		want := normalizeSnapshotText(string(data))
 		if stream != want {
 			regenerate := fmt.Sprintf("go test ./internal/sem -run '%s' -update-streams", streamRunPattern(t.Name()))
-			if diff := streamRecordDiff(want, stream); !strings.HasPrefix(diff, "0 expected records missing, 0 unexpected") {
-				t.Fatalf("fixture %s differs from %s; review, then record it with:\n\t%s\n\n%s", t.Name(), filepath.ToSlash(path), regenerate, diff)
+			if missing, extra := streamRecordDelta(want, stream); len(missing)+len(extra) > 0 {
+				t.Fatalf("fixture %s differs from %s; review, then record it with:\n\t%s\n\n%s", t.Name(), path, regenerate, streamRecordDiff(want, stream))
 			}
 			i := 0
 			for i < min(len(stream), len(want)) && stream[i] == want[i] {
 				i++
 			}
 			line := 1 + strings.Count(stream[:i], "\n")
-			t.Fatalf("fixture %s has the records of %s in another order from line %d; review, then record it with:\n\t%s", t.Name(), filepath.ToSlash(path), line, regenerate)
+			t.Fatalf("fixture %s has the records of %s in another order from line %d; review, then record it with:\n\t%s", t.Name(), path, line, regenerate)
 		}
 		return
 	}

@@ -11,5 +11,5 @@ import (
 
 func TestMain(m *testing.M) {
 	SetCompanionDigestForTest(testenv.CompanionDigest)
-	os.Exit(testenv.Run(m.Run, true))
+	os.Exit(testenv.Run(func() int { return checkStreamExpectationsSeen(m.Run()) }, true))
 }

@@ -156,20 +156,27 @@ full-profile streams in record order in `testdata/rust-*.ndjson.golden`.
 Neither form keeps the header fields that describe the provider build or the
 temporary checkout rather than the fixture: the identity revision, schema
 and provider versions, capabilities, schema features, grammar pins, the
-relation set, the repository root and key, and the commit and tree. A
-revision bump therefore changes no expectation, and a change to one
-language's output changes only the files of fixtures with that language.
+relation set, and the repository root and key. The commit and tree stay, with
+a non-empty value replaced by `<git-id>`, so a committed-tree stream still
+differs from a working-tree stream. A revision bump therefore changes no
+expectation, and a change to one language's output changes only the files of
+fixtures with that language.
 
 These checks include diagnostics and relation evidence. A mismatch names the
 fixture and its file, prints the command that records it, and lists the
 records only the expectation has (`-`) and only the stream has (`+`).
-`TestStreamExpectationsHaveTests` fails when a file under
-`testdata/streams` belongs to no test in the package. Review the output
-before accepting a change. `-update-streams` rewrites only the stream
-expectations of the tests that run. `mise run update:streams` builds the
-companion and runs the whole package with it, so it records every fixture a
-change touches and rewrites the rest byte for byte; arguments after `--`
-reach `go test`, so the printed `-run` pattern records one fixture. The
+After a passing run of the whole package, the stream expectations on disk
+must be exactly the files the tests read or wrote: a file left by a renamed
+or deleted test, subtest or profile fails the run and is named. A run
+narrowed with `-run` or `-skip` does not check this. Review the output
+before accepting a change. `-update-streams` rewrites the stream
+expectations of the tests that run, both the files under `testdata/streams`
+and the three representative streams, and no other golden file; a run of
+the whole package with it also deletes the expectations no test wrote.
+`mise run update:streams` builds the companion and runs the whole package
+with it, so it records every fixture a change touches, rewrites the rest
+byte for byte and deletes the leftovers; arguments after `--` reach
+`go test`, so the printed `-run` pattern records one fixture. The
 first command below is the same without mise. `-update` also rewrites the
 stream expectations, together with the other golden files, as in the second
 command.

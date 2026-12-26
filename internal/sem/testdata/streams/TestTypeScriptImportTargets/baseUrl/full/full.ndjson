@@ -1,4 +1,4 @@
-{"completeness":{"languages":null,"relations":null},"languages":[],"partial_failures":[],"profile":"full","profile_limits":{"evidence":"full","call_resolution":"full"},"skipped_relation_families":[],"stats":{"files":0,"parsed_files":0,"symbols":0,"relations":0,"partial_failures":0,"completeness_level":""},"totals_in_summary":true,"warnings":[]}
+{"commit":"","completeness":{"languages":null,"relations":null},"languages":[],"partial_failures":[],"profile":"full","profile_limits":{"evidence":"full","call_resolution":"full"},"skipped_relation_families":[],"stats":{"files":0,"parsed_files":0,"symbols":0,"relations":0,"partial_failures":0,"completeness_level":""},"totals_in_summary":true,"tree":"","warnings":[]}
 {"record_type":"external","id":"external:import:@/missing","kind":"import","value":"@/missing","external":true}
 {"record_type":"external","id":"external:symbol:@/missing.missing","kind":"symbol","value":"@/missing.missing","external":true}
 {"record_type":"file","id":"local/fixture:file:app/main.ts","path":"app/main.ts","blob":"217641692d8ffb485ef98036b289c5f6777eecf0dde7c14384df88f36d4f8f10","language":"TypeScript","bytes":209}

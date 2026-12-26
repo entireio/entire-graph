@@ -1,4 +1,4 @@
-{"completeness":{"languages":null,"relations":null},"languages":[],"partial_failures":[],"profile":"full","profile_limits":{"evidence":"full","call_resolution":"full"},"skipped_relation_families":[],"stats":{"files":0,"parsed_files":0,"symbols":0,"relations":0,"partial_failures":0,"completeness_level":""},"totals_in_summary":true,"warnings":[]}
+{"commit":"","completeness":{"languages":null,"relations":null},"languages":[],"partial_failures":[],"profile":"full","profile_limits":{"evidence":"full","call_resolution":"full"},"skipped_relation_families":[],"stats":{"files":0,"parsed_files":0,"symbols":0,"relations":0,"partial_failures":0,"completeness_level":""},"totals_in_summary":true,"tree":"","warnings":[]}
 {"record_type":"external","id":"external:import:#imports","kind":"import","value":"#imports","external":true}
 {"record_type":"external","id":"external:import:@jest/globals","kind":"import","value":"@jest/globals","external":true}
 {"record_type":"external","id":"external:import:@testing-library/vue","kind":"import","value":"@testing-library/vue","external":true}

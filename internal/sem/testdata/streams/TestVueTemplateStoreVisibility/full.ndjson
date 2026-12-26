@@ -1,4 +1,4 @@
-{"completeness":{"languages":null,"relations":null},"languages":[],"partial_failures":[],"profile":"full","profile_limits":{"evidence":"full","call_resolution":"full"},"skipped_relation_families":[],"stats":{"files":0,"parsed_files":0,"symbols":0,"relations":0,"partial_failures":0,"completeness_level":""},"totals_in_summary":true,"warnings":[]}
+{"commit":"","completeness":{"languages":null,"relations":null},"languages":[],"partial_failures":[],"profile":"full","profile_limits":{"evidence":"full","call_resolution":"full"},"skipped_relation_families":[],"stats":{"files":0,"parsed_files":0,"symbols":0,"relations":0,"partial_failures":0,"completeness_level":""},"totals_in_summary":true,"tree":"","warnings":[]}
 {"record_type":"external","id":"external:import:pinia","kind":"import","value":"pinia","external":true}
 {"record_type":"external","id":"external:symbol:pinia.defineStore","kind":"symbol","value":"pinia.defineStore","external":true}
 {"record_type":"file","id":"local/fixture:file:Alias.vue","path":"Alias.vue","blob":"655fcb0c20b3e1650fc6454a8eb5c660e6c6ced5197ffc5e24865c9db5463f43","language":"Vue","bytes":249}
